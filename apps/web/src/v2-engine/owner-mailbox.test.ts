@@ -223,6 +223,33 @@ test('B3-2: the page\'s sign-in is exchanged for the view token: a provider sess
   assert.equal(asked.length, 2, 'signed out: nothing asked');
 });
 
+test('#7516: readers asking within moments share one exchange per sign-in; a failure or a token near its end is asked again', async () => {
+  const place = { directory: 'http://127.0.0.1:9002', gateway: 'ws://127.0.0.1:9001/v2/ws', session: { page: true as const } };
+  let asked = 0, expires = Math.floor(Date.now() / 1000) + 120, fail = false;
+  const post = (async () => { asked++; await new Promise((ok) => setTimeout(ok, 5)); return fail ? new Response('{"refused":"busy"}', { status: 503 }) : new Response(JSON.stringify({ token: `v${asked}`, expires, owned: [{ grant: GRANT }] })); }) as unknown as typeof fetch;
+  const ada = async () => 'provider.jwt.ada';
+  const five = await Promise.all([1, 2, 3, 4, 5].map(() => viewToken(place, post, ada)));
+  assert.equal(asked, 1, 'five readers at once: one request');
+  assert.ok(five.every((g) => g.token === 'v1'));
+  assert.equal((await viewToken(place, post, ada)).token, 'v1', 'just answered: reused');
+  assert.equal((await viewToken(place, post, async () => 'provider.jwt.bo')).token, 'v2', 'another sign-in: its own exchange');
+  assert.equal(asked, 2);
+  const other = { ...place, directory: 'http://127.0.0.1:9003' };
+  await viewToken(other, post, ada);
+  assert.equal(asked, 3, 'another directory: its own exchange');
+  // a token with under a minute left is not handed on: the next reader gets a fresh one
+  expires = Math.floor(Date.now() / 1000) + 30;
+  const dev = async () => 'dev:Cy';
+  await viewToken(place, post, dev);
+  assert.equal((await viewToken(place, post, dev)).token, 'v5');
+  assert.equal(asked, 5);
+  fail = true;
+  const both = await Promise.allSettled([viewToken(place, post, async () => 'provider.jwt.di'), viewToken(place, post, async () => 'provider.jwt.di')]);
+  assert.ok(both.every((r) => r.status === 'rejected') && asked === 6, 'a failure in flight is shared');
+  fail = false;
+  assert.equal((await viewToken(place, post, async () => 'provider.jwt.di')).token, 'v7', 'and never kept');
+});
+
 test('signed in, owning nothing: the directory\'s empty answer (and an older directory\'s 404 nothing-owned) is NothingOwned, not a failure', async () => {
   const place = { directory: 'http://127.0.0.1:9002', gateway: 'ws://127.0.0.1:9001/v2/ws', session: { page: true as const } };
   const empty = (async () => new Response(JSON.stringify({ owned: [] }))) as unknown as typeof fetch;

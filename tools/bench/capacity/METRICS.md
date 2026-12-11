@@ -2,7 +2,7 @@
 
 Frozen before any number was taken (docs/process/lessons.md). A change to a definition below is a new version (v2), and
 v1 and v2 numbers are never put in one table. Pass bars are copied into the
-`REPORT.md` beside each result. Contract the numbers refer to: [`docs/architecture/load.md`](../../../docs/architecture/load.md).
+`REPORT.md` beside each result.
 
 ## Run shape (every arm, every repeat)
 

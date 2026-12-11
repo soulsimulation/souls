@@ -531,7 +531,6 @@
     "src/w1-legacy-compatibility.test.ts": 2.2,
     "src/w1-stacked-room.test.ts": 2.46,
     "src/w3-stream-repro.test.ts": 30.07,
-    "src/walk-settle-policy.test.ts": 0.68,
     "src/water-geometry.test.ts": 0.53,
     "src/welcome.test.ts": 0.14,
     "src/world-isolation.test.ts": 0.1,

@@ -14,7 +14,9 @@ export type NamedNode = { id: string; kind: string; parent: string | null; slot?
   placeIn?: { building: string; level: number | null }; partBox?: number[]; origin?: string };
 /** A location with the words it is found by; `origin` an imported place's old id, which the published listing knows it
  *  by (`context:<origin>`): the listing's row of it is stale once a creator names it, and this one stands for it. */
-export type NamedLocation = WorldLocation & { aliases: readonly string[]; origin?: string };
+export type NamedLocation = WorldLocation & { aliases: readonly string[]; origin?: string;
+  /** #6572: a listed thing (`listedThing`): its listed row, when loaded, keeps its framing and picture and takes these words. */
+  row?: true };
 
 const plain = (k: string) => k.split('@')[0];
 /** Lower-case, accents removed: what Explore's search compares (EdenTour.tsx `searchKey`). */
@@ -39,14 +41,23 @@ function placeHeight(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode): numbe
   return y !== undefined && Number.isFinite(y) ? y : null;
 }
 
+/** Whether `n` is an imported thing at the world's top level (its parent the ground, under the root), as the
+ *  published listing lists them (cutover.mjs snapshotPlaces: things at the world root). #6572: a creator's words on such
+ *  a thing (a zone, a woodland, a hall) stand for its listed row, which still says the import's words. */
+function listedThing(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode): boolean {
+  if (!n.origin || n.parent === null) return false;
+  const up = nodes.get(n.parent);
+  return !!up && (up.parent === null || nodes.get(up.parent)?.parent === null);
+}
+
 /** One named node as a location, or null when it has no name or no frame the page can place. */
 export function namedLocation(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode): NamedLocation | null {
   const name = n.placeName?.trim();
   if (!name || !n.creatorNamed) return null;
+  const id = `named:${n.id}`, kind = plain(n.kind), row = kind !== 'eden:place' && kind !== 'eden:part' && listedThing(nodes, n);
   const words = { aliases: (n.aliases ?? '').split('\n').map((a) => a.trim()).filter(Boolean), ...(n.what?.trim() ? { what: n.what.trim() } : {}),
-    ...(n.origin ? { origin: n.origin } : {}) };
-  const id = `named:${n.id}`, kind = plain(n.kind);
-  if (kind === 'eden:place' && n.outline && n.outline.length >= 3) {
+    ...(n.origin ? { origin: n.origin } : {}), ...(row ? { row: true as const } : {}) };
+  if ((kind === 'eden:place' || listedThing(nodes, n)) && n.outline && n.outline.length >= 3) {
     const y = placeHeight(nodes, n);
     if (y === null) return null;
     const xs = n.outline.map((q) => q[0] / 1000), zs = n.outline.map((q) => q[1] / 1000);
@@ -66,6 +77,14 @@ export function namedLocation(nodes: ReadonlyMap<string, NamedNode>, n: NamedNod
     const r = Math.max(1, Math.hypot(hx, hy, hz));
     return { id, regionId: id, label: name, target: [x, y, z], p: [x + r * 1.5, y + r * 1.1, z + r * 1.5], radius: r, ...words };
   }
+  // #6572: a listed thing with no outline (a building): where it stands. Its listed row's framing is used instead when
+  // that row is loaded (withNamed); this one serves a search by its new name, which the published listing cannot find.
+  if (listedThing(nodes, n)) {
+    const at = placedOf(nodes, n.id);
+    if (!at) return null;
+    const [x, y, z] = at.p, r = 6;
+    return { id, regionId: id, label: name, target: [x, y + 2, z], p: [x + r * 1.5, y + r * 1.1, z + r * 1.5], radius: r, ...words };
+  }
   return null;
 }
 
@@ -76,7 +95,7 @@ export function namedLocations(nodes: ReadonlyMap<string, NamedNode> | null, que
   const out: NamedLocation[] = [];
   for (const n of nodes.values()) {
     const k = plain(n.kind);
-    if (k !== 'eden:place' && k !== 'eden:part') continue;
+    if (k !== 'eden:place' && k !== 'eden:part' && !(n.creatorNamed && listedThing(nodes, n))) continue;
     const loc = namedLocation(nodes, n);
     if (loc && locationMatches(loc, query)) out.push(loc);
   }
@@ -89,11 +108,16 @@ export const namedSignature = (nodes: ReadonlyMap<string, NamedNode> | null) => 
 /** The listed rows a named location stands for: its imported place's row (`context:<origin>`), when it has one. */
 const staleRows = (named: readonly NamedLocation[]) => new Set(named.flatMap((l) => (l.origin ? [`context:${l.origin}`] : [])));
 
-/** `named` before `listed`, less the listed rows a named one stands for (an imported place a creator has named since). */
-export function withNamed<L extends { id: string }>(named: readonly NamedLocation[], listed: readonly L[]): readonly (L | NamedLocation)[] {
+/** `named` before `listed`, less the listed rows a named one stands for (an imported place a creator has named since).
+ *  #6572: a named thing whose listed row is loaded keeps that row (its framing and picture) with the creator's words. */
+export function withNamed<L extends { id: string; label: string }>(named: readonly NamedLocation[], listed: readonly L[]): readonly (L | NamedLocation)[] {
   if (!named.length) return listed;
-  const stale = staleRows(named);
-  return [...named, ...(stale.size ? listed.filter((l) => !stale.has(l.id)) : listed)];
+  const stale = staleRows(named), rows = new Map(listed.map((l) => [l.id, l]));
+  const fresh = named.map((l): L | NamedLocation => {
+    const row = l.row && l.origin ? rows.get(`context:${l.origin}`) : undefined;
+    return row ? { ...row, label: l.label, aliases: l.aliases, ...(l.what ? { what: l.what } : {}) } : l;
+  });
+  return [...fresh, ...(stale.size ? listed.filter((l) => !stale.has(l.id)) : listed)];
 }
 
 /** #7415: how many locations `withNamed` adds to a listing of `total` whose loaded rows are `listed`: each named one,

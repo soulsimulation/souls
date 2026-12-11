@@ -80,7 +80,7 @@ export const STARTS = Object.freeze(['act', 'timer']);
 export const ARG_TYPES = Object.freeze(['slot', 'part', 'thing', 'text', 'duration', 'count', 'field', 'value', 'placement']);
 export const CHOICE_TYPES = Object.freeze(['field', 'value']);
 /** A described target: one closed list with Engine v2 E2 (#2709): a candidate set, an anchor, an order and a rank. */
-export const SELECT = Object.freeze({of: ['things', 'free_slots'], in: ['this', 'here', 'parent'], anchor: ['me', 'this'], order: ['nearest', 'furthest']});
+export const SELECT = Object.freeze({of: ['things', 'free_slots'], in: ['this', 'here', 'parent', 'held'], anchor: ['me', 'this'], order: ['nearest', 'furthest']});
 /** The closed lists. Each grows only with the task that first needs a new member. */
 /** `sum`: the sum of two or more int fields of this kind, such as a well whose portions are kept in two fields. `any`: at
  *  least one of two or more fields of this kind is `not` a value, such as sand that is not yet smooth everywhere. `moves`: the
@@ -129,6 +129,13 @@ const ID_TYPES = new Set(['soul', 'body', 'id', 'node', 'ref', 'thing']);
 const TICK = /(?:^|[_\W])[Tt]icks?(?:$|[_\W])|[a-z]Ticks?\b/;
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isInt = v => Number.isSafeInteger(v);
+
+// Match the native point reader; authoring numbers also retain the format's safe-integer rule.
+function handOffsets(pair) {
+  if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(v => Array.isArray(v) && v.length === 3)) return false;
+  const coordinate = n => isInt(n) && BigInt(n) * 1000n >= -(1n << 63n) && BigInt(n) * 1000n < (1n << 63n);
+  return pair.every(v => v.every(coordinate)) && pair[0].every((n, axis) => n === -pair[1][axis]);
+}
 
 /** Parse an entry's text. JSON.parse would turn `1.0` into 1, so the source of every number is read too. */
 export function parseEntry(text) {
@@ -205,11 +212,12 @@ export function validateEntry(entry) {
   for (const [name, pt] of Object.entries(points)) {
     const p = `points.${name}`;
     if (!isObj(pt)) { err(p, 'a point is an object'); continue; }
-    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace'], p, err);
+    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace', 'hand_offsets_mm'], p, err);
     if (!POINT_ROLES.includes(pt.role)) err(`${p}.role`, `must be one of ${POINT_ROLES.join(', ')}`);
     for (const k of ['connector', 'mates']) if ((pt.role === 'joint') !== (typeof pt[k] === 'string' && IDENT.test(pt[k]))) err(`${p}.${k}`, 'a joint point, and only one, names its connector kind and the kind it mates with, lower_snake_case');
     vec(pt.at_mm, `${p}.at_mm`, err);
     if (pt.yaw_mdeg !== undefined && !isInt(pt.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
+    if (pt.hand_offsets_mm !== undefined && (pt.role !== 'grip' || !handOffsets(pt.hand_offsets_mm))) err(`${p}.hand_offsets_mm`, 'grip only: two centered three-integer vectors in millimetres convertible to signed 64-bit micrometres');
     // E101.1: the brace a join point counts toward, the kind's own name for it (a rack frame's two posts)
     if (pt.brace !== undefined && pt.role !== 'joint') err(`${p}.brace`, 'a brace is named on a joint point only: the brace a join there counts toward');
     else if (pt.brace !== undefined && !(typeof pt.brace === 'string' && IDENT.test(pt.brace))) err(`${p}.brace`, 'the brace\'s name, lower_snake_case');
@@ -1435,7 +1443,8 @@ function select(s, path, err) {
   if (!isObj(s)) { err(path, 'a selector is an object'); return; }
   only(s, ['of', 'kind', 'in', 'anchor', 'order', 'rank'], path, err);
   for (const k of Object.keys(SELECT)) if (!SELECT[k].includes(s[k])) err(`${path}.${k}`, `one of ${SELECT[k].join(', ')}`);
-  if (s.kind !== undefined && !(typeof s.kind === 'string' && KIND.test(s.kind))) err(`${path}.kind`, 'a kind, "namespace:name"');
+  const kinds = Array.isArray(s.kind) ? s.kind : [s.kind];
+  if (s.kind !== undefined && !(kinds.length > 0 && kinds.every((k) => typeof k === 'string' && KIND.test(k)) && new Set(kinds).size === kinds.length)) err(`${path}.kind`, 'a kind, "namespace:name", or a list of different kinds');
   if (!(s.rank === 'last' || (isInt(s.rank) && s.rank > 0))) err(`${path}.rank`, 'a whole number from 1, or "last"');
 }
 

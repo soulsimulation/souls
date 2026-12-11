@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {pendingNewSoul,requestNewSoul,resumeNewSoul,dismissNewSoul} from './new-soul-entry.ts';
-import {agentOnboarding,soulNameOk,SOUL_NAME_MAX,LOOK_ASK} from './auth-ui.ts';
+import {agentOnboarding,soulNameOk,SOUL_NAME_MAX} from './auth-ui.ts';
 import {windowCode} from './god-ui/join-api.ts';
 import './BringAgent.css';
 import {copyText,manualCopyHint} from './clipboard.ts';
@@ -50,7 +50,7 @@ export function NewSoulDialog({worldUrl,worldName,code=null,onClose}:{worldUrl:s
    <h2 id="bring-agent-title">Give this prompt to your agent:</h2>
    <label className="bring-agent-name"><span>Its name (optional)</span><input type="text" value={soulName} autoComplete="off" spellCheck={false} aria-invalid={nameRefused||undefined} aria-describedby={nameRefused?'bring-agent-name-note':undefined} onChange={e=>{setSoulName(e.target.value);setNote('');}}/></label>
    {nameRefused&&<p id="bring-agent-name-note" className="bring-agent-name-note">A name is up to {SOUL_NAME_MAX} characters with no tabs or line breaks, so the prompt leaves this one out.</p>}
-   <p ref={prompt} className="bring-agent-prompt">Read <a href={instructionsUrl} target="_blank" rel="noreferrer">{instructionsUrl}</a> and make me a Soul{name?` named ${name}`:''} in {world}. {LOOK_ASK}</p>
+   <p ref={prompt} className="bring-agent-prompt">Read <a href={instructionsUrl} target="_blank" rel="noreferrer">{instructionsUrl}</a> and make me a Soul{name?` named ${name}`:''} in {world}.</p>
    <div className="bring-agent-row"><button type="button" className="primary" onClick={copy}>Copy prompt</button>{note&&<span role="status">{note}</span>}</div>
    <p className="bring-agent-safety">Your agent tells you what it will do, and your app asks you to allow it.</p>
    {CHAT_APP_DOOR&&<ChatAppDoor worldUrl={worldUrl}/>}

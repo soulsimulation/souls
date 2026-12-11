@@ -3238,7 +3238,7 @@ const PUSHED                                   = Object.freeze({ pushed_by_one: 
 /** An argument's type. A `field` or `value` argument is a choice from the form's own closed list, `of`. */
                                                                                      
 /** A selector (E2's closed list): the candidate set, an anchor, an order and a rank. */
-                                                                                                                          
+                                                                                                                                     
                     
                 
                   
@@ -3828,6 +3828,10 @@ function decide(input       )          {
     const check = n && typeof n.need === 'string' && has(checks, n.need) ? checks[n.need] : undefined;
     if (!check) return bad(i, 'unknown_need', { need: n?.need ?? null });
     const out = check(n, i);
+    // A need that reads the thing its selector found none of is refused by that, as the world refuses it before any need
+    // (`thing.none-selected`, #7638), not as an argument missing.
+    const missing = out.ok === false && out.no.verdict === 'no' && out.no.reason === 'bad_input' ? (out.no.detail                                                 ) : undefined;
+    if (noneSelected !== null && missing?.what === 'argument_missing' && missing.arg === noneSelected) return { verdict: 'no', reason: 'none_selected', need: -1, detail: { node: act.this, arg: noneSelected }, fix: null, read };
     // A need that names its words returns them with its refusal, by key; bad input is the data's fault, not the need's.
     if (out.ok === false) return typeof n.says === 'string' && out.no.verdict === 'no' && out.no.reason !== 'bad_input' ? { ...out.no, says: n.says } : out.no;
     if (out.ok === 'unknown' && !unknown) unknown = out.unknown;
@@ -4053,8 +4057,8 @@ const held = (n                  )           => n ? [...(n.children ?? []), ...(
 
 /**
  * A thing selector bound as worldd binds it (`select_thing`, #3914): `in` `this` the act's node's things, `here` those
- * of the node holding the actor, `parent` those of the node holding the act's node; never the act's node, the actor or
- * a body (a node with hands); `kind` only that kind. Ordered by squared distance between `at_mm` (x, y, z) from the
+ * of the node holding the actor, `parent` those of the node holding the act's node, `held` what the actor holds
+ * (#7638); never the act's node, the actor or a body (a node with hands); `kind` only that kind, or one of a list. Ordered by squared distance between `at_mm` (x, y, z) from the
  * anchor (`me` the actor, `this` the act's node), `nearest` or `furthest` first, ties by id, one without a place after
  * every placed one; then the rank (1, 2, ... or `last`). The id, null when none qualifies, undefined for a selector
  * this does not read or a set the input does not state.
@@ -4063,9 +4067,9 @@ function selectThing(select        , self        , state                )       
   const nodes = state?.nodes ?? {};
   if (select.of !== 'things') return undefined;
   const holder = (id        ) => Object.keys(nodes).sort().find((k) => held(nodes[k]).includes(id));
-  const set = select.in === 'this' ? self : select.in === 'here' ? holder(state.actor) ?? holder(self) : select.in === 'parent' ? holder(self) : undefined;
+  const set = select.in === 'this' ? self : select.in === 'here' ? holder(state.actor) ?? holder(self) : select.in === 'parent' ? holder(self) : select.in === 'held' ? state.actor : undefined;
   const here = select.in === 'here';
-  if (select.in !== 'this' && select.in !== 'here' && select.in !== 'parent') return undefined;
+  if (select.in !== 'this' && select.in !== 'here' && select.in !== 'parent' && select.in !== 'held') return undefined;
   if (select.anchor !== 'me' && select.anchor !== 'this') return undefined;
   if (select.order !== 'nearest' && select.order !== 'furthest') return undefined;
   if (!(select.rank === 'last' || (Number.isSafeInteger(select.rank) && (select.rank          ) >= 1))) return undefined;
@@ -4073,11 +4077,12 @@ function selectThing(select        , self        , state                )       
   const from = nodes[select.anchor === 'me' ? state.actor : self]?.at_mm;
   const sq = (a          , b          ) => [0, 1, 2].reduce((n, k) => { const d = BigInt(a[k] ?? 0) - BigInt(b[k] ?? 0); return n + d * d; }, 0n);
   // `here` is also what the actor holds, and only within today's reach of a thing used nearby (20 m).
-  const inHand = here ? Object.values(nodes[state.actor]?.hands ?? {}).filter((h)              => typeof h === 'string') : [];
+  const inHand = here || select.in === 'held' ? Object.values(nodes[state.actor]?.hands ?? {}).filter((h)              => typeof h === 'string') : [];
   const body = (id        ) => !!nodes[id].hands || has(nodes[id].links, 'souls:body-of');
-  const ranked = [...new Set([...held(nodes[set]), ...inHand])]
+  const kinds = select.kind === undefined ? undefined : ([]            ).concat(select.kind);
+  const ranked = [...new Set([...(select.in === 'held' ? [] : held(nodes[set])), ...inHand])]
     .filter((id) => id !== self && id !== state.actor && has(nodes, id) && !body(id))
-    .filter((id) => select.kind === undefined || nodes[id].kind === select.kind)
+    .filter((id) => kinds === undefined || kinds.includes(nodes[id].kind          ))
     .map((id) => ({ id, d: Array.isArray(from) && Array.isArray(nodes[id].at_mm) ? sq(from, nodes[id].at_mm ) : null }))
     .filter((r) => !here || r.d === null || r.d <= HERE_REACH_MM * HERE_REACH_MM)
     .sort((a, b) => {
@@ -5182,7 +5187,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.12";
+const VERSION = "2.36.13";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";

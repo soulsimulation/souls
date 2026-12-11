@@ -2852,36 +2852,61 @@ fn sleeps(d: &Path, alarms: &Path, case: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// R15 (0.133): a world whose stream's backup is behind (every write to the store refused) and that goes to sleep
-/// sleeps properly: the stream's bounded wait for its backup stays inside the sleep watch's wait for its answer, so the
-/// watch hears it and the world exits asleep with a sleeping pointer. Never a world that stays up while its stream has
-/// stopped and its pointer says still.
-// A real process on the real clock: the quiet minute before a sleep is real time.
+/// The machine's alarm daemon, standing in at `at`: every alarm acknowledged, and `awake` answered `awake_says`
+/// (`alarm <due>`: the daemon's alarm made this start, for that due change; `asked`: anything else, #5487).
+fn alarm_daemon(at: &Path, awake_says: &'static str) {
+    use std::os::unix::net::UnixListener;
+    let daemon = UnixListener::bind(at).expect("the alarm socket");
+    std::thread::spawn(move || {
+        for mut c in daemon.incoming().flatten() {
+            let mut line = String::new();
+            let _ = BufReader::new(c.try_clone().unwrap()).read_line(&mut line);
+            let said = if line.starts_with("awake ") {
+                awake_says
+            } else {
+                "ok"
+            };
+            let _ = c.write_all(format!("{said}\n").as_bytes());
+        }
+    });
+}
+
+/// Waits up to `within` for `w` to end: its status, or none.
+#[allow(clippy::disallowed_methods)] // a real process on the real clock
+fn ended_within(w: &mut Served, within: Duration) -> Option<std::process::ExitStatus> {
+    let end = Instant::now() + within;
+    loop {
+        if let Some(status) = w.child.try_wait().expect("its state") {
+            return Some(status);
+        }
+        if Instant::now() > end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// #5487 A1 (and R15, 0.133): a world with an act not off the machine (every write to the store refused after it
+/// served) does not sleep: at its quiet spell it waits for shipping, then stays up and says `staying awake: unshipped`
+/// once. The store answering again, the act ships and the world sleeps at its next quiet spell, properly: the watch
+/// heard the stream, which wrote its sleeping pointer. Before #5487 it slept with the act on one disk.
+// A real process on the real clock: the quiet minutes before a sleep are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
-fn r15_a_world_whose_backup_is_behind_sleeps_properly() {
+fn a1_5487_a_world_with_an_unshipped_act_stays_awake_until_it_ships() {
     use directoryd::directory::stand_in::{KEY_ID, StandIn};
     use std::ffi::OsStr;
-    use std::os::unix::net::UnixListener;
-    let d = scratch("r15s");
-    let (dir, ..) = seeded(&d);
+    let d = scratch("5487a1");
+    let (dir, body, root, ground) = seeded(&d);
     let socket = d.join("s");
     let env = [
         ("AWS_ACCESS_KEY_ID", KEY_ID),
         ("AWS_SECRET_ACCESS_KEY", "stand-in-secret"),
     ];
     let s = StandIn::start(1000).expect("a stand-in");
-    let spec = format!("{}/r15s", s.url("souls"));
-    // The machine's alarm daemon, standing in: every alarm acknowledged.
+    let spec = format!("{}/5487a1", s.url("souls"));
     let alarms = d.join("alarms");
-    let daemon = UnixListener::bind(&alarms).expect("the alarm socket");
-    std::thread::spawn(move || {
-        for mut c in daemon.incoming().flatten() {
-            let mut line = String::new();
-            let _ = BufReader::new(c.try_clone().unwrap()).read_line(&mut line);
-            let _ = c.write_all(b"ok\n");
-        }
-    });
+    alarm_daemon(&alarms, "asked");
     let args = [
         OsStr::new("--store"),
         OsStr::new(&spec),
@@ -2890,24 +2915,44 @@ fn r15_a_world_whose_backup_is_behind_sleeps_properly() {
         OsStr::new("--sleep"),
         alarms.as_os_str(),
         OsStr::new("--world-name"),
-        OsStr::new("r15s"),
+        OsStr::new("5487a1"),
     ];
     let mut w = serve_env(&dir, &socket, &args, &env);
     w.line("listening");
-    let health = dir.join("health.json");
+    // The store refuses every write from here: the act below stays on this machine.
     s.refuse_writes(usize::MAX, 503, "");
-    w.line("worldd: the public stream's backup is behind, viewers unaffected: ");
-    let end = Instant::now() + Duration::from_secs(150);
-    let status = loop {
-        if let Some(status) = w.child.try_wait().expect("its state") {
-            break Some(status);
-        }
-        if Instant::now() > end {
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    };
+    let mut c = connect(&socket);
+    walk(&mut c, body, root.scope(), ground, 1, -34, 30);
+    let (kind, why) = answer(&mut c);
+    assert_eq!((kind, why.as_str()), (1, ""), "the walk ends in a receipt");
+    // A quiet spell after the walk, then up to 30 s waiting for shipping.
+    let said = first_line(
+        &w.lines,
+        &w.early,
+        "worldd: staying awake: unshipped: ",
+        Duration::from_secs(150),
+    )
+    .unwrap_or_else(|| {
+        let all = w.all.lock().map(|a| a.join("\n")).unwrap_or_default();
+        panic!("it never said it stays awake:\n{all}")
+    });
+    println!("A1: {said}");
+    assert!(said.contains("acts not off the machine"), "{said}");
+    assert!(
+        w.child.try_wait().expect("its state").is_none(),
+        "it stays up"
+    );
+    // The store answers again: the act ships, and the world sleeps at its next quiet spell.
+    s.refuse_writes(0, 503, "");
+    let status = ended_within(&mut w, Duration::from_secs(150));
     let said = w.all.lock().unwrap().join("\n");
+    let status = status.unwrap_or_else(|| panic!("it never slept once shipped:\n{said}"));
+    assert_eq!(status.code(), Some(75), "it exits asleep:\n{said}");
+    assert_eq!(
+        said.matches("staying awake: unshipped").count(),
+        1,
+        "said once:\n{said}"
+    );
     assert!(
         !said.contains("the public stream did not answer"),
         "the watch heard the stream:\n{said}"
@@ -2916,9 +2961,6 @@ fn r15_a_world_whose_backup_is_behind_sleeps_properly() {
         !said.contains("the public stream stopped"),
         "the stream never stopped:\n{said}"
     );
-    let h = std::fs::read_to_string(&health).unwrap_or_default();
-    let status = status.unwrap_or_else(|| panic!("it never slept:\n{h}\n{said}"));
-    assert_eq!(status.code(), Some(75), "it exits asleep:\n{said}");
     assert!(said.contains("asleep: next due"), "{said}");
     let world =
         json::parse(&std::fs::read_to_string(dir.join("views/world.json")).unwrap()).unwrap();
@@ -2930,7 +2972,41 @@ fn r15_a_world_whose_backup_is_behind_sleeps_properly() {
         panic!("the pointer is a map")
     };
     assert!(p.contains_key(&11), "the pointer says asleep");
-    println!("it slept, its backup behind");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #5487 A2: a world its alarm started (the daemon answers its `awake` with `alarm`), with no intent, sleeps again
+/// within seconds, not after the full minute's quiet spell.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn a2_5487_a_world_its_alarm_started_sleeps_again_at_once() {
+    use std::ffi::OsStr;
+    let d = scratch("5487a2");
+    let (dir, ..) = seeded(&d);
+    let socket = d.join("s");
+    let alarms = d.join("alarms");
+    // Woken for a due change already behind it (world time 0): it is up for nothing still to come.
+    alarm_daemon(&alarms, "alarm 0");
+    let args = [
+        OsStr::new("--sleep"),
+        alarms.as_os_str(),
+        OsStr::new("--world-name"),
+        OsStr::new("5487a2"),
+    ];
+    let mut w = serve_env(&dir, &socket, &args, &[]);
+    w.line("listening");
+    let up = Instant::now();
+    let status = ended_within(&mut w, Duration::from_secs(40));
+    let said = w.all.lock().unwrap().join("\n");
+    let status = status.unwrap_or_else(|| panic!("not asleep within 40 s:\n{said}"));
+    assert_eq!(status.code(), Some(75), "it exits asleep:\n{said}");
+    println!("A2: asleep {:?} after it listened", up.elapsed());
+    assert!(
+        up.elapsed() < Duration::from_secs(30),
+        "well inside the minute's spell: {:?}",
+        up.elapsed()
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 

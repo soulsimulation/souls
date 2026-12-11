@@ -67,7 +67,8 @@
    "starts": "act",
    "takes": {
     "load": {
-     "type": "thing"
+     "type": "thing",
+     "select": {"of": "things", "in": "held", "anchor": "me", "order": "nearest", "rank": 1}
     }
    },
    "needs": [

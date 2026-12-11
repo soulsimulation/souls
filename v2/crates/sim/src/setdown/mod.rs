@@ -216,11 +216,24 @@ fn boxes(tree: &Tree, h: Handle) -> Vec<(Xform, [i64; 2], [i64; 2])> {
 /// a table): raised out of each of the node's boxes (its solids) whose footprint holds the point and whose height span
 /// holds its height, to that box's top, again while it stands in another (boxes stacked). None when it stands in none:
 /// a box wholly above it (a lintel, a stair over it, a shelf board) is left alone, and the ground, a floor or a place
-/// has none.
+/// has none. The box under a top ([`crate::ground::scene::under_top`]) counts as one of its boxes (#7503).
 pub fn rest_on(tree: &Tree, node: Id, p: Vec3) -> Option<i64> {
     let h = tree.handle(node)?;
+    // The box under its top (a table's, a shelf's: its legs or sides spanning up to its top slot), which its own boxes
+    // leave out, is one of them, from its own foot: a thing put at the foot of a table stands on its top.
+    let under = crate::ground::scene::under_top(tree, h).map(|([x0, z0, x1, z1], y0, y1)| {
+        (
+            Xform {
+                pos: Vec3::new((x0 + x1) / 2, 0, (z0 + z1) / 2),
+                rot: Quat::IDENTITY,
+            },
+            [(x1 - x0) / 2, (z1 - z0) / 2],
+            [y0.min(0), y1],
+        )
+    });
     let over: Vec<[i64; 2]> = boxes(tree, h)
         .into_iter()
+        .chain(under)
         .filter(|(bx, half, _)| {
             into(bx, Vec3::new(p.x, 0, p.z))
                 .is_ok_and(|q| q.x.abs() <= half[0] && q.z.abs() <= half[1])

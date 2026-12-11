@@ -62,6 +62,7 @@
      }
     }
    }
-  }
+  },
+  {"name": "take_into_the_hand", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "w1"]}, "w1": {"kind": "eden:carry_weight"}, "b1": {"hands": {"left": null, "right": null}}}}, "do": [{"act": {"this": "w1", "form": "take"}, "receipt": "rt1", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "w1", "to": {"node": "b1", "hand": "left"}}], "events": [{"event": "eden:taken", "node": "w1", "changes": [0]}]}}]}
  ]
 }

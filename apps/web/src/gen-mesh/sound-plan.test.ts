@@ -291,3 +291,11 @@ test('#6484: a link row is heard at its ends, as loud as at the nearest; unknown
   assert.equal(endsGain([], E, 0, 0, 0, 24, 0.7), 0, 'no player: heard nowhere');
   assert.equal(endsGain(null, E, 0, 0, 0, 24, 0.7), null);
 });
+
+test('#6832: a tune row whose piece is a state field\'s is a tune spec, not the generic music loop', () => {
+  const [spec] = specsOf({ components: {}, make: { args: { looks_table: [linkRow] } } } as never);
+  assert.equal(spec.kind, 'music');
+  assert.equal(spec.tune_from, 'tune');
+  assert.equal(spec.mood, undefined);
+  assert.equal(spec.when, undefined);
+});

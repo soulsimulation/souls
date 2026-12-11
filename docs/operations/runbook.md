@@ -1,10 +1,11 @@
 # Runbook
 
-Current production is root-only `https://soul.game`; internal service/data names are unchanged. Legacy-stage
-sections describe the former deployment and do not apply to the current public host. Check the release owner’s
-approved runsheet before any mutation; see [release topology](../release.md#current-production-topology).
+The launcher's commands on production (`https://soul.game`): the page, the home page and its world list, sign-in, the
+site switches and the launcher stage's backups. Every world runs on the new engine; a world's health, restarts,
+deploys and restores are in [the new engine's runbook](../../v2/docs/runbook/README.md). Check the release owner's
+approved runsheet before any mutation.
 
-Commands for the running site. They run on the production host as root unless noted; from elsewhere, prefix them
+Commands for the launcher. They run on the production host as root unless noted; from elsewhere, prefix them
 with `ssh "$SIM_DEPLOY_USER@$SIM_DEPLOY_HOST"` (the same target the release scripts read from `deploy.env`). Stage names, paths and units are
 described in [operations](../operations.md); releases are in [release](../release.md).
 
@@ -20,14 +21,13 @@ P=$(sed -n 's/.*--port \([0-9]*\).*/\1/p' /etc/sim-worlds/production.conf)
 ```sh
 curl -fsS https://soul.game/__sim/healthz           # public: build, worlds, running, hostOk
 curl -fsS http://127.0.0.1:$P/__sim/healthz            # loopback: also the host numbers
-curl -fsS http://127.0.0.1:$P/w/<slug>/healthz         # one world
 systemctl is-active sim-worlds@production caddy
 systemctl list-timers 'sim-worlds-*'
 ```
 
 A single response proves reachability only; repeat a world's healthz after a short interval to see its clock advance.
 `hostOk: false` comes with short `hostCodes`; the details are in `<data>/host-health.json` and `host-health.log`.
-The site owners' page is `https://soul.game/__sim/health`.
+A world's own health is the new engine's: `bash v2/tools/ops/world-health.sh <world>`.
 
 ## Logs
 
@@ -44,8 +44,8 @@ node $R/tools/world-launcher/op.mjs audit --port $P --base / [--slug <slug>]
 - `systemctl reload sim-worlds@<stage>` hands every running world over to a fresh launcher from the current release
   without closing the port (see [release](../history/release-until-0.157.md#activation-and-handover)).
 - `systemctl restart sim-worlds@<stage>` restarts everything; needed after changing the unit or the stage's settings
-  file. Each world saves a snapshot on SIGTERM and resumes from it.
-- Pairing codes and pending approvals are held in memory; after a restart an agent may need to retry them.
+  file. Neither stops a world: worlds are the new engine's units
+  ([stop and start a world](../../v2/docs/runbook/world-restarting.md#held-only-when-no-retry-can-help)).
 
 ## World operations
 
@@ -58,10 +58,8 @@ refused). Every call is an audit row.
 | `set-unlisted --slug <s> --unlisted true\|false` | Hide from or show in the public list (still served at its URL) |
 | `set-claimable --slug <s> --claimable false` | A world without a god that nobody may claim |
 | `archive-world --slug <s> [--reason]` / `list-archive` / `restore-world --id <id>` | Stop and move a world to `<data>/archive/`, or put it back; nothing is deleted |
-| `register-fork` / `remove-fork` | Serve or stop an old-world fork (legacy stage) |
-| `set-test`, `soul-*`, `god-pending`, `god-approve` | TEST Souls and the probe god on worlds flagged test only |
 
-All take `--port <port>` and `--base /` for production (no `--base` on legacy).
+All take `--port <port>` and `--base /`.
 
 A moved world's static views (`v2-switch.mjs --static`) go in `/srv/sim-worlds-data/production/<slug>-static`, the
 one folder the launcher unit lets it write; the switch refuses any other system folder (`v2-switch.static-not-writable`).
@@ -129,19 +127,8 @@ node $R/tools/world-launcher/deploy/backup-restic.mjs restore <stage> <latest|YY
 snapshot, use its id from `list`.
 
 Restore refuses a non-empty directory, lays it out like `/srv/sim-worlds-data/<stage>` and quick-checks every
-database (exit 1 if any is bad). To boot one restored world on any machine:
-
-```sh
-ENABLE_WORLD_ENGINE=1 SOUL_LIFECYCLE=1 node tools/god-skill/dev-world.mjs <slug> <port> --data <dir>/worlds/<slug>
-```
-
-`SOUL_LIFECYCLE=1` is what the launcher sets; without it a production world's history refuses the engine.
-
-To put a world's data back live: stop the stage, move the world's `sim.db` aside (keep it), copy the restored one in,
-delete the world's `snapshot-epoch` (so the edge never serves the pre-restore snapshot, `apps/server/src/edge-snapshot.ts`),
-`chown simworlds:simworlds`, start the stage. The same goes for a `sim.db` taken from a release backup or an hourly
-`backup-*.db` copy: delete `snapshot-epoch` whenever an older `sim.db` goes back live. Restoring data discards events accepted since the snapshot, so do it only
-for real data loss. Tests: `node --test tools/world-launcher/backup-restic.test.mjs` (skips without restic).
+database (exit 1 if any is bad). Tests: `node --test tools/world-launcher/backup-restic.test.mjs` (skips without
+restic).
 
 **CDN purges** (behind the CDN, [cache rule](cdn.md#the-cache-rule)): parts, uploads and art are immutable for a year at
 the edge, and the origin's later refusal never reaches copies already there. Purge by prefix `soul.game/w/<slug>/` where
@@ -184,7 +171,7 @@ node $R/tools/world-launcher/deploy/backup-restic.mjs restore production <id> <e
 RESTIC_REPOSITORY="$SIM_BACKUP_OFFSITE" node $R/tools/world-launcher/deploy/backup-restic.mjs restore production latest <empty dir>
 ```
 
-Then boot one world from it as above. Tests: `node --test tools/world-launcher/backup-hourly.test.mjs` (a local
+Tests: `node --test tools/world-launcher/backup-hourly.test.mjs` (a local
 directory stands in for the off-site bucket; skips without restic).
 
 Release backups (`ship.sh` step `backup`) are separate: row-verified compact copies in
@@ -192,32 +179,9 @@ Release backups (`ship.sh` step `backup`) are separate: row-verified compact cop
 copies have none). `deploy/retention.sh` lists and prunes old ones, newest first by the date and time in the name, dry
 run by default ([release](../history/release-until-0.157.md#retention)).
 
-## Legacy stage
-
-The legacy stage serves the three original worlds (`eden`, `mars`, `littlemartians`) at `/w/<key>` and the root web
-build's world list at `/`, on the current release. Its launcher runs with `--old-worlds-root`: only old-world forks
-(`tools/world-launcher/fork-world.mjs`), root paths routed as the original site had them, and no world creation
-(`--create-limit 0`). Unit `sim-worlds@legacy`, settings `/etc/sim-worlds/legacy.conf`, data
-`/srv/sim-worlds-data/legacy` (`worlds/<key>/sim.db`, `forks/{descriptors,artifacts,accounts.sqlite}`).
-
-- **Releases:** `release.sh legacy` uploads `we-<sha12>-root` with `FILES.sha256` and never activates it; `ship.sh`
-  activates it after production. By hand:
-
-  ```sh
-  L=/srv/sim-old/releases/we-<sha12>-root
-  (cd $L && sha256sum -c --quiet FILES.sha256) && bash $L/tools/world-launcher/deploy/activate.sh legacy $L --reload
-  ```
-
-  Do not move the stage link yourself; activate.sh records `legacy.previous` for its rollback.
-- **Stage settings:** `/etc/sim-worlds/legacy.conf` and the legacy memory drop-in come back with every snapshot in
-  `host-config/` ([disaster recovery](disaster-recovery.md#3-secrets-and-settings)). The stage's world forks are
-  registered once and are not claimable; releases never re-register them.
-- **Redirect switch** (off by default): `<data>/redirects.json`, re-read when it changes
-  (`tools/world-launcher/redirects.mjs` documents the format): `enabled`, an optional `home` for `/`, and a target path
-  per original world. Only page loads of `/`, `/w/<key>` and `/w/<key>/` get a 302; agents, the API and live viewers
-  keep the original world, and `?stay=1` always opens it. Check that each target answers 200 before turning it on.
-
 ## After a reboot
 
-Check `systemctl is-active caddy sim-worlds@production sim-worlds@legacy` and the timers. Caddy can start before the
+Check `systemctl is-active caddy 'sim-worlds@*' souls-directory souls-origin souls-agents` and the timers;
+then each world's state with `bash v2/tools/ops/world-health.sh <world>`
+([a world restarting](../../v2/docs/runbook/world-restarting.md)). Caddy can start before the
 network it binds to is ready on a host that also runs Docker; restart it if it is not active.

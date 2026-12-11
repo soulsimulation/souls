@@ -2,20 +2,22 @@
 // rating, O5, what more was wanted) comes from the Reviewer's session call. Heuristics are named in `basis`.
 import { rng } from '../lib/hash.mjs';
 import { xz } from './run.mjs';
+import { requestIntents } from './oracles.mjs';
 
 const ms = (iso) => (iso ? Date.parse(iso) : null);
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const verb = (cap) => String(cap ?? '').split(/[:.]/)[0].toLowerCase();
 const entropy = (labels) => { const n = labels.length; if (!n) return 0; const c = {}; labels.forEach((l) => { c[l] = (c[l] ?? 0) + 1; }); return -Object.values(c).reduce((s, k) => s + (k / n) * Math.log2(k / n), 0) || 0; };
 
-/** All samples (deduped by soul+time) and receipts (deduped by id) seen in the run. */
+/** All stream samples (deduped by soul+time) and the receipts of every request's intents seen in the run. */
 export function gather(run) {
   const seen = new Set(); const samples = [];
   const add = (s, soulId) => { const id = s.soulId ?? soulId; const k = `${id}@${s.t}`; if (!id || seen.has(k)) return; seen.add(k); samples.push({ ...s, soulId: id, ms: ms(s.t), p: xz(s.pos) }); };
-  (run.session?.samples ?? []).forEach((s) => add(s));
   run.evidence.forEach((e) => (e.samples ?? []).forEach((s) => add(s, e.soulId)));
   const rs = new Map();
-  [...(run.session?.receipts ?? []), ...run.evidence.flatMap((e) => (e.receipts ?? []).map((r) => ({ soulId: e.soulId, ...r })))].forEach((r) => { if (r.id && !rs.has(r.id)) rs.set(r.id, { ...r, ms: ms(r.startedAt) }); });
+  // the world's receipt of each intent a Soul sent (the seat's command log), as {id, soulId, capability: verb:target, phase}
+  run.evidence.flatMap((e) => requestIntents(run, e).map((r) => ({ id: `${e.seat}-${r.sequence}`, soulId: e.soulId, capability: `${r.verb}:${r.target ?? ''}`, phase: r.phase, startedAt: r.acceptedAt ?? r.endedAt })))
+    .forEach((r) => { if (!rs.has(r.id)) rs.set(r.id, { ...r, ms: ms(r.startedAt) }); });
   return { samples: samples.sort((a, b) => a.ms - b.ms), receipts: [...rs.values()].sort((a, b) => (a.ms ?? 0) - (b.ms ?? 0)) };
 }
 

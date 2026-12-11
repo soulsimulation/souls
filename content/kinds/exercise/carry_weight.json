@@ -10,6 +10,7 @@
   },
   "geometry": { "bounds_mm": [380, 280, 240] },
   "forms": {
+    "take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": [{"step": "take"}], "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]},
     "lift": {"who": "anyone", "starts": "act", "needs": [{"need": "held_by_actor", "says": "pick_it_up"}], "steps": [{"step": "move", "move": "pump", "at": "grip"}, {"step": "move", "move": "pump", "at": "grip"}, {"step": "move", "move": "pump", "at": "grip"}], "effects": [{"change": "set", "field": "lifts", "by": 1, "event": "lifted"}]}
   },
   "motion": { "how": "one_hand" },
@@ -23,7 +24,9 @@
     "exercise": "exercise",
     "weight": "weight",
     "kettlebell": "kettlebell",
-    "pick_it_up": "Pick the weight up first, then lift it."
+    "pick_it_up": "Pick the weight up first, then lift it.",
+    "howto_lift": "Take the weight in one hand, then lift it."
   },
-  "card": { "text": "card", "category": "exercise", "synonyms": ["weight", "kettlebell"] }
+  "card": { "text": "card", "category": "exercise", "synonyms": ["weight", "kettlebell"] },
+  "howtos": {"lift": {"text": "howto_lift", "steps": [{"form": "take"}, {"form": "lift"}]}}
 }

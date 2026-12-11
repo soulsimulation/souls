@@ -1278,6 +1278,18 @@ fn solids_with_tops(
     Ok(())
 }
 
+/// The box under the seats or the top of node `h` ([`under_slots`]), in its own frame, from its own boxes as they stand
+/// level: `[x0, z0, x1, z1]` and its height span, µm. None where it has none.
+pub fn under_top(tree: &Tree, h: Handle) -> Option<([i64; 4], i64, i64)> {
+    let fields = tree.node(h)?.fields();
+    let legs: Vec<_> = replica::kinds::solid::now(fields, Vec3::ZERO, Quat::IDENTITY)
+        .ok()?
+        .into_iter()
+        .map(|s| (s.ring, s.y0, s.y1))
+        .collect();
+    under_slots(tree, h, &legs)
+}
+
 /// The box under the seats or the top of node `h`, in its own frame: `[x0, z0, x1, z1]` and its height span, µm. A
 /// thing's boxes are its parts at least 0.3 m tall (kit/2's colliders), so a bench's are its end legs and a table's
 /// its four legs: its seat plank or its top blocks nothing, and a body walked to it would stand inside it. So a thing

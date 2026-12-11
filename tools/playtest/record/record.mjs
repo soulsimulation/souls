@@ -86,7 +86,7 @@ const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').r
 /** The battery item an owner message is (its words, ignoring case and punctuation), or null. */
 export const itemFor = (battery, text) => (battery?.items ?? []).find((it) => norm(it.instruction) === norm(text)) ?? null;
 
-/** #1752's `observe` from an observer snapshot (observer/world-truth.mjs projectSoul). */
+/** #1752's `observe` from an observer snapshot ({place, posture, activity, receipts}). */
 export const obsOf = (snap) => ({ placeIds: snap?.placeIds ?? (snap?.place ? [snap.place] : []), place: snap?.place ?? null, posture: snap?.bodyPosture ?? null, activity: snap?.activity ?? null, receipts: snap?.receipts ?? [] });
 
 /** The instruction windows of one seat: each owner request (an evidence pack) from its sending to the next one's, or to
@@ -154,15 +154,17 @@ export async function finishRunRecord({ runDir, seats, scenario = {}, world = {}
     const out = join(runDir, 'seats', s.id, 'record');
     const evidence = evidenceAll.filter((e) => e.seat === s.id);
     const span = evidence.map((e) => Date.parse(e.sentAt)).filter(Number.isFinite);
-    const c = existsSync(join(out, 'manifest.json')) ? { ok: true, reused: true } : await collect({ folder: s.folder, out, claudeDirs });
-    log(`seat ${s.id}: record ${c.ok ? `collected (${c.records ?? '?'} records, ${c.transcripts ?? '?'} transcripts)` : `NOT collected: ${c.error}`}`);
+    // A new-engine seat has no old client folder to collect (#7806): its record is the new client's own command log.
+    const c = !s.folder ? { ok: true, commands: s.commands && existsSync(s.commands) ? s.commands : null }
+      : existsSync(join(out, 'manifest.json')) ? { ok: true, reused: true } : await collect({ folder: s.folder, out, claudeDirs });
+    log(`seat ${s.id}: record ${!s.folder ? `is the new client's command log (${c.commands ? relative(runDir, c.commands) : 'none written'})` : c.ok ? `collected (${c.records ?? '?'} records, ${c.transcripts ?? '?'} transcripts)` : `NOT collected: ${c.error}`}`);
     const rows = recordRows(join(out, 'client')), trace = traceFromRecord(rows);
-    const catalog = catalogIndex(readJson(join(s.runtime ?? s.folder, 'world-catalog.json'))?.catalog ?? null);
+    const catalog = s.runtime ?? s.folder ? catalogIndex(readJson(join(s.runtime ?? s.folder, 'world-catalog.json'))?.catalog ?? null) : null;
     const turns = readJsonl(join(s.dir, 'turns.jsonl')), transcript = readJsonl(join(s.dir, 'transcript.jsonl'));
     const v = readJson(join(out, 'versions.json')), client = { cli: v?.client?.file?.version ?? v?.client?.recorded?.[0] ?? null, skill: v?.skill?.[0]?.version ?? null };
     for (const win of windowsOf(evidence)) episodes.push({ seatId: s.id, ...measureWindow({ win, trace, server, rows, turns, transcript, battery, catalog }), client });
     const personaDir = join(runDir, 'personas', s.id);
-    index.seats.push({ id: s.id, soulId: s.soulId ?? null, bundle: c.ok ? relative(runDir, out) : null, bundleError: c.ok ? null : c.error, records: rows.length, worldCalls: trace.length,
+    index.seats.push({ id: s.id, soulId: s.soulId ?? null, bundle: c.commands ? relative(runDir, c.commands) : c.ok && s.folder ? relative(runDir, out) : null, bundleError: c.ok ? null : c.error, records: rows.length, worldCalls: trace.length,
       harness: { turns: relative(runDir, join(s.dir, 'turns.jsonl')), transcript: relative(runDir, join(s.dir, 'transcript.jsonl')), listen: existsSync(join(s.dir, 'listen.jsonl')) ? relative(runDir, join(s.dir, 'listen.jsonl')) : null },
       persona: existsSync(personaDir) ? { transcript: existsSync(join(personaDir, 'turns.jsonl')) ? relative(runDir, join(personaDir, 'turns.jsonl')) : null, decisions: existsSync(join(personaDir, 'decisions.jsonl')) ? relative(runDir, join(personaDir, 'decisions.jsonl')) : null, requests: existsSync(join(personaDir, 'requests.jsonl')) ? relative(runDir, join(personaDir, 'requests.jsonl')) : null } : null,
       evidence: evidence.map((e) => `evidence/${e.requestId}.json`), window: span.length ? { first: new Date(Math.min(...span)).toISOString(), last: new Date(Math.max(...span)).toISOString() } : null });

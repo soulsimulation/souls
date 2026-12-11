@@ -21,7 +21,7 @@ export type SoundKind =
   | 'water' | 'stream' | 'fire' | 'wind' | 'creak' | 'birds' | 'bell' | 'hum' | 'engine' | 'chime' | 'frogs' | 'music'
   | 'waves' | 'crickets' | 'chatter' | 'footsteps' | 'leaves' | 'flag' | 'waterfowl' | 'bees' | 'kettle';
 /** `tune` / `mood` (SA-D7): a music spec from a looks-table sound row that plays notes from content/tunes (sound.ts playTunes), not a loop. */
-export type SoundSpec = { kind: SoundKind; radius: number; volume: number; when?: string; mode?: 'loop' | 'change'; variant?: number; tune?: string; mood?: string };
+export type SoundSpec = { kind: SoundKind; radius: number; volume: number; when?: string; mode?: 'loop' | 'change'; variant?: number; tune?: string; mood?: string; tune_from?: string };
 export type Source = 'object' | 'ambient' | 'resident' | 'visitor';
 /** `cloud`: pts is a set of separate points (a cluster of trees); the distance is to the nearest one. */
 /** `follow`: an ambience that goes where the listener goes (the sea along a shore): heard at its level wherever the
@@ -85,7 +85,8 @@ function tableSpecs(def: unknown): SoundSpec[] {
     if (r.do !== 'sound' || r.event !== undefined || typeof r.field !== 'string' || !Number.isInteger(r.reach_mm)) continue;
     const loud = Math.max(0, ...Object.values(r.at ?? {}).concat(r.to ?? []).filter((v): v is number => typeof v === 'number')) / 1000;
     const radius = Math.max(1, Math.min(120, (r.reach_mm as number) / 1000)), volume = Math.min(1, loud);
-    if (r.sound === 'tune') out.push({ kind: 'music', radius, volume, mode: 'loop', ...(r.tune !== undefined ? { tune: r.tune } : { mood: r.mood }) });
+    // #6832: a tune names its tune, its mood or the field its piece is from (`tune_from`)
+    if (r.sound === 'tune') out.push({ kind: 'music', radius, volume, mode: 'loop', ...(r.tune !== undefined ? { tune: r.tune } : r.tune_from !== undefined ? { tune_from: r.tune_from } : { mood: r.mood }) });
     else if (isKind(r.sound) && r.at && Object.keys(r.at).every((k) => k === 'true' || k === 'false') && r.at.false === 0 && Number(r.at.true) > 0) out.push({ kind: r.sound, radius, volume, mode: r.mode === 'once' ? 'change' : 'loop', when: r.field });
   }
   return out;

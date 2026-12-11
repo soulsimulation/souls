@@ -314,7 +314,8 @@ jobs:
     # receipts_only ends at the receipts (#2262); a real ship needs them clean, a dry run (no-switch) does not check them first.
     # #5829: with v2, only once Engine v2 has moved, so the new page is probed and walked against the origin it needs.
     if: ${{ !cancelled() && !inputs.receipts_only && !inputs.feed_only && !inputs.eyes_only && needs.preflight.result == 'success' && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')) && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')) }}
-    runs-on: ubuntu-latest
+    # ubuntu-24.04, not ubuntu-latest: on 26.04 `playwright install --with-deps` fails, its apt font packages are gone.
+    runs-on: ubuntu-24.04
     timeout-minutes: 240   # setup + the 20-min eyes wait + ship.sh + the 45-min verdict wait + margin, so the verdict and its rollback line always print
     environment: production
     permissions:
@@ -897,7 +898,8 @@ jobs:
   look:
     needs: [preflight, ship, v2-move]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.eyes_only || (needs.ship.result == 'success' && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')))) }}
-    runs-on: ubuntu-latest
+    # ubuntu-24.04, not ubuntu-latest: on 26.04 `playwright install --with-deps` fails, its apt font packages are gone.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: production
     permissions:

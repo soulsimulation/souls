@@ -1196,6 +1196,50 @@ pub(crate) fn added_kinds(
     out
 }
 
+/// Exact release-marker bindings (#7848), from the entries handed to this start's Rules. A marker with no
+/// admitted revision, multiple revisions, or authored bytes never borrows a plain-name entry.
+fn served_kind_bindings(
+    built: &Built,
+    definitions: Vec<(String, bool)>,
+    fresh: &[Name],
+    entries: &[(String, Json)],
+) -> Json {
+    let mut names = BTreeMap::<String, Vec<(String, bool)>>::new();
+    for (full, empty) in definitions {
+        names
+            .entry(plain(&full).to_owned())
+            .or_default()
+            .push((full, empty));
+    }
+    for full in fresh {
+        names
+            .entry(plain(full.as_str()).to_owned())
+            .or_default()
+            .push((full.as_str().to_owned(), true));
+    }
+    let bindings = names
+        .into_iter()
+        .filter_map(|(name, revisions)| {
+            let [(full, true)] = revisions.as_slice() else {
+                return None;
+            };
+            if !built.rules.kinds.contains_key(full) || built.anew.contains(full) {
+                return None;
+            }
+            let mut found = entries.iter().filter(|(k, _)| k == &name);
+            let (_, entry) = found.next()?;
+            if found.next().is_some() {
+                return None;
+            }
+            Some((full.clone(), entry.clone()))
+        })
+        .collect();
+    Json::Obj(vec![
+        ("format".into(), Json::Str("souls-kind-bindings/1".into())),
+        ("bindings".into(), Json::Obj(bindings)),
+    ])
+}
+
 /// The resting geometry a world records at start-up for a thing that has none (`Engine::resting_geometry`, #7101),
 /// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
 /// canonical starting replica, the log mark and the checkpoint selection stay as they are.
@@ -4364,6 +4408,15 @@ fn serve(args: &[String]) -> R<()> {
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
     // rules as they are now, a changed added kind at the world's revision included.
     let mut define = added_kinds(&mut built, &town.tree, &kinds);
+    let kind_bindings = served_kind_bindings(
+        &built,
+        replica::kinds::defined::nodes(&town.tree)
+            .into_iter()
+            .map(|(_, full, bytes)| (full, bytes.is_empty()))
+            .collect(),
+        &define,
+        &kinds,
+    );
     // #7309: the activities a creator defined in the world, made as the entries' are, by the same reading; each pinned
     // by a definition of its own at the first tick when the world has none yet (a restart finds the one written then).
     // #7320: every revision's activity is known (one started under an older revision runs on after a restart); the
@@ -4737,6 +4790,15 @@ fn serve(args: &[String]) -> R<()> {
         });
     }
     let kinds_path = dir.join("world.kinds");
+    let kind_bindings = kind_bindings.to_json();
+    // The generated text attests this complete record. Older worldd regenerates the text without this annotation,
+    // so rollback cannot leave a newer gateway serving a stale binding file. Mixed writes are withheld.
+    built.kinds_text.push_str(&format!(
+        "# souls-kind-bindings {}\n",
+        to_hex(&sha256(kind_bindings.as_bytes()))
+    ));
+    view_out::write_whole(&dir.join("kind-bindings.json"), kind_bindings.as_bytes())
+        .map_err(refusal)?;
     // Whole or not at all: a fork's kept lines are its only copy of a pinned revision a later build makes otherwise.
     view_out::write_whole(&kinds_path, built.kinds_text.as_bytes()).map_err(refusal)?;
     // The activities as this start serves them, which the gateway hands out with the entries (`activities.json`).
@@ -4887,6 +4949,8 @@ fn serve(args: &[String]) -> R<()> {
         ..
     } = public_start;
     stamp("before replay");
+    #[cfg(debug_assertions)]
+    test_part_barrier(&mut cfg);
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
@@ -4905,6 +4969,8 @@ fn serve(args: &[String]) -> R<()> {
     // The log's compactor (#3837): the bytes every reader has passed go back to the disk.
     let stream_floor = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let (shipped, archive_floor) = off_floors.map_or((None, None), |(m, a)| (Some(m), a));
+    // #5487: the sleep watch reads how far shipping has come.
+    let ship_mark = shipped.clone();
     watch_disk(dir.clone(), shipped.is_some());
     crate::compactor::spawn(
         log_path.clone(),
@@ -4971,6 +5037,9 @@ fn serve(args: &[String]) -> R<()> {
     };
     // O2 (0.133 S3b): the sleep watch asks the public stream to say the world is still until its next due change.
     let (sleep_tx, sleep_rx) = channel::<crate::sleep::Ask>();
+    // #5487: the public stream's backup, once started, which the sleep watch waits on before an alarm.
+    let backup_drain: Arc<std::sync::Mutex<Option<view_out::BackupDrain>>> = Arc::default();
+    let backup_set = Arc::clone(&backup_drain);
     // Shipping/archive delivery remains independent of a stopped public observer.
     std::thread::Builder::new()
         .name("synced".into())
@@ -5106,6 +5175,7 @@ fn serve(args: &[String]) -> R<()> {
                     cleanup_store,
                     Box::new(|state| measures::BACKUP.backup(&state)),
                 )?;
+                *backup_set.lock().unwrap_or_else(|p| p.into_inner()) = writer.drainer();
                 // From here each part's files are written, synced and named on a thread beside this one, in the order
                 // cut, while this one cuts the next (2 Dec: at 1,000 agents this thread was busy 98 % of its time, most
                 // of it waiting on those syncs, and viewers fell minutes behind). Its queue: `stream_files`.
@@ -5318,6 +5388,8 @@ fn serve(args: &[String]) -> R<()> {
             STARTED.get().map_or(0, |t| {
                 i64::try_from(t.elapsed().as_micros()).unwrap_or(i64::MAX)
             }),
+            ship_mark,
+            backup_drain,
         );
     }
     for stream in listener.incoming().flatten() {
@@ -5325,6 +5397,59 @@ fn serve(args: &[String]) -> R<()> {
         std::thread::spawn(move || answers::serve(door, stream));
     }
     Ok(())
+}
+
+/// A debug build's deliberate crash cut, as the clock-step and shipping-panic test injections are.
+/// The isolated test parent writes the exact [activity, intent, actor] request, observes successful
+/// native preparation, then kills this process. There is deliberately no timeout that commits it.
+#[cfg(debug_assertions)]
+fn test_part_barrier(cfg: &mut Config) {
+    let Some(dir) = std::env::var_os("WORLDD_TEST_PART_BARRIER").map(PathBuf::from) else {
+        return;
+    };
+    cfg.test_part_checked(move |ready, maps_prepared| {
+        if ready.step != worldd::assembly::Step::GenericLanding || !maps_prepared {
+            return;
+        }
+        let Some((intent, actor)) = ready.by else {
+            return;
+        };
+        let expected = Value::Array(vec![
+            ready.activity.to_value(),
+            intent.to_value(),
+            actor.to_value(),
+        ]);
+        let bytes = loop {
+            match std::fs::read(dir.join("request")) {
+                Ok(bytes) => break bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Err(e) => panic!("part barrier request: {e}"),
+            }
+        };
+        if decode(&bytes).expect("part barrier request encoding").value != expected {
+            return;
+        }
+        let acknowledgment = encode(&Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Text(Name::new("GenericLanding").expect("fixed test step")),
+            ),
+            (2, expected),
+            (3, Value::Uint(1)), // successful PreparedMaps, before Event::Part
+        ])))
+        .expect("part barrier ack encoding");
+        let mut ack = std::fs::File::create(dir.join("prepared.tmp")).expect("part barrier ack");
+        ack.write_all(&acknowledgment)
+            .expect("part barrier ack bytes");
+        ack.sync_all().expect("part barrier ack durable");
+        std::fs::rename(dir.join("prepared.tmp"), dir.join("prepared"))
+            .expect("part barrier ack published");
+        loop {
+            std::thread::park();
+        }
+    });
 }
 
 /// How long a served test's clock waits for the intents a run names before it runs without them (#6999).
@@ -8270,6 +8395,68 @@ mod header_tests {
             "the header's kind's revision stays unmade"
         );
         assert!(!b.rules.kinds.contains_key(&h3));
+    }
+
+    #[test]
+    fn release_bindings_keep_runtime_entries_at_exact_new_and_adopted_pins() {
+        let mut b = built();
+        let kind = b
+            .rules
+            .kinds
+            .values()
+            .find(|k| k.owner == "thing")
+            .unwrap()
+            .clone();
+        let names = ["eden:party", "eden:indexing_head"];
+        let entries: Vec<_> = names.iter().map(|name| ((*name).to_owned(), json::parse(&format!(
+            r#"{{"format":"souls-entry/1","kind":"{name}","forms":{{"current_only":{{}}}}}}"#)).unwrap())).collect();
+        let pins: Vec<_> = names.iter().map(|name| pin(name, 5)).collect();
+        for full in &pins {
+            b.rules.kinds.insert(full.clone(), kind.clone());
+        }
+        let fresh: Vec<_> = pins.iter().map(|p| Name::new(p).unwrap()).collect();
+        let record = served_kind_bindings(&b, vec![], &fresh, &entries);
+        for (full, (_, entry)) in pins.iter().zip(&entries) {
+            assert_eq!(record.get("bindings").unwrap().get(full), Some(entry));
+        }
+        let old = pin(names[0], 7);
+        b.rules.kinds.insert(old.clone(), kind);
+        renamed(&mut b, &BTreeMap::from([(pins[0].clone(), old.clone())]));
+        let adopted = served_kind_bindings(&b, vec![(old.clone(), true)], &[], &entries);
+        assert_eq!(
+            adopted.get("bindings").unwrap().get(&old),
+            Some(&entries[0].1)
+        );
+        assert!(adopted.get("bindings").unwrap().get(&pins[0]).is_none());
+        // Later edits of ordinary files cannot change the record's embedded rules.
+        let mut changed = entries.clone();
+        changed[0].1 = json::parse(r#"{"forms":{"wrong_only":{}}}"#).unwrap();
+        assert_eq!(
+            adopted.get("bindings").unwrap().get(&old),
+            Some(&entries[0].1)
+        );
+        for definitions in [
+            vec![(old.clone(), false)],
+            vec![(old.clone(), true), (pins[0].clone(), true)],
+        ] {
+            assert!(
+                served_kind_bindings(&b, definitions, &[], &entries)
+                    .get("bindings")
+                    .unwrap()
+                    .obj()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        b.anew.push(old.clone());
+        assert!(
+            served_kind_bindings(&b, vec![(old, true)], &[], &entries)
+                .get("bindings")
+                .unwrap()
+                .obj()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// A kind as two builds make it (#7715): this build's pin, the fork's, the fork's kept line and this build's line.
