@@ -1,3 +1,4 @@
+import { notifyAccountChanged } from '../account-refresh.ts';
 // X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
 import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, pairWords, refusedLine } from './words.ts';
@@ -99,6 +100,7 @@ $('approve').onclick = async () => {
   $<HTMLButtonElement>('approve').disabled = true;
   try {
     const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true });
+    if (status === 200) notifyAccountChanged();
     $('said').textContent = status === 200 ? request ? 'Approved. This computer can now connect to your account.' : words.approved
       : refusedLine(body.refused);
   } catch (e) { $('said').textContent = (e as Error).message; }
