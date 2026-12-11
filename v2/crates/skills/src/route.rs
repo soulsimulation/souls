@@ -9,7 +9,9 @@
 //!   below a tenth of free speed, and sideways; the sum never exceeds free speed.
 //! - **Its own space** (#4215). Under the push, a hard guard: over a tick a walker closes on each body near it by at
 //!   most half the gap beyond two radii ([`ROOM`] each), and not at all when already inside; the other keeps its own
-//!   half, so no step ends inside another body's space. A step the guard holds is a wait, never a jump. Under the
+//!   half, so no step ends inside another body's space. A step the guard holds is a wait, never a jump. While the
+//!   mover slides it along an edge, its whole speed keeps within each bound, since a slide may turn it any way
+//!   (#6719). Under the
 //!   ladder's shoulder turn the still bodies the world names keep one radius and [`SLACK`], not two (E16), so one
 //!   standing in the only way never walls a walker in; it squeezes past, one radius off.
 //! - **A way round** (A2-2). Held [`DETOUR_AFTER`] ticks by a body standing ahead (seen at rest [`STANDING`] ticks),
@@ -18,7 +20,8 @@
 //!   ahead (two bodies at least two spaces apart) or past its end: sideways to before it, then through, each leg
 //!   straight and clear. Hemmed in, it steps back (half as far when a whole step would end too near a body) and looks
 //!   again from there. A standing body never pushes it and never makes it yield. Held a step short of a link's near
-//!   end (within [`NEAR_LINK`]), it asks to cross from there; it never stops as near as a crowd allows within
+//!   end (within [`NEAR_LINK`]), it asks to cross from there, once the carry's straight start to the end keeps the
+//!   guard's room from every body near (#6719); it never stops as near as a crowd allows within
 //!   [`MOUTH`] of where it landed from a link.
 //! - **Crossing.** At a link's near end it asks the world to carry it (`Host::cross`); a shut door is opened for it by
 //!   the world. While carried its body shows [`F_CROSSING`]; once that is gone, the next leg starts.
@@ -539,18 +542,17 @@ fn guard_by(
     if bounds.iter().any(|b| over(v, b) > 0) {
         return [0, 0];
     }
-    // Along an edge the mover slides the part of a step past it along the edge (its line `slide`): that part keeps
-    // within each bound too, so any mix of the two does (#4215, A2-2). The step keeps `keep` millionths of itself.
-    if let Some(t) = slide.map(|t| [i128::from(t[0]), i128::from(t[1])]) {
-        let tl = (t[0] * t[0] + t[1] * t[1]).isqrt().max(1);
-        let along = (v[0] * t[0] + v[1] * t[1]) / tl;
+    // Along an edge the mover slides the part of a step past it along the edge, and at a corner along another edge
+    // than the one it slid along last (#6719: a walker in a corner turned 45 degrees toward a body beside it, 31 mm
+    // nearer in one tick). A slid step is never longer than the step asked, whatever way it turns: so while the walker
+    // slides (`slide`, the edge it slid along lately), its whole speed keeps within each bound, any way it may turn
+    // (#4215, A2-2). The step keeps `keep` millionths of itself.
+    if slide.is_some() {
+        let speed = (v[0] * v[0] + v[1] * v[1]).isqrt();
         let mut keep = 1_000_000i128;
-        for (u, gap, most) in &bounds {
-            // Its speed toward the body, times the gap, and the most it may be.
-            let toward = along * ((t[0] * u[0] + t[1] * u[1]) / tl);
-            let may = most * gap;
-            if toward > may {
-                keep = keep.min(may * 1_000_000 / toward);
+        for (_, _, most) in &bounds {
+            if speed > *most {
+                keep = keep.min(most * 1_000_000 / speed);
             }
         }
         v = [v[0] * keep / 1_000_000, v[1] * keep / 1_000_000];
@@ -563,6 +565,36 @@ fn guard_by(
 fn reaches(host: &mut dyn Host, s: Vec3) -> bool {
     let body = host.body();
     matches!(host.ask(&Ask::Toward { from: body, to: s }), Some(Answer::Point(q)) if q.x == s.x && q.z == s.z)
+}
+
+/// Whether a crossing asked from `p` keeps the walk guard's room from each body `near` over the carry's straight start
+/// to the link's near end `to` (#6719): at `to`, each is at least as far as its room, or no nearer than now. The room is
+/// the guard's: two of `room` and [`SLACK`], and one of `room` and [`SLACK`] for a still body the shoulder turn names
+/// (`past`) or one that gives way to this walker (E16, #6775). The carry is the world's, so the guard never sees it:
+/// a walker the guard held a step short of the end by a body near would otherwise be carried at it (in the crowd gate,
+/// from 324 to 269 mm in one tick).
+fn start_clear(
+    host: &dyn Host,
+    body: Id,
+    p: [i64; 2],
+    to: [i64; 2],
+    near: &[Near],
+    past: Option<&[Id]>,
+    room: i64,
+) -> bool {
+    near.iter().all(|n| {
+        let still = n.velocity.x == 0 && n.velocity.z == 0;
+        let squeezed = still
+            && (past.is_some_and(|ids| ids.contains(&n.id))
+                || host.field(n.id, F_GIVES_WAY).and_then(|v| read_id(&v).ok()) == Some(body));
+        let keep = if squeezed {
+            room + SLACK
+        } else {
+            2 * room + SLACK
+        };
+        let at = len([to[0] - n.position.x, to[1] - n.position.z]);
+        at >= keep || at >= len([p[0] - n.position.x, p[1] - n.position.z])
+    })
 }
 
 fn walk(host: &mut dyn Host, v: [i64; 2]) {
@@ -985,8 +1017,21 @@ impl Skill for Route {
             }
         }
         match leg.link {
-            // Held a step short of the end by a body standing by the mouth: it asks from there (A2-2).
-            Some(link) if (gap <= AT_LINK || (gap <= NEAR_LINK && self.short)) && !wait => {
+            // Held a step short of the end by a body standing by the mouth: it asks from there (A2-2), when the carry's
+            // straight start to the end keeps the guard's room from every body near (#6719).
+            Some(link)
+                if (gap <= AT_LINK || (gap <= NEAR_LINK && self.short))
+                    && !wait
+                    && start_clear(
+                        &*host,
+                        body,
+                        [p.x, p.z],
+                        [leg.to.x, leg.to.z],
+                        &near,
+                        past.as_deref(),
+                        self.room,
+                    ) =>
+            {
                 self.mark(host, body, None);
                 walk(host, [0, 0]);
                 host.cross(link, self.speed);
