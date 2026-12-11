@@ -1315,7 +1315,7 @@ fn own_solids(v: &Json) -> Result<Value, Why> {
     Ok(Value::Array(out))
 }
 
-/// A placed thing's slots field (field 13, `[[n, x, y, z, yaw mdeg, capacity, hang drop, places...]]` mm, the thing's frame) for a kind of
+/// A placed thing's slots field (field 13, `[[n, x, y, z, yaw mdeg, capacity, hang drop, width hangs, places...]]` mm, the thing's frame) for a kind of
 /// this record, as the import writes a seeded thing's: each slot numbered 1, 2, ... in the record's order (as the kind
 /// numbers them), at its `at_mm`, turned `yaw_mdeg` (else 0), holding `most` (else 1). A slot with no `at_mm` gives no
 /// point (a hand, a carry). `None` for a record whose slots give no point, so a stand or a bay placed live seats parts
@@ -1342,16 +1342,18 @@ pub fn slots_of(entry: &Json) -> Option<Value> {
                 int(whole(s.get("yaw_mdeg")).unwrap_or(0)),
                 int(whole(s.get("most")).unwrap_or(1)),
             ];
-            // #7748: how far below its place the middle of what hangs in it is (half the depth it fits, 0 when nothing
-            // hangs), then its places, three by three, when it names them (`sim::ground::scene::slot_spot`).
+            // #7748: what hangs in it hangs by its shorter side, the longer of the width and depth it fits hanging down:
+            // how far below its place its middle is (half that side, 0 when nothing hangs), and 1 when that side is the
+            // width (else 0); then its places, three by three, when it names them (`sim::ground::scene::slot_spot`).
             let hangs = matches!(s.get("hang"), Some(Json::Bool(true)));
-            let depth = s
-                .get("fits_mm")
-                .and_then(Json::arr)
-                .and_then(|f| whole(f.get(2)));
+            let fits = s.get("fits_mm").and_then(Json::arr);
+            let side = |k: usize| fits.and_then(|f| whole(f.get(k))).unwrap_or(0);
+            let (width, depth) = (side(0), side(2));
             let places = s.get("places_mm").and_then(Json::arr);
             if hangs || places.is_some() {
-                r.push(int(if hangs { depth.unwrap_or(0) / 2 } else { 0 }));
+                let down = if hangs { width.max(depth) } else { 0 };
+                r.push(int(down / 2));
+                r.push(int(i64::from(hangs && width > depth)));
                 for p in places.unwrap_or(&[]) {
                     for k in 0..3 {
                         r.push(int(whole(p.arr().and_then(|a| a.get(k)))?));

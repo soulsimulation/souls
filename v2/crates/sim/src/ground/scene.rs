@@ -1043,11 +1043,12 @@ pub fn slot_point_of(slots: &Value, n: u64) -> Option<Vec3> {
 
 /// #7748: where a thing goes in slot `n` of a thing whose slots field (`F_SLOTS`) is `slots`, as its own pose in the
 /// slot: its offset from the slot's point, µm, and its turn. The world's one choice of a place, for a creator's place, a
-/// Soul's put and a seeded holder alike: the first of the slot's places (its row's places, from its eighth value on, mm
+/// Soul's put and a seeded holder alike: the first of the slot's places (its row's places, from its ninth value on, mm
 /// in the thing's frame) that no holder stands at (`taken`, the holders' own offsets); a slot that names none has its
 /// point as its one place. In a slot whose row says what it holds hangs (its seventh value, how far below the place the
-/// middle hangs, mm), the thing is turned a quarter about its width (+x) and hung that far below. `None` when every place
-/// is taken, or the slot is not in the field.
+/// middle hangs, mm), the thing hangs by its shorter side, that far below: its depth (+z) turned down, a quarter about
+/// its width; or, when the eighth value is 1, its width (+x) turned down and its depth along the width's line (x to y,
+/// y to z, z to x). `None` when every place is taken, or the slot is not in the field.
 pub fn slot_spot(slots: &Value, n: u64, taken: &[Vec3]) -> Option<(Vec3, Quat)> {
     let (spots, turn) = slot_spots(slots, n)?;
     spots
@@ -1067,18 +1068,22 @@ pub fn slot_spots(slots: &Value, n: u64) -> Option<(Vec<Vec3>, Quat)> {
     let at = |k: usize| r.get(k).and_then(um);
     let point = Vec3::new(at(1)?, at(2)?, at(3)?);
     let drop = r.get(6).and_then(um).unwrap_or(0);
-    let places: Vec<Vec3> = match r.get(7..).filter(|p| p.len() >= 3) {
+    let width_down = r.get(7).and_then(int) == Some(1);
+    let places: Vec<Vec3> = match r.get(8..).filter(|p| p.len() >= 3) {
         Some(p) => p
             .chunks_exact(3)
             .map(|c| Some(Vec3::new(um(&c[0])?, um(&c[1])?, um(&c[2])?)))
             .collect::<Option<_>>()?,
         None => vec![point],
     };
-    let turn = if drop > 0 {
-        let [w, _, y, _] = Quat::from_yaw_mdeg(90_000).ok()?.parts();
-        Quat::new(w, y, 0, 0).ok()?
-    } else {
-        Quat::IDENTITY
+    let turn = match (drop > 0, width_down) {
+        // a third of a turn about (1, 1, 1): x to y, y to z, z to x
+        (true, true) => Quat::new(1 << 29, 1 << 29, 1 << 29, 1 << 29).ok()?,
+        (true, false) => {
+            let [w, _, y, _] = Quat::from_yaw_mdeg(90_000).ok()?.parts();
+            Quat::new(w, y, 0, 0).ok()?
+        }
+        (false, _) => Quat::IDENTITY,
     };
     let spots = places
         .into_iter()

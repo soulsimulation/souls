@@ -3996,7 +3996,7 @@ mod tests {
     use super::*;
 
     /// #7748: two linens a creator places on one laundry line stand at its first two places, not at its one point, and
-    /// hang from them (turned a quarter about their width, the top edge at the place); a third keeps its stated spot.
+    /// hang from them (the long side down, the top edge at the place); a third keeps its stated spot.
     #[test]
     fn things_placed_into_a_slot_of_several_stand_apart_and_hang() {
         use replica::edit::{Edit, Op, Ref, Spot};
@@ -4047,15 +4047,19 @@ mod tests {
             Op::Place { at, .. } => *at,
             _ => unreachable!(),
         };
-        // The line's places are 1794 mm up, its point 1500 mm: what fits it is 300 mm deep, its middle 150 mm below.
-        assert_eq!(at(1).position, Vec3::new(-600_000, 144_000, 0));
-        assert_eq!(at(2).position, Vec3::new(0, 144_000, 0));
+        // The line's places are 1794 mm up, its point 1500 mm: what fits it is 400 mm wide and 300 mm deep, so it hangs
+        // by its depth, its width turned down, its middle 200 mm below; its depth runs along the line.
+        assert_eq!(at(1).position, Vec3::new(-600_000, 94_000, 0));
+        assert_eq!(at(2).position, Vec3::new(0, 94_000, 0));
         assert_eq!(at(3).position, stated);
-        let hung = at(1)
-            .orientation
-            .rotate(Vec3::new(0, 0, 150_000))
-            .expect("turned");
-        assert!(hung.y.abs() > 149_000 && hung.z.abs() < 1_000, "{hung:?}");
+        let turn = at(1).orientation;
+        let down = turn.rotate(Vec3::new(200_000, 0, 0)).expect("turned");
+        let along = turn.rotate(Vec3::new(0, 0, 150_000)).expect("turned");
+        assert!(down.y.abs() > 199_000 && down.z.abs() < 1_000, "{down:?}");
+        assert!(
+            along.x.abs() > 149_000 && along.y.abs() < 1_000,
+            "{along:?}"
+        );
         assert_eq!(at(0).position, Vec3::ZERO);
     }
 

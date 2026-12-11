@@ -315,10 +315,10 @@ fn seeded_things_at_one_point_stand_apart_at_the_slots_places() {
     assert_eq!(
         at,
         [
-            Vec3::new(-600_000, 1_644_000, 0),
-            Vec3::new(600_000, 1_644_000, 0)
+            Vec3::new(-600_000, 1_594_000, 0),
+            Vec3::new(600_000, 1_594_000, 0)
         ],
-        "apart, each hung 150 mm below its place"
+        "apart, each hung by its long side, 200 mm below its place"
     );
     let turned = after
         .node(after.handle(first).unwrap())

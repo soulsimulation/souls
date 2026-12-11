@@ -981,7 +981,7 @@ fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
 }
 
 /// #7748: a Soul puts two cloths on one line whose slot names three places and hangs what it holds: they stand at its
-/// first two places, apart, each turned a quarter about its width and hung below its place (the world's one choice,
+/// first two places, apart, each turned a quarter about its width (its depth down) and hung below its place (the world's one choice,
 /// `ground::scene::slot_spot`); with every place taken the next put is refused `slot-occupied`.
 #[test]
 fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
@@ -1000,9 +1000,10 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
         Ok(u) => Value::Uint(u),
         Err(_) => Value::Nint(v.unsigned_abs() - 1),
     };
-    // Slot 1 at 1.5 m holds two, hangs what it holds 150 mm below its places, which are 1794 mm up, 1200 mm apart.
+    // Slot 1 at 1.5 m holds two, hangs what it holds by its depth 150 mm below its places, which are 1794 mm up,
+    // 1200 mm apart.
     let line = Value::Array(vec![Value::Array(
-        [1, 0, 1500, 0, 0, 2, 150, -600, 1794, 0, 600, 1794, 0]
+        [1, 0, 1500, 0, 0, 2, 150, 0, -600, 1794, 0, 600, 1794, 0]
             .map(mm)
             .to_vec(),
     )]);

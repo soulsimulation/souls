@@ -276,7 +276,7 @@ export function validateEntry(entry) {
       const apart = ok && new Set(s.places_mm.map(q => q.join())).size === s.most;
       if (!ok || !apart) err(`${p}.places_mm`, `kind.slot-places: a thing slot of several only: one place for each thing it admits (${s.most}), each [x, y, z] in whole millimetres, no two the same`);
     }
-    // #7748: a thing held in it hangs from its place (a cloth on a line): turned a quarter about its width, top edge at the place
+    // #7748: a thing held in it hangs from its place (a cloth on a line): its long side down, its top edge at the place
     if (s.hang !== undefined && !(s.hang === true && s.admits === 'thing')) err(`${p}.hang`, 'a thing slot only: true when what it holds hangs from its place, its top edge there');
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
