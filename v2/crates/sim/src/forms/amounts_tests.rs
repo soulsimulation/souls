@@ -2604,15 +2604,8 @@ fn i7820_body_owned_takes_reserve_the_pending_argument() {
                 }
                 let next_body = if outcome == "replace" { winner } else { loser };
                 let next = intent(next_body, 912);
-                b.ask(
-                    &entry,
-                    next_body,
-                    next_body,
-                    "lift_other",
-                    Some(thing),
-                    next,
-                )
-                .expect("cancelled boundary releases its argument");
+                start_take(&mut b, next_body, thing, next)
+                    .expect("cancelled boundary releases its argument");
                 assert!(!b.p.forms.committing(first));
                 for _ in 0..100 {
                     b.tick();
