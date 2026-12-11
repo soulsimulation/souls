@@ -309,7 +309,7 @@ export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch,
   // #7516: one exchange for the page's readers that ask within moments of each other (the owned list, the heard
   // socket, the creator's check and mailbox, each Soul's box: five at once on an owner's page load); keyed by the
   // directory and this sign-in, so another account never gets this one's grants
-  if (!watchingViews && typeof window !== 'undefined') { watchingViews = true; watchAccountChanges(() => { sharedViews = new WeakMap(); }); }
+  if (!watchingViews && typeof window !== 'undefined' && typeof document !== 'undefined') { watchingViews = true; watchAccountChanges(() => { sharedViews = new WeakMap(); }); }
   const key = `${place.directory} ${name === null ? `bearer ${bearer}` : `name ${name}`}`;
   const shared = sharedViews.get(post) ?? new Map<string, SharedView>();
   sharedViews.set(post, shared);
