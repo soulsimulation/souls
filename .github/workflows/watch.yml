@@ -22,6 +22,8 @@
 #   gh workflow run watch.yml --ref main -f mode=restarts -f since=2026-12-01T00:00:00Z   unplanned restarts since then
 #   gh workflow run watch.yml --ref main -f mode=daily                      the day's health table, in the job summary
 # The scheduled run posts one daily message at its first run on or after 07:00 UTC (#6527): its log says `"daily":1`.
+# A run more than 30 min after the last one says so first (one message, and `"silent_min"` in its log): the schedule is
+# GitHub's, and GitHub drops scheduled runs when it is busy.
 # `facts`, `restarts` and `daily` send nothing and change nothing; a world is named by its slug only when the public world list
 # has it, any other is `unlisted-<n>`.
 #

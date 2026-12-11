@@ -43,7 +43,9 @@
 // ticks on time since the last daily message, its memory against its cap, and yesterday's dollars (the look's
 // `cost_usd_day`: "not metered" with no meter, "example price" while prices.json holds no invoice, #6588); for each
 // machine the services seen down since the last daily message, the disk and the days until it is full, and the room;
-// then the same sums over the last seven days posted (KEEP_DAYS).
+// then the same sums over the last seven days posted (KEEP_DAYS). The watcher's own silence is never health: a run more
+// than SILENT_MS (30 min) after the last one tells the gap first (silence()), and the daily line says how many runs
+// there were since the last one and how long the watcher was silent.
 //
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
 //     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2] [--daily-hour 7] [--world-list <url>]
@@ -53,7 +55,7 @@
 //   node watch.mjs --instances <file> --report-since <ISO time> [--world-list <url>]    unplanned restarts, markdown
 // `--facts`, `--report-since` and `--daily` look once, send nothing and exit 2 when a look did not answer. Their text may be
 // public: a world is its slug only when the public world list (`--world-list`) has it, else `unlisted-<n>`, and
-// `world-<n>` when the list cannot be read. A run prints counts only: `{"at", "looks", "down", "sent"}`.
+// `world-<n>` when the list cannot be read. A run prints counts only: `{"at", "looks", "down", "sent", "daily", "silent_min"}`.
 // instances.json: {"instances": [{"name": "<short name>", "url": "https://<host>/ops/watch", "token_env": "<VAR>"}]}
 //   (the token, when the look asks one, is read from that environment variable, never from the file).
 // Sinks: `discord-webhook` (the delivery: a post to a Discord channel's webhook, its URL read from the file
