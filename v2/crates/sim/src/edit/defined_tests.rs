@@ -986,7 +986,7 @@ fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
 #[test]
 fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
     use crate::forms::amounts::{Cx, View};
-    use replica::effects::{Body, TransferRec};
+    use replica::effects::{Body, Cause, Effect, Envelope, Rest, TransferRec};
     use skills::form_runner::{Effect as Bound, Of};
     let mut w = W::new();
     let (_, cloth) = w
@@ -1022,7 +1022,25 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
     let rope = names[&1];
     let limits = crate::forms::amounts::Limits::default();
     let mut minter = Minter::new(Scope([0x3b; 16]));
-    let put = |thing: Id, out: &[crate::slots::Entry], minter: &mut Minter| {
+    // What is written this tick, as the world's view of it reads it (`View::out`).
+    let written = |out: &[crate::slots::Entry]| -> Vec<Effect> {
+        out.iter()
+            .map(|(node, audience, body)| Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: *audience,
+                    node: *node,
+                },
+                body: body.clone(),
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect()
+    };
+    let put = |thing: Id, out: &[Effect], minter: &mut Minter| {
         let cx = Cx {
             view: View {
                 tree: w.live.tree(),
@@ -1061,7 +1079,7 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
     };
     let mut out = put(names[&2], &[], &mut minter).expect("the first on the line");
     let first = landed(&out);
-    out.extend(put(names[&3], &out, &mut minter).expect("the second on the line"));
+    out.extend(put(names[&3], &written(&out), &mut minter).expect("the second on the line"));
     let second = landed(&out[2..]);
     assert_eq!(first.position, Vec3::new(-600_000, 144_000, 0));
     assert_eq!(second.position, Vec3::new(600_000, 144_000, 0));
@@ -1070,6 +1088,6 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
         .rotate(Vec3::new(0, 0, 150_000))
         .expect("turned");
     assert!(hung.y.abs() > 149_000 && hung.z.abs() < 1_000, "{hung:?}");
-    let no = put(names[&4], &out, &mut minter).expect_err("every place taken");
+    let no = put(names[&4], &written(&out), &mut minter).expect_err("every place taken");
     assert_eq!(no.name, "slot-occupied", "{}", no.detail);
 }
