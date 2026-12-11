@@ -250,13 +250,21 @@ refused.
   `DIRECTORYD_FIT_RESERVE_BYTES` (kept free, default 2 GiB), `DIRECTORYD_SLICE` (the slice's folder, default
   `/sys/fs/cgroup/souls.slice`).
 
-## Never held
+## Held only when no retry can help
 
-There is no start limit (`StartLimitIntervalSec=0`), no breaker and no resting state. Every failure is retried, the
-delay growing from 100 ms over 10 restarts to 29 s and staying there, for ever. A pin naming a build that is not on
-the machine fails `build.missing` (exit 78) and is retried like any other failure: put the build on the machine
+There is no start limit (`StartLimitIntervalSec=0`) and no breaker. Every failure is retried, the delay growing from
+100 ms over 10 restarts to 29 s and staying there, for ever. A pin naming a build that is not on the machine fails
+`build.missing` (exit 78) and is retried like any other failure: put the build on the machine
 (`$WORLDS_ROOT/builds/<hash>/worldd`) and the world serves at its next try, within 29 s. A planned stop or restart
 (`systemctl restart`) is no failure.
+
+The one exception (#7783) is a launch that no retry can fix. The directory may answer that it holds no record of the
+world (`pin.missing: record-missing`), or the world's archive guard may refuse it (archived, or a bad local fence).
+Either way the launcher writes `exit held: <reason>` and exits 76, and the unit does not restart it
+(`RestartPreventExitStatus=75 76`). The world is `held`, and the watcher's look lists it as trouble with that reason.
+Before #7783 such worlds looped every 29 s for ever. Bring one back by fixing the reason, for example by pinning it
+(`supervisor pin`) or restoring its record, then `bash v2/tools/ops/world-start.sh <world>`. A store that is out of
+reach with no cached copy is still `pin.missing` (exit 77) and is retried.
 
 ## The health record
 
@@ -271,8 +279,8 @@ It runs `/usr/local/lib/souls/supervisor health <world>` with `WORLDS_ROOT=/var/
 name, `supervisor health` prints every world's record. A planned stop and start: `bash v2/tools/ops/world-stop.sh
 <world>`, `bash v2/tools/ops/world-start.sh <world>`.
 
-`state` is `running`, `starting`, `restarting`, `stopped`, or `restart-loop`: started five times in five minutes
-and not serving. `count` is its starts in the last five minutes, `failures` its failures since it last served,
+`state` is `running`, `starting`, `restarting`, `stopped`, `held` (refused for good, not restarted, #7783), or
+`restart-loop`: started five times in five minutes and not serving. `count` is its starts in the last five minutes, `failures` its failures since it last served,
 `last_exit` how it last ended (`build.missing`, `build.mismatch`, `pin.missing`, `tick-stalled`, `oom-kill`,
 `watchdog`, ...) and `next_try` when the next start is due (ms; systemd's own timer decides, this is its schedule).
 Turning `restart-loop` into a message to a person is O15's.
@@ -281,7 +289,8 @@ Turning `restart-loop` into a message to a person is O15's.
 |---|---|
 | `build.missing` | the pinned build is not on this machine: stage it (O18), or pin one that is (O7) |
 | `build.mismatch` | `builds/<hash>/worldd` is not that build: put the right file there |
-| `pin.missing` | no record in the store and no cached copy: the world was never pinned here |
+| `pin.missing` | the store out of reach and no cached copy: retried until the store answers |
+| `held: …` | refused for good, not restarted (#7783): no record of the world in the directory, or it is archived; fix that, then start it |
 | `oom-kill` | the world passed its `MemoryMax`: read its last lines in `journalctl -u worldd@<world>` |
 | `tick-stalled`, `watchdog` | the clock was wedged, no tick for 15 s: K7's record of the stalled tick is in the journal |
 

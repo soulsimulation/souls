@@ -15,7 +15,6 @@ the absolute path of the mode-0600 R2 credentials file, kept outside the reposit
 | `cdn-walk.mjs`, `origin-cache.mjs` | Real-Chrome runtime check of live pages (a release step) |
 | `served-public.mjs`, `served-public.json`, `served-blobs.json`, `approved-derivatives.json` | Records of what may be published |
 | `world-scoped.mjs`, `world-scoped.json` | Per-world objects |
-| `browser-proof.mjs`, `world-scoped-proof.mjs` | Local browser proofs against stand-ins |
 | `install-key.py` | Creates the 0600 R2 credentials file read through `EDEN_ASSETS_CREDENTIALS` |
 | `worker/` | The god-uploads pull-through Worker, its tests and its post-deploy check |
 

@@ -23,7 +23,7 @@
     "put_back": {
       "who": "anyone",
       "starts": "act",
-      "takes": {"bass_guitar":{"type":"thing"}},
+      "takes": {"bass_guitar": {"type": "thing", "select": {"of": "things", "kind": "eden:bass_guitar", "in": "held", "anchor": "me", "order": "nearest", "rank": 1}}},
       "needs": [{"need":"held_by_actor","thing":{"arg":"bass_guitar"}},{"need":"slot_free","slot":"cradle"}],
       "steps": [{"step":"walk_to","point":"front"}],
       "effects": [{"change":"reparent","what":{"arg":"bass_guitar"},"into":"cradle","event":"put_the_bass_guitar_back"}]

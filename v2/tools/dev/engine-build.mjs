@@ -38,7 +38,12 @@ export function engineTrees(checkout = HERE_CHECKOUT) {
   const index = join(tmpdir(), `engine-key-${process.pid}-${Date.now()}.index`);
   try {
     const real = resolve(checkout, git(checkout, ['rev-parse', '--git-path', 'index']));
-    if (existsSync(real)) copyFileSync(real, index);
+    if (existsSync(real)) {
+      const { atime, mtime } = statSync(real);
+      copyFileSync(real, index);
+      // Git rechecks files at least as new as its index. A newer scratch timestamp hides same-second edits.
+      utimesSync(index, atime, mtime);
+    }
     const env = { GIT_INDEX_FILE: index };
     git(checkout, ['add', '-A', '--', 'v2', 'content'], env);
     return { v2: git(checkout, ['write-tree', '--prefix=v2/'], env), content: git(checkout, ['write-tree', '--prefix=content/'], env) };

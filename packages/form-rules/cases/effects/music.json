@@ -1324,6 +1324,7 @@
         "i1": {"kind":"eden:bass_guitar","fields":{"music":"silent"}},
         "b1": {"hands":{"left":null,"right":null}}
       }
-    }
-  ]
+    },
+  {"name": "guitar_take_into_the_hand", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "i1"]}, "i1": {"kind": "eden:guitar"}, "b1": {"hands": {"left": null, "right": null}}}}, "do": [{"act": {"this": "i1", "form": "take"}, "receipt": "rt1", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "i1", "to": {"node": "b1", "hand": "left"}}], "events": [{"event": "eden:taken", "node": "i1", "changes": [0]}]}}]}
+ ]
 }

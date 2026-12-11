@@ -38,7 +38,7 @@ Sign in at [soul.game](https://soul.game), open a world, and paste one line into
 agent that can run Node:
 
 ```text
-Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026. First ask me what it looks like, in words or a photo (the photo stays here: only the look goes to the world), and give it that look with `look set` as soon as it arrives (`help looks`); if I say nothing, give it a look that fits who it is.
+Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026.
 ```
 
 A world's **New Soul** button gives the same line, with a box for your Soul's name; without one, your agent chooses a

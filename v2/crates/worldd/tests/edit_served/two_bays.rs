@@ -11,7 +11,7 @@
 //! onto bay 2's (by the middle frame's ladder: no floor joins the two bays' sheets over it).
 use super::*;
 use replica::world_model::show;
-use sim::activity::carry::grips::{GRIPS, HELD, Holds};
+use sim::activity::carry::grips::{GRIPS, HELD, HOLD_HANDS, Holds};
 use sim::activity::carry::raise::{SIDE, Spec};
 use std::collections::BTreeSet;
 
@@ -275,9 +275,15 @@ struct Row {
 
 impl Row {
     fn serve(tag: &str, souls: u64) -> Row {
+        Row::serve_with(tag, souls, |_| {})
+    }
+
+    /// [`Row::serve`], with `more` writing the test's own entries into the world's entries folder before it is seeded.
+    fn serve_with(tag: &str, souls: u64, more: impl FnOnce(&Path)) -> Row {
         let d = scratch(tag);
         let plan = Plan::read();
         let facts = row_world(&d, &plan);
+        more(&d.join("entries"));
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let w = seed_entries(
             &d,
@@ -1245,4 +1251,204 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
     }
     assert_eq!(walked.len(), 4, "Soul 6 walked onto all four sheets");
     println!("E302 done in {} s", t0.elapsed().as_secs());
+}
+
+/// The phase a raise's contacts are said in, as the world says it (`engine::raise::RAISE`).
+const RAISE: &str = "souls:raise";
+
+/// A deck beam, a kind of this test's own (not a rack's part): 3.6 m long, 140 by 90 mm, its foot at its origin, raised
+/// by two and stood on end (#7757, A3); a deck joist ([`DECK_JOIST`]) joins it at its join point, so it is a standing part.
+const DECK_BEAM: &str = r#"{"format": "souls-entry/1", "kind": "mars:deck_beam", "owner": "thing",
+  "state": {
+    "hold_crew": {"n": 28, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}},
+    "carry_crew": {"n": 29, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}},
+    "raise_crew": {"n": 30, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}}},
+  "points": {"foot": {"role": "contact", "at_mm": [0, 0, 0]},
+             "join": {"role": "joint", "connector": "joist_socket", "mates": "joist_end", "at_mm": [0, 3000, 45],
+                      "yaw_mdeg": 0},
+             "grip_low": {"role": "grip", "at_mm": [0, 400, 0]},
+             "grip_high": {"role": "grip", "at_mm": [0, 3200, 0]}},
+  "geometry": {"bounds_mm": [140, 3600, 90]},
+  "children": {"crew": {"kind": "mars:carry_activity", "most": 2}},
+  "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// What joins a deck beam ([`DECK_BEAM`]): a joist, of this test's own.
+const DECK_JOIST: &str = r#"{"format": "souls-entry/1", "kind": "mars:deck_joist", "owner": "thing",
+  "state": {
+    "hold_crew": {"n": 28, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}},
+    "carry_crew": {"n": 29, "type": "int", "unit": "count", "default": 2, "audience": {"rule": "everyone"}}},
+  "links": {"joint": {"n": 1, "from": "mars:deck_beam", "most": 2, "most_per": 2, "audience": {"rule": "everyone"}}},
+  "points": {"end_l": {"role": "joint", "connector": "joist_end", "mates": "joist_socket", "at_mm": [0, 0, -1200],
+                       "yaw_mdeg": 180000},
+             "end_r": {"role": "joint", "connector": "joist_end", "mates": "joist_socket", "at_mm": [0, 0, 1200],
+                       "yaw_mdeg": 0},
+             "grip_l": {"role": "grip", "at_mm": [0, 50, -1000]},
+             "grip_r": {"role": "grip", "at_mm": [0, 50, 1000]}},
+  "geometry": {"bounds_mm": [50, 140, 2400]},
+  "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// The row's world with a deck beam ([`DECK_BEAM`]) conjured lying on open ground west of the row, its top toward −z,
+/// and Souls 1 and 2 at its raise stations (the lifter beside its top, the footer beside its foot), a crew: its raise
+/// asked, stood up on the ground at its foot. The row, the crew and the beam.
+fn deck_beam_raised(tag: &str) -> (Row, Id, Id) {
+    let mut r = Row::serve_with(tag, 2, |entries| {
+        std::fs::write(entries.join("deck_beam.json"), DECK_BEAM).unwrap();
+        std::fs::write(entries.join("deck_joist.json"), DECK_JOIST).unwrap();
+    });
+    let spec = Spec::of(&json::parse(DECK_BEAM).unwrap()).unwrap();
+    let p = Row::at(-7_000, 2_000);
+    let foot = v3(p.x, spec.half_thick, p.z);
+    let half = 759_250_125;
+    let lie = Quat::new(half, -half, 0, 0).unwrap();
+    let got = r.conjure(
+        vec![r.lying(1, "mars:deck_beam", foot, lie)],
+        "a deck beam lying",
+    );
+    let beam = got.names[&1];
+    let beside = spec.half_width + SIDE;
+    r.walk(
+        &[
+            (0, v3(foot.x + beside, 0, foot.z - spec.height)),
+            (1, v3(foot.x - beside, 0, foot.z)),
+        ],
+        "the deck beam's raise stations",
+    );
+    let crew = r.crew(0, &[1]);
+    let got = r.hands[0].act("part:raise", crew, BTreeMap::from([(1, beam.to_value())]));
+    r.ok(&got, "the deck beam raised");
+    (r, crew, beam)
+}
+
+/// Runs the row's world on until crew `crew`'s contacts say `until`, at most 60 s of the test's time.
+fn run_until(r: &Row, crew: Id, until: impl Fn(&Holds) -> bool, what: &str) {
+    let t0 = Instant::now();
+    while r.holds(crew).is_none_or(|h| !until(&h)) {
+        if t0.elapsed() > Duration::from_secs(60) {
+            r.says();
+            panic!("{what}: {:?}", r.holds(crew));
+        }
+        pass(&r.w, Duration::from_millis(50));
+    }
+}
+
+/// #7757, A3 (racks first, never racks only): a deck beam, not a rack's part, raised by two Souls. Its crew's hands
+/// are said along it at each step of the raise, then slide on to where a standing part is held, and it is held.
+#[test]
+fn a_deck_beam_is_raised_by_two_and_held_once_their_hands_are_there() {
+    let (r, crew, beam) = deck_beam_raised("deck-beam-raise");
+    run_until(&r, crew, |h| h.phase == HELD, "the deck beam never held");
+    let said: Vec<Holds> = logged(&r.w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+        .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+        .collect();
+    let raising = said.iter().filter(|h| h.phase == RAISE).count();
+    println!(
+        "deck beam: {raising} raise contacts said, then {:?}",
+        said.last()
+    );
+    assert!(
+        raising > 2,
+        "its hands are said along it as it goes: {raising}"
+    );
+    let held = said.last().unwrap();
+    assert_eq!(held.load, beam);
+    assert_eq!(held.holds.len(), 2, "both hold it");
+    for h in &held.holds {
+        assert_eq!(h.hands.map(|p| p.y), HOLD_HANDS, "standing hold");
+    }
+}
+
+/// #7757: a leave while the deck beam's crew's hands are still sliding on to the standing hold ends that slide: the
+/// leave's own contacts stand, never overwritten by the slide's (no more said in its phase), and no later contacts name
+/// #7757: a holder leaving while the crew's hands slide on to their hold. A leave is refused while the part turns
+/// (`raise.under-way`) and taken once it stands, inside the slide: the leaver's contacts go and the one left slides on
+/// to its hold; with every holder gone the slide ends and nothing is held. No contact said after names a leaver.
+#[test]
+fn a_leave_while_the_hands_settle_ends_the_slide() {
+    for all in [false, true] {
+        let (mut r, crew, _) = deck_beam_raised(if all {
+            "deck-beam-all-leave"
+        } else {
+            "deck-beam-leave"
+        });
+        run_until(&r, crew, |h| h.phase == RAISE, "the raise never began");
+        // Ask to leave each tick until the part stands: the first leave taken lands inside the 1 s slide.
+        let t0 = Instant::now();
+        let before = loop {
+            let before = logged(&r.w).len();
+            let got = r.hands[1].act("activity:leave", crew, BTreeMap::new());
+            if got.kind == 1 {
+                break before;
+            }
+            assert_eq!(
+                got.reason, "raise.under-way",
+                "a leave mid-raise waits: {got:?}"
+            );
+            assert!(
+                t0.elapsed() < Duration::from_secs(60),
+                "the part never stood"
+            );
+            pass(&r.w, Duration::from_millis(50));
+        };
+        let at = r.holds(crew).expect("contacts at the leave");
+        assert_eq!(at.phase, RAISE, "the leave lands inside the slide: {at:?}");
+        let mut gone = vec![body_of(&r.w, r.w.souls[1])];
+        if all {
+            let got = r.hands[0].act("activity:leave", crew, BTreeMap::new());
+            assert_eq!(got.kind, 1, "the last holder's leave is taken: {got:?}");
+            gone.push(body_of(&r.w, r.w.souls[0]));
+        }
+        pass(&r.w, Duration::from_secs(3));
+        // What the world said from the last leave on (the raise's own end may be said in the leave's tick, before it).
+        let said: Vec<(String, Option<Holds>)> = logged(&r.w)[before..]
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .map(|ev| {
+                let h = (ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+                    .then(|| Holds::read(&Value::Map(ev.fields.clone())))
+                    .flatten();
+                (ev.name.as_str().to_owned(), h)
+            })
+            .collect();
+        let left = said
+            .iter()
+            .rposition(|(name, _)| name == "souls:activity-left")
+            .expect("the leave is said");
+        let after: Vec<Holds> = said[left..].iter().filter_map(|(_, h)| h.clone()).collect();
+        for h in &after {
+            let who: Vec<_> = h
+                .holds
+                .iter()
+                .map(|x| (gone.contains(&x.body), x.hands[0].y))
+                .collect();
+            println!(
+                "after the leave: {} {} {:?} {who:?}",
+                h.phase, h.since, h.until
+            );
+        }
+        if all {
+            assert!(
+                after.iter().all(|h| h.phase != HELD),
+                "nobody left holds it: {after:?}"
+            );
+            let last = after.last().map_or(0, |h| h.holds.len());
+            assert_eq!(last, 0, "no holder is said once all have left: {after:?}");
+        } else {
+            for h in &after {
+                assert!(
+                    !h.holds.iter().any(|x| gone.contains(&x.body)),
+                    "no contacts name the one who left: {h:?}"
+                );
+            }
+            let held = after.last().expect("the one left is said");
+            assert_eq!(held.phase, HELD, "the one left holds it: {held:?}");
+            assert_eq!(held.holds.len(), 1);
+            let [lo, hi] = held.holds[0].hands;
+            assert_eq!([lo.y, hi.y], HOLD_HANDS, "at its hold: {held:?}");
+        }
+    }
 }

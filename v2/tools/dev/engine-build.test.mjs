@@ -37,6 +37,19 @@ test('the key is the trees of v2/ and content/ on disk, ignored files left out',
   assert.equal(git(co, 'status', '--porcelain', '--', 'v2/crates'), 'M v2/crates/a.rs', 'the checkout\'s own index is untouched');
 });
 
+test('a scratch index keeps racy file timestamps detectable', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  const co = checkout(root, 'a'), source = join(co, 'v2/crates/a.rs');
+  // Model Git's second-resolution stat check: a same-size edit shares the index's timestamp.
+  git(co, 'config', 'core.checkStat', 'minimal'); git(co, 'config', 'core.trustctime', 'false');
+  const stamp = new Date('2020-01-01T00:00:00Z');
+  utimesSync(source, stamp, stamp); git(co, 'add', '-A');
+  utimesSync(join(co, '.git/index'), stamp, stamp);
+  const before = engineKey(co);
+  writeFileSync(source, 'fn b() {}\n'); utimesSync(source, stamp, stamp);
+  assert.notEqual(engineKey(co), before, 'copying the index must not make a racy file look older than it');
+});
+
 test('a new version is built once and shared; another checkout of it builds nothing', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'engine-build-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   const saved = { ...process.env }; t.after(() => { process.env = saved; });
@@ -106,9 +119,14 @@ test('#7626: a change that keeps an old file time is still built, and only what 
   const saved = { ...process.env }; t.after(() => { process.env = saved; });
   process.env.SOULS_ENGINE_BUILDS = join(root, 'shared'); delete process.env.CARGO_TARGET_DIR; delete process.env.CARGO_BUILD_BUILD_DIR;
   const co = checkout(root, 'a'), calls = [];
+  // Keep file times separate from the wall clock: a fast stand-in build may otherwise share the same
+  // millisecond as markChanged's Date, or a sub-millisecond mtime rounded down by that Date.
+  const before = new Date('2020-01-01T00:00:00Z'), after = new Date('2020-01-01T00:00:01Z');
+  utimesSync(join(co, 'v2/crates/a.rs'), before, before);
   writeFileSync(join(co, 'v2/crates/b.rs'), 'fn b() {}\n');
   const first = engineBuild({ checkout: co, compile: cargoLike(calls) });
   assert.match(readFileSync(join(first.bin, 'worldd'), 'utf8'), /fn a\(\)/);
+  utimesSync(join(first.bin, 'worldd'), after, after);
   const bTime = statSync(join(co, 'v2/crates/b.rs')).mtimeMs;
   restoredOld(join(co, 'v2/crates/a.rs'), 'fn restored() {}\n');
   const second = engineBuild({ checkout: co, compile: cargoLike(calls) });

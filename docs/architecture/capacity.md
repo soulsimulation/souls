@@ -74,13 +74,14 @@ stuck. The rule's fault is #7479.
 **Not measured here:** a quiet machine. The timing bars on a disk of the world's own (the in-memory rungs stand in for
 one); 100 and 500 agents with the folder in memory.
 
-## Worlds per machine, 0.15x on production (#6526)
+## Worlds per machine, 0.168 on production (#6526)
 
-**Status:** the reading is not taken yet. The look (`v2/tools/ops/watch/look.mjs`) carries each world's numbers from
-the release after 0.157; the two readings follow that release, at least an hour after it, and land here and on #6526.
+**Status:** read on 10 Dec 2026, release 0.168, at 17:50 and 18:01 UTC (a Thursday), about two hours after the release
+restarted every world. Both tables are on #6526. A few Souls were connected (Eden's gateway held three).
 
 **How it is read.** Two `facts` runs of the watch workflow (`gh workflow run watch.yml --ref main -f mode=facts`), ten
-minutes apart. Each world's row has `unit` (`worldd@<world>`) and `gateway` (`souls-gateway@<world>`), each
+minutes apart; the table is in the job summary and the step's log (`gh run view <id> --log`). Each world's row has
+`unit` (`worldd@<world>`) and `gateway` (`souls-gateway@<world>`), each
 `{anon_bytes, current_bytes, peak_bytes, tasks, cpu_usec}` from that unit's own folder under the slice, and
 `held_bytes` and `in_use_bytes` from the world's health file. A stopped or sleeping world has no folder: its parts are
 `-`, never 0. `peak_bytes` and `cpu_usec` count from the world's last start, printed beside it. A world's processor is
@@ -88,24 +89,34 @@ the difference of its `cpu_usec` between the two runs over the wall time between
 from the public world list; an unlisted world has neither. Where `memory.peak` is missing the table says `now (no
 peak)` and the decisions use the largest `current_bytes`.
 
-**By template** (both readings; the hour, and what the worlds were doing):
+**By template** (the second reading; processor between the two, 637 s apart):
 
 | template | worlds | median anon | largest anon | largest peak | tasks | processor (% of a core) |
 |---|---|---|---|---|---|---|
-| (after the release) | | | | | | |
+| eden-2026 (Eden, 3 Souls connected) | 1 | 775 MB | 775 MB | 2910 MB | 52 | 12.0 |
+| hello-hamlet | 1 | 238 MB | 238 MB | 1008 MB | 50 | 0.97 |
+| littlemartians-two | 1 | 220 MB | 220 MB | 747 MB | 50 | 0.96 |
+| mars-two | 1 | 312 MB | 312 MB | 591 MB | 50 | 0.94 |
+| empty | 3 | 247 MB | 445 MB | 1743 MB | 50 | 0.96 to 2.70 |
+| unlisted | 5 | 301 MB | 696 MB | 1367 MB | 49 to 50 | 0.93 to 1.05 |
 
-**The decisions** (each with its number, from the readings above):
+The slice: 4.6 GB anon of a 24.0 GB cap, 853 tasks of 4,096. A gateway: 2 MB anon and 11 tasks idle, 32 MB on Eden.
+A world and its gateway are 61 tasks.
 
-1. The size of a new world for the machine-full guard (#5491): the largest `peak_bytes` among worlds made from the
-   page, rounded up to the next 256 MiB. Today the guard assumes 1 GiB (`DIRECTORYD_FIT_NEW_BYTES`).
-2. How many more worlds fit by the guard's own sum (`room for N more worlds` in the facts), and which wall comes first:
-   memory or tasks (the slice's task cap is 4,096; a world runs about 30 threads).
-3. Is a gateway over 20 MB of anon? If so, "start a gateway on its first connection" is proposed with its saving.
-4. Does a world with no Soul in it use over 2 % of a core? If so, "an empty world's clock is parked" is proposed.
-5. If fewer than 20 more worlds fit, one line for the owner: the trigger for the sleep tasks (#6377) or a larger
-   machine.
+**The decisions:**
 
-**Earlier readings**, each with its date and where it was taken; none is of today's build on production:
+1. A new world's size for the machine-full guard (#5491) is **1792 MiB**, not 1 GiB: verdelis-eden's peak of 1743 MiB
+   (its start; it holds 445 MB after), rounded up to the next 256 MiB. `DIRECTORYD_FIT_NEW_BYTES=1879048192`. Eden's
+   2910 MB is left out: the release places it, not the page.
+2. **7 more worlds fit** by the guard's own sum at that size (12 at the old 1 GiB). **Memory is the first wall**:
+   tasks allow 72 more at the guard's 45 a world, 53 at the 61 measured.
+3. No gateway task: only Eden's gateway, the busiest, is over 20 MB. Starting gateways on their first connection would
+   save about 2 MB each, about 25 MB on this machine.
+4. No clock-parking task: a world with no Soul in it uses 0.93 to 1.05 % of a core, under 2 %.
+5. For the owner: **fewer than 20 more worlds fit** (about 7). That is the trigger for the sleep tasks (#6377 and
+   after) or a larger machine.
+
+**Earlier readings**, each with its date and where it was taken, before the one above:
 
 | reading | value | when and where |
 |---|---|---|
