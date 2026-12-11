@@ -25,7 +25,7 @@ test('#7750: the pairing card renders and approves chat apps without exposing th
       const calls: { path: string; body: any }[] = [];
       const document = { title: '', getElementById: el };
       Object.assign(globalThis, {
-        document, location: new URL('http://127.0.0.1/pair?code=BCDF-GHJK'),
+        window: new EventTarget(), document, location: new URL('http://127.0.0.1/pair?code=BCDF-GHJK'),
         fetch: async (path: string, init?: RequestInit) => {
           if (path === '/v1/auth/config') return Response.json({}, { status: 404 });
           if (path === '/w/hamlet/v1/config') return Response.json({ worldName: 'Hamlet' });
@@ -72,7 +72,7 @@ test('#7750: the pairing card renders and approves chat apps without exposing th
       }
     }
   } finally {
-    for (const key of ['document', 'location', 'fetch']) {
+    for (const key of ['window', 'document', 'location', 'fetch']) {
       if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
       else Reflect.deleteProperty(globalThis, key);
     }
