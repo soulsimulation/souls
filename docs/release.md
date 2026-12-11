@@ -95,7 +95,9 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    as a warning; the owner's mailbox,
    the kept inbox, the Eden alias, each world's library entries); then, in a real release, the move by canary (one
    world, every other world, the gateway, the directory and the viewers' origin, the connector, last the front door:
-   compared, or installed with `front_door=install`, a failure only a warning;
+   installed (`front_door=install`, release.yml's default since the owner's yes, #6004: checked through the front door,
+   the file before put back on a failed check, `unchanged` with no reload when it is already the release's), or only
+   compared with `front_door=compare`; a failure only a warning;
    [v2/docs/release.md](../v2/docs/release.md)); New world on this build (every template republished and dry-run forked,
    check only in a dry run); and the news entry once every world runs the build.
    Then its job **front-check** reads the site from outside ([`v2/tools/ops/front-check.mjs`](../v2/tools/ops/front-check.mjs),
@@ -109,9 +111,10 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
      list is `/__sim/worlds.json`, which the launcher fills from the directory's list asked on loopback, and the
      directory's create (`POST /v1/worlds`) stays behind the launcher's own checks (`front-paths.json`). `list` and
      `headers` read `/__sim/worlds.json`.
-   - The connector's card (`/.well-known/mcp/server.json`, 404 `mcp.not-here`), feedback and reports reach the
-     launcher because the front door installed on the machine predates their lines. The first real release with
-     `front_door=install` installs `soul-game-moved.caddy`, which has them (#6004, #6558); until then they fail this job.
+   - The connector's card (`/.well-known/mcp/server.json`, 404 `mcp.not-here`), feedback and reports reached the
+     launcher because the front door installed on the machine predated their lines. 0.158's install refused (Caddy's
+     global options did not trust the CDN), 0.160's and 0.161's on a stopped world's gateway (#7433, #7448); 0.162's
+     installed `soul-game-moved.caddy` (10 Dec 2026), and since then the directory and the connector answer them (#6004).
    - `POST https://souls.game/...` answered 404: souls.game reaches the machine, whose site for it redirected GET and
      HEAD only. The front door's install now also puts [`souls-game.caddy`](../v2/tools/ops/proxy/souls-game.caddy) in
      place (301 for GET and HEAD, 308 for every other method; #4972), so a release with `front_door=install` fixes it.
