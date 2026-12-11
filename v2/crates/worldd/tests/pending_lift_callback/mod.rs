@@ -369,9 +369,9 @@ fn queued_lift(depart: bool) {
         tree_rules(),
         vec![activity(CARRY, ["test:front", "test:back"])],
     ));
-    cfg.part_checked = Some(Box::new(move |r, ok| {
+    cfg.part_checked = Some(Box::new(move |r, maps_prepared| {
         if r.step == crate::assembly::Step::GenericLift {
-            prepared.send(ok).unwrap();
+            prepared.send(maps_prepared).unwrap();
             released
                 .recv_timeout(Duration::from_secs(5))
                 .expect("callback released");
@@ -451,7 +451,10 @@ fn queued_lift(depart: bool) {
                 lift.try_iter().map(|f| decode(&f)).collect::<Vec<_>>()
             )
         });
-    assert!(prepared, "prepared map was admitted before departure");
+    assert!(
+        prepared,
+        "actual prepared maps were admitted, not the off-surface fallback"
+    );
     if !depart {
         resume.send(()).unwrap();
         terminal(&lift).expect("the same prepared map commits without a departure");

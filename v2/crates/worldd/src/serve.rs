@@ -5345,8 +5345,8 @@ fn test_part_barrier(cfg: &mut Config) {
     let Some(dir) = std::env::var_os("WORLDD_TEST_PART_BARRIER").map(PathBuf::from) else {
         return;
     };
-    cfg.test_part_checked(move |ready, ok| {
-        if ready.step != worldd::assembly::Step::GenericLanding || !ok {
+    cfg.test_part_checked(move |ready, maps_prepared| {
+        if ready.step != worldd::assembly::Step::GenericLanding || !maps_prepared {
             return;
         }
         let Some((intent, actor)) = ready.by else {

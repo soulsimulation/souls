@@ -134,7 +134,7 @@ fn interrupted_pending_landing() -> (Case, Id, Vec<u8>) {
             (2, request),
             (3, Value::Uint(1)),
         ])),
-        "acknowledges exact operation and successful native preparation"
+        "acknowledges exact operation with actual prepared maps, not the off-surface fallback"
     );
     assert!(
         c.process

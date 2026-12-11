@@ -1357,7 +1357,8 @@ pub type Follow = Box<dyn FnOnce(Durable) -> Offer + Send>;
 
 impl Config {
     /// A debug build's test rendezvous (#7760): `hook` is called with each part checked against the walkers' maps and
-    /// whether its maps were prepared, before the result reaches the clock. Release builds have neither this setter
+    /// whether it carries prepared maps (false for the off-surface fallback), before the result reaches the clock.
+    /// Release builds have neither this setter
     /// nor the call.
     #[cfg(any(test, debug_assertions))]
     pub fn test_part_checked(
@@ -8792,6 +8793,11 @@ type Publish = (Vec<Mapping>, Mapping);
 #[cfg(any(test, debug_assertions))]
 type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
 
+#[cfg(any(test, debug_assertions))]
+fn part_maps_prepared(checked: &Result<Option<PartMaps>, crate::setdown::PartRefusal>) -> bool {
+    matches!(checked, Ok(Some(part)) if part.maps.is_some())
+}
+
 /// The world's time line at a start (E7b, #3516): the first mapping (world time is real time), then each the log
 /// holds; with a rate (`Config::rate`), a new mapping at real time `real0` when the last one's rate differs, on its
 /// line, so world time does not jump. Gives the line, the mapping in force, and what the first tick writes: the
@@ -10636,7 +10642,7 @@ fn edit_checker(
                         });
                         #[cfg(any(test, debug_assertions))]
                         if let Some(hook) = &part_checked {
-                            hook(&r, matches!(checked, Ok(Some(_))));
+                            hook(&r, part_maps_prepared(&checked));
                         }
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
                             break;
@@ -14367,6 +14373,17 @@ mod commit_verdict_tests {
             holders: BTreeSet::new(),
         };
         (maps, who)
+    }
+
+    #[test]
+    fn part_check_hook_does_not_count_the_off_surface_fallback_as_prepared_maps() {
+        let (part, _) = part_maps(&[Size::Small]);
+        assert!(
+            part.maps.is_none(),
+            "the accepted fallback retains guards without maps"
+        );
+        assert!(!part_maps_prepared(&Ok(Some(part))));
+        assert!(!part_maps_prepared(&Ok(None)));
     }
 
     /// #7584: at its commit a crew's part refuses a body whose class has no prepared guard (one it took after the
