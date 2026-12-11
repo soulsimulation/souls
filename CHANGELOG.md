@@ -6,6 +6,14 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.174 (2026-12-11)
+
+### Fixes
+
+- Archiving a world frees its place in your five-world allowance so you can make another.
+- Your account lists Souls even when they are away, lets you retire them, and refreshes after approval in another tab.
+- Soul client 0.6.15 carries birth-look pairing options and cleans up registered evaluation processes on handled exits.
+
 ## 0.173 (2026-12-11)
 
 ### Fixes
