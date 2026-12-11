@@ -640,7 +640,7 @@ pub fn carry_past(
             // or being carried to land there: the end's middle, else the nearest free spot along the end the link's
             // width leaves room for; and at its end it is held for good, never set down on a body, landing on a free
             // spot along the end if one stands where it lands then ([`Controller::hold_along`]).
-            Ok(Some(mut t)) if links.in_turns(link) => {
+            Ok(Some(mut t)) if links.in_turns(link) && !controller.oncoming(body, &t) => {
                 let landed = landings.get_or_insert_with(|| {
                     controller
                         .ids()
@@ -682,8 +682,12 @@ pub fn carry_past(
                 }
             }
             // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
-            // where it lands ([`Controller::land_along`]).
-            Ok(Some(t)) if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving) => {
+            // where it lands ([`Controller::land_along`]); and none is being carried across the link the other way,
+            // one begun this tick too (#6719, #7664: its line is one track).
+            Ok(Some(t))
+                if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving)
+                    && !controller.oncoming(body, &t) =>
+            {
                 let lands = links.lands_on(body);
                 let ends = along_end(links, &b, link, &t);
                 let r = controller
@@ -698,7 +702,8 @@ pub fn carry_past(
                 }
                 r
             }
-            // A shut door being opened, or a body standing where it would land (#4215): it stands and asks again.
+            // A shut door being opened, a body standing where it would land (#4215), or one being carried across the
+            // link the other way (#6719): it stands and asks again.
             Ok(_) => controller.set(
                 body,
                 driver,
@@ -837,6 +842,9 @@ pub struct Runner {
     /// The bodies in a crew, as the world last read them (#5605): their marks say so to the spot tables. Set by the
     /// world each tick ([`Runner::crews`]).
     crews: BTreeSet<Id>,
+    /// The bodies the world's contacts say hold something now (#7756): a current member of an activity its contacts
+    /// name, never membership alone. Set by the world each tick ([`Runner::holders`]).
+    holders: BTreeSet<Id>,
     /// All current activity memberships by body, supplied by the authoritative world each tick.
     activity_memberships: BTreeMap<Id, BTreeSet<Id>>,
     /// The pairs of bodies that hold each other now (two walking hand in hand), lower id first, as the world last
@@ -1463,6 +1471,7 @@ impl Runner {
             out_lines: BTreeMap::new(),
             carried: Vec::new(),
             crews: BTreeSet::new(),
+            holders: BTreeSet::new(),
             activity_memberships: BTreeMap::new(),
             held_pairs: BTreeSet::new(),
             places_of: BTreeMap::new(),
@@ -1872,6 +1881,17 @@ impl Runner {
         self.crews = bodies;
     }
 
+    /// The bodies holding something now, as the world's contacts say (#7756): each is never stepped aside, whether or
+    /// not a claim of its runs (a crew restored after a restart without its claims still holds its part).
+    pub fn holders(&mut self, bodies: BTreeSet<Id>) {
+        self.holders = bodies;
+    }
+
+    /// Whether the world's contacts last said `body` holds something ([`Runner::holders`]).
+    pub fn holding(&self, body: Id) -> bool {
+        self.holders.contains(&body)
+    }
+
     /// Replace live memberships, retaining every activity a body belongs to. The walk-map tree can predate a
     /// join or leave; only a shared current activity exempts a pair from follower clearance.
     pub fn activity_memberships(&mut self, memberships: BTreeMap<Id, BTreeSet<Id>>) {
@@ -2024,15 +2044,35 @@ impl Runner {
         town: &mut Town,
         planned: &Planned,
     ) -> (Wants, Result<(), Refusal>) {
-        self.run(town, Some(planned))
+        self.tick_planned_jointly(town, planned, &mut crate::controller::Alone)
+    }
+
+    /// [`Runner::tick_planned`] with `joint`'s crews (#6300): the controller's step of this tick keeps each crew's
+    /// bodies' steps together or not at all ([`Controller::step_jointly`]).
+    pub fn tick_planned_jointly(
+        &mut self,
+        town: &mut Town,
+        planned: &Planned,
+        joint: &mut dyn crate::controller::Joint,
+    ) -> (Wants, Result<(), Refusal>) {
+        self.run_jointly(town, Some(planned), joint)
     }
 
     fn run(&mut self, town: &mut Town, planned: Option<&Planned>) -> (Wants, Result<(), Refusal>) {
+        self.run_jointly(town, planned, &mut crate::controller::Alone)
+    }
+
+    fn run_jointly(
+        &mut self,
+        town: &mut Town,
+        planned: Option<&Planned>,
+        joint: &mut dyn crate::controller::Joint,
+    ) -> (Wants, Result<(), Refusal>) {
         let mut wants = Wants::default();
         // The carries that landed by HOLD_MAX in the last tick were the ladder's to step out after it (#6263): a
         // runner with no ladder keeps none.
         self.controller.landed_by_bound();
-        let r = self.run_in(town, planned, &mut wants);
+        let r = self.run_in(town, planned, &mut wants, joint);
         (wants, r)
     }
 
@@ -2041,6 +2081,7 @@ impl Runner {
         town: &mut Town,
         planned: Option<&Planned>,
         wants: &mut Wants,
+        joint: &mut dyn crate::controller::Joint,
     ) -> Result<(), Refusal> {
         town.body_classes = self.classes();
         town.water.grounds = self.controller.grounds();
@@ -2238,7 +2279,7 @@ impl Runner {
         // Wading ground and water, the standard class's only (#3225).
         let wet = [crate::gaits::Ground::Wading, crate::gaits::Ground::Water]
             .map(|g| town.surfaces_on(replica::kinds::sizes::Size::Standard, g));
-        let stepped = self.controller.step_on_selected(
+        let stepped = self.controller.step_jointly(
             move |_, size, ground| {
                 if ground != crate::gaits::Ground::Dry {
                     return wet[usize::from(ground == crate::gaits::Ground::Water)]
@@ -2255,6 +2296,7 @@ impl Runner {
             self.tick,
             at,
             self.threads,
+            joint,
         );
         refused.extend(stepped.refused);
         // Read again for whatever plans before the next tick (#3225): a body that landed across a shore stands there.

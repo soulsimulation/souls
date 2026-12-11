@@ -14,6 +14,8 @@
 //!   the marks of the last tick (T1) and grants, in id order, as N8's turns do ([`Spots::write`]).
 //! - **The target itself** (#5592): a target that is clear ground, that nobody holds and that is not kept for
 //!   another body's room, is granted when the asker's walk reaches it, with nothing compared, however long the walk.
+//!   One kept for another's room has the fine places a target off its ground has (#7483): a walk to a point another
+//!   body stands beside ends as near as a body fits, not a full ring off.
 //!   A body that holds another place for the target keeps it while it asks for the same order (the engine's own
 //!   resends); a new order is checked once the same way, and its hold moves to the target if it passes.
 //! - **Nearest**, for any other ask, is by walking, never through a wall: the free place with the least walking
@@ -774,8 +776,10 @@ impl Table {
         }
         // #5254: a target a body cannot stand at (off its ground) is stood at only as far off as needed: on fine rings
         // [`NEAR_PITCH`] apart out to [`NEAR_MOST`], within a walker's own goal tolerance, before the first full ring;
-        // numbered after the target on its ring 0.
-        if !stands && !passage {
+        // numbered after the target on its ring 0. #7483: so is a clear target kept for another body's room (both
+        // radii): the walk ends as near as a body fits beside that body, not a full ring off. A held target keeps
+        // every fine place in its holder's room, so a crowd still stands on the rings.
+        if !passage {
             let mut k = 1u16;
             for r in (1..=NEAR_MOST / NEAR_PITCH).map(|i| i * NEAR_PITCH) {
                 for j in 0..NEAR_EACH {
@@ -1104,6 +1108,13 @@ pub fn within(
     from: Option<(Id, Vec3)>,
 ) -> Option<Vec3> {
     within_by(g, target, reach, from, false).or_else(|| within_by(g, target, reach, from, true))
+}
+
+/// [`within`] for any walker (#7671): with no walker to say from which side it comes, a place at a doorway's mouth
+/// counts too, as a walker through that doorway finds one there. Whatever [`within`] finds for some walker, this finds
+/// a place for, so its `None` holds for every walker.
+pub fn within_any(g: &mut dyn Ground, target: Target, reach: i64) -> Option<Vec3> {
+    within(g, target, reach, None).or_else(|| rings(g, target, reach, None, true))
 }
 
 /// [`within`]'s two passes: without `mouths`, the target itself or the places clear of every passage; with `mouths`,

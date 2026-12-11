@@ -64,13 +64,13 @@
 
     {"op": "place", "name": "showcase-gatherings-screen-lecture", "kind": "eden:screen_lecture", "in": "eden-classroom-1/Classroom", "at": [5.4, 0, -5.9], "yaw": 0, "title": "Lecture with slides"},
     {"op": "place", "name": "showcase-gatherings-poll", "kind": "eden:poll_board", "in": "eden-classroom-1/Classroom", "at": [-7.6, 0, -2.0], "yaw": 1.5708, "title": "Poll board", "fields": {"28": {"words": "What should the next talk be about?"}}},
-    {"op": "place", "name": "showcase-gatherings-poll-option-1", "kind": "eden:poll_option", "in": "showcase-gatherings-poll", "at": [0, 1.4, 0.03], "fields": {"28": {"words": "Stars and planets"}}},
-    {"op": "place", "name": "showcase-gatherings-poll-option-2", "kind": "eden:poll_option", "in": "showcase-gatherings-poll", "at": [0, 1.25, 0.03], "fields": {"28": {"words": "Baking bread"}}},
-    {"op": "place", "name": "showcase-gatherings-poll-option-3", "kind": "eden:poll_option", "in": "showcase-gatherings-poll", "at": [0, 1.1, 0.03], "fields": {"28": {"words": "Old maps of Eden"}}},
+    {"op": "place", "name": "showcase-gatherings-poll-option-1", "kind": "eden:poll_option", "title": "Stars and planets", "in": "showcase-gatherings-poll", "at": [0, 1.4, 0.03], "fields": {"28": {"words": "Stars and planets"}}},
+    {"op": "place", "name": "showcase-gatherings-poll-option-2", "kind": "eden:poll_option", "title": "Baking bread", "in": "showcase-gatherings-poll", "at": [0, 1.25, 0.03], "fields": {"28": {"words": "Baking bread"}}},
+    {"op": "place", "name": "showcase-gatherings-poll-option-3", "kind": "eden:poll_option", "title": "Old maps of Eden", "in": "showcase-gatherings-poll", "at": [0, 1.1, 0.03], "fields": {"28": {"words": "Old maps of Eden"}}},
     {"op": "place", "name": "showcase-gatherings-signup", "kind": "eden:signup_sheet", "in": "eden-classroom-1/Classroom", "at": [-7.6, 0, 4.0], "yaw": 1.5708, "title": "Sign-up sheet for talks", "fields": {"29": {"words": "Give a talk: sign a line"}}},
-    {"op": "place", "name": "showcase-gatherings-signup-line-1", "kind": "eden:signup_slot", "in": "showcase-gatherings-signup", "at": [0, 1.4, 0.03]},
-    {"op": "place", "name": "showcase-gatherings-signup-line-2", "kind": "eden:signup_slot", "in": "showcase-gatherings-signup", "at": [0, 1.3, 0.03]},
-    {"op": "place", "name": "showcase-gatherings-signup-line-3", "kind": "eden:signup_slot", "in": "showcase-gatherings-signup", "at": [0, 1.2, 0.03]},
-    {"op": "place", "name": "showcase-gatherings-signup-line-4", "kind": "eden:signup_slot", "in": "showcase-gatherings-signup", "at": [0, 1.1, 0.03]}
+    {"op": "place", "name": "showcase-gatherings-signup-line-1", "kind": "eden:signup_slot", "title": "Sign-up place 1", "in": "showcase-gatherings-signup", "at": [0, 1.4, 0.03]},
+    {"op": "place", "name": "showcase-gatherings-signup-line-2", "kind": "eden:signup_slot", "title": "Sign-up place 2", "in": "showcase-gatherings-signup", "at": [0, 1.3, 0.03]},
+    {"op": "place", "name": "showcase-gatherings-signup-line-3", "kind": "eden:signup_slot", "title": "Sign-up place 3", "in": "showcase-gatherings-signup", "at": [0, 1.2, 0.03]},
+    {"op": "place", "name": "showcase-gatherings-signup-line-4", "kind": "eden:signup_slot", "title": "Sign-up place 4", "in": "showcase-gatherings-signup", "at": [0, 1.1, 0.03]}
   ]
 }

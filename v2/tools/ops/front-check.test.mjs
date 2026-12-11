@@ -86,7 +86,7 @@ test('poster: a page gets back in a moment (503, Retry-After, no-store) and an A
 
 // #6339: the points that read soul.game after a release: every listed world's agent paths, the client's files, a Soul's
 // feedback and reports and the connector's card; and a run without --today is whole.
-const PATHS = ['ws', 'creator-token', 'creator-upload', 'creator-edit', 'creator-helper', 'entries', 'kinds', `uploads/1220${'0'.repeat(64)}`];
+const PATHS = ['ws', 'creator-token', 'creator-upload', 'creator-edit', 'creator-helper', 'entries', 'kinds', 'uploads', `uploads/1220${'0'.repeat(64)}`];
 const stamped = (status, body, sys) => answer(status, body, sys ? { 'x-souls-system': sys } : {});
 function world({ worlds = ['eden', 'hamlet'], gateway = () => null, version = '0.4.2', skill = version, files = ['soul.mjs', 'skill.md'], feedback, card = 200, stamp = 'today' } = {}) {
   const asked = [];
@@ -149,6 +149,13 @@ test("agents: the launcher's own not-found for a path is a problem, but an unkno
   const r = await frontCheck({ points: ['agents'], worlds: ['eden'], fetchImpl: site.fetchImpl });
   assert.equal(r.problems.length, 1);
   assert.match(r.problems[0], /\/w\/eden\/v2\/entries answered 404 not-found from today, want the world's gateway/);
+});
+
+test("agents: a missing upload-list route fails even when individual upload paths reach the gateway", async () => {
+  const site = world({ gateway: (_slug, path) => path === 'uploads' ? newEngine() : path.startsWith('uploads/') ? stamped(404, null, 'v2') : null });
+  const r = await frontCheck({ points: ['agents'], worlds: ['eden'], fetchImpl: site.fetchImpl });
+  assert.equal(r.problems.length, 1);
+  assert.match(r.problems[0], /\/w\/eden\/v2\/uploads answered 404 world.new-engine from today/);
 });
 
 test("files: every name in soulClient.files answers 200 and skill.md names the client's version", async () => {

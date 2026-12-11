@@ -94,6 +94,7 @@
      }
     }
    }
-  }
+  },
+  {"name": "juggling_balls_take_into_the_hand", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "j1"]}, "j1": {"kind": "eden:juggling_balls"}, "b1": {"hands": {"left": null, "right": null}}}}, "do": [{"act": {"this": "j1", "form": "take"}, "receipt": "rt1", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "j1", "to": {"node": "b1", "hand": "left"}}], "events": [{"event": "eden:taken", "node": "j1", "changes": [0]}]}}]}
  ]
 }

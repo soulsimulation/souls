@@ -1429,6 +1429,34 @@ pub fn changed(before: &Tree, part: &Part) -> Vec<Id> {
     ids
 }
 
+/// Whether `effects` move or remove a thing walkers go round (#7820), read in `before`, the tree they are applied to: a
+/// transfer (a take into a hand, a put out of one), a reparent or a removal of a node with walk boxes
+/// ([`scene::F_SOLIDS`]) or a floor of its own, as [`changed`] reads a transfer's. A form's take of such a thing from the ground, or its put of one, changes the walkers' ground, so it
+/// commits through their prepared maps; one of a thing with no boxes (a cup) changes none.
+pub fn moves_solid(before: &Tree, effects: &[replica::effects::Effect]) -> bool {
+    let solid = |id: Id| {
+        before.handle(id).is_some_and(|h| {
+            before
+                .node(h)
+                .is_some_and(|n| n.fields().contains_key(&scene::F_SOLIDS))
+                || before.children(h).unwrap_or(&[]).iter().any(|&c| {
+                    before
+                        .node(c)
+                        .is_some_and(|n| plain(n.kind().as_str()) == scene::FLOOR)
+                })
+        })
+    };
+    effects.iter().any(|e| match &e.body {
+        Body::Changes(changes) => changes.iter().any(|c| match &c.change {
+            Change::Remove { node } | Change::Reparent { node, .. } => solid(*node),
+            _ => false,
+        }),
+        // A take into a hand or a put out of one is written as a transfer (its leave names the thing).
+        Body::Transfer(TransferRec::Leave { node, .. }) => solid(*node),
+        _ => false,
+    })
+}
+
 /// Patches kept per node, node version and radius (G3, #2760, rebuilds one on an edit by asking with the new version).
 #[derive(Default)]
 pub struct Cache {

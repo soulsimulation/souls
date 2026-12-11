@@ -2054,6 +2054,8 @@ fn aim_places(
 }
 
 pub struct Acts {
+    /// The world has an off-clock map checker for form effects (#7820).
+    pub defer_solids: bool,
     pub forms: Forms,
     /// The world's entries by kind (`souls-entry/1`).
     kinds: Arc<Json>,
@@ -2608,8 +2610,9 @@ fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
 ///   anchor across x and z, what the body holds included, in the same building or on the same ground as the act's
 ///   node when both say (#3715: the kettle fills at the nearest sink in its own building), and never one inside a
 ///   closed container, nor what the body or the act's node stands in, nor a named place or room (#7395); `parent`
-///   those of the act's node's parent. Never the act's node, the actor's body, a body (a
-///   node linked `souls:body-of`) or a node of a private audience; with `kind`, only things of that kind or entry.
+///   those of the act's node's parent; `held` what the body holds (#7638). Never the act's node, the actor's body, a
+///   body (a node linked `souls:body-of`) or a node of a private audience; with `kind`, only things of that kind or
+///   entry, or of one of a list of them.
 /// - **The order**: by squared distance in the zone's frame (x, y and z) from the `anchor` (`me` the body, `this`
 ///   the act's node), `nearest` first or `furthest` first, ties by id; a thing with no place goes after every placed
 ///   one, by id.
@@ -2656,6 +2659,8 @@ fn ranked_things(
         // Every node of the tree, narrowed below by reach, building and closed containers.
         Some("here") => Vec::new(),
         Some("parent") => parent(node).into_iter().collect(),
+        // What the body holds (#7638): the things in its hands, its children.
+        Some("held") => vec![body],
         _ => return Err(()),
     };
     let anchor = match select.get("anchor").and_then(Json::str) {
@@ -2673,7 +2678,12 @@ fn ranked_things(
         Some(Json::Str(l)) if l == "last" => None,
         _ => return Err(()),
     };
-    let kind = select.get("kind").and_then(Json::str);
+    // `kind`: one kind, or any of a list (#7638).
+    let wanted: Option<Vec<&str>> = match select.get("kind") {
+        None => None,
+        Some(Json::Arr(l)) => Some(l.iter().filter_map(Json::str).collect()),
+        Some(k) => Some(k.str().into_iter().collect()),
+    };
     let is_body = |id: Id| {
         tree.links_at(id)
             .iter()
@@ -2753,7 +2763,10 @@ fn ranked_things(
         true
     };
     let of_kind = |n: &replica::tree::NodeRef<'_>| {
-        kind.is_none_or(|k| plain(n.kind()) == k || entry_of(n).split('@').next() == Some(k))
+        wanted.as_ref().is_none_or(|ks| {
+            ks.iter()
+                .any(|k| plain(n.kind()) == *k || entry_of(n).split('@').next() == Some(*k))
+        })
     };
     // Every test is pure, so their order changes only the work. The reach is asked before the frame and container
     // walks (an even load at 1,000 Souls held the clock for seconds walking every node's frame, many form starts a
@@ -3101,6 +3114,7 @@ impl Acts {
         let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
         forms.timed(Arc::clone(&timed_defaults));
         Acts {
+            defer_solids: false,
             forms,
             kinds,
             due: DueList::new(),
@@ -3486,6 +3500,22 @@ impl Acts {
         self.no_reach = no_reach;
     }
 
+    /// #7681: the no-reach listing of each thing of `changed` made again from the place-classes fact as the edit
+    /// checker judged it again (whether no class can take any place of it, [`crate::no_reach::NoReach::thing_places`]),
+    /// and swapped in whole: nothing is judged here.
+    pub fn places_again(&mut self, tree: &Tree, changed: &[(Id, bool)]) {
+        let mut next = (*self.no_reach).clone();
+        for (thing, none) in changed {
+            let Some(n) = tree.handle(*thing).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            if let Some(entry) = entry_in(&self.kinds, tree, &n) {
+                next.thing_places(tree, &entry, *thing, *none);
+            }
+        }
+        self.no_reach = Arc::new(next);
+    }
+
     /// The world's stocked containers (#4837, [`crate::stock`]): a take from one gives the thing it makes the fields
     /// of the row at the top of its pile.
     pub fn stocks(&mut self, stocks: Arc<sim::forms::Stocks>) {
@@ -3553,6 +3583,7 @@ impl Acts {
         seed: u64,
         f: impl FnOnce(&mut Forms, &mut World<'_, Sight<'_>, Sight<'_>>) -> T,
     ) -> T {
+        self.forms.defer_solids = self.defer_solids && bodies.is_some();
         let context = self.forms.planning_context();
         let walks = self.forms.walks();
         let approaches = self.forms.approaches();
@@ -3585,9 +3616,8 @@ impl Acts {
                     };
                     if standing && p.most() > 1 {
                         shared.entry((node, slot)).or_default().push((body, step));
-                    } else if let Ok(stand) = p.stand() {
-                        let y = p.point.y - p.place.height;
-                        sit_walks.insert(body, (step, p.floor, Vec3::new(stand.x, y, stand.z)));
+                    } else if let Ok(end) = p.walk_end() {
+                        sit_walks.insert(body, (step, p.floor, end));
                     }
                 }
                 let walking: BTreeSet<(Id, usize)> = shared.values().flatten().copied().collect();
@@ -3599,7 +3629,7 @@ impl Acts {
                     ) else {
                         continue;
                     };
-                    let (Ok(stand), y) = (p.stand(), p.point.y - p.place.height) else {
+                    let Ok(stand) = p.walk_end() else {
                         continue;
                     };
                     // a place another body stands on (not held: one stepping off, a passer-by) is given to no new walker
@@ -3621,7 +3651,11 @@ impl Acts {
                         if let Ok(d) = p.facing.rotate(p.spot(k)) {
                             sit_walks.insert(
                                 body,
-                                (step, p.floor, Vec3::new(stand.x + d.x, y, stand.z + d.z)),
+                                (
+                                    step,
+                                    p.floor,
+                                    Vec3::new(stand.x + d.x, stand.y, stand.z + d.z),
+                                ),
                             );
                         }
                     }
@@ -4212,12 +4246,13 @@ impl Acts {
             // #7365: a form whose walk point no body reaches, as the start worked it out and its clients read it, is
             // refused by that reason's name before any walk, never `souls:no-way` after one, while the thing is where
             // it was judged.
-            // The fact is judged for a standard body: a body of another class is left to its own walk.
+            // The fact is judged for a standard body: a body of another class is left to its own walk, unless the
+            // listing is proved for every class (#7681: read off the place-classes fact).
             let standard = bodies
                 .as_deref()
                 .and_then(|b| b.runner.controller.build(body))
                 .is_none_or(|b| b.size == replica::kinds::sizes::Size::Standard);
-            if standard
+            if (standard || self.no_reach.all_classes(*node, form))
                 && !self.forms.known(intent.id)
                 && let Some(e) = self.no_reach.refusal(tree, *node, form)
             {
@@ -4342,6 +4377,20 @@ impl Acts {
     ) {
         let _ = self.with(tree, bodies, 0, |forms, w| {
             forms.leave(w, body, intent, now)
+        });
+    }
+
+    /// The clock committed this form's effects with their maps, or refused them; resume its hand boundary.
+    pub fn committed(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&mut Bodies>,
+        intent: Id,
+        result: R<()>,
+        now: Micros,
+    ) {
+        self.with(tree, bodies, 0, |forms, w| {
+            forms.committed(w, intent, result, now)
         });
     }
 
@@ -4648,7 +4697,13 @@ impl Acts {
     /// cleared come off it (C24).
     pub fn out(&mut self) -> Vec<Effect> {
         let out = std::mem::take(&mut self.forms.out);
-        for e in &out {
+        self.effect_timers(&out);
+        out
+    }
+
+    /// Install timers only once their effect group is accepted for writing.
+    pub fn effect_timers(&mut self, effects: &[Effect]) {
+        for e in effects {
             let Body::Timers(ts) = &e.body else { continue };
             for t in ts {
                 match t {
@@ -4671,7 +4726,6 @@ impl Acts {
                 }
             }
         }
-        out
     }
 
     /// Entries [`Acts::out`] handed back that the world refused to write: the timers they set come off the due list.

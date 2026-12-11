@@ -396,10 +396,10 @@
    },
    "expect": {
     "verdict": "no",
-    "reason": "bad_input",
-    "need": 0,
+    "reason": "none_selected",
+    "need": -1,
     "detail": {
-     "what": "argument_missing",
+     "node": "t1",
      "arg": "bike"
     },
     "fix": null

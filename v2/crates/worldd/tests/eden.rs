@@ -3152,14 +3152,15 @@ fn edit_form(
 ///
 /// - the yoga mat's own `yoga` (a walk to `middle`, then a `stretch`, no `at`), with its `link` effect left out of the
 ///   served entries (effects are C24's);
-/// - the park swings' (e_7dacb4f7, 19 m away) `push`, a press `toward` its `who` argument, here the yoga mat, with its
-///   walk to the argument left out and the press made `"from": "here"`: the press reaches the mat, not the swings;
+/// - the park swings' (e_7dacb4f7, 19 m away) `press_toward`, a form given them here (the swings' own `push` took a
+///   `who` until #7638, and now takes a swing): a press `toward` its `who` argument, here the yoga mat, with its walk
+///   to the argument left out and the press made `"from": "here"`: the press reaches the mat, not the swings;
 /// - the same swings given the humanoid's own `touch` (a touch `at` its `target` argument), at the yoga mat, its walk
 ///   to the argument left out and made from here too, and without its needs: they are the body's own (`posture`), and
 ///   the world decides needs at commit (#3888) on the thing the form is on, whose kind has no such field
 ///   (`bad_input`).
 ///
-/// Without the argument the push is refused `arg-missing`; toward the swings themselves it ends `out-of-reach`. Made
+/// Without the argument the press is refused `arg-missing`; toward the swings themselves it ends `out-of-reach`. Made
 /// from here because a first move at a point is otherwise walked to first (#3688, `docs/soul-actions/entry-format.md`,
 /// steps): with the walk only left out, the far push walks the 19 m to the swings and ends `done` (#6820).
 #[test]
@@ -3187,7 +3188,18 @@ fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
             }
         }
     };
-    edit_form(&entries, "play/swings.json", "push", no_walk);
+    let press = parse(
+        r#"{ "who": "anyone", "starts": "act", "takes": { "who": { "type": "thing" } },
+        "needs": [{ "need": "within_reach", "point": { "arg": "who" } }, { "need": "hand", "free": true }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "who" } },
+          { "step": "move", "move": "press", "toward": { "arg": "who" } }], "effects": [] }"#,
+    )
+    .unwrap();
+    edit_form(&entries, "play/swings.json", "press_toward", |f| {
+        let J::Obj(p) = press else { panic!("a form") };
+        *f = p;
+        no_walk(f);
+    });
     let body =
         parse(&std::fs::read_to_string(entries.join("body/humanoid.json")).unwrap()).unwrap();
     let Some(J::Obj(touch)) = body.get("forms").and_then(|f| f.get("touch")).cloned() else {
@@ -3220,9 +3232,17 @@ fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
         done
     };
     let yoga = each("eden:yoga", mat, BTreeMap::new());
-    let missing = each("eden:push", swings, BTreeMap::new());
-    let push = each("eden:push", swings, args(&[("who", mat.to_value())]));
-    let far = each("eden:push", swings, args(&[("who", swings.to_value())]));
+    let missing = each("eden:press_toward", swings, BTreeMap::new());
+    let push = each(
+        "eden:press_toward",
+        swings,
+        args(&[("who", mat.to_value())]),
+    );
+    let far = each(
+        "eden:press_toward",
+        swings,
+        args(&[("who", swings.to_value())]),
+    );
     let touch = each("eden:touch", swings, args(&[("target", mat.to_value())]));
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
@@ -3519,10 +3539,6 @@ fn i3799_a4_the_public_stream_carries_a_soul_walking_sitting_and_rising() {
         rose_at.elapsed().as_secs_f64()
     );
     drop(served);
-    // The page's Track test plays this stream (`v2/web/src/clock/stream-track.test.ts`, V2_STREAM_DIR).
-    if let Ok(keep) = std::env::var("V2_KEEP_STREAM") {
-        copy_dir(&dir.join("views"), Path::new(&keep));
-    }
     let _ = std::fs::remove_dir_all(&dir);
     walked.expect("walked to the armchair");
     sat.expect("sat in it");

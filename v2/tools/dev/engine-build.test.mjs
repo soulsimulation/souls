@@ -106,9 +106,14 @@ test('#7626: a change that keeps an old file time is still built, and only what 
   const saved = { ...process.env }; t.after(() => { process.env = saved; });
   process.env.SOULS_ENGINE_BUILDS = join(root, 'shared'); delete process.env.CARGO_TARGET_DIR; delete process.env.CARGO_BUILD_BUILD_DIR;
   const co = checkout(root, 'a'), calls = [];
+  // Keep file times separate from the wall clock: a fast stand-in build may otherwise share the same
+  // millisecond as markChanged's Date, or a sub-millisecond mtime rounded down by that Date.
+  const before = new Date('2020-01-01T00:00:00Z'), after = new Date('2020-01-01T00:00:01Z');
+  utimesSync(join(co, 'v2/crates/a.rs'), before, before);
   writeFileSync(join(co, 'v2/crates/b.rs'), 'fn b() {}\n');
   const first = engineBuild({ checkout: co, compile: cargoLike(calls) });
   assert.match(readFileSync(join(first.bin, 'worldd'), 'utf8'), /fn a\(\)/);
+  utimesSync(join(first.bin, 'worldd'), after, after);
   const bTime = statSync(join(co, 'v2/crates/b.rs')).mtimeMs;
   restoredOld(join(co, 'v2/crates/a.rs'), 'fn restored() {}\n');
   const second = engineBuild({ checkout: co, compile: cargoLike(calls) });

@@ -1011,7 +1011,9 @@ fn r6370_a_failed_activity_with_a_node_under_it_is_not_ended_with_that_node() {
 }
 
 /// #6370: a node that does not read as an activity, and an activity of a kind with no entry, are each named by the
-/// restore and left in the tree; the other activities are restored.
+/// restore and left in the tree; the other activities are restored. #7728: the unreadable one's members, as the tree
+/// links them, are restored withdrawn: they take no claims, are each let go by the ordinary leave, and the last leave
+/// takes the node and its memberships, as for a withdrawn kind.
 #[test]
 fn r6370_an_unreadable_node_and_an_unknown_kind_are_named_and_the_rest_restored() {
     let mut w = world(6, 0x64);
@@ -1098,10 +1100,103 @@ fn r6370_an_unreadable_node_and_an_unknown_kind_are_named_and_the_rest_restored(
         w.tree.handle(broken).is_some() && w.tree.handle(talking).is_some(),
         "left in the tree"
     );
-    assert!(w.acts.members(broken).is_none() && w.acts.members(talking).is_none());
+    assert!(w.acts.members(talking).is_none());
+    let members: Vec<Id> = w
+        .acts
+        .members(broken)
+        .expect("restored withdrawn")
+        .iter()
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(members, vec![b[2], b[3]]);
+    let withdrawing: Vec<Id> = w.acts.withdrawing().iter().map(|(a, _)| *a).collect();
+    assert_eq!(withdrawing, vec![broken]);
+    for body in [b[2], b[3]] {
+        assert_eq!(w.acts.holder(body), None);
+        assert!(w.free(body), "no claim taken for an unreadable activity");
+    }
+    for who in [2, 3] {
+        w.leave(who, broken, 1);
+    }
+    w.acts
+        .end_withdrawn(&mut w.tree, &mut w.c, broken, &[b[2], b[3]], 1);
+    assert!(
+        w.tree.handle(broken).is_none(),
+        "its node goes with its last member"
+    );
+    assert!(w.acts.members(broken).is_none() && w.acts.withdrawing().is_empty());
+    for body in [b[2], b[3]] {
+        assert!(w.memberships(body).is_empty());
+    }
     for (id, k, r) in &unrestored {
         println!("r6370: activity {id:?} of {} not restored: {r}", k.as_str());
     }
+}
+
+/// #7728: a member of an unreadable activity takes the role whose link it holds on the activity's thing, not the
+/// kind's first: on a board both roles bind, the pair's second member is restored in `test:second`, and its leave takes
+/// that role's link down, as the first member's takes `test:first`'s.
+#[test]
+fn an_unreadable_activitys_member_takes_the_role_whose_link_it_holds() {
+    let mut w = world(4, 0x65);
+    let b = w.bodies.clone();
+    let board = roles::board(&mut w);
+    let act = w.pair_at(0, 1, board, 0);
+    assert_eq!(
+        roles::linked(&w, board, "test:second"),
+        BTreeSet::from([b[1]])
+    );
+    let header = w.acts.header.clone();
+    let set = Effect {
+        envelope: Envelope {
+            sequence: w.tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: act,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node: act,
+                field: replica::activity::F_STATE,
+                to: Value::Uint(9),
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    w.tree
+        .commit(&header, &part(&header, &[set]), &w.acts.rules)
+        .expect("the unreadable state");
+    let kinds = w.acts.kinds.values().cloned().collect();
+    let unrestored = restart(&mut w, &b, kinds);
+    assert_eq!(unrestored.len(), 1, "{unrestored:?}");
+    let roles: Vec<(Id, Name)> = w
+        .acts
+        .members(act)
+        .expect("restored withdrawn")
+        .iter()
+        .map(|m| (m.body, m.role.clone()))
+        .collect();
+    assert_eq!(
+        roles,
+        vec![(b[0], n("test:first")), (b[1], n("test:second"))]
+    );
+    w.leave(1, act, 1);
+    assert!(
+        roles::linked(&w, board, "test:second").is_empty(),
+        "its role's link goes with it"
+    );
+    assert_eq!(
+        roles::linked(&w, board, "test:first"),
+        BTreeSet::from([b[0]])
+    );
+    w.leave(0, act, 1);
+    assert!(roles::linked(&w, board, "test:first").is_empty());
+    assert!(w.tree.handle(act).is_none());
 }
 
 /// 0.135 G3: members take their places only when all stand on one node, each place in that node's axes. One seated
@@ -1398,4 +1493,24 @@ fn member_scope_requires_start_restores_without_claims_and_leave_revokes_steps()
         !w.acts.member_scopes.contains(&root),
         "last leave releases its membership marker"
     );
+}
+
+/// #7725: every field an activity's node carries, the node's own ([`replica::activity::NODE_FIELDS`]) and those the
+/// runners here add on it (a crew's grips, goal, load and set-down; a members-only scope), takes its own number: a
+/// runner's field on a node number its reader takes for another reads as a malformed node, and the activity is lost at
+/// a restart.
+#[test]
+fn an_activity_nodes_fields_each_take_their_own_number() {
+    let mut all: Vec<u64> = replica::activity::NODE_FIELDS.to_vec();
+    all.extend([
+        super::carry::grips::F_GRIPS,
+        super::carry::F_GOAL,
+        super::carry::F_LOAD,
+        super::carry::F_SET_DOWN,
+        super::F_MEMBER_SCOPE,
+    ]);
+    let mut seen = BTreeSet::new();
+    let twice: Vec<u64> = all.iter().copied().filter(|f| !seen.insert(*f)).collect();
+    assert_eq!(twice, Vec::<u64>::new(), "{all:?}");
+    assert_eq!(crate::structure::F_KEPT, replica::activity::F_KEPT);
 }

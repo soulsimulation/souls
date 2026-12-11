@@ -7,11 +7,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { readJson, readJsonl } from '../lib/jsonl.mjs';
 import { loadRun } from './run.mjs';
+import { requestIntents, PHYSICAL } from './oracles.mjs';
 import { renderStoryHtml, storyPage, storyLines, writeStory } from './story-html.mjs';
 export { renderStoryHtml, storyPage, storyLines, writeStory };
 
-const PHYS = new Set(['inside-solid', 'no-progress', 'stuck-receipt']);
-const OK_PHASES = new Set(['started', 'completed', 'accepted', 'running', 'queued']);
+const PHYS = new Set(PHYSICAL);
 const fidSev = { W: 3, P: 2, M: 2, H: 0 };
 
 export const fmtClock = (sec) => { if (sec == null || !Number.isFinite(sec)) return '?'; const neg = sec < 0; const s = Math.round(Math.abs(sec)); return `${neg ? '−' : ''}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -64,7 +64,7 @@ function seatStreams(run, seat) {
   const evs = run.evidence.filter((e) => e.seat === seat);
   const dedupe = (xs) => { const seen = new Set(); return xs.filter((x) => (x.t && !seen.has(x.t) ? seen.add(x.t) : false)).map((x) => ({ ...x, ms: ms(x.t) })).sort((a, b) => a.ms - b.ms); };
   const samples = dedupe(evs.flatMap((e) => e.samples ?? []));
-  const legible = dedupe([...evs.flatMap((e) => e.legible ?? []), ...glances.map((g) => ({ t: new Date(g.ms + run.anchorMs).toISOString(), card: shown(g)?.card ?? null, fromGlance: g }))]).filter((l) => l.card);
+  const legible = dedupe([...glances.map((g) => ({ t: new Date(g.ms + run.anchorMs).toISOString(), card: shown(g)?.card ?? null, fromGlance: g }))]).filter((l) => l.card);
   return { ms, glances, turns, shown, camShots, evs, samples, legible };
 }
 
@@ -106,8 +106,7 @@ function candidates(run, seat, S, side) {
   }
   for (const ev of S.evs) {
     const rid = [ev.requestId]; const chat = ev.channel === 'chat'; const sent = S.ms(ev.sentAt); const cut = ev.cutoffAt ? S.ms(ev.cutoffAt) : null;
-    if (ev.ackAt) add({ ms: S.ms(ev.ackAt), kind: 'ack', imp: 2, title: chat ? 'assistant acknowledged' : 'card acknowledged', said: ev.ackText, requestIds: rid, lines: [`ack after ${((S.ms(ev.ackAt) - sent) / 1000).toFixed(0)} s`] });
-    if (ev.resultAt) add({ ms: S.ms(ev.resultAt), kind: 'result', imp: 2, title: chat ? 'assistant replied' : `card result${ev.resultState ? ` (${ev.resultState})` : ''}`, said: ev.resultText, requestIds: rid, lines: [`answer after ${((S.ms(ev.resultAt) - sent) / 1000).toFixed(0)} s`] });
+    if (ev.resultAt) add({ ms: S.ms(ev.resultAt), kind: 'result', imp: 2, title: chat ? 'assistant replied' : `message closed${ev.resultState ? ` (${ev.resultState})` : ''}`, said: ev.resultText, requestIds: rid, lines: [`answer after ${((S.ms(ev.resultAt) - sent) / 1000).toFixed(0)} s`] });
     if (ev.firstBodyChangeAt && (cut == null || S.ms(ev.firstBodyChangeAt) <= cut)) add({ ms: S.ms(ev.firstBodyChangeAt), kind: 'body', imp: 1, bodyChanged: true, title: 'body started to change', requestIds: rid, lines: [`body moved ${((S.ms(ev.firstBodyChangeAt) - sent) / 1000).toFixed(0)} s after the ask`] });
     if (cut != null) {
       const v = side.ledger.find((r) => r.requestId === ev.requestId) ?? side.reviews.find((r) => r.requestId === ev.requestId) ?? null;
@@ -115,7 +114,7 @@ function candidates(run, seat, S, side) {
       const issue = side.issues.find((i) => (i.requestIds ?? []).includes(ev.requestId)) ?? null;
       const fid = v?.fidelity || null; const phys = fails.some((f) => PHYS.has(f.id));
       const verdict = { requestId: ev.requestId, asked: ev.text, fidelity: fid, class: v?.class || null, reason: v?.reason ? clip(v.reason, 640) : null, issueId: issue?.id ?? null, issueTitle: issue?.title ?? null, oracleFails: fails };
-      const noAnswer = !ev.ackAt && !ev.resultAt;
+      const noAnswer = !ev.resultAt;
       add({ ms: cut, kind: 'close', imp: fid === 'W' || fails.length ? 3 : 2, protect: fid === 'W', sev: Math.max(fidSev[fid] ?? 0, phys ? 3 : fails.length ? 1 : 0, noAnswer ? 2 : 0), title: `${ev.requestId} closed${noAnswer ? ' with no answer' : ''}`, verdict, requestIds: rid, lines: [`"${clip(ev.text, 90)}" (${ev.cutoffReason ?? 'closed'})`] });
       if (fid === 'M' || v?.class === 'O4') {
         for (const w of run.personas[seat]?.desires ?? []) { const t = S.ms(w.t); const k = `${w.t}|${w.text}`; if (t >= sent && t <= cut + 20000 && !usedWish.has(k) && usedWish.add(k)) add({ ms: t, kind: 'pink', imp: 2, sev: 2, title: 'wish the world could not meet', requestIds: rid, lines: [clip(w.text, 220)] }); }
@@ -131,12 +130,12 @@ function candidates(run, seat, S, side) {
     let doing = null;
     for (const g of S.glances) { const d = S.shown(g)?.card?.doing ?? null; if (doing != null && d && d !== doing) add({ ms: g.ms, shot: g.png, kind: 'move', imp: 1, bodyChanged: true, title: `card now says "${clip(d, 60)}"`, lines: [] }); if (d) doing = d; }
   }
-  // Receipts already on the first sample happened before this stretch of evidence; only later phases are moments.
-  const seenR = new Set((S.samples[0]?.receipts ?? []).map((r) => `${r.id}:${r.phase}`));
-  for (const s of S.samples) for (const r of s.receipts ?? []) {
-    const k = `${r.id}:${r.phase}`; if (seenR.has(k)) continue; seenR.add(k);
-    if (r.phase === 'completed') add({ ms: s.ms, kind: 'receipt', imp: 1, title: `${r.capability} completed`, lines: [] });
-    else if (!OK_PHASES.has(r.phase) || r.code) add({ ms: s.ms, kind: 'receipt-fail', imp: 2, sev: 2, title: `${r.capability} ${r.phase}${r.code ? ` (${r.code})` : ''}`, lines: r.reason ? [clip(r.reason, 160)] : [] });
+  // The world's receipt of each intent the Soul sent for a request (the seat's command log): an ended one is a moment,
+  // a refusal a red one with its reason.
+  for (const ev of S.evs) for (const r of requestIntents(run, ev)) {
+    const what = `${r.verb}${r.target ? ` ${r.target}` : ''}`;
+    if (r.phase === 'ended') add({ ms: S.ms(r.endedAt), kind: 'receipt', imp: 1, title: `${what}: receipt ${r.sequence}`, requestIds: [ev.requestId], lines: [] });
+    else if (r.phase === 'refused') add({ ms: S.ms(r.endedAt), kind: 'receipt-fail', imp: 2, sev: 2, title: `${what} refused (${r.reason ?? 'no reason'})`, requestIds: [ev.requestId], lines: r.detail ? [clip(r.detail, 160)] : [] });
   }
   let pres = null;
   for (const l of S.legible) {

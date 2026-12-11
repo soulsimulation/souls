@@ -207,7 +207,8 @@
     "basket": {
       "text": "howto_basket",
       "steps": [
-        {"form": "weave_natural"},
+        {"form": "weave_natural", "args": {"courses": 4}},
+        {"form": "weave_rust", "args": {"courses": 4}},
         {"form": "finish"}
       ]
     }

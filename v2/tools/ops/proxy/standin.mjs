@@ -86,7 +86,7 @@ const gateway = createServer((req, res) => {
   // 405, the entries 401, an upload nobody made 404 with no body
   if (req.url === '/v2/ws') return res.writeHead(400).end("Connection header did not include 'upgrade'");
   if (/^\/v2\/creator-[a-z]+$/.test(req.url)) return res.writeHead(405).end();
-  if (req.url === '/v2/entries') return refused(res, 401, 'token.refused');
+  if (req.url === '/v2/entries' || req.url === '/v2/uploads') return refused(res, 401, 'token.refused');
   if (/^\/v2\/uploads\/1220[0-9a-f]{64}$/.test(req.url)) return res.writeHead(404).end();
   refused(res);
 }).listen(port.gateway, '127.0.0.1');

@@ -2690,6 +2690,16 @@ impl Bodies {
     /// Steps the bodies to world time `now`, a tick at a time, firing each move's phase timers as they fall due.
     /// Returns the intents whose moves ended: done, or the reason by name.
     pub fn step(&mut self, now: Micros) -> Vec<(Id, Result<(), String>)> {
+        self.step_jointly(now, &mut sim::controller::Alone)
+    }
+
+    /// [`Bodies::step`] with `joint`'s crews (#6300): at every tick it catches up, each crew's bodies step together
+    /// with what they hold, or stand ([`sim::controller::Controller::step_jointly`]).
+    pub fn step_jointly(
+        &mut self,
+        now: Micros,
+        joint: &mut dyn sim::controller::Joint,
+    ) -> Vec<(Id, Result<(), String>)> {
         let mut out = std::mem::take(&mut self.ended);
         // What the restart did with each body it could not leave where the log had it: written with the first tick.
         let at = self.runner.now;
@@ -2782,7 +2792,9 @@ impl Bodies {
                     Some((id, b.pose, b.linear))
                 })
                 .collect();
-            let (mut wants, _) = self.runner.tick_planned(&mut self.town, &planned);
+            let (mut wants, _) =
+                self.runner
+                    .tick_planned_jointly(&mut self.town, &planned, &mut *joint);
             for (id, pose, linear) in before {
                 let Some(b) = self.runner.controller.body(id) else {
                     self.motion_starts.remove(&id);
@@ -2935,6 +2947,23 @@ impl Bodies {
                     match self.town.passage_at(t, p) {
                         Some(why) => {
                             self.goal_moved.insert(id, (asked, Some(why)));
+                        }
+                        // #7483: a point another body keeps (its place, or it stands there, within both radii) on ground
+                        // the walker may stand on and reach (`View::stand_reached`, as the crowd below; a point off its
+                        // ground is moved by the ground, not the crowd), the walk at a fine place beside it
+                        // (`sim::spots::NEAR_MOST` off, reached within `AT_SPOT`): done as near as the crowd allows at
+                        // once, naming that body (below), not sent again (`held`).
+                        None if i64::try_from(asked).is_ok_and(|mm| {
+                            mm * 1_000 <= sim::spots::NEAR_MOST + skills::route::AT_SPOT
+                        }) && self.taken_by(body, t, p).is_some()
+                            && self.pose(body).is_some_and(|from| {
+                                self.town
+                                    .view_for(body)
+                                    .is_ok_and(|v| v.stand_reached(t, p, from).is_some())
+                            }) =>
+                        {
+                            self.short.insert(id);
+                            held = true;
                         }
                         None if asked <= STOPPED_SHORT_MM => {
                             self.goal_moved.insert(id, (asked, None));
