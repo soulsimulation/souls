@@ -34,7 +34,8 @@ def root_dir(value):
 def create(root, owner):
     path = Path(tempfile.mkdtemp(prefix='job-', dir=root))
     (path / 'tmp').mkdir(mode=0o700)
-    (path / 'owner.json').write_text(json.dumps({'pid': owner, 'identity': identity(owner)}))
+    (path / 'owner.json').write_text(json.dumps({'pid': owner, 'identity': identity(owner),
+        'created_ticks': int(float(Path('/proc/uptime').read_text().split()[0]) * os.sysconf('SC_CLK_TCK'))}))
     return path
 
 
@@ -54,7 +55,7 @@ def owned_tree(path):
     return blocks
 
 
-def references():
+def references(since):
     """Read paths only, never process environments or command lines (which can contain secrets)."""
     paths = []
     for proc in Path('/proc').iterdir():
@@ -62,6 +63,11 @@ def references():
             continue
         try:
             if proc.stat().st_uid != os.getuid():
+                continue
+            started = int((proc / 'stat').read_text().rsplit(')', 1)[1].split()[19])
+            # An older process cannot inherit a directory that did not yet exist.
+            # Shared daemons are started before create(), with separate cache storage.
+            if started < since:
                 continue
             for link in [proc / 'cwd', proc / 'exe', *list((proc / 'fd').iterdir())]:
                 try:
@@ -91,7 +97,8 @@ def remove(path, refs):
 
 
 def finish(path):
-    size = remove(path, references())
+    record = json.loads((path / 'owner.json').read_text())
+    size = remove(path, references(record['created_ticks']))
     print(json.dumps({'event': 'job-temp-completed', 'removed': size is not None,
                       'freed_bytes': size or 0}), flush=True)
 
@@ -152,7 +159,7 @@ def runner_start(root):
 
 
 def sweep(root, age, dry):
-    now, refs = time.time(), references()
+    now = time.time()
     counts = dict(event='job-temp-sweep', removed=0, skipped=0, freed_bytes=0, dry_run=dry)
     for path in root.glob('job-*'):
         try:
@@ -164,7 +171,11 @@ def sweep(root, age, dry):
             if record['identity'] is None or identity(record['pid']) == record['identity']:
                 counts['skipped'] += 1
                 continue
-            size = owned_tree(path) if dry else remove(path, refs)
+            refs = references(record['created_ticks'])
+            if refs is None or any(p == str(path) or p.startswith(str(path) + '/') for p in refs):
+                size = None
+            else:
+                size = owned_tree(path) if dry else remove(path, refs)
             if size is None:
                 counts['skipped'] += 1
             else:

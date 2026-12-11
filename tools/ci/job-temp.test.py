@@ -31,7 +31,9 @@ class JobTempTest(unittest.TestCase):
 
     def stale(self, owner=99999999):
         path = job_temp.create(self.root, owner)
-        (path / 'owner.json').write_text(json.dumps({'pid': owner, 'identity': ['old-boot', '0']}))
+        record = json.loads((path / 'owner.json').read_text())
+        record.update(pid=owner, identity=['old-boot', '0'])
+        (path / 'owner.json').write_text(json.dumps(record))
         old = time.time() - 90000
         os.utime(path, (old, old))
         return path
@@ -74,9 +76,13 @@ class JobTempTest(unittest.TestCase):
         young = job_temp.create(self.root, 99999999)
         opened = self.stale()
         dead = self.stale()
-        with open(opened / 'tmp' / 'held', 'w') as handle:
-            handle.write('held')
+        child = subprocess.Popen(['sh', '-c', 'cd "$1"; sleep 10', 'sh', str(opened)])
+        try:
+            time.sleep(0.1)
             result = self.command('sweep')
+        finally:
+            child.terminate()
+            child.wait()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['removed'], 1)
         for path in (live, young, opened):
