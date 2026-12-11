@@ -3,7 +3,8 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {fixture,invite,accept,factory} from '../test/native-owner-fixture.ts';import {EdgeLedger} from './edge/ledger/ledger.ts';import {mountEdgeRoutes,edgeSoulResolver} from './edge/routes.ts';import {Hono} from 'hono';
 import {WorldHost} from './world.ts';import {Db} from './db.ts';import {bodyV1Schema} from '@souls/protocol';
-import {lookKey,resolveLook,appearanceFromSeed,legacyPreset,compactLook} from '../../web/src/humanoid/look.ts';
+import {lookKey, resolveLook, legacyPreset, compactLook} from '../../web/src/humanoid/look.ts';
+import {appearanceFromSeed} from '../../web/src/humanoid/look-seeded.ts';
 import {bodyProfile} from '../../../mars/viewer/engine/bodies/navigation.ts';
 async function setup(t:any){const dir=mkdtempSync(join(tmpdir(),'body-look-')),path=join(dir,'sim.db'),f=fixture(path,factory,{durableClockV1:true});f.brain.quiesce();
  t.after(()=>{f.host.stop();if(f.db.db.isOpen)f.db.close();rmSync(dir,{recursive:true,force:true});});const ss:any[]=[];
@@ -14,7 +15,7 @@ async function setup(t:any){const dir=mkdtempSync(join(tmpdir(),'body-look-')),p
 const put=(w:any,s:any,look:unknown)=>accept(w.f.host,w.req(s,'body',{look},'PUT')) as Promise<Response>;
 test('LOOK: edit over today\'s look, seeded random, preset, refusals, schema, other owner untouched, replay',async t=>{
  const w=await setup(t),[a,b]=w.ss,ent=(s:any)=>w.f.host.engine.world.entities[s.row.entity_id];
- const g=await (await w.req(a,'body')).json();if(g.lookDef===undefined){t.skip('needs the L10 routes/engine patches (tools/humanoid/patches)');return;}assert.equal(g.look,null);assert.equal(g.lookDef,'core/humanoid@2');assert.deepEqual(g.lookChoices.hat,['none','cap','beanie','sunhat']);
+ const g=await (await w.req(a,'body')).json();if(g.lookDef===undefined){t.skip('needs the L10 routes/engine patches (tools/humanoid/patches)');return;}assert.equal(g.look,null);assert.equal(g.lookDef,'core/humanoid@2');assert.deepEqual(g.lookChoices.hat,['none','cap','beanie','sunhat','bucket','bandana','headband','helmet','brim','headwrap']);
  // an edit starts from today's look (the legacy preset of this id) and keeps the other parts
  const r1=await put(w,a,{hat:'cap',top1:'#356477'});assert.equal(r1.status,200,await r1.clone().text());const b1=(await r1.json()).body;
  const today=resolveLook({preset:legacyPreset(a.row.entity_id)});

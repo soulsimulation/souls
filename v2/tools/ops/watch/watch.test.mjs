@@ -113,10 +113,12 @@ test('a look: down, stalled, lag, restart-loop; asleep and stopped are healthy; 
   m.set(W(7), { state: 'running', frozen: true, ageMs: 600_000 });         // gone to sleep: the directory says so
   m.sleep(W(7));
   m.set(W(8), { state: 'asleep', frozen: true, ageMs: 600_000 });          // gone to sleep: its health record says so (#6377)
+  m.set(W(9), { state: 'held', lastExit: 'held: pin.missing: record-missing: w/x', frozen: true, ageMs: 600_000 }); // #7783
   const t = Date.now();
   const r = await look(m.root, { alarms: m.alarms, now: () => t, pause: async () => m.beat() });
   const trouble = Object.fromEntries(r.worlds.map((w) => [w.world, w.trouble]));
-  assert.deepEqual(trouble, { [W(1)]: null, [W(2)]: 'down', [W(3)]: 'stalled', [W(4)]: 'lag', [W(5)]: 'restart-loop', [W(6)]: null, [W(7)]: null, [W(8)]: null });
+  assert.deepEqual(trouble, { [W(1)]: null, [W(2)]: 'down', [W(3)]: 'stalled', [W(4)]: 'lag', [W(5)]: 'restart-loop', [W(6)]: null, [W(7)]: null, [W(8)]: null, [W(9)]: 'held' });
+  assert.equal(r.worlds.find((w) => w.world === W(9)).detail, 'held: pin.missing: record-missing: w/x', 'a held world is listed with its reason');
   assert.equal(r.worlds.find((w) => w.world === W(7)).state, 'asleep');
   assert.equal(r.worlds.find((w) => w.world === W(8)).state, 'asleep');
   assert.ok(readWorlds(m.root, t).every((row) => row.watcher === t), 'every row shows the last look');
@@ -689,11 +691,25 @@ test('#6378 A5 full, by the directory\'s own rule (#5491, directoryd worlds/list
   assert.deepEqual(sent, [], 'six worlds: room for one more');
   m.slice({ anon: 7 * 1.9 * GiB, max: 18 * GiB });
   state = await run([A.inst], state, send, io);
-  assert.deepEqual(sent, ['Souls alert: a world or machine is in trouble\n- full on a: full: no room for one more world (new worlds are refused) (3 looks over 20 s)']);
+  assert.deepEqual(sent, ['Souls alert: a world or machine is in trouble\n- full on a: full: no room for one more world on any machine (new worlds are refused): add a machine (3 looks over 20 s)']);
   m.slice({ anon: 6 * 1.9 * GiB, max: 18 * GiB });
   state = await run([A.inst], state, send, io);
   assert.match(sent[1], /^Souls recovered:\n- full on a \(down since/);
   A.server.close();
+});
+
+test('#6540 a full machine while another has room is told so; every machine full says to add a machine', async () => {
+  const [a, b] = [machine(), machine()];
+  for (const m of [a, b]) { m.set(W(1), { state: 'running' }); m.pids(6 * 45, 4096); }
+  a.slice({ anon: 7 * 1.9 * GiB, max: 18 * GiB });
+  b.slice({ anon: 6 * 1.9 * GiB, max: 18 * GiB });
+  const A = await instance('a', a), B = await instance('b', b), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env, memoryPct: 101 };
+  let state = await run([A.inst, B.inst], {}, send, io);
+  assert.deepEqual(sent, ['Souls alert: a world or machine is in trouble\n- full on a: full: no room for one more world (new worlds go to the next machine with room) (3 looks over 20 s)']);
+  b.slice({ anon: 7 * 1.9 * GiB, max: 18 * GiB });
+  state = await run([A.inst, B.inst], state, send, io);
+  assert.match(sent[1], /full on b: full: no room for one more world on any machine \(new worlds are refused\): add a machine/);
+  A.server.close(); B.server.close();
 });
 
 test('#6378 a look with services null tells no service; facts print the services, disk, tasks and room, a gateway by its public name', async () => {

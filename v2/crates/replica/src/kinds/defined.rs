@@ -21,6 +21,13 @@
 //!   point, or the space its other bodies take (`fits_mm`), reaches outside them (#6877); a length of such a place
 //!   past [`BOUNDS_MOST_MM`] is `kind.too-large`;
 //! - `kind.board-too-far`: such a place boarded from farther than [`BOARD_MOST_MM`] (`board_mm`);
+//! - `kind.holds-not-a-line`: such a place's line of holds (`holds_mm`, #7373) empty, reaching outside the bounds, not
+//!   rising hold by hold from the floor to the place, or rising more than [`HOLD_STEP_MOST_MM`] in one step; or grips
+//!   (`grips_mm`, #7525) on a place with no holds;
+//! - `kind.grip-in-path`: a grip of such a line (a point only the hands hold) outside the bounds, or within
+//!   [`GRIP_CLEAR_MM`] of the line the feet take (the stand point, each hold, the place): the body passes through it;
+//! - `kind.grip-out-of-reach`: such a grip farther across than [`GRIP_REACH_MM`] from every point the feet take that
+//!   it is in a standard body's hand band above ([`GRIP_BAND_MM`]), or above none: no hand on the line reaches it;
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -63,10 +70,12 @@ pub const TIMER_LEAST_US: i64 = 50_000;
 /// The farthest a creator's place for a body is boarded from (`board_mm`, #6877): content's farthest, a boat moored off
 /// a bank. The world's search for clear ground to board from grows with it (`worldd::places::board_from`).
 pub const BOARD_MOST_MM: i64 = 4_000;
-/// The sections of a record: those the kind loader numbers, and those beside its meaning.
-const SECTIONS: [&str; 15] = [
-    "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "looks", "text", "card",
+/// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
+/// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
+/// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
+const SECTIONS: [&str; 18] = [
+    "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
+    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
@@ -101,6 +110,390 @@ type Why = (&'static str, String);
 
 fn invalid<T>(why: impl Into<String>) -> Result<T, Why> {
     Err(("kind.invalid", why.into()))
+}
+
+/// The refusal of a timed field the world cannot read ([`timed_checked`]).
+pub const TIMED_MALFORMED: &str = "kind.timed-malformed";
+
+/// Each `"type": "timed"` field of a record's `state` is one the world reads (#7636): a whole `n`, a `default` of three
+/// whole numbers (`value`, `per_s`, `set_us`), and a whole `min` and `max` when given. Any other is refused
+/// [`TIMED_MALFORMED`] naming the field, never left out when a thing of the kind is made.
+fn timed_checked(entry: &Json) -> Result<(), Why> {
+    let whole = |v: Option<&Json>| matches!(v, Some(Json::Int(n)) if i64::try_from(*n).is_ok());
+    for (name, f) in entry.get("state").and_then(Json::obj).unwrap_or(&[]) {
+        if f.get("type").and_then(Json::str) != Some("timed") {
+            continue;
+        }
+        let bad = |why: &str| Err((TIMED_MALFORMED, format!("state.{name}: {why}")));
+        if !matches!(f.get("n"), Some(Json::Int(n)) if u64::try_from(*n).is_ok()) {
+            return bad("n is not a whole number");
+        }
+        let Some(d) = f.get("default") else {
+            return bad("no default");
+        };
+        for part in ["value", "per_s", "set_us"] {
+            if !whole(d.get(part)) {
+                return bad(&format!("default.{part} is not a whole number"));
+            }
+        }
+        for bound in ["min", "max"] {
+            if f.get(bound).is_some() && !whole(f.get(bound)) {
+                return bad(&format!("{bound} is not a whole number"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The sections an activity is written with, checked by the format's rules (`tools/entry/format.mjs`: `from`, `roles`
+/// with its `now` line and `lasts_s`, `howtos`), each failure refused `kind.invalid` naming its path (#7307). A role is
+/// a link of the kind to a body or a Soul, needed `required`, `replaceable` or `optional`, its members at the kind's
+/// own body slots (`this`) or near it (`here`, `within_mm`, with slots of its own or a shape).
+fn activity_checked(entry: &Json) -> Result<(), Why> {
+    let at = |path: String, why: &str| invalid(format!("{path}: {why}"));
+    let name = |v: Option<&Json>| {
+        v.and_then(Json::str).is_some_and(|n| {
+            let mut c = n.chars();
+            c.next().is_some_and(|f| f.is_ascii_lowercase())
+                && c.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        })
+    };
+    let whole = |v: Option<&Json>, least: i128| matches!(v, Some(Json::Int(n)) if *n >= least);
+    let only = |o: &[(String, Json)], keys: &[&str], p: &str| match o
+        .iter()
+        .find(|(k, _)| !keys.contains(&k.as_str()))
+    {
+        Some((k, _)) => at(format!("{p}.{k}"), "not a key it holds"),
+        None => Ok(()),
+    };
+    if let Some(f) = entry.get("from") {
+        let ok = f
+            .str()
+            .and_then(|t| t.strip_prefix("content/activities/")?.strip_suffix(".json"))
+            .is_some_and(|n| {
+                !n.is_empty()
+                    && n.chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_/-".contains(c))
+            });
+        if !ok {
+            return at(
+                "from".into(),
+                "the short file it is written from, \"content/activities/<name>.json\"",
+            );
+        }
+    }
+    let links = entry.get("links");
+    let slots = entry.get("slots");
+    let state = entry.get("state");
+    let body_slot = |n: &Json| {
+        slots
+            .and_then(|s| s.get(n.str()?))
+            .and_then(|s| s.get("admits"))
+            .and_then(Json::str)
+            == Some("body")
+    };
+    if let Some(r) = entry.get("roles") {
+        let Some(table) = r.obj() else {
+            return at("roles".into(), "an object of roles");
+        };
+        for (role, v) in table {
+            let p = format!("roles.{role}");
+            if !name(Some(&Json::s(role))) {
+                return at(p, "a name in lower_snake_case");
+            }
+            match role.as_str() {
+                "lasts_s" => {
+                    if !whole(Some(v), 1) {
+                        return at(
+                            p,
+                            "how long a proposal lasts: a whole number of seconds above zero",
+                        );
+                    }
+                    continue;
+                }
+                "now" => {
+                    let Some(o) = v.obj() else {
+                        return at(p, "an object: {\"floor\", \"stage\", \"ends\"}");
+                    };
+                    only(o, &["floor", "stage", "ends"], &p)?;
+                    if let Some(f) = v.get("floor") {
+                        let n = f.str().unwrap_or("now");
+                        if n == "now"
+                            || (r.get(n).is_none()
+                                && links.and_then(|l| l.get(n)).and_then(Json::obj).is_none())
+                        {
+                            return at(format!("{p}.floor"), "names a role or a link of this kind");
+                        }
+                    }
+                    for (k, ty, why) in [
+                        ("stage", "enum", "names an enum field of this kind"),
+                        (
+                            "ends",
+                            "timed",
+                            "names a timed field of this kind, counting down",
+                        ),
+                    ] {
+                        if let Some(f) = v.get(k)
+                            && f.str().and_then(|n| state?.get(n)?.get("type")?.str()) != Some(ty)
+                        {
+                            return at(format!("{p}.{k}"), why);
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            let link = links.and_then(|l| l.get(role));
+            if !matches!(
+                link.and_then(|l| l.get("from")).and_then(Json::str),
+                Some("body" | "soul")
+            ) {
+                return at(
+                    p,
+                    "a role is a link type of this kind whose from end is a body or a Soul",
+                );
+            }
+            let Some(o) = v.obj() else {
+                return at(p, "a role is an object: {\"need\", \"places\"}");
+            };
+            only(
+                o,
+                &[
+                    "need", "least", "turns", "places", "move", "on_beat", "follows", "open",
+                    "part",
+                ],
+                &p,
+            )?;
+            if let Some(l) = v.get("least") {
+                let most = match link.and_then(|l| l.get("most")) {
+                    Some(Json::Int(n)) => *n,
+                    _ => 1,
+                };
+                if !whole(Some(l), 0) {
+                    return at(
+                        format!("{p}.least"),
+                        "a whole number, zero or more, or left out",
+                    );
+                }
+                if matches!(l, Json::Int(n) if *n > most) {
+                    return at(
+                        format!("{p}.least"),
+                        "at most the role's places (its link's most)",
+                    );
+                }
+            }
+            for (k, why) in [
+                ("turns", "false, or left out"),
+                ("follows", "true, or left out"),
+                ("on_beat", "true, or left out"),
+            ] {
+                let want = k != "turns";
+                if v.get(k).is_some_and(|b| *b != Json::Bool(want)) {
+                    return at(format!("{p}.{k}"), why);
+                }
+            }
+            if v.get("open").is_some_and(|b| !matches!(b, Json::Bool(_))) {
+                return at(format!("{p}.open"), "true or false, or left out");
+            }
+            if !matches!(
+                v.get("need").and_then(Json::str),
+                Some("required" | "replaceable" | "optional")
+            ) {
+                return at(
+                    format!("{p}.need"),
+                    "one of required, replaceable, optional",
+                );
+            }
+            if v.get("move").is_some() && !name(v.get("move")) {
+                return at(format!("{p}.move"), "a move of content/moves, by name");
+            }
+            if let Some(part) = v.get("part") {
+                let pp = format!("{p}.part");
+                let Some(o) = part.obj() else {
+                    return at(pp, "an object: {\"act\", \"while\", \"on_beat\"}");
+                };
+                only(o, &["act", "while", "on_beat"], &pp)?;
+                if !name(part.get("act")) {
+                    return at(
+                        format!("{pp}.act"),
+                        "a form of the body's own kind, by name",
+                    );
+                }
+                if part.get("on_beat").is_some_and(|b| *b != Json::Bool(true)) {
+                    return at(format!("{pp}.on_beat"), "true, or left out");
+                }
+                if let Some(w) = part.get("while") {
+                    let Some(o) = w.obj() else {
+                        return at(format!("{pp}.while"), "an object: {\"field\", \"is\"}");
+                    };
+                    only(o, &["field", "is"], &format!("{pp}.while"))?;
+                    let Some(fd) = w
+                        .get("field")
+                        .and_then(Json::str)
+                        .and_then(|f| state?.get(f))
+                    else {
+                        return at(
+                            format!("{pp}.while.field"),
+                            "names a state field of this kind",
+                        );
+                    };
+                    let is = w.get("is");
+                    let ok = match fd.get("type").and_then(Json::str) {
+                        Some("bool") => matches!(is, Some(Json::Bool(_))),
+                        Some("enum") => is.is_some_and(|x| {
+                            fd.get("values")
+                                .and_then(Json::arr)
+                                .is_some_and(|vs| vs.contains(x))
+                        }),
+                        Some("int") => matches!(is, Some(Json::Int(_))),
+                        _ => false,
+                    };
+                    if !ok {
+                        return at(
+                            format!("{pp}.while.is"),
+                            "a value of its field (a bool, enum or int field)",
+                        );
+                    }
+                }
+            }
+            let pp = format!("{p}.places");
+            let Some(pl) = v.get("places").filter(|p| p.obj().is_some()) else {
+                return at(pp, "an object: {\"in\", ...}");
+            };
+            let pobj = pl.obj().unwrap_or(&[]);
+            let listed = pl.get("slots").and_then(Json::arr);
+            match pl.get("in").and_then(Json::str) {
+                Some("this") => {
+                    only(pobj, &["in", "slots", "posture"], &pp)?;
+                    let Some(list) = listed.filter(|l| !l.is_empty()) else {
+                        return at(
+                            format!("{pp}.slots"),
+                            "a list of this kind's own slots, never empty",
+                        );
+                    };
+                    if let Some(i) = list.iter().position(|n| !body_slot(n)) {
+                        return at(
+                            format!("{pp}.slots.{i}"),
+                            "names a slot of this kind that admits a body",
+                        );
+                    }
+                }
+                Some("here") => {
+                    only(
+                        pobj,
+                        &[
+                            "in",
+                            "within_mm",
+                            "posture",
+                            "slots",
+                            "shape",
+                            "apart_mm",
+                            "row_mm",
+                            "facing",
+                        ],
+                        &pp,
+                    )?;
+                    if !whole(pl.get("within_mm"), 1) {
+                        return at(
+                            format!("{pp}.within_mm"),
+                            "how near the activity, whole millimetres above zero",
+                        );
+                    }
+                    if pl.get("slots").is_some()
+                        && !listed.is_some_and(|l| !l.is_empty() && l.iter().all(body_slot))
+                    {
+                        return at(
+                            format!("{pp}.slots"),
+                            "a list of this kind's own slots that admit a body, or left out",
+                        );
+                    }
+                    match pl.get("shape").and_then(|s| s.str().or(Some(""))) {
+                        None => {
+                            if let Some(k) = ["apart_mm", "row_mm", "facing"]
+                                .into_iter()
+                                .find(|k| pl.get(k).is_some())
+                            {
+                                return at(format!("{pp}.{k}"), "a shape's, with \"shape\"");
+                            }
+                        }
+                        Some(shape) => {
+                            if !["ring", "rows", "line", "pairs"].contains(&shape) {
+                                return at(format!("{pp}.shape"), "one of ring, rows, line, pairs");
+                            }
+                            if pl.get("slots").is_some() {
+                                return at(
+                                    format!("{pp}.slots"),
+                                    "a shape or a list of slots, not both",
+                                );
+                            }
+                            if pl.get("posture").is_some() {
+                                return at(
+                                    format!("{pp}.posture"),
+                                    "a shape stands its members: no posture",
+                                );
+                            }
+                            for k in ["apart_mm", "row_mm"] {
+                                if pl.get(k).is_some() && !whole(pl.get(k), 1) {
+                                    return at(format!("{pp}.{k}"), "whole millimetres above zero");
+                                }
+                            }
+                            if let Some(f) = pl.get("facing")
+                                && !matches!(f.str(), Some("front" | "centre"))
+                                && !(f.str() == Some("partner") && shape == "pairs")
+                            {
+                                return at(
+                                    format!("{pp}.facing"),
+                                    "front, centre, or partner for pairs",
+                                );
+                            }
+                        }
+                    }
+                }
+                _ => return at(format!("{pp}.in"), "one of this, here"),
+            }
+            if pl
+                .get("posture")
+                .is_some_and(|x| !matches!(x.str(), Some("sit" | "lie")))
+            {
+                return at(format!("{pp}.posture"), "one of sit, lie");
+            }
+        }
+    }
+    if let Some(h) = entry.get("howtos") {
+        let Some(table) = h.obj() else {
+            return at("howtos".into(), "an object of how-tos");
+        };
+        let forms = entry.get("forms");
+        for (n, h) in table {
+            let p = format!("howtos.{n}");
+            if !name(Some(&Json::s(n))) {
+                return at(p, "a name in lower_snake_case");
+            }
+            let Some(o) = h.obj() else {
+                return at(p, "a how-to is an object");
+            };
+            only(o, &["text", "steps"], &p)?;
+            if h.get("text")
+                .and_then(Json::str)
+                .and_then(|t| entry.get("text")?.get(t))
+                .is_none()
+            {
+                return at(format!("{p}.text"), "names an entry of the text table");
+            }
+            let Some(steps) = h.get("steps").and_then(Json::arr).filter(|s| !s.is_empty()) else {
+                return at(format!("{p}.steps"), "a list of forms");
+            };
+            if let Some(i) = steps.iter().position(|s| {
+                s.get("form")
+                    .and_then(Json::str)
+                    .and_then(|f| forms?.get(f))
+                    .is_none()
+            }) {
+                return at(format!("{p}.steps.{i}.form"), "names a form of this kind");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The record with its objects' keys in order, recursively; a number that is not whole is refused.
@@ -223,6 +616,8 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     if let Some(v) = entry.get("geometry").and_then(|g| g.get("solids_mm")) {
         own_solids(v)?;
     }
+    activity_checked(&entry)?;
+    timed_checked(&entry)?;
     let bytes = entry.to_json().into_bytes();
     if bytes.len() > ENTRY_MOST {
         return Err((
@@ -230,19 +625,32 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
             format!("{} bytes, over {ENTRY_MOST}", bytes.len()),
         ));
     }
-    // The meaning the kind loader reads: the record less its forms and what sits beside it.
+    // The meaning the kind loader reads: the record less its forms, its roles and what sits beside it.
     let meaning = Json::Obj(
         entry
             .obj()
             .unwrap_or(&[])
             .iter()
-            .filter(|(k, _)| !["forms", "looks", "text", "card"].contains(&k.as_str()))
+            .filter(|(k, _)| !["forms", "roles", "looks", "text", "card"].contains(&k.as_str()))
             .map(|(k, v)| {
                 // The parts a page draws sit beside the bounds the loader reads.
                 let v = match (k.as_str(), v) {
                     ("geometry", Json::Obj(g)) => {
                         Json::Obj(g.iter().filter(|(k, _)| k != "parts").cloned().collect())
                     }
+                    // A timed field or a schedule is not an amount the loader holds: left out, as a boot entry's are
+                    // (`worldd::acts::loaded`), so a creator's kind may have one (#6780). The record keeps it.
+                    ("state", Json::Obj(st)) => Json::Obj(
+                        st.iter()
+                            .filter(|(_, f)| {
+                                !matches!(
+                                    f.get("type").and_then(Json::str),
+                                    Some("timed" | "schedule")
+                                )
+                            })
+                            .cloned()
+                            .collect(),
+                    ),
                     _ => v.clone(),
                 };
                 (k.clone(), v)
@@ -410,9 +818,153 @@ fn places_within(entry: &Json) -> Result<(), Why> {
                 ),
             ));
         }
+        // A line of holds (#7373): each hold on the thing, rising from the floor to the place, no step more than
+        // [`HOLD_STEP_MOST_MM`] up, so a body climbs it hold by hold.
+        let mut feet: Vec<[i64; 3]> = Vec::new();
+        if let Some(p) = d.get("stand").and_then(Json::str)
+            && let Some(s) = row(
+                entry
+                    .get("points")
+                    .and_then(|ps| ps.get(p))
+                    .and_then(|p| p.get("at_mm")),
+                3,
+                &format!("points.{p}.at_mm"),
+            )?
+        {
+            feet.push([s[0], s[1], s[2]]);
+        }
+        if d.get("grips_mm").is_some() && d.get("holds_mm").is_none() {
+            return Err((
+                "kind.holds-not-a-line",
+                format!(
+                    "{}: grips belong to a line of holds (holds_mm)",
+                    what("grips_mm")
+                ),
+            ));
+        }
+        if let Some(rows) = d.get("holds_mm") {
+            let bad = |why: String| -> Result<(), Why> {
+                Err((
+                    "kind.holds-not-a-line",
+                    format!("{}: {why}", what("holds_mm")),
+                ))
+            };
+            let Some(rows) = rows.arr().filter(|r| !r.is_empty()) else {
+                return bad("a list of holds, each [x, y, z] in whole mm".to_owned());
+            };
+            let mut below = 0;
+            for (k, r) in rows.iter().enumerate() {
+                let Some(p) = row(Some(r), 3, &format!("{} row {k}", what("holds_mm")))? else {
+                    continue;
+                };
+                if !within(p[0], 0, w) || !within(p[2], 0, dd) || !(0..=h).contains(&p[1]) {
+                    return bad(format!(
+                        "row {k} {p:?} mm reaches outside geometry.bounds_mm [{w}, {h}, {dd}]"
+                    ));
+                }
+                if p[1] <= below || p[1] - below > HOLD_STEP_MOST_MM {
+                    return bad(format!(
+                        "row {k} is {} mm above what is below it; each hold rises, at most {HOLD_STEP_MOST_MM} mm",
+                        p[1] - below
+                    ));
+                }
+                below = p[1];
+                feet.push([p[0], p[1], p[2]]);
+            }
+            if at[1] < below || at[1] - below > HOLD_STEP_MOST_MM {
+                return bad(format!(
+                    "the place is {} mm above the top hold; it is at most {HOLD_STEP_MOST_MM} mm above it",
+                    at[1] - below
+                ));
+            }
+            feet.push([at[0], at[1], at[2]]);
+        }
+        // A line's grips (#7525): points of the thing only the hands hold, clear of the line its feet take.
+        if let Some(rows) = d.get("grips_mm") {
+            let bad = |why: String| -> Result<(), Why> {
+                Err(("kind.grip-in-path", format!("{}: {why}", what("grips_mm"))))
+            };
+            let Some(rows) = rows.arr() else {
+                return bad("a list of grips, each [x, y, z] in whole mm".to_owned());
+            };
+            for (k, r) in rows.iter().enumerate() {
+                let Some(p) = row(Some(r), 3, &format!("{} row {k}", what("grips_mm")))? else {
+                    continue;
+                };
+                if !within(p[0], 0, w) || !within(p[2], 0, dd) || !(0..=h).contains(&p[1]) {
+                    return bad(format!(
+                        "row {k} {p:?} mm reaches outside geometry.bounds_mm [{w}, {h}, {dd}]"
+                    ));
+                }
+                let q = [p[0], p[1], p[2]];
+                if feet
+                    .windows(2)
+                    .any(|s| near_segment(q, s[0], s[1], GRIP_CLEAR_MM))
+                {
+                    return bad(format!(
+                        "row {k} {p:?} mm is within {GRIP_CLEAR_MM} mm of the line the feet take (the stand point, \
+                         each hold, the place); a grip is held, never stood on or passed through"
+                    ));
+                }
+                // Reached from a point the feet take that it is in the hand band above, across no farther than an arm.
+                let (low, high) = GRIP_BAND_MM;
+                let across = |f: &[i64; 3]| {
+                    let d = |a: i64, b: i64| i128::from(a - b) * i128::from(a - b);
+                    d(q[0], f[0]) + d(q[2], f[2])
+                };
+                let reach = i128::from(GRIP_REACH_MM) * i128::from(GRIP_REACH_MM);
+                if !feet
+                    .iter()
+                    .any(|f| (low..=high).contains(&(q[1] - f[1])) && across(f) <= reach)
+                {
+                    return Err((
+                        "kind.grip-out-of-reach",
+                        format!(
+                            "{} row {k} {p:?} mm: no point the feet take (the stand point, each hold, the place) is \
+                             {low} to {high} mm below it and within {GRIP_REACH_MM} mm across; a hand on the line \
+                             never reaches it",
+                            what("grips_mm")
+                        ),
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
+
+/// How near the line a body's feet take (its stand point, each hold, its place) a grip may not be, mm (#7525): a foot
+/// beside the line's point and its width. Nearer, the body steps on it or passes through it.
+pub const GRIP_CLEAR_MM: i64 = 150;
+
+/// How far across (in plan, from the point its feet are on) a standard body's hand reaches a grip, mm (#7525): an arm
+/// held out ahead, from a ladder's rung to its rails or a bunk's guard rail.
+pub const GRIP_REACH_MM: i64 = 500;
+
+/// How far above its feet a standard body's hand holds, mm: `sim::slots::holds::HAND_OVER_FEET` to `ARM_OVER_FEET`
+/// (#7502), which a grip is reached within.
+pub const GRIP_BAND_MM: (i64, i64) = (600, 1400);
+
+/// Whether `q` is less than `most` from the segment `a` to `b`, all mm: exactly, in whole numbers.
+fn near_segment(q: [i64; 3], a: [i64; 3], b: [i64; 3], most: i64) -> bool {
+    let u: Vec<i128> = (0..3).map(|i| i128::from(b[i] - a[i])).collect();
+    let v: Vec<i128> = (0..3).map(|i| i128::from(q[i] - a[i])).collect();
+    let dot = |x: &[i128], y: &[i128]| x.iter().zip(y).map(|(p, q)| p * q).sum::<i128>();
+    let (uv, uu, vv) = (dot(&u, &v), dot(&u, &u), dot(&v, &v));
+    let m = i128::from(most) * i128::from(most);
+    if uv <= 0 || uu == 0 {
+        vv < m
+    } else if uv >= uu {
+        let e: Vec<i128> = (0..3).map(|i| v[i] - u[i]).collect();
+        dot(&e, &e) < m
+    } else {
+        vv * uu - uv * uv < m * uu
+    }
+}
+
+/// The most a line of holds rises from the floor to its first hold, between two holds, or from its top hold to its
+/// place, mm (#7373): a body's step up.
+pub const HOLD_STEP_MOST_MM: i64 = 600;
 
 /// The most records [`stored`] keeps read.
 const STORED_MOST: usize = 4096;
@@ -942,6 +1494,201 @@ mod tests {
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
     }
 
+    /// #7307: an activity written as a short file (`tools/entry/activity.mjs`, first key `from`) is defined as it is
+    /// written, in the creator's own namespace: its roles and how-tos with it, and its meaning the loader's.
+    #[test]
+    fn an_activity_from_a_short_file_is_defined_with_its_roles() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+        let mut read_ = 0;
+        for group in std::fs::read_dir(dir).unwrap() {
+            for f in std::fs::read_dir(group.unwrap().path())
+                .into_iter()
+                .flatten()
+            {
+                let path = f.unwrap().path();
+                if path.extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                if !text.starts_with("{\n  \"from\": ") {
+                    continue;
+                }
+                let mut entry = json::parse(&text).unwrap();
+                let Json::Obj(o) = &mut entry else { panic!() };
+                for (k, v) in o.iter_mut() {
+                    if k == "kind" {
+                        let name = v.str().unwrap().split_once(':').unwrap().1.to_owned();
+                        *v = Json::s(&format!("yard:{name}"));
+                    }
+                }
+                // A written entry may stand a body off the thing, which a creator's place may not (#6877): refused by
+                // that rule alone, never for a section.
+                let d = match read(entry.to_json().as_bytes(), &|_| false) {
+                    Ok(d) => d,
+                    Err(("kind.place-outside", _)) => continue,
+                    Err(e) => panic!("{}: {e:?}", path.display()),
+                };
+                assert!(d.entry.get("roles").is_some() && d.entry.get("from").is_some());
+                read_ += 1;
+            }
+        }
+        assert!(read_ >= 3, "the short files' entries: {read_}");
+        let unknown =
+            r#"{"format": "souls-entry/1", "kind": "yard:x", "owner": "thing", "stock": {}}"#;
+        assert_eq!(
+            read(unknown.as_bytes(), &|_| false).err().map(|e| e.0),
+            Some("kind.invalid"),
+            "a section a creator's kind cannot hold is still refused"
+        );
+    }
+
+    /// #7307: a record's `from`, `roles` and `howtos` are checked by the format's rules, each fault named by its path.
+    #[test]
+    fn an_activitys_sections_are_checked_by_path() {
+        let toast = |roles: &str, more: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:toast", "owner": "thing",
+                    "links": {{"host": {{"n": 1, "from": "body", "most": 1}}, "guest": {{"n": 2, "from": "body", "most": 2}}}},
+                    "slots": {{"head": {{"admits": "body", "most": 1, "at_mm": [0, 0, -900]}}}},
+                    "geometry": {{"bounds_mm": [3000, 100, 3000]}},
+                    "forms": {{"wave": {{"who": "anyone", "starts": "act", "needs": [], "steps": [], "effects": []}}}},
+                    "text": {{"how": "wave"}},
+                    "roles": {roles}{more}}}"#
+            )
+        };
+        let good = r#"{"host": {"need": "required", "places": {"in": "this", "slots": ["head"]}},
+            "guest": {"need": "optional", "places": {"in": "here", "within_mm": 3000}}, "lasts_s": 90}"#;
+        assert!(
+            read(toast(good, "").as_bytes(), &|_| false).is_ok(),
+            "{:?}",
+            read(toast(good, "").as_bytes(), &|_| false).err()
+        );
+        let refused = |text: String| {
+            read(text.as_bytes(), &|_| false)
+                .err()
+                .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()))
+        };
+        let why = |path: &str| Some(("kind.invalid", path.to_owned()));
+        for (roles, path) in [
+            (r#"[]"#, "roles"),
+            (
+                r#"{"cook": {"need": "required", "places": {"in": "here", "within_mm": 1}}}"#,
+                "roles.cook",
+            ),
+            (
+                r#"{"host": {"need": "always", "places": {"in": "this", "slots": ["head"]}}}"#,
+                "roles.host.need",
+            ),
+            (
+                r#"{"host": {"need": "required", "colour": 1, "places": {"in": "this", "slots": ["head"]}}}"#,
+                "roles.host.colour",
+            ),
+            (
+                r#"{"host": {"need": "required", "least": 2, "places": {"in": "this", "slots": ["head"]}}}"#,
+                "roles.host.least",
+            ),
+            (
+                r#"{"host": {"need": "required", "places": {"in": "this", "slots": ["tail"]}}}"#,
+                "roles.host.places.slots.0",
+            ),
+            (
+                r#"{"host": {"need": "required", "places": {"in": "there"}}}"#,
+                "roles.host.places.in",
+            ),
+            (
+                r#"{"guest": {"need": "optional", "places": {"in": "here", "within_mm": 0}}}"#,
+                "roles.guest.places.within_mm",
+            ),
+            (
+                r#"{"guest": {"need": "optional", "places": {"in": "here", "within_mm": 9, "shape": "star"}}}"#,
+                "roles.guest.places.shape",
+            ),
+            (
+                r#"{"guest": {"need": "optional", "move": "Wave!", "places": {"in": "here", "within_mm": 9}}}"#,
+                "roles.guest.move",
+            ),
+            (
+                r#"{"guest": {"need": "optional", "part": {"act": "sip", "while": {"field": "lit", "is": 1}}, "places": {"in": "here", "within_mm": 9}}}"#,
+                "roles.guest.part.while.field",
+            ),
+            (r#"{"lasts_s": 0}"#, "roles.lasts_s"),
+            (r#"{"now": {"floor": "nobody"}}"#, "roles.now.floor"),
+            (
+                r#"{"Host": {"need": "required", "places": {"in": "this", "slots": ["head"]}}}"#,
+                "roles.Host",
+            ),
+        ] {
+            assert_eq!(refused(toast(roles, "")), why(path), "{roles}");
+        }
+        assert_eq!(
+            refused(toast(good, r#", "from": "somewhere/x.json""#)),
+            why("from")
+        );
+        assert!(
+            read(
+                toast(good, r#", "from": "content/activities/toast.json""#).as_bytes(),
+                &|_| false
+            )
+            .is_ok()
+        );
+        for (howtos, path) in [
+            (
+                r#"{"Wave Now!": {"text": "how", "steps": [{"form": "wave"}]}}"#,
+                "howtos.Wave Now!",
+            ),
+            (
+                r#"{"wave": {"text": "gone", "steps": [{"form": "wave"}]}}"#,
+                "howtos.wave.text",
+            ),
+            (
+                r#"{"wave": {"text": "how", "steps": []}}"#,
+                "howtos.wave.steps",
+            ),
+            (
+                r#"{"wave": {"text": "how", "steps": [{"form": "bow"}]}}"#,
+                "howtos.wave.steps.0.form",
+            ),
+        ] {
+            assert_eq!(
+                refused(toast(good, &format!(r#", "howtos": {howtos}"#))),
+                why(path),
+                "{howtos}"
+            );
+        }
+        assert!(
+            read(
+                toast(
+                    good,
+                    r#", "howtos": {"wave": {"text": "how", "steps": [{"form": "wave"}]}}"#
+                )
+                .as_bytes(),
+                &|_| false
+            )
+            .is_ok()
+        );
+        // Every written entry the format's checker passes passes these rules too.
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+        let mut seen = 0;
+        for group in std::fs::read_dir(dir).unwrap() {
+            for f in std::fs::read_dir(group.unwrap().path())
+                .into_iter()
+                .flatten()
+            {
+                let path = f.unwrap().path();
+                if path.extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
+                let entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                if entry.get("roles").is_some() || entry.get("howtos").is_some() {
+                    activity_checked(&entry)
+                        .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 10, "{seen}");
+    }
+
     #[test]
     fn a_state_field_numbered_like_a_catalog_field_is_reserved() {
         for n in [109, 110] {
@@ -1111,6 +1858,127 @@ mod tests {
             place(b, "[0, 450]", "[0, 0, 500]", ""),
             Err("kind.invalid"),
             "a point is three numbers"
+        );
+    }
+
+    /// #7373: a place's line of holds lies on its thing and rises from the floor to the place hold by hold, each step
+    /// at most [`HOLD_STEP_MOST_MM`]; or the record is refused by name.
+    #[test]
+    fn a_places_line_of_holds_rises_hold_by_hold_on_its_thing() {
+        let place = |holds: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:steps", "owner": "thing",
+                    "geometry": {{"bounds_mm": [600, 2000, 900]}},
+                    "points": {{"foot": {{"role": "stand", "at_mm": [0, 0, 700]}}}},
+                    "slots": {{"top": {{"admits": "body", "posture": "sit", "at_mm": [0, 1550, 0],
+                                        "stand": "foot", "holds_mm": {holds}}}}}}}"#
+            );
+            read(text.as_bytes(), &|_| false)
+                .map(|_| ())
+                .map_err(|e| e.0)
+        };
+        assert_eq!(
+            place("[[0, 350, 290], [0, 750, 215], [0, 1150, 145]]"),
+            Ok(())
+        );
+        for (holds, why) in [
+            ("[]", "no holds"),
+            ("[[0, 650, 290], [0, 1150, 145]]", "a first step of 650 mm"),
+            (
+                "[[0, 350, 290], [0, 750, 215]]",
+                "800 mm from the top hold to the place",
+            ),
+            (
+                "[[0, 350, 290], [0, 350, 215], [0, 1150, 145]]",
+                "two holds level",
+            ),
+            (
+                "[[0, 0, 290], [0, 500, 215], [0, 1000, 145]]",
+                "a hold on the floor",
+            ),
+            (
+                "[[0, 350, 290], [0, 750, 451], [0, 1150, 145]]",
+                "past the bounds",
+            ),
+        ] {
+            assert_eq!(place(holds), Err("kind.holds-not-a-line"), "{why}");
+        }
+        assert_eq!(
+            place("[[0, 350]]"),
+            Err("kind.invalid"),
+            "a hold is three numbers"
+        );
+    }
+
+    /// #7525: a line may name grips, points only the hands hold, on its thing and clear of the line the feet take; one
+    /// in the body's path, off the thing, or on a place with no holds is refused by name. A bunk's upper berth, its
+    /// ladder at the berth's foot and a guard rail along the berth's edge: no ladder's own rails.
+    #[test]
+    fn a_lines_grips_lie_on_its_thing_clear_of_the_feet() {
+        let bunk = |holds: &str, grips: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:bunk", "owner": "thing",
+                    "geometry": {{"bounds_mm": [900, 2000, 2000]}},
+                    "points": {{"foot": {{"role": "stand", "at_mm": [0, 0, 850]}}}},
+                    "slots": {{"berth": {{"admits": "body", "posture": "lie", "at_mm": [0, 1430, 0],
+                                          "stand": "foot"{holds}{grips}}}}}}}"#
+            );
+            read(text.as_bytes(), &|_| false)
+                .map(|_| ())
+                .map_err(|e| e.0)
+        };
+        let rungs = r#", "holds_mm": [[0, 300, 400], [0, 700, 400], [0, 1100, 400]]"#;
+        // the guard rail at the berth's edge over the ladder, 300 mm over the mattress
+        assert_eq!(bunk(rungs, r#", "grips_mm": [[0, 1730, 150]]"#), Ok(()));
+        // along the edge, 800 mm across from the rungs it is held from: out of an arm's reach
+        assert_eq!(
+            bunk(rungs, r#", "grips_mm": [[0, 1730, -400]]"#),
+            Err("kind.grip-out-of-reach")
+        );
+        // 500 mm across from the top rung, the most a hand reaches; 501, refused
+        assert_eq!(bunk(rungs, r#", "grips_mm": [[0, 1730, 900]]"#), Ok(()));
+        assert_eq!(
+            bunk(rungs, r#", "grips_mm": [[0, 1730, 901]]"#),
+            Err("kind.grip-out-of-reach")
+        );
+        // the review's loft: a back rail in reach from the place only, which the entry accepts and the engine takes
+        // only from the place (sim `a_grip_far_across_from_the_feet_is_not_taken_until_it_is_in_reach`)
+        let loft = r#"{"format": "souls-entry/1", "kind": "yard:loft", "owner": "thing",
+            "geometry": {"bounds_mm": [1000, 2800, 2000]},
+            "points": {"foot": {"role": "stand", "at_mm": [0, 0, 900]}},
+            "slots": {"top": {"admits": "body", "posture": "stand", "at_mm": [0, 1500, 100], "stand": "foot",
+                              "holds_mm": [[0, 400, 600], [0, 800, 600], [0, 1200, 600]],
+                              "grips_mm": [[0, 2500, -400]]}}}"#;
+        assert_eq!(
+            read(loft.as_bytes(), &|_| false)
+                .map(|_| ())
+                .map_err(|e| e.0),
+            Ok(())
+        );
+        assert_eq!(bunk(rungs, ""), Ok(()), "no grips: as before");
+        for (grips, why) in [
+            ("[[0, 1100, 400]]", "on a rung"),
+            ("[[0, 900, 400]]", "between two rungs"),
+            ("[[80, 1430, 0]]", "beside the place"),
+            ("[[0, 100, 700]]", "on the way from the stand point"),
+            ("[[0, 2100, 0]]", "above the bounds"),
+            ("[[0, 1730, 1001]]", "past the bounds"),
+        ] {
+            assert_eq!(
+                bunk(rungs, &format!(r#", "grips_mm": {grips}"#)),
+                Err("kind.grip-in-path"),
+                "{why}"
+            );
+        }
+        assert_eq!(
+            bunk("", r#", "grips_mm": [[0, 1730, 150]]"#),
+            Err("kind.holds-not-a-line"),
+            "grips with no holds"
+        );
+        assert_eq!(
+            bunk(rungs, r#", "grips_mm": [[0, 1730]]"#),
+            Err("kind.invalid"),
+            "a grip is three numbers"
         );
     }
 }

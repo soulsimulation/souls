@@ -76,8 +76,8 @@ const UP_MOST: usize = 3;
 const STARTED: u64 = 2;
 /// A crew's field (0.135 A2): the holders its hold still counts for after its last holder left the world and setting
 /// its part down would have left another hanging. The hold is kept until another crew holds the part; 0 or absent is
-/// none.
-pub const F_KEPT: u64 = 5;
+/// none. Numbered with the activity node's own fields ([`replica::activity::F_KEPT`]).
+pub const F_KEPT: u64 = replica::activity::F_KEPT;
 /// An assembly's field (#5374, T4 of #5269; E201): what each of its empty places waits on, by this rule
 /// ([`Structure::waits`]): a map of each empty place's number to the empty places' numbers it waits on, sorted. An empty
 /// list: a part that fits would be held up there now. A filled place is not in it; a full assembly holds the empty map.
@@ -87,6 +87,12 @@ pub const F_WAITS: u64 = 147;
 /// An assembly's field (E101.3, E209): its filled places whose standing parts are braced now ([`Structure::braced`]),
 /// sorted: they stand with no holder. Written with [`F_WAITS`], in the same part. Absent: not stated.
 pub const F_BRACED: u64 = 150;
+/// An assembly's field (#5453, task 1 of the take-down): what keeps each of its filled places filled, by this rule
+/// ([`Structure::keeps`], the mirror of [`F_WAITS`]): a map of each filled place's number to the filled places' numbers
+/// whose parts would no longer be held up if its part left, sorted. An empty list: its part may leave now, as far as
+/// support goes (what stands on it is read live, `part.stood-on`). An empty place is not in it; an empty assembly
+/// holds the empty map. Written with [`F_WAITS`], in the same part. Absent: not stated. 160: 151 to 159 are taken.
+pub const F_KEEPS: u64 = 160;
 
 type R<T> = Result<T, Refusal>;
 
@@ -867,6 +873,43 @@ impl Structure {
             }
         }
         Some(out)
+    }
+
+    /// What keeps each filled place of assembly `at` filled, as [`F_KEEPS`] holds it (#5453): for each filled place, the
+    /// other filled places whose parts are held up now and would no longer be if its part left, its joints undone and
+    /// any hold on it gone with it, judged by this rule as a take-out is. So a part that rests on it keeps it, and so
+    /// does a standing part it braces that nobody holds. Bodies are not in it: what stands on a part is read live
+    /// (`part.stood-on`). One reading of what is held up for each filled place; it changes only when the assembly's
+    /// places or holds do. A place two parts share is kept by the other's place, its own. None when `at` is no
+    /// assembly in `tree`.
+    pub fn keeps(&self, tree: &Tree, at: Id) -> Option<BTreeMap<u64, Vec<u64>>> {
+        let th = tree.handle(at)?;
+        let plan = self.plans.get(plain(tree.node(th)?.kind().as_str()))?;
+        let base = self.read(tree, at);
+        let (up, _) = base.held_up(self, plan);
+        let mut out: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+        for (part, (_, place)) in &base.parts {
+            let Some(place) = place else { continue };
+            let mut a = base.clone();
+            a.drop_part(*part);
+            let (after, _) = a.held_up(self, plan);
+            let kept = a
+                .parts
+                .iter()
+                .filter(|(id, _)| up.contains(*id) && !after.contains(*id))
+                .filter_map(|(_, (_, p))| *p);
+            out.entry(*place).or_default().extend(kept);
+        }
+        Some(
+            out.into_iter()
+                .map(|(k, v)| (k, v.into_iter().collect()))
+                .collect(),
+        )
+    }
+
+    /// [`F_KEEPS`] as a field's value: each filled place's number to the list of numbers.
+    pub fn keeps_value(keeps: &BTreeMap<u64, Vec<u64>>) -> Value {
+        Self::waits_value(keeps)
     }
 
     /// [`F_WAITS`] as a field's value: each slot's number to the list of numbers.

@@ -95,3 +95,15 @@ test('#6577: a move that stops mid-beat holds its last frame until a cut is allo
   assert.ok(shots.slice(25, wide).every((s) => JSON.stringify(s!.pose) === JSON.stringify(shots[24]!.pose)), 'the last frame of the move held');
   assert.ok(cuts.length >= 2);
 });
+
+test('#6506 A5: a move round that has begun and plans its next one (after the tracker\'s retry) holds its last frame until a cut is allowed, then the wide', async () => {
+  // (the take: the move cut in, failed 0.7 s later, held; 3 s on the tracker planned again and was handed to the planner
+  // at once, a cut 3.8 s after the first)
+  let k = 0;
+  const { log, shots } = await run(() => (k++ < 15 ? { pose: { position: [10 - k * .05, 4, 8], target: [2, 1.2, .5], fov: 45 }, type: 'dolly', cut: k === 1 } : k < 75 ? null : 'pending'), 200, 5);
+  assert.ok(shots.every((s) => !!s?.pose));
+  assert.equal(log.refused, 1);
+  const wide = shots.findIndex((s, i) => i > 5 && !!s && 'planned' in s);
+  assert.ok(wide >= 5 + 6 * 20, `the wide came ${(wide - 5) / 20} s after the cut into the move`);
+  assert.ok(shots.slice(20, wide).every((s) => JSON.stringify(s!.pose) === JSON.stringify(shots[19]!.pose)), 'the last frame of the move held');
+});

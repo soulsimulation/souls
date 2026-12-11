@@ -15,7 +15,16 @@ Not in this release: sign-in, which moved separately: soul.game has been the Cle
 - **The model cache rule:** done, seen 6 Dec 2026. A model on `cdn.soul.game` answers `cf-cache-status: HIT` with
   `cache-control: public, max-age=31536000, immutable`.
 - **Sign-in:** soul.game is the Clerk primary (`clerk.soul.game`); `--points sign-in` checks it. `sim.eden.art` left
-  the uploads Worker's `APP_ORIGINS` and the bucket's `CORS_RULE`.
+  the uploads Worker's `APP_ORIGINS` and the bucket's `CORS_RULE` in the repository (#6845).
+- **Still the owner's, seen 8 Dec 2026:** the deployed Worker and the bucket's live CORS rule still allow
+  `https://sim.eden.art` until the Worker is redeployed (`tools/cdn/worker/README.md`, step 3) and the rule applied:
+  paste the output of `node -e "import('./tools/cdn/move-assets.mjs').then((m) => console.log(JSON.stringify(m.CORS_RULE)))"`
+  into the bucket's CORS policy (`cors --apply` copies the old bucket's rule while that is readable, and it still names
+  the old domain). `--points domains` passes for `sim.eden.art` and for `souls.game`
+  GET and HEAD (308), but a `POST` to `souls.game` answers 404 from today's launcher: the host reaches the machine,
+  and nothing there redirects other methods. A release with `front_door=install` installs
+  [`souls-game.caddy`](../../v2/tools/ops/proxy/souls-game.caddy) as `/etc/caddy/sites/souls-game.caddy` (#4972);
+  its install refuses, naming the file, while another Caddy file already has a site for `souls.game`.
 
 ## State on 25 Nov 2026
 

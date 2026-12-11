@@ -13,7 +13,8 @@
 //!   at the leader's gait (its pace, up to [`FASTEST`]). The leader walked it, so it is legal ground, and the follower does not aim at the leader through a wall. When the
 //!   follower stops making way on the trail (it lacks an ability the trail needs), it asks for one route toward the
 //!   leader (N5, through the host's `Toward`), walks to the point it is given, says so in an event
-//!   ([`FELL_BACK`]), and goes back to the trail. Once per follow.
+//!   ([`FELL_BACK`]), and goes back to the trail. Once per follow: stalled again past its band's bound for
+//!   [`STALL_END`] ticks, it stops where it stands and ends by name ([`NO_WAY`], #7183).
 //!
 //!   A follow may instead keep a place **beside** the leader (0.135 R1, walking hand in hand,
 //!   `v2/docs/moving-group.md` rule 3): a point the given width to the side of the leader's heading, the heading
@@ -71,6 +72,11 @@ pub const REACHED: i64 = 300_000;
 pub const TRAIL_MOST: usize = 2_000;
 /// Ticks a follower may make less than a quarter of the way it asked for before it falls back to a route.
 pub const STALL: u32 = 10;
+/// Ticks a follower past its band's bound may stall again after its one fall-back before it stops, by name ([`NO_WAY`],
+/// #7183): 3 s, as a walk's stall watch (C21).
+pub const STALL_END: u32 = 60;
+/// A follower that could not walk its leader's way (stalled past its bound after its fall-back) ends with this name.
+pub const NO_WAY: &str = "souls:no-way";
 /// A follower beside its leader (0.135 R1, hand in hand) farther than this from its place, µm, is not keeping it.
 pub const LET_GO: i64 = 1_500_000;
 /// Ticks a follower beside its leader may be farther than [`LET_GO`] from its place before it lets go (2 s).
@@ -106,14 +112,19 @@ fn isqrt(n: i128) -> i128 {
     x
 }
 
-/// The offset `from` swung toward `to` about the origin by `k` of `of` (0 is `from`, `of` is `to`), keeping `from`'s
-/// length: each half of the swing is the two ends' weighted sum made that long again (at most a quarter turn, so the
+/// The offset `from` swung toward `to` about the origin by `k` of `of` (0 is `from`, `of` is `to`), its length going
+/// from `from`'s to `to`'s by the same share (kept, for a turn: #7181, a crew's ends going beyond their places as the
+/// leader walks): each half of the swing is the two ends' weighted sum made that long (at most a quarter turn, so the
 /// sum is never short), the half way their sum (or, for ends opposite, `from` turned a quarter). Integers only.
 pub fn swung(from: [i64; 2], to: [i64; 2], k: i64, of: i64) -> [i64; 2] {
     let (k, of) = (i128::from(k.clamp(0, of.max(1))), i128::from(of.max(1)));
     let f = [i128::from(from[0]), i128::from(from[1])];
     let t = [i128::from(to[0]), i128::from(to[1])];
-    let length = isqrt(f[0] * f[0] + f[1] * f[1]);
+    let (lf, lt) = (
+        isqrt(f[0] * f[0] + f[1] * f[1]),
+        isqrt(t[0] * t[0] + t[1] * t[1]),
+    );
+    let length = lf + (lt - lf) * k / of;
     let mut mid = [f[0] + t[0], f[1] + t[1]];
     if mid == [0, 0] {
         mid = [-f[1], f[0]];
@@ -791,12 +802,22 @@ impl Skill for Follow {
         let behind = self.behind(me, them);
         let (near, far) = self.band;
         let mid = (near + far) / 2;
+        // #7183: a way it cannot walk (a gate shut between, a gap too narrow for it), its one fall-back tried and its
+        // leader still drawing away: it stops where it stands and says why. Near its leader it only waits.
+        if self.routes > 0 && self.stalled >= STALL_END && behind > far {
+            go(host, Vec3::ZERO);
+            return Progress::Failed(name(NO_WAY));
+        }
         // The leader's pace, plus the gap to the band's middle closed in a second and a half; at most the leader's
         // gait (its pace, to the fastest gait), and never under FAST while it closes (0.135 G2: the leader's gait).
-        let speed = if behind <= near {
+        // #7183: and never less than closing to the gap in half a second, so a follower whose leader stops closes up to
+        // its gap and stands there, not anywhere short of the band's middle.
+        let speed = if behind <= near + THERE {
             0
         } else {
-            (pace + (behind - mid) * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
+            (pace + (behind - mid) * 2 / 3)
+                .max((behind - near) * 2)
+                .clamp(0, pace.clamp(FAST, FASTEST))
         };
         let aim = self
             .route

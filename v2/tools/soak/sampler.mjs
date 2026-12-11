@@ -2,7 +2,7 @@
 //
 //   node v2/tools/soak/sampler.mjs <run folder> <world folder> <worldd pid> <gatewayd pid>
 //
-// Each line: per process (world, gateway) `anon`, `file` and peak memory (kB, /proc status RssAnon, RssFile, VmHWM),
+// Each line: per process (world, gateway, the viewers' origin) `anon`, `file` and peak memory (kB, /proc status RssAnon, RssFile, VmHWM),
 // open files and threads; the run's cgroup (memory.stat anon and file, memory.current and memory.peak, bytes); the
 // world folder's bytes by top-level entry; the disk's free bytes; the tick over the minute: the exact mean and the
 // over-budget count from health.json's cumulative counters, and p50, p99 and max of the last tick read at each of
@@ -57,7 +57,7 @@ const poll = () => {
 let health = null;
 setInterval(() => { health = poll() ?? health; }, 1000);
 setInterval(() => {
-  const [wp, gp] = (read(path.join(dir, 'pids.txt')) ?? '').trim().split(/\s+/);
+  const [wp, gp, op] = (read(path.join(dir, 'pids.txt')) ?? '').trim().split(/\s+/);
   const h = health;
   let tick = null;
   if (h?.ticks) {
@@ -68,7 +68,7 @@ setInterval(() => {
     prev = { count: h.ticks.count, sum, over: h.over_budget };
   }
   const queues = h?.queues ? Object.fromEntries(Object.entries(h.queues).map(([k, v]) => [k, v.oldest_us])) : null;
-  fs.appendFileSync(out, JSON.stringify({ t: Math.round(Date.now() / 1000), world: status(wp), gateway: status(gp), cgroup: cgroup(),
+  fs.appendFileSync(out, JSON.stringify({ t: Math.round(Date.now() / 1000), world: status(wp), gateway: status(gp), origin: op ? status(op) : null, cgroup: cgroup(),
     bytes: bytes(), freeBytes: free(), tick, queues, souls: h?.souls ?? null,
     memory: h?.memory ? { inUse: h.memory.in_use_bytes, held: h.memory.held_bytes } : null }) + '\n');
   ticks = [];

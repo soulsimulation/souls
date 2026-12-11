@@ -30,3 +30,19 @@ test('full native world quaternion wins over legacy ride/easing for both actual 
   layer.nativeTransportPoses({});a.overrides.clear();a.overrideYaw.clear();a.drawn.get('load').to.p.set(5,0,6);a.drawn.get('load').from.p.set(5,0,6);layer.update(.016,51000);assert.deepEqual(obj.position.toArray(),[5,0,6],'removing native observation releases ownership');layer.dispose();
  }
 });
+
+test('#7084: a part redrawn mid-carry is inside its pool\'s culling sphere on the frame it is placed', async () => {
+ const index=new URL('./gen-mesh/index.ts',import.meta.url).href,h=registerHooks({load(url,c,next){return url===index?{format:'module',shortCircuit:true,source:"export {meshFor} from './registry.ts';"}:next(url,c);}});
+ const {WorldEntityLayer}=await import('./WorldEntityLayer.ts').finally(()=>h.deregister());
+ const layer=new WorldEntityLayer(p=>p);layer.active=true;const a=layer as any,zero=new THREE.Vector3();
+ a.model={entities:new Map([['load',{id:'load',in:{parent:'world'}}],['other',{id:'other',in:{parent:'world'}}]]),resolvedDef:()=>({}),ground:()=>({extent:[0,0,0,0]})};
+ const proto=new THREE.Group();proto.add(new THREE.Mesh(new THREE.BoxGeometry(1,2,3),new THREE.MeshStandardMaterial()));a.instancer.ensure('frame',proto);
+ // another thing of the same kind, far off, settled in the pool; the pool's sphere is measured around it
+ a.instancer.set('frame','other',new THREE.Vector3(100,0,100),0,1);a.instancer.updateBounds();
+ // the carried part was redrawn by a diff (its tilt changed): a new drawn record, its slot not yet taken
+ a.drawn.set('load',{obj:new THREE.Object3D(),from:{p:zero,s:1},to:{p:zero.clone(),s:1},t0:0,dur:2.5,defHash:'load:tilt',inst:'frame',settled:false});
+ const p:[number,number,number]=[1,.8,2];layer.nativeTransportPoses({load:{p,q:[1,0,0,0]}});layer.update(.016,40000);
+ const mesh=a.instancer.pools.get('frame').meshes[0] as THREE.InstancedMesh;
+ assert.ok(!mesh.frustumCulled||mesh.boundingSphere!.containsPoint(new THREE.Vector3(...p)),'the part is drawn this frame, not culled until the next');
+ layer.dispose();
+});

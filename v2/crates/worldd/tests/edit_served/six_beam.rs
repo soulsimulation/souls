@@ -121,7 +121,8 @@ async fn six_souls_seat_one_rack_beam_each_at_its_own_grip() {
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 10, (52, -30), Some(&d.join("entries")));
     let socket = d.join("s");
-    let served = serve_with(&w, &socket, None);
+    // #7580: on the test clock, so each walk ends on a named tick and the six stand where they stand in every run.
+    let served = serve_clocked(&w, &socket);
     served.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let n = |k: &str| im.nodes[k];

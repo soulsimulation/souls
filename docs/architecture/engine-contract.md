@@ -1,9 +1,11 @@
 # The engine contract
 
-`packages/engine-contract` is the seam between the world server and any engine. Two engines implement it: the Mars
-adapter (`packages/engine-mars`, `ENGINE=mars`, used by every launcher world) and the toy engine
-(`packages/engine-toy`, the default when `ENGINE` is unset). Names mirror the Mars engine
-([Mars engine overview](../mars/README.md)).
+Every world runs on the new engine, `v2/` (`worldd`, its rules in `v2/crates/sim`); its contracts are under `v2/docs`
+([world model](../../v2/docs/world-model.md), [intents](../../v2/docs/intents.md), [durability](../../v2/docs/durability.md)).
+Its first section, taking part, binds it ([AGENTS.md](../../AGENTS.md#engine-invariants)). The TypeScript seam the
+rest of the page describes, `packages/engine-contract` between the old server (`apps/server`) and its two engines, the Mars adapter
+(`packages/engine-mars`) and the toy engine (`packages/engine-toy`), is the old engine's: no world runs on it, and it
+leaves with #2839.
 
 ## Taking part in an activity
 

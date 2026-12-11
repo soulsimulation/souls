@@ -84,7 +84,8 @@ case "${1:-}" in
     ;;
   burst | kill)
     for rep in $(seq "$O1_REPEATS"); do
-      arm $(( $(now_us) + 90000000 )) 10000
+      # 180 s on: a crowd of 100 due in one second is woken from about 2 minutes before it, four at a time (#5487).
+      arm $(( $(now_us) + 180000000 )) 10000
       if [ "$1" = kill ]; then
         sleep 20
         systemctl kill --kill-whom=main -s KILL souls-alarms.service
@@ -99,7 +100,8 @@ case "${1:-}" in
     # ExecStartPost `ready` line in the restart record). The gateway's half is its test
     # (o2_an_intent_wakes_a_sleeping_world_and_a_reader_does_not).
     for rep in $(seq "$O1_REPEATS"); do
-      arm $(( $(now_us) + 62000000 )) 10000
+      # Due 1 s apart, no crowd: a world is refused its alarm when the plan would wake it at once (#5487).
+      arm $(( $(now_us) + 62000000 )) 1000000
       report "woken by alarm $rep" > /dev/null
       until [ -z "$(pgrep -f "$O1_ROOT/builds")" ]; do sleep 0.2; done
       worst=0

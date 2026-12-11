@@ -1,6 +1,7 @@
 //! G1f: declared places prepared on the edit checker's copy. The clock only remaps minted ids and applies deltas.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use replica::apply::Replica;
 use replica::edit::{Op, Ref, Refused};
@@ -13,15 +14,38 @@ use sim::edit::Planned;
 use sim::ground::scene::FLOOR;
 use sim::slots::{PlaceAt, Slots};
 
+/// #7820 A4: a god edit that places or moves a seat whose stand point lies in a doorway's or a stair's clearance and
+/// has no legal walk endpoint within reach of its final installed stand point.
+pub const PLACE_IN_PASSAGE: &str = "edit.place-in-passage";
+
+/// The shortest reach of a move that reaches a seat with the body ([`replica::moves::Effector::Body`]) in `library`, µm:
+/// the actor-to-stand distance [`Projection::passages`] permits; the largest allowed reach when none does.
+pub fn seat_reach(library: &[replica::moves::Move]) -> i64 {
+    library
+        .iter()
+        .filter(|m| m.effector == replica::moves::Effector::Body)
+        .map(|m| m.reach)
+        .min()
+        .unwrap_or(replica::moves::REACH_MOST)
+}
+
+/// Micrometres as metres to the centimetre.
+fn metres(v: i64) -> String {
+    let sign = if v < 0 { "-" } else { "" };
+    let a = v.unsigned_abs();
+    format!("{sign}{}.{:02}", a / 1_000_000, a % 1_000_000 / 10_000)
+}
+
 /// One affected thing: its places, each with its floor, its own boxes (E11d), the runs of those that move with
 /// their cabins (N14), and what its trip's end sets back when it is a ride that flies a loop from its stop (a balloon:
-/// its seats do not move, the thing does).
+/// its seats do not move, the thing does), and each of its places' line of holds (#7373) and that line's grips (#7525).
 type Delta = (
     Ref,
     Vec<(PlaceAt, Ref)>,
     sim::slots::Footprint,
     Vec<sim::courses::rides::SeatRun>,
     Vec<(u64, replica::encode::Value)>,
+    Vec<(u64, Vec<Vec3>, Vec<Vec3>)>,
 );
 
 /// Each affected thing's places, boxes and runs (N14: a god edit that moves a ride, or what it stands on, registers its
@@ -61,16 +85,15 @@ fn on_floor(
 
 impl Projection {
     /// Only changed subtrees are visited. Canonical slot parsing sees one affected thing, never the whole world.
-    pub fn prepare(copy: &Replica, plan: &Planned, entries: &Json) -> Result<Self, Refused> {
+    pub fn prepare(
+        copy: &Replica,
+        plan: &Planned,
+        entries: &Json,
+        mut minter: Minter,
+    ) -> Result<(Self, Arc<replica::effects::Part>), Refused> {
         sim::commit::off_clock();
         let mut preview = copy.frozen();
-        let committed = sim::edit::commit(
-            &mut preview,
-            &mut Minter::new(sim::edit::PROVISIONAL),
-            plan,
-            &[],
-            0,
-        )?;
+        let committed = sim::edit::commit(&mut preview, &mut minter, plan, &[], 0)?;
         let named = |id| {
             committed
                 .names
@@ -127,6 +150,7 @@ impl Projection {
             let mut own = Vec::new();
             let mut runs = Vec::new();
             let mut trips = Vec::new();
+            let mut holds = Vec::new();
             if let Some(n) = preview
                 .tree()
                 .handle(thing)
@@ -159,6 +183,7 @@ impl Projection {
                         if own.is_empty() {
                             own = crate::places::footprint(preview.tree(), thing, floor);
                         }
+                        holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
                         places.push((
                             PlaceAt {
                                 turns: slot.turns,
@@ -215,16 +240,20 @@ impl Projection {
                     }
                 }
             }
-            deltas.push((named(thing), places, own, runs, trips));
+            deltas.push((named(thing), places, own, runs, trips, holds));
         }
-        Ok(Self(deltas, refresh))
+        Ok((Self(deltas, refresh), committed.part))
     }
 
-    /// Rechecked on the commit tick, before any replica or slot mutation.
-    pub fn check(&self, slots: &Slots) -> Result<(), Refused> {
+    /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
+    /// line of holds of (#7373: `c`'s carry not yet landed), is in use.
+    pub fn check(&self, slots: &Slots, c: &sim::controller::Controller) -> Result<(), Refused> {
         for (thing, ..) in &self.0 {
             if let Ref::Node(id) = thing
-                && slots.holder(*id).is_some()
+                && slots
+                    .holder(*id)
+                    .or_else(|| slots.climbing_on(c, *id))
+                    .is_some()
             {
                 return Err(Refused {
                     op: None,
@@ -236,9 +265,107 @@ impl Projection {
         Ok(())
     }
 
+    /// Judge on the same post-edit geometry that installation uses. A private town shares the prepared geometry;
+    /// it never advances the checker's committed town. With no map worker, build this preview off the clock.
+    pub fn passages_after(
+        &mut self,
+        before: &sim::walk::town::Town,
+        part: &replica::effects::Part,
+        maps: Option<&sim::walk::town::Rebuilt>,
+        reach: i64,
+    ) -> Result<(), Refused> {
+        if self.0.iter().all(|d| d.1.is_empty()) {
+            return Ok(());
+        }
+        let bad = |detail| Refused {
+            op: None,
+            name: "edit.map-unchecked",
+            detail,
+        };
+        let maps = match maps {
+            Some(m) => m.copy(),
+            None => sim::walk::town::Town::rebuild(
+                before.tree.frozen(),
+                &before.doors.header,
+                before.ground,
+                &before.versions,
+                &before.basis(),
+                part,
+            )
+            .map_err(bad)?,
+        };
+        let mut after = before.duplicate();
+        after.install(maps, part).map_err(|r| bad(r.detail))?;
+        let buildings = after.buildings.clone();
+        let ground = after.ground;
+        self.passages(&after.view(), &buildings, ground, reach)
+    }
+
+    /// A passage may displace a declared stand point. First apply the same adjustment as installation, then ask
+    /// the movement rule for a legal endpoint within reach of that final stand. Seat admission measures actor to
+    /// stand across x/z, never actor to seat center; long declared stand offsets have no special exemption.
+    pub fn passages(
+        &mut self,
+        view: &sim::walk::town::View<'_>,
+        buildings: &[sim::links::Building],
+        ground: Id,
+        reach: i64,
+    ) -> Result<(), Refused> {
+        for (thing, places, ..) in &mut self.0 {
+            for (p, _) in places {
+                let Ok(s) = p.stand() else { continue };
+                let floor_y = p.point.y - p.place.height;
+                let at = Vec3::new(s.x, floor_y, s.z);
+                if !sim::walk::town::in_passage(buildings, &[], ground, p.floor, at) {
+                    continue;
+                }
+                let mut installed = p.clone();
+                crate::places::stand_clear(view, buildings, ground, &mut installed, floor_y);
+                let stand = installed.stand().ok().map(|s| Vec3::new(s.x, floor_y, s.z));
+                let endpoint = stand.and_then(|s| {
+                    view.stand_near_shape(p.floor, s, None, reach, None, None, false)
+                });
+                if endpoint.is_some_and(|to| !view.sealed(p.floor, to)) {
+                    *p = installed;
+                    continue;
+                }
+                let thing = match thing {
+                    Ref::Node(id) => replica::world_model::show(*id),
+                    Ref::New(n) => format!("the thing this edit places as {n}"),
+                };
+                return Err(Refused {
+                    op: None,
+                    name: PLACE_IN_PASSAGE,
+                    detail: format!(
+                        "slot {} of {thing}: its stand point ({}, {}) m on {} lies in a doorway's or a stair's \
+                         clearance, and no legal walk endpoint lies within {} m of its installed stand point; \
+                         fix: place it farther from the doorway",
+                        p.place.slot,
+                        metres(at.x),
+                        metres(at.z),
+                        replica::world_model::show(p.floor),
+                        metres(reach),
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// `town`: the walkers' town with this edit installed. Each place's stand point is moved where a body can stand
     /// on it, as start-up's are (`places::stand_clear`): a god-placed table's seat whose stand point lies in its own
     /// box is walked to and risen from, as the same table's is in a world seeded with it.
+    /// The things whose places this edit registers again (made, moved or removed), as the commit names them (#7688).
+    pub fn things(&self, names: &BTreeMap<u64, Id>) -> BTreeSet<Id> {
+        self.0
+            .iter()
+            .filter_map(|d| match d.0 {
+                Ref::Node(id) => Some(id),
+                Ref::New(n) => names.get(&n).copied(),
+            })
+            .collect()
+    }
+
     pub fn install(
         self,
         slots: &mut Slots,
@@ -261,7 +388,7 @@ impl Projection {
                 slots.footprint(thing, own);
             }
         }
-        for (thing, places, own, runs, trips) in self.0 {
+        for (thing, places, own, runs, trips, holds) in self.0 {
             let thing = id(thing);
             slots.footprint(thing, own);
             let floor = places.first().map(|(_, f)| id(*f));
@@ -284,6 +411,10 @@ impl Projection {
                 }
             }
             slots.replace(thing, places)?;
+            for (slot, line, grips) in holds {
+                slots.set_holds(thing, slot, line);
+                slots.set_grips(thing, slot, grips);
+            }
             if !trips.is_empty() {
                 slots.trip_ends(thing, trips);
             }
@@ -390,6 +521,7 @@ mod tests {
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
+                    Vec::new(),
                 )],
                 Vec::new(),
             )
@@ -418,6 +550,442 @@ mod tests {
             sim::spots::flat(at, blocked) <= reach,
             "within a form's reach"
         );
+    }
+
+    /// Admission uses the final stand rather than the seat center, for ordinary and long authored offsets.
+    #[test]
+    fn i7820_a_displaced_stand_is_judged_from_the_stand_not_the_seat_center() {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let (ground, root) = (im.nodes["ground"], im.nodes["world"]);
+        let house = im.tree.node(im.tree.handle(im.nodes["building"]).unwrap());
+        let house = house.and_then(|n| n.place()).unwrap().position;
+        let header = import_eden::header(root, &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let doors = sim::links::Doors::new(header, im.rules, next);
+        let mut town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
+        let buildings = town.buildings.clone();
+        let view = town.view();
+        let passage = |p: Vec3| sim::walk::town::in_passage(&buildings, &[], ground, ground, p);
+        let near: Vec<Vec3> = (-200..200)
+            .flat_map(|i| {
+                (-200..200).map(move |j| Vec3::new(house.x + i * 50_000, 0, house.z + j * 50_000))
+            })
+            .collect();
+        // A point a body stands on in a doorway's clearance, and one clear of every doorway.
+        let inside = *near
+            .iter()
+            .find(|&&p| {
+                passage(p)
+                    && view.stand_near(ground, p, 1, None).is_some()
+                    && !view.sealed(ground, p)
+            })
+            .expect("a standing point in a doorway's clearance");
+        let clear = *near
+            .iter()
+            .find(|&&p| !passage(p))
+            .expect("a point clear of every doorway");
+        let thing = Id::new(replica::ids::Scope([0x67; 16]), 1).unwrap();
+        // A seat whose stand point is its own point (stand [0, 0]).
+        let placed = |at: Vec3| {
+            Projection(
+                vec![(
+                    Ref::Node(thing),
+                    vec![(
+                        PlaceAt {
+                            thing,
+                            place: replica::moves::Place {
+                                slot: 3,
+                                height: 0,
+                                stand: [0, 0],
+                            },
+                            point: at,
+                            facing: Quat::IDENTITY,
+                            floor: ground,
+                            more: Vec::new(),
+                            turns: Vec::new(),
+                        },
+                        Ref::Node(ground),
+                    )],
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )],
+                Vec::new(),
+            )
+        };
+        let reach = seat_reach(&crate::moves::library().unwrap());
+        assert!(
+            reach > 0 && reach <= replica::moves::REACH_MOST,
+            "a place's reach: {reach}"
+        );
+        // A valid shifted stand is admitted even when its center is beyond this tiny reach.
+        let mut near = placed(inside);
+        near.passages(&view, &buildings, ground, 1).unwrap();
+        let installed = near.0[0].1[0].0.stand().unwrap();
+        assert_ne!(installed, inside);
+        assert!(!passage(installed));
+        assert!(sim::spots::flat(installed, inside) > 1);
+        // An authored long offset is judged by the same rule, without a distance exemption.
+        let mut far = placed(inside);
+        far.0[0].1[0].0.point.x -= 5_000_000;
+        far.0[0].1[0].0.place.stand[0] += 5_000_000;
+        far.passages(&view, &buildings, ground, reach).unwrap();
+        assert!(!passage(far.0[0].1[0].0.stand().unwrap()));
+        placed(clear)
+            .passages(&view, &buildings, ground, 1)
+            .expect("a place clear of every doorway is kept");
+    }
+
+    /// A doorway and a place arrive in one part. Checking the old town sees no passage; checking the prepared
+    /// part moves the stand clear, and installation preserves that exact checked point. Removing the doorway in
+    /// the same part instead keeps the authored stand. Both the prepared-map and no-worker paths agree.
+    #[test]
+    fn i7820_same_batch_doorway_and_place_use_the_post_edit_map() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
+        use replica::encode::Value;
+        use replica::ids::Scope;
+        use replica::pose::{Frame, Pose, Support};
+        use replica::world_model::{Audience, End};
+        use sim::ground::scene::{F_DOORWAYS, F_OPEN_DOOR_LINK};
+        use sim::links::Doors;
+        use sim::walk::town::Town;
+
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let ground = im.nodes["ground"];
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let mut copy = Replica::restored(header.clone(), im.tree.frozen(), next);
+        let mut original = Town::new(
+            im.tree,
+            ground,
+            Doors::new(header.clone(), im.rules.clone(), next),
+        )
+        .unwrap();
+        let id = |n| Id::new(Scope([0x78; 16]), n).unwrap();
+        let (thing, new_link) = (id(1), id(2));
+        let building = original
+            .buildings
+            .iter()
+            .find(|b| b.thing == im.nodes["building"])
+            .unwrap()
+            .clone();
+        let link = building
+            .links
+            .iter()
+            .find(|l| l.kind == sim::links::Kind::Doorway && l.nodes.contains(&ground))
+            .unwrap();
+        let door = link.door.unwrap();
+        let leaf = copy.tree().node(copy.tree().handle(door).unwrap()).unwrap();
+        let kind = leaf.kind().clone();
+        let (ty, ends, _, audience) = copy.tree().link(link.id).unwrap();
+        let (ty, ends, audience) = (ty.clone(), ends, audience);
+        let owner = ends[0];
+        let fields = copy
+            .tree()
+            .node(copy.tree().handle(owner).unwrap())
+            .unwrap()
+            .fields();
+        let Value::Array(rows) = fields[&F_DOORWAYS].clone() else {
+            panic!("door rows")
+        };
+        let (row, rest): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|r| matches!(r, Value::Array(r) if r.first() == Some(&link.id.to_value())));
+        assert_eq!(row.len(), 1);
+        let Value::Array(mut row) = row[0].clone() else {
+            unreachable!()
+        };
+        row[0] = new_link.to_value();
+        let mut restored = rest.clone();
+        restored.push(Value::Array(row));
+        let at = {
+            let view = original.view();
+            let end = link
+                .ends
+                .iter()
+                .flatten()
+                .find(|e| e.floor == ground)
+                .unwrap()
+                .middle();
+            (-30..=30)
+                .flat_map(|x| {
+                    (-30..=30)
+                        .map(move |z| Vec3::new(end.x + x * 50_000, end.y, end.z + z * 50_000))
+                })
+                .find(|&p| {
+                    sim::walk::town::in_passage(
+                        std::slice::from_ref(&building),
+                        &[],
+                        ground,
+                        ground,
+                        p,
+                    ) && view.stand_near(ground, p, 1, None).is_some()
+                        && !view.sealed(ground, p)
+                })
+                .expect("a clear map point inside the doorway clearance")
+        };
+        let apply = |copy: &mut Replica, changes: Vec<Change>| {
+            let effects: Vec<_> = changes
+                .into_iter()
+                .enumerate()
+                .map(|(index, change)| {
+                    let writer = match &change {
+                        Change::Create { pose, .. } => pose.frame.node,
+                        Change::Set { node, .. } => *node,
+                        Change::Link { ends, owner, .. } => {
+                            ends[usize::from(*owner == End::Second)]
+                        }
+                        Change::Unlink { link } => {
+                            let (_, ends, owner, _) = copy.tree().link(*link).unwrap();
+                            ends[usize::from(owner == End::Second)]
+                        }
+                        _ => unreachable!("fixture changes"),
+                    };
+                    Effect {
+                        envelope: Envelope {
+                            sequence: copy.version() + index as u64,
+                            at: 0,
+                            cause: Cause::Intent(id(3)),
+                            actor: Actor::Creator(id(4)),
+                            audience: Audience::Everyone,
+                            node: writer,
+                        },
+                        body: Body::Changes(vec![ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        }]),
+                        events: None,
+                        rest: Rest::new(),
+                    }
+                })
+                .collect();
+            sim::commit::write(copy, &effects).unwrap()
+        };
+        let set = |node, field, to| Change::Set {
+            node,
+            field,
+            to,
+            by: None,
+        };
+        apply(
+            &mut copy,
+            vec![
+                Change::Unlink { link: link.id },
+                set(owner, F_DOORWAYS, Value::Array(rest.clone())),
+            ],
+        );
+        let mut before = Town::new(
+            copy.tree().frozen(),
+            ground,
+            Doors::new(header, im.rules, copy.version()),
+        )
+        .unwrap();
+        assert!(!sim::walk::town::in_passage(
+            &before.buildings,
+            &[],
+            ground,
+            ground,
+            at
+        ));
+        let make_place = || {
+            Projection(
+                vec![(
+                    Ref::New(1),
+                    vec![(
+                        PlaceAt {
+                            thing,
+                            place: replica::moves::Place {
+                                slot: 1,
+                                height: 0,
+                                stand: [0, 0],
+                            },
+                            point: at,
+                            facing: Quat::IDENTITY,
+                            floor: ground,
+                            more: Vec::new(),
+                            turns: Vec::new(),
+                        },
+                        Ref::Node(ground),
+                    )],
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )],
+                Vec::new(),
+            )
+        };
+        let part = apply(
+            &mut copy,
+            vec![
+                Change::Create {
+                    node: thing,
+                    kind,
+                    pose: Pose {
+                        frame: Frame {
+                            node: ground,
+                            slot: None,
+                        },
+                        position: at,
+                        orientation: Quat::IDENTITY,
+                        support: Support::Surface {
+                            surface: ground,
+                            height: at.y,
+                        },
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                },
+                Change::Link {
+                    link: new_link,
+                    ty,
+                    ends,
+                    owner: End::First,
+                    audience,
+                },
+                set(owner, F_DOORWAYS, Value::Array(restored)),
+                set(door, F_OPEN_DOOR_LINK, new_link.to_value()),
+            ],
+        );
+        let rebuilt = Town::rebuild(
+            before.tree.frozen(),
+            &before.doors.header,
+            ground,
+            &before.versions,
+            &before.basis(),
+            &part,
+        )
+        .unwrap();
+        let reach = seat_reach(&crate::moves::library().unwrap());
+        for maps in [None, Some(&rebuilt)] {
+            let mut projected = make_place();
+            projected
+                .passages_after(&before, &part, maps, reach)
+                .unwrap();
+            let checked = projected.0[0].1[0].0.stand().unwrap();
+            assert_ne!(checked, at, "new doorway changed the stand before commit");
+            let mut after = before.duplicate();
+            after.install(rebuilt.copy(), &part).unwrap();
+            assert!(!sim::walk::town::in_passage(
+                &after.buildings,
+                &[],
+                ground,
+                ground,
+                checked
+            ));
+            let mut slots = Slots::new();
+            projected
+                .install(&mut slots, &BTreeMap::from([(1, thing)]), Some(&mut after))
+                .unwrap();
+            assert_eq!(
+                slots.places_of(thing).next().unwrap().stand().unwrap(),
+                checked,
+                "installation keeps the checked stand"
+            );
+        }
+        before.install(rebuilt, &part).unwrap();
+        let removed = apply(
+            &mut copy,
+            vec![
+                Change::Unlink { link: new_link },
+                set(owner, F_DOORWAYS, Value::Array(rest)),
+            ],
+        );
+        let mut projected = make_place();
+        projected
+            .passages_after(&before, &removed, None, reach)
+            .unwrap();
+        assert_eq!(
+            projected.0[0].1[0].0.stand().unwrap(),
+            at,
+            "removed doorway keeps the authored stand"
+        );
+        // A wide passage with no nearby legal endpoint must still refuse a place whose authored stand is many
+        // metres from its seat center. Such an offset is not evidence of a ladder or any alternative admission.
+        let cut = Town::rebuild(
+            before.tree.frozen(),
+            &before.doors.header,
+            ground,
+            &before.versions,
+            &before.basis(),
+            &removed,
+        )
+        .unwrap();
+        before.install(cut, &removed).unwrap();
+        let stairs = before
+            .buildings
+            .iter()
+            .flat_map(|b| &b.links)
+            .find(|l| l.kind == sim::links::Kind::Stairs)
+            .unwrap()
+            .clone();
+        let stair_owner = stairs.owner;
+        let Value::Array(mut rows) = copy
+            .tree()
+            .node(copy.tree().handle(stair_owner).unwrap())
+            .unwrap()
+            .fields()[&sim::links::F_STAIRS]
+            .clone()
+        else {
+            panic!("stair rows")
+        };
+        for row in &mut rows {
+            if let Value::Array(r) = row {
+                r[3] = Value::Uint(100_000);
+            }
+        }
+        let wide = apply(
+            &mut copy,
+            vec![set(stair_owner, sim::links::F_STAIRS, Value::Array(rows))],
+        );
+        let cut = Town::rebuild(
+            before.tree.frozen(),
+            &before.doors.header,
+            ground,
+            &before.versions,
+            &before.basis(),
+            &wide,
+        )
+        .unwrap();
+        before.install(cut, &wide).unwrap();
+        let floor = stairs
+            .ends
+            .iter()
+            .flatten()
+            .find(|e| e.floor != ground)
+            .unwrap()
+            .floor;
+        let floor_y = stairs
+            .ends
+            .iter()
+            .flatten()
+            .find(|e| e.floor == floor)
+            .unwrap()
+            .middle()
+            .y;
+        let buildings = before.buildings.clone();
+        let view = before.view();
+        let mut refused = None;
+        'scan: for x in -24..=24 {
+            for z in -24..=24 {
+                let at = Vec3::new(x * 250_000, floor_y, z * 250_000);
+                if !sim::walk::town::in_passage(&buildings, &[], ground, floor, at) {
+                    continue;
+                }
+                let mut p = make_place();
+                p.0[0].1[0].0.floor = floor;
+                p.0[0].1[0].0.point = Vec3::new(at.x - 10_000_000, at.y, at.z);
+                p.0[0].1[0].0.place.stand = [10_000_000, 0];
+                if let Err(r) = p.passages(&view, &buildings, ground, reach) {
+                    refused = Some(r);
+                    break 'scan;
+                }
+            }
+        }
+        let r = refused.expect("a passage with no reachable standing endpoint");
+        assert_eq!(r.name, PLACE_IN_PASSAGE);
+        assert!(r.detail.contains("slot 1") && r.detail.contains("installed stand point"));
     }
 
     /// N14 review: a god edit that moves a ride registers its places again (`replace` retires its runs) and with them
@@ -464,6 +1032,7 @@ mod tests {
                     vec![(place, Ref::Node(ground))],
                     Vec::new(),
                     runs,
+                    Vec::new(),
                     Vec::new(),
                 )],
                 Vec::new(),

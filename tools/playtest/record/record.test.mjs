@@ -106,6 +106,16 @@ test('finishRunRecord: per seat a collected bundle, the persona, evidence and wo
   assert.equal(r2.index.seats[0].bundle, null); assert.equal(r2.index.seats[0].bundleError, 'No session record');
 });
 
+test('#7806: a new-engine seat (no old client folder) is not collected; its record is the new client\'s command log', async () => {
+  const run = mkdtempSync(join(tmpdir(), 'pt-record-')), seatDir = join(run, 'seats', 'pip'); mkdirSync(join(seatDir, 'pip'), { recursive: true });
+  const commands = join(seatDir, 'pip', 'commands.jsonl'); writeFileSync(commands, '{}\n');
+  const lines = [], collect = async () => { throw new Error('collect must not run for a new-engine seat'); };
+  const r = await finishRunRecord({ runDir: run, seats: [{ id: 'pip', dir: seatDir, soulId: 's_1', commands }], collect, log: (l) => lines.push(l) });
+  assert.equal(r.index.seats[0].bundle, 'seats/pip/pip/commands.jsonl'); assert.equal(r.index.seats[0].bundleError, null);
+  assert.match(lines.join('\n'), /seat pip: record is the new client's command log \(seats\/pip\/pip\/commands.jsonl\)/);
+  assert.doesNotMatch(lines.join('\n'), /NOT collected/);
+});
+
 test('recordOn: the folder itself for a plain Soul folder, .souls/ for a home; recordRows reads rolled files in time order', () => {
   const f = mkdtempSync(join(tmpdir(), 'pt-rec-'));
   assert.equal(recordOn(f), join(f, '.eden-record-on'));

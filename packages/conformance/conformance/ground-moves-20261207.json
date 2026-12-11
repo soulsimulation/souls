@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-07: new revisions of the Engine v2 moves souls:push_ups, souls:sit_ups, souls:stargaze and souls:yoga (content/moves). Each now says it is done on the ground (\"ground\": true, written {11: 1} in the move's record), so a body a slot holds standing (a place on a floor, a spot on a stage, a lectern) is refused it move-needs-ground instead of being drawn lying down where it is held standing (#5729). A move without the field writes nothing new and keeps its hash; the claims, blocks, phases, effector and reach of the four are unchanged. A move's reference is the hash of its meaning, so the old revisions keep their bytes. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

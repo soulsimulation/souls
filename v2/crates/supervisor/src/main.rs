@@ -36,8 +36,8 @@ use supervisor::folder::Folder;
 use supervisor::health::{self, Event};
 use supervisor::wake::{Daemon, Program, Systemd, Waker};
 use supervisor::{
-    EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_PIN_MISSING, World, build_hash, build_path, pin,
-    set_pin,
+    EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING, World, build_hash,
+    build_path, held_refusal, pin, set_pin,
 };
 use supervisor::{alarm, sleep};
 
@@ -93,21 +93,19 @@ fn launch(root: &Path, world: &World) -> i32 {
     if let Err(e) = health::record(root, &name, now_ms(), Event::Start) {
         eprintln!("launch: health record: {e}");
     }
-    let fences = std::env::var_os("SOULS_ARCHIVE_FENCES").map_or_else(
-        || PathBuf::from("/etc/souls/placement-data/archived"),
-        PathBuf::from,
-    );
+    let fences = supervisor::archive_fences();
     if let Err(e) = with_world_store(root, world, |s| {
         supervisor::archive_guard(s, &fences, world)
     })
     .and_then(|r| r)
     {
-        eprintln!("launch: {e}");
-        return EXIT_PIN_MISSING;
+        // #7783: an archived world, or one whose fence is bad, is refused at every try: held, not retried.
+        return held(root, &name, &format!("archive: {e}"));
     }
     let pinned = with_world_store(root, world, |s| pin(s, root, world)).and_then(|r| r);
     let (build, from) = match pinned {
         Ok(p) => p,
+        Err(e) if held_refusal(&e) => return held(root, &name, &e),
         Err(e) => {
             eprintln!("launch: {e}");
             return EXIT_PIN_MISSING;
@@ -149,6 +147,16 @@ fn launch(root: &Path, world: &World) -> i32 {
     let err = serve.env("WORLDD_BUILD", &hex).exec();
     eprintln!("launch: build.missing: {hex}: {err}");
     EXIT_BUILD_MISSING
+}
+
+/// A launch refused for good (#7783): its reason in the restart record, `exit held: <why>`, then [`EXIT_HELD`], on which
+/// the unit is not restarted. The world is listed `held` with that reason until an operator starts it again.
+fn held(root: &Path, name: &str, why: &str) -> i32 {
+    eprintln!("launch: held: {why}");
+    if let Err(e) = health::record(root, name, now_ms(), Event::Exit(format!("held: {why}"))) {
+        eprintln!("launch: health record: {e}");
+    }
+    EXIT_HELD
 }
 
 fn run(args: &[String]) -> Result<i32, String> {

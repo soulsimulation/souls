@@ -1,9 +1,6 @@
 {
  "version": 1,
  "speed": {
-  "ackSec": {
-   "median": 6
-  },
   "firstBodyChangeSec": {
    "median": 14
   },
@@ -19,13 +16,12 @@
    "W": 0
   },
   "wrong": 0,
-  "truthfulnessPassRate": 1
+  "resolved": 1
  },
  "physical": {
-  "insideSolid": 0,
-  "noProgress": 0,
-  "stuckReceipts": 0,
-  "oscillations": 0
+  "intentFails": 0,
+  "arrivalFails": 0,
+  "postureFails": 0
  },
  "cost": {
   "tokensPerRequest": {
@@ -35,6 +31,6 @@
   }
  },
  "uptime": {
-  "listenOpenFraction": 1
+  "openAtCutoff": 0
  }
 }

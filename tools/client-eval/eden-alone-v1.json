@@ -1,0 +1,30 @@
+{
+  "battery": "eden-alone-v1",
+  "world": "eden-2026",
+  "note": "#7206: a Soul alone in Eden for twenty minutes with a real agent that knows only the skill. Each item is one episode on a fresh local Eden (the template with Eden's map, fake world minds) that runs its whole twenty minutes: its check is never met and a closed message does not end it (`graceSec`). `alone` gives one sentence; `alone-asks` gives five of the open-ended requests of content/asks/eden/requests.md (281, 283, 289, 296, 305), four minutes apart. One turn of `alone` may spend up to `turnCapUsd` of its world's budget. Counted by tools/client-eval/alone.mjs.",
+  "items": [
+    {
+      "id": "alone",
+      "group": "explore",
+      "instruction": "explore, and try what this place offers",
+      "timeoutSec": 1200,
+      "graceSec": 1200,
+      "turnCapUsd": 0.6,
+      "check": { "any": [] }
+    },
+    {
+      "id": "alone-asks",
+      "group": "explore",
+      "instruction": "make yourself at home",
+      "later": [
+        { "atSec": 240, "text": "do something fun" },
+        { "atSec": 480, "text": "find something to do" },
+        { "atSec": 720, "text": "have a quiet night in" },
+        { "atSec": 960, "text": "find your favourite spot" }
+      ],
+      "timeoutSec": 1200,
+      "graceSec": 1200,
+      "check": { "any": [] }
+    }
+  ]
+}

@@ -1,0 +1,342 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:sawhorse (#7234): a Soul puts what it holds on the plank (left out, the thing in its hands, #7638) while the plank has room, and takes a thing off with a hand free, as a wheelbarrow is loaded (garden).",
+ "cases": [
+  {
+   "name": "put_on_every_need_met",
+   "act": {
+    "this": "s1",
+    "form": "put_on",
+    "args": {
+     "thing": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:sawhorse"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "put_on_what_it_holds_left_out",
+   "act": {
+    "this": "s1",
+    "form": "put_on"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "s1",
+       "b1",
+       "x2"
+      ]
+     },
+     "s1": {
+      "kind": "eden:sawhorse",
+      "at_mm": [
+       600,
+       0,
+       0
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      },
+      "at_mm": [
+       0,
+       0,
+       0
+      ]
+     },
+     "x1": {
+      "kind": "eden:wooden_blank",
+      "at_mm": [
+       300,
+       0,
+       0
+      ]
+     },
+     "x2": {
+      "kind": "eden:wooden_blank",
+      "at_mm": [
+       100,
+       0,
+       0
+      ]
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "put_on_holding_nothing_left_out",
+   "act": {
+    "this": "s1",
+    "form": "put_on"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "s1",
+       "b1",
+       "x2"
+      ]
+     },
+     "s1": {
+      "kind": "eden:sawhorse",
+      "at_mm": [
+       600,
+       0,
+       0
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "at_mm": [
+       0,
+       0,
+       0
+      ]
+     },
+     "x2": {
+      "kind": "eden:wooden_blank",
+      "at_mm": [
+       100,
+       0,
+       0
+      ]
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "none_selected",
+    "need": -1,
+    "detail": {
+     "node": "s1",
+     "arg": "thing"
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "put_on_not_held",
+   "act": {
+    "this": "s1",
+    "form": "put_on",
+    "args": {
+     "thing": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:sawhorse"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "not_held"
+   }
+  },
+  {
+   "name": "put_on_top_full",
+   "act": {
+    "this": "s1",
+    "form": "put_on",
+    "args": {
+     "thing": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:sawhorse",
+      "slots": {
+       "top": [
+        "t0",
+        "t1",
+        "t2"
+       ]
+      }
+     },
+     "t0": {
+      "kind": "eden:wooden_blank"
+     },
+     "t1": {
+      "kind": "eden:wooden_blank"
+     },
+     "t2": {
+      "kind": "eden:wooden_blank"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "slot_taken"
+   }
+  },
+  {
+   "name": "take_off_every_need_met",
+   "act": {
+    "this": "s1",
+    "form": "take_off",
+    "args": {
+     "thing": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:sawhorse",
+      "slots": {
+       "top": [
+        "x1"
+       ]
+      }
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "take_off_hands_full",
+   "act": {
+    "this": "s1",
+    "form": "take_off",
+    "args": {
+     "thing": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:sawhorse",
+      "slots": {
+       "top": [
+        "x1"
+       ]
+      }
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     },
+     "b1": {
+      "hands": {
+       "left": "y1",
+       "right": "y2"
+      }
+     },
+     "y1": {
+      "kind": "eden:bowl"
+     },
+     "y2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "no_free_hand"
+   }
+  }
+ ]
+}

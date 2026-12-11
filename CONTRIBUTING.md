@@ -57,7 +57,7 @@ and open <http://localhost:4500/w/toy/?dev=1>. Details, environment variables an
 ```sh
 pnpm typecheck                                              # or tsc -p for the packages you touched
 node --test <the test files you touched>                    # focused tests
-node tools/test-harness/walk/walk.mjs                       # if geometry, navigation or god builds can change
+node v2/tools/walk-gate/walk.mjs                            # if geometry, navigation, seats or templates can change
 node tools/test-harness/bundle-budget/budget.mjs --build --check   # if the web app changed
 pnpm --filter @souls/conformance test                       # if library defs, generators or the compiler changed
 node tools/changelog/compile.mjs --check                    # if you added a changelog line

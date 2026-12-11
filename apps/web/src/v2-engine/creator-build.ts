@@ -191,7 +191,7 @@ export function thingNear(nodes: Nodes, at: [number, number], radius = 1.5): str
 
 // K41 (#6097): the creator names things from the page. The edits are the creator command's own (K14, #6064):
 // `name-place '<name>' --area '[[x,z],...]' [--in <building> [--level n]] [--alias ..] [--what ..]` for a box drawn on
-// the ground (v2/client/src/creator/places.mjs `placeOps`), `about <id> --title | --alias | --what` for a thing or a
+// the ground (soul's src/creator/places.mjs `placeOps`), `about <id> --title | --alias | --what` for a thing or a
 // place clicked (souls-god.mjs `aboutOps`), and `remove <id>` for a named place. The same fields, values and batch;
 // the world's checks rule as for any creator edit.
 

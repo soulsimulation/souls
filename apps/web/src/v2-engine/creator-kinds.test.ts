@@ -86,6 +86,26 @@ test('V2: a creator\'s thing of a kind the world has is drawn with that kind\'s 
   assert.equal(k.next(layer, 4), null, 'nothing more once the layer dropped them');
 });
 
+test('#7496: a creator\'s thing in a raised slot of the world\'s own thing is drawn at the slot point the world publishes, height and turn included', () => {
+  const k = new CreatorKinds();
+  const bench = { id: 'e_bench1', def: 'core/bench@1', in: { parent: 'world' }, p: [1, 0, 1] };
+  const layer = { seq: 3, model: { entities: new Map<string, { id: string }>([['e_bench1', bench]]), defs: new Map<string, unknown>() } };
+  // a washing line of the world's own, turned a quarter, its slot 1.5 m up and 0.2 m along it (field 13, mm); a
+  // creator hangs a thing on it (a kind the world has, so the page has its def)
+  const turn = [Math.round(Math.cos(Math.PI / 4) * Q), 0, Math.round(Math.sin(Math.PI / 4) * Q), 0] as [number, number, number, number];
+  const line = node('ll.1', 'eden:laundry_line@1220aa', [33_500_000, 0, 20_600_000], { origin: 'e_line1', rot: turn, slots: [[1, 200, 1500, 0, 0, 2]] });
+  k.apply([root, node('aa11.5', 'eden:bench@1220aa', [1_000_000, 0, 1_000_000], { origin: 'e_bench1' }), line,
+    node('hh.9', 'eden:bench', [0, 0, 0], { parent: 'll.1', slot: 1 })], []);
+  const [hung] = k.next(layer, 1)!.diff.upserts as { p: number[] }[];
+  // the line's +x is the world's -z once it is turned a quarter
+  assert.ok([33.5, 1.5, 20.4].every((v, i) => Math.abs(hung.p[i] - v) < 1e-6), `at the slot point, 1.5 m up: ${hung.p}`);
+  // a world that publishes no point for the slot: the page does not guess one (no offset per kind); the world's fix
+  const bare = new CreatorKinds();
+  bare.apply([root, node('aa11.5', 'eden:bench@1220aa', [1_000_000, 0, 1_000_000], { origin: 'e_bench1' }), { ...line, slots: undefined },
+    node('hh.9', 'eden:bench', [0, 0, 0], { parent: 'll.1', slot: 1 })], []);
+  assert.deepEqual((bare.next(layer, 1)!.diff.upserts as { p: number[] }[])[0].p, [33.5, 0, 20.6]);
+});
+
 test('W2: a creator\'s thing of a kind nothing in the world shows is drawn by its library def, sent with the diff', () => {
   const k = new CreatorKinds();
   const layer = { seq: 5, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
@@ -111,6 +131,29 @@ test('W2: a content kind\'s own shape draws only what no old or library def draw
   const ups = k.next(layer, 1)!.diff.upserts as { id: string; def: string }[];
   assert.equal(ups.find((u) => u.id === entityId('bb.2'))?.def, 'mars-stump@2', 'the world\'s own stumps\' def, not the entry\'s box');
   assert.match(ups.find((u) => u.id === entityId('cc.3'))?.def ?? '', /^v2-mars-crate-x-/, 'a kind nothing else draws: its entry\'s box');
+});
+
+test('#7242: a thing of a kind the page has no entry for is drawn as the box its solids give; its shape replaces it', () => {
+  const k = new CreatorKinds();
+  const layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  // the walk box worldd gives a placed thing (`[cx, cz, hx, hz, yaw, y0, y1]` mm): a tray 360 x 340 x 360
+  const solids = [[0, 0, 180, 180, 0, 0, 340]];
+  k.apply([root, node('t.1', 'eden:tray_set@1220ab', [1_000_000, 0, 0], { solids }), node('m.2', 'eden:chalk_mark@1220cd', [2_000_000, 0, 0]),
+    node('f.3', 'eden:floor@1220ef', [0, 0, 0], { solids: [[0, 0, 4000, 3000, 0, 0, 200]] })], []);
+  const first = k.next(layer, 1)!;
+  const ups = first.diff.upserts as { id: string; def: string }[];
+  assert.deepEqual(ups.map((u) => u.id), [entityId('t.1')], 'the thing with solids only: not a flat one, not a frame');
+  assert.match(ups[0].def, /^v2-eden-tray-set-.*-box@1$/, 'its bounds as one box');
+  const box = (first.diff.defs as { ref: string; size?: { box?: number[] } }[]).find((d) => d.ref === ups[0].def)!;
+  assert.deepEqual(box.size?.box, [0.36, 0.34, 0.36], 'the size its solids give, in metres');
+  for (const e of ups) layer.model.entities.set(e.id, e as never);
+  layer.model.defs.set(ups[0].def, box);
+  // the page's looks file arrives later (take-parts.ts addLooks): the thing is drawn again from its own shape
+  const look = { format: 'souls-entry/1', kind: 'eden:tray_set', geometry: { bounds_mm: [360, 340, 360] },
+    looks: { shape: { shapes: [{ kind: 'cyl', at: [0, 8, 0], r: 170, h: 16, segments: 24, tint: 'tray' }], palette: { tray: '#b8bcc0' } } } };
+  k.apply([node('entry:eden:tray_set@1220ab', 'souls:kind', [0, 0, 0], { defines: 'eden:tray_set@1220ab', entry: bytes(look) })], []);
+  const then = (k.next(layer, 2)!.diff.upserts as { def: string }[])[0];
+  assert.doesNotMatch(then.def, /-box@/, 'drawn from its shape once the page has it');
 });
 
 test('a content kind with its own shape (looks.shape) draws as it, in its state; one arriving later replaces its box', async () => {

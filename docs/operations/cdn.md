@@ -61,8 +61,7 @@ with `Authorization` never gets the header. The cache rule for these two paths i
 origin's headers", applied only to requests without `Authorization`. Add them to the rule set with the hashed and
 stable classes.
 
-The world page itself is not edge-cached. The launcher keeps it for 2 s
-([load contract §2](../architecture/load.md#2-request-classes)), so a burst of arrivals costs the world one page
+The world page itself is not edge-cached. The launcher keeps it for 2 s, so a burst of arrivals costs the world one page
 build every 2 s.
 
 ## The client
@@ -154,9 +153,6 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
 - Local tests (no credentials or network): `node --test tools/cdn/cdn.test.mjs tools/cdn/manifest-integrity.test.mjs
   tools/cdn/world-scoped.test.mjs tools/cdn/origin-cache.test.mjs` and `python3 -B tools/cdn/install_key_test.py`.
   `manifest-integrity.test.mjs` checks every manifest alias against the repository files.
-- Local browser proofs against stand-ins: `tools/cdn/browser-proof.mjs serve|check` (CDN delivery, a closed CDN and
-  corrupt bodies falling back to the origin, at dpr 1 and 2) and `tools/cdn/world-scoped-proof.mjs`; their headers
-  give the exact commands.
 
 ## The uploads Worker
 
@@ -172,8 +168,9 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
   hash mismatch, redirect, other origin status or oversize body is 502. Nothing refused is stored.
 
 The root launcher retains old slug aliases, so existing upload keys continue to resolve without rewriting objects.
-CORS permits exactly `https://soul.game`, `https://souls.game` and `https://sim.eden.art`, including cached responses, errors, HEAD,
-OPTIONS and 304. Unknown or absent origins receive no allow-origin header; responses vary on Origin.
+CORS permits exactly `https://soul.game` and `https://souls.game` (`APP_ORIGINS` in `god-uploads.js`), including cached
+responses, errors, HEAD, OPTIONS and 304. `https://sim.eden.art` left the list in #4972, as the CDN redirects that whole
+host; the deployed Worker keeps allowing it until its next deploy (seen 8 Dec 2026). Unknown or absent origins receive no allow-origin header; responses vary on Origin.
 
 The client routes a god upload to the Worker only when the world's snapshot gives its size, so the same length and
 SHA checks apply. `SIM_GOD_UPLOADS_CDN=0` at build time turns that off; a visitor can add `?godcdn=0`.

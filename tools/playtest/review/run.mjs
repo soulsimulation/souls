@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJson, readJsonl } from '../lib/jsonl.mjs';
 import {attachRefusals} from './refusals.mjs';
+import { requestIntents } from './oracles.mjs';
 
 const list = (d) => (existsSync(d) ? readdirSync(d) : []);
 const text = (f) => { try { return readFileSync(f, 'utf8'); } catch { return null; } };
@@ -46,7 +47,6 @@ export function loadRun(runDir) {
   attachRefusals(runDir,evidence,seats);
   return {
     runDir, scenario, world, anchorMs, seats, personas, evidence,
-    session: readJson(join(runDir, 'evidence/session.json'), null),
     shotsIndex: readJsonl(join(runDir, 'shots/index.jsonl')),
     healthz: { before: readJson(join(runDir, 'server/healthz-before.json'), null), after: readJson(join(runDir, 'server/healthz-after.json'), null) },
     close: readJson(join(runDir, 'close.json'), null), preflight: readJson(join(runDir, 'preflight.json'), null),
@@ -134,16 +134,16 @@ export const xz = (p) => (!p ? null : Array.isArray(p) ? (p.length === 3 ? [p[0]
 export function projectEvidence(run, ev, maxChars = 6000) {
   const rel = (iso) => (iso ? secsBetween(ev.sentAt, iso) : null);
   const thin = (arr, n) => (arr.length <= n ? arr : Array.from({ length: n }, (_, i) => arr[Math.round((i * (arr.length - 1)) / (n - 1))]));
-  const samples = thin(ev.samples ?? [], 16).map((s) => ({ atSec: rel(s.t), place: s.place, pos: xz(s.pos)?.map(r1), posture: s.posture, activity: s.activity, riding: s.riding ?? undefined, following: s.following ?? undefined, holding: s.holding ?? undefined, lastReceipt: s.lastReceipt }));
-  const receipts = (ev.receipts ?? []).slice(0, 10).map((r) => ({ id: r.id, capability: r.capability, phase: r.phase, startedSec: rel(r.startedAt), endedSec: rel(r.endedAt), with: r.with?.length ? r.with : undefined, code: r.code ?? undefined, reason: r.reason ?? undefined }));
+  const samples = thin(ev.samples ?? [], 16).map((s) => ({ atSec: rel(s.t), place: s.place, pos: xz(s.pos)?.map(r1), posture: s.posture }));
+  // the world's receipt of each intent the Soul sent for this request (the seat's command log)
+  const receipts = requestIntents(run, ev).slice(0, 10).map((r) => ({ sequence: r.sequence, verb: r.verb, target: r.target, phase: r.phase, acceptedSec: rel(r.acceptedAt), endedSec: rel(r.endedAt), reason: r.reason ?? undefined, detail: r.detail ?? undefined, inPlace: r.inPlace ?? undefined, awayM: r.awayM ?? undefined }));
   const out = {
     requestId: ev.requestId, seat: ev.seat, channel: ev.channel, text: ev.text,
-    timing: { ackSec: rel(ev.ackAt), resultSec: rel(ev.resultAt), cutoffSec: rel(ev.cutoffAt), cutoffReason: ev.cutoffReason, budgetSec: ev.budgetSec ?? null, firstBodyChangeSec: rel(ev.firstBodyChangeAt) },
-    card: { ack: ev.ackText, result: ev.resultText, resultState: ev.resultState },
+    timing: { resultSec: rel(ev.resultAt), cutoffSec: rel(ev.cutoffAt), cutoffReason: ev.cutoffReason, budgetSec: ev.budgetSec ?? null, firstBodyChangeSec: rel(ev.firstBodyChangeAt) },
+    message: { state: ev.resultState, outcome: ev.resultText },
     receipts, samples,
-    legible: (ev.legible ?? []).slice(-4).map((l) => ({ atSec: rel(l.t), card: l.card, bubbles: l.bubbles?.length ? l.bubbles : undefined, signs: l.signs?.length ? l.signs : undefined, toasts: l.toasts?.length ? l.toasts : undefined })),
     seatCommands: seatActs(run, ev.seat, ev.chatTurns).map((a) => ({ cmd: a.cmd.slice(0, 160), output: JSON.stringify(a.output ?? '').slice(0, 400) })),
-    serverErrors: ev.serverErrors ?? 0, omitted: ev.omitted ?? undefined,
+    serverErrors: ev.serverErrors ?? 0,
   };
   let s = JSON.stringify(out);
   while (s.length > maxChars && out.samples.length > 4) { out.samples = thin(out.samples, Math.max(4, Math.floor(out.samples.length * 0.7))); s = JSON.stringify(out); }

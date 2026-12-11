@@ -444,6 +444,21 @@ fn a2_what_a_body_uses_is_refused_by_name() {
         );
         assert_eq!(v, vec![], "field {field}");
     }
+    // A tint (#7607): how a thing looks, on all three, is safe too.
+    let red = Value::Array(vec![Value::Array(vec![
+        Value::Text(replica::encode::Name::new(replica::tint::WHOLE).unwrap()),
+        Value::Uint(0xff0000),
+    ])]);
+    let (_, v) = w.check(
+        creator(),
+        vec![
+            set(chair, replica::tint::F_TINT, &red),
+            set(counter, replica::tint::F_TINT, &red),
+            set(held, replica::tint::F_TINT, &red),
+        ],
+        &all,
+    );
+    assert_eq!(v, vec![], "a tint");
     let shape = Value::Array(vec![Value::Array(
         solid(0, 0, 200, 200, 400).iter().map(|&v| int(v)).collect(),
     )]);
@@ -488,6 +503,42 @@ fn a2_what_a_body_uses_is_refused_by_name() {
     print("A2 an activity's members set", &v);
     let got: Vec<_> = v.iter().map(|u| (u.name, u.soul, u.thing)).collect();
     assert_eq!(got, vec![(IN_USE, rider.soul, Some((ride, Use::In)))]);
+}
+
+#[test]
+/// #7375: a body standing in a place inside its thing (a Soul hidden in a wardrobe, a tent, a phone box: a standing
+/// slot within the thing's own box) uses that thing; the thing removed, moved or reshaped is refused in use, naming
+/// the Soul, and never buries it.
+fn a_body_standing_inside_its_thing_is_refused_in_use() {
+    let mut w = world();
+    let g = w.ground;
+    let (shell, c1) = w.new_box(
+        on(g, Vec3::new(10 * M, 0, -10 * M), surface(g)),
+        &[solid(0, 0, 575, 320, 1_975)],
+    );
+    w.setup(vec![c1]);
+    let hidden = Who {
+        pose: in_slot(shell, 2),
+        ..standing(1, g, Vec3::ZERO)
+    };
+    let all = [hidden];
+    let (_, v) = w.check(creator(), vec![Change::Remove { node: shell }], &all);
+    print("the shell a body stands in removed", &v);
+    assert_eq!(
+        v.iter()
+            .map(|u| (u.name, u.soul, u.thing))
+            .collect::<Vec<_>>(),
+        vec![(IN_USE, hidden.soul, Some((shell, Use::In)))]
+    );
+    let away = on(g, Vec3::new(14 * M, 0, -10 * M), surface(g));
+    let (_, v) = w.check(creator(), vec![w.moved(shell, away)], &all);
+    print("the shell a body stands in moved", &v);
+    assert_eq!(
+        v.iter()
+            .map(|u| (u.name, u.soul, u.thing))
+            .collect::<Vec<_>>(),
+        vec![(IN_USE, hidden.soul, Some((shell, Use::In)))]
+    );
 }
 
 #[test]

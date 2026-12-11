@@ -1,5 +1,9 @@
 # HTTP API
 
+This page describes the old engine's server (`apps/server`), which no world runs; it leaves with #2839. The new
+engine's Soul API is the Soul gateway (`gatewayd`, [intents](../../v2/docs/intents.md), [the agents' skill](../../v2/docs/agent-skill.md));
+its contracts are under `v2/docs`.
+
 Routes are relative to a world's base: `https://soul.game/w/<slug>` for a launcher world (`/worlds/w/<slug>` under a
 launcher started with `--base /worlds`), `/w/<key>` for the original worlds. The server strips the world path (`WORLD_PATH`) before routing. Core routes are in
 `apps/server/src/http.ts`; the Soul (edge) API is in [Souls](souls.md); the god API is in [god mode](godmode.md).
@@ -200,7 +204,7 @@ On a world the new engine runs, Forsake world asks the world's directory, signed
 (`directoryd` `worlds/list/http.rs`): `POST /v1/worlds/handoff/offer {world}` → `{code, expires}` (one use, 7 days, a new
 offer replaces the last; the link is the world page's `#worldoffer/<code>`), `/v1/worlds/handoff/cancel {world}`,
 `/v1/worlds/handoff/accept {world, code}` (the signed-in recipient becomes the creator; asking again is safe), and
-`POST /v1/worlds/archive {world, confirm}` → `{archived}` or 202 `{pending}`; while Souls of other people live in the world
+`POST /v1/worlds/archive {world, confirm}` → `{archived}` or 202 `{pending}`, or, when the last run of that archive was refused, `409 {refused, world}` naming the step that stopped it (`archive-stop-pending`, ...; every ask runs the same request again, and the next ask reads that run); while Souls of other people live in the world
 (unretired and paired for it under any of its names, or brought over for it and not yet paired, held by another account;
 the operator's test Souls do not count) archive is refused `409 archive-others-live-here` with their count
 (`souls`), and the creator hands the world on or waits until they have left. A directory that could not finish one

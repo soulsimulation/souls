@@ -16,6 +16,7 @@ import { watchFreshBuilds } from './god-ui/fresh-build.ts';
 import { SMALL_SCREEN } from './HudMore.tsx';
 import { previewGhost, takePreviewKey, type GhostSummary } from './WorldPreviewGhost.ts';
 import { useSession } from './auth-session.ts';
+import { forgetGodGrant, godHint, hintAccount, hintedOwner, keepGodGrant, keptGodGrant } from './god-ui/god-early.ts';
 import { ApprovalDialog } from './god-ui/ApprovalDialog.tsx';
 import { offerApproval, useCardIsOpen } from './pairing-slot.ts';
 import { OwnerGod, ago as since } from './god-ui/GodModal.tsx';
@@ -48,6 +49,8 @@ const PHONE = () => typeof matchMedia === 'function' && matchMedia(SMALL_SCREEN)
 // Phones keep their own remembered choice and start compact: the open panel covers most of a small screen.
 const openKey = () => 'sim.godPanel.open' + (PHONE() ? '.phone' : '');
 const INTRO_KEY = `sim.godIntro:${worldKey}`;
+/** A modal dialog other than God's own open on the page (a pairing card, Explore). */
+const OTHER_MODAL = 'dialog[open]:not([data-god-modal]), [role="dialog"][aria-modal="true"]:not([data-god-modal])';
 /** Lane HF: the approval link's dialog was closed on this page (the panel can remount; it must not come back). */
 let approvalClosed = false;   // G4: God opens by itself once, for a new owner whose agent is not connected
 type Souls = { controls?: { target: { x: number; z: number } } };
@@ -87,7 +90,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   const [naming, setNaming] = useState(false);
   const [devName, setDevName] = useState('');
   const wasAuthed = useRef(false);
-  useEffect(() => { if (wasAuthed.current && !session.authed) G.forgetToken(); wasAuthed.current = session.authed; }, [session.authed]);
+  useEffect(() => { if (wasAuthed.current && !session.authed) { G.forgetToken(); forgetGodGrant(); } wasAuthed.current = session.authed; }, [session.authed]);
 
   const refresh = useCallback(async () => { const s = await G.getStatus(); if (s) setStatus(s); }, []);
   useEffect(() => G.watchStatus(setStatus), []);
@@ -212,15 +215,19 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   useEffect(() => () => offerApproval(null), []);
   const approvalModal = shownId && !inCard && <ApprovalDialog id={shownId} signedIn={signedIn} onDone={approvalDone} signIn={!signedIn && <>{signInButton}{signInForm}</>} />;
   const canUndo = !!v2 || (edits ?? []).some((e) => !e.undone && e.kind !== 'undo' && e.ops.length > 0);
-  // a new owner whose agent is not connected yet: God opens by itself once (it shows the line to give the agent)
+  // a new owner whose agent is not connected yet: God opens by itself once (it shows the line to give the agent), but
+  // never over another dialog: a Soul's pairing card keeps the page, and approving it never needs God (#7772)
   useEffect(() => {
     if (!owner || !status || shotMode || joinHash) return;
     if ((status.agents ?? 0) > 0) return;
+    if (document.querySelector(OTHER_MODAL)) return;
     try { if (localStorage.getItem(INTRO_KEY) === '1') return; localStorage.setItem(INTRO_KEY, '1'); } catch { return; }
     openGod('agent');
   }, [owner, status?.agents, joinHash]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the owner's agent inbox: the God button watches it; the modal keeps it fresh while open
   useEffect(() => { if (owner && god.open) return watchInbox(); }, [owner, god.open]);
+  // #7516: the grant the world gives its owner, kept for the line God Mode shows before the world answers next time
+  useEffect(() => { if (owner && status?.creatorGrant && session.ready && session.authed) { const a = hintAccount(session); if (a) keepGodGrant(a, status.creatorGrant); } }, [owner, status?.creatorGrant, session]);
 
   if (shotMode) return null;
   const ghostBar = ghost && (
@@ -237,6 +244,13 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     <OfferCard link={offerLink} signedIn={signedIn} onDone={() => { setOfferLink(null); history.replaceState(null, '', location.pathname + location.search); void refresh(); }} />
     {!signedIn && <div className="gp-block">{signInButton}{signInForm}</div>}
   </div></>;
+  // #7516: a returning owner's click on God shows God Mode at once, before the sign-in and the world have answered (about
+  // 2 s on soul.game): the line from the grant the world last gave this browser, and in place, that it is checking.
+  // The world's answer then fills it in, or closes it (GodButton) when this person is not its owner.
+  if (god.open && !owner && hintedOwner(godHint(), session)) {
+    const grant = keptGodGrant(godHint());
+    return <>{approvalModal}{ghostBar}<OwnerGod key="god-mode" loading connectUrl={grant ? G.creatorGuide('') : null} grant={grant} paired={false} tools={null} forsake={null} /></>;
+  }
   if (!status) return <>{approvalModal}{ghostBar}</>;
   const name = launcher?.world.name ?? status.name;
   const isNew = query.has('new');
@@ -282,7 +296,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     await G.approve(code); countEvent('god connected'); try { localStorage.setItem(PAIRED_KEY, '1'); } catch { /* storage disabled */ }
     if (hashCode === code) history.replaceState(null, '', location.pathname + location.search);
   }, () => `Approved. Your agent is now this world's god.`);
-  // until the agent is connected (never paired, paired and away, or its inbox not known yet): the gateway, naming this world's creator guide
+  // until the agent is connected (never paired, or paired and away): the gateway, naming this world's creator guide; while its inbox is not known yet, OwnerGod says it is checking (#7517)
   const connected = !!god.inbox?.connected;
   const agentsPaired = agentPaired(status.agents, god.inbox);
   const fly = (x: number, y: number, z: number, distance: number) => { closeGod(); flyTo(x, y, z, { distance }); };
@@ -351,7 +365,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     {approvalModal}
     {ghostBar}
     {build && v2 && !god.open && <Suspense fallback={null}><BuildBar creator={v2} start={build} onClose={endBuild} /></Suspense>}
-      {god.open && <OwnerGod banner={banner} connectUrl={connectUrl} grant={status.creatorGrant ?? null} paired={agentsPaired} tools={tools} ownTools={!!v2} prayers={<PrayersWaiting source={prayerSource} />} more={more}
+      {god.open && <OwnerGod key="god-mode" banner={banner} connectUrl={connectUrl} grant={status.creatorGrant ?? null} paired={agentsPaired} tools={tools} ownTools={!!v2} prayers={<PrayersWaiting source={prayerSource} />} more={more}
         edits={v2 ? <Suspense fallback={null}><EditLog grant={status.creatorGrant ?? null} /></Suspense> : null}
         forsake={v2 ? <Suspense fallback={null}><V2ForsakeWorld name={name} /></Suspense> : <ForsakeWorld name={name} />} />}
   </>;

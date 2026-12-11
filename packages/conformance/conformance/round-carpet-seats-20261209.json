@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-09 #7321: seats on the round carpet. New immutable revision core-round-carpet-pack@2: @1 with three slots matching its entry eden:round_carpet (seat-1 and seat-2 at x -0.8 and 0.8 m, middle a bed at z 0.3 m, each 0.05 m up). core-round-carpet-pack@1 keeps its bytes and has no slots. Eden 2026's template places @2. Like @1, it is a mesh, listed with the mesh rendering gap in the baseline.",
+  "findings": []
+}

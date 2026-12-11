@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir } from 'node:
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { placeRequest, drain, refusedPause, prepareData, publishData, streamPath, directoryStore, storeSettings, bucketNamed, command } from './place-created-world.mjs';
+import { placeRequest, drain, refusedPause, prepareData, publishData, streamPath, directoryStore, storeSettings, bucketNamed, command, checkedConfig } from './place-created-world.mjs';
 
 // Canonical T0 fixture data, independent of the initializer's decoder. Actual native proof uses Rust's real records.
 const cbor = value => {
@@ -124,6 +124,48 @@ test('configuration-only placement writes exact existing units without reading o
   } finally {await rm(f.dir,{recursive:true,force:true});}
 });
 
+test('#6539: a world on another machine is given the directory at its listed private address; an unlisted one is refused',async()=>{
+  const f=await fixture();
+  try {
+    const root=join(f.dir,'install');await mkdir(join(root,'etc/souls'),{recursive:true});
+    await writeFile(join(root,'etc/souls/machines.json'),JSON.stringify({schema:'souls/machines/1',machines:{m1:{address:'10.1.0.1',memory_bytes:1,accepts:false},m2:{address:'10.1.0.2',memory_bytes:1,accepts:true}}}));
+    const script=join(import.meta.dirname,'place-world.sh');
+    const place=(directory)=>spawnSync('/bin/bash',[script,'--configuration-only','--instance',f.instance,'--creator',`${'2'.repeat(32)}-0`,'--port','7500','--build',f.config.build,'--directory',directory,'--resume'],{env:{...process.env,PLACE_ROOT:root,SOULS_MACHINES:''},encoding:'utf8'});
+    const unlisted=place('10.1.0.9:7310');
+    assert.notEqual(unlisted.status,0);assert.match(unlisted.stderr,/a listed machine's address/);
+    const r=place('10.1.0.1:7310');
+    assert.equal(r.status,0,r.stderr);
+    const env=await readFile(join(root,'etc/souls',`gateway-${f.instance}.env`),'utf8');
+    assert.match(env,/ --directory 10\.1\.0\.1:7310 /,'the creator\'s sign-in reaches the directory on machine 1');
+    assert.match(env,/ --mailbox 10\.1\.0\.1:7310 /,'the owner\'s messages too');
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('#7348: on a machine of a machines list of more than one, the gateway listens for the listed machines too',async()=>{
+  const f=await fixture();
+  try {
+    const script=join(import.meta.dirname,'place-world.sh');
+    const place=async(n,machines,machine)=>{
+      const root=join(f.dir,`install-${n}`);await mkdir(join(root,'etc/souls'),{recursive:true});
+      await writeFile(join(root,'etc/souls/machines.json'),JSON.stringify({schema:'souls/machines/1',machines}));
+      const env={...process.env,PLACE_ROOT:root,SOULS_MACHINES:''};if(machine)env.SOULS_MACHINE=machine;else delete env.SOULS_MACHINE;
+      const r=spawnSync('/bin/bash',[script,'--configuration-only','--instance',f.instance,'--creator',`${'2'.repeat(32)}-0`,'--port','7500','--build',f.config.build,'--resume'],{env,encoding:'utf8'});
+      return {r,text:r.status===0?await readFile(join(root,'etc/souls',`gateway-${f.instance}.env`),'utf8'):''};
+    };
+    const two={m1:{address:'10.1.0.1',memory_bytes:1,accepts:false},m2:{address:'10.1.0.2',memory_bytes:1,accepts:true}};
+    const on=await place(1,two,'m2');
+    assert.equal(on.r.status,0,on.r.stderr);
+    assert.match(on.text,/ --inbox-dir \S+ --machines \/etc\/souls\/machines\.json --machine m2\n$/,'last, the list the unit reads and this machine');
+    assert.match(on.text,/^GATEWAYD_ARGS=--listen 127\.0\.0\.1:7500 /,'loopback stays');
+    const unnamed=await place(2,two,'');
+    assert.equal(unnamed.r.status,0,unnamed.r.stderr);assert.doesNotMatch(unnamed.text,/--machines/,'no SOULS_MACHINE: unchanged');
+    const alone=await place(3,{m1:two.m1},'m1');
+    assert.equal(alone.r.status,0,alone.r.stderr);assert.doesNotMatch(alone.text,/--machines/,'a list of one: unchanged');
+    const stranger=await place(4,two,'m9');
+    assert.notEqual(stranger.r.status,0);assert.match(stranger.r.stderr,/this machine \(SOULS_MACHINE\) is not in the machines list/);
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
 test('public routing and private backup carry the same placed identity while preserving preview Eden',async()=>{
   const f=await fixture();
   try {
@@ -215,6 +257,38 @@ test('#1960 B7: on a folder store placement names the folder, and place-world.sh
       assert.equal(conf.includes('Environment=WORLDD_STORE=/var/lib/souls/worlds/directory'),folder,conf);
     }
   } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('#6586: a machine whose placement config says "sleep": true places worlds that sleep from their first start; absent, as before',async()=>{
+  const f=await fixture();
+  try {
+    await placeRequest(f.config,f.request,{run:routed(f),asSouls:async()=>{},store:directoryStore(f.config,{})});
+    assert.ok(!f.configured.includes('--sleep'),'no "sleep": placement unchanged');
+    for (const bad of ['yes',1,null]) assert.throws(()=>checkedConfig({...f.config,sleep:bad}),/placement-config-invalid/);
+    const script=join(import.meta.dirname,'place-world.sh'),rollout=await readFile(join(import.meta.dirname,'sleep-rollout.sh'),'utf8');
+    for (const sleep of [true,false]) {
+      const root=join(f.dir,`install-${sleep}`);await mkdir(root);
+      const args=[script,'--configuration-only','--instance',f.instance,'--creator',`${'2'.repeat(32)}-0`,'--port','7500','--build',f.config.build,
+        '--directory','localhost:7310','--resume',...(sleep?['--sleep']:[])];
+      const result=spawnSync('/bin/bash',args,{env:{...process.env,PLACE_ROOT:root},encoding:'utf8'});assert.equal(result.status,0,result.stderr);
+      const units=join(root,'etc/systemd/system',`worldd@${f.instance}.service.d`);
+      assert.deepEqual((await readdir(units)).sort(),sleep?['60-sleep.conf','place.conf']:['place.conf']);
+      if (sleep) {
+        // sleep-rollout.sh's drop-in: its name, and the same [Service] lines
+        assert.match(rollout,/DROPIN=60-sleep\.conf/);
+        assert.match(await readFile(join(units,'60-sleep.conf'),'utf8'),/\n\[Service\]\nEnvironment=SOULS_SLEEP=1\n$/);
+        assert.match(rollout,/\[Service\]\\nEnvironment=SOULS_SLEEP=1\\n/);
+      }
+      assert.match(await readFile(join(root,'etc/souls',`gateway-${f.instance}.env`),'utf8'),new RegExp(` --wake /var/lib/souls/worlds/alarms\\.sock --world-name ${f.instance} `),'its gateway can wake it');
+      const again=spawnSync('/bin/bash',args,{env:{...process.env,PLACE_ROOT:root},encoding:'utf8'});assert.equal(again.status,0,again.stderr);
+    }
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+  const g=await fixture();
+  try {
+    await placeRequest({...g.config,sleep:true},g.request,{run:routed(g),asSouls:async()=>{},store:directoryStore(g.config,{})});
+    assert.ok(g.configured.includes('--sleep'),'"sleep": true passes --sleep');
+    assert.equal(g.configured.at(-1),'--start','the drop-in is written by the same call, before the first start');
+  } finally {await rm(g.dir,{recursive:true,force:true});}
 });
 
 // Run as souls-place.service runs it: the script is node's entry, with one request in the inbox. drain imports

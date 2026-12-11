@@ -26,6 +26,11 @@ test('#6565: with no Eden the home page\'s dialog is for the first listed world'
     'Read https://soul.game/w/mars/instructions.md and make me a Soul in Mars College.');
 });
 
+test('#7784: New Soul\'s line never asks about looks; a look is something an owner finds later (`help looks`)', () => {
+  for (const line of [agentOnboarding('https://soul.game/w/eden/', 'Eden 2026').text, agentOnboarding('https://soul.game/w/eden/', 'Eden 2026', null, 'Juniper').text])
+    assert.doesNotMatch(line, /\blooks?\b|photo|appearance|`look set`/i, line);
+});
+
 test('#7073: the hero\'s line, with the site\'s own origin', () => {
   assert.equal(agentPrompt('https://soul.game'), 'Read https://soul.game/docs/for-agents and help me take part in Souls: watch a world, run a Soul for me, or build my world as its god.');
 });

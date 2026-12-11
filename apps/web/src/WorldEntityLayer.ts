@@ -1,7 +1,7 @@
 import type { HeldEntry } from '../../../mars/viewer/app/engine-view/held-entry.ts';
 import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engine-view/held-projection.ts';
 import { heldKindOf, entityId } from './v2-engine/held-kind.ts';
-import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-actuator.ts';
+import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
 import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 import {frozenMatrixWorld} from './rendering/FrozenMatrixWorld.ts';
@@ -52,7 +52,8 @@ import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
 import { keySeen, shapeWedgeDistance, viewFirst, viewWedge, type ViewWedge } from './arrival-view.ts';
-import { WorldBuildSites, SITE_REFINEMENT, type PublicSite } from './WorldBuildSites.ts';
+import type { PublicSite } from './WorldBuildSites.ts';
+import { LateBuildSites, SITE_REFINEMENT } from './build-sites-late.ts';
 import { GroundCover, coverSetting } from './gen-mesh/ground-cover.ts';
 import { isRideBalloonDef, rideMotionDef } from './gen-mesh/kits/ride-balloon.ts';
 import { isRideCarrierDef, carrierIdOf, hasOwnCars } from './ride-carriers.ts';
@@ -339,7 +340,8 @@ export class WorldEntityLayer {
   /** PERF-BATCH round 2: moving things (not lamps that only glow, not fires) draw as instances of their meshes (MotionInstancer.ts). */
   readonly motionInstancer = new MotionInstancer();
   motionInstancing = true;
-  readonly sites: WorldBuildSites;
+  /** #6855: the build sites, whose code loads with the first site (build-sites-late.ts). */
+  readonly sites: LateBuildSites;
   /** W4: old Eden's tall grass, tufts and wildflowers, drawn around the camera from the ground recipe. */
   readonly cover = new GroundCover(() => (this.active ? this.model : null), coverSetting(), () => this.seq);
   /** Recorded contact drives the leaf on the same depicted tick as the body,
@@ -481,7 +483,7 @@ export class WorldEntityLayer {
   constructor(api: (p: string) => string) {
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.addEventListener('childadded', this.onPoolGeometryAdded);
     this.api = api;
-    this.sites = new WorldBuildSites({ model: () => this.model, groundAt: this.groundAt, fetchBuilds: async () => {
+    this.sites = new LateBuildSites({ model: () => this.model, groundAt: this.groundAt, fetchBuilds: async () => {
       const r = await fetch(this.api('/v1/world/builds'), { signal: this.signal ?? undefined, cache: 'no-store' });
       if (!r.ok) throw Error(`Build snapshot: ${r.status}`);
       return r.json();
@@ -969,7 +971,6 @@ export class WorldEntityLayer {
       this.baseGround = baseGround; this.baseChildren = baseGround.children.length;
       baseGround.traverse((o) => { if ((o.name === 'outside-ground' || o.name === 'commons-ground' || (o.parent === baseGround && (o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry?.type === 'PlaneGeometry')) && !this.hiddenBase.has(o)) { o.visible = false; this.hiddenBase.add(o); } });
     }
-    this.instancer.updateBounds(); this.scatterPools.updateBounds();
     const view = this.viewer;
     // P1 phones: frozen things skip the matrix walk on the promise that what they hang from does not move; if it ever does, thaw all
     if (this.freezeSettled && !this.thingsGroup.matrixWorld.equals(this.frozenUnder)) { this.frozenUnder.copy(this.thingsGroup.matrixWorld); for (const [id, d] of this.drawn) if (d.frozen) { this.thaw(d); this.live.add(id); } }
@@ -1040,6 +1041,9 @@ export class WorldEntityLayer {
       if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z; }
       if (carrying) { d.obj.updateWorldMatrix(true, false); const m = drawnMove(this.restMatrix, d.obj.matrixWorld, this.carriers.get(id) ?? new THREE.Matrix4()); this.carriers.set(id, still(m) ? null : m); }
     }
+    // #7084: the pools' culling spheres are measured after this frame's instances are placed, not before: a thing redrawn
+    // this frame (a raised part, its tilt changed) took a slot after the sphere was measured and was culled for that frame
+    this.instancer.updateBounds(); this.scatterPools.updateBounds();
     void dt;
   }
 

@@ -826,6 +826,29 @@ impl Terrain {
         self.tops == other.tops
     }
 
+    /// Where `other`'s tops differ from these (#6815): the box of each top that one carries and the other does not.
+    /// A point outside every box has the same tops over it in both, so a body stands at the same height there.
+    pub fn tops_moved(&self, other: &Terrain) -> Vec<[i64; 4]> {
+        // Both lists are in [`Terrain::with_tops`]' one order: walked side by side.
+        let (a, b) = (&self.tops.list, &other.tops.list);
+        let (mut i, mut j, mut out) = (0, 0, Vec::new());
+        loop {
+            match (a.get(i), b.get(j)) {
+                (Some(x), Some(y)) if x == y => (i, j) = (i + 1, j + 1),
+                (Some(x), y) if y.is_none_or(|y| (x.2, x.1, &x.0) < (y.2, y.1, &y.0)) => {
+                    out.push(x.2);
+                    i += 1;
+                }
+                (_, Some(y)) => {
+                    out.push(y.2);
+                    j += 1;
+                }
+                _ => break,
+            }
+        }
+        out
+    }
+
     /// The highest top holding (x, z), µm, if any, however high over the terrain there (#5916, #5984): what a body
     /// stands on there ([`Terrain::height_at`]) and its feet are checked against ([`crate::walk::town::Town::sunk`]).
     /// On a slope a flat cover's low end stands higher over the terrain than its middle; a body there stands on its
@@ -1176,6 +1199,18 @@ fn solids_with_tops(
     Ok(())
 }
 
+/// The box under the seats or the top of node `h` ([`under_slots`]), in its own frame, from its own boxes as they stand
+/// level: `[x0, z0, x1, z1]` and its height span, µm. None where it has none.
+pub fn under_top(tree: &Tree, h: Handle) -> Option<([i64; 4], i64, i64)> {
+    let fields = tree.node(h)?.fields();
+    let legs: Vec<_> = replica::kinds::solid::now(fields, Vec3::ZERO, Quat::IDENTITY)
+        .ok()?
+        .into_iter()
+        .map(|s| (s.ring, s.y0, s.y1))
+        .collect();
+    under_slots(tree, h, &legs)
+}
+
 /// The box under the seats or the top of node `h`, in its own frame: `[x0, z0, x1, z1]` and its height span, µm. A
 /// thing's boxes are its parts at least 0.3 m tall (kit/2's colliders), so a bench's are its end legs and a table's
 /// its four legs: its seat plank or its top blocks nothing, and a body walked to it would stand inside it. So a thing
@@ -1507,6 +1542,7 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface
     const EVERY: i64 = 250_000;
     const BEYOND: i64 = 50_000;
     let mut out = Vec::new();
+    let near = waters_near(waters, &c.ring, BEYOND);
     let n = c.ring.len();
     for k in 0..n {
         let (a, b) = (c.ring[k], c.ring[(k + 1) % n]);
@@ -1524,7 +1560,7 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface
             if inside(&c.ring, q) {
                 q = [p[0] - normal[0], p[1] - normal[1]];
             }
-            if wet(waters, q) {
+            if wet(near.iter().copied(), q) {
                 return false;
             }
             let ground = raw.height_at(q[0], q[1]).unwrap_or(0);
@@ -1554,9 +1590,45 @@ pub fn high_edges(raw: &Terrain, lifted: &Terrain, waters: &[Water], c: &Surface
     out
 }
 
+/// The waters of `waters` that can be [`wet`] at a point within `by` of ring `ring`'s edge or inside it: a water whose
+/// bounds come that near (its ring's, or its line's grown by half its width, of either sign as [`wet`] squares it,
+/// each with a margin for the rounding in
+/// [`wet`]). [`high_edges`] asks only these at every sample round a cover's edge, not every water (#7650).
+fn waters_near<'a>(waters: &'a [Water], ring: &[Xz], by: i64) -> Vec<&'a Water> {
+    let grow = |b: [i64; 4], by: i64| [b[0] - by, b[1] - by, b[2] + by, b[3] + by];
+    let reach = grow(xz_bounds(ring), by + 16);
+    waters
+        .iter()
+        .filter(|w| {
+            let ring = w.ring.len() >= 3 && meets(xz_bounds(&w.ring), reach);
+            let line = w.line.len() >= 2
+                && meets(grow(xz_bounds(&w.line), (w.width / 2).abs() + 16), reach);
+            ring || line
+        })
+        .collect()
+}
+
+/// The bounds of `pts`, `[min x, min z, max x, max z]`; nothing for no points.
+fn xz_bounds(pts: &[Xz]) -> [i64; 4] {
+    pts.iter()
+        .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, p| {
+            [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ]
+        })
+}
+
+/// Whether bounds `a` and `b` meet (edges included).
+fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
 /// Whether (x, z) lies in one of `waters`: inside its outline, or within half its width of a river's line.
-fn wet(waters: &[Water], q: Xz) -> bool {
-    waters.iter().any(|w| {
+fn wet<'a>(waters: impl IntoIterator<Item = &'a Water>, q: Xz) -> bool {
+    waters.into_iter().any(|w| {
         (w.ring.len() >= 3 && inside(&w.ring, q))
             || w.line.windows(2).any(|s| {
                 let (a, b) = (s[0], s[1]);
@@ -2267,12 +2339,12 @@ pub fn stands_in(
     radius: i64,
     body: &dyn Fn(&str) -> bool,
 ) -> Result<Option<Id>, String> {
-    stands_in_but(tree, ground, part, to, place, turn, radius, body, &[])
+    stands_in_but(tree, ground, part, to, place, turn, &|_| radius, body, &[])
 }
 
 /// [`stands_in`], leaving out the bodies `but` (#5067: a crew's carriers who walk beside its part as it is set in
 /// will not stand where they stand now when it is seated; the seating is checked again, with them, when its track
-/// ends).
+/// ends), each body judged with its own `radius` (mm: #7566, its size class's, as the walkers' map cuts round it).
 #[allow(clippy::too_many_arguments)]
 pub fn stands_in_but(
     tree: &Tree,
@@ -2281,7 +2353,7 @@ pub fn stands_in_but(
     to: Frame,
     place: Vec3,
     turn: Quat,
-    radius: i64,
+    radius: &dyn Fn(Id) -> i64,
     body: &dyn Fn(&str) -> bool,
     but: &[Id],
 ) -> Result<Option<Id>, String> {
@@ -2302,7 +2374,7 @@ pub fn stands_in_but(
         let Ok(w) = xform_to(tree, h, g) else {
             continue;
         };
-        if body_in(&boxes, w.pos, radius) {
+        if body_in(&boxes, w.pos, radius(n.id())) {
             return Ok(Some(n.id()));
         }
     }
@@ -2935,6 +3007,157 @@ mod turned {
                 ([-2400, -50, 0, 50], 0, 100),
                 ([-2400, -50, 0, 50], 2000, 2100)
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod tops_moved {
+    //! #6815: where two sets of tops differ is the box of each top one has and the other has not, and nothing else.
+    use super::*;
+
+    fn cover(x: i64, z: i64, y: i64) -> Surface {
+        let s = 2_000_000;
+        Surface {
+            y,
+            ring: vec![[x, z], [x + s, z], [x + s, z + s], [x, z + s]],
+        }
+    }
+
+    #[test]
+    fn only_the_tops_that_differ_are_where_the_tops_moved() {
+        let raw = Terrain {
+            side: 20_000_000,
+            tiles: Default::default(),
+            tops: Default::default(),
+        };
+        let (a, b, c) = (
+            cover(0, 0, 200_000),
+            cover(10_000_000, 0, 200_000),
+            cover(0, 30_000_000, 40_000),
+        );
+        let before = raw.with_tops(&[a.clone(), b.clone()]);
+        assert!(
+            before
+                .tops_moved(&raw.with_tops(&[b.clone(), a.clone()]))
+                .is_empty(),
+            "the same tops in any order"
+        );
+        // `b` taken, `c` brought, `a` kept: the boxes of `b` and `c`, in the tops' order.
+        let after = raw.with_tops(&[a.clone(), c.clone()]);
+        let mut moved = before.tops_moved(&after);
+        moved.sort();
+        assert_eq!(
+            moved,
+            vec![
+                [0, 30_000_000, 2_000_000, 32_000_000],
+                [10_000_000, 0, 12_000_000, 2_000_000]
+            ]
+        );
+        // `a` raised: its box, once in each.
+        let raised = raw.with_tops(&[cover(0, 0, 300_000), b]);
+        assert_eq!(
+            before.tops_moved(&raised),
+            vec![[0, 0, 2_000_000, 2_000_000]; 2]
+        );
+        assert!(after.tops_moved(&raw).len() == 2 && raw.tops_moved(&raw).is_empty());
+        // One box, two heights: only the height that differs; a top twice against once: the one left over.
+        let (low, high) = (cover(0, 0, 100_000), cover(0, 0, 300_000));
+        let both = raw.with_tops(&[high.clone(), low.clone()]);
+        assert_eq!(
+            both.tops_moved(&raw.with_tops(&[low.clone(), cover(0, 0, 200_000)])),
+            vec![[0, 0, 2_000_000, 2_000_000]; 2]
+        );
+        assert!(
+            both.tops_moved(&raw.with_tops(&[low.clone(), high]))
+                .is_empty()
+        );
+        let twice = raw.with_tops(&[low.clone(), low.clone()]);
+        assert_eq!(twice.tops_moved(&raw.with_tops(&[low])).len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod waters_near_edges {
+    //! #7650: [`high_edges`] asks only the waters near a cover ([`waters_near`]); at every point it can ask, those give
+    //! the same answer as every water.
+    use super::*;
+
+    #[test]
+    fn the_waters_near_a_cover_answer_as_every_water_does() {
+        let water = |ring: Vec<Xz>, line: Vec<Xz>, width: i64| Water {
+            place: Id::new(Scope([0; 16]), 1).unwrap(),
+            ring,
+            line,
+            width,
+            level: 0,
+        };
+        let square = |x: i64, z: i64, s: i64| vec![[x, z], [x + s, z], [x + s, z + s], [x, z + s]];
+        // A cover 4 m square, and waters about it: a pond touching it, one just beyond reach, one far off; a river
+        // passing its corner, one passing just within reach, one far off, one of negative width (wet within half of
+        // it all the same) 300 mm off its east edge, and one whose bounds miss the reach by 1 µm.
+        let cover: Vec<Xz> = square(0, 0, 4_000_000);
+        let waters = vec![
+            water(square(4_020_000, 1_000_000, 2_000_000), vec![], 0),
+            water(square(4_050_000 + 17, 0, 1_000_000), vec![], 0),
+            water(square(90_000_000, 0, 1_000_000), vec![], 0),
+            water(
+                vec![],
+                vec![[-3_000_000, 5_000_000], [5_000_000, -3_000_000]],
+                600_000,
+            ),
+            water(
+                vec![],
+                vec![[-2_000_000, 4_400_000], [6_000_000, 4_400_000]],
+                700_000,
+            ),
+            water(
+                vec![],
+                vec![[0, 70_000_000], [9_000_000, 70_000_000]],
+                900_000,
+            ),
+            water(
+                vec![],
+                vec![[4_300_000, -1_000_000], [4_300_000, 5_000_000]],
+                -600_000,
+            ),
+            water(
+                vec![],
+                vec![[-1_000_000, 4_350_033], [5_000_000, 4_350_033]],
+                600_000,
+            ),
+        ];
+        let near = waters_near(&waters, &cover, 50_000);
+        let kept = |k: usize| near.iter().any(|w| std::ptr::eq(*w, &waters[k]));
+        assert!(kept(6), "the river of negative width is kept");
+        assert!(!kept(7), "the river 1 µm beyond reach is left out");
+        assert!(
+            near.len() < waters.len(),
+            "{} of {} near",
+            near.len(),
+            waters.len()
+        );
+        // Every point within 50 mm of the cover's edge, inside or out, every 10 mm along it and every 5 mm across.
+        let mut asked = 0;
+        for k in 0..4 {
+            let (a, b) = (cover[k], cover[(k + 1) % 4]);
+            for i in 0..=400 {
+                let p = [
+                    a[0] + (b[0] - a[0]) * i / 400,
+                    a[1] + (b[1] - a[1]) * i / 400,
+                ];
+                for off in (-50_000..=50_000).step_by(5_000) {
+                    for q in [[p[0] + off, p[1]], [p[0], p[1] + off]] {
+                        assert_eq!(wet(near.iter().copied(), q), wet(&waters, q), "at {q:?}");
+                        asked += 1;
+                    }
+                }
+            }
+        }
+        assert!(asked > 30_000);
+        assert!(
+            waters.iter().any(|w| wet([w], [4_030_000, 1_500_000])),
+            "a near water is wet at the edge"
         );
     }
 }

@@ -638,6 +638,7 @@ fn o18d_a2_root_asks_do_not_hide_refused_acts_and_rollback_retires_pending_probe
         world: instance,
         canary: canary(100),
         window: 1,
+        leave_asleep: false,
     };
     let mut unit = Restart {
         state: state.clone(),

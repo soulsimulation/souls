@@ -50,7 +50,7 @@ fn name(s: &'static str) -> Name {
 }
 
 /// How far a body sees a thing an aimed move is made at from afar (#5063), µm: the client's sight by day outdoors
-/// (`client/src/view/sight.mjs`, `sightRange`), past which it makes out nothing.
+/// (soul's `src/view/sight.mjs`, `sightRange`), past which it makes out nothing.
 pub const SIGHT: i64 = 60_000_000;
 
 /// A side of a body: the hand on it (P4e R3).
@@ -105,6 +105,14 @@ pub trait Reach {
     /// Which side of `body` the thing its aimed move at `point` of `target` aims at lies on (P4e R3): an aimed move
     /// takes the free hand on that side. None: straight ahead or behind, or not known. The N lane answers it.
     fn side(&self, _body: Id, _target: Id, _point: &Name) -> Option<Side> {
+        None
+    }
+
+    /// Where the point `point` of `target` lies from `body`'s feet, on the level (x and z of the frame the body moves
+    /// in), µm, and how far the body's edge is from its feet (its class's radius, from which a hand reaches, as
+    /// [`Reach::distance`] measures): what a move that goes round its contact goes round (`Move::round`, #7374), its
+    /// reach measured to that point alone. None: not known, and the round is not taken. The N lane answers it.
+    fn round(&self, _body: Id, _target: Id, _point: &Name) -> Option<([i64; 2], i64)> {
         None
     }
 }
@@ -193,7 +201,8 @@ fn to_empty(
     empty: &[Name],
 ) -> Option<replica::bodies::SkillShape> {
     let one_hand = Want::One(Class::Manipulator);
-    if !matches!(mv.effector, Effector::Held | Effector::Aim)
+    if mv.uses_held
+        || !matches!(mv.effector, Effector::Held | Effector::Aim)
         || mv.claims.iter().filter(|w| **w == one_hand).count() != 1
     {
         return None;
@@ -341,6 +350,13 @@ impl Moves {
         }
     }
 
+    /// Writes on move `instance`'s record the line of holds it climbs and its contacts ([`MoveRecord::holds`], #7373).
+    pub fn hold_line(&mut self, instance: Instance, line: replica::moves::HoldLine) {
+        if let Some(l) = self.live.get_mut(&instance) {
+            l.record.holds = Some(line);
+        }
+    }
+
     /// The move a timer the due list handed back belongs to, before [`Moves::fire`] runs it.
     pub fn instance_of(&self, t: &Timer) -> Option<Instance> {
         self.by_timer.get(&t.id).copied()
@@ -416,6 +432,21 @@ impl Moves {
                 *w = Want::Named(hand);
             }
         }
+        // #7374: a move that goes round its contact holds it with the hand on the round's side, when that hand is free.
+        if let Some(round) = &mv.round
+            && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
+        {
+            let hand = match round.side {
+                replica::moves::RoundSide::Left => Side::Left.hand(),
+                replica::moves::RoundSide::Right => Side::Right.hand(),
+            };
+            if claims.family().resources.iter().any(|r| r.name == hand)
+                && claims.holder(&hand).is_none()
+                && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
+            {
+                *w = Want::Named(hand);
+            }
+        }
         // #5608: a move that reaches with its hand (not aimed, not from a held point) takes the hand its content names
         // as its contact (a handshake's `hand_right`) when no running move holds it and it is one of `empty`; else, as
         // with none known empty (both hands full, [`Moves::start`]), the first free as before, then an empty one
@@ -428,6 +459,25 @@ impl Moves {
             && claims.family().resources.iter().any(|r| r.name == hand)
             && claims.holder(&hand).is_none()
             && empty.contains(&hand)
+            && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
+        {
+            *w = Want::Named(hand);
+        }
+        // #7243: a move made with what the hand holds (`uses_held`: a toast raises what is held) takes a hand that holds a
+        // thing, one not of `empty`, when no running move holds it; with none, the first free as before. It is never
+        // given an empty hand in its place ([`to_empty`]).
+        let holding = claims
+            .family()
+            .resources
+            .iter()
+            .filter(|r| r.class == Class::Manipulator && r.slot.is_some())
+            .map(|r| &r.name)
+            .find(|h| !empty.contains(h) && claims.holder(h).is_none())
+            .cloned();
+        if mv.uses_held
+            && !empty.is_empty()
+            && let Some(hand) = holding
+            && shape.claims.iter().filter(|w| **w == one_hand).count() == 1
             && let Some(w) = shape.claims.iter_mut().find(|w| **w == one_hand)
         {
             *w = Want::Named(hand);

@@ -1,0 +1,211 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:wood_carving_bench (#7234): a Soul sets the wooden blank it holds on the bench while the bench is clear, and takes it off with a hand free, as a sawhorse's plank is used (furniture).",
+ "cases": [
+  {
+   "name": "set_blank_every_need_met",
+   "act": {
+    "this": "s1",
+    "form": "set_blank",
+    "args": {
+     "thing": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:wood_carving_bench"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "set_blank_not_held",
+   "act": {
+    "this": "s1",
+    "form": "set_blank",
+    "args": {
+     "thing": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:wood_carving_bench"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "not_held"
+   }
+  },
+  {
+   "name": "set_blank_top_full",
+   "act": {
+    "this": "s1",
+    "form": "set_blank",
+    "args": {
+     "thing": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:wood_carving_bench",
+      "slots": {
+       "top": [
+        "t0"
+       ]
+      }
+     },
+     "t0": {
+      "kind": "eden:wooden_blank"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": null
+      }
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "slot_taken"
+   }
+  },
+  {
+   "name": "take_blank_every_need_met",
+   "act": {
+    "this": "s1",
+    "form": "take_blank",
+    "args": {
+     "thing": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:wood_carving_bench",
+      "slots": {
+       "top": [
+        "x1"
+       ]
+      }
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "take_blank_hands_full",
+   "act": {
+    "this": "s1",
+    "form": "take_blank",
+    "args": {
+     "thing": "x1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:wood_carving_bench",
+      "slots": {
+       "top": [
+        "x1"
+       ]
+      }
+     },
+     "x1": {
+      "kind": "eden:wooden_blank"
+     },
+     "b1": {
+      "hands": {
+       "left": "y1",
+       "right": "y2"
+      }
+     },
+     "y1": {
+      "kind": "eden:bowl"
+     },
+     "y2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "no_free_hand"
+   }
+  }
+ ]
+}

@@ -347,10 +347,11 @@ fn eden_2026_loads_with_the_bakes_counts_and_its_poses_compose_to_the_world() {
     println!("{tiles} terrain tiles read back byte for byte");
     assert_eq!(tiles, 256);
 
-    // C27 (#3509): a stall in the market pavilion stands in its room, the podium on the commons deck's floor, and a
-    // roof terrace's table on its hotel's roof floor; a stall on the open ground stays there.
+    // C27 (#3509): a stall in the market pavilion stands in its room, and a roof terrace's table on its hotel's roof
+    // floor; a stall on the open ground stays there, and so does the podium on the commons deck, a step high since
+    // #5040 and so ground cover (`on_floor`: a floor with no room no more than a step up is walked as the ground).
     assert_eq!(parent_key(&im, "e_baf7b2e1"), "e_26f30b38/pavilion");
-    assert_eq!(kind_of(&im, &parent_key(&im, "e_01496dba")), FLOOR);
+    assert_eq!(parent_key(&im, "e_01496dba"), "ground");
     assert_eq!(parent_key(&im, "e_090ced77"), "e_ad082d88/floor-3");
     assert_eq!(parent_key(&im, "e_0ed9ffad"), "ground");
 
@@ -374,7 +375,9 @@ fn eden_2026_loads_with_the_bakes_counts_and_its_poses_compose_to_the_world() {
         println!("  {l}");
     }
     assert_eq!(over, 0, "{faults:?}");
-    assert_eq!(im.left_out.len(), 29, "every thing left out is reported");
+    // 29 until 26 Nov, when Eden's tower lamps went onto their landing and the roof terraces' planters and pots by
+    // their doors (#5003): 11 of them had shared a held slot.
+    assert_eq!(im.left_out.len(), 18, "every thing left out is reported");
 }
 
 /// C9 (#3397): two things today puts in the house's one porch slot. The first keeps the slot; the second is reported
@@ -842,7 +845,7 @@ fn e16_a_slot_of_several_bodies_has_a_place_for_each_inside_its_thing() {
     );
     assert!(more_places(tent, 2, Some([800_000, 800_000]), None).is_empty());
     assert!(more_places(tent, 2, None, None).is_empty());
-    // A petanque circle (`most: 6`) on a 3 m wide piste: five more, all inside it, each 560 mm or more from the rest.
+    // A slot of six bodies (`most: 6`) on a thing 3 m wide: five more, all inside it, each 560 mm or more from the rest.
     let circle = Vec3::new(0, 0, -5_400_000);
     let more = more_places(circle, 6, Some([3_000_000, 12_000_000]), None);
     assert_eq!(more.len(), 5);

@@ -15,6 +15,8 @@
 //   `stalled`      its health file was rewritten between two reads PAUSE_MS apart and no tick was counted;
 //   `lag`          a queue's oldest item is older than the declared bound (`--lag-bound-ms`, default LAG_BOUND_MS);
 //   `restart-loop` the supervisor's own verdict: five starts in five minutes and not serving.
+// A world the supervisor holds (`held`, #7783: the launcher refused it for good, so it is not restarted) is in trouble
+// too, `held`, with the launcher's reason, until an operator starts it again.
 // Memory (M10, #5490), numbers the watcher judges: the anonymous bytes of the Engine v2 programs' slice (`--cgroup`,
 // default /sys/fs/cgroup/souls.slice: `memory.stat` anon) against its cap (`memory.max`), the slice's kill counter
 // (`memory.events` oom_kill, which counts every kill below it and never goes back), and for each world its own
@@ -311,6 +313,8 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
       held_bytes: Number.isFinite(mem?.held_bytes) ? mem.held_bytes : null, in_use_bytes: Number.isFinite(mem?.in_use_bytes) ? mem.in_use_bytes : null,
       ticks: Number.isFinite(live?.ticks?.count) ? { count: live.ticks.count, over_budget: Number.isFinite(live.over_budget) ? live.over_budget : null } : null,
       cost_usd_day: cost.usd?.[world] ?? null };
+    // #7783: a world the launcher refused for good is not restarted; it is listed with the reason until an operator acts.
+    if (state === 'held') return { ...row, trouble: 'held', detail: sup?.last_exit ?? 'no reason recorded' };
     if (!awake) return row;  // asleep, stopped, or never started here: healthy, and never probed
     if (state === 'restart-loop') return { ...row, trouble: 'restart-loop', detail: `${sup.count} starts in 5 min, last exit ${sup.last_exit}` };
     const h = healthFile(root, world), before = first.get(world);

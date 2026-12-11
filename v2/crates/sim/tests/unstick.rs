@@ -369,10 +369,11 @@ fn a1_the_eight_scenes_end_within_20_s() {
         }
         // The swap's last crossing now waits for make-way instead of landing on a standing body (#6263): 21.3 s. On the
         // stair onto the narrow door, the base landed 711 on 710 (0 mm apart, at 3.75 s); its crossings now wait for
-        // a free spot (#6263): 23.45 s.
+        // a free spot (#6263): 23.45 s. Its walkers now see the bodies crossing the stair and give way to them instead of
+        // starting up or down toward them unseen (#6719): 25.6 s.
         let bound = match s.name {
             "two groups swap rooms through one door" => 22_000_000,
-            "a stair opening onto a narrow door" => 24_000_000,
+            "a stair opening onto a narrow door" => 26_000_000,
             _ => 20_000_000,
         };
         assert!(last <= bound, "{}: ended at {last} us", s.name);
@@ -879,4 +880,50 @@ fn s5711_crew_and_one_thing_keep_no_room() {
     s.c.crews([w].into());
     assert_eq!(back(&mut s, None), None, "the walker in a crew");
     assert!(s.l.log.is_empty(), "nothing recorded");
+}
+
+/// #7557's review: a walk ends after stepping back from the same body at rest ([`skills::route::BACKS`]) at once only
+/// near its goal, where the crowd may end it short; farther out only after `BACKS_FAR`, past the ladder's end. A still body (no order to stay) stands in the 0.9 m corridor upstairs; a
+/// walker comes along it toward a goal at the far end, more than `CROWDED` past where the two meet. Its walk is not
+/// ended short by stepping back: the ladder's make-way gets its turn (the still body is asked to make way). Sent to
+/// a point within `CROWDED` of the still body, the same walker ends short there, as near as the crowd allows.
+#[test]
+fn s7557_stepping_back_ends_a_walk_only_near_its_goal() {
+    use replica::host::F_SHORT;
+    for (name, goal) in [("far", 3_400_000), ("near", 1_400_000)] {
+        let (mut s, n) = Scene::new("a still body in the 0.9 m corridor");
+        let f1 = n["building/floor-1"];
+        s.still(200, f1, v(600_000, 0));
+        s.walker(201, f1, v(-1_000_000, 0), f1, v(goal, 0));
+        assert!(s.refused.is_empty(), "{name}: planned: {:?}", s.refused);
+        run(&mut s, true);
+        let asked: Vec<Id> =
+            s.l.log
+                .iter()
+                .filter_map(|r| match r.rung {
+                    Rung::MakeWay { to } => Some(to),
+                    _ => None,
+                })
+                .collect();
+        let short =
+            s.c.fields
+                .get(&id(201))
+                .is_some_and(|f| f.contains_key(&F_SHORT));
+        let at = body_of(&s, id(201)).pose.position;
+        println!(
+            "#7557 {name}: ended {:?}, short {short}, make-way to {asked:?}, at ({}, {}) mm",
+            s.c.ended.get(&id(201)),
+            at.x / 1000,
+            at.z / 1000
+        );
+        if name == "far" {
+            assert!(
+                !short,
+                "{name}: not ended short more than 3 m from its goal by stepping back"
+            );
+            assert!(asked.contains(&id(200)), "{name}: make-way gets its turn");
+        } else {
+            assert!(short, "{name}: ended short beside the still body");
+        }
+    }
 }

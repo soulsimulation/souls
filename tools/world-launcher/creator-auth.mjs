@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 
 /** #2839 A: the program that checks a creator's session: the launcher's own (verify-session.mjs, clerk-session.mjs),
- *  importing nothing from apps/server. One child per check: the Clerk env file by path, the token on stdin. */
+ *  importing nothing of the old world server. One child per check: the Clerk env file by path, the token on stdin. */
 const VERIFIER = 'tools/world-launcher/verify-session.mjs';
 
 export function verifiedCreator(authorization, auth, publicOrigin, root) {

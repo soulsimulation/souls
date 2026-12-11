@@ -290,11 +290,32 @@ impl Build {
     }
 }
 
+/// The turn of a yaw of `mdeg` millidegrees: [`Quat::from_yaw_mdeg`]'s, the same bits, kept per thread by the exact
+/// yaw. A world's things share few yaws, and working each one out again (integer sine, cosine and square root) was a
+/// third of a world's facts load at its start (#7618). The kept turns are let go past 4,096 yaws.
+pub fn yaw_turn(mdeg: i64) -> Result<Quat, replica::pose::PoseRefusal> {
+    thread_local! {
+        static TURNS: std::cell::RefCell<HashMap<i64, Quat>> = std::cell::RefCell::new(HashMap::new());
+    }
+    if let Some(q) = TURNS.with(|t| t.borrow().get(&mdeg).copied()) {
+        return Ok(q);
+    }
+    let q = Quat::from_yaw_mdeg(mdeg)?;
+    TURNS.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() >= 4096 {
+            t.clear();
+        }
+        t.insert(mdeg, q);
+    });
+    Ok(q)
+}
+
 /// Pose `p` (`[x, y, z, yaw mdeg]`, mm) given in the frame `frame` is in, carried into `frame`'s own.
 fn into(frame: [i64; 4], p: [i64; 4]) -> R<[i64; 4]> {
     let e = |e| format!("{e:?}");
     let d = Vec3::new(p[0] - frame[0], p[1] - frame[1], p[2] - frame[2]);
-    let back = Quat::from_yaw_mdeg((-frame[3]).rem_euclid(360_000)).map_err(e)?;
+    let back = yaw_turn((-frame[3]).rem_euclid(360_000)).map_err(e)?;
     let q = back
         .rotate(Vec3::new(d.x * 1000, d.y * 1000, d.z * 1000))
         .map_err(e)?;
@@ -310,7 +331,7 @@ fn into(frame: [i64; 4], p: [i64; 4]) -> R<[i64; 4]> {
 /// Point `p` (`[x, y, z]` mm, in the frame of the thing posed at `frame`) in the frame `frame` is in: [`into`]'s inverse.
 fn onto(frame: [i64; 4], p: [i64; 3]) -> R<[i64; 4]> {
     let e = |e| format!("{e:?}");
-    let q = Quat::from_yaw_mdeg(frame[3].rem_euclid(360_000))
+    let q = yaw_turn(frame[3].rem_euclid(360_000))
         .map_err(e)?
         .rotate(Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000))
         .map_err(e)?;
@@ -664,7 +685,7 @@ fn mesh_fill(t: &Json, level: i64, lowest: bool) -> R<(Vec<Value>, i64, i64)> {
             if y1 <= ty + BODY_SPAN.0 || y0 >= ty + BODY_SPAN.1 {
                 continue;
             }
-            let q = Quat::from_yaw_mdeg(yaw.rem_euclid(360_000)).map_err(|e| format!("{e:?}"))?;
+            let q = yaw_turn(yaw.rem_euclid(360_000)).map_err(|e| format!("{e:?}"))?;
             let mut corners = Vec::new();
             for (u, v) in [(-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)] {
                 let r = q
@@ -795,7 +816,7 @@ fn nearest_room<'a>(t: &'a Json, o: &Json) -> R<Option<(&'a str, [i64; 4])>> {
     let mut best: Option<((i64, i128), &str, [i64; 4])> = None;
     for r in need(t, "rooms").map(Json::arr).unwrap_or(&[]) {
         let rp = pose4(need(r, "pose")?)?;
-        let turn = Quat::from_yaw_mdeg(-rp[3]).map_err(|e| format!("{e:?}"))?;
+        let turn = yaw_turn(-rp[3]).map_err(|e| format!("{e:?}"))?;
         let l = turn
             .rotate(Vec3::new((wx - rp[0]) * 1000, 0, (wz - rp[2]) * 1000))
             .map_err(|e| format!("{e:?}"))?;
@@ -874,7 +895,16 @@ pub fn load(text: &str) -> R<Import> {
 /// reader, `replica::kinds::entry`), with what it admits. Entries that do not read are left to the facts. An entry whose
 /// `children` name kinds (a frame admitting the crew that holds it, 0.135 A2) joins too, and those kinds are its
 /// children beside a thing.
-type Joining = BTreeMap<String, (BTreeMap<u64, Vec<String>>, Vec<String>)>;
+///
+/// #7657: every other entry's slots that admit a thing are kept too (`joins` false), for a kind whose facts give it no
+/// slots: a seeded thing is given its entry's slot points at start (#7496), so its kind admits a thing at them by the
+/// same numbers. A slot that admits a body is not the kinds table's (a seat is admitted by its form).
+type Joining = BTreeMap<String, Joined>;
+struct Joined {
+    slots: BTreeMap<u64, Vec<String>>,
+    children: Vec<String>,
+    joins: bool,
+}
 fn joining_slots(entries: &[(String, String)]) -> Joining {
     use replica::rules::json::Value as J;
     let mut out = BTreeMap::new();
@@ -882,11 +912,20 @@ fn joining_slots(entries: &[(String, String)]) -> Joining {
         let Ok(mut e) = replica::rules::json::parse(text) else {
             continue;
         };
-        // The kind's admission only: its forms and timed fields are not read here (as `worldd` loads its forms).
+        // The kind's admission only: the sections a kind is read from, its forms, timed and scheduled fields and
+        // every other section (a vehicle's, a stock) left out, so an entry with one is not skipped whole (#7657).
         if let J::Obj(o) = &mut e {
-            o.retain(|(k, _)| k != "forms" && k != "roles");
+            o.retain(|(k, _)| {
+                [
+                    "format", "kind", "owner", "state", "links", "points", "slots", "children",
+                    "closed",
+                ]
+                .contains(&k.as_str())
+            });
             if let Some((_, J::Obj(state))) = o.iter_mut().find(|(k, _)| k == "state") {
-                state.retain(|(_, f)| f.get("type").and_then(J::str) != Some("timed"));
+                state.retain(|(_, f)| {
+                    !matches!(f.get("type").and_then(J::str), Some("timed" | "schedule"))
+                });
             }
         }
         let Ok(kind) = replica::kinds::entry::entry_to_kind(&e.to_json()) else {
@@ -909,15 +948,24 @@ fn joining_slots(entries: &[(String, String)]) -> Joining {
                 .filter(|c| c.contains(':'))
                 .cloned()
                 .collect();
-            if def.links.is_empty() && !names_kinds && children.is_empty() {
-                continue;
-            }
-            let slots = def
+            let joins = !def.links.is_empty() || names_kinds || !children.is_empty();
+            let slots: BTreeMap<u64, Vec<String>> = def
                 .slots
                 .iter()
+                .filter(|(_, sl)| joins || !sl.admits.contains("body"))
                 .map(|(n, sl)| (*n, sl.admits.iter().cloned().collect()))
                 .collect();
-            out.insert(plain(def.name.as_str()).to_owned(), (slots, children));
+            if !joins && slots.is_empty() {
+                continue;
+            }
+            out.insert(
+                plain(def.name.as_str()).to_owned(),
+                Joined {
+                    slots,
+                    children,
+                    joins,
+                },
+            );
         }
     }
     out
@@ -1278,14 +1326,17 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     }
     for k in need(&f, "kinds")?.arr() {
         let r = s(k, "ref")?;
-        // The facts' slots (each admits a thing), and a joining kind's own slots from its entry over them.
+        // The facts' slots (each admits a thing), and a joining kind's own slots from its entry over them; a kind the
+        // facts give no slots takes its entry's (#7657).
         let mut by_n: BTreeMap<i64, Vec<String>> = slots_of
             .get(r)
             .map(|ns| ns.iter().map(|n| (*n, vec!["thing".to_owned()])).collect())
             .unwrap_or_default();
-        let own = joining.get(kind_name(s(k, "name")?).as_str());
-        if let Some((own, _)) = own {
-            for (n, admits) in own {
+        let own = joining
+            .get(kind_name(s(k, "name")?).as_str())
+            .filter(|j| j.joins || by_n.is_empty());
+        if let Some(own) = own {
+            for (n, admits) in &own.slots {
                 if let Ok(n) = i64::try_from(*n) {
                     by_n.insert(n, admits.clone());
                 }
@@ -1303,7 +1354,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
         if has_floors.contains(r) || with_ways.contains_key(plain(s(k, "name")?)) {
             children.push(FLOOR.to_owned());
         }
-        children.extend(own.map(|(_, c)| c.clone()).unwrap_or_default());
+        children.extend(own.map(|j| j.children.clone()).unwrap_or_default());
         let children = format!(
             "[{}]",
             children
@@ -1935,7 +1986,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                     slot: sp.slot,
                 },
                 position: Vec3::new(um(x)?, um(y)?, um(z)?),
-                orientation: match Quat::from_yaw_mdeg(yaw).map_err(|e| format!("{e:?}"))? {
+                orientation: match yaw_turn(yaw).map_err(|e| format!("{e:?}"))? {
                     q if sp.lying => q.then(lie()?).map_err(|e| format!("{e:?}"))?,
                     q => q,
                 },
@@ -2454,7 +2505,7 @@ fn stands_clear(solids: &[Vec<i64>], x: i64, z: i64) -> bool {
             return true;
         }
         // The point in the box's own axes: turned back by the box's yaw.
-        let Ok(q) = Quat::from_yaw_mdeg(-yaw) else {
+        let Ok(q) = yaw_turn(-yaw) else {
             return true;
         };
         let Ok(p) = q.rotate(Vec3::new((x - cx) * 1000, 0, (z - cz) * 1000)) else {
@@ -2557,6 +2608,12 @@ pub struct BodySlot {
     /// Each place's turn from the slot's front (#6774): its facing less the slot's own `yaw_mdeg`, millidegrees in
     /// `(-180000, 180000]`, as `sim::slots::PlaceAt::turns` turns a body handed into it. Empty for a slot of one body.
     pub turns: Vec<i64>,
+    /// Its line of holds (#7373, its `holds_mm`): each hold's offset from `at` in the thing's axes, µm, foot to top, as
+    /// `sim::slots::Slots::set_holds` takes them. Empty for a place got into without climbing.
+    pub holds: Vec<Vec3>,
+    /// Its line's grips (#7525, its `grips_mm`): points only the hands hold, offsets from `at` as its holds are, as
+    /// `sim::slots::Slots::set_grips` takes them. Empty for a line with none.
+    pub grips: Vec<Vec3>,
 }
 
 /// A standard body's standing reach, µm (`sim::slots::STANDARD_REACH`): a thing no taller is body-sized, so its
@@ -2655,6 +2712,10 @@ struct Laid {
     more: Vec<Vec3>,
     facings: Vec<i64>,
     turns: Vec<i64>,
+    /// [`BodySlot::holds`].
+    holds: Vec<Vec3>,
+    /// [`BodySlot::grips`].
+    grips: Vec<Vec3>,
 }
 
 /// What a slot of several places needs to lay them again in another box ([`OnOutline::fit`], #6480): the entry's slot
@@ -2709,6 +2770,23 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     _ => 0,
                 };
                 let at = um(d.get("at_mm"))?;
+                // Its line of holds (#7373), each an offset from its point; a row not in whole mm leaves them out.
+                let offsets = |key: &str| -> Vec<Vec3> {
+                    d.get(key)
+                        .and_then(J::arr)
+                        .unwrap_or(&[])
+                        .iter()
+                        .map(|h| um(Some(h)).map(|h| Vec3::new(h.x - at.x, h.y - at.y, h.z - at.z)))
+                        .collect::<Option<_>>()
+                        .unwrap_or_default()
+                };
+                let holds = offsets("holds_mm");
+                // Its line's grips (#7525), points only the hands hold, the same way; none without holds.
+                let grips = if holds.is_empty() {
+                    Vec::new()
+                } else {
+                    offsets("grips_mm")
+                };
                 // The space the places must fit in: the slot's own (`fits_mm`, centred on its point) when it declares
                 // one, else the thing's footprint, but only for a thing no taller than a body's standing reach (a tent,
                 // a piste): a taller thing (a big wheel, a cable car) has room that is not the slot's, so a slot on it
@@ -2725,7 +2803,12 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     _ => None,
                 };
                 let Some((size, origin)) = space else {
-                    return Some((n, lie, at, stand, board, Laid::default(), None));
+                    let laid = Laid {
+                        holds,
+                        grips,
+                        ..Laid::default()
+                    };
+                    return Some((n, lie, at, stand, board, laid, None));
                 };
                 // Its arrangement (#6479); one the entry gets wrong leaves the slot out, as a slot with no stand does.
                 let a =
@@ -2760,6 +2843,8 @@ fn body_slots_by_kind(entries: &[(String, replica::rules::json::Value)]) -> ByKi
                     more,
                     facings,
                     turns,
+                    holds,
+                    grips,
                 };
                 let fit = Fit {
                     slot: d,
@@ -2861,10 +2946,17 @@ fn slots_on(
                     more,
                     facings,
                     turns,
+                    ..
                 } = if borrowed {
                     Laid::default()
                 } else {
                     refit.unwrap_or_else(|| places.clone())
+                };
+                // A borrowed entry's holds were placed on the entry's shape, not this thing's: none.
+                let (holds, grips) = if borrowed {
+                    (Vec::new(), Vec::new())
+                } else {
+                    (places.holds.clone(), places.grips.clone())
                 };
                 Some(BodySlot {
                     thing: id,
@@ -2876,6 +2968,8 @@ fn slots_on(
                     more,
                     facings,
                     turns,
+                    holds,
+                    grips,
                 })
             }),
     );
@@ -3043,6 +3137,8 @@ impl OnOutline {
             more,
             facings,
             turns,
+            holds: Vec::new(),
+            grips: Vec::new(),
         })
     }
 }

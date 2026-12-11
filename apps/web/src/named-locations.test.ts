@@ -1,7 +1,7 @@
 // K18 (#6069): Explore's live locations from the stream's named places and labelled parts (named-locations.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { locationMatches, namedLocations, withNamed, type NamedNode } from './named-locations.ts';
+import { locationMatches, namedCount, namedLocations, withNamed, type NamedNode } from './named-locations.ts';
 
 const Q = 2 ** 30;
 const turn = (yaw: number): [number, number, number, number] => [Math.round(Math.cos(yaw / 2) * Q), 0, Math.round(Math.sin(yaw / 2) * Q), 0];
@@ -76,4 +76,49 @@ test('an imported place a creator renames stands for the published listing\'s st
   const listed = [{ id: 'context:pond-1', label: 'Pond' }, { id: 'context:mill', label: 'Mill' }];
   assert.deepEqual(withNamed(named, listed).map((l) => l.label), ['Cinema', 'Lily pond', 'Screen', 'Mill']);
   assert.equal(withNamed([], listed), listed, 'nothing named: the listing as it is');
+});
+
+test('#7415: an imported place a creator renames is found by its new name, and counted', () => {
+  const all = world();
+  // before: its import name only, which the published listing searches; nothing here finds "main platform"
+  assert.deepEqual(namedLocations(all, 'main platform'), []);
+  // the creator's rename reaches the page's nodes as the stream plays it
+  all.set('pond', { ...all.get('pond')!, placeName: 'Main Platform', aliases: 'station platform', creatorNamed: true });
+  const found = namedLocations(all, 'main platform');
+  assert.deepEqual(found.map((l) => [l.label, l.origin]), [['Main Platform', 'pond-1']]);
+  assert.deepEqual(namedLocations(all, 'station').map((l) => l.label), ['Main Platform'], 'its other names too');
+  // the published listing, searched by the new words, has no row of it: the page lists one and says "1 of 1", not "1 of 0"
+  assert.equal(withNamed(found, []).length, 1);
+  assert.equal(namedCount(found, []), 1);
+  // searched by words the old row also has, the listing holds its stale row: the named one replaces it, and adds none
+  const listed = [{ id: 'context:pond-1', label: 'Pond' }, { id: 'context:mill', label: 'Mill' }];
+  assert.equal(namedCount(found, listed), 0);
+  assert.equal(withNamed(found, listed).length, listed.length);
+  assert.equal(namedCount([], listed), 0);
+});
+
+test('#6572: a creator\'s words on an imported thing at the top level (a zone, a hall) stand for its listed row', () => {
+  const all = world();
+  // as soul.game's Eden had them after the first naming sitting: a zone (an outline) and a hall (none), each named by
+  // the creator, and a counter inside the hall, named too but not at the top level
+  all.set('zone', n('zone', 'eden:zone@1', 'ground', [0, 0, 0], { placeName: 'Main Platform', aliases: 'station platform', origin: 'e_74b8fdec',
+    outline: [[122000, -47400], [162000, -47400], [162000, -43800], [122000, -43800]] }));
+  all.set('hall', { ...all.get('hall')!, placeName: 'Village Hall', origin: 'e_hall' });
+  all.set('counter', n('counter', 'eden:counter@1', 'f0', [1e6, 0, 0], { placeName: 'tea counter', origin: 'e_counter' }));
+  // found by the new words, which the published listing (the import's words) cannot find
+  assert.deepEqual(namedLocations(all, 'main platform').map((l) => [l.label, l.origin]), [['Main Platform', 'e_74b8fdec']]);
+  assert.deepEqual(namedLocations(all, 'station').map((l) => l.label), ['Main Platform']);
+  const hall = namedLocations(all, 'village hall');
+  assert.deepEqual(hall.map((l) => l.label), ['Village Hall'], 'a building, framed where it stands');
+  assert.deepEqual(hall[0]!.target.map((v) => +v.toFixed(3)), [20, 2, 10]);
+  assert.deepEqual(namedLocations(all, 'tea counter'), [], 'a thing inside a building is not a listed thing');
+  // the unsearched listing loaded: the listed rows keep their framing and picture (their ids) and take the new words
+  const listed = [{ id: 'context:e_74b8fdec', label: 'Station platform zone', p: [1, 2, 3] as const }, { id: 'context:e_hall', label: 'Hall 3', p: [4, 5, 6] as const },
+    { id: 'context:mill', label: 'Mill', p: [7, 8, 9] as const }];
+  const merged = withNamed(namedLocations(all), listed);
+  assert.deepEqual(merged.map((l) => [l.id, l.label]), [['named:cinema', 'Cinema'], ['context:e_74b8fdec', 'Main Platform'], ['named:screen', 'Screen'],
+    ['context:e_hall', 'Village Hall'], ['context:mill', 'Mill']]);
+  assert.deepEqual((merged[1] as { p: readonly number[] }).p, [1, 2, 3], 'the listed row\'s framing');
+  assert.deepEqual((merged[1] as { aliases?: readonly string[] }).aliases, ['station platform']);
+  assert.equal(namedCount(namedLocations(all), listed), 2, 'the cinema and the screen; the zone and the hall replace their rows');
 });

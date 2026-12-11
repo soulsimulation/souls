@@ -7,7 +7,9 @@ const hex = (t) => ({ hex: Buffer.from(t).toString('hex') });
 const states = entryStates();
 
 test('the content kinds give the fields a capture seeds: the entries block only', () => {
-  assert.deepEqual(states['eden:campfire'], { lit: { n: 28, type: 'bool', max: undefined, dflt: 0 } });
+  // #7264 gave the campfire `fuel` (field 29, logs fed, 0 to 6): an entry field like any other, seeded only when a
+  // capture names it
+  assert.deepEqual(states['eden:campfire'], { lit: { n: 28, type: 'bool', max: undefined, dflt: 0 }, fuel: { n: 29, type: 'int', max: 6, dflt: 0 } });
   assert.equal(states['eden:floor_lamp'].level.max, 3);
   assert.equal(states['eden:door'], undefined, 'a door\'s open is field 6: the import\'s own');
   assert.equal(capturedValue({ on: true }, 'lit', { type: 'bool' }), 1);

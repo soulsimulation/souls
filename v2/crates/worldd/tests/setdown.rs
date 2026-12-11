@@ -81,6 +81,8 @@ const PAIR: &str = "test:pair";
 const CRATE: &str = "test:crate";
 /// A bench whose `make` makes a vessel into its slot, 2.5 m from its origin (#4120).
 const BENCH: &str = "test:bench";
+/// #7820 A2: a second kind walkers go round, taken by a form, not a crate.
+const CHEST: &str = "test:chest";
 /// K10's body kind, as a birth writes it.
 const BODY: &str = "souls:body";
 /// #6520: two families whose forms make things where the body stands, with the kinds they make (their entries are
@@ -109,6 +111,7 @@ fn kinds() -> Vec<(&'static str, String)> {
         PAPER_HALF,
         PAPER_QUARTER,
         PAPER_THREE_QUARTER,
+        CHEST,
     ]
     .iter()
     .enumerate()
@@ -203,6 +206,9 @@ fn crate_() -> Id {
 fn bench() -> Id {
     id(7)
 }
+fn chest() -> Id {
+    id(8)
+}
 
 /// The world's entry on the open ground, west of the square, µm: the first birth stands 1 m east of it (K10's ring).
 fn entry() -> Vec3 {
@@ -264,6 +270,7 @@ fn ours() -> BTreeMap<String, Kind> {
             (fullname(PAPER_HALF), k("thing", &[], &[], Some(1))),
             (fullname(PAPER_QUARTER), k("thing", &[], &[], Some(1))),
             (fullname(PAPER_THREE_QUARTER), k("thing", &[], &[], Some(1))),
+            (fullname(CHEST), k("thing", &[], &[], Some(2))),
         ])
     }
 }
@@ -316,6 +323,13 @@ fn entries() -> Json {
         "stray": { "who": "anyone", "steps": [{ "step": "walk_to", "point": "off" }] } } }"#,
     )
     .unwrap();
+    // #7246: the rack also carries the body family's own `put`, a put that names a place, not a slot.
+    let mut rack = rack;
+    if let Json::Obj(o) = &mut rack
+        && let Some((_, Json::Obj(forms))) = o.iter_mut().find(|(k, _)| k == "forms")
+    {
+        forms.push(("place".into(), family_put()));
+    }
     let crate_ = parse(
         r#"{ "format": "souls-entry/1", "kind": "test:crate", "owner": "thing",
       "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } },
@@ -328,6 +342,15 @@ fn entries() -> Json {
         (RACK.into(), rack),
         (CRATE.into(), crate_),
         (BENCH.into(), bench_entry()),
+        (
+            CHEST.into(),
+            parse(
+                r#"{ "format": "souls-entry/1", "kind": "test:chest", "owner": "thing",
+      "points": { "handle": { "role": "grip", "at_mm": [0, 300, 0] } },
+      "forms": { "lift": { "who": "anyone", "steps": [{ "step": "take", "move": "press", "at": "handle" }] } } }"#,
+            )
+            .unwrap(),
+        ),
         (
             LOAF.into(),
             library(include_str!("../../../../content/kinds/food/loaf.json")),
@@ -371,6 +394,16 @@ fn entries() -> Json {
     ])
 }
 
+/// The body family's own `put` (`content/kinds/body/humanoid.json`): `thing`, a placement `at` and an `anchor`.
+fn family_put() -> Json {
+    parse(include_str!("../../../../content/kinds/body/humanoid.json"))
+        .expect("the family entry")
+        .get("forms")
+        .and_then(|f| f.get("put"))
+        .cloned()
+        .expect("the family's put")
+}
+
 /// The bench's entry (#4120): its one slot 2.5 m west of its origin, 900 mm up; its `make` makes a vessel there.
 fn bench_entry() -> Json {
     parse(
@@ -392,6 +425,19 @@ fn bench_at() -> Vec3 {
 
 fn create(sequence: u64, node: Id, kind: &str, parent: Id, at: Vec3) -> Value {
     create_with(sequence, node, kind, parent, at, BTreeMap::new())
+}
+
+/// #7820 A2: the chest's two boxes (N1's solids, mm): a body 700 by 400 mm and 500 mm high, and a lid on it, so
+/// walkers go round it where it is set down; it stands 2.5 m north-west of the first birth, off every other test's way.
+fn chest_boxes() -> BTreeMap<u64, Value> {
+    let row = |r: [u64; 7]| Value::Array(r.map(Value::Uint).to_vec());
+    BTreeMap::from([(
+        sim::ground::scene::F_SOLIDS,
+        Value::Array(vec![
+            row([0, 0, 350, 200, 0, 0, 500]),
+            row([0, 0, 350, 200, 0, 500, 600]),
+        ]),
+    )])
 }
 
 /// The crate's one box (N1's solids, mm): 600 mm square, 800 mm high, so walkers go round it where it is set down.
@@ -625,6 +671,8 @@ struct Run {
     path: std::path::PathBuf,
     /// The world as built, which the log is replayed on.
     built: fn() -> Replica,
+    #[cfg(debug_assertions)]
+    maps: std::sync::mpsc::Receiver<sim::mover::Surface>,
 }
 
 fn serve(tag: &str) -> (Run, Client, Client) {
@@ -653,6 +701,12 @@ fn serve_built(
 ) -> (Run, Client, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.text = text;
+    #[cfg(debug_assertions)]
+    let (map_tx, maps) = std::sync::mpsc::channel();
+    #[cfg(debug_assertions)]
+    cfg.test_form_committed(move |b| {
+        let _ = map_tx.send(b.town.surfaces[&b.town.ground].clone());
+    });
     // A medium body's ground is prepared here, before the clock starts: never a route search on its thread.
     let (mut town, on) = world_town_on(built);
     if medium {
@@ -710,6 +764,8 @@ fn serve_built(
             store,
             path,
             built,
+            #[cfg(debug_assertions)]
+            maps,
         },
         a,
         b,
@@ -955,6 +1011,51 @@ fn a2_refusals_leave_the_thing_held_and_two_hands_are_counted() {
     run.stop();
 }
 
+/// `[[name, value], ...]`: a form's arguments by name.
+fn named(pairs: &[(&str, Value)]) -> BTreeMap<u64, Value> {
+    let a = pairs
+        .iter()
+        .map(|(k, v)| Value::Array(vec![Value::Bytes(k.as_bytes().to_vec()), v.clone()]))
+        .collect();
+    BTreeMap::from([(1, Value::Array(a))])
+}
+
+/// #7246: a form whose put names a place, not a slot (the body family's `put thing=<id> at=<placement>`), is done as
+/// the set-down it describes, one receipt; it was refused `step-malformed`. A word not in the list is refused by
+/// E4's name and the thing stays in the hand.
+#[test]
+fn i7246_a_put_that_names_a_place_is_done_as_a_set_down() {
+    let (run, mut a, _b) = serve("i7246");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let held = at(&run.replay(), vessel());
+    assert_eq!(held.0, Some(body), "held by the body");
+    let word = |w: &str| Value::Bytes(w.as_bytes().to_vec());
+    let bad = a.act(
+        "test:place",
+        Some(rack()),
+        named(&[("thing", vessel().to_value()), ("at", word("under"))]),
+    );
+    println!("#7246 an unknown word: {bad:?}");
+    assert_eq!(bad, Err("setdown.unknown-word".to_owned()));
+    assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
+    let put = a.act(
+        "test:place",
+        Some(rack()),
+        named(&[("thing", vessel().to_value()), ("at", word("here"))]),
+    );
+    println!("#7246 put here: {put:?}");
+    let entries = put.expect("put down: one receipt");
+    assert_eq!(entries.len(), 2, "one transfer: its leave and its arrive");
+    let r = run.replay();
+    assert_eq!(at(&r, vessel()).0, Some(ground()), "on the open ground");
+    assert_eq!(at(&r, vessel()).1, None, "in no slot");
+    assert_eq!(free(&r, body), 2, "the hand is free");
+    run.stop();
+}
+
 /// Each position `body` was logged at, in order (the tick parts' moved bodies, K18), on the open ground, µm.
 fn track(run: &Run, body: Id) -> Vec<Vec3> {
     run.log()
@@ -1013,6 +1114,156 @@ fn a_crate_set_down_across_a_route_is_walked_round() {
         (end.x - (c.x + 3_000_000)).abs() < 500_000,
         "Bo got across: {end:?}"
     );
+    run.stop();
+}
+
+/// #7820 A1: a thing walkers go round, set down and then taken again by a form's take, leaves the walk map as it was
+/// before it was set down: the take commits through the walkers' prepared maps, as the set-down did, so the ground it
+/// stood on is cut again without it. Bo's straight walk through where it stood goes straight, and ends on that spot.
+#[test]
+fn i7820_a_crate_set_down_and_taken_again_leaves_no_cut() {
+    let (run, mut a, mut b) = serve("i7820-crate");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    b.act(JOIN, None, BTreeMap::new()).expect("Bo joins");
+    let bo_body = run.body_of(bo()).expect("Bo is born");
+    a.act("test:take", Some(crate_()), BTreeMap::new())
+        .expect("the crate is taken");
+    let s = first_spot();
+    walk_to(&mut a, s.x + 4_000_000, s.z);
+    a.act(SET_DOWN, Some(crate_()), word("here"))
+        .expect("set down: one receipt");
+    let (parent, _, c) = at(&run.replay(), crate_());
+    assert_eq!(parent, Some(ground()), "the crate is on the open ground");
+    // Ada takes it again with the crate's own form, and carries it 3 m north, out of the way.
+    a.act("test:take", Some(crate_()), BTreeMap::new())
+        .expect("the crate is taken again");
+    let ada_body = run.body_of(ada()).expect("Ada is born");
+    assert_eq!(at(&run.replay(), crate_()).0, Some(ada_body), "held by Ada");
+    #[cfg(debug_assertions)]
+    same_walk_map(&run);
+    walk_to(&mut a, c.x, c.z + 3_000_000);
+    walked_straight_through(&run, &mut b, bo_body, c, "the crate");
+    run.stop();
+}
+
+/// The live installed surface after the first take and after set-down/retake is identical, piece for piece.
+/// Ignore empty recycled storage slots and sort piece order: every outline, vertex, triangle and material matches.
+#[cfg(debug_assertions)]
+fn same_walk_map(run: &Run) {
+    let fingerprint = |surface: sim::mover::Surface| {
+        let mut pieces: Vec<_> = surface
+            .pieces()
+            .iter()
+            .filter(|p| !p.triangles.is_empty())
+            .map(|p| format!("{p:?}"))
+            .collect();
+        pieces.sort();
+        pieces
+    };
+    let before = fingerprint(
+        run.maps
+            .recv_timeout(Duration::from_secs(1))
+            .expect("first take map"),
+    );
+    let after = fingerprint(
+        run.maps
+            .recv_timeout(Duration::from_secs(1))
+            .expect("retake map"),
+    );
+    assert!(
+        after == before,
+        "the installed walk geometry is exactly as before the set-down"
+    );
+    assert!(run.maps.try_recv().is_err(), "exactly two form map commits");
+}
+
+/// Bo walks from 3 m west of `c` to 3 m east of it, then onto `c` itself: the first walk passes within 150 mm of `c`
+/// (its line runs straight through), and the second ends on it, so no cut is left where `what` stood.
+fn walked_straight_through(run: &Run, b: &mut Client, bo_body: Id, c: Vec3, what: &str) {
+    walk_to(b, c.x - 3_000_000, c.z);
+    let from = track(run, bo_body).len();
+    walk_to(b, c.x + 3_000_000, c.z);
+    let path = &track(run, bo_body)[from..];
+    let nearest = path
+        .iter()
+        .map(|p| ((p.x - c.x).pow(2) + (p.z - c.z).pow(2)).isqrt())
+        .min()
+        .expect("Bo moved");
+    let end = *path.last().expect("Bo moved");
+    walk_to(b, c.x, c.z);
+    let on = *track(run, bo_body).last().expect("Bo moved");
+    let off = ((on.x - c.x).pow(2) + (on.z - c.z).pow(2)).isqrt();
+    println!(
+        "#7820 where {what} stood ({c:?}): Bo's walk across passed {nearest} um from it and ended at {end:?}; \
+         the walk onto it ended {off} um from it"
+    );
+    assert!(
+        nearest < 150_000,
+        "Bo's walk went straight through where {what} stood: nearest {nearest} um"
+    );
+    assert!(
+        (end.x - (c.x + 3_000_000)).abs() < 500_000,
+        "Bo got across: {end:?}"
+    );
+    assert!(off < 150_000, "Bo stands where {what} stood: {off} um off");
+}
+
+/// [`world`] with the chest (#7820 A2) on the open ground, 2.5 m north-west of the first birth.
+fn world_chest() -> Replica {
+    let mut r = world();
+    let s = first_spot();
+    let at = Vec3::new(s.x - 2_500_000, 0, s.z - 2_500_000);
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(r.header().hash().to_bytes())),
+        (
+            2,
+            Value::Array(vec![create_with(
+                r.version(),
+                chest(),
+                CHEST,
+                ground(),
+                at,
+                chest_boxes(),
+            )]),
+        ),
+    ])))
+    .unwrap();
+    r.apply(&Part::read(&part).unwrap())
+        .expect("the chest placed");
+    r
+}
+
+/// #7820 A2: as A1, on a second kind walkers go round (a chest of two boxes, taken by its own `lift` form): set down
+/// and lifted again, it leaves no cut where it stood.
+#[test]
+fn i7820_a_chest_set_down_and_lifted_again_leaves_no_cut() {
+    let (run, mut a, mut b) = serve_built(
+        "i7820-chest",
+        Mem::with(Vec::new()),
+        None,
+        world_chest,
+        false,
+    );
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    b.act(JOIN, None, BTreeMap::new()).expect("Bo joins");
+    let bo_body = run.body_of(bo()).expect("Bo is born");
+    let ada_body = run.body_of(ada()).expect("Ada is born");
+    a.act("test:lift", Some(chest()), BTreeMap::new())
+        .expect("the chest is lifted");
+    assert_eq!(at(&run.replay(), chest()).0, Some(ada_body), "held by Ada");
+    let s = first_spot();
+    walk_to(&mut a, s.x + 4_000_000, s.z);
+    a.act(SET_DOWN, Some(chest()), word("here"))
+        .expect("set down: one receipt");
+    let (parent, _, c) = at(&run.replay(), chest());
+    assert_eq!(parent, Some(ground()), "the chest is on the open ground");
+    a.act("test:lift", Some(chest()), BTreeMap::new())
+        .expect("the chest is lifted again");
+    assert_eq!(at(&run.replay(), chest()).0, Some(ada_body), "held by Ada");
+    #[cfg(debug_assertions)]
+    same_walk_map(&run);
+    walk_to(&mut a, c.x, c.z + 3_000_000);
+    walked_straight_through(&run, &mut b, bo_body, c, "the chest");
     run.stop();
 }
 
@@ -1454,10 +1705,10 @@ mod makes {
             Judged::Again(moved)
         );
         let c = h.make(&["loaf", "loaf"], Size::Standard).expect("placed");
-        assert_eq!(
+        assert!(matches!(
             judge_made(asked, true, Some(moved), Ok(c), Some(&[])),
-            Judged::Plan(MakePlan::Refused(name("setdown.no-room")))
-        );
+            Judged::Plan(MakePlan::Refused(n, w)) if n == name("setdown.no-room") && !w.is_empty()
+        ));
         // Within the walk's tolerance it stands where it was.
         let mut near = asked;
         near.position.z += 100_000;
@@ -1485,10 +1736,10 @@ mod makes {
         ));
         // A body gone is named so.
         let c = h.make(&["loaf"], Size::Standard).expect("placed");
-        assert_eq!(
+        assert!(matches!(
             judge_made(asked, false, None, Ok(c), Some(&[])),
-            Judged::Plan(MakePlan::Refused(name("intent.no-body")))
-        );
+            Judged::Plan(MakePlan::Refused(n, w)) if n == name("intent.no-body") && !w.is_empty()
+        ));
     }
 
     #[test]
@@ -1897,5 +2148,48 @@ mod served_makes {
             assert!(gap >= 390_000, "clear of the medium body: {gap} um");
         }
         run.stop();
+    }
+}
+
+/// #7136: a test entry for a board two carry, its second grip point `second` as given.
+fn board_entry(second: &str) -> Json {
+    parse(&format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:board", "owner": "thing",
+      "geometry": {{ "bounds_mm": [2000, 40, 600] }},
+      "state": {{ "carry_crew": {{ "n": 29, "type": "int", "unit": "count", "default": 2,
+        "audience": {{ "rule": "everyone" }} }} }},
+      "points": {{ "back": {{ "role": "grip", "at_mm": [-900, 20, 0] }}, "front": {second} }} }}"#
+    ))
+    .expect("a board entry")
+}
+
+/// The world started with `extra` among its entries and the engine on, and stopped: whether it started.
+fn starts_with(extra: Json) -> Result<(), replica::effects::Refusal> {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.engine = Some((tree_rules(), vec![pair_kind()]));
+    let Json::Obj(mut kinds) = entries() else {
+        panic!("the entries are an object")
+    };
+    kinds.push(("board".into(), extra));
+    let rules = Rules {
+        kinds: Json::Obj(kinds).into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    answers::start(world(), rules, Mem::with(Vec::new()), cfg).map(|world| world.stop())
+}
+
+/// #7136: an entry that states a load whose grips or load do not read never stops a world's start (a world may hold
+/// entries an older release wrote): it starts, says the kind is unread by name, and refuses that kind's carries by
+/// name (`closed_held_admission.rs`). The same entry that reads starts too.
+#[test]
+fn a_load_entry_that_does_not_read_never_stops_the_start() {
+    for second in [
+        r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -150]] }"#,
+        // The load reads; its grip's lying hand offsets are not centered.
+        r#"{ "role": "grip", "at_mm": [900, 20, 0], "hand_offsets_mm": [[0, 0, 150], [0, 0, -140]] }"#,
+        // The load does not read: its two grips are at one place along its length.
+        r#"{ "role": "grip", "at_mm": [-900, 20, 0] }"#,
+    ] {
+        starts_with(board_entry(second)).expect("the world starts");
     }
 }

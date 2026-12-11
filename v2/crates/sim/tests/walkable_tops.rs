@@ -286,7 +286,7 @@ fn across(t: &mut Town, ground: Id, p: &Placed) -> Option<Vec<i64>> {
     Some(ys)
 }
 
-/// A kit shape as a god defines it (`v2/client/src/creator/kit.mjs`): its bounds and its parts.
+/// A kit shape as a god defines it (soul's `src/creator/kit.mjs`): its bounds and its parts.
 fn kit(name: &str, bounds: [i64; 3], parts: &str) -> Json {
     let [w, h, d] = bounds;
     parse(&format!(

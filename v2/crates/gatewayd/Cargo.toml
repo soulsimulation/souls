@@ -20,8 +20,13 @@ miniz_oxide = "0.8"
 rustix = { version = "1", default-features = false, features = ["time", "std"] }
 # The away bell (#5864): one POST to the owner's own agent, https through rustls, as directoryd uses it.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# The machines list (#7348): the gateway listens on this machine's listed private address too, for the listed machines.
+machines = { path = "../machines" }
+# #7520: the machines' listener is bound once its address is up, by the rule the directory's uses.
+listen = { path = "../listen" }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 # The world's view tier, served on its local socket, for the view subscription tests (#3292), and a real world

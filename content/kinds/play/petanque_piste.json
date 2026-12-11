@@ -247,6 +247,11 @@
       "takes": {
         "place": {
           "type": "slot",
+          "of": [
+            "side_a_1",
+            "side_a_2",
+            "side_a_3"
+          ],
           "select": {
             "of": "free_slots",
             "in": "this",
@@ -317,6 +322,11 @@
       "takes": {
         "place": {
           "type": "slot",
+          "of": [
+            "side_b_1",
+            "side_b_2",
+            "side_b_3"
+          ],
           "select": {
             "of": "free_slots",
             "in": "this",

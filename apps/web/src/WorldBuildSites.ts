@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { Entity, OBB, WorldModel } from '@souls/world-compiler';
 import { clockMs } from './atmosphere/weather.ts';
 import { worldTimeText } from './world-clock.ts';
+import { SITE_REFINEMENT } from './build-sites-late.ts';
 
 export type Mass = { name?: string; at: [number, number]; size: [number, number]; h: number; yaw?: number; roof?: 'flat' | 'gable' | 'pyramid' };
 export type PublicSite = {
@@ -87,7 +88,7 @@ const ACTIVE = new THREE.Color('#ffc05c'), PAUSED = new THREE.Color('#999fa8');
 const MARKER_ALPHA = 0.95, FAINT_EDGE_ALPHA = 0.06, COVERAGE_GRID = 8; // 64 sampled columns per mass
 const MINUTE = 60_000, QUIET_MS = 3 * MINUTE, SAY_MS = 8 * MINUTE, NOTE_MS = 6000;
 const LABEL_FONT_PX = 28, LABEL_HEIGHT_PX = 44, LABEL_MIN_TEXT_PX = 14, LABEL_WORLD_HEIGHT = 1.2;
-export const SITE_REFINEMENT = { scale: 0.9, seconds: 1.2, removalDelaySeconds: 2.5 * 0.6 } as const;
+export { SITE_REFINEMENT } from './build-sites-late.ts';
 /** CE8: a small mark where the builder last looked (its `look`/`where` target): full for 14 s, faded out by 20 s.
  * G2 (Gene, 2026-10-17): always a fixed `px` across on screen. It used to ring the whole framed area (up to 60 m),
  * which read as a giant crosshair over the build. */

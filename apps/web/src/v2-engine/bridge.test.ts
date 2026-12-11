@@ -3,11 +3,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
-import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, doingOf } from './bridge.ts';
+import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, doingOf, soulIdOf } from './bridge.ts';
 import { DT, TICK_US } from './takes.ts';
-import { defaultLookOf, entityWithLook } from './take-bodies.ts';
+import { defaultLookOf, entityWithLook, seededLookOf, seededLooksReady } from './take-bodies.ts';
+await seededLooksReady();
 import { setCarryHeading } from './carry-heading.ts';
-import { Quaternion, Vector3 } from 'three';
+import { Group, Quaternion, Vector3 } from 'three';
+import { groundPoses } from '../../../../mars/viewer/app/engine-view/recorded-body.ts';
+import { FloaterView } from '../../../../mars/viewer/app/engine-view/floaters.ts';
 import { readFileSync } from 'node:fs';
 
 /** The body's take entity: its id with the letter that gives it the v2 page's default look (take-bodies.ts). */
@@ -215,6 +218,36 @@ test('standing facing follows timestamped parent changes, releases on a native c
   assert(difference(f.at(1.05).yaw, f.at(.95).yaw) > .001, 'entry actually begins turning');
   assert(difference(f.at(1.05).yaw, f.at(2).yaw) > .1, 'entry does not snap to final native facing');
   assert.equal(f.oldChunk, JSON.stringify(f.bridge.view.takes.chunks.find(c => c.fromTick === T0 / TICK_US + 20)));
+});
+
+// #7796: a dance floor's places are standing slots. The world holds a body there at the slot's point, with no hover, so
+// the take says it is at a slot (`inSlot`) and the page takes no hover lift off it: a hovering body drawn there hovers
+// over the slot's point, as it hovers over the floor when it is in no slot.
+test('a hovering body in a standing slot is drawn at its hover over the slot point, as one in no slot is', () => {
+  const lift = 1.2, hover = 1.45, body = { family: 'floater', type: 'ceramic', model: 'ada', radius: .35, hoverHeight: hover, poseLift: lift };
+  const f = standingSlotProjection({ centered: true });
+  const view = new FloaterView(new Group(), { baseUrl: '/', loader: { loadAsync: () => new Promise(() => {}) } as never });
+  view.add(E, body as never);
+  const drawn = (e: ReturnType<typeof f.at>) => {
+    // the body wears the floater's record (the take names the look it wears; this one is a Little Martian's)
+    const g = groundPoses({ [E]: { ...e, state: { ...e.state, body } } }, { [E]: { body } })[E]!;
+    view.setPose(E, g, 100, DT);
+    return { ground: g.p[1], centre: view.object(E)!.position.y };
+  };
+  // in the standing slot (the slot's point is 0.1 m up): no lift comes off, and the body hovers over that point
+  const inSlot = f.at(3);
+  assert.equal(inSlot.state.inSlot, 1, 'the take says the world holds it at a slot\'s point');
+  assert.ok(Math.abs(inSlot.p[1] - .1) < 1e-9);
+  const there = drawn(inSlot);
+  assert.ok(Math.abs(there.ground - .1) < 1e-9, `ground point ${there.ground}`);
+  assert.ok(Math.abs(there.centre - (.1 + hover)) < .1, `drawn ${there.centre.toFixed(2)} m up, not at its hover`);
+  // in no slot (walking up to it): inSlot 0, the world's pose carries the hover, and the page draws it as before
+  const free = f.at(.25);
+  assert.equal(free.state.inSlot ?? 0, 0);
+  const away = drawn({ ...free, p: [free.p[0], free.p[1] + lift, free.p[2]] });
+  assert.ok(Math.abs(away.ground - free.p[1]) < 1e-9, `ground point ${away.ground}`);
+  assert.ok(Math.abs(away.centre - (free.p[1] + hover)) < .1, `drawn ${away.centre.toFixed(2)} m up`);
+  view.dispose();
 });
 
 test('standing facing preserves unknown, seated, lying and main-owned carried headings', () => {
@@ -657,9 +690,10 @@ test('a default body takes its hands from the world node\'s default family; with
   };
   const hands = nativeHandsOf(recordOf(family));
   assert.deepEqual(hands, { body: 'b.7', kind: 'souls:body@1', resources: [['souls:leg-left', 1], ['souls:hand-left', 2, 1], ['souls:hand-right', 2, 2]] });
-  assert.equal(recordOf(null), undefined, 'no family published: no body record, the default person as before');
-  assert.equal(recordOf({ ...family, kind: 'souls:other@1' }), undefined, 'a family for another kind does not speak for this body');
-  assert.equal(recordOf({ ...family, resources: family.resources.slice(0, 1) }), undefined, 'a family that names no hand adds nothing');
+  // #7620: a Soul with no look of its own wears its seeded look; with no family it has no hands named
+  assert.deepEqual(recordOf(null), seededLookOf(soulIdOf('soul-abc-7')), 'no family published: its seeded look, no hands');
+  assert.equal(nativeHandsOf(recordOf({ ...family, kind: 'souls:other@1' })), undefined, 'a family for another kind does not speak for this body');
+  assert.equal(nativeHandsOf(recordOf({ ...family, resources: family.resources.slice(0, 1) })), undefined, 'a family that names no hand adds nothing');
   assert.equal(nativeHandsOf(recordOf(family, { body: 'ab'.repeat(32) })), undefined, 'a body wearing a catalogue body is its kind file\'s to describe');
 });
 

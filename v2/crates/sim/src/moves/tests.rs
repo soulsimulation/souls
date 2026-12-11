@@ -696,6 +696,44 @@ fn today_and_empty(
     (taken[0].clone(), taken[1].clone())
 }
 
+/// #7243: a move made with what the hand holds (`uses_held`: a toast) takes the hand that holds a thing, whichever it
+/// is, and never an empty one in its place; with both hands empty or both full, the first free, as before. Each row:
+/// the move, the hands holding nothing, the hand with none known empty and the hand given them.
+#[test]
+fn a_move_made_with_what_the_hand_holds_takes_the_holding_hand() {
+    const L: &str = "souls:hand-left";
+    const R: &str = "souls:hand-right";
+    assert!(
+        content_move("raise_glass").uses_held,
+        "the toast is made with what the hand holds"
+    );
+    let rows: &[(&str, &[&str], &str, &str)] = &[
+        // A thing in the right hand: the right, not the empty left.
+        ("raise_glass", &[L], "left", "right"),
+        // A thing in the left hand: the left, not the empty right.
+        ("raise_glass", &[R], "left", "left"),
+        // Empty hands: the first free.
+        ("raise_glass", &[L, R], "left", "left"),
+        // Both hands full: the first free.
+        ("raise_glass", &[], "left", "left"),
+        // A move that does not say so is given the empty hand, as before (#5608).
+        ("cheer", &[R], "left", "right"),
+    ];
+    for &(name, empty, today, now) in rows {
+        let geo = Filled {
+            side: None,
+            tool: None,
+            far: None,
+        };
+        let got = today_and_empty(name, &geo, None, empty);
+        assert_eq!(
+            got,
+            (today.to_owned(), now.to_owned()),
+            "{name} empty {empty:?}"
+        );
+    }
+}
+
 /// #5608: a one-hand move that reaches with its hand or aims it takes an empty hand when the hand it gets today holds
 /// something; with none empty and free, or when it uses what its hand holds (a held point, a tool's tip), or when the
 /// empty hand cannot reach, the hand it gets today. Each row: the move, the target's side, the hand a tool is in, the

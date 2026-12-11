@@ -36,8 +36,17 @@ export function canonicalAppearance({world,stream,facts,kinds,entries,editKinds}
     const entryText=JSON.stringify(projection);
     for(const source of f.kinds??[]){
       const stored=definitions.get(source.ref)??coreLibrary().get(source.ref);if(!stored)continue;
-      const parsed=defSchema.parse(stored),{budget,...hashable}=parsed;
-      if(stored.hash!==source.hash||hashOf(hashable)!==source.hash||stored.ref!==source.ref)fail('stored-def');
+      // An old world's unrelated core ref may now resolve to another revision. It cannot supply this row.
+      // Check both recorded hashes: a damaged source hash must not hide a matching stored definition (or vice versa).
+      const relevant=hash=>typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash)&&names(hash);
+      if(!relevant(source.hash)&&!relevant(stored.hash))continue;
+      const checked=defSchema.safeParse(stored);
+      const invalid=why=>fail(`stored-def (${name}: ${why})`);
+      if(!checked.success)invalid('schema');
+      const {budget,...hashable}=checked.data;
+      if(stored.hash!==source.hash)invalid('source hash');
+      if(hashOf(hashable)!==source.hash)invalid('body hash');
+      if(stored.ref!==source.ref)invalid('ref');
       // This is import-eden's record, admitted/named by the SAME native decoder. Never infer core/name aliases.
       if(!names(source.hash))continue;
       const origins=(f.things??[]).filter(t=>t.ref===source.ref&&t.def===source.ref).map(t=>t.id);
