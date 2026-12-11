@@ -11,7 +11,7 @@ Each row says **has**, **partial** (and what is missing), **gap**, or **retired*
 carried, with the reason), and names the open task where there is one. Every edit goes through the world's safety
 rule (BUILDSAFE): an edit that would bury a Soul, cut it off or change what it uses is refused by name
 (`edit.would-bury`, `edit.would-cut-off`, `edit.in-use`), never repaired after the fact. A seat placed or moved with its stand point in a doorway's or a stair's clearance, where no walk
-ends, has its stand point moved out of it; when the nearest clear place is beyond the seat's reach, the edit is
+ends, has its stand point adjusted on the post-edit map. When no legal endpoint lies within reach of that final stand point, the edit is
 refused `edit.place-in-passage` (#7820), naming the seat and its slot. How it fits together:
 [God mode](../../docs/architecture/godmode.md).
 

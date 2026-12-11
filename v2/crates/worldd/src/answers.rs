@@ -10728,15 +10728,13 @@ fn edit_checker(
                         })
                         .and_then(|mut p| {
                             let kept = p.take_map();
-                            let places =
-                                crate::edit_places::Projection::prepare(&copy, &p, &entries)?;
-                            // #7820 A4: no seat whose stand point a doorway's clearance pushes beyond its reach.
-                            if let Some(g) = ground
-                                && let Some(t) = town.on(&copy, ground, false)
-                            {
-                                let buildings = t.buildings.clone();
-                                places.passages(&t.view(), &buildings, g, seat_reach)?;
-                            }
+                            let (mut places, places_part) =
+                                crate::edit_places::Projection::prepare(
+                                    &copy,
+                                    &p,
+                                    &entries,
+                                    reserved.clone(),
+                                )?;
                             let tree = buildsafe::souls(&copy, &world.kinds);
                             let souls = buildsafe::judged(tree, &snapshot.bodies);
                             // Nothing is placed onto a Soul: not inside a placed thing's bounds (racks, lane C).
@@ -10756,6 +10754,15 @@ fn edit_checker(
                                     )
                                 })
                                 .transpose()?;
+                            // #7820 A4: final stand admission on this batch's geometry, including new doorways.
+                            if let Some(t) = town.on(&copy, ground, false) {
+                                places.passages_after(
+                                    t,
+                                    &places_part,
+                                    maps.as_ref().map(|m| &m.live),
+                                    seat_reach,
+                                )?;
+                            }
                             stages.end(measures::EDIT_MAPS);
                             if let Some(m) = &maps {
                                 let classes = m.live.whole_classes();
