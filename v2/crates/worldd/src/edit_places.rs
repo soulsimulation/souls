@@ -13,6 +13,16 @@ use sim::edit::Planned;
 use sim::ground::scene::FLOOR;
 use sim::slots::{PlaceAt, Slots};
 
+/// #7820 A4: a god edit that places or moves a seat whose stand point lies in a doorway's or a stair's clearance.
+pub const PLACE_IN_PASSAGE: &str = "edit.place-in-passage";
+
+/// Micrometres as metres to the centimetre.
+fn metres(v: i64) -> String {
+    let sign = if v < 0 { "-" } else { "" };
+    let a = v.unsigned_abs();
+    format!("{sign}{}.{:02}", a / 1_000_000, a % 1_000_000 / 10_000)
+}
+
 /// One affected thing: its places, each with its floor, its own boxes (E11d), the runs of those that move with
 /// their cabins (N14), and what its trip's end sets back when it is a ride that flies a loop from its stop (a balloon:
 /// its seats do not move, the thing does), and each of its places' line of holds (#7373) and that line's grips (#7525).
@@ -243,6 +253,39 @@ impl Projection {
         Ok(())
     }
 
+    /// #7820 A4: a seat the edit places or moves whose stand point lies in a doorway's or a stair's clearance
+    /// (`sim::walk::town::in_passage`, on the walkers' town `buildings` the edit is checked on) is refused
+    /// [`PLACE_IN_PASSAGE`], naming the thing and its slot. Start-up moves such a stand point out of the passage
+    /// (`places::stand_clear`), but the nearest clear place can lie beyond a sit's reach, so the seat silently stopped
+    /// working; a god edit is told instead, before it commits.
+    pub fn passages(&self, buildings: &[sim::links::Building], ground: Id) -> Result<(), Refused> {
+        for (thing, places, ..) in &self.0 {
+            for (p, _) in places {
+                let Ok(s) = p.stand() else { continue };
+                let at = Vec3::new(s.x, p.point.y - p.place.height, s.z);
+                if sim::walk::town::in_passage(buildings, &[], ground, p.floor, at) {
+                    let thing = match thing {
+                        Ref::Node(id) => replica::world_model::show(*id),
+                        Ref::New(n) => format!("the thing this edit places as {n}"),
+                    };
+                    return Err(Refused {
+                        op: None,
+                        name: PLACE_IN_PASSAGE,
+                        detail: format!(
+                            "slot {} of {thing}: its stand point ({}, {}) m on {} lies in a doorway's or a stair's \
+                             clearance, where no walk ends; fix: place it farther from the doorway",
+                            p.place.slot,
+                            metres(at.x),
+                            metres(at.z),
+                            replica::world_model::show(p.floor)
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// `town`: the walkers' town with this edit installed. Each place's stand point is moved where a body can stand
     /// on it, as start-up's are (`places::stand_clear`): a god-placed table's seat whose stand point lies in its own
     /// box is walked to and risen from, as the same table's is in a world seeded with it.
@@ -441,6 +484,79 @@ mod tests {
             sim::spots::flat(at, blocked) <= reach,
             "within a form's reach"
         );
+    }
+
+    /// #7820 A4: a seat the edit places with its stand point in a doorway's clearance is refused by name, naming it;
+    /// the same seat with its stand point clear of every doorway is not. Read on the test world's building, a kind
+    /// of no family (the place carries no kind at all).
+    #[test]
+    fn i7820_a_seat_placed_with_its_stand_point_in_a_doorway_is_refused_by_name() {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let (ground, root) = (im.nodes["ground"], im.nodes["world"]);
+        let house = im.tree.node(im.tree.handle(im.nodes["building"]).unwrap());
+        let house = house.and_then(|n| n.place()).unwrap().position;
+        let header = import_eden::header(root, &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let doors = sim::links::Doors::new(header, im.rules, next);
+        let town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
+        let passage = |p: Vec3| sim::walk::town::in_passage(&town.buildings, &[], ground, ground, p);
+        let near: Vec<Vec3> = (-200..200)
+            .flat_map(|i| {
+                (-200..200).map(move |j| Vec3::new(house.x + i * 50_000, 0, house.z + j * 50_000))
+            })
+            .collect();
+        let inside = *near
+            .iter()
+            .find(|&&p| passage(p))
+            .expect("a point in a doorway's clearance");
+        let clear = *near
+            .iter()
+            .find(|&&p| !passage(p))
+            .expect("a point clear of every doorway");
+        let thing = Id::new(replica::ids::Scope([0x67; 16]), 1).unwrap();
+        // A seat whose stand point is its own point (stand [0, 0]): on the doorway, then off it.
+        let seat = |at: Vec3| {
+            Projection(
+                vec![(
+                    Ref::Node(thing),
+                    vec![(
+                        PlaceAt {
+                            thing,
+                            place: replica::moves::Place {
+                                slot: 3,
+                                height: 0,
+                                stand: [0, 0],
+                            },
+                            point: at,
+                            facing: Quat::IDENTITY,
+                            floor: ground,
+                            more: Vec::new(),
+                            turns: Vec::new(),
+                        },
+                        Ref::Node(ground),
+                    )],
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )],
+                Vec::new(),
+            )
+        };
+        let r = seat(inside)
+            .passages(&town.buildings, ground)
+            .expect_err("refused");
+        println!("#7820 A4 refused: {} ({})", r.name, r.detail);
+        assert_eq!(r.name, PLACE_IN_PASSAGE);
+        assert!(r.detail.starts_with("slot 3 of "), "names the slot: {}", r.detail);
+        assert!(
+            r.detail.contains(&replica::world_model::show(thing)),
+            "names the thing: {}",
+            r.detail
+        );
+        seat(clear)
+            .passages(&town.buildings, ground)
+            .expect("a seat clear of every doorway is placed");
     }
 
     /// N14 review: a god edit that moves a ride registers its places again (`replace` retires its runs) and with them

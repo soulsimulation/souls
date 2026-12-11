@@ -10726,6 +10726,12 @@ fn edit_checker(
                             let kept = p.take_map();
                             let places =
                                 crate::edit_places::Projection::prepare(&copy, &p, &entries)?;
+                            // #7820 A4: no seat placed with its stand point in a doorway's clearance.
+                            if let Some(g) = ground
+                                && let Some(t) = town.on(&copy, ground, false)
+                            {
+                                places.passages(&t.buildings, g)?;
+                            }
                             let tree = buildsafe::souls(&copy, &world.kinds);
                             let souls = buildsafe::judged(tree, &snapshot.bodies);
                             // Nothing is placed onto a Soul: not inside a placed thing's bounds (racks, lane C).
