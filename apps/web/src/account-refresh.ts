@@ -1,12 +1,13 @@
+import {local} from './browser-storage.ts';
 /** An invalidation is only a request to reread the signed-in directory; it carries no identity or authority. */
 export const OWNED_CHANGED_EVENT = 'sim:v2-owned-changed';
 export const ACCOUNT_REFRESH_KEY = 'sim.account-refresh';
-export function notifyAccountChanged(target: Window = window): void {
+export function notifyAccountChanged(target: Window = window, storage: Storage | null = local()): void {
   target.dispatchEvent(new Event(OWNED_CHANGED_EVENT));
   try {
     // Removing as well makes consecutive approvals observable even within the same millisecond.
-    target.localStorage.setItem(ACCOUNT_REFRESH_KEY, 'changed');
-    target.localStorage.removeItem(ACCOUNT_REFRESH_KEY);
+    storage?.setItem(ACCOUNT_REFRESH_KEY, 'changed');
+    storage?.removeItem(ACCOUNT_REFRESH_KEY);
   } catch { /* Return/focus still refreshes when storage is unavailable. */ }
 }
 export function watchAccountChanges(refresh: () => void, target: Window = window): () => void {

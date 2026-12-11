@@ -8,7 +8,7 @@ test('approval invalidates this window and other windows; return refreshes; clea
   Object.assign(target, { document: doc, localStorage: { setItem: (...args: unknown[]) => writes.push(args), removeItem: (...args: unknown[]) => writes.push(args) } });
   let reads = 0;
   const stop = watchAccountChanges(() => reads++, target as Window);
-  notifyAccountChanged(target as Window);
+  notifyAccountChanged(target as Window, (target as any).localStorage);
   assert.equal(reads, 1);
   assert.deepEqual(writes, [[ACCOUNT_REFRESH_KEY, 'changed'], [ACCOUNT_REFRESH_KEY]]);
   target.dispatchEvent(Object.assign(new Event('storage'), { key: ACCOUNT_REFRESH_KEY, newValue: 'changed' }));
@@ -25,8 +25,8 @@ test('approval invalidates this window and other windows; return refreshes; clea
 
 test('disabled browser storage still allows local refresh', () => {
   const target = new EventTarget();
-  Object.defineProperty(target, 'localStorage', { get() { throw Error('blocked'); } });
+  const storage = { setItem() { throw Error('blocked'); } } as unknown as Storage;
   let reads = 0; target.addEventListener(OWNED_CHANGED_EVENT, () => reads++);
-  assert.doesNotThrow(() => notifyAccountChanged(target as Window));
+  assert.doesNotThrow(() => notifyAccountChanged(target as Window, storage));
   assert.equal(reads, 1);
 });
