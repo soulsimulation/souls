@@ -309,7 +309,7 @@ impl Projection {
                     "no clear place to stand is near it".to_owned()
                 } else {
                     format!(
-                        "the nearest clear place to stand is {} m from the seat, beyond its reach of {} m",
+                        "the nearest clear place to stand is {} m from the place, beyond its reach of {} m",
                         metres(far),
                         metres(reach)
                     )
@@ -599,7 +599,7 @@ mod tests {
         let reach = seat_reach(&crate::moves::library().unwrap());
         assert!(
             reach > 0 && reach <= replica::moves::REACH_MOST,
-            "a seat's reach: {reach}"
+            "a place's reach: {reach}"
         );
         // Moved out of the doorway, its stand point is off its point: beyond a reach of 1 µm, refused by name.
         let r = placed(inside)
@@ -620,7 +620,7 @@ mod tests {
         // Within a form's reach of its point, the move out of the doorway is kept, as at start-up.
         placed(inside)
             .passages(&view, &buildings, ground, skills::form_runner::REACH)
-            .expect("a doorway seat whose stand point moves clear within its reach is kept");
+            .expect("a doorway place whose stand point moves clear within its reach is kept");
         placed(clear)
             .passages(&view, &buildings, ground, 1)
             .expect("a place clear of every doorway is kept");
