@@ -33,7 +33,6 @@ const TEST = /\.test\.(?:mjs|cjs|js|ts|mts)$/;
  *  a file that stops starting the old server comes off this list in the same change. */
 export const ALLOWED = {
   'tools/world-launcher/children.mjs': 'defaultCommand: the release boot rehearsal (deploy/ship/host-rehearse.sh) boots each old world\'s database with it; it goes with that rehearsal (#6561)',
-  'tools/test-harness/walk/walk.mjs': 'the walk gate runs the old server\'s walk audit; the new engine has no per-place walk check with a baseline yet (#7780 report)',
 };
 
 /** A quoted path to the old server's code, and a line that loads one. */

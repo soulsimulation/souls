@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "name": "shared-camp-meal",
+  "totals": {"things": 5, "roots": 4, "seats": 1, "unreachable": 0, "oneWay": 0, "noRoom": 0, "goalless": 0, "float": 0, "unusable": 0},
+  "places": {},
+  "unreachable": [],
+  "oneWay": [],
+  "noRoom": [],
+  "goalless": [],
+  "float": [],
+  "unusable": []
+}
