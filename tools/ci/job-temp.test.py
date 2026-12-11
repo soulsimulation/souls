@@ -76,12 +76,12 @@ class JobTempTest(unittest.TestCase):
         young = job_temp.create(self.root, 99999999)
         opened = self.stale()
         dead = self.stale()
-        child = subprocess.Popen(['sh', '-c', 'cd "$1"; sleep 10', 'sh', str(opened)])
+        child = subprocess.Popen(['sh', '-c', 'cd "$1"; sleep 10', 'sh', str(opened)], start_new_session=True)
         try:
             time.sleep(0.1)
             result = self.command('sweep')
         finally:
-            child.terminate()
+            os.killpg(child.pid, signal.SIGTERM)
             child.wait()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['removed'], 1)

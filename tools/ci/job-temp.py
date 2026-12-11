@@ -113,7 +113,10 @@ def run(root, command):
         nonlocal received
         received = sig
         if child:
-            os.killpg(child.pid, sig)
+            try:
+                os.killpg(child.pid, sig)
+            except ProcessLookupError:
+                pass
 
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, forward)
