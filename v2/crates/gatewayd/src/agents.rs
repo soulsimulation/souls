@@ -136,8 +136,9 @@ mod tests {
     async fn failed_transport_retries_the_latest_state_without_another_transition() {
         let (socket, listener) = Socket::new();
         let (tx, rx) = watch::channel(Some(0));
+        let path = socket.0.clone();
         let worker = tokio::spawn(run(rx, move |n| {
-            let path = socket.0.clone();
+            let path = path.clone();
             async move { tell(&path, "test-world", n).await }
         }));
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -152,6 +153,14 @@ mod tests {
             let (line, mut third) = receive(&listener).await;
             assert_eq!(line, "agents test-world 1\n");
             third.get_mut().write_all(b"ok\n").await.unwrap();
+            tx.send_replace(Some(0));
+            let (line, fourth) = receive(&listener).await;
+            assert_eq!(line, "agents test-world 0\n");
+            tx.send_replace(Some(1));
+            drop(fourth); // Zero may have applied: the earlier acknowledgment of one is now obsolete.
+            let (line, mut fifth) = receive(&listener).await;
+            assert_eq!(line, "agents test-world 1\n");
+            fifth.get_mut().write_all(b"ok\n").await.unwrap();
             drop(tx);
             worker.await.unwrap();
         })
