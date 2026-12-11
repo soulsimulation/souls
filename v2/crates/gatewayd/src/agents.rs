@@ -31,6 +31,7 @@ where
     Fut: Future<Output = io::Result<()>>,
 {
     let mut acknowledged = None;
+    let mut reassert_at = tokio::time::Instant::now() + REASSERT;
     loop {
         let wanted = *latest.borrow_and_update();
         if wanted == acknowledged {
@@ -40,7 +41,7 @@ where
                         return;
                     }
                 }
-                _ = tokio::time::sleep(REASSERT), if wanted.is_some_and(|n| n > 0) => {
+                _ = tokio::time::sleep_until(reassert_at), if wanted.is_some_and(|n| n > 0) => {
                     acknowledged = None;
                 }
             }
@@ -48,7 +49,10 @@ where
         }
         let Some(n) = wanted else { continue };
         match send(n).await {
-            Ok(()) => acknowledged = Some(n),
+            Ok(()) => {
+                acknowledged = Some(n);
+                reassert_at = tokio::time::Instant::now() + REASSERT;
+            }
             Err(e) => {
                 // Delivery may have reached the daemon before its connection failed. Even if the desired
                 // value returns to the previously acknowledged one, it must now be delivered again.
@@ -151,7 +155,12 @@ mod tests {
         applied.lock().unwrap().push(old_count);
         assert!(old_answer.send(Ok(())).is_err(), "old gateway is gone");
         assert_eq!(applied.lock().unwrap().last(), Some(&0));
-        tokio::time::advance(REASSERT).await;
+        tokio::time::advance(REASSERT / 2).await;
+        // Coalesced transitions must not postpone the periodic reassertion.
+        tx.send_replace(Some(0));
+        tx.send_replace(Some(1));
+        assert!(poll_once(replacement.as_mut()).await.is_pending());
+        tokio::time::advance(REASSERT / 2).await;
         assert!(poll_once(replacement.as_mut()).await.is_pending());
         assert_eq!(*applied.lock().unwrap(), [0, 1, 0, 1]);
         tokio::time::advance(REASSERT).await;
