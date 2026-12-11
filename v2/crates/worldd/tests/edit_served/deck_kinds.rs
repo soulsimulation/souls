@@ -1152,3 +1152,121 @@ fn deck_a_carried_sheet_turned_into_a_wall_is_refused_before_anything_moves() {
     );
     assert_eq!(feet(), before, "both carriers where they were");
 }
+
+/// A deck's floor, a kind of this test's own: 3 m by 2 m, its top 0.4 m above the ground (more than a step: not ground
+/// cover, so the open ground is cut round it), with no box of its own.
+const DECK_FLOOR: &str = r#"{"format": "souls-entry/1", "kind": "mars:deck_floor", "owner": "thing",
+  "geometry": {"bounds_mm": [3000, 400, 2000], "floors": [{"top_mm": 400, "size_mm": [3000, 2000]}]},
+  "text": {"card": "card"}, "card": {"text": "card"}}"#;
+
+/// #7758, A3 (racks first, never racks only): a plywood sheet turned by two Souls at a deck's edge. Souls 2 and 3 take
+/// the sheet lying 5 m east of the bay from its ends, on the open ground beside a deck's floor (its middle 2.9 m south
+/// of the sheet's, where the ground's cut round it leaves them room to stand), and ask a quarter turn: one carrier's way
+/// round the sheet would cross the deck's edge, off the ground it stands on. Nothing is in the way on the plan (the
+/// deck has no box), so it is not refused as meeting something; it is refused `carry-turn-blocked` by the support rule
+/// (`level-chord.unsupported`) before anything moves, and the crew's node and both carriers stand where they were.
+/// Without the rule the same turn is taken (checked by hand on this branch).
+#[test]
+fn deck_a_carried_sheet_turned_across_a_decks_edge_is_refused_before_anything_moves() {
+    let d = scratch("deckturnedge");
+    let (facts, _) = deck_world(&d);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    std::fs::write(d.join("entries/deck_floor.json"), DECK_FLOOR).unwrap();
+    let mut f = json::parse(&facts).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let num = |v: i64| json::Value::Int(i128::from(v));
+    let floor_ref = "testworld-deck-floor@1";
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", json::Value::Arr(a)) => a.push(json::Value::Obj(vec![
+                ("ref".into(), json::Value::s(floor_ref)),
+                (
+                    "hash".into(),
+                    json::Value::s(&replica::encode::to_hex(&replica::ids::sha256(
+                        format!("souls/testworld/{floor_ref}").as_bytes(),
+                    ))),
+                ),
+                ("name".into(), json::Value::s("mars:deck_floor")),
+                ("form".into(), json::Value::s("point")),
+            ])),
+            ("things", json::Value::Arr(a)) => a.push(json::Value::Obj(vec![
+                ("id".into(), json::Value::s("deck-floor")),
+                ("def".into(), json::Value::s(floor_ref)),
+                ("ref".into(), json::Value::s(floor_ref)),
+                ("parent".into(), json::Value::Null),
+                (
+                    "pose".into(),
+                    json::Value::Arr([x + 5_000, 0, z + 2_900, 0].map(num).to_vec()),
+                ),
+                ("scale_ppm".into(), num(1_000_000)),
+                ("name".into(), json::Value::s("deck-floor")),
+            ])),
+            _ => {}
+        }
+    }
+    let facts = f.to_json();
+    let w = seed_entries(
+        &d,
+        &facts,
+        3,
+        ((x - 4_000) / 1000, (z - 5_000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let sheet = served_nodes(&d, &facts)["plywood-sheet"];
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    for (k, dx) in [(1, -1_264), (2, 1_264)] {
+        hands[k].walk_to(g, v3((x + 5_000 + dx) * 1000, 0, z * 1000));
+    }
+    for k in [1, 2] {
+        let got = socket_end(&mut hands[k].s);
+        assert_eq!(got.kind, 1, "Soul {} at the sheet's end: {got:?}", k + 1);
+    }
+    let body = body_of(&w, w.souls[2]);
+    let got = hands[1].act(
+        "activity:offer",
+        g,
+        BTreeMap::from([
+            (1, pinned_activity(&w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![body.to_value()])),
+        ]),
+    );
+    assert_eq!(got.kind, 1, "offered: {got:?}");
+    let crew = created_by(&w, &got.entries, "mars:carry_activity@");
+    let got = hands[2].act("activity:accept", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "accepted: {got:?}");
+    let got = hands[1].act("part:take", crew, BTreeMap::from([(1, sheet.to_value())]));
+    assert_eq!(got.kind, 1, "the sheet taken: {got:?}");
+    track_said(&w, crew, "souls:lifted");
+    let bodies = [body_of(&w, w.souls[1]), body];
+    let feet = || bodies.map(|b| body_at(&w, b));
+    let (before, at) = (feet(), where_is(&w, crew).2);
+    let got = hands[1].act(
+        "carry:turn",
+        crew,
+        BTreeMap::from([(3, Value::Array(vec![int(0), int(0), int(-1_000_000)]))]),
+    );
+    println!("the sheet turned a quarter, across the deck's edge: {got:?}");
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "carry-turn-blocked"),
+        "{got:?}"
+    );
+    assert!(
+        !got.detail.contains("meets"),
+        "not in the way on the plan: {got:?}"
+    );
+    assert_eq!(where_is(&w, crew).2, at, "the crew's node where it was");
+    assert_eq!(
+        where_is(&w, sheet).0,
+        Some(crew),
+        "the sheet still in its crew's hands"
+    );
+    assert_eq!(feet(), before, "both carriers where they were");
+}
