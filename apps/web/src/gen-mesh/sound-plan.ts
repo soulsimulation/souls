@@ -106,13 +106,9 @@ export function pieceOf<T extends { id: string }>(row: { tune?: string; mood?: s
   const t = row.tune !== undefined ? tunes.find((x) => x.id === row.tune) : pick(row.mood ?? '');
   return t ? { tune: t } : null;
 }
-/** #6484 (#6832): who plays with whom and what, from what the world publishes. `ends`: the bodies at the other end of a
- *  thing's links of a name (null when the page does not know the thing); `holders`: the bodies holding a thing; `at`:
- *  where a body is; `sounders`: the things whose kind's looks table plays a tune; `looks`: a thing's table,
- *  state and enum values as its kind's entry and its node publish them (null when not known: the page's def is read). */
-export type LinkEnds = { ends(thing: string, link: string): readonly string[] | null; holders(thing: string): readonly string[]; at(body: string): readonly [number, number, number] | null;
-  sounders?(): readonly string[]; looks?(thing: string): Published | null };
-export type Published = { table: readonly unknown[]; state: Record<string, boolean | number | string>; values(field: string): readonly string[] | undefined; at: readonly [number, number, number] | null };
+/** #6484 (#6832): who plays with whom, from the links the world publishes. `ends`: the bodies at the other end of a
+ *  thing's links of a name (null when the page does not know the thing); `holders`: the bodies holding a thing. */
+export type LinkEnds = { ends(thing: string, link: string): readonly string[] | null; holders(thing: string): readonly string[]; at(body: string): readonly [number, number, number] | null };
 /** The bodies at the ends of every tune row that names a link, for the things given (`table` reads a thing's rows). */
 export function tuneEnds(things: Iterable<string>, table: (thing: string) => readonly LookRow[], E: LinkEnds): Set<string> {
   const out = new Set<string>();

@@ -18,7 +18,6 @@ import { buildTakesClicks, setBuildNodes, watchHeader } from './creator-build.ts
 import { entryLooks, SceneFromStream } from './source/stream-scene.ts';
 import { oldViews } from './source/scene-offer.ts';
 import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_PLANS, KIND_STATE_URL } from './source/kind-bounds.ts';
-import { setKindEntries } from './kind-entries.ts';
 import {setCarryPage,setNativeBodyEntities} from './carry-page.ts';
 import { bundledEntries, CarriedParts } from './take-parts.ts';
 import { TICK_US } from './takes.ts';
@@ -76,9 +75,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     if (KIND_LOOKS_URL) void fetch(KIND_LOOKS_URL).then((r) => (r.ok ? r.json() : null)).then((all: Record<string, unknown> | null) => {
       if (stopped || !all) return;
       const enc = new TextEncoder();
-      const entries = new Map(Object.entries(all).map(([k, e]) => [k, enc.encode(JSON.stringify(e))]));
-      parts.addLooks(entries);
-      setKindEntries(entries); // #6832: the soundscape reads a thing's looks table by its kind (camera/world-facts.ts)
+      parts.addLooks(new Map(Object.entries(all).map(([k, e]) => [k, enc.encode(JSON.stringify(e))])));
     }).catch(() => {});
     // each kind's state fields, which name a thing's fields so its old def draws them (a fire lit or out, a lamp on or off)
     if (KIND_STATE_URL) void fetch(KIND_STATE_URL).then((r) => (r.ok ? r.json() : null)).then((t: Parameters<typeof setKindFields>[0] | null) => {

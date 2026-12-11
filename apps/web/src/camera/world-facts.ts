@@ -45,8 +45,6 @@ import type { Happened } from '../v2-engine/source/sound-record.ts';
 import { mul, rotate } from './space-map/inputs.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
 import { layerDraws } from '../v2-engine/layer-draws.ts';
-import { kindState, type Fields, type StateDef } from '../v2-engine/source/kinds-state.ts';
-import { kindEntriesGeneration, kindEntry } from '../v2-engine/kind-entries.ts';
 
 export type Member = { body: string; role: string | null; soul: string | null };
 export type Activity = {
@@ -97,8 +95,6 @@ type Node = {
   solids?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
   /** #6510: its published state, as text: its plain fields, and its texts whose words are known. */
   sig?: string; texts?: Record<number, string>;
-  /** #6832: its plain fields (the same record the stream gave), from which a thing's state is read (`looks`). */
-  fields?: Fields;
 };
 
 const MEMBER = 'souls:member', RESERVES = 'souls:reserves';
@@ -135,23 +131,9 @@ function slim(n: NodeRec): Node {
     ...(plain === 'room' && n.outline ? { outline: n.outline } : {}),
     ...((plain === 'floor' || plain === 'room') && typeof level === 'number' ? { level } : {}),
     ...(n.placeName !== undefined ? { name: n.placeName } : {}),
-    ...(n.fields ? { sig: canon(n.fields), fields: n.fields } : {}),
+    ...(n.fields ? { sig: canon(n.fields) } : {}),
     ...(n.texts ? { texts: Object.fromEntries(Object.entries(n.texts).filter((e): e is [string, string] => e[1] !== null)) } : {}),
   };
-}
-
-/** #6832: a kind's looks table and state fields from its canonical entry bytes; null when its table plays no tune. */
-type Sounding = { table: unknown[]; state: Record<string, StateDef> };
-/** #6832: the kind whose entry a thing follows: its own, or the entry an imported thing borrows (import-eden's field 27,
- *  a Mars chair's `eden:chair`), as world-state.ts reads its state. */
-const entryOf = (n: Node): string => (typeof n.fields?.[27] === 'string' ? (n.fields[27] as string) : n.kind);
-function soundingOf(bytes: Uint8Array): Sounding | null {
-  let e: { looks?: { table?: unknown }; state?: Record<string, StateDef> };
-  try { e = JSON.parse(new TextDecoder().decode(bytes)); } catch { return null; }
-  const table = Array.isArray(e?.looks?.table) ? e.looks.table : [];
-  if (!table.some((r) => (r as { do?: unknown; sound?: unknown })?.do === 'sound' && (r as { sound?: unknown }).sound === 'tune')) return null;
-  const state = Object.fromEntries(Object.entries(e.state ?? {}).filter(([, d]) => typeof d?.n === 'number' && !['text', 'list', 'schedule'].includes(String(d.type))));
-  return { table, state };
 }
 
 /** #6510: whether a node is a thing whose changes are told: not a body (a Soul's, or a body kind), not an activity (it
@@ -218,13 +200,6 @@ export class WorldFacts {
   private linksAt = new Map<string, [string, string][]>();
   private byEntity = new Map<string, string>();
   private bodyBySoul = new Map<string, string>();
-  /** #6832: each kind's entry the stream defines (a creator's kind), by full name; each kind's sound rows (its looks
-   *  table) and state fields, null for a kind whose table plays no tune or whose entry the page lacks; and the things
-   *  of the kinds that sound, as of a version and the content entries' generation. */
-  private defined = new Map<string, Uint8Array>();
-  private sounding = new Map<string, Sounding | null>();
-  private sounderIds: string[] = [];
-  private soundersAt = '';
   private cache = new Map<string, BodyFacts | null>();
 
   /** #6510: what changed, newest last (CHANGES_FOR seconds of world time, at most CHANGES_MOST), and whether the page
@@ -265,7 +240,6 @@ export class WorldFacts {
       if (toldOf(n) && (!was || restated(was, n))) added.push([n.id, was ? 'state' : 'added']);
       this.nodes.set(n.id, n);
       this.byEntity.set(entityOfNode(n), n.id);
-      if (rec.defines && rec.entry) { this.defined.set(rec.defines, rec.entry); this.sounding.delete(rec.defines); }
       if (n.soul) this.bodyBySoul.set(n.soul, n.id);
       if (n.links) this.linked.add(n.id);
       if (n.crew) this.crews.add(n.id);
@@ -378,38 +352,6 @@ export class WorldFacts {
     if (n.parent && isBody(n.parent)) out.add(n.parent);
     for (const [, other] of this.linksAt.get(id) ?? []) { const b = this.bodyOf(other); if (b && isBody(b)) out.add(b); }
     return [...out];
-  }
-
-  /** #6832: the things (as the page draws them) whose kind's looks table plays a tune. */
-  sounders(): readonly string[] {
-    const at = `${this.version}:${kindEntriesGeneration()}`;
-    if (this.soundersAt !== at) {
-      this.soundersAt = at; this.sounderIds = [];
-      for (const n of this.nodes.values()) if (!n.soul && n.parent !== null && this.soundOf(entryOf(n))) this.sounderIds.push(entityOfNode(n));
-    }
-    return this.sounderIds;
-  }
-
-  /** #6832: a kind's sound rows and state fields: from the entry the stream defines, else the page's content entry. */
-  private soundOf(kind: string): Sounding | null {
-    if (this.soundingGen !== kindEntriesGeneration()) { this.soundingGen = kindEntriesGeneration(); this.sounding.clear(); }
-    let k = this.sounding.get(kind);
-    if (k === undefined) { const bytes = this.defined.get(kind) ?? kindEntry(kind.split('@')[0]); this.sounding.set(kind, k = bytes ? soundingOf(bytes) : null); }
-    return k;
-  }
-  private soundingGen = -1;
-
-  /** #6832: the looks table of the thing the page draws as `entity`, as its kind's published entry has it, its state by
-   *  field name from its node's fields, each enum field's values, and where it is (metres); null when the page holds no
-   *  node for it or its kind's table plays no tune. The world's own facts: the page's drawing (a library def, a model)
-   *  may carry no table. */
-  looks(entity: string): { table: readonly unknown[]; state: Record<string, boolean | number | string>; values(field: string): readonly string[] | undefined; at: [number, number, number] | null } | null {
-    this.build();
-    const id = this.byEntity.get(entity), n = id ? this.nodes.get(id) : undefined, k = n ? this.soundOf(entryOf(n)) : null;
-    if (!id || !n || !k) return null;
-    const state: Record<string, boolean | number | string> = {};
-    for (const [name, v] of Object.entries(kindState(n.fields, k.state))) if (typeof v === 'boolean' || typeof v === 'string' || typeof v === 'number') state[name] = v; else if (typeof v === 'bigint') state[name] = Number(v);
-    return { table: k.table, state, values: (f) => k.state[f]?.values, at: this.pose(id)?.p ?? null };
   }
 
   /** #6484: where node `id` is in the world (metres); null when its frame is not known. */
