@@ -362,6 +362,9 @@ fn fixed_seated(
 
 /// The engine's systems, with their own due list, moves and minter.
 pub struct Engine {
+    /// The world's step length, µs, as its bodies are stepped, given at each tick and act: a turn's walks are checked
+    /// in it ([`Engine::turn_act`], #7758). `None` until given.
+    pub(crate) controller_tick: Option<Micros>,
     header: Header,
     rules: Rules,
     kinds: Vec<ActivityKind>,
@@ -1507,6 +1510,7 @@ impl Engine {
     /// The systems for a zone under `header`, checked by `rules`, with activities of `kinds`, minting ids of `scope`.
     pub fn new(header: Header, rules: Rules, kinds: Vec<ActivityKind>, scope: Scope) -> Engine {
         Engine {
+            controller_tick: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),
             kinds,
             header,
@@ -2483,7 +2487,7 @@ impl Engine {
                 return self.raise_act(&mut tree, c, slots, town, a, now);
             }
             Verb::Turn => {
-                return self.turn_act(&mut tree, c, a, now);
+                return self.turn_act(&mut tree, c, town, a, now);
             }
             Verb::Take | Verb::Unseat | Verb::Put => {
                 // A lone holder of a seated part lays it down beside its bay (0.135 A2): it cannot carry it alone, and

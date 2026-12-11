@@ -89,6 +89,9 @@ pub(super) struct Finishing {
     last: Holds,
     /// For how many ticks in a row a holder has been out of reach of the next contacts.
     stalled: u32,
+    /// When it last waited on a holder out of reach: the slide's clock stands still while it waits, so it goes on
+    /// from where it stopped, never jumping ahead by the time it waited.
+    paused: Option<Micros>,
 }
 
 impl Finishing {
@@ -98,6 +101,7 @@ impl Finishing {
             from,
             start,
             stalled: 0,
+            paused: None,
         }
     }
 }
@@ -146,12 +150,17 @@ fn finish_step(
     if motion.from.holds.is_empty() {
         return FinishStep::Drop;
     }
-    let start = *motion.start.get_or_insert(now);
+    let mut start = *motion.start.get_or_insert(now);
+    if let Some(at) = motion.paused.take() {
+        start += now.saturating_sub(at);
+        motion.start = Some(start);
+    }
     let elapsed = now.saturating_sub(start);
     let mut next = settled_contacts(&motion.from, half, elapsed);
     next.until = Some(start + CONTACT_SETTLE);
     if let Err(r) = next.holds.iter().try_for_each(reach) {
         motion.stalled += 1;
+        motion.paused = Some(now);
         if motion.stalled > FINISH_STALL {
             let mut held = motion.last.clone();
             held.holds.retain(|h| members.contains(&h.body));
@@ -1737,11 +1746,23 @@ pub(super) mod contact_tests {
             FinishStep::Wait(_, false)
         ));
         let ok = |_: &Hold| Ok(());
-        assert!(matches!(
-            finish_step(&mut f, Some(&last), &both, half, &ok, 300),
-            FinishStep::Write(_, false)
-        ));
+        // It goes on from where it stopped (100 µs into its slide at 200), its clock stood still while it waited.
+        let FinishStep::Write(resumed, false) =
+            finish_step(&mut f, Some(&last), &both, half, &ok, 300)
+        else {
+            panic!("in reach again, it goes on");
+        };
         assert_eq!(f.stalled, 0, "in reach again, it goes on");
+        assert_eq!(
+            resumed.holds,
+            settled_contacts(&last, half, 100).holds,
+            "no jump by the time it waited"
+        );
+        assert_eq!(
+            resumed.until,
+            Some(200 + CONTACT_SETTLE),
+            "its end moved on by the wait"
+        );
         let mut step = FinishStep::Drop;
         for k in 0..=FINISH_STALL {
             step = finish_step(&mut f, Some(&last), &both, half, &out, 400 + i64::from(k));
