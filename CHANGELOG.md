@@ -6,6 +6,13 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.173 (2026-12-11)
+
+### Fixes
+
+- Chat-app pairing requests name the app, hide its internal redirect address, and show singular request ages correctly.
+- New chat-app Souls retain their approved name and arrive, with clearer approval guidance and ranked-action help in Soul client 0.6.14.
+
 ## 0.172 (2026-12-11)
 
 ### Features
