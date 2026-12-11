@@ -3,14 +3,14 @@
 // found by search and one of its uses succeeds; each that fails is listed with why.
 //
 //   node tools/playtest/eden-showcase/use-check.mjs --dir .local/<fresh> [--only <area>] [--seats 8] [--kinds a,b]
-//     [--out <table.json>] [--md <table.md>]
+//     [--out <table.json>] [--md <table.md>] [--one-use]
 //
 // The world comes up as every-act.mjs's sweep brings one up (the pinned client, the engine's shared build); its
 // creator (test person Ada, rack-bay.mjs `pairCreator`) applies each plan, as showcase.mjs does; then the sweep tries
 // every act of each placed kind, on the plan's own thing first (`find <its name>`). A kind passes when `find <the
 // kind's words>` names a thing of it and one of its acts is done. Fake minds, loopback, everything under --dir.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
@@ -105,7 +105,8 @@ if (isMain(import.meta.url)) {
   const kinds = opt('kinds')?.split(',') ?? [...placed.keys()];
   for (const k of [...placed.keys()]) if (!kinds.includes(k)) placed.delete(k);
   const prefer = new Map([...placed].map(([k, t]) => [k, t.map((x) => x.name)]));
-  const t = await sweep({ dir, seats: Number(opt('seats') ?? 8), kinds, setup: applying(plans), prefer, log: (s) => console.error(s) });
+  mkdirSync(dir, { recursive: true });
+  const t = await sweep({ dir, stopAfterSuccess: argv.includes('--one-use'), progress: (r) => appendFileSync(join(dir, 'rows.jsonl'), JSON.stringify(r) + '\n'), seats: Number(opt('seats') ?? 8), kinds, setup: applying(plans), prefer, log: (s) => console.error(s) });
   const entries = new Map();
   for (const f of execFileSync('git', ['ls-files', 'content/kinds'], { cwd: REPO_ROOT, encoding: 'utf8' }).split('\n').filter((f) => f.endsWith('.json'))) {
     try { const e = JSON.parse(readFileSync(join(REPO_ROOT, f), 'utf8')); if (e.kind) entries.set(e.kind, e); } catch {}
@@ -114,7 +115,7 @@ if (isMain(import.meta.url)) {
   const s = sweepSummary(t.rows);
   const n = (v) => list.filter((x) => x.verdict === v).length;
   console.log(JSON.stringify({ kinds: list.length, pass: n('pass'), fail: n('fail'), noAct: n('no act'), plans: t.set?.plans?.filter((p) => !p.ok).map((p) => p.folder) ?? [] }));
-  if (opt('out')) writeFileSync(opt('out'), JSON.stringify({ schema: 'souls-showcase-use/1', date: new Date().toISOString().slice(0, 10), ran_s: Math.round(t.ms / 1000), plans: t.set?.plans ?? [], kinds: list, sweep: { summary: s, rows: t.rows } }, null, 2) + '\n');
+  if (opt('out')) writeFileSync(opt('out'), JSON.stringify({ schema: 'souls-showcase-use/1', date: new Date().toISOString().slice(0, 10), ran_s: Math.round(t.ms / 1000), plans: t.set?.plans ?? [], kinds: list, catalog: t.catalog, sweep: { summary: s, rows: t.rows } }, null, 2) + '\n');
   if (opt('md')) writeFileSync(opt('md'), verdictMarkdown(list) + '\n## Every try\n\n' + sweepMarkdown(t.rows, s));
   process.exit(0);
 }

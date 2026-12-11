@@ -144,3 +144,31 @@ test('#6217: an activity played at a kind is offered to the second Soul, which j
   assert.ok(sent.some((s) => s.join(' ') === 'Otto join act-9 --wait'), 'the join is the command its line gives');
   assert.equal(await offerTogether(seat, other, 'eden:bench', id, { pause: 0 }), null, 'no activity is played at a bench');
 });
+
+ test('one-use mode stops only after found success and retains earlier refusals', async () => {
+  const { tryKind } = await import('./every-act.mjs');
+  const exercise = async ({ found = true, success = true, stopAfterSuccess = true } = {}) => {
+    const calls = [], thing = { id: 'test-1', kind: 'test:widget', name: 'widget' };
+    const seat = { name: 'Test', cli: async (...words) => {
+      if (words[0] === 'find') return { found: found ? [thing] : [] };
+      if (words[0] === 'inspect') return { offers: ['first', 'second', 'third'].map(name => ({ name })) };
+      if (words[0] === 'act') {
+        const act = words[1].split(':')[0];
+        if (act !== 'walk') calls.push(act);
+        return act === 'walk' || (success && act === 'second') ? { phase: 'done' } : { code: 'field_differs', detail: 'not ready' };
+      }
+      return {};
+    }};
+    const rows = await tryKind(seat, { kind: thing.kind, offers: ['first', 'second', 'third'] }, thing, { stopAfterSuccess });
+    return { calls, rows };
+  };
+  const fast = await exercise();
+  assert.deepEqual(fast.calls, ['first', 'second']);
+  assert.equal(fast.rows.find(r => r.act === 'first').result, 'refused');
+  assert.equal(fast.rows.find(r => r.act === 'second').result, 'done');
+  for (const options of [{ found: false }, { success: false }, { stopAfterSuccess: false }]) {
+    const result = await exercise(options);
+    assert.ok(result.calls.includes('third'), JSON.stringify(options));
+    assert.equal(result.rows.length, 3);
+  }
+});

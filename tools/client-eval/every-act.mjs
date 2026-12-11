@@ -375,7 +375,7 @@ export async function offerTogether(seat, other, kind, thingId, { tries = 20, pa
 
 /** Tries every offer of one kind with `seat` (and `team`'s other Souls, when its entry asks for more), in its how-to's
  *  order first; → rows */
-export async function tryKind(seat, k, catalogNearest, { entry = null, team = [seat], prefer = [] } = {}) {
+export async function tryKind(seat, k, catalogNearest, { entry = null, team = [seat], prefer = [], stopAfterSuccess = false } = {}) {
   const offers = (k.offers ?? []).filter((o) => !NOT_ACTS.has(o));
   const base = { kind: k.kind, count: k.count ?? null };
   if (!offers.length) return [];
@@ -460,8 +460,11 @@ export async function tryKind(seat, k, catalogNearest, { entry = null, team = [s
     const row = await tried(pending[i], false);
     if (row.result !== 'done' && row.result !== 'not-set-up') second.push({ act: pending[i], first: row });
     else rows.push(row);
+    if (stopAfterSuccess && row.result === 'done' && byWords && named) break;
   }
+  const succeeded = () => stopAfterSuccess && byWords && named && rows.some((r) => r.result === 'done');
   for (const { act, first } of second) {
+    if (succeeded()) { rows.push(first); continue; }
     const row = await tried(act, true);
     rows.push(row.result === 'done' ? row : { ...row, firstCode: first.code ?? first.why });
   }
@@ -516,7 +519,7 @@ export function markdown(rows, s = summary(rows)) {
 /** The sweep on a fresh world in `dir`; → {rows, summary, ms} */
 /** `setup({world, dir, log})` runs once the world is up, before any Soul pairs (a creator applying plans, #6217);
  *  `prefer` maps a kind to the names of its things to try first. */
-export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: only = null, log = console.log, progress = null, setup = null, prefer = null }) {
+export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: only = null, log = console.log, progress = null, setup = null, prefer = null, stopAfterSuccess = false }) {
   const { startWorld, stopWorld } = await import('../playtest/arena/new-engine/world.mjs');
   const { served } = await import(pathToFileURL(join(REPO_ROOT, 'v2/client/pin.mjs')).href);
   dir = resolve(dir);
@@ -557,7 +560,7 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: 
     const rows = [];
     const one = async (team, k) => {
       let got;
-      try { got = await tryKind(team[0], k, nearest.get(k.kind), { entry: entries.get(k.kind) ?? null, team, prefer: prefer?.get(k.kind) ?? [] }); } catch (e) {
+      try { got = await tryKind(team[0], k, nearest.get(k.kind), { entry: entries.get(k.kind) ?? null, team, prefer: prefer?.get(k.kind) ?? [], stopAfterSuccess }); } catch (e) {
         got = (k.offers ?? []).filter((o) => !NOT_ACTS.has(o)).map((act) => ({ kind: k.kind, thing: null, act, result: 'defect', why: 'sweep-error', reason: String(e?.message ?? e).slice(0, 160) }));
       }
       rows.push(...got);
