@@ -13,8 +13,20 @@ use sim::edit::Planned;
 use sim::ground::scene::FLOOR;
 use sim::slots::{PlaceAt, Slots};
 
-/// #7820 A4: a god edit that places or moves a seat whose stand point lies in a doorway's or a stair's clearance.
+/// #7820 A4: a god edit that places or moves a seat whose stand point lies in a doorway's or a stair's clearance and
+/// cannot be moved out of it within the seat's reach.
 pub const PLACE_IN_PASSAGE: &str = "edit.place-in-passage";
+
+/// The shortest reach of a move that reaches a seat with the body ([`replica::moves::Effector::Body`]) in `library`, µm:
+/// the reach [`Projection::passages`] holds a moved stand point to; the longest any move may state when none does.
+pub fn seat_reach(library: &[replica::moves::Move]) -> i64 {
+    library
+        .iter()
+        .filter(|m| m.effector == replica::moves::Effector::Body)
+        .map(|m| m.reach)
+        .min()
+        .unwrap_or(replica::moves::REACH_MOST)
+}
 
 /// Micrometres as metres to the centimetre.
 fn metres(v: i64) -> String {
@@ -254,33 +266,66 @@ impl Projection {
     }
 
     /// #7820 A4: a seat the edit places or moves whose stand point lies in a doorway's or a stair's clearance
-    /// (`sim::walk::town::in_passage`, on the walkers' town `buildings` the edit is checked on) is refused
-    /// [`PLACE_IN_PASSAGE`], naming the thing and its slot. Start-up moves such a stand point out of the passage
-    /// (`places::stand_clear`), but the nearest clear place can lie beyond a sit's reach, so the seat silently stopped
-    /// working; a god edit is told instead, before it commits.
-    pub fn passages(&self, buildings: &[sim::links::Building], ground: Id) -> Result<(), Refused> {
+    /// (`sim::walk::town::in_passage`) is moved out of it as start-up moves one (`places::stand_clear`, on `view`, the
+    /// walkers' town the edit is checked on, with its `buildings`); when no clear place is found, or the one found is
+    /// farther than `reach` (µm, flat) from the seat's point while its own stand point is within it, the seat could not
+    /// be reached from where a walk to it ends, so the edit is refused [`PLACE_IN_PASSAGE`], naming the thing and its slot, rather than placing a seat
+    /// that silently never works. `reach`: the shortest reach of a move that reaches a seat with the body.
+    pub fn passages(
+        &self,
+        view: &sim::walk::town::View<'_>,
+        buildings: &[sim::links::Building],
+        ground: Id,
+        reach: i64,
+    ) -> Result<(), Refused> {
         for (thing, places, ..) in &self.0 {
             for (p, _) in places {
                 let Ok(s) = p.stand() else { continue };
-                let at = Vec3::new(s.x, p.point.y - p.place.height, s.z);
-                if sim::walk::town::in_passage(buildings, &[], ground, p.floor, at) {
-                    let thing = match thing {
-                        Ref::Node(id) => replica::world_model::show(*id),
-                        Ref::New(n) => format!("the thing this edit places as {n}"),
-                    };
-                    return Err(Refused {
-                        op: None,
-                        name: PLACE_IN_PASSAGE,
-                        detail: format!(
-                            "slot {} of {thing}: its stand point ({}, {}) m on {} lies in a doorway's or a stair's \
-                             clearance, where no walk ends; fix: place it farther from the doorway",
-                            p.place.slot,
-                            metres(at.x),
-                            metres(at.z),
-                            replica::world_model::show(p.floor)
-                        ),
-                    });
+                let floor_y = p.point.y - p.place.height;
+                let at = Vec3::new(s.x, floor_y, s.z);
+                if !sim::walk::town::in_passage(buildings, &[], ground, p.floor, at) {
+                    continue;
                 }
+                let mut moved = p.clone();
+                let far =
+                    match crate::places::stand_clear(view, buildings, ground, &mut moved, floor_y)
+                        .then(|| moved.stand().ok())
+                        .flatten()
+                    {
+                        Some(m) => sim::spots::flat(Vec3::new(m.x, p.point.y, m.z), p.point),
+                        None => i64::MAX,
+                    };
+                // A place whose own stand point is already beyond the reach (a top bunk climbed to by its ladder's
+                // holds) is reached otherwise, and not judged here.
+                let own = sim::spots::flat(Vec3::new(s.x, p.point.y, s.z), p.point);
+                if far <= reach || own > reach {
+                    continue;
+                }
+                let thing = match thing {
+                    Ref::Node(id) => replica::world_model::show(*id),
+                    Ref::New(n) => format!("the thing this edit places as {n}"),
+                };
+                let clear = if far == i64::MAX {
+                    "no clear place to stand is near it".to_owned()
+                } else {
+                    format!(
+                        "the nearest clear place to stand is {} m from the seat, beyond its reach of {} m",
+                        metres(far),
+                        metres(reach)
+                    )
+                };
+                return Err(Refused {
+                    op: None,
+                    name: PLACE_IN_PASSAGE,
+                    detail: format!(
+                        "slot {} of {thing}: its stand point ({}, {}) m on {} lies in a doorway's or a stair's \
+                         clearance, where no walk ends, and {clear}; fix: place it farther from the doorway",
+                        p.place.slot,
+                        metres(at.x),
+                        metres(at.z),
+                        replica::world_model::show(p.floor)
+                    ),
+                });
             }
         }
         Ok(())
@@ -486,11 +531,12 @@ mod tests {
         );
     }
 
-    /// #7820 A4: a seat the edit places with its stand point in a doorway's clearance is refused by name, naming it;
-    /// the same seat with its stand point clear of every doorway is not. Read on the test world's building, a kind
-    /// of no family (the place carries no kind at all).
+    /// #7820 A4: a seat whose stand point lies in a doorway's clearance is refused by name, naming it, when the clear
+    /// place its stand point would move to is beyond the seat's reach; the same seat with a reach that covers the move
+    /// is kept (its stand point moved out of the doorway when installed, as now), and one clear of every doorway is
+    /// kept whatever the reach. Read on the test world's building; the place carries no kind at all.
     #[test]
-    fn i7820_a_seat_placed_with_its_stand_point_in_a_doorway_is_refused_by_name() {
+    fn i7820_a_doorway_seat_beyond_reach_is_refused_by_name_and_one_within_reach_is_kept() {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (ground, root) = (im.nodes["ground"], im.nodes["world"]);
         let house = im.tree.node(im.tree.handle(im.nodes["building"]).unwrap());
@@ -498,24 +544,30 @@ mod tests {
         let header = import_eden::header(root, &im.rules).unwrap();
         let next = im.tree.to_state().next;
         let doors = sim::links::Doors::new(header, im.rules, next);
-        let town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
-        let passage =
-            |p: Vec3| sim::walk::town::in_passage(&town.buildings, &[], ground, ground, p);
+        let mut town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
+        let buildings = town.buildings.clone();
+        let view = town.view();
+        let passage = |p: Vec3| sim::walk::town::in_passage(&buildings, &[], ground, ground, p);
         let near: Vec<Vec3> = (-200..200)
             .flat_map(|i| {
                 (-200..200).map(move |j| Vec3::new(house.x + i * 50_000, 0, house.z + j * 50_000))
             })
             .collect();
+        // A point a body stands on in a doorway's clearance, and one clear of every doorway.
         let inside = *near
             .iter()
-            .find(|&&p| passage(p))
-            .expect("a point in a doorway's clearance");
+            .find(|&&p| {
+                passage(p)
+                    && view.stand_near(ground, p, 1, None).is_some()
+                    && !view.sealed(ground, p)
+            })
+            .expect("a standing point in a doorway's clearance");
         let clear = *near
             .iter()
             .find(|&&p| !passage(p))
             .expect("a point clear of every doorway");
         let thing = Id::new(replica::ids::Scope([0x67; 16]), 1).unwrap();
-        // A seat whose stand point is its own point (stand [0, 0]): on the doorway, then off it.
+        // A seat whose stand point is its own point (stand [0, 0]).
         let placed = |at: Vec3| {
             Projection(
                 vec![(
@@ -544,8 +596,14 @@ mod tests {
                 Vec::new(),
             )
         };
+        let reach = seat_reach(&crate::moves::library().unwrap());
+        assert!(
+            reach > 0 && reach <= replica::moves::REACH_MOST,
+            "a seat's reach: {reach}"
+        );
+        // Moved out of the doorway, its stand point is off its point: beyond a reach of 1 µm, refused by name.
         let r = placed(inside)
-            .passages(&town.buildings, ground)
+            .passages(&view, &buildings, ground, 1)
             .expect_err("refused");
         println!("#7820 A4 refused: {} ({})", r.name, r.detail);
         assert_eq!(r.name, PLACE_IN_PASSAGE);
@@ -559,8 +617,12 @@ mod tests {
             "names the thing: {}",
             r.detail
         );
+        // Within a form's reach of its point, the move out of the doorway is kept, as at start-up.
+        placed(inside)
+            .passages(&view, &buildings, ground, skills::form_runner::REACH)
+            .expect("a doorway seat whose stand point moves clear within its reach is kept");
         placed(clear)
-            .passages(&town.buildings, ground)
+            .passages(&view, &buildings, ground, 1)
             .expect("a place clear of every doorway is kept");
     }
 

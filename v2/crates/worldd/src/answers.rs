@@ -10210,6 +10210,10 @@ fn edit_checker(
             let structure = sim::structure::Structure::from_entries(&entries);
             // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
             let mut made_kinds = acts::loaded(&entries);
+            // #7820 A4: how far from a seat a stand point moved out of a doorway may be.
+            let seat_reach = crate::moves::library()
+                .map(|l| crate::edit_places::seat_reach(&l))
+                .unwrap_or(replica::moves::REACH_MOST);
             loop {
                 // The tick whose bodies the job is checked against (S10).
                 let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
@@ -10726,11 +10730,12 @@ fn edit_checker(
                             let kept = p.take_map();
                             let places =
                                 crate::edit_places::Projection::prepare(&copy, &p, &entries)?;
-                            // #7820 A4: no seat placed with its stand point in a doorway's clearance.
+                            // #7820 A4: no seat whose stand point a doorway's clearance pushes beyond its reach.
                             if let Some(g) = ground
                                 && let Some(t) = town.on(&copy, ground, false)
                             {
-                                places.passages(&t.buildings, g)?;
+                                let buildings = t.buildings.clone();
+                                places.passages(&t.view(), &buildings, g, seat_reach)?;
                             }
                             let tree = buildsafe::souls(&copy, &world.kinds);
                             let souls = buildsafe::judged(tree, &snapshot.bodies);
