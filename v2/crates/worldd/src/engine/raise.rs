@@ -24,6 +24,7 @@
 //!   upright (a raise on its last tick) is lowered the same way, toward its own front. A part carried standing (its
 //!   crew's node at carrying height, not at the foot) is set down standing, as a carry's is.
 
+use super::Refusal;
 use replica::effects::{Actor, Cause};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -84,8 +85,96 @@ pub fn contact_pair(p: Vec3, height: i64) -> [Vec3; 2] {
 pub(super) struct Finishing {
     from: Holds,
     start: Option<Micros>,
+    /// The contacts it last wrote on its crew's node: while the node has others, it is not its own any more.
+    last: Holds,
+    /// For how many ticks in a row a holder has been out of reach of the next contacts.
+    stalled: u32,
+}
+
+impl Finishing {
+    fn new(from: Holds, start: Option<Micros>) -> Finishing {
+        Finishing {
+            last: from.clone(),
+            from,
+            start,
+            stalled: 0,
+        }
+    }
+}
+
+/// How many ticks a finishing hold waits for a holder out of reach of its next contacts before it holds where its
+/// contacts last were (#7757): a stalled finish always ends, held, never sliding on unchecked.
+const FINISH_STALL: u32 = 100;
+
+/// What a finishing hold does this tick (#7757).
+#[derive(Debug, PartialEq)]
+enum FinishStep {
+    /// Not its own any more: another act wrote its crew's contacts (a lower, a put, a leave), or no holder is left.
+    /// Dropped; nothing is written.
+    Drop,
+    /// The contacts to write, checked in reach; `true` when they are the standing hold's.
+    Write(Holds, bool),
+    /// A holder is out of reach of the next contacts: nothing is written; the reason is said on the first tick.
+    Wait(Refusal, bool),
+    /// It waited [`FINISH_STALL`] ticks: held ([`grips::HELD`]) at the contacts it last wrote, with why.
+    Hold(Holds, Refusal),
+}
+
+/// This tick's step of finishing hold `motion` at `now`: `current` is its crew's contacts on the node, `members` its
+/// crew's bodies now, `half` the part's half size, `reach` whether a hold's hands are in its holder's reach.
+fn finish_step(
+    motion: &mut Finishing,
+    current: Option<&Holds>,
+    members: &[Id],
+    half: Vec3,
+    reach: &dyn Fn(&Hold) -> R<()>,
+    now: Micros,
+) -> FinishStep {
+    match current {
+        Some(c) if *c == motion.last => {}
+        // A leaver's hold dropped (`drop_grip`): the rest are still its own, and slide on.
+        Some(c) if dropped_from(&motion.last, c) => {
+            motion
+                .from
+                .holds
+                .retain(|h| c.holds.iter().any(|x| x.body == h.body));
+            motion.last = c.clone();
+        }
+        _ => return FinishStep::Drop,
+    }
+    motion.from.holds.retain(|h| members.contains(&h.body));
+    if motion.from.holds.is_empty() {
+        return FinishStep::Drop;
+    }
+    let start = *motion.start.get_or_insert(now);
+    let elapsed = now.saturating_sub(start);
+    let mut next = settled_contacts(&motion.from, half, elapsed);
+    next.until = Some(start + CONTACT_SETTLE);
+    if let Err(r) = next.holds.iter().try_for_each(reach) {
+        motion.stalled += 1;
+        if motion.stalled > FINISH_STALL {
+            let mut held = motion.last.clone();
+            held.holds.retain(|h| members.contains(&h.body));
+            held.phase = grips::HELD.to_owned();
+            held.since = now;
+            held.until = None;
+            return FinishStep::Hold(held, r);
+        }
+        return FinishStep::Wait(r, motion.stalled == 1);
+    }
+    motion.stalled = 0;
+    FinishStep::Write(next, elapsed >= CONTACT_SETTLE)
 }
 const CONTACT_SETTLE: Micros = 1_000_000;
+
+/// Whether `now` is `last` with only some holders' holds gone (a leave, `drop_grip`, which says them again from its
+/// own time): the same load and phase, each hold left as it was.
+fn dropped_from(last: &Holds, now: &Holds) -> bool {
+    now.load == last.load
+        && now.phase == last.phase
+        && now.holds.len() < last.holds.len()
+        && now.holds.iter().all(|h| last.holds.contains(h))
+}
 
 fn settled_contacts(from: &Holds, half: Vec3, elapsed: Micros) -> Holds {
     let mut next = from.clone();
@@ -623,13 +712,8 @@ impl Engine {
                     {
                         eprintln!("worldd: the raise's final contacts were not started: {e}");
                     } else {
-                        self.finishing_holds.insert(
-                            r.activity,
-                            Finishing {
-                                from,
-                                start: Some(now),
-                            },
-                        );
+                        self.finishing_holds
+                            .insert(r.activity, Finishing::new(from, Some(now)));
                     }
                 }
                 self.collect(Some((intent, soul)));
@@ -870,7 +954,7 @@ impl Engine {
 
     /// Crew `activity`'s raise, if it is one, ended its end's wait for a stale map past the world's seat wait
     /// (FOR-FABLE 15): stopped held where it stands, never turned back, its crew holding it. Said `souls:carry-track`
-    /// [`RAISE_HELD`] why [`BUSY_WORD`] and `souls:carry-grips` `souls:held`; the intent that ended it, if still open, is
+    /// [`RAISE_HELD`] why [`BUSY_WORD`] and `souls:carry-grips` `souls:held`, its crew's hands where a standing part is held; the intent that ended it, if still open, is
     /// refused [`MAP_BUSY`]. `false` when it is no raise.
     pub(super) fn raise_busy(&mut self, r: &Ready, now: Micros, live: &Tree) -> bool {
         let Some((intent, soul)) = r.by else {
@@ -897,14 +981,14 @@ impl Engine {
         ) {
             eprintln!("worldd: a raise stopped held was not said: {e}");
         }
-        if let Err(e) = regrip(
-            &mut self.activities,
-            &mut tree,
-            r.activity,
-            grips::HELD,
-            None,
-            word,
-        ) {
+        // #7757: its crew's hands slide on from the raise's contacts to where a standing part is held, then it is
+        // said held, as at a raise's end ([`Engine::finish_holds`]).
+        // #7757: its crew's hands where a standing part is held ([`grips::standing`]), not the raise's last contacts. A
+        // parked part's pose is not read (it is not in its slot yet), so its reach is not judged and they are not slid.
+        let half = self.half_width(&tree, part);
+        if let Err(e) =
+            super::hold_standing(&mut self.activities, &mut tree, r.activity, half, word)
+        {
             eprintln!("worldd: a raise stopped held's holds were not said: {e}");
         }
         if let Some(asm) = self.asm.as_mut() {
@@ -978,11 +1062,14 @@ impl Engine {
                     == Some(from.load)
             {
                 self.finishing_holds
-                    .insert(activity, Finishing { from, start: None });
+                    .insert(activity, Finishing::new(from, None));
             }
         }
     }
 
+    /// One tick of each finishing hold (#7757, [`finish_step`]): its contacts slide on toward the standing hold, each
+    /// hand checked in its holder's reach; a stalled one says why and, past its bound, holds where it last was; one
+    /// whose crew's contacts another act wrote, or whose holders all left, is dropped.
     pub(super) fn finish_holds(
         &mut self,
         tree: &mut Tree,
@@ -994,28 +1081,22 @@ impl Engine {
             let Some(mut motion) = self.finishing_holds.remove(&activity) else {
                 continue;
             };
-            let Some(members) = self.activities.members(activity) else {
-                continue;
-            };
-            motion
-                .from
-                .holds
-                .retain(|h| members.iter().any(|m| m.body == h.body));
-            if motion.from.holds.is_empty() {
-                continue;
-            }
+            let members: Vec<(Id, Id, Id)> = self
+                .activities
+                .members(activity)
+                .map(|ms| ms.iter().map(|m| (m.body, m.soul, m.intent)).collect())
+                .unwrap_or_default();
+            let bodies: Vec<Id> = members.iter().map(|m| m.0).collect();
             let Some(half) = self.half_width(tree, motion.from.load) else {
                 continue;
             };
-            let start = *motion.start.get_or_insert(now);
-            let elapsed = now.saturating_sub(start);
-            let mut next = settled_contacts(&motion.from, half, elapsed);
-            let checked = next.holds.iter().try_for_each(|h| {
+            let load = motion.from.load;
+            let reach = |h: &Hold| -> R<()> {
                 let (ground, feet) = stands(c, h.body)?;
                 let (ph, gh) = tree
-                    .handle(next.load)
+                    .handle(load)
                     .zip(tree.handle(ground))
-                    .ok_or_else(|| refusal("part-nowhere", super::show(next.load)))?;
+                    .ok_or_else(|| refusal("part-nowhere", super::show(load)))?;
                 let x = xform_to(tree, ph, gh).map_err(|e| refusal("part-pose", e))?;
                 out_of_reach(
                     &[Carrier {
@@ -1027,51 +1108,78 @@ impl Engine {
                     }],
                     (x.pos, x.rot),
                 )
-            });
-            if let Err(r) = checked {
-                eprintln!("worldd: raise completion waits: {r}");
-                self.finishing_holds.insert(activity, motion);
+            };
+            let current = super::holds_on(tree, activity);
+            let step = finish_step(&mut motion, current.as_ref(), &bodies, half, &reach, now);
+            let Some(&(_, soul, intent)) = members.first() else {
                 continue;
-            }
-            let done = elapsed >= CONTACT_SETTLE;
-            let (soul, intent) = (members[0].soul, members[0].intent);
-            next.until = Some(start + CONTACT_SETTLE);
-            self.activities.next = tree.next();
-            if done {
-                // Close the interpolation under its original phase/onset before changing phase. Both
-                // actual public field writes carry identical checked contacts at this same instant.
-                if let Err(r) = self.activities.carry_grips(
-                    tree,
-                    activity,
-                    &next,
-                    (now, Actor::Soul(soul), Cause::Intent(intent)),
-                ) {
-                    eprintln!("worldd: raise endpoint was not written: {r}");
-                    self.finishing_holds.insert(activity, motion);
-                    continue;
-                }
-                next.phase = grips::HELD.to_owned();
-                next.since = now;
-                next.until = None;
-            }
-            self.activities.next = tree.next();
-            match self.activities.carry_grips(
-                tree,
-                activity,
-                &next,
-                (now, Actor::Soul(soul), Cause::Intent(intent)),
-            ) {
-                Ok(()) if done => {
-                    self.stances.insert(activity);
-                }
-                Ok(()) => {
+            };
+            let word = (now, Actor::Soul(soul), Cause::Intent(intent));
+            match step {
+                FinishStep::Drop => {}
+                FinishStep::Wait(r, first) => {
+                    if first {
+                        self.say_finish(tree, activity, load, r, now);
+                    }
                     self.finishing_holds.insert(activity, motion);
                 }
-                Err(r) => {
-                    eprintln!("worldd: raise completion was not written: {r}");
-                    self.finishing_holds.insert(activity, motion);
+                FinishStep::Hold(held, r) => {
+                    self.say_finish(tree, activity, load, r, now);
+                    self.activities.next = tree.next();
+                    if let Err(e) = self.activities.carry_grips(tree, activity, &held, word) {
+                        eprintln!("worldd: a stalled raise's hold was not written: {e}");
+                    }
+                }
+                FinishStep::Write(mut next, done) => {
+                    self.activities.next = tree.next();
+                    if done {
+                        // Close the interpolation under its original phase/onset before changing phase. Both
+                        // actual public field writes carry identical checked contacts at this same instant.
+                        if let Err(r) = self.activities.carry_grips(tree, activity, &next, word) {
+                            eprintln!("worldd: raise endpoint was not written: {r}");
+                            self.finishing_holds.insert(activity, motion);
+                            continue;
+                        }
+                        next.phase = grips::HELD.to_owned();
+                        next.since = now;
+                        next.until = None;
+                    }
+                    self.activities.next = tree.next();
+                    match self.activities.carry_grips(tree, activity, &next, word) {
+                        Ok(()) if done => {
+                            self.stances.insert(activity);
+                        }
+                        Ok(()) => {
+                            motion.last = next;
+                            self.finishing_holds.insert(activity, motion);
+                        }
+                        Err(r) => {
+                            eprintln!("worldd: raise completion was not written: {r}");
+                            self.finishing_holds.insert(activity, motion);
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    /// Says why a finishing hold of crew `activity` does not go on (#7757): `souls:carry-track` [`RAISE_HELD`] of its
+    /// part `load`, why the refusal's name, on the world's own lines.
+    fn say_finish(&mut self, tree: &mut Tree, activity: Id, load: Id, r: Refusal, now: Micros) {
+        self.activities.next = tree.next();
+        if let Err(e) = self.activities.carry_track(
+            tree,
+            activity,
+            load,
+            RAISE_HELD,
+            (now, now),
+            Some(r.name),
+            (now, Actor::World, Cause::World),
+        ) {
+            eprintln!(
+                "worldd: a stalled raise's hold was not said: {e} ({})",
+                r.detail
+            );
         }
     }
 
@@ -1523,6 +1631,128 @@ pub(super) mod contact_tests {
         let spec = Spec::of(&entry).expect("a raise");
         let half = Vec3::new(spec.half_width, spec.height / 2, spec.half_thick);
         finishing_settles(half, spec.height);
+    }
+
+    /// A finishing hold of two holders (ids 2 and 3) of part 1, its contacts as they are when the raise ends.
+    fn finishing() -> (Finishing, Vec3) {
+        let half = Vec3::new(609_500, 1_828_800, 38_000);
+        let hold = |body: u64, x: i64, y: i64| Hold {
+            body: id(body),
+            grip: "g".into(),
+            at: Vec3::ZERO,
+            hands: contact_pair(Vec3::new(x, y, 0), 3_657_600),
+        };
+        let from = Holds {
+            load: id(1),
+            phase: RAISE.to_owned(),
+            since: 100,
+            until: Some(100 + CONTACT_SETTLE),
+            holds: vec![hold(2, half.x, 1_900_000), hold(3, -half.x, 400_000)],
+        };
+        (Finishing::new(from, Some(100)), half)
+    }
+
+    /// #7757: a finishing hold goes on only while its crew's contacts are the ones it last wrote and a holder is left.
+    /// Another act's contacts (a lower, a put, a leave) or every holder gone drops it, writing nothing; one holder gone,
+    /// it goes on for the other.
+    #[test]
+    fn a_finishing_hold_is_dropped_once_its_contacts_are_not_its_own() {
+        let ok = |_: &Hold| Ok(());
+        let both = [id(2), id(3)];
+        let (mut f, half) = finishing();
+        let mut lowered = f.last.clone();
+        lowered.phase = LOWER.to_owned();
+        assert_eq!(
+            finish_step(&mut f, Some(&lowered), &both, half, &ok, 200),
+            FinishStep::Drop
+        );
+        let (mut f, half) = finishing();
+        assert_eq!(
+            finish_step(&mut f, None, &both, half, &ok, 200),
+            FinishStep::Drop
+        );
+        let (mut f, half) = finishing();
+        let last = f.last.clone();
+        assert_eq!(
+            finish_step(&mut f, Some(&last), &[], half, &ok, 200),
+            FinishStep::Drop
+        );
+        let (mut f, half) = finishing();
+        let last = f.last.clone();
+        let FinishStep::Write(next, false) =
+            finish_step(&mut f, Some(&last), &[id(2)], half, &ok, 200)
+        else {
+            panic!("one holder left goes on");
+        };
+        assert_eq!(
+            next.holds.iter().map(|h| h.body).collect::<Vec<_>>(),
+            [id(2)]
+        );
+        // A leaver's hold dropped from the node (as a leave does): the other's slides on from where it was.
+        let (mut f, half) = finishing();
+        let mut left = f.last.clone();
+        left.holds.retain(|h| h.body == id(2));
+        left.since = 150;
+        left.until = None;
+        let FinishStep::Write(next, false) =
+            finish_step(&mut f, Some(&left), &[id(2)], half, &ok, 200)
+        else {
+            panic!("the one left slides on");
+        };
+        assert_eq!(next.holds.len(), 1);
+        assert_eq!(next.holds[0].body, id(2));
+        assert_ne!(next.holds[0].hands, left.holds[0].hands, "it moved on");
+        // The same holds otherwise changed (moved, not dropped) are not its own.
+        let (mut f, half) = finishing();
+        let mut moved = f.last.clone();
+        moved.holds.retain(|h| h.body == id(2));
+        moved.holds[0].hands[0].y += 1;
+        assert_eq!(
+            finish_step(&mut f, Some(&moved), &[id(2)], half, &ok, 200),
+            FinishStep::Drop
+        );
+    }
+
+    /// #7757: a holder out of reach of the next contacts stops the slide: nothing is written, the reason is said on the
+    /// first tick, and once in reach again it goes on. Past [`FINISH_STALL`] ticks it is held at the contacts it last
+    /// wrote, with why: a stalled finish always ends, safe.
+    #[test]
+    fn a_stalled_finish_says_why_and_ends_held_where_it_was() {
+        let out = |h: &Hold| {
+            if h.body == id(3) {
+                Err(refusal("part.grip-out-of-reach", "too far"))
+            } else {
+                Ok(())
+            }
+        };
+        let both = [id(2), id(3)];
+        let (mut f, half) = finishing();
+        let last = f.last.clone();
+        assert!(matches!(
+            finish_step(&mut f, Some(&last), &both, half, &out, 200),
+            FinishStep::Wait(r, true) if r.name == "part.grip-out-of-reach"
+        ));
+        assert!(matches!(
+            finish_step(&mut f, Some(&last), &both, half, &out, 250),
+            FinishStep::Wait(_, false)
+        ));
+        let ok = |_: &Hold| Ok(());
+        assert!(matches!(
+            finish_step(&mut f, Some(&last), &both, half, &ok, 300),
+            FinishStep::Write(_, false)
+        ));
+        assert_eq!(f.stalled, 0, "in reach again, it goes on");
+        let mut step = FinishStep::Drop;
+        for k in 0..=FINISH_STALL {
+            step = finish_step(&mut f, Some(&last), &both, half, &out, 400 + i64::from(k));
+        }
+        let FinishStep::Hold(held, r) = step else {
+            panic!("held past the bound: {step:?}");
+        };
+        assert_eq!(r.name, "part.grip-out-of-reach");
+        assert_eq!(held.phase, grips::HELD);
+        assert_eq!(held.until, None);
+        assert_eq!(held.holds, last.holds, "held where its contacts last were");
     }
 
     #[test]
