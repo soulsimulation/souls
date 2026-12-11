@@ -17,7 +17,10 @@ registerHooks({ resolve(specifier, context, next) {
 class Element_ {
   childNodes: Element_[] = []; parentNode: Element_ | null = null;
   attributes: Record<string, string> = {}; style: Record<string, string> = {}; nodeValue: string | null = null;
-  constructor(readonly nodeType: number, readonly nodeName: string, readonly ownerDocument: unknown) {}
+  readonly nodeType: number; readonly nodeName: string; readonly ownerDocument: unknown;
+  constructor(nodeType: number, nodeName: string, ownerDocument: unknown) {
+    this.nodeType = nodeType; this.nodeName = nodeName; this.ownerDocument = ownerDocument;
+  }
   get tagName() { return this.nodeName; } get namespaceURI() { return 'http://www.w3.org/1999/xhtml'; }
   get firstChild() { return this.childNodes[0] ?? null; }
   get textContent(): string { return this.nodeValue ?? this.childNodes.map(c => c.textContent).join(''); }
