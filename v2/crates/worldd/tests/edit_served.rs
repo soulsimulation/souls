@@ -4550,7 +4550,9 @@ fn a_crew_built_joined_part_keeps_its_crews_and_kept_holds_across_a_restart() {
     );
     drop(hands);
     drop(s);
-    let s = serve_clocked(&w, &socket);
+    // Recovery is observed without issuing any more commands. A restarted test clock has no
+    // first tick yet, so use the normal startup path for the recovery assertions.
+    let s = serve_with(&w, &socket, None);
     let mut dropped = Vec::new();
     loop {
         let l = s
