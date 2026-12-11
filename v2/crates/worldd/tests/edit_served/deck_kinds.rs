@@ -189,7 +189,7 @@ impl Yard {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = serve_with(&w, &socket, None);
+        let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
         let nodes = served_nodes(&d, &facts);
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -508,7 +508,7 @@ fn deck_two_carry_a_plywood_sheet_and_a_crew_seats_a_two_by_four_across_two_seat
         "the joist rides its crew"
     );
     assert_eq!(joints_at(&y.w, joist), 0, "its joints gone");
-    std::thread::sleep(Duration::from_millis(1500));
+    pass(&y.w, Duration::from_millis(1500));
     let p = y.ground_at(0, J4_Z);
     y.ok(0, "part:put", pair, p, "the joist laid back where it lay");
     assert_eq!(
@@ -947,18 +947,19 @@ fn track_phases(w: &Seeded, crew: Id) -> Vec<String> {
         .collect()
 }
 
-/// Waits (at most 20 s) until crew `crew`'s tracks have been said in `phase` (the world's end of a step), and fails
+/// Waits (at most 20 s of world time) until crew `crew`'s tracks have been said in `phase` (the world's end of a step), and fails
 /// otherwise: a test's next command waits on the world, never on a clock.
 fn track_said(w: &Seeded, crew: Id, phase: &str) {
-    let end = Instant::now() + Duration::from_secs(20);
+    let c = clock_of(&w.dir).expect("track waits use the test clock");
+    let from = c.lock().unwrap().tick;
     while !track_phases(w, crew).iter().any(|p| p == phase) {
         assert!(
-            Instant::now() < end,
+            c.lock().unwrap().tick - from < 20_000_000 / TICK_US,
             "no {phase} of {}: {:?}",
             crew.counter(),
             track_phases(w, crew)
         );
-        std::thread::sleep(Duration::from_millis(100));
+        pass(w, Duration::from_millis(100));
     }
 }
 
@@ -1078,7 +1079,7 @@ fn deck_a_carried_sheet_turned_into_a_wall_is_refused_before_anything_moves() {
     let (creator_id, creator_actor) = creator(0xd8);
     static_creator(&w, creator_id);
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let s = serve_clocked(&w, &socket);
     s.line("listening ", 120);
     let mut world = connect_socket(&socket);
     world
@@ -1095,6 +1096,7 @@ fn deck_a_carried_sheet_turned_into_a_wall_is_refused_before_anything_moves() {
         .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
         .unwrap();
     world.write_all(&bytes).unwrap();
+    clock_sent(&world, clock_of(&w.dir).as_ref(), creator_id, 1);
     let got = socket_answer(&mut world);
     assert_eq!(got.kind, 1, "the wall commits: {got:?}");
     let sheet = served_nodes(&d, &facts)["plywood-sheet"];
@@ -1215,7 +1217,7 @@ fn deck_a_carried_sheet_turned_across_a_decks_edge_is_refused_before_anything_mo
         Some(&d.join("entries")),
     );
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let s = serve_clocked(&w, &socket);
     s.line("listening ", 120);
     let sheet = served_nodes(&d, &facts)["plywood-sheet"];
     let g = w.ground;
