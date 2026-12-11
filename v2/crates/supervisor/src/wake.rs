@@ -283,6 +283,9 @@ pub struct Daemon<S: Store> {
     starting: Vec<(String, i64)>,
     /// When each world's alarm was accepted, until it is up again: it is going down for [`GOING_DOWN_US`] (#5487).
     armed: BTreeMap<String, i64>,
+    /// #7823: intent wakes asked while their world was still going down (a start then is lost on a unit still up), each
+    /// with when it is down: it is started again then, unless the world said `awake`, set an alarm or was stopped.
+    held: BTreeMap<String, i64>,
     wakes: VecDeque<i64>,
 }
 
@@ -293,6 +296,7 @@ impl<S: Store> Daemon<S> {
             fired: BTreeMap::new(),
             starting: Vec::new(),
             armed: BTreeMap::new(),
+            held: BTreeMap::new(),
             wakes: VecDeque::new(),
         }
     }
@@ -345,11 +349,32 @@ impl<S: Store> Daemon<S> {
     /// again.
     pub fn fire(&mut self, now: i64, waker: &mut dyn Waker) -> Option<i64> {
         self.starting.retain(|(_, at)| now - at < BATCH_WAIT_US);
-        // An alarm start with no `awake` for the longest start is planned again (#5487).
-        self.fired
-            .retain(|_, (at, by)| !matches!(by, By::Alarm(_)) || now - *at < WAKE_MAX_US);
-        let mut due = Vec::new();
+        // An alarm start with no `awake` for the longest start is planned again (#5487); #7823: so is a world an
+        // intent's start never brought up (its wake lost), named, so no `fired` entry outlives the wake it records.
+        self.fired.retain(|world, (at, by)| {
+            let lost = now - *at >= WAKE_MAX_US;
+            if lost && *by == By::Intent {
+                eprintln!("alarms: {world}: wake-lost: no awake {WAKE_MAX_US} us after an intent's start; its alarm is planned again");
+            }
+            !lost
+        });
         let mut next: Option<i64> = None;
+        // #7823: an intent's wake held while its world went down is started now it is down.
+        let down: Vec<String> = self
+            .held
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(w, _)| w.clone())
+            .collect();
+        if !down.is_empty() {
+            waker.wake(&down);
+            for world in down {
+                self.held.remove(&world);
+                self.fired.insert(world, (now, By::Intent));
+            }
+        }
+        next = self.held.values().copied().min().or(next);
+        let mut due = Vec::new();
         for (at, world) in self.plan() {
             if at > now {
                 next = Some(next.map_or(at, |n| n.min(at)));
@@ -402,6 +427,7 @@ impl<S: Store> Daemon<S> {
                 if r.is_ok() {
                     self.armed.insert(world.clone(), now);
                     self.fired.remove(&world);
+                    self.held.remove(&world);
                     self.starting.retain(|(w, _)| *w != world);
                 }
                 let _ = answer.send(r.map_or_else(|e| format!("no {e}"), |()| "ok".into()));
@@ -413,6 +439,13 @@ impl<S: Store> Daemon<S> {
                     return;
                 }
                 waker.wake(std::slice::from_ref(&world));
+                // #7823: started while it is still going down, the start is lost on a unit still up: it is started
+                // again once it is down.
+                if let Some(down) = self.armed.get(&world).map(|a| a + GOING_DOWN_US)
+                    && down > now
+                {
+                    self.held.insert(world.clone(), down);
+                }
                 self.fired.entry(world).or_insert((now, By::Intent));
                 let _ = answer.send("ok".into());
             }
@@ -421,6 +454,7 @@ impl<S: Store> Daemon<S> {
                 let fired = self.fired.remove(&world);
                 self.starting.retain(|(w, _)| *w != world);
                 self.armed.remove(&world);
+                self.held.remove(&world);
                 // #5487: whether this start was the daemon's alarm, and for which due time; any other start, or one
                 // it does not know of (a restarted daemon), is `asked`, and the world keeps its full quiet spell.
                 let by = match fired {
@@ -447,6 +481,7 @@ impl<S: Store> Daemon<S> {
                 self.fired.remove(&world);
                 self.starting.retain(|(w, _)| *w != world);
                 self.armed.remove(&world);
+                self.held.remove(&world);
                 self.flush();
                 let _ = answer.send("ok".into());
             }
@@ -714,6 +749,74 @@ mod tests {
             59_500_000 + WAKE_MAX_US + 2_000_000,
         );
         assert_eq!(d.lead(), 2_500_000);
+    }
+
+    /// #7823 A1: an intent's wake asked while its world is still going down after its alarm (its start lost on a unit
+    /// still up) is started again once the world is down, and the world comes up on it.
+    #[test]
+    fn a_wake_asked_while_the_world_goes_down_is_started_again_once_it_is_down() {
+        let store = Memory::default();
+        let mut d = daemon(&store);
+        let mut w = Woken::default();
+        let (tx, rx) = mpsc::channel();
+        d.handle(Msg::Alarm("a".into(), Some(3_600_000_000), tx), 0, &mut w);
+        assert_eq!(rx.recv().expect("answered"), "ok");
+        let (tx, rx) = mpsc::channel();
+        d.handle(Msg::Wake("a".into(), tx), 1_000_000, &mut w);
+        assert_eq!(rx.recv().expect("answered"), "ok");
+        assert_eq!(w.0, ["a"], "started at once, as before");
+        assert_eq!(
+            d.fire(2_000_000, &mut w),
+            Some(GOING_DOWN_US),
+            "looked at again when it is down"
+        );
+        assert_eq!(w.0, ["a"]);
+        d.fire(GOING_DOWN_US, &mut w);
+        assert_eq!(w.0, ["a", "a"], "started again once it is down");
+        assert_eq!(
+            up(&mut d, &mut w, "a", None, GOING_DOWN_US + 2_000_000),
+            "asked"
+        );
+        d.fire(GOING_DOWN_US + 60_000_000, &mut w);
+        assert_eq!(w.0, ["a", "a"], "nothing more once it is up");
+        assert!(d.fired.is_empty() && d.held.is_empty());
+    }
+
+    /// #7823 A1, A2: an intent's start that never brings its world up is cleared, named `wake-lost`, after
+    /// [`WAKE_MAX_US`]: no `fired` entry outlives it, so the world's alarm fires again, and a later wake starts it.
+    #[test]
+    fn a_lost_wake_is_cleared_and_the_alarm_and_a_later_wake_fire() {
+        let store = Memory::default();
+        let mut d = daemon(&store);
+        let mut w = Woken::default();
+        let due = 600_000_000;
+        let (tx, rx) = mpsc::channel();
+        d.handle(Msg::Alarm("a".into(), Some(due), tx), 0, &mut w);
+        assert_eq!(rx.recv().expect("answered"), "ok");
+        let (tx, rx) = mpsc::channel();
+        d.handle(Msg::Wake("a".into(), tx), 1_000_000, &mut w);
+        assert_eq!(rx.recv().expect("answered"), "ok");
+        d.fire(GOING_DOWN_US, &mut w);
+        assert_eq!(w.0, ["a", "a"]);
+        // No `awake`: the start is lost. Its record lasts no longer than the longest start.
+        assert!(
+            d.plan().is_empty(),
+            "the alarm waits on the start in flight"
+        );
+        d.fire(GOING_DOWN_US + WAKE_MAX_US, &mut w);
+        assert!(d.fired.is_empty(), "the lost wake is cleared");
+        assert_eq!(
+            d.plan().first().map(|(_, w)| w.as_str()),
+            Some("a"),
+            "the alarm is planned again"
+        );
+        let (tx, rx) = mpsc::channel();
+        d.handle(Msg::Wake("a".into(), tx), 100_000_000, &mut w);
+        assert_eq!(rx.recv().expect("answered"), "ok");
+        assert_eq!(w.0, ["a", "a", "a"], "a later wake starts it");
+        d.fire(100_000_000 + WAKE_MAX_US, &mut w);
+        d.fire(due, &mut w);
+        assert_eq!(w.0, ["a", "a", "a", "a"], "and its alarm fires at its time");
     }
 
     /// #5487 (review 6): a lost alarm start answered hours later by an intent's start is no measure: the lead stays
