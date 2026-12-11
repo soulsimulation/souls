@@ -43,7 +43,9 @@
 // ticks on time since the last daily message, its memory against its cap, and yesterday's dollars (the look's
 // `cost_usd_day`: "not metered" with no meter, "example price" while prices.json holds no invoice, #6588); for each
 // machine the services seen down since the last daily message, the disk and the days until it is full, and the room;
-// then the same sums over the last seven days posted (KEEP_DAYS).
+// then the same sums over the last seven days posted (KEEP_DAYS). The watcher's own silence is never health: a run more
+// than SILENT_MS (30 min) after the last one tells the gap first (silence()), and the daily line says how many runs
+// there were since the last one and how long the watcher was silent.
 //
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
 //     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2] [--daily-hour 7] [--world-list <url>]
@@ -53,7 +55,7 @@
 //   node watch.mjs --instances <file> --report-since <ISO time> [--world-list <url>]    unplanned restarts, markdown
 // `--facts`, `--report-since` and `--daily` look once, send nothing and exit 2 when a look did not answer. Their text may be
 // public: a world is its slug only when the public world list (`--world-list`) has it, else `unlisted-<n>`, and
-// `world-<n>` when the list cannot be read. A run prints counts only: `{"at", "looks", "down", "sent"}`.
+// `world-<n>` when the list cannot be read. A run prints counts only: `{"at", "looks", "down", "sent", "daily", "silent_min"}`.
 // instances.json: {"instances": [{"name": "<short name>", "url": "https://<host>/ops/watch", "token_env": "<VAR>"}]}
 //   (the token, when the look asks one, is read from that environment variable, never from the file).
 // Sinks: `discord-webhook` (the delivery: a post to a Discord channel's webhook, its URL read from the file
@@ -81,6 +83,7 @@ export const TASKS_PER_WORLD = 45;  // a world's ~30 threads and its gateway's
 export const ON_TIME = 0.99;        // `late ticks` under this share of ticks on time, two runs in a row
 export const DAILY_HOUR = 7;        // UTC
 export const KEEP_DAYS = 7;
+export const SILENT_MS = 30 * 60_000;   // the schedule runs every 5 min, and GitHub starts a run up to 15 min late
 const DAY_MS = 24 * 3600_000;
 
 const stamp = (ms) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
@@ -287,13 +290,33 @@ export function transitions(prev, seen, instances, now) {
   return { down, up, checks };
 }
 
+const span = (ms) => { const m = Math.round(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+const when = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+/** The watcher's own silence (#6527): silence is never health. A gap over SILENT_MS since the last run is told by the
+ *  next run (`gaps`, kept until delivered), and the daily line says how the watcher ran since the last one (`runs`:
+ *  `{since, count, silent_ms, longest_ms, longest_from}`, the silent time the sum of those gaps). */
+export function silence(state, t) {
+  const last = state.last?.at, gap = Number.isFinite(last) && t - last > SILENT_MS ? { from: last, to: t } : null;
+  const runs = { ...(state.runs ?? { since: last ?? t, count: 0, silent_ms: 0, longest_ms: 0, longest_from: null }) };
+  runs.count += 1;
+  if (gap) {
+    runs.silent_ms += gap.to - gap.from;
+    if (gap.to - gap.from > runs.longest_ms) Object.assign(runs, { longest_ms: gap.to - gap.from, longest_from: gap.from });
+  }
+  return { gaps: [...(state.silent ?? []), ...(gap ? [gap] : [])], runs };
+}
+export const silentLine = (g) => `- no run from ${when(g.from)} to ${when(g.to)} (${span(g.to - g.from)}; it runs every 5 min)`;
+const runsLine = (r) => `watcher: ${r.count} run${r.count === 1 ? '' : 's'} since ${when(r.since)}; silent ${r.silent_ms ? span(r.silent_ms) : 'never'} over ${span(SILENT_MS)}`
+  + `${r.longest_from == null ? '' : `, the longest ${span(r.longest_ms)} from ${when(r.longest_from)}`}`;
+
 /** One run: three looks, then the messages, then the daily message when it is due (`dailyHour`, UTC; null: none,
  *  the command line gives DAILY_HOUR). `send(text)` is true when delivered. Returns the new state. */
 export async function run(instances, state, send, { now = Date.now, dailyHour = null, slugs = null, ...io } = {}) {
   const { seen, bodies } = await looks(instances, io);
   // A public sink (`github-issue`) is sent each message by public names only (#5640).
   const shown = send.public ? (m) => publicText(m, bodies, slugs) : (m) => m;
-  const t = now(), ticked = {};
+  const t = now(), ticked = {}, quiet = silence(state, t);
   for (const [name, body] of Object.entries(bodies)) Object.assign(seen, (ticked[name] = lateTicks(name, state.kills?.[name], body)).seen);
   const { down, up, checks } = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t);
   const killed = [], unplanned = [], restarting = [], counted = { ...(state.kills ?? {}) };
@@ -309,6 +332,7 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
       day_down: [...new Set([...(prev?.day_down ?? []), ...downNow])] };
   }
   let msgs = [];
+  if (quiet.gaps.length) msgs.push(`Souls watcher: it was silent, so trouble in that time was not told as it came\n${quiet.gaps.map(silentLine).join('\n')}`);
   if (killed.length) msgs.push(`Souls alert: the kernel ended a world for memory\n${killed.join('\n')}`);
   if (unplanned.length) msgs.push(`Souls alert: a world restarted and nobody planned it\n${unplanned.join('\n')}`);
   if (restarting.length) msgs.push(`Souls alert: a service is restarting\n${restarting.join('\n')}`);
@@ -318,17 +342,18 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   let delivered = true;
   for (const m of msgs) delivered = (await send(m)) && delivered;
   const kept = delivered ? counted : (state.kills ?? counted), day = new Date(t).toISOString().slice(0, 10);
-  let daily = state.daily ?? null, posted = false;
+  let daily = state.daily ?? null, posted = false, runs = quiet.runs;
   if (dailyHour != null && new Date(t).getUTCHours() >= dailyHour && daily?.posted_day !== day) {
-    const d = dailyMessage(instances, bodies, kept, daily, t, io);
+    const d = dailyMessage(instances, bodies, kept, daily, t, { ...io, runs });
     if (await send(shown(d.text))) {
       posted = true;
+      runs = { since: t, count: 0, silent_ms: 0, longest_ms: 0, longest_from: null };
       daily = { posted_day: day, posted_at: t, days: [...(daily?.days ?? []), d.record].slice(-KEEP_DAYS), free_bytes: d.free_bytes };
       for (const name of Object.keys(bodies)) if (kept[name]) kept[name] = { ...kept[name], day_ticks: {}, day_down: [] };
     }
   }
-  const last = { at: t, seen, sent: msgs, delivered, daily: posted };
-  return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), last };
+  const last = { at: t, seen, sent: msgs, delivered, daily: posted, silent_ms: quiet.gaps.reduce((n, g) => n + g.to - g.from, 0) };
+  return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), runs, ...(delivered ? {} : { silent: quiet.gaps }), last };
 }
 
 /** One world's day: its share of time up (null when it was stopped or asleep all day), restarts, ticks on time
@@ -367,7 +392,7 @@ const daysToFull = (free, before, posted_at, t) => {
 /** The daily message (#6527) and what the state keeps of it: `{text, record, free_bytes}`. Under Discord's cut it
  *  names every world; over it, the machines and the worlds not at 100 %, then how many are. */
 export function dailyMessage(instances, bodies, kept, daily, t, opts = {}) {
-  const head = `Souls daily, ${new Date(t).toISOString().slice(0, 10)}: the 24 h to ${stamp(t)}`, machines = [], rows = [], free_bytes = {};
+  const head = [`Souls daily, ${new Date(t).toISOString().slice(0, 10)}: the 24 h to ${stamp(t)}`, ...(opts.runs ? [runsLine(opts.runs)] : [])].join('\n'), machines = [], rows = [], free_bytes = {};
   const record = { day: new Date(t).toISOString().slice(0, 10), worlds: {} };
   for (const inst of instances) {
     const body = bodies[inst.name], k = kept[inst.name];
@@ -662,7 +687,9 @@ if (isMain(import.meta.url)) {
     // Counts only: the log may be public (#6582).
     const looks = instances.reduce((n, i) => n + (state.last.seen[`instance ${i.name}`] ?? []).filter((v) => v === null).length, 0);
     // `daily`: 1 when the day's message was delivered on this run, the watcher's heartbeat (#6527).
-    console.log(JSON.stringify({ at: state.last.at, looks, down: Object.keys(state.checks).length, sent: state.last.sent.length, daily: state.last.daily ? 1 : 0 }));
+    // `silent_min`: how long the watcher had not run before this run, when over SILENT_MS (#6527); 0 otherwise.
+    console.log(JSON.stringify({ at: state.last.at, looks, down: Object.keys(state.checks).length, sent: state.last.sent.length, daily: state.last.daily ? 1 : 0,
+      silent_min: Math.round(state.last.silent_ms / 60_000) }));
     if (!every) break;
     await new Promise((r) => setTimeout(r, Math.max(0, every - (Date.now() - started))));
   }

@@ -268,6 +268,14 @@ sent).
 watch workflow's runs (`gh run list --workflow watch.yml`) before anything else. The watcher went silent on 4 Dec and
 nobody was told; silence is never health.
 
+**The watcher tells its own silence too.** A run that comes more than 30 minutes after the one before
+(`SILENT_MS`; the schedule is every 5 minutes, and GitHub starts runs up to 15 minutes late) first sends
+`Souls watcher: it was silent, so trouble in that time was not told as it came`, with each gap from and to (kept and
+sent again until delivered); its log says `"silent_min"`. The daily line's second line says how the watcher ran
+since the last daily line: `watcher: <n> runs since <time>; silent <total> over 30 min, the longest <gap> from <time>`.
+A day of 5-minute runs is about 288; a handful means GitHub dropped the schedule, and that day's numbers were looked at
+that many times only. A watcher that never runs again sends nothing at all: only the missing morning line tells that.
+
 The first run on or after 07:00 UTC (`--daily-hour`) sends one message, once a day (the day posted is kept in the
 state; a message not delivered is sent again by the next run). That run's log says `"daily":1`. The day's sums are
 made on the machine, by the look, from the supervisor's restart record alone (`look.mjs` `daily()`, each row's `day`:
