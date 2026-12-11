@@ -15,7 +15,7 @@
 //!   to a building ends inside it): no walk to it can end.
 //! - **float**: a root thing standing more than [`FLOAT`] above the ground under it (its terrain, or ground cover's top).
 //! - **unusable**: a seat or bed (a body slot its entry declares) the world could not place, or one no admitted body
-//!   class can take.
+//!   class can take, including the standard build's standing-height admission.
 //!
 //! A thing on a course (a ride, a punt) moves and is not judged; nor is a landform or other area the template draws
 //! across the ground (its walk goal is its edge, wherever the walker stands). No kind is named here: what a kind's
@@ -27,7 +27,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use replica::ids::Id;
-use replica::kinds::sizes::Size;
+use replica::kinds::sizes::{Build, Size};
 use replica::pose::Vec3;
 use replica::rules::json::{self, Value as Json};
 
@@ -38,7 +38,7 @@ pub const APPROACH: i64 = 4_000_000;
 pub const INSIDE: i64 = 60_000_000;
 /// A root thing standing more than this above the ground under it floats, µm (the old gate's 0.3 m).
 pub const FLOAT: i64 = 300_000;
-/// The body classes a world admits, as the crowd gate starts Eden.
+/// The walk classes judged by this gate. Vertical reach uses the engine's standard admitted build for each class.
 pub const CLASSES: [Size; 3] = [Size::Standard, Size::Medium, Size::Large];
 /// The metrics per place, in the report's order.
 pub const METRICS: [&str; 6] = [
@@ -234,6 +234,18 @@ pub fn walk(
     // The start's own judgements: the places, which classes take each, the forms whose walk point no body reaches.
     let (places, ..) = worldd::places::register(&mut town, &kinds);
     let classes = worldd::place_classes::PlaceClasses::of(&mut town, &kinds, &places);
+    // Moving slots are taken at their boarding stops, not at whichever airborne point the template records.
+    // These are the same stop places the running world gives Slots::run, with height over each stop's floor.
+    let boarding_heights: BTreeMap<(Id, u64), i64> = worldd::places::runs(&town, &kinds, &places)
+        .into_iter()
+        .filter_map(|(thing, run)| {
+            run.stops
+                .iter()
+                .map(|(_, p)| p.place.height)
+                .min()
+                .map(|height| ((thing, run.slot), height))
+        })
+        .collect();
     let mut no_reach = worldd::no_reach::NoReach::of(&mut town, &kinds);
     no_reach.places_none_take(&town.tree, &kinds, &places, &classes);
     let (slots, _) = import_eden::body_slots(&town.tree, &kinds);
@@ -249,6 +261,22 @@ pub fn walk(
                 "unusable",
                 vec![
                     format!("{what} slot {} ({posture}, not placed)", s.slot),
+                    place.clone(),
+                ],
+            );
+        } else if let Err(reason) = sim::slots::check_place_reach(
+            s.thing,
+            boarding_heights
+                .get(&(s.thing, s.slot))
+                .copied()
+                .unwrap_or(s.at.y.max(0)),
+            &s.holds,
+            sim::slots::standing_reach(Build::STANDARD),
+        ) {
+            r.add(
+                "unusable",
+                vec![
+                    format!("{what} slot {} ({posture}, {})", s.slot, reason.name),
                     place.clone(),
                 ],
             );

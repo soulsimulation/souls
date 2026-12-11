@@ -3,7 +3,8 @@
 //   node --test v2/tools/walk-gate/walk-gate.test.mjs        (needs cargo and the workspace's packages)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ROOT, build, compare, describe, factsOf, readBaseline, templates, walk } from './walk.mjs';
@@ -45,6 +46,39 @@ test('a bench walled off on a roof, and a bench lifted out of reach, fail the ga
   assert.ok(worse(c, 'eden-house-4', 'noRoom')?.added.some((i) => i.startsWith('bank-bench ')), describe('pond-village', c));
   assert.equal(worse(c, 'eden-house-4', 'unusable')?.added.filter((i) => i.startsWith('bank-bench ')).length, 2, describe('pond-village', c));
   assert.ok(worse(c, 'plaza-bench-1', 'float')?.added.some((i) => i.startsWith('plaza-bench-1 ')), describe('pond-village', c));
+});
+
+test('a place enclosed by four solid walls fails as unreachable with its name', () => {
+  const pond = join(ROOT, 'worlds/templates/pond-village/facts.json');
+  const c = planted('pond-village', pond, (things) => {
+    // A closed 5 m square around the bench: room to stand inside, but no doorway from the entry.
+    things.get('bank-bench').solids.push(
+      [-2500, 0, 150, 2650, 0, 0, 3000, 1, 0],
+      [2500, 0, 150, 2650, 0, 0, 3000, 1, 0],
+      [0, -2500, 2650, 150, 0, 0, 3000, 1, 0],
+      [0, 2500, 2650, 150, 0, 0, 3000, 1, 0],
+    );
+  });
+  assert.equal(c.ok, false, describe('pond-village', c));
+  assert.ok(worse(c, 'bank-bench', 'unreachable')?.added.some((i) => i.startsWith('bank-bench ')), describe('pond-village', c));
+});
+
+test('a seat above standing reach fails as unusable with its place named, without floating the thing', () => {
+  const pond = join(ROOT, 'worlds/templates/pond-village/facts.json');
+  const kinds = join(dir, 'high-seat-kinds');
+  cpSync(join(ROOT, 'content/kinds'), kinds, { recursive: true });
+  const entryFile = join(kinds, 'seating/bench.json');
+  const entry = JSON.parse(readFileSync(entryFile, 'utf8'));
+  // SEATDEF reads the kind's seat height. Keep the thing and its stand points on the ground.
+  for (const slot of Object.values(entry.slots)) slot.at_mm[1] = 6000;
+  writeFileSync(entryFile, JSON.stringify(entry));
+  const base = walk(command(), 'pond-village', pond).report;
+  const cand = JSON.parse(execFileSync(command(), [pond, '--name', 'pond-village', '--kinds', kinds], { encoding: 'utf8' }));
+  const c = compare(base, cand);
+  console.log(describe('pond-village (high seat)', c));
+  assert.equal(c.ok, false, describe('pond-village', c));
+  assert.equal(worse(c, 'bank-bench', 'unusable')?.added.filter((i) => i.includes('place-out-of-reach')).length, 2, describe('pond-village', c));
+  assert.equal(worse(c, 'bank-bench', 'float'), undefined);
 });
 
 test('racks first, never racks only: the gate judges an assembly that is not a rack (a shade site)', () => {

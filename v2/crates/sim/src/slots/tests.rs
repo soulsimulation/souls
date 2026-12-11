@@ -16,8 +16,8 @@ use replica::pose::{Frame, Quat, Support, Vec3, fixture};
 use replica::world_model::show;
 
 use super::{
-    PlaceAt, Request, STANDARD_BUILD, STANDARD_REACH, Slots, clear_spot, seated_shape,
-    standing_reach,
+    PlaceAt, Request, STANDARD_BUILD, STANDARD_REACH, Slots, check_place_reach, clear_spot,
+    seated_shape, standing_reach,
 };
 use crate::controller::{Controller, Part, Stance};
 use crate::ground::Piece;
@@ -983,12 +983,20 @@ fn a_seat_above_the_bodys_own_standing_reach_is_refused_and_nothing_changes() {
         w.slots.admit(b, small);
         let before = w.c.body(b).expect("a body").pose;
         w.flat = true;
+        let audited = check_place_reach(w.chair, height, &[], reach);
         let r = w.sit(&[0], &sit).remove(0).1;
+        assert_eq!(
+            audited.is_ok(),
+            r.is_ok(),
+            "audit and actual slot take agree"
+        );
         if admitted {
             assert!(r.is_ok(), "at its reach: {r:?}");
             continue;
         }
         let e = r.expect_err("refused");
+        let audited = audited.expect_err("the audit refuses the same height");
+        assert_eq!((&audited.name, &audited.detail), (&e.name, &e.detail));
         assert_eq!(e.name, "place-out-of-reach");
         assert!(
             e.detail.contains(&format!("standing reach {reach} µm")),
