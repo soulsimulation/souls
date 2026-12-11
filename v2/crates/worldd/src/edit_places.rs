@@ -886,8 +886,93 @@ mod tests {
         assert_eq!(
             projected.0[0].1[0].0.stand().unwrap(),
             at,
-            "removed doorway does not displace the seat"
+            "removed doorway keeps the authored stand"
         );
+        // A wide passage with no nearby legal endpoint must still refuse a place whose authored stand is many
+        // metres from its seat center. Such an offset is not evidence of a ladder or any alternative admission.
+        let cut = Town::rebuild(
+            before.tree.frozen(),
+            &before.doors.header,
+            ground,
+            &before.versions,
+            &before.basis(),
+            &removed,
+        )
+        .unwrap();
+        before.install(cut, &removed).unwrap();
+        let stairs = before
+            .buildings
+            .iter()
+            .flat_map(|b| &b.links)
+            .find(|l| l.kind == sim::links::Kind::Stairs)
+            .unwrap()
+            .clone();
+        let stair_owner = stairs.owner;
+        let Value::Array(mut rows) = copy
+            .tree()
+            .node(copy.tree().handle(stair_owner).unwrap())
+            .unwrap()
+            .fields()[&sim::links::F_STAIRS]
+            .clone()
+        else {
+            panic!("stair rows")
+        };
+        for row in &mut rows {
+            if let Value::Array(r) = row {
+                r[3] = Value::Uint(100_000);
+            }
+        }
+        let wide = apply(
+            &mut copy,
+            vec![set(stair_owner, sim::links::F_STAIRS, Value::Array(rows))],
+        );
+        let cut = Town::rebuild(
+            before.tree.frozen(),
+            &before.doors.header,
+            ground,
+            &before.versions,
+            &before.basis(),
+            &wide,
+        )
+        .unwrap();
+        before.install(cut, &wide).unwrap();
+        let floor = stairs
+            .ends
+            .iter()
+            .flatten()
+            .find(|e| e.floor != ground)
+            .unwrap()
+            .floor;
+        let floor_y = stairs
+            .ends
+            .iter()
+            .flatten()
+            .find(|e| e.floor == floor)
+            .unwrap()
+            .middle()
+            .y;
+        let buildings = before.buildings.clone();
+        let view = before.view();
+        let mut refused = None;
+        'scan: for x in -24..=24 {
+            for z in -24..=24 {
+                let at = Vec3::new(x * 250_000, floor_y, z * 250_000);
+                if !sim::walk::town::in_passage(&buildings, &[], ground, floor, at) {
+                    continue;
+                }
+                let mut p = make_place();
+                p.0[0].1[0].0.floor = floor;
+                p.0[0].1[0].0.point = Vec3::new(at.x - 10_000_000, at.y, at.z);
+                p.0[0].1[0].0.place.stand = [10_000_000, 0];
+                if let Err(r) = p.passages(&view, &buildings, ground, reach) {
+                    refused = Some(r);
+                    break 'scan;
+                }
+            }
+        }
+        let r = refused.expect("a passage with no reachable standing endpoint");
+        assert_eq!(r.name, PLACE_IN_PASSAGE);
+        assert!(r.detail.contains("slot 1") && r.detail.contains("installed stand point"));
     }
 
     /// N14 review: a god edit that moves a ride registers its places again (`replace` retires its runs) and with them

@@ -10210,7 +10210,7 @@ fn edit_checker(
             let structure = sim::structure::Structure::from_entries(&entries);
             // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
             let mut made_kinds = acts::loaded(&entries);
-            // #7820 A4: how far from a seat a stand point moved out of a doorway may be.
+            // #7820 A4: actor-to-stand reach for a legal endpoint at a place.
             let seat_reach = crate::moves::library()
                 .map(|l| crate::edit_places::seat_reach(&l))
                 .unwrap_or(replica::moves::REACH_MOST);
