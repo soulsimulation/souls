@@ -1909,7 +1909,8 @@ const SHOWCASE_NEAR: i64 = 5_000_000;
 
 /// #5848: Eden's facts `text` with each showcase batch's `move` ops applied (a thing named `<building>/<name>`, or
 /// `<name>`, put at `at` metres and `r` radians in its parent's frame, as the batch moves it), so the sweep measures
-/// the things a batch moves where the showcase stands them. Returns the text and a line per move.
+/// the things a batch moves where the showcase stands them. A move of a thing an earlier showcase batch placed is
+/// skipped: placed things are not in the facts (a served run checks those). Returns the text and a line per move.
 fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
     use replica::rules::json::Value as J;
     let num = |v: &J| match v {
@@ -1929,15 +1930,29 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
         .collect();
     dirs.sort();
     let mut moves = Vec::new();
+    // The names a batch places, in the order the batches apply: a later batch's move of one is not in the facts.
+    let mut placed = std::collections::BTreeSet::new();
+    let mut said = Vec::new();
     for dir in dirs {
         let batch =
             replica::rules::json::parse(&std::fs::read_to_string(dir.join("batch.json")).unwrap())
                 .unwrap();
         for op in batch.get("ops").and_then(J::arr).unwrap_or(&[]) {
+            if op.get("op").and_then(J::str) == Some("place")
+                && let Some(name) = op.get("name").and_then(J::str)
+            {
+                placed.insert(name.to_owned());
+            }
             if op.get("op").and_then(J::str) != Some("move") {
                 continue;
             }
             let node = op.get("node").and_then(J::str).unwrap().to_owned();
+            if placed.contains(&node) {
+                said.push(format!(
+                    "{node} placed by a showcase batch, not measured here"
+                ));
+                continue;
+            }
             let at: Vec<f64> = op
                 .get("at")
                 .and_then(J::arr)
@@ -1970,7 +1985,6 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
             .and_then(|t| t.get("id").and_then(J::str))
             .map(str::to_owned)
     };
-    let mut said = Vec::new();
     for (node, at, r) in moves {
         let id = match node.split_once('/') {
             Some((building, name)) => {
