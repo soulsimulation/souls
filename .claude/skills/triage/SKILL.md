@@ -59,15 +59,14 @@ Exactly one of `agent:ready` / `needs:gene`, or neither with `status:needs-info`
 ## 4. Try a reproduction (bugs, when feasible here)
 Feasible: the bug is in a journey a local world can show. Not feasible: it needs a production world's data, a
 physical device, a GPU, a specific account, or live model calls; say so in the comment instead.
-1. Build if needed (`pnpm install --frozen-lockfile && pnpm assets:pull && pnpm --filter web build && pnpm build:viewer`).
-2. Boot an isolated local world on the new engine with the template closest to the report, in the background:
-   `node tools/playtest/arena/new-engine/old-page.mjs --template worlds/templates/<t>.json --dir .e2e/triage/$N`
-   (no model, the dev sign-in, its own folder; it prints `ready <url>`, and `?as=Ada` signs in as the creator). For
-   an agent-side bug with no page, `v2/tools/dev/run.sh --port 4730 --dir .e2e/triage/$N` is enough
-   ([development](../../../docs/development.md#a-local-world-on-the-new-engine)).
+1. Build if needed (`pnpm install --frozen-lockfile && pnpm build`).
+2. Boot an isolated fake-mind world with the template closest to the report:
+   `node tools/god-skill/dev-world.mjs triage-$N 4730 --genesis worlds/templates/<t>.json --fresh`
+   (the new engine through `v2/tools/dev/run.sh`, on four ports from 4730: `BRAIN_MODE=fake`, dev sign-in, its own
+   data dir; it prints the page's URL and run.sh's pid). See [development](../../../docs/development.md#a-local-world-on-the-new-engine).
 3. Follow the reporter's steps with real input. If the behavior reproduces, record it with the `proof` skill
    (`.claude/skills/proof/record.mjs`, phone viewport if the report is from a phone) so the comment can show it.
-4. Stop the world when done (Ctrl-C or SIGTERM to the command stops everything it started). Non-UI bugs: a focused `node --test` or a short script under `.e2e/triage/` that shows the
+4. `kill -- -<pid>` (run.sh's process group) when done. Non-UI bugs: a focused `node --test` or a short script under `.e2e/triage/` that shows the
    failure is the repro; quote its output.
 Never spend more than ~15 minutes on one repro; "could not reproduce on <template>, <steps tried>" is a finding.
 

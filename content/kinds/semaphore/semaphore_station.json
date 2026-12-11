@@ -1074,5 +1074,60 @@
   },
   "loose": {
     "ever": true
+  },
+  "howtos": {
+    "help": {
+      "text": "begin",
+      "steps": [
+        {
+          "form": "select",
+          "args": {
+            "letter": 8
+          }
+        },
+        {
+          "form": "select",
+          "args": {
+            "letter": 0
+          }
+        },
+        {
+          "form": "select",
+          "args": {
+            "letter": 5
+          }
+        },
+        {
+          "form": "select",
+          "args": {
+            "letter": 0
+          }
+        },
+        {
+          "form": "select",
+          "args": {
+            "letter": 12
+          }
+        },
+        {
+          "form": "select",
+          "args": {
+            "letter": 0
+          }
+        },
+        {
+          "form": "select",
+          "args": {
+            "letter": 16
+          }
+        },
+        {
+          "form": "select",
+          "args": {
+            "letter": 0
+          }
+        }
+      ]
+    }
   }
 }

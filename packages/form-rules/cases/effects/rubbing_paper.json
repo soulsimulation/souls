@@ -157,6 +157,7 @@
           "kind": "eden:rubbing_wood"
         }
       }
-    }
-  ]
+    },
+  {"name": "rubbing_paper_take_into_the_hand", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "p1"]}, "p1": {"kind": "eden:rubbing_paper"}, "b1": {"hands": {"left": null, "right": null}}}}, "do": [{"act": {"this": "p1", "form": "take"}, "receipt": "rt1", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "p1", "to": {"node": "b1", "hand": "left"}}], "events": [{"event": "eden:taken", "node": "p1", "changes": [0]}]}}]}
+ ]
 }

@@ -11,13 +11,12 @@ The specs behind #1098's arms, kept so anyone can run one from main. The declara
 
 Entries: `steer-refuse`, `reasonable-actions`, `sustained-intent`.
 
-**Scorer pin.** The arms so far were scored by `tools/playtest/runs/controllability.mjs` at sha256 `c1ed74affb40a5656275492d1d99e653b4419ad270dbaea643aafbc3cea4cde6`. A run stamps the hash it was started with, and its card says `predeclared: true` only if that hash still matches at evaluation. A scorer change means a new version and a new arm: don't compare a card across hashes. Those arms stay at version 3; version 4 (#1276) and version 5 (#1309: the world's record at run end, and a refused `result` is no close) supersede it for later arms, and a card re-evaluated across versions reads `predeclared: false`.
+**Scorer pin.** The scorer and the question files these specs named read the old client's transcripts and went with #7806. The arms so far were scored by `tools/playtest/runs/controllability.mjs` at sha256 `c1ed74affb40a5656275492d1d99e653b4419ad270dbaea643aafbc3cea4cde6`. A run stamps the hash it was started with, and its card says `predeclared: true` only if that hash still matches at evaluation. A scorer change means a new version and a new arm: don't compare a card across hashes. Those arms stay at version 3; version 4 (#1276) and version 5 (#1309: the world's record at run end, and a refused `result` is no close) supersede it for later arms, and a card re-evaluated across versions reads `predeclared: false`.
 
 **Run one, no model:**
 
 ```bash
 node tools/playtest/runs/run.mjs start tools/playtest/runs/specs/1098/s3-steer-refuse-dry.json --out .local/s3-dry
-node tools/playtest/runs/run.mjs evaluate .local/s3-dry
 ```
 
 **Run a live arm** (Sonnet only, needs the coordinator's go-ahead, on a quiet playtest machine, at most $1 per world per rolling 24 h, declared with hashes on the issue first):

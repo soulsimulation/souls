@@ -1706,7 +1706,9 @@ impl Ladder {
                         && !c.carried(b.id)
                 })
                 .map(|b| {
-                    let holds = c.claims(b.id).is_none_or(|k| !k.running().is_empty());
+                    // #7756: or the world's contacts say it holds something, a claim of its running or not.
+                    let holds = runner.holding(b.id)
+                        || c.claims(b.id).is_none_or(|k| !k.running().is_empty());
                     (b.id, node_of(b), b.pose.position, holds)
                 })
                 .collect()

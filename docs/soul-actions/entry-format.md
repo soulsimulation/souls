@@ -66,7 +66,7 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 2 | `owner` | `thing`, `family` (a body's family) or `place` (a kind of ground or place) (E21, [#2791](https://github.com/soulsimulation/souls/issues/2791)) |
 | 3 | `state` | Fields: `n` (a stable number), `type` (`bool`, `enum` with `values`, `int` with `unit`, `duration` in µs, `text` by reference, `list`, `schedule`, `timed`), `default`, `audience` (a rule); an `int` or `timed` value may have `min` / `max` (below) |
 | 4 | `links` | Link types this kind takes part in: `n`, `from` (`soul`, `body`, `thing`, `place` or a kind), `most`, `most_per`, `per`, `audience` (below). A body's family declares `soul`, its link to its Soul |
-| 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`, `joint`), `at_mm`, `yaw_mdeg`; a `joint` point's `connector`, `mates` and `brace` (below) |
+| 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`, `joint`), `at_mm`, `yaw_mdeg`; a `grip` may name `hand_offsets_mm` (below); a `joint` point's `connector`, `mates` and `brace` (below) |
 | 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `holds_mm` (a body's slot reached by climbing, #7373: its line of holds, foot to top, each `[x, y, z]` mm in the thing's frame, rising from the floor to the slot's point at most 600 mm a step, inside the bounds. The world climbs a body from the stand point through each hold into the slot and back down, never straight across, and each climb's move record publishes the line and which hold each hand and foot is on: a stepladder's steps, a bunk's ladder, a climbing frame's rungs; the slot's height is then not limited by standing reach, its lowest hold's is), `grips_mm` (such a slot's line's grips, #7525: points only the hands hold, `[x, y, z]` mm as a hold, inside the bounds and at least 150 mm from the line the feet take, the stand point, each hold and the slot's point; a ladder's rails above its top rung, a bunk's guard rail. A climbing hand takes the highest free hold or grip in its reach over the feet, so the hands hold on at the top; nearer the feet's line it is refused `kind.grip-in-path`, and with no point the feet take 600 to 1400 mm below it and within 500 mm across, `kind.grip-out-of-reach`), `fits_mm`, `apart_mm` (a body's slot whose `most` is above one: how far apart its places are on their grid round its point, never nearer than a body's clearance diameter, 560 mm; a body handed into such a slot standing takes the free place nearest it, and a form's walk to it goes to the walker's own place, #5883), `arrange` (a body's slot whose `most` is above one: how its places stand, `{"shape", "apart_mm", "row_mm", "facing"}`, below), and for a row of places `row`, `place`, `end` (below) |
 | 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below); `solids_mm` (optional): the thing's own walk boxes, `[[cx, cz, hx, hz, yaw_mdeg, y0, y1]]` in its frame, given to what is placed of it in place of one box its bounds' size, so a thing with gaps (a rack frame's two posts) is walked through as one seeded from a model is; a kind with `stairs` and no `solids_mm` gets no box, as a seeded one has none (its ways are how it is walked); one with `floors` or `ladders` and no stair keeps its bounds box where its floors do not cover it from above; `floors`, `stairs`, `ladders` (optional): what a thing of it is walked on and up (below); `under` (optional, E107): `"boxed"`, the default, gives a thing with a seat, a surface or a bunk slot between a step and a body's height one more walk box, its legs' whole span up to that slot, so nobody stands inside a bench or a table; `"open"` never gives it one, for a thing whose slots hold parts that bodies work among (a rack's bay, frames and beams, a frame stand). The ground reads it from the thing (engine field 105, written where its solids and slots are), never from its kind's name |
 | 8 | `forms` | What can be done with it (below) |
@@ -192,6 +192,7 @@ many lifts at once never make a tick late: a lift that names a destination is an
 the next tick when the search is quick), and one whose way has not come back by the act's deadline is refused
 `carry-way-late`. A way found is said to the carry's audience at the lift (`souls:carry-way`, each pose where the front
 and the back carriers stand), and the carriers walk it.
+
 Who holds which grip ([#5067](https://github.com/soulsimulation/souls/issues/5067)) is the carry's own rule: the two
 outermost grips go to the front and the back (the back the one at the carry's back as the load is held); each side
 carriers hold the grips between them in order along the load, the pairing whose farthest side is least far and then nearest in sum, a tie to the grip nearer the
@@ -200,8 +201,16 @@ that grip whichever end the lift was opened from and in whatever order the sides
 load's middle by more than half a grip's pitch has each side one grip along rather than one side left with the far grip. It is kept on the carry's node (its field 6) and said to its
 audience each time it changes (`souls:carry-grips`): `{1: carry, 2: load, 3: phase, 4: since µs, 5?: until µs, 6:
 [{1: body, 2: point:<grip>, 3: grip [x, y, z], 4: [hand, hand]}, ...]}`, points in µm in the load's own (entry) frame,
-the two hands 0.1 m either side of where the carrier holds along the load's length, from the carry's back toward its
-front. The phases are `souls:lift` (a take's track, the part on its way into its carriers' hands), `souls:carry`
+the two hands taken from the grip's optional `hand_offsets_mm`, or otherwise 0.1 m either side of where the carrier
+holds along the load's length, from the carry's back toward its front. `hand_offsets_mm` is exactly two three-integer
+vectors in the entry's own frame, added to the grip's `at_mm`; the vectors sum to zero on each axis. For example,
+`[[-100, 0, 0], [100, 0, 0]]` puts the hands across a crossbar while keeping the named grip at its center. Each vector
+must convert to signed micrometres without overflow. A malformed pair or a pair on a point whose role is not `grip`
+is refused. The canonical point value stores the pair at key 7, so changing it changes the entry hash; omission
+preserves the old point bytes and fallback contacts. These authored offsets govern lying carry grips; the existing
+standing and raise contacts keep their own geometry. Both hands of an authored pair must be within each carrier's reach
+wherever the world admits the crew; default contacts are judged at their middle, as the load's own places are made.
+The phases are `souls:lift` (a take's track, the part on its way into its carriers' hands), `souls:carry`
 (lifted, or a take once `souls:lifted`), `souls:return` (a refused seating's way back, until it ends), `souls:raise` and
 `souls:lower` (a raise's track), `souls:held` (seated or raised, its crew still holding it: a frame in its bay) and
 `souls:released` (set down, seated or broken off; the last holds kept). A put keeps `souls:carry` on its set-in's track,
@@ -272,8 +281,12 @@ standing reach above its feet. No carrier is exempt, at any step:
   bay's frames and beams stand, a joist cannot be set in from between its carriers: they would stand either side of
   the bay, and nothing takes it there but through a frame or a beam. So when the straight set-in is not admitted, the
   same put feeds it. The crew stands in line beside the bay, the part pointing at its slot, its near end outside what
-  it will rest on. The world raises it straight up to the slot's height, then slides it level to the slot, over the
-  top of the near beam and onto both. Both legs are checked against everything fixed on the ground at the part's own
+  it will rest on. The world first tries raising it straight up to the slot's height, then sliding it level to the
+  slot, over the top of the near beam and onto both. An admitted feed keeps that complete plan. If either load sweep
+  is blocked, it tries one first leg that also aligns the node's position and turn to the slot's lengthwise line at
+  its current longitudinal position, then slides level along that line. The first leg takes time even when it only
+  turns, and both hands of every carrier remain within reach while the carriers stand. A reach, support or
+  carrier-walk refusal does not select another path. Both legs are checked against everything fixed on the ground at the part's own
   height before anyone moves (`part.way-blocked`, naming where and what; sliding on a top is not meeting it). The
   carrier behind the part walks it in. The carrier by the bay cannot follow: it holds while it reaches, then lets go
   (`souls:carry-grips` is said again without it), which is admitted only when the part rests on a fixed part from
@@ -666,15 +679,15 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   entry whose roles are its links may say it.
 - **takes**: named arguments, typed `slot`, `part`, `thing`, `text`, `duration`, `count` or `placement` (one of the
   placement words below, chosen when the form is done; a `put` step's `place.at` may be such an argument). A `slot` or `thing` may
-  be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, `in`: `this`,
-  `here` or `parent`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
+  be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, one kind or a list of
+  them, `in`: `this`, `here`, `parent` or `held`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
   `last`), the same closed list as Engine v2 E2 ([#2709](https://github.com/soulsimulation/souls/issues/2709)).
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
   link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.
   A `thing` argument the act leaves out is bound by its selector when the act commits (#3914): `in: this` the
-  thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, never the
-  thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is
+  thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, `held` what
+  the actor holds (#7638: a guitar put back on its stand, a thing put in a bin), never the thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is
   refused by name: `none_selected` in the rules (`@souls/form-rules`), `thing.none-selected` from the world.
   A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
   stand) is bound after the things: the free slot its selector ranks, by the slot's own point; none free is

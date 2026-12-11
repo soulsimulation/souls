@@ -404,6 +404,7 @@ async fn main() {
             world,
             canary,
             window: 100,
+            leave_asleep: false,
         };
         let mut unit = u.lock().expect("the unit");
         let mut out = Vec::new();

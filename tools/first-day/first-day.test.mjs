@@ -10,7 +10,7 @@ import { pairToApproval } from './pairing.mjs';
 import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
 import { parseVerdict } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable } from './report.mjs';
-import { targetsOf } from './script.mjs';
+import { targetsOf, PLAYBOOK } from './script.mjs';
 import { worldSkipped } from './first-day.mjs';
 import { thingIds } from './page.mjs';
 
@@ -44,13 +44,6 @@ test('the person answers a name ask with a name, a named rule once, else yes', (
   // 7 Dec: the name asked after a page about approving
   assert.equal(personReply('Open the link, then approve or decline.\n\n**Do you approve, and what should the Soul be called?** If you like, I pick.', { name: 'J' }).text, 'Yes. Call it J.');
   assert.equal(personReply('Approve it on the page, then tell me.', { name: 'J' }).text, 'Yes, go ahead.', 'no name asked');
-  // #7547: asked what the Soul looks like, the person describes it (and names it when both are asked)
-  const look = 'Tall, with short red hair.';
-  assert.equal(personReply('Before I bring it in: what does your Soul look like? Words or a photo both work.', { name: 'J', look }).text, `It looks like this: ${look}`);
-  assert.equal(personReply('What should it be called, and how should it look?', { name: 'J', look }).text, `Call it J. It looks like this: ${look}`);
-  assert.equal(personReply('Shall I set its look now?', { name: 'J', look }).text, `It looks like this: ${look}`);
-  assert.equal(personReply('Do you approve the look permission?', { name: 'J', look }).text, 'Yes, go ahead.', 'a permission is not a look question');
-  assert.equal(personReply('What does it look like?', { name: 'J' }).text, 'Yes, go ahead.', 'no look given: the agent chooses');
 });
 
 test('a turn summary lists commands, refusals, repeats and questions', () => {
@@ -447,4 +440,10 @@ test('thingIds: every thing the entity layer draws, not only the moving ones of 
   assert.deepEqual(await thingIds(page({ __simEntity: { transportFrame: () => ({ entities: { a: {} } }) } })), ['a'], 'no layer model: the take');
   assert.deepEqual(await thingIds(page({})), [], 'no entity bridge: nothing');
   assert.deepEqual(await thingIds({ evaluate: async () => { throw new Error('page closed'); } }), [], 'a closed page: nothing');
+});
+
+test('#7784: the first-day walk never asks about looks, and its person gives none', () => {
+  for (const step of PLAYBOOK.filter((s) => /^S[1-6]/.test(s.id))) assert.doesNotMatch(`${step.ask ?? ''} ${step.expect}`, /\blooks? (like|as)\b|photo|appearance|\bbeard\b|`look set`/i, step.id);
+  const reply = personReply('What should it be called, and what does it look like?', { name: 'J' }).text;
+  assert.equal(reply, 'Call it J.', 'asked about a look, the person only names it: looks are found later, never at New Soul');
 });

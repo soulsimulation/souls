@@ -17,7 +17,7 @@ They name the one they choose by its walk id, then a second card sends each to i
 (`walk:lab-pond-hall`, `walk:cottage`). A last card with `restart` then restarts each resident client, drops what the last
 chat left unread and opens a new chat; they carry on (#1606). `director.worldTime` sets the clock when play starts, not before
 onboarding: 15:00 at 120 to 1 puts the end of the first card at 23:00 and of the evening card at 05:00, and the last card at
-06:40 the next day, past both midnight and the 06:00 turn of the world day. `tools/playtest/runs/questions/reunion-recall.mjs` scores recall beside M2,
+06:40 the next day, past both midnight and the 06:00 turn of the world day. Its recall scorer (`runs/questions/reunion-recall.mjs`) read the old client's transcripts and went with #7806; it scored recall beside M2,
 M6 and M7: both Souls finished a walk to the id they each named, using the other's name. `here` shows a near Soul's name to
 anyone, so a name alone passes nothing, and a Soul that never parted from the place, or read the plan back from the world,
 leaves the run unknown, as does a last move by `run` or `jog`, whose ids aren't walk ids. A first day that didn't happen (no
@@ -37,7 +37,7 @@ node tools/playtest/playtest.mjs replay-set [--repeats 2] [--baseline <dir>] [--
     [--runs-root <dir>] [--out <dir>] [--dry-run] [--score-only] [--force-machine]
 node tools/playtest/playtest.mjs freeze-bundle [--runs-root <dir>] [--out <file>] [--baseline <replay-set dir>]
 node tools/playtest/playtest.mjs direct <cast.json> ...                 # see swarm-director.md
-node tools/playtest/review/rescore-oracles.mjs <run-dir>... | --all <runs-root>   # re-score oracles, no model calls
+node tools/playtest/playtest.mjs review <run-dir>   # re-score a run (deterministic scenarios: no model calls)
 node tools/playtest/scenarios/lib/validate.mjs [file...]               # check scenarios and casts against their genesis
 ```
 
@@ -248,16 +248,19 @@ after the cutoff are diagnostic only.
 
 ### Review
 
-- **Oracles** (`review/oracles.mjs`) are code-only checks that return pass, fail or unknown: ack latency, result sent,
-  listening, arrival, posture, duration held, inside-solid, no-progress, oscillation, stuck receipt, truthfulness,
-  vocabulary, duplicate acts, server errors and first body change. On the current client (look and find locally, then
-  `act <id>`), an unknown wording is an act refused `act.not-an-id` (or `capability.unknown`); it passes when the
-  refusal offers an alternative or a `find`/`query` in the window found rows. A refused act sent again is a retry, not a
-  duplicate, and a `plan` counts as acts. A card request's acts are those of the turns that started in its window. A scripted request may carry an `expect` block (a
-  target from the genesis, words the answer must use, a facing) scored by `review/expect-oracles.mjs`.
+- **Oracles** (`review/oracles.mjs`) are code-only checks that return pass, fail or unknown, from what the new engine
+  publishes: the world's receipt of each intent the Soul sent for a request (accepted, then its receipt, or refused with
+  a reason), as the seat's command log keeps it (`seats/<id>/turns.jsonl`, keyed by the owner's mailbox message), and
+  the body in the public stream (the evidence pack's samples). The rows are intent (every intent ended with its receipt,
+  and no refusal was left unanswered by a later intent of the same verb), arrival (a walk's receipt ended in its place),
+  posture (after a sit, the stream shows the body seated), first body change and mailbox (the Soul closed the message;
+  context only). Each request's verdict is resolved or not and names the receipt or refusal it rests on (the ledger's
+  `restsOn`, REPORT.md §3). The `expect` and journey oracles (`review/expect-oracles.mjs`,
+  `review/journey-oracles.mjs`) still read the old evidence-pack shape and are no longer run by the review.
 - **Reviewer** (`review/reviewer.mjs`) scores each request H (hit), P (partial), M (honest miss) or W (wrong) using
   [`review/RUBRIC.md`](../../tools/playtest/review/RUBRIC.md). It writes issues in player terms only; causes, code
-  areas and fixes are stripped. With `review.mode: "deterministic"` no model scores are made and only oracles count.
+  areas and fixes are stripped. With `review.mode: "deterministic"` no model scores are made: a resolved request is
+  H and any other stays unresolved, with what it rests on.
 - **Scenario-truth answers.** The `expect` oracles read only answers written by the cutoff; an answer that came only
   after it is a fail. A direction is read from the sentences that name the target, plus an "It…" sentence right after
   one (the whole answer when none does), and "can't tell" there is a fail. A description counts only after a `view` that started by the answer, and a
@@ -297,8 +300,7 @@ after the cutoff are diagnostic only.
   `script: [{ "seat", "atSec", "channel": "chat"|"card", "text", "budgetSec", "expect"? }]`. A seat's scripted
   requests must not overlap their budgets.
 - **Batteries** are scripted scenarios that send the same basic requests to every seat and are scored by oracles
-  (`basics-walk-act-*.json`). `scenarios/unified/` holds frozen journey fixtures with exact physical targets; see its
-  README.
+  (`basics-walk-act-*.json`). The old engine's frozen journey fixtures (`scenarios/unified/`) went with #7806.
 
 ## Frozen sets and scorecards
 
@@ -395,9 +397,16 @@ declared kit byte for byte. Its starting load is recorded, not gated, since the 
 
 ## Request ceilings on local test worlds
 
-These test worlds are the old engine's (`apps/server`), which leaves with #2839. Callers launch them exactly as `arena/provision.mjs` `startWorld` does: `node apps/server/src/main.ts` directly
-on `127.0.0.1:<port>` with the release defaults. Set no load variables (`SIM_ADMISSION`, `SIM_FLOOD`, `SIM_LOAD_*`,
-`SIM_WAKING_LIMIT`). The world then admits like production, so a test world measures what the old engine's live one did. What applies there:
+Callers launch test worlds exactly as `arena/provision.mjs` `startWorld` does: the new engine's `v2/tools/dev/run.sh`
+(`arena/new-engine/world.mjs`) on four ports beginning at `<port>`, with the release defaults. Nothing under
+`tools/` starts the old server (`.github/scripts/old-server-gone.test.mjs`, #7780). See the current
+[scaling contract](../architecture/scaling.md) for the new engine's limits.
+
+### Old-server request ceilings (history)
+
+The rules and release-402 measurements below describe the old engine (`apps/server`), not the new-engine test
+worlds above. They are retained to interpret earlier playtest reports; they are not setup instructions for a current
+world.
 
 - **No per-address limit.** The world's flood guard (`apps/server/src/flood.ts`) and the launcher's address ceilings
   (`tools/world-launcher/flood.mjs` `SOUL_CEILINGS.ipPer10s/ipConcurrent/ipListen`) both key on `x-forwarded-for`, which
@@ -408,8 +417,8 @@ on `127.0.0.1:<port>` with the release defaults. Set no load variables (`SIM_ADM
 - **In-world admission stays on.** It allows one heavy (C1/C2) request in flight per Soul token. A second one at once
   gets `429 soul.busy` with Retry-After 1. Twenty such overlaps in a minute, or the CPU budget overrun three times, give
   that Soul 60 s of `soul.slow-down`, its acts included. A driver must therefore keep one heavy request in flight per
-  Soul. Harness observation goes through the owner and public routes (`arena/owner.mjs`), which the admission does not
-  count.
+  Soul. Harness observation goes through the owner's mailbox and the public stream (`arena/new-engine/director.mjs`),
+  which the admission does not count.
 - Measured (release 402) on a copy of the Eden 2026 world with 6 Souls: each Soul held an SSE events stream, a wait
   long-poll and an inbox listen (18 held in all) and ran sequential here/observe/capabilities reads, about 1.5 a second
   per Soul, for 60 s, alongside the public Soul reads. All 538 heavy reads and all held requests were answered 200. Two
@@ -430,4 +439,4 @@ Each module has `node --test` files on recorded fixtures (no world, no model):
 node --test tools/playtest/**/*.test.mjs
 ```
 
-`arena/smoke.mjs` and `observer/smoke.mjs` boot a real dev world and are run by hand.
+`arena/new-engine/smoke.mjs` boots a real dev world and is run by hand.

@@ -362,6 +362,9 @@ fn fixed_seated(
 
 /// The engine's systems, with their own due list, moves and minter.
 pub struct Engine {
+    /// The world's step length, µs, as its bodies are stepped, given at each tick and act: a turn's walks are checked
+    /// in it ([`Engine::turn_act`], #7758). `None` until given.
+    pub(crate) controller_tick: Option<Micros>,
     header: Header,
     rules: Rules,
     kinds: Vec<ActivityKind>,
@@ -459,6 +462,9 @@ pub struct Engine {
     /// Crews holding a standing part whose holders are to go to their stance beside its ends (#5067, E209), and each
     /// holder on its way there: where it stands then and the point it faces.
     stances: BTreeSet<Id>,
+    /// #7757: each raise's crew whose hands go from where the raise ended to where a standing part is held, its
+    /// contacts sampled until they are there (`raise::Finishing`): held only then.
+    finishing_holds: BTreeMap<Id, raise::Finishing>,
     stance_face: BTreeMap<Id, (Id, Vec3, Vec3)>,
     /// Acts held while a carry's node is on a lift's or a set-down's track (#5067), by the carry: a set-down or a put
     /// asked during its lift, the last member's leave during its set-down (its node holds the load until it rests).
@@ -1504,6 +1510,7 @@ impl Engine {
     /// The systems for a zone under `header`, checked by `rules`, with activities of `kinds`, minting ids of `scope`.
     pub fn new(header: Header, rules: Rules, kinds: Vec<ActivityKind>, scope: Scope) -> Engine {
         Engine {
+            controller_tick: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),
             kinds,
             header,
@@ -1560,6 +1567,7 @@ impl Engine {
             broke_said: BTreeMap::new(),
             set_down_why: BTreeMap::new(),
             stances: BTreeSet::new(),
+            finishing_holds: BTreeMap::new(),
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
@@ -1807,6 +1815,11 @@ impl Engine {
         self.activities
             .end_withdrawn_offers(&mut tree, &mut self.due, now);
         for (activity, members) in self.activities.withdrawing() {
+            // #7728: a load found riding it at the restart is set down at this tick's step first (0.135 C3); its
+            // members are let go at the next.
+            if self.riding.iter().any(|(a, _)| *a == activity) {
+                continue;
+            }
             let mut left = Vec::new();
             for m in &members {
                 if self.withdraw_kept.get(&(activity, m.soul)) == Some(&members.len()) {
@@ -1858,7 +1871,8 @@ impl Engine {
         self.activities =
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
         // #6370: an activity that could not take its claims again ends alone at the first tick; a node that did not
-        // read is left in the tree. Each is named here.
+        // read is left in the tree, its linked members let go from the first tick as from a withdrawn kind's (#7728,
+        // [`Engine::withdraw_members`]). Each is named here.
         for (id, kind, why) in self.activities.take_unrestored() {
             eprintln!(
                 "worldd: activity {} of {} not restored: {why}",
@@ -1891,6 +1905,7 @@ impl Engine {
                 self.set_down.insert(a);
             }
         }
+        self.restore_finishing(live);
         Ok(())
     }
 
@@ -2472,7 +2487,7 @@ impl Engine {
                 return self.raise_act(&mut tree, c, slots, town, a, now);
             }
             Verb::Turn => {
-                return self.turn_act(&mut tree, c, a, now);
+                return self.turn_act(&mut tree, c, town, a, now);
             }
             Verb::Take | Verb::Unseat | Verb::Put => {
                 // A lone holder of a seated part lays it down beside its bay (0.135 A2): it cannot carry it alone, and
@@ -3833,6 +3848,25 @@ impl Engine {
         activity: Id,
         h: &Holds,
     ) -> Vec<crate::assembly::Carrier> {
+        self.holds_reach(tree, slots, activity, h)
+            .into_iter()
+            .filter_map(|(ground, carrier)| {
+                let (on, feet) = stands(c, carrier.body).ok()?;
+                (on == ground).then_some(crate::assembly::Carrier { feet, ..carrier })
+            })
+            .collect()
+    }
+
+    /// Each contact of holds `h` with crew `activity`'s part, before where its body stands is read
+    /// ([`Engine::reaches_of`]; #6300: the controller's tick asks with where its step would stand it): the crew's
+    /// ground, where its feet must be for the contact to count, and the contact with no feet yet.
+    fn holds_reach(
+        &self,
+        tree: &Tree,
+        slots: &Slots,
+        activity: Id,
+        h: &Holds,
+    ) -> Vec<(Id, crate::assembly::Carrier)> {
         let Some(at) = tree
             .handle(h.load)
             .and_then(|n| tree.node(n))
@@ -3841,32 +3875,85 @@ impl Engine {
         else {
             return Vec::new();
         };
-        let ground = tree
+        let Some(ground) = tree
             .handle(activity)
             .and_then(|n| tree.node(n))
-            .and_then(|n| n.parent());
+            .and_then(|n| n.parent())
+        else {
+            return Vec::new();
+        };
+        let grips = tree
+            .handle(h.load)
+            .and_then(|n| tree.node(n))
+            .and_then(|n| self.grips.get(plain(n.kind().as_str())));
         h.holds
             .iter()
             .filter_map(|hold| {
-                let (on, feet) = stands(c, hold.body).ok()?;
-                if Some(on) != ground {
-                    return None;
-                }
                 let [a, b] = hold.hands;
                 let mid = Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
                 let g = at.orientation.rotate(mid).ok()?;
-                Some(crate::assembly::Carrier {
+                // Both hands' contacts on the crew's ground: admission checks each of an authored pair (#7755).
+                let contact = |p| {
+                    at.orientation.rotate(p).ok().map(|p| {
+                        Vec3::new(
+                            at.position.x + p.x,
+                            at.position.y + p.y,
+                            at.position.z + p.z,
+                        )
+                    })
+                };
+                let authored = grips.is_some_and(|g| crate::assembly::authored_hands(g, hold));
+                let carrier = crate::assembly::Carrier {
+                    hands: match authored {
+                        true => Some([contact(a)?, contact(b)?]),
+                        false => None,
+                    },
                     body: hold.body,
-                    feet,
+                    feet: Vec3::ZERO,
                     reach: slots.reach_of(hold.body),
                     grip: Vec3::new(
                         at.position.x + g.x,
                         at.position.y + g.y,
                         at.position.z + g.z,
                     ),
-                })
+                };
+                Some((ground, carrier))
             })
             .collect()
+    }
+
+    /// The fixed geometry of each ground a carry is on, read again where it is stale (0.135 C7, [`FixedRead`]): the
+    /// walkers' ground has changed since (`versions`, G3's) or a carry on it has begun or ended (a load taken, lifted
+    /// or set down, which no walker's map sees); each carry by its activity and when it began, as a crew's id outlives
+    /// its carry (set down, then taking another part). Returns the grounds that could not be read, each with why.
+    fn read_fixed(&mut self, tr: &Tree, versions: &sim::ground::Versions) -> BTreeMap<Id, String> {
+        let mut on: BTreeMap<Id, Vec<(Id, Micros)>> = BTreeMap::new();
+        for (a, c) in &self.carries {
+            let began = c.track.first().map_or(0, |s| s.0);
+            on.entry(c.ground).or_default().push((*a, began));
+        }
+        let mut unread = BTreeMap::new();
+        for (ground, carries) in on {
+            let fresh = self
+                .fixed
+                .get(&ground)
+                .is_some_and(|(v, c, _, _)| v == versions && *c == carries);
+            if fresh {
+                continue;
+            }
+            // #5571: with the parts seated on it, which no walker's map holds.
+            match fixed_seated(tr, &self.loads, ground) {
+                Ok((g, seated)) => {
+                    self.fixed
+                        .insert(ground, (versions.clone(), carries, g, seated));
+                }
+                Err(e) => {
+                    self.fixed.remove(&ground);
+                    unread.insert(ground, e);
+                }
+            }
+        }
+        unread
     }
 
     fn take(&mut self, carry: &mut Carry, by: Option<(Id, Id)>) {
@@ -4297,32 +4384,7 @@ impl Engine {
             // set down, which no walker's map sees); each carry by its activity and when it began, as a crew's id
             // outlives its carry (set down, then taking another part). A step into it stops the carry, its load set
             // down where its last sample had it.
-            let mut on: BTreeMap<Id, Vec<(Id, Micros)>> = BTreeMap::new();
-            for (a, c) in &self.carries {
-                let began = c.track.first().map_or(0, |s| s.0);
-                on.entry(c.ground).or_default().push((*a, began));
-            }
-            let mut unread = BTreeMap::new();
-            for (ground, carries) in on {
-                let fresh = self
-                    .fixed
-                    .get(&ground)
-                    .is_some_and(|(v, c, _, _)| v == versions && *c == carries);
-                if fresh {
-                    continue;
-                }
-                // #5571: with the parts seated on it, which no walker's map holds.
-                match fixed_seated(tr, &self.loads, ground) {
-                    Ok((g, seated)) => {
-                        self.fixed
-                            .insert(ground, (versions.clone(), carries, g, seated));
-                    }
-                    Err(e) => {
-                        self.fixed.remove(&ground);
-                        unread.insert(ground, e);
-                    }
-                }
-            }
+            let unread = self.read_fixed(tr, versions);
             let mut blocked = Vec::new();
             for (activity, f, k) in step {
                 let Some(carry) = self.carries.get_mut(&activity) else {
@@ -4746,6 +4808,11 @@ impl Engine {
         if !self.raising.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.raise_tick(tr, c, town, now);
+        }
+        // #7757: a raise's crew's hands go on to where a standing part is held, sampled until they are there.
+        if !self.finishing_holds.is_empty() {
+            let tr = tree.get_or_insert_with(|| live.frozen());
+            self.finish_holds(tr, c, slots, now);
         }
         // #5067: while it holds a load, each carrier faces its hold: through the lift, the walk, every stop, the set-in
         // and the way back. Where the crew's node is: its last sample, or where its seating's track has it now.

@@ -1121,6 +1121,12 @@ pub trait Unit {
     fn exited(&mut self) -> Option<String> {
         None
     }
+
+    /// Whether the world is asleep (O2, #6586): its process exited 75 and nothing started it since. `false` where it
+    /// cannot tell, so a deploy restarts it as any awake world.
+    fn asleep(&mut self) -> bool {
+        false
+    }
 }
 
 /// `worldd@<world>.service` under systemd (O1). `--no-block`: a build that never says READY must not hold the deploy.
@@ -1164,6 +1170,25 @@ impl Unit for Systemd {
         let unit = self.unit();
         exits_since(&mut self.1, now, &unit)
     }
+
+    /// `ActiveState=inactive` and `ExecMainStatus=75`, as `sleep-rollout.sh`'s `state` reads them.
+    fn asleep(&mut self) -> bool {
+        Command::new("systemctl")
+            .args([
+                "show",
+                "--property=ActiveState",
+                "--property=ExecMainStatus",
+                &self.unit(),
+            ])
+            .output()
+            .is_ok_and(|out| asleep_shown(&String::from_utf8_lossy(&out.stdout)))
+    }
+}
+
+/// [`Systemd::asleep`]'s reading of `systemctl show`: inactive, and its last process exited 75 (a sleep).
+fn asleep_shown(shown: &str) -> bool {
+    let has = |line: &str| shown.lines().any(|l| l.trim() == line);
+    has("ActiveState=inactive") && has("ExecMainStatus=75")
 }
 
 /// [`Systemd::exited`]'s rule on a reading `now` of `NRestarts`: the lowest count seen (`low`) is the start's, since a
@@ -1189,6 +1214,9 @@ pub struct Timeline(pub Vec<(u128, String)>);
 pub enum Ended {
     /// The new build passed the canary and stays pinned.
     Kept,
+    /// The world was asleep (`--leave-asleep`, #6586): the new build is pinned and the release's entries are in, and
+    /// nothing was started; its next wake runs them.
+    MovedAsleep,
     /// The canary found `fault` and the world runs the old build again, healthy.
     RolledBack { fault: String },
     /// The rehearsal failed: the pin never moved.
@@ -1213,6 +1241,9 @@ pub struct Deploy<'a> {
     pub canary: Canary,
     /// Records of the served log the rehearsal replays.
     pub window: usize,
+    /// A world asleep is moved asleep (#6586): pinned (and its entries swapped) but neither restarted nor watched. A
+    /// release sets it for every world but its canary.
+    pub leave_asleep: bool,
 }
 
 impl Deploy<'_> {
@@ -1235,7 +1266,8 @@ impl Deploy<'_> {
         )
     }
 
-    /// Rehearses `new`, pins it, restarts the world and watches it; rolls back to the build it replaced on a fault.
+    /// Rehearses `new`, pins it, restarts the world and watches it; rolls back to the build it replaced on a fault. A
+    /// world asleep with [`Deploy::leave_asleep`] is pinned and left asleep.
     pub fn run(
         &self,
         new: &[u8],
@@ -1289,6 +1321,12 @@ impl Deploy<'_> {
                     false
                 }
             };
+        // Asked after the pin and the swap: a world an alarm started meanwhile is awake now, and is restarted and
+        // watched as any other; one still asleep reads both at its next wake.
+        if self.leave_asleep && unit.asleep() {
+            note("moved asleep: not restarted; its next wake runs the new build".into());
+            return (Ended::MovedAsleep, tl, Some(r));
+        }
         if let Err(why) = unit.restart() {
             // Not restarted onto them: the world's own go back, as a deploy that never took them.
             if swapped && swap_entries(&state, false).is_ok() {
@@ -1347,6 +1385,10 @@ impl Deploy<'_> {
         }
         set_pin(self.store, &self.world, old)?;
         note(format!("pinned back {}", &to_hex(old)[..16]));
+        if self.leave_asleep && unit.asleep() {
+            note("asleep: not restarted; its next wake runs the build pinned back".into());
+            return Ok(());
+        }
         unit.restart()?;
         note("restarted".into());
         let back = Canary {
@@ -1686,6 +1728,7 @@ mod tests {
                 every: Duration::from_millis(100),
             },
             window: 2,
+            leave_asleep: false,
         };
         let r = d
             .rehearse(&new, &mut Probe::Ask(0))
@@ -1708,6 +1751,153 @@ mod tests {
             "the pin never moved"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #6586 A1: with `leave_asleep`, a sleeper gets the new pin and the release's entries and is not restarted
+    /// (`MovedAsleep`), and a rollback of it pins it back and starts nothing. Without the flag a sleeper is restarted,
+    /// and with it an awake world (one an alarm started after the swap too) is restarted as before.
+    #[test]
+    fn a_sleeper_is_moved_asleep_and_an_awake_world_restarted() {
+        use directoryd::directory::store::Memory;
+        use std::os::unix::fs::PermissionsExt;
+        /// A unit that counts its restarts; each fails, so the deploy stops there (the watch is not this test's).
+        struct Stand {
+            asleep: bool,
+            restarts: usize,
+        }
+        impl Unit for Stand {
+            fn restart(&mut self) -> Result<(), String> {
+                self.restarts += 1;
+                Err("stand-in: restarted".into())
+            }
+            fn asleep(&mut self) -> bool {
+                self.asleep
+            }
+        }
+        let root = std::env::temp_dir().join(format!("sl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let world = World {
+            lineage: [7; 16],
+            zone: Id::new(Scope([8; 16]), 1).unwrap(),
+        };
+        let state = state_path(&root, &world);
+        std::fs::create_dir_all(&state).unwrap();
+        let (mut log, _) = Log::open(FileStore::open(&log_path(&state)).unwrap(), 1).unwrap();
+        log.append(encode(&Value::Map(BTreeMap::new())).unwrap())
+            .unwrap();
+        log.wait_durable(1).unwrap();
+        drop(log.close());
+        let (old, new) = (crate::build_hash(b"old"), crate::build_hash(b"new"));
+        // The new build: the catch-up test's fake world (no intents to answer here); both name their schemas.
+        let exe = std::env::current_exe().unwrap();
+        let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
+        let schemas = "[ \"$1\" != schemas ] || { printf 'reads s\\nwrites s\\n'; exit 0; }";
+        for (b, body) in [
+            (&old, String::new()),
+            (
+                &new,
+                format!(
+                    "export {CHILD}=\"$5\" SOULS_REHEARSAL_DELAY_MS=0\nexec {quoted} --exact {NAME} --nocapture"
+                ),
+            ),
+        ] {
+            let path = build_path(&root, b);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("#!/bin/sh\n{schemas}\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let store = Memory::default();
+        let read = |d: &str| std::fs::read_to_string(state.join(d).join("a.json")).ok();
+        // The world on the old build and its own entries, the release's staged.
+        let reset = || {
+            set_pin(&store, &world, &old).unwrap();
+            for d in ["entries", ENTRIES_NEXT, ENTRIES_BEFORE] {
+                let _ = std::fs::remove_dir_all(state.join(d));
+            }
+            for (d, text) in [("entries", "old"), (ENTRIES_NEXT, "new")] {
+                std::fs::create_dir_all(state.join(d)).unwrap();
+                std::fs::write(state.join(d).join("a.json"), text).unwrap();
+            }
+        };
+        let deploy = |leave_asleep| Deploy {
+            store: &store,
+            root: &root,
+            world,
+            canary: Canary {
+                window: Duration::from_secs(1),
+                start_within: Duration::from_secs(5),
+                answer_within: Duration::from_millis(200),
+                every: Duration::from_millis(100),
+            },
+            window: 2,
+            leave_asleep,
+        };
+        let pinned = || pin(&store, &root, &world).unwrap().0;
+
+        // Asleep, with the flag: pinned, the entries swapped, nothing started.
+        reset();
+        let mut unit = Stand {
+            asleep: true,
+            restarts: 0,
+        };
+        let (ended, tl, r) = deploy(true).run(&new, &mut unit, &mut Probe::Ask(0));
+        assert_eq!(ended, Ended::MovedAsleep, "{tl:?}");
+        assert!(r.is_some(), "rehearsed as any world");
+        assert_eq!(unit.restarts, 0);
+        assert_eq!(pinned(), new);
+        assert_eq!(
+            (read("entries"), read(ENTRIES_BEFORE)),
+            (Some("new".into()), Some("old".into()))
+        );
+        assert!(
+            tl.0.iter().any(|(_, s)| s.starts_with("moved asleep")),
+            "{tl:?}"
+        );
+        // Its rollback: pinned back, still nothing started.
+        let mut notes = Vec::new();
+        deploy(true)
+            .roll_back(&old, &new, false, &mut unit, &mut Probe::Ask(0), &mut |s| {
+                notes.push(s)
+            })
+            .unwrap();
+        assert_eq!((pinned(), unit.restarts), (old.clone(), 0), "{notes:?}");
+
+        // Asleep, without the flag (the release's canary): restarted as today.
+        reset();
+        let (ended, tl, _) = deploy(false).run(&new, &mut unit, &mut Probe::Ask(0));
+        assert!(
+            matches!(ended, Ended::NotDeployed { .. }),
+            "{ended:?} {tl:?}"
+        );
+        assert_eq!(unit.restarts, 1);
+        assert_eq!(
+            read("entries"),
+            Some("old".into()),
+            "not restarted onto them"
+        );
+
+        // Awake with the flag, or started by an alarm before the deploy asked: restarted as today.
+        reset();
+        unit.asleep = false;
+        let (ended, tl, _) = deploy(true).run(&new, &mut unit, &mut Probe::Ask(0));
+        assert!(
+            matches!(ended, Ended::NotDeployed { .. }),
+            "{ended:?} {tl:?}"
+        );
+        assert_eq!(unit.restarts, 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `systemctl show`'s two properties, as `sleep-rollout.sh`'s `state` reads them.
+    #[test]
+    fn asleep_is_inactive_with_last_exit_75() {
+        assert!(asleep_shown("ActiveState=inactive\nExecMainStatus=75\n"));
+        assert!(asleep_shown("ExecMainStatus=75\nActiveState=inactive\n"));
+        assert!(!asleep_shown("ActiveState=active\nExecMainStatus=75\n"));
+        assert!(!asleep_shown("ActiveState=activating\nExecMainStatus=75\n"));
+        assert!(!asleep_shown("ActiveState=inactive\nExecMainStatus=0\n"));
+        assert!(!asleep_shown("ActiveState=failed\nExecMainStatus=1\n"));
+        assert!(!asleep_shown(""));
     }
 
     /// The restart's swap: the release's entries in, the world's own kept beside them, and back.

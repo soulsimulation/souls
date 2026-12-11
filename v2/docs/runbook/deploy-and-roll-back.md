@@ -44,6 +44,15 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    `rollback.schema-unread` and the world keeps running the new build: a person decides then. Otherwise the pin goes
    back, the world restarts, and the deploy ends when the old build answers the probe.
 
+**A sleeping world is moved asleep** (#6586). With `--leave-asleep`, which a release passes for every world but its
+canary, a world whose unit is inactive with last exit 75 ([sleep-and-wake.md](sleep-and-wake.md)) is rehearsed, pinned
+and given the release's entries as any world, then neither restarted nor watched: the deploy ends `MovedAsleep` and
+its next wake runs the new build. Whether it sleeps is asked after the pin and the swap, so a world an alarm started
+meanwhile is restarted and watched as any awake one. A build a sleeper cannot start on shows at its next wake as a
+failed start (the restart record and the watcher tell it); the canary and every awake world started on the same build.
+The canary (the world `release.sh move` is given, else the first awake world) is restarted and watched asleep or not,
+the checks after the move ask awake worlds, and `deploy rollback --leave-asleep` pins a sleeper back and starts nothing.
+
 **The probe** owns one temporary operator body, separate from every user's Soul (O18d, #3575). Its unpaired
 identity enters through ordinary C3/K10 `life:join`, then sends ordinary `eden:describe` to its own body. A sample
 passes only with the exact actor and sequence, a successful receipt with an intent id and nonempty committed entry

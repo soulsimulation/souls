@@ -3529,6 +3529,8 @@ mod six_beam;
 #[path = "edit_served/slow_edit.rs"]
 mod slow_edit;
 
+#[path = "edit_served/held_unstuck.rs"]
+mod held_unstuck;
 #[path = "edit_served/teardown.rs"]
 mod teardown;
 
@@ -4401,6 +4403,236 @@ fn a_crew_built_joined_part_keeps_its_crews_and_kept_holds_across_a_restart() {
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 6, (36, -20), Some(&d.join("entries")));
     let socket = d.join("s");
+    let s = serve_clocked(&w, &socket);
+    s.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let (bay, fa, fb) = (
+        im.nodes["site-bay"],
+        im.nodes["yard-frame-1"],
+        im.nodes["yard-frame-2"],
+    );
+    let g = w.ground;
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let both = |hands: &mut [Hand], (a, b): (usize, usize), pa: Vec3, pb: Vec3, what: &str| {
+        let legs = frame_legs(crew_now(&w, hands[a].soul, hands[b].soul), (pa, pb));
+        let led = legs.len() > 1;
+        for (pa, pb) in legs {
+            if led {
+                hands[a].send("eden:walk", g, heading_walk(pa, pb));
+                let x = socket_end(&mut hands[a].s);
+                assert_eq!(x.kind, 1, "{what}: {x:?}");
+                settled(&w, hands[b].soul, pb, what);
+                hands[b].walk_to(g, pb);
+                let y = socket_end(&mut hands[b].s);
+                assert_eq!(y.kind, 1, "{what}: {y:?}");
+                continue;
+            }
+            // The first walk births a body. Finish it before the next Soul acts so body ids and
+            // approach paths do not depend on which connection the server happens to read first.
+            hands[a].walk_to(g, pa);
+            let x = socket_end(&mut hands[a].s);
+            hands[b].walk_to(g, pb);
+            let y = socket_end(&mut hands[b].s);
+            assert_eq!((x.kind, y.kind), (1, 1), "{what}: {x:?} {y:?}");
+        }
+    };
+    let crew = |hands: &mut [Hand], (a, b): (usize, usize)| {
+        let body = body_of(&w, w.souls[b]);
+        let got = hands[a].act(
+            "activity:offer",
+            g,
+            BTreeMap::from([
+                (1, pinned_activity(&w, "mars:carry_activity")),
+                (2, Value::Text(Name::new("mars:front").unwrap())),
+                (3, Value::Array(vec![body.to_value()])),
+            ]),
+        );
+        assert_eq!(got.kind, 1, "offered: {got:?}");
+        let made = created_by(&w, &got.entries, "mars:carry_activity@");
+        let got = hands[b].act("activity:accept", made, BTreeMap::new());
+        assert_eq!(got.kind, 1, "accepted: {got:?}");
+        made
+    };
+    let part = |p: Id| BTreeMap::from([(1, p.to_value())]);
+    let into = |slot: &str| BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots[slot]))]);
+    let slot_at = |slot: &str| {
+        let k = slots[slot];
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        sim::ground::scene::slot_points(t, t.handle(bay).unwrap(), t.handle(g).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|(n, _)| *n == k)
+            .unwrap()
+            .1
+    };
+    let ends = |at: Vec3| frame_ends(v3(at.x, 0, at.z));
+    // Two answers sent together: each its own crew's, both admitted.
+    let together = |hands: &mut [Hand],
+                    x: (usize, &str, Id, BTreeMap<u64, Value>),
+                    y: (usize, &str, Id, BTreeMap<u64, Value>),
+                    what: &str| {
+        hands[x.0].send(x.1, x.2, x.3);
+        hands[y.0].send(y.1, y.2, y.3);
+        let (a, b) = (socket_end(&mut hands[x.0].s), socket_end(&mut hands[y.0].s));
+        println!("{what}: {a:?} {b:?}");
+        assert_eq!((a.kind, b.kind), (1, 1), "{what}: {a:?} {b:?}");
+    };
+
+    // Crews A (Souls 1, 2) and B (Souls 3, 4) each take a frame off the stand and carry it to its slot.
+    let (p, q) = ends(where_is(&w, fa).2);
+    both(&mut hands, (0, 1), p, q, "crew A to frame A");
+    let crew_a = crew(&mut hands, (0, 1));
+    assert_eq!(
+        hands[0].act("part:take", crew_a, part(fa)).kind,
+        1,
+        "frame A taken"
+    );
+    let (p, q) = ends(where_is(&w, fb).2);
+    both(&mut hands, (2, 3), p, q, "crew B to frame B");
+    let crew_b = crew(&mut hands, (2, 3));
+    assert_eq!(
+        hands[2].act("part:take", crew_b, part(fb)).kind,
+        1,
+        "frame B taken"
+    );
+    let (ua, ub) = (slot_at("upright_a"), slot_at("upright_b"));
+    let (p, q) = ends(ua);
+    both(&mut hands, (0, 1), p, q, "frame A to upright_a");
+    let (p, q) = ends(ub);
+    both(&mut hands, (2, 3), p, q, "frame B to upright_b");
+
+    // Two frames put in together: the beams wait on nothing, whichever seating committed last.
+    together(
+        &mut hands,
+        (0, "part:put", crew_a, into("upright_a")),
+        (2, "part:put", crew_b, into("upright_b")),
+        "both frames put in",
+    );
+    assert_eq!(
+        (where_is(&w, fa).0, where_is(&w, fb).0),
+        (Some(bay), Some(bay))
+    );
+    assert_eq!(
+        waits_of(&w, bay),
+        Some(rack_waits(&slots, &["upright_a", "upright_b"])),
+        "waits with both frames in"
+    );
+    // The put's receipt precedes the holders' steps round their frame ends. The beam needs those
+    // paths clear; wait for the world's final stances before bringing its crew through them.
+    at_stances(&w, crew_a, fa, "frame A held");
+    at_stances(&w, crew_b, fb, "frame B held");
+    // Crew C (Souls 5, 6) puts beam 1 in beam_low_l, joined to both frames.
+    let b1 = im.nodes["yard-beam-1"];
+    let (p, q) = beam_ends(where_is(&w, b1).2);
+    both(&mut hands, (4, 5), p, q, "crew C to beam 1");
+    let crew_c = crew(&mut hands, (4, 5));
+    assert_eq!(
+        hands[4].act("part:take", crew_c, part(b1)).kind,
+        1,
+        "beam 1 taken"
+    );
+    let (p, q) = beam_ends(slot_at("beam_low_l"));
+    both(&mut hands, (4, 5), p, q, "beam 1 to the bay");
+    let got = hands[4].act("part:put", crew_c, into("beam_low_l"));
+    assert_eq!(got.kind, 1, "beam 1 in: {got:?}");
+    // Every Soul leaves the world: each frame's last holder leaves with beam 1 joined to it, so its hold is kept.
+    for (k, h) in hands.iter_mut().enumerate() {
+        h.send_to(answers::LEAVE, None, BTreeMap::new());
+        let got = socket_end(&mut h.s);
+        assert_eq!(got.kind, 1, "Soul {} leaves: {got:?}", k + 1);
+    }
+    let kept = (crews_on(&w, fa), crews_on(&w, fb));
+    assert_eq!(
+        kept,
+        ((1, 1), (1, 1)),
+        "each frame held by one kept crew before the restart"
+    );
+    drop(hands);
+    drop(s);
+    // Recovery is observed without issuing any more commands. A restarted test clock has no
+    // first tick yet, so use the normal startup path for the recovery assertions.
+    let s = serve_with(&w, &socket, None);
+    let mut dropped = Vec::new();
+    loop {
+        let l = s
+            .lines
+            .recv_timeout(Duration::from_secs(120))
+            .expect("listening");
+        if l.contains("not restored") {
+            dropped.push(l.clone());
+        }
+        if l.starts_with("listening ") {
+            break;
+        }
+    }
+    assert_eq!(dropped, Vec::<String>::new(), "every activity restored");
+    assert_eq!(
+        (crews_on(&w, fa), crews_on(&w, fb), where_is(&w, b1).0),
+        ((1, 1), (1, 1), Some(bay)),
+        "the crews and their kept holds after the restart, beam 1 in its place"
+    );
+}
+
+/// #7728: appends one record to the stopped world `w`'s log that sets `field` of each of `nodes` to `to`, unchecked by
+/// this build's rules: it stands for a store written by another build, whose activity nodes this one may not read.
+fn plant(w: &Seeded, nodes: &[Id], field: u64, to: Value) {
+    use replica::effects::{Body, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let at = logged(w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .map(|e| e.envelope.at)
+        .max()
+        .unwrap();
+    let effects = nodes
+        .iter()
+        .enumerate()
+        .map(|(k, node)| Effect {
+            envelope: Envelope {
+                sequence: copy.version() + k as u64,
+                at,
+                cause: replica::effects::Cause::World,
+                actor: Actor::World,
+                audience: t.node(t.handle(*node).unwrap()).unwrap().audience(),
+                node: *node,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: *node,
+                    field,
+                    to: to.clone(),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect();
+    let part = Part::of_effects(copy.header().hash().to_bytes().to_vec(), effects).unwrap();
+    let (mut log, _) =
+        sim::log::Log::open(sim::log::FileStore::open(&w.dir.join("log")).unwrap(), 1).unwrap();
+    let n = log.append(part.stored().to_vec()).unwrap();
+    log.wait_durable(n + 1).unwrap();
+    drop(log.close());
+}
+
+/// #7728: an activity whose saved node does not read at a restart is never dropped with its members still linked to
+/// it (a holder the engine no longer knows). Crews A and B hold the two frames in the bay (each stands only while held:
+/// nothing braces it yet) and crew C carries beam 2; the world stops, and a store from another build leaves each crew's
+/// node unreadable (its expiry bytes, where a number is read). At the restart each is named (`not-an-activity`) and its
+/// members are taken out as the world takes them out of a withdrawn kind's activity: crew C's carry breaks off and
+/// beam 2 is set down; in crews A and B the first holder lets go with its share kept and the last keeps holding
+/// (`souls:hold-kept`), since letting go would leave its frame standing held by nobody; crew C, emptied, ends, told
+/// `souls:activity-unreadable`. Nothing moves in the bay.
+#[test]
+fn an_unreadable_activity_at_a_restart_is_named_and_its_members_taken_out_safely() {
+    let d = scratch("unreadable");
+    let (facts, slots) = yard_world(&d);
+    let w = seed_entries(&d, &facts, 6, (36, -20), Some(&d.join("entries")));
+    let socket = d.join("s");
     let s = serve_with(&w, &socket, None);
     s.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
@@ -4514,53 +4746,86 @@ fn a_crew_built_joined_part_keeps_its_crews_and_kept_holds_across_a_restart() {
         Some(rack_waits(&slots, &["upright_a", "upright_b"])),
         "waits with both frames in"
     );
-    // Crew C (Souls 5, 6) puts beam 1 in beam_low_l, joined to both frames.
-    let b1 = im.nodes["yard-beam-1"];
-    let (p, q) = beam_ends(where_is(&w, b1).2);
-    both(&mut hands, (4, 5), p, q, "crew C to beam 1");
+    let b2 = im.nodes["yard-beam-2"];
+    let (p, q) = beam_ends(where_is(&w, b2).2);
+    both(&mut hands, (4, 5), p, q, "crew C to beam 2");
     let crew_c = crew(&mut hands, (4, 5));
     assert_eq!(
-        hands[4].act("part:take", crew_c, part(b1)).kind,
+        hands[4].act("part:take", crew_c, part(b2)).kind,
         1,
-        "beam 1 taken"
+        "beam 2 taken"
     );
-    let (p, q) = beam_ends(slot_at("beam_low_l"));
-    both(&mut hands, (4, 5), p, q, "beam 1 to the bay");
-    let got = hands[4].act("part:put", crew_c, into("beam_low_l"));
-    assert_eq!(got.kind, 1, "beam 1 in: {got:?}");
-    // Every Soul leaves the world: each frame's last holder leaves with beam 1 joined to it, so its hold is kept.
-    for (k, h) in hands.iter_mut().enumerate() {
-        h.send_to(answers::LEAVE, None, BTreeMap::new());
-        let got = socket_end(&mut h.s);
-        assert_eq!(got.kind, 1, "Soul {} leaves: {got:?}", k + 1);
-    }
-    let kept = (crews_on(&w, fa), crews_on(&w, fb));
-    assert_eq!(
-        kept,
-        ((1, 1), (1, 1)),
-        "each frame held by one kept crew before the restart"
-    );
+    assert_eq!(where_is(&w, b2).0, Some(crew_c), "beam 2 rides crew C");
     drop(hands);
     drop(s);
+    let before = logged(&w).len();
+    plant(
+        &w,
+        &[crew_a, crew_b, crew_c],
+        replica::activity::F_EXPIRES,
+        Value::Bytes(vec![9]),
+    );
     let s = serve_with(&w, &socket, None);
-    let mut dropped = Vec::new();
+    let mut named = 0;
     loop {
         let l = s
             .lines
             .recv_timeout(Duration::from_secs(120))
             .expect("listening");
-        if l.contains("not restored") {
-            dropped.push(l.clone());
+        if l.contains("not restored: not-an-activity") {
+            named += 1;
         }
         if l.starts_with("listening ") {
             break;
         }
     }
-    assert_eq!(dropped, Vec::<String>::new(), "every activity restored");
+    assert_eq!(named, 3, "each unreadable crew named at the start");
+    let events = |name: &str| -> Vec<BTreeMap<u64, Value>> {
+        logged(&w)[before..]
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == name)
+            .map(|ev| ev.fields.clone())
+            .collect()
+    };
+    let unreadable = Value::Text(Name::new(sim::activity::ACTIVITY_UNREADABLE).unwrap());
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let ended = events("souls:activity-ended")
+            .iter()
+            .any(|f| f.get(&1) == Some(&crew_c.to_value()) && f.get(&2) == Some(&unreadable));
+        if ended && where_is(&w, b2).0 == Some(g) {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "crew C ended, told why, and beam 2 set down"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let kept = events("souls:hold-kept").len();
+    assert!(kept >= 2, "crews A and B keep holding, named: {kept}");
     assert_eq!(
-        (crews_on(&w, fa), crews_on(&w, fb), where_is(&w, b1).0),
-        ((1, 1), (1, 1), Some(bay)),
-        "the crews and their kept holds after the restart, beam 1 in its place"
+        (crews_on(&w, fa), crews_on(&w, fb)),
+        ((1, 1), (1, 1)),
+        "each frame's crew stays, its first holder's share kept"
+    );
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    assert!(t.handle(crew_c).is_none(), "crew C's node is gone");
+    let linked = |body: Id| {
+        t.links_at(body)
+            .iter()
+            .filter(|e| t.ty(e).as_str() == "souls:member" && e.other == crew_c)
+            .count()
+    };
+    let left: usize = w.souls.iter().map(|s| linked(body_of(&w, *s))).sum();
+    assert_eq!(left, 0, "no body is left a member of crew C");
+    assert_eq!(
+        (where_is(&w, fa).0, where_is(&w, fb).0),
+        (Some(bay), Some(bay)),
+        "nothing moved in the bay"
     );
 }
 
@@ -5760,11 +6025,12 @@ fn logged_all(w: &Seeded) -> Vec<replica::effects::Part> {
         .collect()
 }
 
-/// Crew `crew`'s last word of who holds which grip (#5067, `souls:carry-grips`) once `ok` takes it, within 10 s: its
+/// Crew `crew`'s last word of who holds which grip (#5067, `souls:carry-grips`) once `ok` takes it, within 10 s of world time: its
 /// phase and the bodies holding, in order.
 fn grips_said(w: &Seeded, crew: Id, ok: impl Fn(&str, &[Id]) -> bool) -> (String, Vec<Id>) {
     use sim::activity::carry::grips::{GRIPS, Holds};
-    let t0 = std::time::Instant::now();
+    let c = clock_of(&w.dir).expect("grips waits use the test clock");
+    let from = c.lock().unwrap().tick;
     loop {
         let last = logged(w)
             .iter()
@@ -5778,7 +6044,7 @@ fn grips_said(w: &Seeded, crew: Id, ok: impl Fn(&str, &[Id]) -> bool) -> (String
             return (phase, bodies);
         }
         assert!(
-            t0.elapsed() < Duration::from_secs(10),
+            c.lock().unwrap().tick - from < 10_000_000 / TICK_US,
             "no grips word for {}",
             crew.counter()
         );
@@ -8637,6 +8903,13 @@ fn raise_beside_a_walking_crew(short_wait: bool) {
         "in upright_a"
     );
     assert!(apart_mm(pos, ua) <= 2, "where the slot is: {pos:?} {ua:?}");
+    // #7757: its crew's hands go on from where the raise ended to where a standing part is held, sampled for a second
+    // of world time (`raise::CONTACT_SETTLE`): held once they are there. The world runs on until then, at most 5 s.
+    let mut ran = Duration::ZERO;
+    while grips_of(crew).is_none_or(|h| h.phase != HELD) && ran < Duration::from_secs(5) {
+        pass(&w, step);
+        ran += step;
+    }
     assert!(
         grips_of(crew).is_some_and(|h| h.phase == HELD),
         "held by its crew"
@@ -9219,7 +9492,7 @@ fn hands_on_the_end_held_from(w: &Seeded, crew: Id, part: Id) {
 /// otherwise, naming how far.
 fn at_stances(w: &Seeded, crew: Id, part: Id, what: &str) {
     use sim::activity::carry::grips::{GRIPS, Holds, stance};
-    let end = Instant::now() + Duration::from_secs(60);
+    let mut elapsed = Duration::ZERO;
     let mut last: Option<Vec<Vec3>> = None;
     loop {
         let (copy, _) = served_copy(w);
@@ -9247,11 +9520,12 @@ fn at_stances(w: &Seeded, crew: Id, part: Id, what: &str) {
             return;
         }
         assert!(
-            Instant::now() < end,
+            elapsed < Duration::from_secs(60),
             "{what}: the holders not at their stances, mm off {offs:?}"
         );
         last = Some(feet);
         pass(w, Duration::from_millis(300));
+        elapsed += Duration::from_millis(300);
     }
 }
 
@@ -10413,8 +10687,8 @@ fn walk_end(w: &Seeded, body: Id) -> Option<String> {
 /// 0.4 m of `at` (the world keeps a place within 0.3 m; its own walk then closes the rest): while it gets nearer, up
 /// to 90 s; it fails once it has stood still for 10 s further off.
 fn settled(w: &Seeded, soul: Id, at: Vec3, what: &str) {
-    let t0 = std::time::Instant::now();
-    let (mut best, mut nearer) = (i64::MAX, t0);
+    let mut elapsed = Duration::ZERO;
+    let (mut best, mut nearer) = (i64::MAX, elapsed);
     loop {
         let here = stand_now(w, soul, soul).map(|p| p.0);
         let off = here.map_or(i64::MAX, |p| {
@@ -10424,20 +10698,21 @@ fn settled(w: &Seeded, soul: Id, at: Vec3, what: &str) {
             return;
         }
         if off.saturating_add(10_000) < best {
-            (best, nearer) = (off, std::time::Instant::now());
+            (best, nearer) = (off, elapsed);
         }
         assert!(
-            nearer.elapsed() < Duration::from_secs(10) && t0.elapsed() < Duration::from_secs(90),
+            elapsed - nearer < Duration::from_secs(10) && elapsed < Duration::from_secs(90),
             "{what}: the one behind stands {off} µm from its place {at:?}, at {here:?}"
         );
         pass(w, Duration::from_millis(200));
+        elapsed += Duration::from_millis(200);
     }
 }
 
 /// #5373: waits until Soul `soul`, walked in its place by the world, stands still: its place read twice 0.3 s apart
 /// within 10 mm, for at most 10 s. A carrier no longer closes on its place by a walk of its own.
 fn still(w: &Seeded, soul: Id) {
-    let t0 = Instant::now();
+    let mut elapsed = Duration::ZERO;
     let mut last = None;
     loop {
         let here = stand_now(w, soul, soul).map(|p| p.0);
@@ -10446,28 +10721,30 @@ fn still(w: &Seeded, soul: Id) {
         {
             return;
         }
-        if t0.elapsed() > Duration::from_secs(10) {
+        if elapsed > Duration::from_secs(10) {
             return;
         }
         last = here;
         pass(w, Duration::from_millis(300));
+        elapsed += Duration::from_millis(300);
     }
 }
 
 /// Where `bodies` stand once the world has brought them all to rest (#6994): every one's place read twice 0.3 s apart
 /// and exactly the same, as [`crew_settled`] reads a crew's node; at most 30 s.
 fn bodies_settled(w: &Seeded, bodies: &[Id], what: &str) -> Vec<Vec3> {
-    let t0 = Instant::now();
+    let mut elapsed = Duration::ZERO;
     let read = || bodies.iter().map(|b| body_at(w, *b)).collect::<Vec<_>>();
     let mut last = read();
     loop {
-        std::thread::sleep(Duration::from_millis(300));
+        pass(w, Duration::from_millis(300));
+        elapsed += Duration::from_millis(300);
         let here = read();
         if here == last {
             return here;
         }
         assert!(
-            t0.elapsed() < Duration::from_secs(30),
+            elapsed < Duration::from_secs(30),
             "{what}: the bodies never came to rest: {last:?} then {here:?}"
         );
         last = here;
@@ -10478,16 +10755,17 @@ fn bodies_settled(w: &Seeded, bodies: &[Id], what: &str) -> Vec<Vec3> {
 /// same (each walk's receipt comes when its carrier arrives, and the world still brings the crew to rest between them
 /// for a few ticks after). Exact, so a move it waits out is never mistaken for none; at most 30 s.
 fn crew_settled(w: &Seeded, crew: Id) -> (Option<Id>, Option<u64>, Vec3) {
-    let t0 = Instant::now();
+    let mut elapsed = Duration::ZERO;
     let mut last = where_is(w, crew);
     loop {
         pass(w, Duration::from_millis(300));
+        elapsed += Duration::from_millis(300);
         let here = where_is(w, crew);
         if here == last {
             return here;
         }
         assert!(
-            t0.elapsed() < Duration::from_secs(30),
+            elapsed < Duration::from_secs(30),
             "the crew {crew:?} never settled: {last:?} then {here:?}"
         );
         last = here;

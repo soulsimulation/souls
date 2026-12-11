@@ -45,7 +45,7 @@ node $R/tools/world-launcher/op.mjs audit --port $P --base / [--slug <slug>]
   without closing the port (see [release](../history/release-until-0.157.md#activation-and-handover)).
 - `systemctl restart sim-worlds@<stage>` restarts everything; needed after changing the unit or the stage's settings
   file. Neither stops a world: worlds are the new engine's units
-  ([stop and start a world](../../v2/docs/runbook/world-restarting.md#never-held)).
+  ([stop and start a world](../../v2/docs/runbook/world-restarting.md#held-only-when-no-retry-can-help)).
 
 ## World operations
 

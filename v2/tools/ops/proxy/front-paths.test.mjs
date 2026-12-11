@@ -44,12 +44,28 @@ test('the gateway\'s agent paths: both front-door files, the launcher\'s AGENT_P
   assert.deepEqual(sorted(alternatives(launcher.replaceAll('\\/', '/'))), want, 'cutover.mjs AGENT_PATH differs from front-paths.json');
   // the viewers' origin: the paths it relays to a world's gateway
   const origin = read('v2/tools/origin/world-routes.mjs');
-  const quoted = (list) => [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  const constants = new Map([...origin.matchAll(/^const (\w+) = '([^']+)';$/gm)].map((m) => [m[1], m[2]]));
+  const quoted = (list) => list.split(',').map((item) => {
+    const word = item.trim(), literal = /^'([^']+)'$/.exec(word)?.[1];
+    const value = literal ?? constants.get(word);
+    assert.ok(value, `world-routes.mjs: unresolved route ${word}`);
+    return value;
+  });
   const posts = quoted(one(origin, /^const CREATOR_POSTS = \[(.*)\];$/m, 'world-routes.mjs CREATOR_POSTS'));
   const served = quoted(one(origin, /if \(!\[(.*), \.\.\.CREATOR_POSTS\]\.includes\(path\) && !UPLOAD\.test\(path\)\) return null;/, 'world-routes.mjs\'s served paths'));
   const upload = one(origin, /^const UPLOAD = \/\^\\\/v2\\\/(.*)\$\/;$/m, 'world-routes.mjs UPLOAD').replaceAll('\\/', '/');
   const gateway = [...served, ...posts].filter((p) => p.startsWith('/v2/')).map((p) => p.slice('/v2/'.length));
   assert.deepEqual(sorted([...gateway, upload]), want, 'world-routes.mjs\'s gateway paths differ from front-paths.json');
+});
+
+test('both front doors route bare upload listing and hash items, but not a trailing slash or malformed hash', () => {
+  const hash = `1220${'ab'.repeat(32)}`;
+  for (const [name, text] of Object.entries(FILES)) {
+    const pattern = one(text, /^\s*@(?:gateway-\{args\[0\]\}|agents) path_regexp (?:agents )?(\S+)$/m, name).replaceAll('{args[0]}', 'sample');
+    const route = new RegExp(pattern);
+    for (const suffix of ['uploads', `uploads/${hash}`]) assert.ok(route.test(`/w/sample/v2/${suffix}`), `${name}: ${suffix}`);
+    for (const suffix of ['uploads/', 'uploads/abc', `uploads/${hash}/`, `uploads/${hash}/extra`]) assert.ok(!route.test(`/w/sample/v2/${suffix}`), `${name}: refuses ${suffix}`);
+  }
 });
 
 test('the connector\'s pattern: both front-door files', () => {

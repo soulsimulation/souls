@@ -1,7 +1,7 @@
 // #5979: a floater sits. A Little Martian in a seat rests with its lowest point 80 mm over the seat point, and gets there
 // eased on the take's record and the clock (floaters.ts settled), never by a switch. The frames below are the world's
 // as the take gives them: the floater glides to the seat at its hover, the world moves it to the seat point in one tick
-// at contact (recorded-body.ts: from then on the pose carries the seat, the take's `inSeat`), and back on the rise.
+// at contact (recorded-body.ts: from then on the pose carries the seat, the take's `inSlot`), and back on the rise.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -22,10 +22,10 @@ type E={p:number[];yaw:number;pitch:number;roll:number;activity:string;speed:num
 /** The world's frame at second s: walk to the stand point, a sit (glide over [2, 2.6], in the seat from 2.6), a rise
  *  (still seated to 6.5, glide off over [6.5, 7.1]). `seatFrom`: when the seat's height reached the page (late). */
 function frame(s:number,seatFrom=2):E{
- const inSeat=s>=2.6&&s<6.5,sitting=s>=2&&s<6;
+ const inSlot=s>=2.6&&s<6.5,sitting=s>=2&&s<6;
  const x=s<2?1+(2-Math.min(Math.max(s,1),2)):s<2.6?1-(s-2)/0.6*0.55:s<6.5?0.45:s<7.1?0.45+(s-6.5)/0.6*0.55:1;
- const state:Record<string,unknown>={inSeat,...(s>=2?{seatMove:s<6?SIT:RISE}:{}),...(sitting&&s>=seatFrom?{seatHeight:SEAT}:{})};
- return {p:[x,inSeat?FLOOR:FLOOR+LIFT,-3],yaw:0,pitch:0,roll:0,activity:sitting?'sit':'idle',speed:0,state};
+ const state:Record<string,unknown>={inSlot,...(s>=2?{seatMove:s<6?SIT:RISE}:{}),...(sitting&&s>=seatFrom?{seatHeight:SEAT}:{})};
+ return {p:[x,inSlot?FLOOR:FLOOR+LIFT,-3],yaw:0,pitch:0,roll:0,activity:sitting?'sit':'idle',speed:0,state};
 }
 function view(){
  const v=new FloaterView(new THREE.Group(),{baseUrl:'/world-assets/littlemartians/characters',loader:{loadAsync:()=>new Promise(()=>{})} as never});
@@ -80,14 +80,14 @@ test('A3: a seek into the sit draws what playing through to it draws',()=>{
 
 test('A4: a standing, walking, riding or sleeping floater keeps its hover',()=>{
  const body={family:'floater' as const,radius:.35,hoverHeight:1.45};
- for(const e of [{activity:'idle',state:{}},{activity:'walk',state:{}},{activity:'ride',state:{inSeat:false}},{activity:'walk',state:{seatMove:SIT}}])
+ for(const e of [{activity:'idle',state:{}},{activity:'walk',state:{}},{activity:'ride',state:{inSlot:false}},{activity:'walk',state:{seatMove:SIT}}])
   assert.equal(settled(body,e,us(9)).hoverHeight,1.45,e.activity);
  for(const standingFraction of [0,0.5,1])
   assert.equal(settled(body,{activity:'sleep',state:{sleepPose:{standingFraction}}}).hoverHeight,0.35+0.15+(1.45-0.35-0.15)*standingFraction);   // as before #5979
 });
 
-test('a take without inSeat (an older take) is drawn seated while its activity sits, with no easing',()=>{
- const body={family:'floater' as const,radius:.35,hoverHeight:1.45},{inSeat:_,...old}=frame(2.3).state;
+test('a take without inSlot (an older take) is drawn seated while its activity sits, with no easing',()=>{
+ const body={family:'floater' as const,radius:.35,hoverHeight:1.45},{inSlot:_,...old}=frame(2.3).state;
  assert.ok(Math.abs(settled(body,{activity:'sit',state:old},us(2.3)).hoverHeight-(SEAT+0.43))<1e-9);
  assert.equal(settled(body,{activity:'idle',state:{seatMove:RISE}},us(6.7)).hoverHeight,1.45);
 });
@@ -95,7 +95,7 @@ test('a take without inSeat (an older take) is drawn seated while its activity s
 // The same sit and rise as the page gets it: the world's samples (the floater glides to the seat at its hover, the
 // world puts it on the seat point in one tick, and lifts it back to its hover in one tick at the rise's contact),
 // through the v2 page's takes (takes.ts chunkOf) and their replay between ticks (replay.ts sampleTake), as LiveWorld
-// draws them. The take blends the track over that one tick, so its `inSeat` is blended the same way.
+// draws them. The take blends the track over that one tick, so its `inSlot` is blended the same way.
 const MM=1000,S0:[number,number,number]=[1000,FLOOR*MM+LIFT*MM,-3000],Q:[number,number,number]=[450,FLOOR*MM,-3000];
 const hover=(p:readonly number[]):[number,number,number]=>[p[0],FLOOR*MM+LIFT*MM,p[2]];
 const mix=(a:readonly number[],b:readonly number[],u:number)=>a.map((x,i)=>x+(b[i]-x)*u) as [number,number,number];
@@ -134,10 +134,10 @@ test('A2 through the take: a floater\'s sit and rise drawn at 60 fps from the ta
  v.dispose();
 });
 
-test('the take\'s inSeat is 0 or 1 at its ticks and blends only over the tick the world moves the body',()=>{
- const at=taken(floaterBody()),inSeat=(s:number)=>at(s).state.inSeat;
- for(const s of [1.5,2.5,6.5,7])assert.equal(inSeat(s),0,`${s}`);
- for(const s of [2.6,4,6.45])assert.equal(inSeat(s),1,`${s}`);
- assert.ok(Math.abs((inSeat(2.575) as number)-0.5)<1e-9);
- assert.ok(Math.abs((inSeat(6.475) as number)-0.5)<1e-9);
+test('the take\'s inSlot is 0 or 1 at its ticks and blends only over the tick the world moves the body',()=>{
+ const at=taken(floaterBody()),inSlot=(s:number)=>at(s).state.inSlot;
+ for(const s of [1.5,2.5,6.5,7])assert.equal(inSlot(s),0,`${s}`);
+ for(const s of [2.6,4,6.45])assert.equal(inSlot(s),1,`${s}`);
+ assert.ok(Math.abs((inSlot(2.575) as number)-0.5)<1e-9);
+ assert.ok(Math.abs((inSlot(6.475) as number)-0.5)<1e-9);
 });

@@ -96,7 +96,7 @@ async function bootLauncher(dir, run) {
   writeFileSync(join(ldata, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', worlds: [{ slug: SLUG, name: 'Viewers bench', template: TEMPLATE, port: null, createdAt: 0, unlisted: true }] }, null, 2) + '\n');
   const env = { ...process.env, SIM_UNWATCHED_PACE: '1', SIM_WORLD_IDLE_EXIT_MIN: '0', SIM_PREWARM: '0' };
   for (const k of Object.keys(env)) if (k.startsWith('EDGE_EYES') || /KEY|TOKEN|SECRET/.test(k)) delete env[k];
-  const args = [join(ROOT, 'tools/world-launcher/launcher.mjs'), '--old-engine', '--port', String(PORT), '--data', ldata, '--range', `${PORT + 1}-${PORT + 2}`, '--public-origin', `http://localhost:${PORT}`,
+  const args = [join(ROOT, 'tools/world-launcher/launcher.mjs'), '--port', String(PORT), '--data', ldata, '--range', `${PORT + 1}-${PORT + 2}`, '--public-origin', `http://localhost:${PORT}`,
     '--mars-web', MARS_WEB, '--eager', '1', '--max-running', '1', '--sleep-ms', '0'];
   const child = spawn(process.execPath, args, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   run.launcher = { child, ldata };

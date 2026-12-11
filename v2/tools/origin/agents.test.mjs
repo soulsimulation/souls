@@ -19,7 +19,7 @@ test('the front door sends every agent path to the relay on 7330; the page and i
   const agents = matcher('agents');
   assert.equal(upstream('agents'), '7330');
   for (const base of ['/w/eden', '/w/new-town']) {
-    for (const path of ['v2/ws', 'v2/creator-token', 'v2/creator-upload', 'v2/creator-edit', 'v2/creator-helper', 'v2/entries', 'v2/kinds', `v2/uploads/1220${'ab'.repeat(32)}`]) assert.ok(agents.test(`${base}/${path}`), `${base}/${path} reaches the relay`);
+    for (const path of ['v2/ws', 'v2/creator-token', 'v2/creator-upload', 'v2/creator-edit', 'v2/creator-helper', 'v2/entries', 'v2/kinds', 'v2/uploads', `v2/uploads/1220${'ab'.repeat(32)}`]) assert.ok(agents.test(`${base}/${path}`), `${base}/${path} reaches the relay`);
     for (const path of ['v2/uploads/abc', `v2/uploads/1220${'ab'.repeat(32)}/x`, 'v2/uploads/']) assert.ok(!agents.test(`${base}/${path}`), `${base}/${path} is no upload`);
     for (const path of ['', 'views/world.json', 'eden.mjs', 'v1/config']) assert.ok(!agents.test(`${base}/${path}`), `${base}/${path} stays with today's launcher`);
   }
@@ -167,6 +167,7 @@ test('#6471 A4: a creator lists its world\'s uploads and removes one through the
     assert.equal(listed.status, 200, base);
     assert.deepEqual(await listed.json(), { method: 'GET', url: '/v2/uploads', auth: 'Bearer creator-x' });
     assert.equal(listed.headers.get('cache-control'), 'no-store', 'the list is never cached');
+    assert.equal((await fetch(`http://127.0.0.1:${port}${base}/v2/uploads/`, { headers: auth })).status, 404, 'no trailing-slash listing route');
     const removed = await fetch(`http://127.0.0.1:${port}${base}/v2/uploads/${hash}`, { method: 'DELETE', headers: auth });
     assert.equal(removed.status, 200, base);
     assert.deepEqual(await removed.json(), { method: 'DELETE', url: `/v2/uploads/${hash}`, auth: 'Bearer creator-x' });

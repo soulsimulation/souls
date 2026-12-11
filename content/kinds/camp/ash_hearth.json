@@ -92,6 +92,6 @@
   },
   "card": { "text": "card", "category": "camp", "synonyms": ["fireplace", "grate"] },
   "howtos": {
-    "clear": { "text": "howto_clear", "steps": [{ "form": "clear_ash" }, { "form": "light" }] }
+    "clear": { "text": "howto_clear", "steps": [{ "form": "clear_ash", "args": { "amount": 4 } }, { "form": "light" }] }
   }
 }
