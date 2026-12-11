@@ -681,4 +681,19 @@ fn cancelled_lift_callback_preserves_a_replacement_pending_request() {
         "the old callback must not discard the replacement request"
     );
     c.engine.ready_current(&current).unwrap();
+    apply(&mut c.world, current.effects.clone());
+    c.engine
+        .part_written(&current, true, 1_100_000, c.world.tree());
+    c.commit();
+    assert!(!c.engine.waits(replacement.id));
+    let load = c
+        .world
+        .tree()
+        .node(c.world.tree().handle(crate_id()).unwrap())
+        .unwrap();
+    assert_eq!(
+        (load.parent(), load.slot()),
+        (Some(c.crew), Some(sim::activity::carry::SLOT)),
+        "the fresh request commits after the stale callback without losing support"
+    );
 }
