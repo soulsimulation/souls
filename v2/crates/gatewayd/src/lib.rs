@@ -173,6 +173,30 @@ pub struct Gateway {
 
 type Watchers = BTreeMap<u64, (Vec<Vec<u8>>, mpsc::Sender<String>)>;
 
+/// An owner's initial presence snapshot, followed by later mailbox frames. The
+/// snapshot does not compete with changes and replies for the bounded live queue.
+pub struct WatchedMail {
+    initial: std::vec::IntoIter<String>,
+    changes: mpsc::Receiver<String>,
+}
+
+impl WatchedMail {
+    pub async fn recv(&mut self) -> Option<String> {
+        match self.initial.next() {
+            Some(frame) => Some(frame),
+            None => self.changes.recv().await,
+        }
+    }
+
+    #[cfg(test)]
+    fn try_recv(&mut self) -> Result<String, mpsc::error::TryRecvError> {
+        match self.initial.next() {
+            Some(frame) => Ok(frame),
+            None => self.changes.try_recv(),
+        }
+    }
+}
+
 /// The close code a socket gets when the gateway stops for an upgrade: 1012, Service Restart. The client reconnects
 /// after a random wait, resumes by cursor and sends again every intent it has no answer for.
 pub const RESTART: u16 = 1012;
@@ -717,19 +741,27 @@ impl Gateway {
         }
     }
 
-    /// W10: a view socket watches the messages of `grants`; its number, and the queue its text frames arrive on.
-    /// The queue starts with whether each grant's agent is connected now (`mailbox::agent`); each change follows.
-    pub fn watch(&self, grants: &[Grant]) -> (u64, mpsc::Sender<String>, mpsc::Receiver<String>) {
+    /// W10: a view socket watches the messages of `grants`; its number, reply sender and incoming frames.
+    /// Every grant's current presence (`mailbox::agent`) precedes later changes, including after a page reload.
+    pub fn watch(&self, grants: &[Grant]) -> (u64, mpsc::Sender<String>, WatchedMail) {
         let (tx, rx) = mpsc::channel(OUTBOUND);
         // the state is read and the socket registered under the hub's lock, so no change falls between them
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        for g in grants.iter().take(OUTBOUND / 2) {
-            let _ = tx.try_send(self.presence(&hub, *g));
-        }
+        let initial = grants
+            .iter()
+            .map(|g| self.presence(&hub, *g))
+            .collect::<Vec<_>>();
         let mut w = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
         let n = w.keys().next_back().map_or(1, |n| n + 1);
         w.insert(n, (grants.iter().map(|g| g.key()).collect(), tx.clone()));
-        (n, tx, rx)
+        (
+            n,
+            tx,
+            WatchedMail {
+                initial: initial.into_iter(),
+                changes: rx,
+            },
+        )
     }
 
     /// W10: what a watching view socket may see changed (its token was renewed for other grants); a grant new to it
