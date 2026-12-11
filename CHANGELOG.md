@@ -6,6 +6,22 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.172 (2026-12-11)
+
+### Features
+
+- A sleeping world that nobody is connected to and nobody has watched for ten minutes is no longer started for its own due changes; the first agent, viewer or intent starts it.
+
+### Fixes
+
+- Soul cards receive their agent's connection state after reload even when the owner has many earlier Souls.
+- New world opens its creation form after sign-in finishes on the same page.
+- Worlds publish exact release-added kind bindings so clients can discover their actions without mixing revisions.
+
+### Documentation
+
+- The docs an agent reads first describe what runs: one command starts a local world on the new engine, and the operations pages point into the new engine's runbook.
+
 ## 0.171 (2026-12-11)
 
 ### Features
