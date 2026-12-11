@@ -175,15 +175,20 @@ export async function catalog(seat) {
 }
 
 /** Back to standing, empty-handed, in nothing. */
-async function settle(seat) {
+export async function settle(seat, wait = {}) {
   await seat.cli('stop');
   const look = await seat.cli('look');
-  if (!/^standing/.test(String(look.doing ?? 'standing'))) await seat.cli('act', 'rise', '--wait');
-  for (const line of look.in ?? []) {
-    const id = /leave ([0-9a-f]{32}-\d+)/.exec(String(line))?.[1];
-    if (id) await seat.cli('leave', id);
+  const memberships = (l) => [...new Set([...(l.in ?? []), ...(l.to_join ?? [])]
+    .flatMap((line) => [...String(line).matchAll(/leave ([0-9a-f]{32}-\d+)/g)].map((m) => m[1])))];
+  if (!/^standing/.test(String(look.doing ?? 'standing'))) await finish(seat, await seat.cli('act', 'rise', '--wait'), wait);
+  for (const id of memberships(look)) await finish(seat, await seat.cli('leave', id), wait);
+  for (const held of heldIds(look.holding)) await finish(seat, await seat.cli('set-down', held, 'here'), wait);
+  const after = await seat.cli('look');
+  const empty = after.holding === 'nothing' || Array.isArray(after.holding) && after.holding.length === 0;
+  if (after.ok === false || after.hang || !empty || memberships(after).length
+    || typeof after.doing !== 'string' || !/^standing/.test(after.doing)) {
+    throw new Error('cleanup incomplete: the Soul is not confirmed standing, empty-handed and out of activities');
   }
-  for (const held of heldIds(look.holding)) await seat.cli('set-down', held, 'here');
 }
 
 /** The ids of what `look` says the Soul holds (`nothing`, or [{id, name, kind}]). */
@@ -468,8 +473,13 @@ export async function tryKind(seat, k, catalogNearest, { entry = null, team = [s
     const row = await tried(act, true);
     rows.push(row.result === 'done' ? row : { ...row, firstCode: first.code ?? first.why });
   }
-  for (const other of team.slice(1)) if (arrived.has(other.name)) await settle(other);
-  await settle(seat);
+  for (const who of team.filter((s) => arrived.has(s.name))) {
+    try { await settle(who); } catch (e) {
+      // Keep this kind's receipts, but never let a dirty seat contaminate the next kind.
+      who.quarantined = true;
+      rows.push({ ...base, seat: who.name, act: '(cleanup)', result: 'defect', why: 'cleanup-incomplete', reason: String(e.message) });
+    }
+  }
   const notes = [...(!byWords ? [`find "${words}" names no ${k.kind}`] : []), ...(!named ? [`find "${thing.name}" does not name it`] : [])];
   for (const r of rows) {
     if (walked.result !== 'done') r.walk = walked.why === 'hang' ? 'hang' : walked.code ?? walked.why;
@@ -570,10 +580,11 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: 
     // Kinds one Soul can set up, each Soul taking the next; then those whose entry asks for more, a team at a time.
     const needs = (k) => soulsNeeded(entries.get(k.kind));
     const many = queue.filter((k) => needs(k) > 1), single = queue.filter((k) => needs(k) === 1);
-    await Promise.all(seats.map(async (seat) => { for (let k; (k = single.shift());) await one([seat], k); }));
+    await Promise.all(seats.map(async (seat) => { for (let k; !seat.quarantined && (k = single.shift());) await one([seat], k); }));
     const size = Math.min(seats.length, Math.max(1, ...many.map(needs)));
-    const teams = Array.from({ length: Math.floor(seats.length / size) }, (_, i) => seats.slice(i * size, (i + 1) * size));
-    await Promise.all(teams.map(async (team) => { for (let k; (k = many.shift());) await one(team, k); }));
+    const available = seats.filter((s) => !s.quarantined);
+    const teams = Array.from({ length: Math.floor(available.length / size) }, (_, i) => available.slice(i * size, (i + 1) * size));
+    await Promise.all(teams.map(async (team) => { for (let k; !team.some((s) => s.quarantined) && (k = many.shift());) await one(team, k); }));
     rows.sort((a, b) => a.kind.localeCompare(b.kind) || a.act.localeCompare(b.act));
     return { rows, summary: summary(rows), ms: Date.now() - t0, catalog: all, set };
   } finally {

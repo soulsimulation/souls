@@ -2,6 +2,42 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { judge, kindWords, markdown, offerTogether, summary, RULES } from './every-act.mjs';
 
+test('settle waits for set-down completion and reads back empty hands', async () => {
+  const { settle } = await import('./every-act.mjs');
+  const calls = []; let looks = 0, receipts = 0;
+  const seat = { cli: async (...a) => {
+    calls.push(a);
+    if (a[0] === 'look') return { doing: 'standing', holding: looks++ ? [] : [{ id: 'held-1' }] };
+    if (a[0] === 'set-down') return { stillRunning: true, sequence: 7, phase: 'running' };
+    if (a[0] === 'receipt') return { receipt: { answers: ++receipts === 1 ? [{ answer: 'accepted' }] : [{ answer: 'receipt' }] } };
+    return { ok: true };
+  } };
+  await settle(seat, { every: 1 });
+  assert.equal(receipts, 2);
+  assert.deepEqual(calls.at(-1), ['look']);
+});
+
+test('settle refuses to reuse a seat after a refused or still-held set-down', async () => {
+  const { settle } = await import('./every-act.mjs');
+  const seat = { cli: async (cmd) => cmd === 'look'
+    ? { doing: 'standing', holding: [{ id: 'held-1' }] }
+    : { phase: 'refused', code: 'no_room', detail: 'no landing here' } };
+  await assert.rejects(settle(seat), /cleanup incomplete/);
+  await assert.rejects(settle({ cli: async () => ({}) }), /cleanup incomplete/, 'missing state is not confirmed cleanup');
+});
+
+test('settle reads activity departures from the published to_join line', async () => {
+  const { settle } = await import('./every-act.mjs');
+  const id = 'a'.repeat(32) + '-1'; let looks = 0; const left = [];
+  const seat = { cli: async (...a) => {
+    if (a[0] === 'look') return { doing: 'standing', holding: [], to_join: looks++ ? [] : [`to go: \`leave ${id}\``] };
+    if (a[0] === 'leave') left.push(a[1]);
+    return { phase: 'done' };
+  } };
+  await settle(seat);
+  assert.deepEqual(left, [id]);
+});
+
 test('kindWords: a kind as an agent says it', () => {
   assert.equal(kindWords('eden:floor_lamp'), 'floor lamp');
   assert.equal(kindWords('core:bench-seat'), 'bench seat');
@@ -147,11 +183,12 @@ test('#6217: an activity played at a kind is offered to the second Soul, which j
 
  test('one-use mode stops only after found success and retains earlier refusals', async () => {
   const { tryKind } = await import('./every-act.mjs');
-  const exercise = async ({ found = true, success = true, stopAfterSuccess = true } = {}) => {
+  const exercise = async ({ found = true, success = true, stopAfterSuccess = true, dirty = false } = {}) => {
     const calls = [], thing = { id: 'test-1', kind: 'test:widget', name: 'widget' };
     const seat = { name: 'Test', cli: async (...words) => {
       if (words[0] === 'find') return { found: found ? [thing] : [] };
       if (words[0] === 'inspect') return { offers: ['first', 'second', 'third'].map(name => ({ name })) };
+      if (words[0] === 'look') return { doing: 'standing', holding: dirty ? [{ id: 'held-1' }] : 'nothing' };
       if (words[0] === 'act') {
         const act = words[1].split(':')[0];
         if (act !== 'walk') calls.push(act);
@@ -160,12 +197,16 @@ test('#6217: an activity played at a kind is offered to the second Soul, which j
       return {};
     }};
     const rows = await tryKind(seat, { kind: thing.kind, offers: ['first', 'second', 'third'] }, thing, { stopAfterSuccess });
-    return { calls, rows };
+    return { calls, rows, quarantined: seat.quarantined };
   };
   const fast = await exercise();
   assert.deepEqual(fast.calls, ['first', 'second']);
   assert.equal(fast.rows.find(r => r.act === 'first').result, 'refused');
   assert.equal(fast.rows.find(r => r.act === 'second').result, 'done');
+  const dirty = await exercise({ dirty: true });
+  assert.equal(dirty.quarantined, true);
+  assert.equal(dirty.rows.find(r => r.act === 'second').result, 'done', 'retain completed action evidence');
+  assert.equal(dirty.rows.at(-1).why, 'cleanup-incomplete');
   for (const options of [{ found: false }, { success: false }, { stopAfterSuccess: false }]) {
     const result = await exercise(options);
     assert.ok(result.calls.includes('third'), JSON.stringify(options));
