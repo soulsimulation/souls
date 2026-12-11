@@ -63,7 +63,7 @@ async function pageOn(page, dir, log) {
   return {
     still: (file) => canvas.screenshot({ path: file }),
     /** A2 (#6484): the tune rows the page hears now (thing, row, piece, link ends, gain) and the notes it scheduled. */
-    sound: () => tab.evaluate(() => { const s = window.__edenSound; s?.unlock?.(); const st = s?.state?.(); return { ctx: st?.ctx ?? null, rows: st?.tunes?.rows ?? [], notes: s?.tuneLog?.() ?? [] }; }),
+    sound: () => tab.evaluate(() => { const s = window.__edenSound; s?.unlock?.(); const st = s?.state?.(); return { ctx: st?.ctx ?? null, rows: st?.tunes?.rows ?? [], notes: s?.tuneLog?.() ?? [], diag: globalThis.__diag6832 ?? null }; }),
     /** Frames the page drew per second over 2 s: a reading under 55 is a page too slow to measure timing on. */
     fps: () => tab.evaluate(() => new Promise((ok) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else ok(Math.round((n * 1000) / (performance.now() - t0))); }; requestAnimationFrame(f); })),
     async close() { const v = tab.video(); await ctx.close(); await browser.close(); return v ? v.path() : null; },
@@ -116,13 +116,19 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
     await sleep(3000);
     const control = { line: probe, bystanderHeard: await heard(seats[BYSTANDER], probe) };
     log(`check: the bystander heard the leader's first line at the door: ${control.bystanderHeard}`);
-    // the players: sit at (or take up) an instrument and play it, each act to its end, then join the band
+    // the players: sit at (or take up) an instrument and play it, each act to its end
     await Promise.all(PLAYERS.map(async (p, k) => {
       const seat = seats[k], thing = await find(seat, p.words, p.kind);
       const row = { seat: seat.name, instrument: p.kind, id: thing?.id ?? null, acts: [] };
       for (const a of p.acts) row.acts.push({ act: a, ...(await ended(seat, await seat.cli('act', `${a}:${thing?.id}`, '--wait'))) });
-      row.join = await seat.cli('join', band.id, 'player');
       out.players[k] = row;
+    }));
+    // #6832: before anyone joins, each instrument played alone is heard playing its own tune rows
+    if (tab) { await tab.sound(); await sleep(3000); out.solo = await tab.sound(); log(`sound, played alone: ${JSON.stringify(out.solo.rows)}`); }
+    // then each joins the band
+    await Promise.all(PLAYERS.map(async (p, k) => {
+      const seat = seats[k], row = out.players[k];
+      row.join = await seat.cli('join', band.id, 'player');
       log(`${seat.name}: ${p.kind} ${JSON.stringify(row.acts)} join ${row.join.ok}`);
     }));
     const lead = seats[LEADER];

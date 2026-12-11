@@ -27,7 +27,7 @@ import { kettleHeat, type WorldModel } from '@souls/world-compiler';
 import { accompanistOf, crackle, drumHits, PIANO_FADE, PIECE_COUNT, pianoEndAt, pianoNotes, pianoReadyAt, pieceNotes, recordNotes, sungNotes, type Accompanist } from '../../../../mars/viewer/app/engine-view/piano-score.ts';
 import { RADIO_STATIONS, stationEvents, TUNE, type RadioEvent } from './radio-stations.ts';
 import { makeSinger, micChain, type Singer } from './voice.ts';
-import { looks as lookTable, pickTune, tuneNotes, type Tune } from '../../../../packages/form-rules/src/looks.ts';
+import { looks as lookTable, pickTune, tuneNotes, type LookRow, type Tune } from '../../../../packages/form-rules/src/looks.ts';
 import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' };
 import { ambienceAt, condition, danceAudible, danceHits, endsGain, givesWay, pieceOf, tableOf, tuneEnds, distanceTo, emittersOf, exposureAt, falloff, isDanceFloor, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
@@ -119,25 +119,33 @@ let tuneNear = false;
 /** #6484: the tune rows heard this tick (thing, row, piece, how many link ends: null when it plays at the thing) and the notes scheduled, newest last. */
 let tuneRows: { id: string; row: number; piece: string; ends: number | null; gain: number }[] = [];
 const tuneLog: { key: string; onset_us: number; midi: number }[] = [];
-const tuneEmitter = (e: Emitter) => e.spec.kind === 'music' && (e.spec.tune !== undefined || e.spec.mood !== undefined);
+const tuneEmitter = (e: Emitter) => e.spec.kind === 'music' && (e.spec.tune !== undefined || e.spec.mood !== undefined || e.spec.tune_from !== undefined);
 function playTunes(host: Host, x: number, y: number, z: number) {
   tuneNear = false; tuneRows = [];
   const nowS = host.worldSeconds, model = host.layer.model; if (typeof nowS !== 'number' || !ctx || !master || !model) return;
   const now = Math.round(nowS * 1e6), playing = new Set<string>(), seen = new Set<string>();
-  // #6484: a row that names a link is heard at that link's ends; a thing held by a body at such an end gives way to it
-  const E = linkEnds(), things = [...new Set(objects.filter(tuneEmitter).map((e) => e.id.split('#')[0]))];
+  // #6484: a row that names a link is heard at that link's ends; a thing held by a body at such an end gives way to it.
+  // #6832: a thing's table and state are the world's (its kind's published entry, its node's fields) wherever the page
+  // knows them, whatever draws it (a library def, a model carries none); else its def's, as the old engine's are.
+  const E = linkEnds(), drawn = new Map<string, Emitter>();
+  for (const e of objects) { const id = e.id.split('#')[0]; if (tuneEmitter(e) && !drawn.has(id)) drawn.set(id, e); }
+  const things = [...new Set([...drawn.keys(), ...(E?.sounders?.() ?? [])])], published = new Map(things.map((id) => [id, E?.looks?.(id) ?? null]));
   const defOf = (id: string) => { const ent = model.entities.get(id); return ent ? model.resolvedDef(ent.def) : undefined; };
-  const ends = E ? tuneEnds(things, (id) => tableOf(defOf(id)), E) : new Set<string>();
-  for (const e of objects) {
-    const id = e.id.split('#')[0]; if (!tuneEmitter(e) || seen.has(id)) continue; seen.add(id);
-    const ent = model.entities.get(id), def = ent && model.resolvedDef(ent.def); if (!ent || !def) continue;
-    const state = { ...e.state, ...ent.state } as Record<string, boolean | number | string>, yields = !!E && givesWay(id, ends, E);
-    const values = (f: string) => (def.state as Record<string, { values?: string[] }> | undefined)?.[f]?.values;
-    for (const [i, h] of (Object.values(lookTable({ table: tableOf(def), state })).flatMap((p) => p.sounds ?? [])).entries()) {
+  const tableAt = (id: string) => (published.get(id)?.table as LookRow[] | undefined) ?? tableOf(defOf(id));
+  const ends = E ? tuneEnds(things, tableAt, E) : new Set<string>();
+  (globalThis as unknown as { __diag6832?: unknown }).__diag6832 = { facts: !!E, sounders: E?.sounders?.() ?? null, things: things.map((id) => ({ id, w: published.get(id) ? { state: published.get(id)!.state, rows: published.get(id)!.table.length, at: published.get(id)!.at } : null, drawn: drawn.has(id) })), ends: [...ends] };
+  for (const id of things) {
+    if (seen.has(id)) continue; seen.add(id);
+    const w = published.get(id), e = drawn.get(id), ent = model.entities.get(id), def = ent && model.resolvedDef(ent.def);
+    if (!w && (!e || !ent || !def)) continue;
+    const state = (w ? w.state : { ...e!.state, ...ent!.state }) as Record<string, boolean | number | string>, yields = !!E && givesWay(id, ends, E);
+    const values = w ? w.values : (f: string) => (def!.state as Record<string, { values?: string[] }> | undefined)?.[f]?.values;
+    const here = (r: number, v: number) => (w?.at ? falloff(Math.hypot(w.at[0] - x, w.at[1] - y, w.at[2] - z), r, v) : e ? falloff(distanceTo(e, x, y, z), r, v) : 0);
+    for (const [i, h] of (Object.values(lookTable({ table: tableAt(id), state })).flatMap((p) => p.sounds ?? [])).entries()) {
       if (h.sound !== 'tune' || (yields && h.link === undefined)) continue;
       const piece = pieceOf(h, state, values, TUNES, (mood) => pickTune(TUNES, mood, id)); if (!piece) continue;
       const at = h.link !== undefined && E ? E.ends(id, h.link) : null, radius = h.reach_mm / 1000, volume = h.volume_permille / 1000;
-      const key = `${id}:${i}`, g = endsGain(at, E!, x, y, z, radius, volume) ?? falloff(distanceTo(e, x, y, z), radius, volume); playing.add(key);
+      const key = `${id}:${i}`, g = endsGain(at, E!, x, y, z, radius, volume) ?? here(radius, volume); playing.add(key);
       tuneRows.push({ id, row: i, piece: 'tune' in piece ? piece.tune.id : piece.record, ends: at?.length ?? null, gain: +g.toFixed(3) });
       if (g <= 0.001) continue;
       tuneNear = true;
