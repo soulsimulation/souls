@@ -5,9 +5,9 @@
 #
 #   tools/test-harness/one-validation.sh <outDir> [--baseline <tree at the previous production source>] [--skip V5,V8,…]
 #
-# Optional defaults: SUITE_BASELINE and SUITE_DESCRIPTORS; --baseline overrides SUITE_BASELINE.
+# Optional default: SUITE_BASELINE; --baseline overrides it.
 # Ports: 5400–5449 only (port-remap moves Codex-era 4930–4969 test ports to 5400–5439, one step at a time).
-# Never touches 4930–4970/4986/4987. Production data is only ever copied read-only (V8). Chrome steps take the lease.
+# Never touches 4930–4970/4986/4987. Chrome steps take the lease.
 # Steps run strictly one after another, so at most one heavy job is ever running.
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -18,7 +18,6 @@ while [ $# -gt 0 ]; do case "$1" in --baseline) BASELINE="$2"; shift;; --skip) S
 mkdir -p "$OUT"; SUM="$OUT/SUMMARY.tsv"; echo -e "step\texit\tseconds\tlog" > "$SUM"
 export SUITE_COVERAGE_DIR="$OUT"
 REMAP="--import=$ROOT/tools/test-harness/port-remap.mjs"
-DESCRIPTORS="${SUITE_DESCRIPTORS:-<team>/pm-integration/auth-account-20261009/runtime-modern-context-prep-001}"
 cd "$ROOT" || exit 1
 # Fan-out (modal_suite.py runs step groups in separate containers, then merges SUMMARY rows and logs):
 #   SUITE_ONLY=V1-types,V3-packages,…  run only these steps (rows for nothing else); the cheap V2 builds still run
@@ -132,7 +131,8 @@ kill $P3 2>/dev/null; sleep 3
 # the God modal (B8, the rewritten launcher e2e): Connect, pairing, a command acked, undo/redo, weather, Forsake; own launcher
 step V7-god-modal 900 node tools/god-skill/e2e/launcher.mjs --port 5445 --range 5446-5447 --web "$ROOT/.lane/web-worlds" --mars-web "$ROOT/.lane/mars-web" --out "$OUT/V7-god-modal"
 fi
-# V8 old-world data safety: production histories copied READ-ONLY, booted check-only on the baseline and on HEAD
-step V8-history-boot 3600 node tools/test-harness/history-boot-compare.mjs --descriptors "$DESCRIPTORS" --baseline "$BASELINE" --candidate "$ROOT" --out "$OUT/V8-history" --worlds mars,littlemartians,eden
+# V8 old-world data safety booted production histories on the old world servers (tools/core), which went with #7806:
+# the step is recorded as skipped (release-gate.mjs reads V8 as SKIP).
+if want V8-history-boot; then echo -e "V8-history-boot\tSKIP\t0\t-" >> "$SUM"; fi
 
 echo; echo "== SUMMARY ($SUM)"; column -t -s $'\t' "$SUM"; echo "leftover listeners in 5400-5449:"; busy

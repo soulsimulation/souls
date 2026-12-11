@@ -175,7 +175,9 @@ export function newEngineModules({ log = () => {} } = {}) {
         }
         if (message) words = words.map((x) => x.replaceAll('{id}', message));
         const bound = bindPrev(words, prev);
-        if (bound.error) { note({ message, step: words, error: bound.error }); return { error: bound.error }; }
+        // #7806: a find that found nothing is the step's failure, said in the client's own words, not a binding error
+        const empty = bound.error && Array.isArray(prev?.found) && !prev.found.length ? `find found nothing${prev.note ? `: ${prev.note}` : ''}` : null;
+        if (bound.error) { note({ message, step: words, error: empty ?? bound.error }); return { error: empty ?? bound.error }; }
         // the verb the find this act follows asked for (`--verb`), read as the found thing's offer of that name
         const asked = prev?.askedVerb ?? null;
         words = await Promise.all(bound.args.map(async (w) => (w.startsWith('?') ? (await placeIn(v2, w.slice(1)))?.id ?? w : w.startsWith('!') ? offerOf(v2, w.slice(1), asked) : w)));
@@ -235,8 +237,9 @@ export function newEngineModules({ log = () => {} } = {}) {
           note({ onboard: true, soul: v2.soul, body: info.body });
           return { ok: !!info.body, soulId: v2.soul, soulName: info.soulName };
         },
+        /** Starts the loop that serves the owner's messages (once); → true while it runs, as the run log reports it. */
         wakeLoop() {
-          if (looping) return; looping = true;
+          if (looping) return looping; looping = true;
           (async () => {
             while (!stopped) {
               const p = await v2.cli('pending').catch(() => null);
@@ -244,6 +247,7 @@ export function newEngineModules({ log = () => {} } = {}) {
               await sleep(1500);
             }
           })();
+          return looping;
         },
         chat: async () => ({ ok: true, skipped: 'a scripted seat takes its owner\'s messages only' }),
         status: async () => ({ ok: true, data: { paired: !!info.soulId } }),

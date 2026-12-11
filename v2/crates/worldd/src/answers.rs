@@ -1024,6 +1024,9 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
 pub type Entries = Vec<(String, replica::rules::json::Value)>;
 
 pub struct Config {
+    /// A debug build's test rendezvous after a part's maps are checked (#7760, [`Config::test_part_checked`]).
+    #[cfg(any(test, debug_assertions))]
+    part_checked: Option<PartCheckHook>,
     pub lineage: Scope,
     pub epoch: u64,
     /// The tick's length (K7: the loop runs at this rate).
@@ -1353,8 +1356,22 @@ pub type Definitions = Vec<Name>;
 pub type Follow = Box<dyn FnOnce(Durable) -> Offer + Send>;
 
 impl Config {
+    /// A debug build's test rendezvous (#7760): `hook` is called with each part checked against the walkers' maps and
+    /// whether it carries prepared maps (false for the off-surface fallback), before the result reaches the clock.
+    /// Release builds have neither this setter
+    /// nor the call.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_part_checked(
+        &mut self,
+        hook: impl Fn(&crate::assembly::Ready, bool) + Send + 'static,
+    ) {
+        self.part_checked = Some(Box::new(hook));
+    }
+
     pub fn new(lineage: Scope, epoch: u64) -> Config {
         Config {
+            #[cfg(any(test, debug_assertions))]
+            part_checked: None,
             lineage,
             epoch,
             tick: Duration::from_millis(50),
@@ -6124,12 +6141,17 @@ impl Clock {
                 beside.filter_map(|(_, leader, follower, _, w)| w.map(|_| (leader, follower))),
             );
             let mut memberships: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
-            for (activity, members) in e.activity_groups() {
+            let groups = e.activity_groups();
+            b.runner
+                .holders(actual_holders(self.replica.tree(), &groups));
+            for (activity, members) in groups {
                 for body in members {
                     memberships.entry(body).or_default().insert(activity);
                 }
             }
             b.runner.activity_memberships(memberships);
+        } else {
+            b.runner.holders(BTreeSet::new());
         }
         let mut ended = b.step(now);
         self.follow_walks.ended(&ended);
@@ -6196,6 +6218,7 @@ impl Clock {
         self.forms
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
+            e.controller_tick = Some(b.runner.tick);
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
@@ -6618,14 +6641,17 @@ impl Clock {
             };
             let (actor, sequence) = (o.actor, o.sequence);
             let r = match (self.engine.as_mut(), self.bodies.as_mut()) {
-                (Some(e), Some(b)) => e.act(
-                    self.replica.tree(),
-                    &mut b.runner.controller,
-                    &mut b.slots,
-                    &b.town,
-                    &a,
-                    now,
-                ),
+                (Some(e), Some(b)) => {
+                    e.controller_tick = Some(b.runner.tick);
+                    e.act(
+                        self.replica.tree(),
+                        &mut b.runner.controller,
+                        &mut b.slots,
+                        &b.town,
+                        &a,
+                        now,
+                    )
+                }
                 _ => Err(Refusal {
                     name: "engine-acts-off",
                     detail: "the world has no rules or no bodies for them".into(),
@@ -8763,6 +8789,15 @@ fn time(e: replica::time::TimeRefusal) -> Refusal {
 /// The mappings a start applies, and the one in force, for its first tick to write (E7b).
 type Publish = (Vec<Mapping>, Mapping);
 
+/// A part's check, seen by a debug build's test ([`Config::test_part_checked`]).
+#[cfg(any(test, debug_assertions))]
+type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
+
+#[cfg(any(test, debug_assertions))]
+fn part_maps_prepared(checked: &Result<Option<PartMaps>, crate::setdown::PartRefusal>) -> bool {
+    matches!(checked, Ok(Some(part)) if part.maps.is_some())
+}
+
 /// The world's time line at a start (E7b, #3516): the first mapping (world time is real time), then each the log
 /// holds; with a rate (`Config::rate`), a new mapping at real time `real0` when the last one's rate differs, on its
 /// line, so world time does not jump. Gives the line, the mapping in force, and what the first tick writes: the
@@ -9449,6 +9484,8 @@ pub fn start<S: Storage + 'static>(
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
                 life.as_ref().map(|_| cfg.main_entry),
                 place_classes,
+                #[cfg(any(test, debug_assertions))]
+                cfg.part_checked.take(),
             )
             .map(|tx| EditQueue {
                 tx,
@@ -10190,6 +10227,7 @@ fn edit_checker(
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
     mut place_classes: Option<crate::place_classes::Served>,
+    #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -10205,6 +10243,10 @@ fn edit_checker(
             let structure = sim::structure::Structure::from_entries(&entries);
             // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
             let mut made_kinds = acts::loaded(&entries);
+            // #7820 A4: actor-to-stand reach for a legal endpoint at a place.
+            let seat_reach = crate::moves::library()
+                .map(|l| crate::edit_places::seat_reach(&l))
+                .unwrap_or(replica::moves::REACH_MOST);
             loop {
                 // The tick whose bodies the job is checked against (S10).
                 let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
@@ -10602,6 +10644,10 @@ fn edit_checker(
                             reason,
                             unsafe_bodies,
                         });
+                        #[cfg(any(test, debug_assertions))]
+                        if let Some(hook) = &part_checked {
+                            hook(&r, part_maps_prepared(&checked));
+                        }
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
                             break;
                         }
@@ -10719,8 +10765,13 @@ fn edit_checker(
                         })
                         .and_then(|mut p| {
                             let kept = p.take_map();
-                            let places =
-                                crate::edit_places::Projection::prepare(&copy, &p, &entries)?;
+                            let (mut places, places_part) =
+                                crate::edit_places::Projection::prepare(
+                                    &copy,
+                                    &p,
+                                    &entries,
+                                    reserved.clone(),
+                                )?;
                             let tree = buildsafe::souls(&copy, &world.kinds);
                             let souls = buildsafe::judged(tree, &snapshot.bodies);
                             // Nothing is placed onto a Soul: not inside a placed thing's bounds (racks, lane C).
@@ -10740,6 +10791,15 @@ fn edit_checker(
                                     )
                                 })
                                 .transpose()?;
+                            // #7820 A4: final stand admission on this batch's geometry, including new doorways.
+                            if let Some(t) = town.on(&copy, ground, false) {
+                                places.passages_after(
+                                    t,
+                                    &places_part,
+                                    maps.as_ref().map(|m| &m.live),
+                                    seat_reach,
+                                )?;
+                            }
                             stages.end(measures::EDIT_MAPS);
                             if let Some(m) = &maps {
                                 let classes = m.live.whole_classes();
@@ -10960,6 +11020,26 @@ fn io(e: std::io::Error) -> Refusal {
         name: "thread",
         detail: e.to_string(),
     }
+}
+
+/// The bodies holding something now (#7756): the current members of each activity (`groups`) its contacts name, while
+/// they are not released. Membership alone holds nothing; a released contact stays in the tree for the page, and a
+/// contact can outlive its member: neither keeps a body from being stepped aside.
+fn actual_holders(tree: &replica::tree::Tree, groups: &[(Id, Vec<Id>)]) -> BTreeSet<Id> {
+    let mut holders = BTreeSet::new();
+    for (activity, members) in groups {
+        if let Some(holds) = engine::holds_on(tree, *activity)
+            && holds.phase != sim::activity::carry::grips::RELEASED
+        {
+            holders.extend(
+                holds
+                    .holds
+                    .iter()
+                    .filter_map(|h| members.contains(&h.body).then_some(h.body)),
+            );
+        }
+    }
+    holders
 }
 
 #[cfg(test)]
@@ -13711,6 +13791,73 @@ pub const MADE_WAY: &str = "souls:made-way";
 mod made_way_tests {
     use super::*;
 
+    #[test]
+    fn actual_holders_exclude_released_and_stale_contacts_and_plain_members() {
+        use sim::activity::carry::grips::{self, Hold, Holds};
+        let mut imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let activity = imported.nodes["world"];
+        let id = |n| Id::new(Scope([0x4c; 16]), n).unwrap();
+        let (holder, departed, member) = (id(1), id(2), id(3));
+        let groups = vec![(activity, vec![holder, member])];
+        assert!(
+            actual_holders(&imported.tree, &groups).is_empty(),
+            "membership is not holding"
+        );
+        let header = import_eden::header(activity, &imported.rules).unwrap();
+        let mut contacts = Holds {
+            load: imported.nodes["building"],
+            phase: grips::HELD.into(),
+            since: 0,
+            until: None,
+            holds: [holder, departed]
+                .into_iter()
+                .map(|body| Hold {
+                    body,
+                    grip: "test".into(),
+                    at: Vec3::ZERO,
+                    hands: [Vec3::ZERO; 2],
+                })
+                .collect(),
+        };
+        for phase in [grips::HELD, grips::RELEASED, grips::CARRY] {
+            contacts.phase = phase.into();
+            let mut envelope = Clock::own(activity, 0);
+            envelope.sequence = imported.tree.next();
+            let effect = Effect {
+                envelope,
+                body: Body::Changes(recs_of(vec![Change::Set {
+                    node: activity,
+                    by: None,
+                    field: grips::F_GRIPS,
+                    to: Value::Map(contacts.fields(activity).unwrap()),
+                }])),
+                events: None,
+                rest: Rest::new(),
+            };
+            imported
+                .tree
+                .apply(&header, &part_of(&header, &[effect]).unwrap())
+                .unwrap();
+            let got = actual_holders(&imported.tree, &groups);
+            if phase == grips::RELEASED {
+                assert!(
+                    got.is_empty(),
+                    "release retains contact data but removes protection"
+                );
+            } else {
+                assert_eq!(
+                    got,
+                    [holder].into(),
+                    "stale departed contact and plain member are not holders"
+                );
+            }
+            assert!(
+                actual_holders(&imported.tree, &[]).is_empty(),
+                "ended activity's contacts are stale"
+            );
+        }
+    }
+
     /// 0.132 A2-3: the entry for a body the world stepped aside names the world as its actor and cause, is on the
     /// body moved, and its event names the body, the walker it made way for, and where it stood and goes.
     #[test]
@@ -14246,6 +14393,17 @@ mod commit_verdict_tests {
         (maps, who)
     }
 
+    #[test]
+    fn part_check_hook_does_not_count_the_off_surface_fallback_as_prepared_maps() {
+        let (part, _) = part_maps(&[Size::Small]);
+        assert!(
+            part.maps.is_none(),
+            "the accepted fallback retains guards without maps"
+        );
+        assert!(!part_maps_prepared(&Ok(Some(part))));
+        assert!(!part_maps_prepared(&Ok(None)));
+    }
+
     /// #7584: at its commit a crew's part refuses a body whose class has no prepared guard (one it took after the
     /// check) by name, `edit.class-unchecked`, as an edit's commit does, naming the body and claiming no unsafe body;
     /// and that refusal is prepared again with the classes as they are, so a landing is never set down unchecked. A body
@@ -14326,3 +14484,7 @@ mod commit_verdict_tests {
 #[cfg(test)]
 #[path = "../tests/setdown_restart/mod.rs"]
 mod setdown_restart_tests;
+
+#[cfg(test)]
+#[path = "../tests/pending_lift_callback/mod.rs"]
+mod pending_lift_callback_tests;

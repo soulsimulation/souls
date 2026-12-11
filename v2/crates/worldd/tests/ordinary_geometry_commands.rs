@@ -30,7 +30,7 @@ use worldd::engine::{Act, Engine, Verb};
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
 const BEAM_SHA: &str = "9318e23b2526064cc0c2ba3bca6f2e0fd1bc2f8dfa1796935ad2b8913664e7d2";
-const ENTRY_SHA: &str = "0d2ec8bbca3ba71eb4dfb8476f0528e22db6fe8d492f8f038c0023f944ef1d09";
+const ENTRY_SHA: &str = "6ac71c65bcaac31a9e9580652a0eb4943b57bb6908898d7b4a3072d850d41e4f";
 // Pinned on main with the entries as they are (#7126). Main 30a18b27 recorded these traces with the 29 Nov entries
 // (rack_upright and rack_upright_12ft at b0e51597, timber_bent at 0bf31d8f): today's code, given those entries, still
 // writes them byte for byte (e0eb061b, 73c8a3b7, 61da40e4, 8de68166). With today's entries only the entry hash at the
@@ -40,11 +40,11 @@ const ENTRY_SHA: &str = "0d2ec8bbca3ba71eb4dfb8476f0528e22db6fe8d492f8f038c0023f
 // a landing is written as its own part; times move by that tick and entries' sequences change. The physical checks
 // above (tracks, release, final state) are unchanged and pass. Before it: 912de397 (rack_upright), 9d0addec (12ft),
 // 61da40e4 (6m), c6825535 (timber_bent).
-// #5453 (#7792) moves every trace again; the physical checks are unchanged and pass. The four lifecycle traces move for
-// one field alone: the lift from rest writes the load's origin (`F_ORIGIN`) in its part. The take/put trace moves for
-// two: the take writes the origin, and the put into the site writes its `F_KEEPS` with its other facts. Each was checked
-// by turning each write off in turn: with neither, every trace is main's again. Before it: a9253aad (rack_upright),
-// e1fb5271 (12ft), 1e8467e5 (6m), 960a2957 (timber_bent), baa6b7a2 (take/put).
+// #7755 moves the uprights' traces: their grips name both hands' offsets (`hand_offsets_mm`), so the entry hash and
+// the hands each carrier is said to hold change. #7792 adds the load's origin to a lift or take from rest, and keeps
+// to the take/put trace's assembly facts. The combined pins retain every physical/contact assertion. Without those
+// origin/keeps writes, the traces match main's pins: 1f33da75 (rack_upright), 4e8244b4 (12ft), a603cccc (6m),
+// 960a2957 (timber_bent), dabe0885 (take/put).
 const MAIN_TRACE_SHA: &str = "0c7c93184458fb16d0b82596df71278b8017f52cb4c59a8da99631ff02cf71a3";
 
 struct Entry {
@@ -64,14 +64,14 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
-        sha: "e597205ecec61e2961e4fc31b0dd0f919492f06b3a20efb6f6fa96a8a769b004",
+        sha: "4141ae8c1a24a580d992361fa34818a431bca881898370b2780eaf3bdede09af",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
         expected_trace_sha: "f85de514fa97b846b74795570092d6b7f40f8c3da93d694d3b71283e2bb412e7",
     },
     Entry {
         label: "rack_upright_6m",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_6m.json"),
-        sha: "a8bd981b7020f4442a9b67f77d546d7184f8deaadb74ea6eea8f66eba76fad21",
+        sha: "4a6812ffb18e8117435ee8c7a8053f10a544f67b4f379b8b111fc8f86428d2dd",
         // Its entry is unchanged since 29 Nov: main's trace then, 61da40e475f9dfad67878ac572013a6f88a429a961c258c2c04c12812f983642.
         expected_trace_sha: "a5ccf4466f34aff7482b79e2fe39d89b70ed22a38014b2d29dd22340e0f9cd89",
     },
@@ -824,13 +824,14 @@ fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
     assert_eq!(w.replayed.len(), 1);
     assert_eq!(w.replayed[0].1.as_deref(), Some("part.grip-out-of-reach"));
     // The approved field12 projection makes the lying upright 0..76 mm high, rather than the old
-    // planar 38..2476 mm band. Existing admission advice can therefore find this nearby ground place.
+    // planar 38..2476 mm band. Existing admission advice can therefore find this nearby ground place. #7755: the
+    // upright authors its pair of hands, so the refusal names the farther one (100 mm beyond the grip's middle).
     let expected_refusal = Value::Array(vec![
         label("rerun-result"),
         Value::Array(vec![
             label("part.grip-out-of-reach"),
             label(
-                "65:4 would stand 1559 mm from its grip, 2307 mm below it; at most 700 mm and 2060 mm; admitted with the crew's node at x=-50 z=-50 mm",
+                "65:4 would stand 1659 mm from its grip, 2307 mm below it; at most 700 mm and 2060 mm; admitted with the crew's node at x=-50 z=-50 mm",
             ),
         ]),
     ]);
@@ -884,7 +885,8 @@ fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
             bytes: ENTRY,
             sha: ENTRY_SHA,
             // Main before the approved projection: 651a910b7aba304f2a1e8e4986d18197fc473ffff7cfc3fa0f35b92cfc7550c1.
-            // This trace differs only in the exact advice asserted above; no output is normalized.
+            // #7755 names the farther hand (1659 mm); the advised place is unchanged. #7792 adds origin and keeps.
+            // No output is normalized; the physical and advice assertions above are unchanged.
             expected_trace_sha: "965124ce862739ecfddbe13b6946683fb6a59fdca94991bcfae452d59dd59912",
         },
         bytes,

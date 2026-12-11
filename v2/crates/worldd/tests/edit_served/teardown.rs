@@ -213,13 +213,13 @@ fn bay_world(d: &Path) -> (String, BTreeMap<String, u64>) {
 }
 
 /// The deck bay's world served, its Souls each on its own connection, and its parts.
-struct Bay {
-    w: Seeded,
-    _s: Served,
-    hands: Vec<Hand>,
+pub(super) struct Bay {
+    pub(super) w: Seeded,
+    pub(super) _s: Served,
+    pub(super) hands: Vec<Hand>,
     slots: BTreeMap<String, u64>,
     bay: Id,
-    frames: [Id; 2],
+    pub(super) frames: [Id; 2],
     low: [Id; 2],
     high: [Id; 2],
     joists: [Id; 3],
@@ -230,7 +230,7 @@ struct Bay {
 }
 
 impl Bay {
-    fn at(dx: i64, dz: i64) -> Vec3 {
+    pub(super) fn at(dx: i64, dz: i64) -> Vec3 {
         v3(
             (testworld::SITE_X + dx) * 1000,
             0,
@@ -238,7 +238,7 @@ impl Bay {
         )
     }
 
-    fn serve(tag: &str, souls: u64) -> Bay {
+    pub(super) fn serve(tag: &str, souls: u64) -> Bay {
         Bay::serve_entries(tag, souls, |_| {})
     }
 
@@ -290,7 +290,7 @@ impl Bay {
         }
     }
 
-    fn ok(&self, got: Got, what: &str) {
+    pub(super) fn ok(&self, got: Got, what: &str) {
         println!("{what}: {got:?}");
         if got.kind != 1 {
             for l in self
@@ -305,25 +305,25 @@ impl Bay {
         }
     }
 
-    fn walk(&mut self, to: &[(usize, Vec3)], what: &str) {
+    pub(super) fn walk(&mut self, to: &[(usize, Vec3)], what: &str) {
         walk_all(&mut self.hands, self.w.ground, to, what);
     }
 
-    fn crew(&mut self, a: usize, others: &[usize]) -> Id {
+    pub(super) fn crew(&mut self, a: usize, others: &[usize]) -> Id {
         crew_of_all(&self.w, &mut self.hands, a, others)
     }
 
-    fn act(&mut self, k: usize, form: &str, c: Id, p: Id) -> Got {
+    pub(super) fn act(&mut self, k: usize, form: &str, c: Id, p: Id) -> Got {
         self.hands[k].act(form, c, BTreeMap::from([(1, p.to_value())]))
     }
 
-    fn leave(&mut self, k: usize, c: Id) {
+    pub(super) fn leave(&mut self, k: usize, c: Id) {
         let got = self.hands[k].act("activity:leave", c, BTreeMap::new());
         self.ok(got, &format!("Soul {} leaves", k + 1));
     }
 
     /// `part:put` into the bay's `slot`, joined to `joins` when given.
-    fn put(&mut self, k: usize, c: Id, slot: &str, joins: Option<&[Id]>) -> Got {
+    pub(super) fn put(&mut self, k: usize, c: Id, slot: &str, joins: Option<&[Id]>) -> Got {
         let mut p = BTreeMap::from([(1, self.bay.to_value()), (2, Value::Uint(self.slots[slot]))]);
         if let Some(j) = joins {
             p.insert(4, Value::Array(j.iter().map(|i| i.to_value()).collect()));

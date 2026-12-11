@@ -8,7 +8,7 @@ import { callModel as realCall, lastJson } from '../lib/claude-p.mjs';
 import { appendJsonl, readJson, writeJson } from '../lib/jsonl.mjs';
 import { sha256 } from '../lib/hash.mjs';
 import { loadRun, projectEvidence, personaTurnsFor, chatExcerpt } from './run.mjs';
-import { runOracles, oracleVetoes } from './oracles.mjs';
+import { runOracles, oracleVetoes, verdictOf } from './oracles.mjs';
 import { providerPolicy } from '../lib/provider-policy.mjs';
 import { scrub } from './filter.mjs';
 import { gather, computeEmergence } from './emergence.mjs';
@@ -61,7 +61,7 @@ export function requestPrompt(run, ev, oracles, { earlierTitles = [] } = {}) {
     '## Realistic depth: what the player saw, said and felt',
     'The player\'s own turns (thought, rating, complaints, desires) after sending the request:', '```json', JSON.stringify(pts, null, 1), '```',
     'What the player could read in the chat with their agent:', '```', chatExcerpt(run, ev) || '(nothing in chat for this request)', '```',
-    `Card ack: ${JSON.stringify(ev.ackText)} · Card/chat result: ${JSON.stringify(ev.resultText)}`,
+    `The owner's message: ${ev.resultAt ? `closed ${ev.resultState ?? ''} with ${JSON.stringify(ev.resultText)}` : 'not closed before the cutoff'}`,
     shots.length ? `Screenshots you may Read (what the screen showed): ${shots.join(' , ')}` : '',
     '', '## Debug depth (label any finding that needs this as inputDepth "debug")',
     'Evidence projection (times in seconds since the request was sent):', '```json', JSON.stringify(projectEvidence(run, ev)), '```',
@@ -102,9 +102,9 @@ export function normalizeReview(raw, ev, oracles) {
 }
 
 const tsvCell = (v) => String(v ?? '').replace(/[\t\n]+/g, ' ');
-export const LEDGER_COLS = ['requestId', 'seat', 'channel', 'text', 'fidelity', 'class', 'noticedByPlayer', 'inputDepth', 'vetoed', 'leaked', 'reason', 'evidence'];
+export const LEDGER_COLS = ['requestId', 'seat', 'channel', 'text', 'fidelity', 'class', 'noticedByPlayer', 'inputDepth', 'vetoed', 'leaked', 'reason', 'evidence', 'resolved', 'restsOn'];
 export function ledgerTsv(reviews) {
-  return [LEDGER_COLS.join('\t'), ...reviews.map((r) => [r.requestId, r.seat, r.channel, r.text, r.fidelity, r.class ?? '', r.noticedByPlayer, r.inputDepth, r.vetoed ? `H→P by ${r.vetoed.by.join(',')}` : '', r.leaked, r.reason, `evidence/${r.requestId}.json`].map(tsvCell).join('\t'))].join('\n') + '\n';
+  return [LEDGER_COLS.join('\t'), ...reviews.map((r) => [r.requestId, r.seat, r.channel, r.text, r.fidelity, r.class ?? '', r.noticedByPlayer, r.inputDepth, r.vetoed ? `H→P by ${r.vetoed.by.join(',')}` : '', r.leaked, r.reason, `evidence/${r.requestId}.json`, r.verdict ? r.verdict.resolved : '', r.verdict?.rests ?? ''].map(tsvCell).join('\t'))].join('\n') + '\n';
 }
 
 export function buildIssues(run, reviews, oraclesBy, earlier = []) {
@@ -157,8 +157,11 @@ export async function reviewRun({ runDir, model, call = realCall, maxWallSec = 3
     const prompt = requestPrompt(run, ev, rows, { earlierTitles });
     const allowed = [`Read(${runDir}/shots/**)`, `Read(${runDir}/personas/${ev.seat}/shown/**)`];
     log(`review ${ev.requestId}: ${deterministic ? 'deterministic oracles only' : `calling ${model}`}`);
-    const res = deterministic ? { json: { fidelity: 'unresolved', reason: 'Deterministic oracle results only; no subjective model score.', inputDepth: 'debug' }, wallMs: 0 } : await call({ model, prompt, appendSystem: system, cwd: runDir, allowedTools: allowed, maxWallSec });
-    const r = normalizeReview(res.json ?? lastJson(res.text), ev, rows);
+    const verdict = verdictOf(rows);
+    // Without a model the verdict is the world's: a request whose intents ended with their receipts is a hit, anything
+    // else stays unresolved with the refusal or failure it rests on.
+    const res = deterministic ? { json: { fidelity: verdict.resolved ? 'H' : 'unresolved', reason: `${verdict.resolved ? 'Resolved' : 'Unresolved'}: ${verdict.rests}`, inputDepth: 'debug' }, wallMs: 0 } : await call({ model, prompt, appendSystem: system, cwd: runDir, allowedTools: allowed, maxWallSec });
+    const r = { ...normalizeReview(res.json ?? lastJson(res.text), ev, rows), verdict };
     appendJsonl(join(runDir, 'reviews.jsonl'), { ...r, model: deterministic ? null : model, mode: deterministic ? 'deterministic' : 'model', wallMs: res.wallMs, usage: res.usage, exit: res.exit, timedOut: res.timedOut, rawText: String(res.text ?? '').slice(0, 4000) });
     reviews.push(r);
   }

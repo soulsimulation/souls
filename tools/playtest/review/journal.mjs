@@ -1,5 +1,5 @@
-// journal.md: the player's-eye story. Per request: what they asked, what the card said, what the body did (as the
-// screen showed it), the persona's own thought and rating, with shot links (relative to the run folder).
+// journal.md: the player's-eye story. Per request: what they asked, how the owner's message closed, what the body did
+// (as the public stream showed it), the persona's own thought and rating, with shot links (relative to the run folder).
 import { personaTurnsFor, secsBetween } from './run.mjs';
 
 const fmt = (s) => { if (s == null) return '?'; const m = Math.floor(s / 60), r = Math.round(s % 60); return `${m}:${String(r).padStart(2, '0')}`; };
@@ -19,9 +19,8 @@ export function renderJournal(run, { title = null } = {}) {
     const pts = personaTurnsFor(run, ev);
     const name = run.seats[ev.seat]?.seat?.soulName ?? ev.seat;
     L.push(`## ${fmt(ev.sentMono / 1000)} — ${ev.seat} asked ${name}: "${ev.text}" (${ev.channel})`, '');
-    if (ev.ackText) L.push(`- **Card said** (after ${secsBetween(ev.sentAt, ev.ackAt)} s): "${ev.ackText}"`);
-    if (ev.resultText) L.push(`- **${ev.channel === 'chat' ? 'Chat replied' : 'Card result'}** (after ${secsBetween(ev.sentAt, ev.resultAt)} s): "${ev.resultText}"`);
-    if (!ev.ackText && !ev.resultText) L.push('- **No answer** before the request timed out.');
+    if (ev.resultAt) L.push(`- **${ev.channel === 'chat' ? 'Chat replied' : `Message closed ${ev.resultState ?? ''}`.trim()}** (after ${secsBetween(ev.sentAt, ev.resultAt)} s)${ev.resultText ? `: "${ev.resultText}"` : ''}`);
+    else L.push('- **No answer** before the request timed out.');
     L.push(`- **On screen** ${name} ${bodySummary(ev)}.`);
     for (const t of pts) {
       const d = t.decision ?? {};

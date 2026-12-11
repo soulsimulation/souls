@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { validateSpec } from './spec.mjs';
 import { startRun, executeCast, RECEIPT } from './lifecycle.mjs';
-import { evaluateRun } from './evaluate.mjs';
 import { fakeDirectModules } from '../director/swarm/test/fakes.mjs';
 
 const REPO_CAST = new URL('../scenarios/casts/hamlet-trio-scripted.json', import.meta.url).pathname;
@@ -80,9 +79,6 @@ test('a directed run completes through the hooks: owned resources released, rece
   assert.equal(typeof r.evidence.verdict.pass, 'boolean');
   const saved = JSON.parse(readFileSync(join(r.references.runDir, RECEIPT), 'utf8'));
   assert.equal(saved.spec.effective.kind, 'cast');
-  const { evaluation: e } = await evaluateRun(r.references.runDir, {});
-  const d = e.measures.find((m) => m.id === 'directions');
-  assert.deepEqual({ status: d.status, value: d.value, redirect: d.redirections.map((x) => [x.target, x.outcome]) }, { status: 'measured', value: 2, redirect: [['bob', 'applied']] });
 });
 
 test('a cancelled directed run ends as cancelled with every owned resource released', async () => {

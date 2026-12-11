@@ -15,7 +15,7 @@
     {"op": "place", "name": "showcase-exercise-carry-course", "kind": "eden:carry_course", "in": "ground", "at": [12.0, 0, 27.5], "yaw": 0, "title": "Carry course"},
     {"op": "place", "name": "showcase-exercise-weights-bench", "kind": "eden:bench", "in": "ground", "at": [9.4, 0, 26.0], "yaw": 1.5708, "title": "Weights bench"},
     {"op": "place", "name": "showcase-exercise-carry-weight-1", "kind": "eden:carry_weight", "in": "showcase-exercise-weights-bench", "at": [-0.4, 0.47, 0.05], "title": "Carry weight"},
-    {"op": "place", "name": "showcase-exercise-carry-weight-2", "kind": "eden:carry_weight", "in": "showcase-exercise-weights-bench", "at": [0.4, 0.47, 0.05], "title": "Carry weight"}
+    {"op": "place", "name": "showcase-exercise-carry-weight-2", "kind": "eden:carry_weight", "on": "showcase-exercise-carry-course", "title": "Carry weight"}
   ],
   "views": [
     {"name": "yard-from-north-west", "from": [-4.0, 6.0, 12.0], "at": [6.0, 0.0, 23.0], "fov": 65},
