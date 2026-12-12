@@ -10,6 +10,7 @@ import { BLOCK_CELL, blockCellsOf, blockedBy } from './ecology.mesh.ts';
 import { terrainColorFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { Soup, h01, mix, rgb, scale, vertexMaterial, type RGB, type V3 } from './soup.ts';
+import { scatterSight } from './scatter-sight.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const str = (v: unknown, d: string) => (typeof v === 'string' && v ? v : d);
@@ -59,7 +60,7 @@ function tireInstances(tires: TirePose[], D: number, color: string, ground: (x: 
     const k = 0.85 + t.tone * 0.6; tint.setRGB(k, k * 0.98, k * 0.95); im.setColorAt(i, tint);   // sun-faded to near-black rubber
   });
   im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
-  im.castShadow = true; im.receiveShadow = true; im.name = name; im.computeBoundingSphere(); im.userData.cameraTransparent = true;
+  im.castShadow = true; im.receiveShadow = true; im.name = name; im.computeBoundingSphere(); scatterSight(im);
   return im;
 }
 
@@ -186,7 +187,7 @@ registerMesh({
           const t = 0.82 + p.tone * 0.3; tint.setRGB(t, t * (0.98 + p.tone * 0.04), t * 0.94); im.setColorAt(i, tint);
         });
         im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
-        im.castShadow = k <= 2; im.receiveShadow = true; im.name = `scrub:${k}`; im.computeBoundingSphere(); im.userData.cameraTransparent = true;
+        im.castShadow = k <= 2; im.receiveShadow = true; im.name = `scrub:${k}`; im.computeBoundingSphere(); scatterSight(im);
         group.add(im);
       });
       group.userData.points = pts.length;
