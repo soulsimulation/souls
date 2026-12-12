@@ -1787,13 +1787,31 @@ fn t7891_the_owner_names_the_new_soul_or_picks_one_of_theirs_at_the_approval() {
     p.choose("acct_other", &code, T0, None, Some("Moss"))
         .expect("free");
     assert!(p.approve("acct_other", &code, T0).is_ok());
-    // One of theirs: the request pairs it, with no name and no new Soul.
+    // One of theirs: the request pairs it, with no new Soul; it keeps its own name, and the poll names none.
     let (secret, code) = asked(None);
+    p.ask_name(&code, "Asked").expect("kept");
     p.choose("acct_owner", &code, T0, Some(&wren), None)
         .expect("chosen");
     assert_eq!(p.approve("acct_owner", &code, T0), Ok(wren.clone()));
     assert_eq!(p.mine("acct_owner").expect("souls").len(), 1);
+    assert_eq!(
+        p.mine("acct_owner").expect("souls")[0].name.as_deref(),
+        Some("Wren")
+    );
     assert_eq!(p.name_by_secret(&secret), None);
+    // An answered code says how it was answered, as an approval does, and costs no guess.
+    assert_eq!(
+        p.choose("acct_owner", &code, T0, None, Some("Fern")),
+        Err("already-approved")
+    );
+    // A choice is kept beside the request, so a later one replaces it: a Soul, then a new one after all.
+    let (_, code) = asked(None);
+    p.choose("acct_owner", &code, T0, Some(&wren), None)
+        .expect("chosen");
+    p.choose("acct_owner", &code, T0, None, Some("Fern"))
+        .expect("a new one after all");
+    let fern = p.approve("acct_owner", &code, T0).expect("approved");
+    assert_ne!(fern, wren);
     // Someone else's Soul: the approval refuses it.
     let (_, code) = asked(None);
     p.choose("acct_other", &code, T0, Some(&wren), None)

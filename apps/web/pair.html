@@ -38,6 +38,7 @@
   #one-add, body.one #signin { font: 600 1.05rem system-ui, sans-serif; padding: .7rem 1.2rem; margin-top: 1.2rem; width: 100%; min-height: 48px;
     background: #3d6fb6; color: #fff; border: 0; border-radius: 8px; cursor: pointer; }
   #one-add:disabled { opacity: .6; cursor: default; }
+  #one-app { margin: 1rem 0 0; font-weight: 600; }
   #one small { color: var(--muted); display: block; margin-top: 1rem; }
   #one small button { font: inherit; background: none; border: 0; padding: 0; margin: 0; color: inherit; text-decoration: underline; cursor: pointer; min-height: 0; }
   /* Phones and touch screens (W14): every control at least 44 px, as today's pages (apps/web world-chrome.css). */
@@ -56,9 +57,10 @@
     <p id="one-soul"></p>
     <form id="one-form" hidden>
       <fieldset id="one-choices"></fieldset>
+      <p id="one-app"></p>
       <button id="one-add" type="submit">Add my Soul</button>
     </form>
-    <small id="one-small"><span id="one-app"></span> <button id="one-decline" type="button" hidden>Not now</button>
+    <small id="one-small"><button id="one-decline" type="button" hidden>Not now</button>
       <button id="one-elsewhere" type="button">Approve on another device</button></small>
   </section>
   <h1 id="heading">A device is asking to act as your Soul</h1>

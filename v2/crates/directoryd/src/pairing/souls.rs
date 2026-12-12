@@ -64,6 +64,7 @@ pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS pair_request_formers_v1(code TEXT PRIMARY KEY, former TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pair_request_names_v1(code TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pair_request_looks_v1(code TEXT PRIMARY KEY, look TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS pair_request_chosen_v1(code TEXT PRIMARY KEY, soul TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS soul_looks_v1(grant_text TEXT PRIMARY KEY, look TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS soul_profiles_v1(grant_text TEXT PRIMARY KEY, world TEXT, name TEXT, description TEXT,
       retire_asked INTEGER NOT NULL DEFAULT 0, retired_at INTEGER);
@@ -453,16 +454,20 @@ impl Pairing {
         )
     }
 
-    /// The name a new Soul's request asked for, or its owner chose at the approval, by the secret its daemon polls
-    /// with: the poll says it back (#7891), so the agent's first session uses the name the owner approved.
+    /// The name a new Soul took at its approval from its request (asked for, or chosen by its owner at the approval), by
+    /// the secret its daemon polls with: the poll says it back (#7891), so the agent's first session uses it. None for
+    /// a Soul the owner chose instead, or a name it did not take (another Soul of the world had it).
     pub fn name_by_secret(&self, secret: &str) -> Option<String> {
         let hash = to_hex(&sha256(secret.as_bytes()));
         self.db
             .lock()
             .expect("the store")
             .query_row(
-                "SELECT n.name FROM pair_request_names_v1 n
-                   JOIN pair_requests_v1 r ON r.code = n.code WHERE r.secret_hash = ?1",
+                "SELECT p.name FROM pair_requests_v1 r
+                   JOIN pair_request_names_v1 n ON n.code = r.code
+                   JOIN soul_profiles_v1 p ON p.grant_text = r.grant_text
+                  WHERE r.secret_hash = ?1 AND p.name = n.name
+                    AND NOT EXISTS(SELECT 1 FROM pair_request_chosen_v1 c WHERE c.code = r.code)",
                 params![hash],
                 |r| r.get(0),
             )
@@ -473,9 +478,11 @@ impl Pairing {
 
     /// #7891, the one screen: the signed-in owner chooses what a pending new-Soul request (by its code) pairs, before
     /// approving it: one of their Souls (`soul`), which the approval then moves as G2 does, or a new one called `name`.
-    /// The code is counted as an approval counts it. Only a request for a new Soul changes; whose Soul it is, whether
-    /// it is retired and its world, the approval checks as for any request. A name another unretired Soul of the
-    /// request's world has is refused `name-taken`, and the request stays pending.
+    /// The request itself is not changed: the choice is kept beside it, and a later choice replaces it, so an approval
+    /// refused without ending the request (a world not answering) can be chosen again. The code is checked as an
+    /// approval checks it (an answered code says how it was answered; an unknown one is a counted guess). Whose Soul
+    /// it is, whether it is retired and its world, the approval checks as for any request. A name another unretired
+    /// Soul of the request's world has is refused `name-taken`, and the request stays pending.
     pub fn choose(
         &self,
         account: &str,
@@ -484,27 +491,24 @@ impl Pairing {
         soul: Option<&str>,
         name: Option<&str>,
     ) -> Result<(), &'static str> {
-        let (code, _, asked, _, _, _, scope) = self.guess(account, code, now)?;
+        let plain = self.checked(account, code, now)?;
+        if self.pending(&plain)?.is_none()
+            && let Some(a) = self.answered(&plain, now)?
+        {
+            return Err(a.already());
+        }
+        let (code, _, asked, _, _, _, scope) = self.guess(account, &plain, now)?;
         if scope != "soul" || asked.is_some() || self.former_of(&code)?.is_some() {
             return Err("not-a-new-soul");
         }
         let db = self.db.lock().expect("the store");
         match (soul, name.map(str::trim)) {
             (Some(g), _) if !is_soul_grant(g) => Err("not-a-soul"),
-            (Some(g), _) => {
-                store(db.execute(
-                    "UPDATE pair_requests_v1 SET soul = ?2, force = 1 WHERE code = ?1 AND state = 'pending'",
-                    params![code, g],
-                ))?;
-                // a name and a look are a new Soul's: the chosen one keeps its own
-                for table in ["pair_request_names_v1", "pair_request_looks_v1"] {
-                    store(db.execute(
-                        &format!("DELETE FROM {table} WHERE code = ?1"),
-                        params![code],
-                    ))?;
-                }
-                Ok(())
-            }
+            (Some(g), _) => store(db.execute(
+                "INSERT OR REPLACE INTO pair_request_chosen_v1(code, soul) VALUES (?1, ?2)",
+                params![code, g],
+            ))
+            .map(|_| ()),
             (None, Some(n)) if !is_name(n) => Err("name"),
             (None, Some(n)) => {
                 let world = Self::request_world(&db, &code)?;
@@ -518,6 +522,10 @@ impl Pairing {
                     return Err("name-taken");
                 }
                 store(db.execute(
+                    "DELETE FROM pair_request_chosen_v1 WHERE code = ?1",
+                    params![code],
+                ))?;
+                store(db.execute(
                     "INSERT OR REPLACE INTO pair_request_names_v1(code, name) VALUES (?1, ?2)",
                     params![code, n],
                 ))
@@ -525,6 +533,21 @@ impl Pairing {
             }
             (None, None) => Ok(()),
         }
+    }
+
+    /// The Soul the owner chose for a new-Soul request (by its code) on the one screen (#7891), if they chose one.
+    pub(super) fn chosen_of(&self, code: &str) -> Result<Option<String>, &'static str> {
+        store(
+            self.db
+                .lock()
+                .expect("the store")
+                .query_row(
+                    "SELECT soul FROM pair_request_chosen_v1 WHERE code = ?1",
+                    params![code],
+                    |r| r.get(0),
+                )
+                .optional(),
+        )
     }
 
     /// The former id a request names, by the secret its daemon polls with: the poll says it back (R18).

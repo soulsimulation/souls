@@ -57,6 +57,7 @@ async function show() {
   const { status, body } = await post(request ? accountPath : '/v1/pair/show', { code });
   // #5914: a code answered in the last day says how it was answered, with no Approve button
   if (status === 410 && body.answered) {
+    if (here) { document.body.classList.remove('one'); $('one').hidden = true; }
     if (isChatApp(body.answered.scope, body.answered.label)) {
       words = pairWords(body.answered.scope, null, body.answered.label); say(); document.title = 'Approve a chat app';
     }
@@ -137,7 +138,7 @@ function choice(value: string, words: string, checked: boolean) {
 async function one(body: { world?: unknown; device?: unknown }) {
   const world = typeof body.world === 'string' ? body.world : back!.world;
   showWorld(await worldCard(world));
-  $('one-app').textContent = `For the chat app at ${chatHost(body.device) ?? 'an address it did not give'}. It gets a key to this Soul alone; you can disconnect it at any time.`;
+  $('one-app').textContent = `For the chat app at ${chatHost(body.device) ?? 'an address it did not give'}: it will act as this Soul. It gets a key to this Soul alone; you can disconnect it at any time.`;
   type Mine = { soul?: unknown; name?: unknown; world?: unknown; device?: unknown };
   let mine: Mine[] = [];
   try {
@@ -147,12 +148,15 @@ async function one(body: { world?: unknown; device?: unknown }) {
   const box = $('one-choices'), name = document.createElement('input');
   box.textContent = '';
   name.id = 'one-name'; name.maxLength = 40; name.autocomplete = 'off'; name.value = suggestSoulName();
+  name.dataset.suggested = '1';
+  name.addEventListener('input', () => { delete name.dataset.suggested; });
   // never one of their own Souls' names
   for (let i = 0; i < 8 && mine.some((s) => typeof s.name === 'string' && s.name.toLowerCase() === name.value.toLowerCase()); i++) name.value = suggestSoulName();
   name.setAttribute('aria-label', 'Your new Soul\'s name');
   if (mine.length) {
-    mine.forEach((s, i) => box.append(choice(String(s.soul), `Use ${typeof s.name === 'string' && s.name ? s.name : 'your Soul'}, already in ${worldLabel}${typeof s.device === 'string' ? ` (it moves here from ${deviceName(s.device)})` : ''}`, i === 0)));
-    const fresh = choice('new', 'A new Soul named', false);
+    // listed first, never ticked for them: moving a Soul of theirs to this app is their own pick, never a default
+    mine.forEach((s) => box.append(choice(String(s.soul), `Use ${typeof s.name === 'string' && s.name ? s.name : 'your Soul'}, already in ${worldLabel}${typeof s.device === 'string' ? ` (it moves here from ${deviceName(s.device)})` : ''}`, false)));
+    const fresh = choice('new', 'A new Soul named', true);
     fresh.append(name); box.append(fresh);
     name.addEventListener('focus', () => { (fresh.firstChild as HTMLInputElement).checked = true; });
   } else {
@@ -166,11 +170,17 @@ $<HTMLFormElement>('one-form').onsubmit = async (e) => {
   e.preventDefault();
   if (!session || !back) return;
   const picked = document.querySelector<HTMLInputElement>('input[name="one-choice"]:checked')?.value ?? 'new';
-  const name = $<HTMLInputElement>('one-name').value.replace(/\s+/g, ' ').trim();
+  const field = $<HTMLInputElement>('one-name');
+  let name = field.value.replace(/\s+/g, ' ').trim();
   if (picked === 'new' && !name) { $('said').textContent = oneRefused('name', worldLabel, name); return; }
   $<HTMLButtonElement>('one-add').disabled = true;
   try {
-    const { status, body } = await post('/v1/pair/approve', { code, confirm: true, ...(picked === 'new' ? { name } : { soul: picked }) });
+    let { status, body } = await post('/v1/pair/approve', { code, confirm: true, ...(picked === 'new' ? { name } : { soul: picked }) });
+    // A name we filled in that another Soul of the world has: another of ours, still one click (one they typed is theirs)
+    for (let i = 0; i < 6 && picked === 'new' && body?.refused === 'name-taken' && field.dataset.suggested === '1'; i++) {
+      name = suggestSoulName(); field.value = name;
+      ({ status, body } = await post('/v1/pair/approve', { code, confirm: true, name }));
+    }
     if (status === 200) {
       notifyAccountChanged();
       $('said').textContent = 'Added. Going back to your chat app…';
