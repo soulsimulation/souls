@@ -7381,7 +7381,9 @@ impl Clock {
         let tree = self.replica.tree();
         let out: Vec<Effect> = refusals
             .iter()
-            .filter_map(|(timed, h, (why, words))| ee::not_released(tree, *timed, h, why, words, now))
+            .filter_map(|(timed, h, (why, words))| {
+                ee::not_released(tree, *timed, h, why, words, now)
+            })
             .collect();
         if !out.is_empty() {
             self.write_own(out, "an exit's refusal at an entry's end");

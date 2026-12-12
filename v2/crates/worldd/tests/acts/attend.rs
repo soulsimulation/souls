@@ -402,31 +402,34 @@ fn hall_header(old: &Replica) -> Header {
 /// The furniture's creates, numbered from `next`, as one part under `header`.
 fn furniture_part(header: &Header, next: u64, zone: Id) -> Part {
     let made = furniture().len() as u64;
-    let links = entry_end::links().into_iter().enumerate().map(|(k, (link, ty, ends))| {
-        Effect {
-            envelope: Envelope {
-                sequence: next + made + k as u64,
-                at: 0,
-                cause: Cause::World,
-                actor: Actor::World,
-                audience: Audience::Everyone,
-                node: ends[0],
-            },
-            body: Body::Changes(vec![ChangeRec {
-                change: Change::Link {
-                    link,
-                    ty: name(ty),
-                    ends,
-                    owner: replica::world_model::End::First,
+    let links = entry_end::links()
+        .into_iter()
+        .enumerate()
+        .map(|(k, (link, ty, ends))| {
+            Effect {
+                envelope: Envelope {
+                    sequence: next + made + k as u64,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
                     audience: Audience::Everyone,
+                    node: ends[0],
                 },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Link {
+                        link,
+                        ty: name(ty),
+                        ends,
+                        owner: replica::world_model::End::First,
+                        audience: Audience::Everyone,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
                 rest: Rest::new(),
-            }]),
-            events: None,
-            rest: Rest::new(),
-        }
-        .to_value()
-    });
+            }
+            .to_value()
+        });
     let effects = furniture()
         .into_iter()
         .enumerate()

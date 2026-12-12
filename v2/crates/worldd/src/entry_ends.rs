@@ -252,7 +252,12 @@ impl Ends {
 
     /// `index` kept by `effects`, applied to `tree`: a timed thing made or set (its end, its [`F_ENDED`]) is read
     /// again, one removed is forgotten. A thing removed with a parent is forgotten when its end comes due.
-    pub fn note<'a>(&self, index: &mut Index, tree: &Tree, effects: impl Iterator<Item = &'a Effect>) {
+    pub fn note<'a>(
+        &self,
+        index: &mut Index,
+        tree: &Tree,
+        effects: impl Iterator<Item = &'a Effect>,
+    ) {
         if self.is_empty() {
             return;
         }
@@ -261,7 +266,9 @@ impl Ends {
             let Body::Changes(cs) = &e.body else { continue };
             for c in cs {
                 match &c.change {
-                    Change::Create { node, kind, .. } if self.timed.contains_key(plain(kind.as_str())) => {
+                    Change::Create { node, kind, .. }
+                        if self.timed.contains_key(plain(kind.as_str())) =>
+                    {
                         again.insert(*node);
                     }
                     Change::Set { node, .. } if index.ends.contains_key(node) => {
@@ -419,12 +426,22 @@ pub fn not_released(
     };
     let fields = BTreeMap::from([
         (1, h.thing.to_value()),
-        (2, Cbor::Text(Name::new(&why).unwrap_or_else(|| name(STILL_HELD)))),
+        (
+            2,
+            Cbor::Text(Name::new(&why).unwrap_or_else(|| name(STILL_HELD))),
+        ),
         (3, Cbor::Bytes(words.as_bytes().to_vec())),
         (4, Cbor::Array(vec![Cbor::Text(h.role.clone())])),
         (5, timed.to_value()),
     ]);
-    Some(world_entry(h.body, audience, now, Vec::new(), NOT_RELEASED, fields))
+    Some(world_entry(
+        h.body,
+        audience,
+        now,
+        Vec::new(),
+        NOT_RELEASED,
+        fields,
+    ))
 }
 
 /// The entry that writes `end` as acted on at `timed` ([`F_ENDED`], event [`ENDED`]: `{1: the timed thing, 2: the
