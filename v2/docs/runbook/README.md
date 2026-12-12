@@ -4,12 +4,11 @@ Engine v2 O13 (#2829). The situations an operator of the new system meets, in th
 each, with what you see, the one command, and the page that says what you then see and how to undo it. Read the
 page before you run its command.
 
-Every command is a script in `v2/tools/ops` that takes only `<world>`, the world's name (`<lineage hex>-<zone scope
-hex>-<zone counter>`, as `supervisor health` lists it). Run it from a checkout of the repository on the machine that
-holds the world, as root, after the install ([install.md](install.md)): it calls the installed programs, reads
-worlds under `/var/lib/souls/worlds`, and prints the exact command that undoes it. There is no shell variable to set
-first. `--help` says what a script does; `SOULS_OPS_DRY=1` in front prints what it would run instead of running it.
-Never run a drill (each page's last section) on a machine that serves worlds.
+The commands in the table are scripts in `v2/tools/ops`. The only value they ask you to fill in is `<world>`,
+the world instance that `supervisor health` lists. Run them from a repository checkout on the machine that
+holds the world, as root, after the install ([install.md](install.md)). The linked pages explain extra inputs
+for procedures such as restoring from a bucket. The planned world-operation wrappers accept `--help` and
+`SOULS_OPS_DRY=1`, which prints the operations without running them. Run drills on a machine that serves no worlds.
 
 | # | Situation | What you see | The command | Page |
 |---|---|---|---|---|
@@ -25,8 +24,8 @@ Never run a drill (each page's last section) on a machine that serves worlds.
 
 ## Background, read once
 
-Background, not operator commands: these pages explain how the system works, and their commands are drills and
-the install's, run by the release owner. `node v2/tools/ops/runbook-check.mjs` checks every other page.
+These pages explain the system, drills and installation. `node v2/tools/ops/runbook-check.mjs` checks command
+examples on the other pages against their source files. It reads the documents and source and runs no operations.
 
 - [install.md](install.md): what the install put where, and the owner's steps after it.
 - [log-shipping.md](log-shipping.md): how each world's log reaches the bucket, and its two marks.
