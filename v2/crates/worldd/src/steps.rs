@@ -174,7 +174,8 @@ fn leave_answer_matches(answer: &PendingLeaveAnswer, ids: &[Value]) -> bool {
     id(intent) == Some(answer.intent)
         && id(body) == Some(answer.body)
         && id(soul).is_some_and(|soul| answer.request.actor == Actor::Soul(soul))
-        && id(target).is_some_and(|t| answer.request.target == Some(replica::intents::Target::Node(t)))
+        && id(target)
+            .is_some_and(|t| answer.request.target == Some(replica::intents::Target::Node(t)))
         && answer.request.verb.as_str() == "activity:leave"
         && answer.request.body.is_none()
         && answer.request.parameters.is_empty()
@@ -287,7 +288,10 @@ pub(super) fn parked_leaves(tree: &Tree, activity: Id) -> R<Vec<Act>> {
     else {
         return Ok(Vec::new());
     };
-    Ok(read_parked(value)?.into_iter().map(|(act, _)| act).collect())
+    Ok(read_parked(value)?
+        .into_iter()
+        .map(|(act, _)| act)
+        .collect())
 }
 
 /// Fills each new leave's answer in `effects` from `lookup` (the open request of that intent), as part of the same
@@ -344,7 +348,10 @@ pub fn pending_member_leave_answers(tree: &Tree) -> Vec<PendingLeaveAnswer> {
         if let Some(children) = tree.children(handle) {
             todo.extend_from_slice(children);
         }
-        let Some(value) = tree.node(handle).and_then(|n| n.fields().get(&F_PARKED_LEAVES)) else {
+        let Some(value) = tree
+            .node(handle)
+            .and_then(|n| n.fields().get(&F_PARKED_LEAVES))
+        else {
             continue;
         };
         match read_parked(value) {
@@ -377,9 +384,18 @@ impl Engine {
         if !records.iter().any(|(old, _)| old.id == a.id) {
             records.push((a.clone(), Value::Array(Vec::new())));
             records.sort_by_key(|(act, _)| act.id);
-            self.set_goal(tree, now, activity, vec![(F_PARKED_LEAVES, parked_value(&records))])?;
+            self.set_goal(
+                tree,
+                now,
+                activity,
+                vec![(F_PARKED_LEAVES, parked_value(&records))],
+            )?;
         }
-        if !self.held.get(&activity).is_some_and(|acts| acts.iter().any(|h| h.id == a.id)) {
+        if !self
+            .held
+            .get(&activity)
+            .is_some_and(|acts| acts.iter().any(|h| h.id == a.id))
+        {
             self.hold(activity, a);
         }
         self.collect(Some((a.id, a.soul)));
@@ -405,7 +421,12 @@ impl Engine {
         let count = records.len();
         records.retain(|(act, _)| act.id != a.id);
         if records.len() != count {
-            self.set_goal(tree, now, activity, vec![(F_PARKED_LEAVES, parked_value(&records))])?;
+            self.set_goal(
+                tree,
+                now,
+                activity,
+                vec![(F_PARKED_LEAVES, parked_value(&records))],
+            )?;
         }
         Ok(())
     }

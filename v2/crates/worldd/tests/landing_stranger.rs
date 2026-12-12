@@ -1323,7 +1323,9 @@ fn kept_leaves(parts: &[replica::effects::Part], crew: Id) -> Option<Vec<(Vec<Va
     for e in parts.iter().flat_map(|p| &p.effects) {
         let Body::Changes(cs) = &e.body else { continue };
         for c in cs {
-            if let Change::Set { node, field, to, .. } = &c.change
+            if let Change::Set {
+                node, field, to, ..
+            } = &c.change
                 && *node == crew
                 && *field == worldd::engine::steps::F_PARKED_LEAVES
             {
@@ -1331,8 +1333,12 @@ fn kept_leaves(parts: &[replica::effects::Part], crew: Id) -> Option<Vec<(Vec<Va
             }
         }
     }
-    let Value::Array(top) = last? else { panic!("kept leaves") };
-    let Value::Array(rows) = &top[1] else { panic!("kept rows") };
+    let Value::Array(top) = last? else {
+        panic!("kept leaves")
+    };
+    let Value::Array(rows) = &top[1] else {
+        panic!("kept rows")
+    };
     Some(
         rows.iter()
             .map(|r| match r {
@@ -1359,7 +1365,9 @@ fn final_answers(w: &Seeded, intent: Id) -> Vec<Got> {
             if row.get(&3) != Some(&intent.to_value()) {
                 return None;
             }
-            let Some(Value::Bytes(frame)) = row.get(&4) else { return None };
+            let Some(Value::Bytes(frame)) = row.get(&4) else {
+                return None;
+            };
             (!answers::is_progress(frame)).then(|| read_answer(&decode(frame).unwrap().value))
         })
         .collect()
@@ -1377,7 +1385,10 @@ fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
     let (a, b) = (c.at(0), c.at(1));
     let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
     c.walk(2, center);
-    assert!(under(c.at(2), center), "the stranger stands where the load would rest");
+    assert!(
+        under(c.at(2), center),
+        "the stranger stands where the load would rest"
+    );
     let leaver = body_of(&c.w, c.w.souls[1]);
     c.hands[1].send("activity:leave", crew, BTreeMap::new());
     let end = Instant::now() + Duration::from_secs(20);
@@ -1400,16 +1411,26 @@ fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
     );
     // Past the act's deadline (10 s): still waiting, never timed out.
     std::thread::sleep(Duration::from_secs(12));
-    assert!(final_answers(&c.w, intent).is_empty(), "not answered while it waits");
+    assert!(
+        final_answers(&c.w, intent).is_empty(),
+        "not answered while it waits"
+    );
     c.restart();
     let (copy, _) = served_copy(&c.w);
     let node = copy.tree().node(copy.tree().handle(crew).unwrap()).unwrap();
     assert!(
-        node.fields().contains_key(&worldd::engine::steps::F_PARKED_LEAVES),
+        node.fields()
+            .contains_key(&worldd::engine::steps::F_PARKED_LEAVES),
         "the kept leave is on the crew's node after the restart"
     );
     std::thread::sleep(Duration::from_secs(2));
-    assert!(final_answers(&c.w, intent).is_empty(), "the restart answers nothing");
+    let early = final_answers(&c.w, intent);
+    assert!(
+        early.is_empty(),
+        "the restart answers nothing: {early:?}; stranger {:?}, center {center:?}, load {:?}",
+        c.at(2),
+        where_is(&c.w, c.nodes["crate"])
+    );
     // The stranger steps clear: the kept leave goes through on its own and is answered once, a receipt.
     c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
     let end = Instant::now() + Duration::from_secs(20);
@@ -1427,8 +1448,7 @@ fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
     assert_eq!(got[0].kind, 1, "the leave is done: {:?}", got[0]);
     let parts = logged(&c.w);
     assert!(
-        kept_leaves(&parts, crew).is_none_or(|rows| rows.is_empty())
-            || copy_lacks(&c.w, crew),
+        kept_leaves(&parts, crew).is_none_or(|rows| rows.is_empty()) || copy_lacks(&c.w, crew),
         "the kept row is cleared once the leave goes through"
     );
 }
