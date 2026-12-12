@@ -4313,6 +4313,7 @@ impl Acts {
                 if let Some(t) = thing {
                     sim::reach::approach_argument(&mut steps, t);
                 }
+                sim::forms::Forms::to_role_place(w, body, *node, &entry, form, &mut steps);
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
                 if let Some(sets) = hatched {
                     effects.retain(|e| {

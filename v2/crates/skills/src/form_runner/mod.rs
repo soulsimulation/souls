@@ -441,6 +441,63 @@ pub fn check(entry: &Value) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// How near the thing a role's join is done from, µm (#7914): `form` links the actor by a role of `entry` whose places
+/// are near the thing and in no slot of its own (`places: {"in": "here", "within_mm"}`, a member who stays where it
+/// is), and has no walk, sit or lie of its own: the role's `within_mm`. None for any other form, whose own steps say
+/// where the body goes. The world walks a body farther than that to the thing first ([`to_role_place`]).
+pub fn role_reach(entry: &Value, form: &str) -> Option<i64> {
+    let f = entry.get("forms")?.get(form)?;
+    let steps = f.get("steps").and_then(Value::arr).unwrap_or(&[]);
+    if steps.iter().any(|s| {
+        matches!(
+            s.get("step").and_then(Value::str),
+            Some("walk_to" | "sit" | "lie")
+        )
+    }) {
+        return None;
+    }
+    let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
+    effects
+        .iter()
+        .filter(|e| {
+            e.get("change").and_then(Value::str) == Some("link")
+                && e.get("from").and_then(Value::str) == Some("actor")
+        })
+        .filter_map(|e| {
+            let places = entry
+                .get("roles")?
+                .get(e.get("link")?.str()?)?
+                .get("places")?;
+            if places.get("in").and_then(Value::str) != Some("here")
+                || places.get("slots").is_some()
+            {
+                return None;
+            }
+            match places.get("within_mm") {
+                Some(Value::Int(n)) => i64::try_from(*n).ok()?.checked_mul(1000),
+                _ => None,
+            }
+        })
+        .min()
+}
+
+/// The walk of a role's join to the role's place (#7914, [`role_reach`]), put before the form's steps: to the thing
+/// itself ([`TO_THING`]), ended within [`REACH`] of it as any walk to a point is, across floors and doors by the
+/// world's own route. It is no approach: with no way there the form ends `souls:no-way` and nothing is linked, never
+/// joined from where the body stands. The world puts it only for a body farther than the role's reach (`sim`'s forms).
+pub fn to_role_place(steps: &mut Vec<Step>) {
+    steps.insert(
+        0,
+        Step::WalkTo {
+            point: name(TO_THING),
+            at: Vec3::ZERO,
+            on: None,
+            approach: false,
+            face: None,
+        },
+    );
+}
+
 /// Binds form `form` of the kind `entry` (a `souls-entry/1` entry) into its steps with no arguments ([`bind_with`]).
 pub fn bind(entry: &Value, form: &str) -> Result<Vec<Step>, Refusal> {
     bind_with(entry, form, &Args::new())

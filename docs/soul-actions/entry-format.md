@@ -375,6 +375,11 @@ On the new engine (0.135 G3), a role's `slots` (`in: "here"` may list them too) 
 activity starts: each slot's `stand` point, else the slot, in the activity's own frame. If all members stand on one
 floor, each walks to its stand and turns to its facing before the moves begin; a member farther than `within_mm`
 from their middle, or anyone when they stand on different floors or one is seated, stays where it is.
+A form that links the actor to a role whose places are `in: "here"` with `within_mm` and no `slots` (a member who stays
+where it is), and has no `walk_to`, `sit` or `lie` of its own, is joined from within that reach (#7914): a body farther
+from the thing first walks to it, rising first if it sits elsewhere, and is linked once there; a body within it, seated
+or standing, is not moved; with no way there the form ends `souls:no-way` and links nothing. The role's own
+`within_mm` decides, measured as a move measures its reach.
 On the new engine (0.135 B10), an activity offered or proposed at the entry's own thing (the offer's target is the thing)
 is that thing's: a Soul that offers in a role, or accepts or joins one, holds the role's link on the thing while it is a
 member, so the kind's forms that ask for it (`who: {"link": "<role>"}`, `"need": "linked"`) pass for it and refuse others
@@ -938,7 +943,8 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
   `{"in": "here", "within_mm", "slots": {...}}` are standing places on open ground, written as the slots and stands
   are, with no form: a member joins through the activity's offer and accept, so such a role takes no `join`, `leave`
   or `howto`, and has no case file. `{"in": "here", "within_mm"}` (no posture, no slots) is a member who stays where
-  it is (a band's player at its instrument, #6484): its join is the link alone and its leave the unlink alone.
+  it is (a band's player at its instrument, #6484): its join is the link alone, which the world does from within
+  `within_mm` of the thing, walking a body farther off there first (#7914), and its leave the unlink alone.
 - Two forms, `join_<role>` (walk to a free own slot, or to a free seat in the place and sit; link; reparent) and
   `leave_<role>` (rise if seated; unlink; reparent into the place). Where two or more roles have places of the
   activity's own, a join's `place` lists its role's own as its choices (`of`, #7036): another role's place is refused

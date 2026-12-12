@@ -9,13 +9,12 @@
     "playing": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
   },
   "geometry": { "bounds_mm": [500, 1250, 900] },
-  "points": { "music": { "role": "contact", "at_mm": [0, 1125, -32] } },
   "roles": {
     "leader": { "need": "replaceable", "most": 1, "places": { "in": "this", "slots": { "at_the_stand": { "at_mm": [0, 0, -500], "stand": "behind_the_stand", "yaw_mdeg": 0 } } },
       "join": { "events": { "link": "took_the_lead", "place": "stood_at_the_stand" } }, "leave": { "events": { "link": "gave_up_the_lead", "place": "left_the_stand" } },
       "howto": { "lead": "Take the stand, call a tune, count in; end the tune or give up the lead to go." } },
     "player": { "need": "optional", "open": true, "most": 12, "places": { "in": "here", "within_mm": 12000 },
-      "join": { "events": { "link": "joined_the_band" }, "steps": [{ "step": "move", "move": "look", "at": "music" }] }, "leave": { "events": { "link": "left_the_band" } },
+      "join": { "events": { "link": "joined_the_band" } }, "leave": { "events": { "link": "left_the_band" } },
       "howto": { "play_along": "Sit at an instrument and play it, then join the band as a player; leave the band to go." } },
     "listener": { "need": "optional", "most": 60, "places": { "in": "here", "posture": "sit", "within_mm": 12000 },
       "join": { "events": { "link": "sat_in_to_listen" } }, "leave": { "events": { "link": "stopped_listening" } },

@@ -151,3 +151,51 @@ fn a_move_written_from_here_binds_no_approach_walk() {
     let bad = bind_with(&entry(r#", "from": "there""#), "post", &Args::new());
     assert_eq!(bad.map_err(|r| r.name), Err("step-malformed"));
 }
+
+/// #7914: a role's join is done from within the role's own `within_mm` when its places are near the thing in no slot
+/// and the form walks and sits nowhere itself; a role with places of the thing's own, one that sits, or a form that
+/// walks says where the body goes by its own steps.
+#[test]
+fn i7914_a_roles_join_reach_is_its_within_when_it_walks_nowhere() {
+    use super::role_reach;
+    let entry = |places: &str, steps: &str| {
+        parse(&format!(
+            r#"{{"format": "souls-entry/1", "kind": "test:ensemble", "owner": "thing",
+              "roles": {{"member": {{"need": "optional", "places": {places}}}}},
+              "forms": {{"join_member": {{"who": "anyone", "starts": "act", "needs": [], "steps": {steps},
+                "effects": [{{"change": "link", "link": "member", "from": "actor"}}]}},
+                "wave": {{"who": "anyone", "starts": "act", "needs": [], "steps": [], "effects": []}}}}}}"#
+        ))
+        .expect("parses")
+    };
+    let here = r#"{"in": "here", "within_mm": 12000}"#;
+    assert_eq!(
+        role_reach(&entry(here, "[]"), "join_member"),
+        Some(12_000_000)
+    );
+    assert_eq!(
+        role_reach(&entry(here, "[]"), "wave"),
+        None,
+        "links no role"
+    );
+    assert_eq!(
+        role_reach(
+            &entry(here, r#"[{"step": "walk_to", "point": "front"}]"#),
+            "join_member"
+        ),
+        None,
+        "walks by its own step"
+    );
+    let seated = r#"{"in": "here", "posture": "sit", "within_mm": 12000}"#;
+    assert_eq!(
+        role_reach(
+            &entry(seated, r#"[{"step": "sit", "slot": "place_1"}]"#),
+            "join_member"
+        ),
+        None
+    );
+    let own = r#"{"in": "this", "slots": ["at_the_front"]}"#;
+    assert_eq!(role_reach(&entry(own, "[]"), "join_member"), None);
+    let spots = r#"{"in": "here", "within_mm": 5000, "slots": {"a": {"at_mm": [0, 0, 0]}}}"#;
+    assert_eq!(role_reach(&entry(spots, "[]"), "join_member"), None);
+}
