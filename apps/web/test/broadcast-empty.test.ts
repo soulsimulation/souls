@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { WorldBroadcast } from '../src/WorldBroadcast.ts';
+import { WorldBroadcast, spanInFrame } from '../src/WorldBroadcast.ts';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
-import { EMPTY, EMPTY_GRID, emptyWhy, EmptyWatch, FramePace, PACE } from '../src/broadcast-empty.ts';
+import { EMPTY, EMPTY_GRID, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
 import { MIN_CUT } from '../src/WorldDirector.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -35,7 +35,7 @@ const stair = () => { const g = new THREE.Group(); for (let k = 0; k < 3; k++) g
 /** Films the Soul with these drawn surfaces for up to `seconds`; when the shot of the Soul was left (the director's choice
  *  changed), the reasons the shot was measured with, and the seconds it was on screen. */
 async function film(roots: THREE.Object3D[], seconds = 12, fps = 60) {
-  const g = globalThis as unknown as { __soulsBroadcastEmpty?: { why: string }[] };
+  const g = globalThis as unknown as { __soulsBroadcastEmpty?: { key: string; why: string }[] };
   g.__soulsBroadcastEmpty = [];
   const camera = new WorldBroadcast(fakeStage()); camera.hints = eden;
   await loaded();
@@ -47,7 +47,8 @@ async function film(roots: THREE.Object3D[], seconds = 12, fps = 60) {
     if (on === null && 'planned' in s!) { on = t; key = inner.choice!.key; }
     else if (on !== null && inner.choice?.key !== key) left = t;
   }
-  return { on, left, why: new Set(g.__soulsBroadcastEmpty.map((x) => x.why).filter(Boolean)) };
+  // (the reasons the shot of the Soul was measured with: the town view before it has no Soul in view, #7964)
+  return { on, left, why: new Set(g.__soulsBroadcastEmpty.filter((x) => x.key === key).map((x) => x.why).filter(Boolean)) };
 }
 
 test('#7924: a shot of a Soul behind a wall is left within a few seconds, before MIN_CUT', async () => {
@@ -110,4 +111,47 @@ test('#7924: the check runs only while the page keeps time (frame-time p95 over 
   assert.equal(r.left, null, 'a slow page is not asked for the check');
   assert.equal(g.__soulsBroadcastEmptyGate?.paced, false);
   assert.ok(g.__soulsBroadcastEmptyGate!.p95Ms > 33);
+});
+
+// #7964: a speaker on its stand between the lens and the Soul, covering its body with its head beside it (the studio shot
+// of the 0.180 review): the line to the head alone was clear, so the shot was held. The body's points are read now.
+test('#7964: a nearer solid that covers the Soul\'s body, its head in clear sight, makes the shot change', async () => {
+  // (a box 0.6 m wide from 1.0 to 1.7 m up, 5.1 m from the lens: under the line to the head, across chest and hips)
+  const speaker = () => { const g = new THREE.Group(); g.add(slab(5.1, .6, 1, .7, .4)); g.updateMatrixWorld(true); return g; };
+  const v = new WorldRenderedVisibility(), pose = { position: EYE.toArray(), target: LOOK.toArray(), fov: 45 };
+  v.prepare([speaker()]);
+  const head = [0, 1.75 * .92, 0] as [number, number, number];
+  assert.equal(v.evaluate(() => v.seen(pose, ['a'], { a: { p: [0, 0, 0], yaw: 0, points: [head] } })), 1, 'the head alone is in clear sight');
+  assert.ok(v.evaluate(() => v.seen(pose, ['a'], { a: { p: [0, 0, 0], yaw: 0, points: bodyPoints([0, 0, 0], 1.75, EYE.toArray()) } })) < EMPTY.clear, 'most of the body is not');
+  const r = await film([speaker()]);
+  assert.ok(r.on !== null && r.left !== null, 'filmed, then left');
+  assert.ok(r.left! - r.on! < EMPTY.hold + 1, `left ${(r.left! - r.on!).toFixed(2)} s after it began`);
+  assert.deepEqual([...r.why], ['hidden']);
+});
+
+// #7964: the programme over three minutes of a world whose Souls stand about, none where a town view looks: Broadcast was
+// mostly town views over empty ground (the 0.180 review: 13 stills in 18 with no Soul). A frame with no Soul in view is an
+// establishing beat now, and the director's next shots are of Souls.
+const SOULS: Record<string, SampledEntity> = Object.fromEntries([[0, 0], [37, -21], [-44, 12], [15, 48], [-20, -55], [62, 30]].map(([x, z], i) =>
+  ['s' + i, { p: [x, 0, z], yaw: i, pitch: 0, roll: 0, activity: 'idle', state: {} } satisfies SampledEntity]));
+const SOUL_RECORDS = Object.fromEntries(Object.keys(SOULS).map(id => [id, { kind: 'human' }])) as Record<string, Entity>;
+async function programme(measure: boolean, seconds = 180, fps = 20) {
+  const camera = new WorldBroadcast(fakeStage(), 7964); camera.hints = eden;
+  if (!measure) (camera as unknown as { watchEmpty(): void }).watchEmpty = () => {};
+  await loaded();
+  let seen = 0, run = 0, longest = 0;
+  for (let i = 0; i < seconds * fps; i++) {
+    const t = i / fps, s = camera.sample(SOULS, SOUL_RECORDS, scene, 100 + t * 20, .05, 16 / 9, t, 1 / fps);
+    assert.ok(s?.pose, `${t} s: a view`);
+    const any = Object.values(SOULS).some(b => spanInFrame(s!.pose!, 16 / 9, b.p, 1.75) >= EMPTY.least);
+    if (any) { seen++; run = 0; } else { run += 1 / fps; longest = Math.max(longest, run); }
+  }
+  return { share: seen / (seconds * fps), longest };
+}
+test('#7964: over three minutes with Souls about, most of the time a Soul is in view, and no frame without one holds past its establishing beat', async () => {
+  const before = await programme(false), after = await programme(true);
+  assert.ok(before.share < .5, `before: a Soul in view ${(before.share * 100).toFixed(0)} % of the time (the town tour)`);
+  assert.ok(after.share >= .8, `a Soul in view ${(after.share * 100).toFixed(0)} % of the time`);
+  assert.ok(after.longest <= EMPTY.establish + EMPTY.every + .1, `the longest run with no Soul in view: ${after.longest.toFixed(2)} s`);
+  console.log(`#7964 programme: a Soul in view ${(before.share * 100).toFixed(0)} % before, ${(after.share * 100).toFixed(0)} % after; longest run with none ${before.longest.toFixed(1)} s before, ${after.longest.toFixed(1)} s after`);
 });
