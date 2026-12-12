@@ -133,6 +133,9 @@ fn length(l: &[P]) -> f64 {
 struct Way {
     line: Vec<P>,
     half: f64,
+    /// In the graph: every walkway, or with `WALKWAYS_GRAPH=open` only those on the open ground (not a pier's or a
+    /// bridge's deck, which a stretch reaches across a link).
+    in_graph: bool,
 }
 
 /// The walkways' pieces by 10 m square, for asking whether a point is on one.
@@ -296,12 +299,14 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             }
             _ => 2000.0,
         };
-        let e = by_kind.entry(kind).or_default();
+        let e = by_kind.entry(kind.clone()).or_default();
         e.0 += 1;
         e.1 += length(&line);
+        let in_graph = std::env::var("WALKWAYS_GRAPH").as_deref() != Ok("open") || kind == "eden:footpath";
         ways.push(Way {
             line,
             half: width / 2.0,
+            in_graph,
         });
     }
     eprintln!(
@@ -313,6 +318,9 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         (vec![], vec![], vec![]);
     let mut adj: Vec<Vec<(usize, f64, bool)>> = vec![];
     for (w, y) in ways.iter().enumerate() {
+        if !y.in_graph {
+            continue;
+        }
         let mut last: Option<usize> = None;
         for (k, s) in y.line.windows(2).enumerate() {
             let n = (d(s[0], s[1]) / CUT).ceil().max(1.0) as usize;
