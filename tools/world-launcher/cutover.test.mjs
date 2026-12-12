@@ -4,7 +4,7 @@ import { chmodSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSyn
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openLauncher } from './launcher.mjs';
-import { bindingId, cutoverFence, searchPlaces, snapshotPlaces, withV2Stream } from './cutover.mjs';
+import { bindingId, cutoverFence, internalWhat, searchPlaces, snapshotPlaces, withV2Stream } from './cutover.mjs';
 import { newEngineClock } from './page-meta.mjs';
 import { originCacheClass, originCacheProblem } from '../cdn/origin-cache.mjs';
 import { testPort } from '../lib/test-port.ts';
@@ -166,7 +166,7 @@ test('a mutation waiting for actual child boot is fenced again after activation 
   assert.doesNotMatch(readFileSync(hits, 'utf8'), /\/v1\/edge\/act/, 'only startup health probes reached the old process');
 });
 
-test('first day: a search lists the places a newcomer means first, and small things after them', () => {
+test('first day, #7927: a search lists only places, the ones a newcomer means first', () => {
   // Eden's "park" (27 Nov): 51 things in id order, "Park pond lilies 3" first and Town Park 26th
   const thing = (id, name, about) => ({ id, def: 'core-thing@1', in: { parent: 'world' }, name, p: [0, 0, 0], r: 0, ...(about ? { about } : {}) });
   const entities = [thing('e_01', 'park-pond-lilies-3'), thing('e_02', 'park-drinking-water'), thing('e_03', 'park-gazebo', { title: 'Park Gazebo', what: 'The sheltered pavilion in Town Park.' }),
@@ -181,12 +181,23 @@ test('first day: a search lists the places a newcomer means first, and small thi
     'Park Pond', 'Park Gazebo', 'Park Pond Jetty',         // a word of the title, shorter first
     'Sparkle Fountain',                                    // inside a word
     'Café', 'Farm Hamlet',                                 // only its alias or its description
-    'Park slide', 'Park pond lilies 3', 'Park drinking water', 'Trees south park canopy',   // no authored meaning: after every place
-  ]);
+  ], 'a thing with no authored meaning (a slide, lilies, a drinking fountain) is not a place: never listed');
   assert.deepEqual(titles('town park'), ['Town Park', 'Park Pond', 'Farm Hamlet', 'Park Gazebo'], 'a phrase, the same way');
-  assert.deepEqual(titles('drinking water'), ['Park drinking water'], 'a small thing is still found by its name');
-  assert.deepEqual(titles('lilies'), ['Park pond lilies 3']);
+  assert.deepEqual(titles('drinking water'), []);
+  assert.deepEqual(titles('lilies'), []);
   assert.deepEqual(titles('(park'), [], 'a query is text, never a pattern');
+});
+
+test('#7927: Eden\'s street notice boards: no search lists them, and a description repeating an internal name is not shown', () => {
+  const thing = (id, name, about) => ({ id, def: 'core/notice-board@1', in: { parent: 'world' }, name, p: [0, 0, 0], r: 0, ...(about ? { about } : {}) });
+  const places = snapshotPlaces({ defs: [], entities: [thing('e_cc388509', 'street-notice-board-noticeboard-1'), thing('e_ce25a209', 'street-notice-board-noticeboard-2'),
+    thing('e_6db52381', 'commons-noticeboard-1', { title: 'Commons', what: 'noticeboard 1' }), thing('e_7', 'harbour', { title: 'Harbour', what: 'harbour-notices' }),
+    thing('e_8', 'cafe', { title: 'Café', what: 'The village café, with a notice board by its door.' })] });
+  assert.deepEqual(searchPlaces(places, 'notice').map((p) => p.target.title), ['Café'], 'the boards themselves are things');
+  assert.deepEqual(places.map((p) => p.target.what ?? null), [null, null, null, null, 'The village café, with a notice board by its door.'],
+    'a description that is a slug or repeats its import name or id is not shown; a sentence is');
+  assert.equal(internalWhat('noticeboard 1', ['street-notice-board-noticeboard-1']), true);
+  assert.equal(internalWhat('noticeboard 1', ['commons']), false, 'words no internal name holds are the creator\'s');
 });
 
 test('#4177: withV2Stream writes the stream into the inline config and leaves a page without one alone', () => {
@@ -462,8 +473,10 @@ test('a routed world whose views are published gets its page and reads without i
   const [dome] = c.targets;
   assert.deepEqual([c.targets.length, dome.ref, dome.title, dome.what, round(dome.point), dome.radius, dome.enclosed], [1, 'e_1', 'Eden Dome', 'A glass dome over a garden.', [10, 2, 20], 5, false], 'the dome, at half its height, its radius half its diagonal');
   assert.deepEqual([round(dome.viewpoint.eye), round(dome.viewpoint.at)], [[15, 2, 20], [10, 1, 20]], 'its viewpoint carried out of its turned frame');
-  const pond = await (await view('/v1/world/context?q=POND')).json();   // a search reads every place at the root, by its name too
-  assert.deepEqual([pond.scope, pond.total, pond.targets.map((t) => [t.ref, t.title])], ['search-all', 1, [['e_2', 'Garden pond']]]);
+  const pond = await (await view('/v1/world/context?q=POND')).json();   // #7927: a search lists places, never a thing with no authored meaning
+  assert.deepEqual([pond.scope, pond.total, pond.targets.map((t) => [t.ref, t.title])], ['search-all', 0, []]);
+  const dome2 = await (await view('/v1/world/context?q=garden')).json();   // found by its description
+  assert.deepEqual(dome2.targets.map((t) => t.ref), ['e_1']);
   const exact = await (await view('/v1/world/context?ref=e_2')).json();
   assert.deepEqual([exact.scope, exact.targets.map((t) => t.ref)], ['exact', ['e_2']]);
   assert.equal((await view('/v1/world/context?q=cup')).status, 200); assert.equal((await (await view('/v1/world/context?q=cup')).json()).total, 0, 'a thing on another is not a place');

@@ -16,7 +16,9 @@ export type NamedNode = { id: string; kind: string; parent: string | null; slot?
  *  by (`context:<origin>`): the listing's row of it is stale once a creator names it, and this one stands for it. */
 export type NamedLocation = WorldLocation & { aliases: readonly string[]; origin?: string;
   /** #6572: a listed thing (`listedThing`): its listed row, when loaded, keeps its framing and picture and takes these words. */
-  row?: true };
+  row?: true;
+  /** #7927: the imported places of the other rows this one place was named by (`distinctLabels`): their listed rows too. */
+  alsoOrigins?: readonly string[] };
 
 const plain = (k: string) => k.split('@')[0];
 /** Lower-case, accents removed: what Explore's search compares (EdenTour.tsx `searchKey`). */
@@ -50,12 +52,29 @@ function listedThing(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode): boole
   return !!up && (up.parent === null || nodes.get(up.parent)?.parent === null);
 }
 
+/** #7927: whether `n` is a place at the scale Explore lists: an area (an outline) or a building (it holds a storey,
+ *  `storeys`: the nodes that hold a floor). A thing on its own (a table, a light string, a postbox) is not, whatever its
+ *  label; it is a place once the creator names one around it (an `eden:place`, `name-place`). The same rule the Soul
+ *  client's catalogue gives its rows (a building has a floor under it; an area or a place is a region or a place). */
+const placeScale = (storeys: ReadonlySet<string>, n: NamedNode) => (n.outline?.length ?? 0) >= 3 || storeys.has(n.id);
+
+const wordsOf = (s: string) => key(s).split(/[^a-z0-9]+/).filter(Boolean);
+/** #7927: whether a description only repeats an internal name (`names`: the node's import name, kept among its aliases,
+ *  or its imported id): a slug itself ("noticeboard-1"), or a run of one name's words ("noticeboard 1" of
+ *  "street-notice-board-noticeboard-1"). A card shows no such line. (cutover.mjs `internalWhat`, the listing's rule.) */
+export function internalWhat(what: string, names: readonly string[]): boolean {
+  const w = wordsOf(what);
+  if (!w.length || /^[\p{L}\p{N}]+([-_][\p{L}\p{N}]+)+$/u.test(what.trim())) return true;
+  return names.some((n) => { const v = wordsOf(n); return v.some((_, i) => w.every((x, k) => v[i + k] === x)); });
+}
+
 /** One named node as a location, or null when it has no name or no frame the page can place. */
 export function namedLocation(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode): NamedLocation | null {
   const name = n.placeName?.trim();
   if (!name || !n.creatorNamed) return null;
   const id = `named:${n.id}`, kind = plain(n.kind), row = kind !== 'eden:place' && kind !== 'eden:part' && listedThing(nodes, n);
-  const words = { aliases: (n.aliases ?? '').split('\n').map((a) => a.trim()).filter(Boolean), ...(n.what?.trim() ? { what: n.what.trim() } : {}),
+  const aliases = (n.aliases ?? '').split('\n').map((a) => a.trim()).filter(Boolean), what = n.what?.trim();
+  const words = { aliases, ...(what && !internalWhat(what, [...aliases.filter((a) => /[-_]/.test(a)), ...(n.origin ? [n.origin] : [])]) ? { what } : {}),
     ...(n.origin ? { origin: n.origin } : {}), ...(row ? { row: true as const } : {}) };
   if ((kind === 'eden:place' || listedThing(nodes, n)) && n.outline && n.outline.length >= 3) {
     const y = placeHeight(nodes, n);
@@ -89,24 +108,70 @@ export function namedLocation(nodes: ReadonlyMap<string, NamedNode>, n: NamedNod
 }
 
 /** Every place and part a creator has named that the stream holds, by name, that `query` finds. An imported place
- *  named only by the import is the published listing's, not listed here. */
+ *  named only by the import is the published listing's, not listed here. #7927: a creator-named thing at the top level
+ *  only when it is a place (`placeScale`); one place named twice (a quarter's zone and its area, given one label) is
+ *  listed once; two places with one label each say the place they are in ("notice board, Commons"). */
 export function namedLocations(nodes: ReadonlyMap<string, NamedNode> | null, query = ''): NamedLocation[] {
   if (!nodes) return [];
-  const out: NamedLocation[] = [];
+  const storeys = new Set<string>();
+  for (const c of nodes.values()) if (c.parent !== null && /:floor$/.test(plain(c.kind))) storeys.add(c.parent);
+  const found: { loc: NamedLocation; n: NamedNode }[] = [];
   for (const n of nodes.values()) {
     const k = plain(n.kind);
-    if (k !== 'eden:place' && k !== 'eden:part' && !(n.creatorNamed && listedThing(nodes, n))) continue;
+    if (k !== 'eden:place' && k !== 'eden:part' && !(n.creatorNamed && listedThing(nodes, n) && placeScale(storeys, n))) continue;
     const loc = namedLocation(nodes, n);
-    if (loc && locationMatches(loc, query)) out.push(loc);
+    if (loc) found.push({ loc, n });
   }
-  return out.sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+  return distinctLabels(nodes, found).filter((l) => locationMatches(l, query)).sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+}
+
+/** A point (m, x and z) inside an outline (mm, the world's x and z)? */
+function inside(outline: readonly number[][], x: number, z: number): boolean {
+  let hit = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const [xi, zi] = [outline[i]![0]! / 1000, outline[i]![1]! / 1000], [xj, zj] = [outline[j]![0]! / 1000, outline[j]![1]! / 1000];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) hit = !hit;
+  }
+  return hit;
+}
+const areaOf = (o: readonly number[][]) => Math.abs(o.reduce((a, p, i) => { const q = o[(i + 1) % o.length]!; return a + p[0]! * q[1]! - q[0]! * p[1]!; }, 0)) / 2;
+
+/** #7927: one row per place, one place per label. Rows with one label that stand where the other is framed (each
+ *  target within the other's radius) are one place named twice: the row that stands for a listed row is kept (its
+ *  picture and framing), with both rows' other names. Different places with one label each take the smallest named
+ *  area around them, else their building's name, after a comma. */
+function distinctLabels(nodes: ReadonlyMap<string, NamedNode>, found: readonly { loc: NamedLocation; n: NamedNode }[]): NamedLocation[] {
+  const groups = new Map<string, { loc: NamedLocation; n: NamedNode }[]>();
+  for (const f of found) { const g = groups.get(key(f.loc.label)); if (g) g.push(f); else groups.set(key(f.loc.label), [f]); }
+  const areas = found.filter((f) => (f.n.outline?.length ?? 0) >= 3).map((f) => ({ label: f.loc.label, outline: f.n.outline!, size: areaOf(f.n.outline!) }))
+    .sort((a, b) => a.size - b.size);
+  const out: NamedLocation[] = [];
+  for (const group of groups.values()) {
+    const kept: { loc: NamedLocation; n: NamedNode }[] = [];
+    for (const f of group) {
+      const same = kept.findIndex((k) => Math.hypot(k.loc.target[0] - f.loc.target[0], k.loc.target[2] - f.loc.target[2]) <= Math.max(k.loc.radius, f.loc.radius));
+      if (same < 0) { kept.push(f); continue; }
+      const k = kept[same]!, [keep, drop] = !k.loc.row && f.loc.row ? [f, k] : [k, f];
+      const origins = [...new Set([...(keep.loc.alsoOrigins ?? []), ...(drop.loc.origin ? [drop.loc.origin] : []), ...(drop.loc.alsoOrigins ?? [])])].filter((o) => o !== keep.loc.origin);
+      kept[same] = { n: keep.n, loc: { ...keep.loc, aliases: [...new Set([...keep.loc.aliases, ...drop.loc.aliases])], ...(keep.loc.what ?? drop.loc.what ? { what: (keep.loc.what ?? drop.loc.what)! } : {}),
+        ...(origins.length ? { alsoOrigins: origins } : {}) } };
+    }
+    if (kept.length === 1) { out.push(kept[0]!.loc); continue; }
+    for (const { loc, n } of kept) {
+      const [x, , z] = loc.target, own = key(loc.label);
+      const around = areas.find((a) => key(a.label) !== own && inside(a.outline, x, z))?.label
+        ?? (n.placeIn && nodes.get(n.placeIn.building)?.creatorNamed ? nodes.get(n.placeIn.building)?.placeName?.trim() || undefined : undefined);
+      out.push(around ? { ...loc, label: `${loc.label}, ${around}`, aliases: [...loc.aliases, loc.label] } : loc);
+    }
+  }
+  return out;
 }
 
 /** What the named locations say now (ids, names, aliases, descriptions): a page compares it to know when to list again. */
 export const namedSignature = (nodes: ReadonlyMap<string, NamedNode> | null) => JSON.stringify(namedLocations(nodes).map((l) => [l.id, l.label, l.aliases, l.what ?? null]));
 
 /** The listed rows a named location stands for: its imported place's row (`context:<origin>`), when it has one. */
-const staleRows = (named: readonly NamedLocation[]) => new Set(named.flatMap((l) => (l.origin ? [`context:${l.origin}`] : [])));
+const staleRows = (named: readonly NamedLocation[]) => new Set(named.flatMap((l) => [...(l.origin ? [l.origin] : []), ...(l.alsoOrigins ?? [])].map((o) => `context:${o}`)));
 
 /** `named` before `listed`, less the listed rows a named one stands for (an imported place a creator has named since).
  *  #6572: a named thing whose listed row is loaded keeps that row (its framing and picture) with the creator's words. */
