@@ -247,8 +247,9 @@ export function sharedFiles(cacheBytes, stats = {}) {
 export const PARTS_MOST = 128, WORDS_MOST = 1024, STEP = 4;
 /** Each answer of a joined object is sent through one buffer of at most SEND bytes. */
 const SEND = 16 * 1024;
-/** #7960: how joined words are packed for a reader that takes br. Each part's words file holds the world's whole table
- *  of words again (Eden: 152 files of 197 KB, a 30 MB object, sent as it is to every page that joined), so a window
+/** #7960: how joined words are packed for a reader that takes br. Before #7986 each part's words file held the world's
+ *  whole table of words again (Eden: 152 files of 197 KB, a 30 MB object, sent as it is to every page that joined; a
+ *  generation written then, or a writer's first part after a start, still does), so a window
  *  over one file (lgwin 18, 256 KB) packs it to 41 KB in about 25 ms. Quality 3 holds an encoder of about 1.4 MB
  *  while it packs (quality 4 and up: 5 MB), for tens of ms where the 30 MB answer took seconds of the network. gzip's 32 KB window finds none of that (6 MB), so only br is offered. */
 export const JOINED_WORDS_BR = { params: { [zlib.BROTLI_PARAM_QUALITY]: 3, [zlib.BROTLI_PARAM_LGWIN]: 18 } };

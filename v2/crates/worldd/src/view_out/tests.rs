@@ -5663,6 +5663,142 @@ fn w7_a_purged_text_file_is_written_again_without_its_removed_words_on_a_start()
     drop(again);
 }
 
+/// #7986: a part's text holds only the words a reader of its generation does not hold yet: a reference new to the
+/// state, one back in it, one restored after a removal, and its records' own; never the whole table again. A writer
+/// started again holds nothing, so its first part's text is whole, as every part's was before.
+#[test]
+fn a_part_text_holds_only_the_words_new_to_its_generation() {
+    use sim::text::Grade;
+    let h = header();
+    let d = scratch("part-words");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let words = Arc::new(
+        Store::open_dir(
+            &d.join("words"),
+            replica::ids::Minter::at(Scope([61; 16]), 0),
+        )
+        .unwrap(),
+    );
+    let author = Id::new(Scope([95; 16]), 1).unwrap();
+    let [first, second, line] = [&b"a first name"[..], b"a second name", b"a said line"]
+        .map(|w| words.write(w, Audience::Everyone, author).unwrap());
+    let open = || {
+        PublicWriter::open(
+            PublicStart {
+                root: &views,
+                header: &h,
+                key: key(&h),
+                initial: Replica::start(h.stored()).unwrap(),
+                record: 0,
+                checkpoint: None,
+                text: Some(words.clone()),
+                names: None,
+                clock_seed: None,
+                history: None,
+            },
+            &store,
+        )
+        .unwrap()
+    };
+    let named = Id::new(Scope([96; 16]), 1).unwrap();
+    let node = |seq: u64| Id::new(Scope([97; 16]), seq + 1).unwrap();
+    let name = |r: Id| Value::Map(BTreeMap::from([(21, r.to_value())]));
+    let renamed = |seq: u64, r: Id| {
+        w3e_effect(
+            seq,
+            named,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: set(named, 30, name(r)),
+                rest: Rest::new(),
+            }]),
+        )
+    };
+    let mut out = open();
+    let g = out.generation_dir();
+    let rows = |n: u64| -> Vec<Id> {
+        let Value::Array(rows) = decode(&fs::read(g.join(format!("{n}.text"))).unwrap())
+            .unwrap()
+            .value
+        else {
+            panic!("a text file is a list")
+        };
+        rows.iter()
+            .map(|r| match r {
+                Value::Array(p) => replica::effects::read_id(&p[0]).unwrap(),
+                _ => panic!("a row"),
+            })
+            .collect()
+    };
+    let mut made = w3e_create(&h, 0, named, h.zone, Audience::Everyone);
+    if let Body::Changes(c) = &mut made.body
+        && let Change::Create { fields, .. } = &mut c[0].change
+    {
+        fields.insert(30, name(first));
+    }
+    let mut said = w3e_create(&h, 4, node(4), h.zone, Audience::Everyone);
+    said.events = Some(vec![replica::effects::Event {
+        name: Name::new("souls:said").unwrap(),
+        fields: BTreeMap::from([(1, Value::Map(BTreeMap::from([(21, line.to_value())])))]),
+        changes: Vec::new(),
+        rest: Rest::new(),
+    }]);
+    let steps: Vec<(Effect, Vec<Id>, &str)> = vec![
+        (made, vec![first], "a name new to the state"),
+        (
+            w3e_create(&h, 1, node(1), h.zone, Audience::Everyone),
+            vec![],
+            "nothing new: no table again",
+        ),
+        (renamed(2, second), vec![second], "another name"),
+        (renamed(3, first), vec![first], "a name back in the state"),
+        (said, vec![line], "a said line's words"),
+    ];
+    for (seq, (e, want, why)) in steps.into_iter().enumerate() {
+        out.push(seq as u64, &w3e_packet(&h, vec![e])).unwrap();
+        out.flush().unwrap();
+        assert_eq!(rows(seq as u64), want, "{why}");
+    }
+    // Removed, then shown again: its words are new to a reader once more.
+    words.remove(first, author, 1, Grade::Hidden).unwrap();
+    out.push(
+        5,
+        &w3e_packet(
+            &h,
+            vec![w3e_create(&h, 5, node(5), h.zone, Audience::Everyone)],
+        ),
+    )
+    .unwrap();
+    out.flush().unwrap();
+    assert_eq!(rows(5), vec![], "removed words are not written");
+    words.restore(first, author, 2).unwrap();
+    out.push(
+        6,
+        &w3e_packet(
+            &h,
+            vec![w3e_create(&h, 6, node(6), h.zone, Audience::Everyone)],
+        ),
+    )
+    .unwrap();
+    out.flush().unwrap();
+    assert_eq!(rows(6), vec![first], "restored words are written again");
+    drop(out);
+    // Started again, a writer holds nothing: its first part's text is the whole table.
+    let mut again = open();
+    again
+        .push(
+            7,
+            &w3e_packet(
+                &h,
+                vec![w3e_create(&h, 7, node(7), h.zone, Audience::Everyone)],
+            ),
+        )
+        .unwrap();
+    again.flush().unwrap();
+    assert_eq!(rows(7), vec![first]);
+}
+
 /// W7 (#2826): a text file whose words and list were read before a removal, and written after it (a part cut as the
 /// removal ran, so the removal's own pass found no file), is settled by its writer without the removed row.
 #[test]
