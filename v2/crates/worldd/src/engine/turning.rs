@@ -9,11 +9,13 @@
 //!   carry's own step puts the load between its front and its back each tick, so the load turns with them, one motion
 //!   sample a tick, and goes on at its new heading.
 //! - **Refused before anything moves** (`carry-turn-blocked`): when the load, as it is held, would meet fixed
-//!   geometry at any tick of the turn (naming where), or a carrier's arc would take its body into it (naming it), or
-//!   a carrier's way round, from where it stands, passes within [`LANDING_ROOM`] of a body outside the crew on the
-//!   crew's ground (#6502, naming both): still, walking or carried, a holder of a standing part included. Asked again
-//!   once that body has moved away, the turn goes ahead. Only the carriers' ways round are checked, not the load's
-//!   sweep between them.
+//!   geometry at any tick of the turn (naming where), or a carrier's arc would take its body into it (naming it).
+//! - **Refused until the way is clear** (`carry-turn-way-occupied`, #6502): when a carrier's way round, from where it
+//!   stands, passes within [`LANDING_ROOM`] of a body outside the crew on the crew's ground, naming the carrier, the
+//!   point and that body: still, walking or carried, a holder of a standing part included. Like
+//!   `carry-turn-walking`, it is a wait: asked again once that body has moved away, the turn goes ahead. Bodies count
+//!   where they are when the turn is asked; one that walks into the way after the turn has begun is not stopped by it.
+//!   Only the carriers' ways round are checked, not the load's sweep between them.
 //! - **Measured, not refused** (#6502): the farthest any carrier's hand is from its feet on the plan as the turn
 //!   begins, in the turn's log line, until one reach rule for hands is settled.
 //! - **Refused before anything moves, off support** (`carry-turn-blocked`, #7758): when a carrier's own walk round
@@ -102,11 +104,23 @@ fn near_chord(a: Vec3, b: Vec3, p: Vec3, room: i64) -> bool {
     near().unwrap_or(true)
 }
 
-/// `carry-turn-blocked` when a carrier's way round the load, `paths` (each carrier's feet, then its arc a point a tick),
-/// passes within [`LANDING_ROOM`] of a body outside the crew on the crew's `ground` (#6502): the room the controller
-/// keeps between a body it lands and one that stands. Every such body counts where it is now, still, walking or carried;
-/// a holder of a standing part too, so the crew never swings into it.
+/// `carry-turn-way-occupied` when a carrier's way round the load, `paths` (each carrier's feet, then its arc a point a
+/// tick), passes within [`LANDING_ROOM`] of a body outside the crew on the crew's `ground` (#6502): the room the
+/// controller keeps between a body it lands and one that stands. Every such body counts where it is now, still, walking
+/// or carried; a holder of a standing part too, so the crew never swings into it. A body outside the ways' bounds on
+/// the plan, widened by the room, is passed over at once: no segment within them can come near it.
 fn check_turn_room(c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<()> {
+    let points = paths.iter().flat_map(|(_, path)| path.iter());
+    let (mut lo, mut hi) = ([i64::MAX; 2], [i64::MIN; 2]);
+    for p in points {
+        lo = [lo[0].min(p.x), lo[1].min(p.z)];
+        hi = [hi[0].max(p.x), hi[1].max(p.z)];
+    }
+    let room = |v: i64, d: i64| v.saturating_add(d);
+    let (lo, hi) = (
+        [room(lo[0], -LANDING_ROOM), room(lo[1], -LANDING_ROOM)],
+        [room(hi[0], LANDING_ROOM), room(hi[1], LANDING_ROOM)],
+    );
     for other in c.ids() {
         if paths.iter().any(|(b, _)| *b == other) {
             continue;
@@ -114,7 +128,7 @@ fn check_turn_room(c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<(
         let Ok((on, p)) = stands(c, other) else {
             continue;
         };
-        if on != ground {
+        if on != ground || p.x < lo[0] || p.x > hi[0] || p.z < lo[1] || p.z > hi[1] {
             continue;
         }
         for (body, path) in paths {
@@ -123,10 +137,10 @@ fn check_turn_room(c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<(
                 .find(|w| near_chord(w[0], w[1], p, LANDING_ROOM))
             {
                 return Err(refusal(
-                    "carry-turn-blocked",
+                    "carry-turn-way-occupied",
                     format!(
                         "{}'s way round the load, at ({}, {}) mm, passes within {} mm of {}; next: turn it once the \
-                         way is clear, or carry it to open ground",
+                         way is clear",
                         show(*body),
                         w[1].x / 1000,
                         w[1].z / 1000,

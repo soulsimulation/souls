@@ -624,8 +624,8 @@ async fn turn_two_souls_turn_a_lying_frame_a_quarter_turn_about_its_middle() {
 
 /// #6502 (A1): a turn into a stranger is refused before anything moves, and goes ahead once the stranger has walked
 /// away. Two Souls carry the loose rack upright lying; a third, outside the crew, stands on the front carrier's way
-/// round the load, half way through a quarter turn. The turn is refused `carry-turn-blocked`, naming the stranger, and
-/// nothing moves. The stranger walks 5 m off; the same turn, asked again, begins.
+/// round the load, half way through a quarter turn. The turn is refused `carry-turn-way-occupied`, naming the
+/// stranger, and nothing moves. The stranger walks 5 m off; the same turn, asked again, begins.
 #[tokio::test(flavor = "multi_thread")]
 async fn turn_a_turn_into_a_stranger_is_refused_then_goes_ahead_once_it_has_left() {
     let d = scratch("cturn-stranger");
@@ -722,8 +722,8 @@ async fn turn_a_turn_into_a_stranger_is_refused_then_goes_ahead_once_it_has_left
     println!("the stranger {off} µm off the arc's middle; the turn: {refused:?}");
     assert_eq!(
         refused.map(|_| ()),
-        Err("carry-turn-blocked".to_owned()),
-        "a turn into a stranger is refused"
+        Err("carry-turn-way-occupied".to_owned()),
+        "a turn into a stranger waits for the way to clear"
     );
     tokio::time::sleep(Duration::from_millis(1000)).await;
     // Nothing moved for the refused turn: the load stays where it was held (the carry may say it again, unchanged), and
