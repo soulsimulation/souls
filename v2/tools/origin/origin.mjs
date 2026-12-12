@@ -42,7 +42,8 @@ import { createServer } from 'node:http';
 import { createConnection } from 'node:net';
 import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
-import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
+import { brotliCompress, constants as zlib, createBrotliCompress, gzip } from 'node:zlib';
+import { pipeline } from 'node:stream';
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { close as closeFile, fstat, open as openFile, read as readFrom, realpathSync } from 'node:fs';
@@ -246,6 +247,11 @@ export function sharedFiles(cacheBytes, stats = {}) {
 export const PARTS_MOST = 128, WORDS_MOST = 1024, STEP = 4;
 /** Each answer of a joined object is sent through one buffer of at most SEND bytes. */
 const SEND = 16 * 1024;
+/** #7960: how joined words are packed for a reader that takes br. Each part's words file holds the world's whole table
+ *  of words again (Eden: 152 files of 197 KB, a 30 MB object, sent as it is to every page that joined), so a window
+ *  over one file (lgwin 18, 256 KB) packs it to 41 KB in about 25 ms. Quality 3 holds an encoder of about 1.4 MB
+ *  while it packs (quality 4 and up: 5 MB), for tens of ms where the 30 MB answer took seconds of the network. gzip's 32 KB window finds none of that (6 MB), so only br is offered. */
+export const JOINED_WORDS_BR = { params: { [zlib.BROTLI_PARAM_QUALITY]: 3, [zlib.BROTLI_PARAM_LGWIN]: 18 } };
 /** How many of a joined object's files are looked up at once. */
 const LOOK_AT_ONCE = 8;
 const JOINED = /(?:^|\/)g\/[0-9a-f]{64}\/(0|[1-9]\d{0,9})-(0|[1-9]\d{0,9})\.(parts|words)$/;
@@ -396,13 +402,19 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
         const first = served.split(sep, 1)[0];
         stats.bytes[first] = (stats.bytes[first] ?? 0) + found.size;
       }
+      // #7960: joined words are packed on their way (JOINED_WORDS_BR), never built or kept
+      const packed = joined.kind === 'words' && chooseEncoding(req.headers['accept-encoding']) === 'br';
       res.writeHead(200, {
-        'content-type': 'application/octet-stream', 'cache-control': joined.kind === 'words' ? TEXT : IMMUTABLE, etag: found.etag,
-        'content-length': found.size,
+        'content-type': 'application/octet-stream', 'cache-control': joined.kind === 'words' ? TEXT : IMMUTABLE,
+        ...(packed ? { 'content-encoding': 'br', vary: 'accept-encoding', etag: `W/${found.etag}` } : { etag: found.etag, 'content-length': found.size }),
       });
       if (req.method === 'HEAD') return res.end();
       res.setTimeout(stallMs, () => { stats.stalled++; res.destroy(); });
-      return sendJoined(res, found, stats.joined);
+      if (!packed) return sendJoined(res, found, stats.joined);
+      // a cut answer ends the stream unfinished (no last chunk), which the page and a cache take as not whole
+      const out = createBrotliCompress(JOINED_WORDS_BR);
+      pipeline(out, res, () => {});
+      return sendJoined(out, found, stats.joined);
     }
     let body, etag;
     try {

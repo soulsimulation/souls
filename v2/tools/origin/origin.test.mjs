@@ -521,6 +521,30 @@ test('#5239 joined parts and words: what the page reads of them is each file, wi
   } finally { o.s.close(); }
 });
 
+test('#7960 joined words go packed as br to a reader that takes it: each part repeats the whole table of words', async () => {
+  // as Eden's writer makes them: every part's words file holds the same long table, so an object of them packs far
+  const table = Array.from({ length: 4000 }, (_, k) => `name ${k} of the world`).join('\n');
+  const gen = generation('joined-br', 64), o = await origin();
+  for (let n = 0; n < 64; n++) writeFileSync(join(gen, `${n}.text`), `${table}\nsaid ${n}`);
+  try {
+    const url = o.url(gen, '0-63.words'), j = { from: 0, to: 63, kind: 'words' }, got = [];
+    await readJoined(url, j, (n, b) => got.push(Buffer.from(b).toString()));   // fetch takes br, as a page does
+    assert.deepEqual(got, Array.from({ length: 64 }, (_, n) => `${table}\nsaid ${n}`));
+    const br = await raw(url, { 'accept-encoding': 'gzip, deflate, br' }), plain = await raw(url, { 'accept-encoding': 'gzip' });
+    assert.equal(br.res.headers['content-encoding'], 'br');
+    assert.equal(br.res.headers.vary, 'accept-encoding');
+    assert.match(br.res.headers.etag, /^W\/"[0-9a-f]{64}"$/);
+    assert.equal(br.res.headers['cache-control'], TEXT);
+    assert.deepEqual(brotliDecompressSync(br.body), plain.body);
+    assert.ok(br.body.length * 100 < plain.body.length, `${br.body.length} packed of ${plain.body.length}`);
+    // gzip finds nothing to pack across files: the object goes as it is, with its length
+    assert.equal(plain.res.headers['content-encoding'], undefined);
+    assert.equal(Number(plain.res.headers['content-length']), plain.body.length);
+    // parts are already packed, and are never encoded
+    assert.equal((await raw(o.url(gen, '0-63.parts'), { 'accept-encoding': 'br' })).res.headers['content-encoding'], undefined);
+  } finally { o.s.close(); }
+});
+
 test('#5239 a joined object is never sent, or kept by a cache, before all its files are there: the writer names a part before its words', async () => {
   const gen = generation('joined-2', 7), o = await origin();
   const missing = async (url, kind, why) => {
