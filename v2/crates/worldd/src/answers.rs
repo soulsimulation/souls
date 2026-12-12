@@ -7255,51 +7255,75 @@ impl Clock {
         self.forms.release_sight();
     }
 
-    /// #7911: what is held at a timed thing's place ends when its time does ([`crate::entry_ends`]). Once a second of
-    /// world time, and every tick while an end is being acted on: each holder of a role there is told at its own node,
-    /// once, and its role's exit form is started as the body's own Soul under an intent minted from the timed thing
-    /// and its role link, through the forms' one start; a start refused, or a run that ended with the role still
-    /// held, is asked again no sooner than [`crate::entry_ends::AGAIN`]. Once nobody holds a role there, or
-    /// [`crate::entry_ends::GRACE`] after the world first acted on it, the end is written on the timed thing.
+    /// #7911: what is held at a timed thing's place ends when its time does ([`crate::entry_ends`]). The timed things
+    /// are read from the tree once, at the first tick, and kept by each tick's changes ([`Clock::note_entry_ends`]);
+    /// an end over by more than [`crate::entry_ends::GRACE`] then is written without acting. Each tick only the ends
+    /// due are read: each holder of a role at the thing the end is tied to is told at its own node, once, and its
+    /// role's exit form is started as the body's own Soul under an intent minted from the timed thing and its role
+    /// link, through the forms' one start. A start refused is told at the body's node by its name, and asked again,
+    /// as a run that ended with the role still held is, no sooner than [`crate::entry_ends::AGAIN`]. Once nobody holds
+    /// a role there, or [`crate::entry_ends::GRACE`] after the world first acted on it, the end is written on the timed
+    /// thing, and each member still holding is told why.
     fn end_entries(&mut self, now: Micros) {
+        use crate::entry_ends as ee;
         if self.entry_ends.0.is_empty() {
             return;
         }
-        let second = |t: Micros| t.div_euclid(1_000_000);
-        if self.entry_ends.1.first.is_empty()
-            && second(now.saturating_sub(self.tick_us)) == second(now)
-        {
-            return;
-        }
-        let Some(b) = self.bodies.as_ref() else {
-            return;
-        };
         let tree = self.replica.tree();
-        let due = self.entry_ends.0.due(tree, b.runner.controller.ids(), now);
-        let kept = &mut self.entry_ends.1;
-        let open: BTreeSet<(Id, Micros)> = due.iter().map(|d| (d.timed, d.end)).collect();
-        kept.first.retain(|k, _| open.contains(k));
+        let (ends, kept) = (&self.entry_ends.0, &mut self.entry_ends.1);
         let mut out = Vec::new();
-        let mut starts = Vec::new();
-        for d in &due {
-            let first = *kept.first.entry((d.timed, d.end)).or_insert(now);
-            if d.holders.is_empty() || now.saturating_sub(first) >= crate::entry_ends::GRACE {
-                if let Some(e) = crate::entry_ends::ended(tree, d, now) {
-                    out.push(e);
+        let mut index = match kept.index.take() {
+            Some(i) => i,
+            None => {
+                let mut index = ends.index(tree);
+                for (timed, end) in index.due(now.saturating_sub(ee::GRACE)) {
+                    let place = ends.place(tree, timed);
+                    if place.is_some()
+                        && let Some(e) = ee::ended(tree, timed, end, place, true, now)
+                    {
+                        out.push(e);
+                    }
+                    index.done(timed);
                 }
-                kept.first.remove(&(d.timed, d.end));
+                index
+            }
+        };
+        let mut starts = Vec::new();
+        for (timed, end) in index.due(now) {
+            let Some(place) = ends.place(tree, timed) else {
+                // Tied to nothing: it ends nothing.
+                index.done(timed);
+                continue;
+            };
+            let holders = ends.holders(tree, place);
+            let first = *kept.first.entry((timed, end)).or_insert(now);
+            if holders.is_empty() || now.saturating_sub(first) >= ee::GRACE {
+                for h in &holders {
+                    let (why, words) = kept
+                        .refused
+                        .get(&(timed, h.link))
+                        .cloned()
+                        .unwrap_or_else(|| (ee::STILL_HELD.to_owned(), String::new()));
+                    out.extend(ee::not_released(tree, timed, h, &why, &words, now));
+                }
+                out.extend(ee::ended(tree, timed, end, Some(place), false, now));
+                kept.first.remove(&(timed, end));
+                kept.keep(timed, &BTreeSet::new());
+                index.done(timed);
                 continue;
             }
-            for h in &d.holders {
-                if kept.told.insert((d.timed, h.link))
-                    && let Some(e) = crate::entry_ends::told(tree, d, h, now)
-                {
-                    out.push(e);
+            let held: BTreeSet<Id> = holders.iter().map(|h| h.link).collect();
+            kept.keep(timed, &held);
+            for h in holders {
+                if kept.told.insert((timed, h.link)) {
+                    out.extend(ee::told(tree, timed, &h, now));
                 }
-                starts.push((d.timed, h.clone()));
+                starts.push((timed, h));
             }
         }
-        kept.told.retain(|(t, _)| open.iter().any(|(o, _)| o == t));
+        let open: BTreeSet<(Id, Micros)> = index.due(now).into_iter().collect();
+        kept.first.retain(|k, _| open.contains(k));
+        kept.index = Some(index);
         if !out.is_empty() {
             self.write_own(out, "an entry's end");
         }
@@ -7307,16 +7331,17 @@ impl Clock {
             return;
         }
         let tick = u64::try_from(self.tick).unwrap_or(0);
+        let mut refusals = Vec::new();
         self.forms.hold_sight();
         for (timed, h) in starts {
-            let kept = &self.entry_ends.1;
-            if let Some((intent, at)) = kept.started.get(&h.body) {
+            let key = (timed, h.link);
+            if let Some((intent, at)) = self.entry_ends.1.started.get(&key) {
                 let running = self.forms.forms.run_intent(h.body) == Some(*intent);
-                if running || now.saturating_sub(*at) < crate::entry_ends::AGAIN {
+                if running || now.saturating_sub(*at) < ee::AGAIN {
                     continue;
                 }
             }
-            let Some(id) = crate::entry_ends::intent_id(timed, h.link, tick) else {
+            let Some(id) = ee::intent_id(timed, h.link, tick) else {
                 continue;
             };
             let bytes = encode(&Value::Array(vec![
@@ -7327,7 +7352,7 @@ impl Clock {
             .unwrap_or_default();
             let intent = acts::intent(
                 id,
-                now.saturating_add(crate::entry_ends::LASTS),
+                now.saturating_add(ee::LASTS),
                 Actor::Soul(h.soul),
                 &bytes,
             );
@@ -7341,16 +7366,39 @@ impl Clock {
                 tick,
                 now,
             );
-            if let Err(r) = &started {
-                eprintln!(
-                    "worldd: {}'s exit from {} at its entry's end was refused: {r}",
-                    replica::world_model::show(h.body),
-                    replica::world_model::show(h.thing)
-                );
+            let kept = &mut self.entry_ends.1;
+            kept.started.insert(key, (id, now));
+            if let Err(r) = started {
+                let said = (r.name.to_owned(), r.detail);
+                // Told once for each reason: a refusal asked again for the same reason says nothing more.
+                if kept.refused.get(&key).is_none_or(|was| was.0 != said.0) {
+                    refusals.push((timed, h, said.clone()));
+                }
+                kept.refused.insert(key, said);
             }
-            self.entry_ends.1.started.insert(h.body, (id, now));
         }
         self.forms.release_sight();
+        let tree = self.replica.tree();
+        let out: Vec<Effect> = refusals
+            .iter()
+            .filter_map(|(timed, h, (why, words))| ee::not_released(tree, *timed, h, why, words, now))
+            .collect();
+        if !out.is_empty() {
+            self.write_own(out, "an exit's refusal at an entry's end");
+        }
+    }
+
+    /// #7911: the timed things indexed ([`crate::entry_ends::Index`]) kept by the changes of `parts`, as applied.
+    fn note_entry_ends(&mut self, parts: &[Arc<Part>]) {
+        let (ends, kept) = (&self.entry_ends.0, &mut self.entry_ends.1);
+        let Some(index) = kept.index.as_mut() else {
+            return;
+        };
+        ends.note(
+            index,
+            self.replica.tree(),
+            parts.iter().flat_map(|p| p.effects.iter()),
+        );
     }
 
     /// 0.135 G2: each follow activity running keeps its follower's own `souls:follow` order on the leader
@@ -8340,6 +8388,7 @@ impl Clock {
         // 6. The frozen copy, for the checkers and readers.
         let parts = std::mem::take(&mut self.parts);
         if !parts.is_empty() {
+            self.note_entry_ends(&parts);
             if self.roots.is_some() {
                 self.seal();
                 let root = self.replica.tree().node(self.replica.tree().root());

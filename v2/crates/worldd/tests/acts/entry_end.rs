@@ -1,11 +1,15 @@
-//! #7911: an activity at a timed thing's place ends when its time does, on a served world (lockstep, 50 ms a tick).
-//! A notice stands on the hall world's ground; its entry says its `end` ends what is held where it stands (no
-//! `place` link held: its parent, the ground). Both walkers join the dance on Eden's dance floor (its `dancer` role,
-//! a link of its entry's own; not a rack, not a party), and the second posts the notice's end ten seconds on. The
-//! world restarts before the end. At the end the world tells each dancer at its own node (`souls:activity-ended`, why
-//! `souls:entry-ended`, the notice in field 5) and lets each out by its role's own exit (`leave_the_dance`), started
-//! as the dancer's own Soul under an intent minted from the notice and its role link; then it writes the end it acted
-//! on to the notice. A dancer who joins after that is not ended again.
+//! #7911: what is held at a thing ends when the time of a notice tied to it does, on a served world (lockstep, 50 ms a
+//! tick). A notice's entry says its `end` ends what is held at the thing its `place` link names. The hall world holds
+//! two such notices, each tied by that link: one to the hall's lecture (its `listener` role, seated on a bench that is
+//! not the lecture's own), one to a post whose `keeper` may let go only while it is open (a refused exit). The dance
+//! floor is tied to nothing: a dancer there is an unrelated holder. Neither is a rack or a party.
+//!
+//! - A seated listener is told at its own node and let out by its role's own exit (`leave`, which rises): it stands
+//!   where its seat lets it out, across a restart before the end; a dancer is left alone; the end acted on is written
+//!   on the notice, and a listener who comes afterwards stays.
+//! - A keeper whose exit is refused is told why, by the refusal's name, once; it keeps its place (nothing invents a
+//!   holder), and 60 s after the end the world writes the end and tells it again that it still holds.
+//!
 //! `cargo test -p worldd --test acts entry_end -- --nocapture`.
 use super::*;
 use replica::time::Micros;
@@ -13,10 +17,10 @@ use replica::time::Micros;
 /// Ticks a second.
 const SECOND: i64 = 20;
 
-/// The notice's `end` field.
+/// The notices' `end` field.
 const END: u64 = 29;
 
-/// A notice whose `end` ends what is held where it stands; `set_end` writes it.
+/// A notice whose `end` ends what is held at the thing its `place` link names; `set_end` writes it.
 pub(super) const NOTICE_ENTRY: &str = r#"{
   "format": "souls-entry/1",
   "kind": "test:timed_notice",
@@ -36,12 +40,60 @@ pub(super) const NOTICE_ENTRY: &str = r#"{
   }
 }"#;
 
+/// A post one Soul keeps; it lets go only while the post is open, and it is shut.
+pub(super) const HELD_POST_ENTRY: &str = r#"{
+  "format": "souls-entry/1",
+  "kind": "test:held_post",
+  "owner": "thing",
+  "state": { "open": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
+  "links": { "keeper": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } } },
+  "geometry": { "bounds_mm": [300, 1200, 300] },
+  "roles": { "keeper": { "need": "optional" } },
+  "forms": {
+    "take_hold": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "unlinked", "link": "keeper" }],
+      "steps": [],
+      "effects": [{ "change": "link", "link": "keeper", "from": "actor", "event": "took_hold" }]
+    },
+    "let_go": {
+      "who": { "link": "keeper" },
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "open", "is": true }],
+      "steps": [],
+      "effects": [{ "change": "unlink", "link": "keeper", "from": "actor", "event": "let_go" }]
+    }
+  }
+}"#;
+
+/// The notice tied to the hall's lecture, 20 m east of the first walker.
 pub(super) fn notice() -> Id {
     id(58)
 }
-/// 20 m east of the first walker, away from the rest.
 pub(super) fn notice_at() -> Vec3 {
     Vec3::new(at1().x + 20_000_000, 0, at1().z)
+}
+/// The held post, 22 m east of the first walker.
+pub(super) fn held_post() -> Id {
+    id(59)
+}
+pub(super) fn held_post_at() -> Vec3 {
+    Vec3::new(at1().x + 22_000_000, 0, at1().z + 2_000_000)
+}
+/// The notice tied to the held post.
+pub(super) fn post_notice() -> Id {
+    id(60)
+}
+pub(super) fn post_notice_at() -> Vec3 {
+    Vec3::new(at1().x + 20_000_000, 0, at1().z + 4_000_000)
+}
+/// Each notice's `place` link: its id, its type and its ends.
+pub(super) fn links() -> Vec<(Id, &'static str, [Id; 2])> {
+    vec![
+        (id(61), "test:place", [notice(), hall_lecture()]),
+        (id(62), "test:place", [post_notice(), held_post()]),
+    ]
 }
 
 /// The world time at tick `tick`, from the log's last record (lockstep: 50 ms a tick).
@@ -70,8 +122,8 @@ fn logged(store: &Mem) -> Vec<Effect> {
         .collect()
 }
 
-/// The bodies told their activity ended with the notice's time: `(body, thing, at)`.
-fn told(store: &Mem) -> Vec<(Id, Id, Micros)> {
+/// The events `event` written at a body for `timed`'s end (field 5): `(body, thing, field 2, at)`.
+fn at_bodies(store: &Mem, event: &str, timed: Id) -> Vec<(Id, Id, Value, Micros)> {
     logged(store)
         .into_iter()
         .flat_map(|e| {
@@ -79,25 +131,29 @@ fn told(store: &Mem) -> Vec<(Id, Id, Micros)> {
             e.events
                 .into_iter()
                 .flatten()
-                .filter(|ev| {
-                    ev.name.as_str() == "souls:activity-ended"
-                        && ev.fields.get(&2) == Some(&Value::Text(name("souls:entry-ended")))
-                        && ev.fields.get(&5) == Some(&notice().to_value())
-                })
+                .filter(|ev| ev.name.as_str() == event && ev.fields.get(&5) == Some(&timed.to_value()))
                 .map(move |ev| {
                     let thing = replica::effects::read_id(&ev.fields[&1]).unwrap();
-                    (node, thing, at)
+                    (node, thing, ev.fields[&2].clone(), at)
                 })
                 .collect::<Vec<_>>()
         })
         .collect()
 }
 
-/// The forms started under an intent the notice's end minted for one of `links`: `(body, how it ended)`.
-fn exits(store: &Mem, links: &[Id]) -> Vec<(Id, Option<String>)> {
+/// The bodies told their activity ended with `timed`'s time.
+fn told(store: &Mem, timed: Id) -> Vec<(Id, Id, Value, Micros)> {
+    at_bodies(store, "souls:activity-ended", timed)
+        .into_iter()
+        .filter(|t| t.2 == Value::Text(name("souls:entry-ended")))
+        .collect()
+}
+
+/// The forms started under an intent `timed`'s end minted for one of `links`: `(body, how it ended)`.
+fn exits(store: &Mem, timed: Id, links: &[Id]) -> Vec<(Id, Option<String>)> {
     let scopes: Vec<_> = links
         .iter()
-        .map(|l| worldd::entry_ends::scope_of(notice(), *l))
+        .map(|l| worldd::entry_ends::scope_of(timed, *l))
         .collect();
     let mut out: Vec<(Id, Id, Option<String>)> = Vec::new();
     for e in logged(store) {
@@ -130,24 +186,42 @@ fn exits(store: &Mem, links: &[Id]) -> Vec<(Id, Option<String>)> {
     out.into_iter().map(|(_, b, how)| (b, how)).collect()
 }
 
-/// `soul`'s link of `ty` on the dance floor.
-fn link_of(r: &Replica, ty: &str, soul: Id) -> Option<Id> {
+/// `soul`'s link of `ty` on `thing`.
+fn link_on(r: &Replica, thing: Id, ty: &str, soul: Id) -> Option<Id> {
     let t = r.tree();
-    t.links_at(dance_floor())
+    t.links_at(thing)
         .iter()
         .find_map(|e| (t.ty(e).as_str().ends_with(ty) && e.other == soul).then_some(e.link))
 }
 
-/// The notice's field `n` on the replayed log.
-fn notice_field(r: &Replica, n: u64) -> Option<Value> {
+/// `node`'s field `n` on the replayed log.
+fn field_of(r: &Replica, node: Id, n: u64) -> Option<Value> {
     let t = r.tree();
-    t.handle(notice())
+    t.handle(node)
         .and_then(|h| t.node(h))
         .and_then(|node| node.fields().get(&n).cloned())
 }
 
+/// `soul`'s `set_end` of `notice` at `end` (intent `n`), sent at the tick after `t` and run two seconds.
+fn set_end(world: &answers::World, soul: Id, n: u64, notice: Id, end: Micros, t: i64) -> Ran {
+    let post = intent_bytes(
+        soul,
+        n,
+        "test:set_end",
+        Some(notice),
+        BTreeMap::from([(
+            1,
+            Value::Array(vec![Value::Array(vec![
+                Value::Bytes(b"end".to_vec()),
+                Value::Uint(end as u64),
+            ])]),
+        )]),
+    );
+    run_to(world, t + 2 * SECOND, Some((t + 1, post)))
+}
+
 #[test]
-fn i7911_the_dance_ends_with_the_notices_time_across_a_restart_and_a_later_dancer_stays() {
+fn i7911_a_seated_listener_is_let_out_at_its_notices_end_across_a_restart_and_a_dancer_is_left_alone() {
     let (world, store, initial, _) = hall_world(
         "entry-end",
         true,
@@ -157,36 +231,28 @@ fn i7911_the_dance_ends_with_the_notices_time_across_a_restart_and_a_later_dance
         true,
     );
     tell(&world, vec![(w1(), true), (w2(), true)], true);
-    let (done, t, _) = join_the_dance(&world, w1(), 1, 0);
-    assert!(matches!(done, Some(Ok(_))), "the first dances: {done:?}");
+    let attend = intent_bytes(
+        w1(),
+        1,
+        "eden:attend",
+        Some(hall_lecture()),
+        seat(east_bench(), 1),
+    );
+    let (done, t, seated) = run_to(&world, 300, Some((1, attend)));
+    assert!(matches!(done, Some(Ok(_))), "attended: {done:?}");
+    assert_eq!(seated, vec![(w1(), east_bench())], "seated on the bench");
     let (done, t, _) = join_the_dance(&world, w2(), 1, t);
     assert!(matches!(done, Some(Ok(_))), "the second dances: {done:?}");
     let r = replay(&initial, &store);
-    let links = [
-        link_of(&r, "dancer", w1()).expect("the first's dancer link"),
-        link_of(&r, "dancer", w2()).expect("the second's dancer link"),
-    ];
+    let listening = link_on(&r, hall_lecture(), "listener", w1()).expect("a listener");
+    let dancing = link_on(&r, dance_floor(), "dancer", w2()).expect("a dancer");
     // The notice's end, ten seconds on.
     let end = at_tick(&store, t) + 10_000_000;
-    let post = intent_bytes(
-        w2(),
-        2,
-        "test:set_end",
-        Some(notice()),
-        BTreeMap::from([(
-            1,
-            Value::Array(vec![Value::Array(vec![
-                Value::Bytes(b"end".to_vec()),
-                Value::Uint(end as u64),
-            ])]),
-        )]),
-    );
-    let (done, t, _) = run_to(&world, t + 2 * SECOND, Some((t + 1, post)));
+    let (done, t, _) = set_end(&world, w2(), 2, notice(), end, t);
     assert!(matches!(done, Some(Ok(_))), "the end is posted: {done:?}");
     let r = replay(&initial, &store);
-    assert_eq!(notice_field(&r, END), Some(Value::Uint(end as u64)));
-    assert!(told(&store).is_empty(), "nothing ended before its time");
-    // A1: the world restarts before the end.
+    assert_eq!(field_of(&r, notice(), END), Some(Value::Uint(end as u64)));
+    // The world restarts before the end.
     let (_, t, _) = run_to(&world, t + 2 * SECOND, None);
     assert!(at_tick(&store, t) < end, "still before the end");
     world.stop();
@@ -200,46 +266,111 @@ fn i7911_the_dance_ends_with_the_notices_time_across_a_restart_and_a_later_dance
     );
     let (_, now, _) = run_to(&world, 0, None);
     tell(&world, vec![(w1(), true), (w2(), true)], true);
-    let r = replay(&initial, &store);
-    assert!(
-        links.iter().all(|l| r.tree().link(*l).is_some()),
-        "both dance on after the restart"
-    );
-    // A2: past the end, both are told and let out by their own exits.
+    assert!(told(&store, notice()).is_empty(), "nothing ended before its time");
     let mut t = now;
+    let mut seated = Vec::new();
     while at_tick(&store, t) < end + 5_000_000 {
-        t = run_to(&world, t + SECOND, None).1;
+        (_, t, seated) = run_to(&world, t + SECOND, None);
     }
     let r = replay(&initial, &store);
-    let told_now = told(&store);
-    let ran = exits(&store, &links);
-    println!("#7911 A2: end {end}; told {told_now:?}; exits {ran:?}");
-    for (soul, link) in [w1(), w2()].into_iter().zip(links) {
-        assert!(
-            told_now
-                .iter()
-                .any(|(b, th, at)| *b == soul && *th == dance_floor() && *at >= end),
-            "{soul:?} told at its node"
-        );
-        assert!(r.tree().link(link).is_none(), "{soul:?} released");
-        assert!(
-            ran.iter()
-                .any(|(b, how)| *b == soul && how.as_deref().is_some_and(|h| h.contains("done"))),
-            "{soul:?} let out by its own exit: {ran:?}"
-        );
-    }
-    assert_eq!(dancers(&r), 0, "nobody dances");
+    let told_now = told(&store, notice());
+    let ran = exits(&store, notice(), &[listening, dancing]);
+    println!("#7911 seated: end {end}; told {told_now:?}; exits {ran:?}; seated {seated:?}");
+    assert!(
+        told_now
+            .iter()
+            .any(|(b, th, _, at)| *b == w1() && *th == hall_lecture() && *at >= end),
+        "the listener is told at its node"
+    );
+    assert!(r.tree().link(listening).is_none(), "the listener is released");
+    assert!(
+        ran.iter()
+            .any(|(b, how)| *b == w1() && how.as_deref().is_some_and(|h| h.contains("done"))),
+        "let out by its own exit: {ran:?}"
+    );
+    assert!(seated.is_empty(), "no longer seated: {seated:?}");
+    assert_eq!(parent(&r, w1()).0, Some(ground()), "standing where its seat let it out");
+    // The dance floor is tied to nothing: its dancer is not told and dances on.
+    assert!(told_now.iter().all(|(b, ..)| *b != w2()), "the dancer is not told");
+    assert!(ran.iter().all(|(b, _)| *b != w2()), "the dancer is not let out");
+    assert!(r.tree().link(dancing).is_some(), "the dancer dances on");
     assert_eq!(
-        notice_field(&r, worldd::entry_ends::F_ENDED),
+        field_of(&r, notice(), worldd::entry_ends::F_ENDED),
         Some(Value::Uint(end as u64)),
         "the end acted on is written"
     );
-    // A3: one who joins afterwards dances on: the end is not acted on again.
-    let (done, t, _) = join_the_dance(&world, w1(), 2, t);
-    assert!(matches!(done, Some(Ok(_))), "dances again: {done:?}");
-    let (_, _, _) = run_to(&world, t + 5 * SECOND, None);
+    // One who comes afterwards stays: the end is not acted on again.
+    let attend = intent_bytes(
+        w1(),
+        2,
+        "eden:attend",
+        Some(hall_lecture()),
+        seat(east_bench(), 1),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, attend)));
+    assert!(matches!(done, Some(Ok(_))), "attends again: {done:?}");
+    let (_, _, seated) = run_to(&world, t + 5 * SECOND, None);
     let r = replay(&initial, &store);
-    assert_eq!(dancers(&r), 1, "the later dancer stays");
-    assert_eq!(told(&store).len(), told_now.len(), "told nothing more");
+    assert_eq!(listeners(&r, hall_lecture()), 1, "the later listener stays");
+    assert_eq!(seated, vec![(w1(), east_bench())]);
+    assert_eq!(told(&store, notice()).len(), told_now.len(), "told nothing more");
+    world.stop();
+}
+
+#[test]
+fn i7911_a_refused_exit_is_told_by_name_and_the_end_is_written_after_a_minute_with_the_keeper_still_holding() {
+    let (world, store, initial, _) = hall_world(
+        "entry-end-refused",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let hold = intent_bytes(w1(), 1, "test:take_hold", Some(held_post()), BTreeMap::new());
+    let (done, t, _) = run_to(&world, 2 * SECOND, Some((1, hold)));
+    assert!(matches!(done, Some(Ok(_))), "keeps the post: {done:?}");
+    let r = replay(&initial, &store);
+    let keeping = link_on(&r, held_post(), "keeper", w1()).expect("a keeper");
+    let end = at_tick(&store, t) + 5_000_000;
+    let (done, t, _) = set_end(&world, w2(), 1, post_notice(), end, t);
+    assert!(matches!(done, Some(Ok(_))), "the end is posted: {done:?}");
+    // Past the end: told, and told why it is not let out, by the refusal's name, once.
+    let mut t = t;
+    while at_tick(&store, t) < end + 10_000_000 {
+        t = run_to(&world, t + SECOND, None).1;
+    }
+    let r = replay(&initial, &store);
+    let refused = at_bodies(&store, "souls:not-released", post_notice());
+    println!("#7911 refused: end {end}; told {:?}; not released {refused:?}", told(&store, post_notice()));
+    assert!(
+        told(&store, post_notice()).iter().any(|(b, th, ..)| *b == w1() && *th == held_post()),
+        "the keeper is told"
+    );
+    assert_eq!(refused.len(), 1, "told why once, though asked again: {refused:?}");
+    let (b, th, why, _) = &refused[0];
+    assert_eq!((*b, *th), (w1(), held_post()));
+    assert_ne!(why, &Value::Text(name("souls:still-held")), "the refusal's own name");
+    assert!(r.tree().link(keeping).is_some(), "it keeps its place");
+    assert_eq!(field_of(&r, post_notice(), worldd::entry_ends::F_ENDED), None, "not yet written");
+    // A minute after the world first acted, the end is written and the keeper is told it still holds.
+    while at_tick(&store, t) < end + 65_000_000 {
+        t = run_to(&world, t + 5 * SECOND, None).1;
+    }
+    let r = replay(&initial, &store);
+    let refused = at_bodies(&store, "souls:not-released", post_notice());
+    println!("#7911 refused, a minute on: not released {refused:?}");
+    assert_eq!(
+        field_of(&r, post_notice(), worldd::entry_ends::F_ENDED),
+        Some(Value::Uint(end as u64)),
+        "the end is written"
+    );
+    assert_eq!(refused.len(), 2, "told again at the end's write");
+    assert!(refused[1].3 >= end + 60_000_000, "a minute on");
+    assert!(r.tree().link(keeping).is_some(), "nothing takes its role from it");
+    // Nothing more after the write.
+    let (_, _, _) = run_to(&world, t + 10 * SECOND, None);
+    assert_eq!(at_bodies(&store, "souls:not-released", post_notice()).len(), 2);
     world.stop();
 }
