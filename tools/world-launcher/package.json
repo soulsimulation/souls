@@ -1,0 +1,6 @@
+{
+  "name": "@souls/launcher",
+  "private": true,
+  "type": "module",
+  "dependencies": {}
+}

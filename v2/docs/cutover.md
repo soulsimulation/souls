@@ -100,7 +100,9 @@ body path, and publishes into its own static folder. `--stream` is the world's f
   `/w/<world>/v2/bodies/` while routed, and that is the page's `v2Bodies` unless the binding names another. A release
   sets it itself on every bound world that names no catalogue: the install's `/usr/local/lib/souls/web/assets/bodies`
   (`release.sh bodies binding`, [release.md](release.md)).
-- `--stream` must reach the v2 origin on the page's origin (the front door's `/s/` route).
+- `--stream` must reach the v2 origin on the page's origin (the front door's `/s/` route). A release sets the file's
+  site-wide `streamOriginDefault` (`release.sh stream binding`, #6530), so every world's page then reads that stream
+  through `https://stream.soul.game` ([cdn.md](../../docs/operations/cdn.md), "The stream hostname").
 - With `--port`, it reads the world's page afterwards and prints the `v2Stream` and `v2Bodies` the page carries.
 
 While routed the page also names where its owner's box reaches (B3-2b): `v2Gateway`, the world's agent socket path

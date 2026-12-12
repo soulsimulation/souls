@@ -2,6 +2,7 @@ packages:
   - packages/*
   - apps/*
   - mars/viewer
+  - tools/world-launcher
 
 # Security overrides (SEC 2026-10-20, pnpm audit): transitive deps pinned to patched releases.
 # Runtime: sharp via @gltf-transform/functions on the server. Dev/build only: undici (wrangler), tinypool (oxfmt),

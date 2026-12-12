@@ -9,7 +9,7 @@
 # Then, as before: health with this build, every registered world must answer, else roll back to <stage>.previous by
 # the same route (reload, or restart) and exit 1. A failed reload rollback falls back to a restart.
 #
-# Overrides, for a local rehearsal only: SIM_WORLDS_ROOT (/srv/sim-worlds), SIM_WORLDS_CONF (/etc/sim-worlds/<stage>.conf),
+# Overrides, for a local trial only: SIM_WORLDS_ROOT (/srv/sim-worlds), SIM_WORLDS_CONF (/etc/sim-worlds/<stage>.conf),
 # MAINPID_CMD / RELOAD_CMD / RESTART_CMD (systemctl show -p MainPID / reload / restart sim-worlds@<stage>).
 set -euo pipefail
 STAGE="${1:?stage}"; REL="${2:?release dir}"; FORCE="${3:-}"

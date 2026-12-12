@@ -42,8 +42,8 @@
 #                                  ones; last, after the mailbox check, the chat-app connector (souls-mcp, $LIB/mcp) the
 #                                  same way, enabled once healthy, whose failure is `warn: release.mcp-unhealthy` (put
 #                                  back, or stopped if it was never healthy here), never the release's stop; each step done
-#                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`;
-#                                  after the served client, `appearance binding`. Last of all, after the connector,
+#                                  once per release. Before the deploys, `bodies worlds`; after the page, `bodies binding`
+#                                  and `stream binding`; after the served client, `appearance binding`. Last of all, after the connector,
 #                                  `front-door move`.
 #                                  Just before each world's deploy, `entries stage` for that world: its deploy rehearses
 #                                  the new build on them and swaps them in between the pin and the restart, so only the
@@ -78,6 +78,10 @@
 #                                  $ETC/cutover-binding.json, as the launcher finds it) that names no catalogue gets
 #                                  bodiesDir $LIB/web/assets/bodies: its page draws the bodies Souls wear, served at
 #                                  /w/<slug>/v2/bodies/ (the launcher reads the file again within a second)
+#   stream binding                 the cutover binding's site-wide `streamOriginDefault` (#6530) set to the stream CDN
+#                                  ($STREAM_CDN) when the file has none, so every world's page, bound or created, reads
+#                                  its live stream there from its first load; `false` (stream-cdn-switch.mjs --default
+#                                  off) is the owner's off switch and is kept, as is a world's own `v2StreamOrigin`
 #   appearance binding <sha>      each world of the cutover binding bound to its canonical appearance (#6798): the
 #                                  release's ops/appearance (install.sh appearance) over the world folder its route's stream names
 #                                  (its facts.json, world.kinds and entries/) with the replica the page loads (the
@@ -517,6 +521,28 @@ bodies_binding() {
   fi
 }
 
+# #6530: the stream CDN every world's page reads its live stream from (apps/web stream-cdn.ts accepts only this one).
+STREAM_CDN=https://stream.soul.game
+# STREAM_DEFAULT <binding> <origin>: the binding's top-level streamOriginDefault set to <origin> when it has none (a
+# `false` there is the owner's off and stays); the file replaced whole, keeping its mode and owner.
+STREAM_DEFAULT='const fs = require("fs"), [file, origin] = process.argv.slice(1), b = JSON.parse(fs.readFileSync(file, "utf8"));
+if (!b || typeof b !== "object" || Array.isArray(b)) throw Error("not a binding");
+if (b.streamOriginDefault === false) { console.log("stream: the binding keeps every world on its own origin (streamOriginDefault false: the owner switched it off)"); process.exit(0); }
+if (b.streamOriginDefault !== undefined) { console.log(`stream: every world already reads its stream from ${b.streamOriginDefault}`); process.exit(0); }
+b.streamOriginDefault = origin;
+const st = fs.statSync(file), tmp = `${file}.stream.new`; fs.writeFileSync(tmp, JSON.stringify(b, null, 2) + "\n", { mode: st.mode & 0o777 });
+if (process.getuid() === 0) fs.chownSync(tmp, st.uid, st.gid); fs.renameSync(tmp, file);
+console.log(`stream: every world now reads its stream from ${origin}, but one switched off by name`);'
+
+stream_binding() {
+  local file=${SOULS_CUTOVER_BINDING:-$ETC/cutover-binding.json}
+  if [ ! -f "$file" ]; then
+    echo "stream: no cutover binding at $file"
+  else
+    node -e "$STREAM_DEFAULT" "$file" "$STREAM_CDN" || echo "stream: the binding at $file could not be read; it is unchanged"
+  fi
+}
+
 # The tool in its folder (install.sh appearance: the repository's layout, run by Node's type stripping).
 APPEARANCE_TOOL=tools/world-launcher/canonical-appearance.mjs
 appearance_binding() {
@@ -714,6 +740,13 @@ appearance() {
   esac
 }
 
+stream() {
+  case ${1:-} in
+    binding) stream_binding ;;
+    *) die "stream binding" ;;
+  esac
+}
+
 # The Eden alias (#6199): the world-authority map's `aliases.<alias>` naming Eden, which register-world --alias writes
 # once and then refuses to change (`authority-conflict`). EDEN_ALIAS <map> <eden> <alias> plan|apply prints one line,
 # `eden-alias: <case>: …`, and a plan changes nothing: `created` (none was there), `unchanged` (it names Eden),
@@ -901,6 +934,7 @@ move() {
     echo "move: the page is ${page:0:16}… ($LIB/web)"
   fi
   bodies_binding
+  stream_binding
   if [ -f "$rel/moved/client" ]; then
     echo "move: the served client already moved by this release"
   else
@@ -1715,12 +1749,12 @@ main() {
   local cmd=${1:-}
   shift || true
   case $cmd in
-    checks | bundle | stage | verify | move | bodies | appearance | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
+    checks | bundle | stage | verify | move | bodies | appearance | stream | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
     reseed-undo) reseed_undo "$@" ;;
     front-door) front_door "$@" ;;
     eden-alias) eden_alias "$@" ;;
     entries) library "$@" ;;
-    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|appearance|mailbox|inbox|eden-alias|front-door|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
+    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|appearance|stream|mailbox|inbox|eden-alias|front-door|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
   esac
 }
 

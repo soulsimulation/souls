@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The release handover between release.yml (stage, rehearse, backup, activate, healthz, cdn-walk on a GitHub runner) and
+// The release handover between release.yml (stage, backup, activate, healthz, cdn-walk on a GitHub runner) and
 // ship/eyes.mjs (the probe, walks, poster and stall on a GPU workstation; #1438). They speak only through commit statuses on
 // the release sha, each description carrying the Actions run id and attempt it belongs to (<id>.<attempt>: a re-run keeps
 // the id), so a status from an earlier run or attempt is never read as this one's:
