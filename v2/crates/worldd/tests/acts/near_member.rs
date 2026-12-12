@@ -21,6 +21,34 @@ fn told_at(store: &Mem, node: Id, event: &str) -> Vec<Option<Value>> {
         .collect()
 }
 
+/// The changes of each `souls:effect` key (an effect's own record) written at `node` for effect number `n`, in order.
+fn effect_keys(store: &Mem, node: Id, n: u64) -> Vec<Vec<u64>> {
+    recover(&store.0.lock().unwrap().bytes)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|rec| !sim::recorder::is_input(rec))
+        .flat_map(|rec| Part::read(&rec).unwrap().effects)
+        .filter(|e| e.envelope.node == node)
+        .flat_map(|e| e.events.into_iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:effect" && ev.fields.get(&1) == Some(&Value::Uint(n))
+        })
+        .map(|ev| ev.changes)
+        .collect()
+}
+
+/// How many effects the log holds.
+fn logged_len(store: &Mem) -> usize {
+    recover(&store.0.lock().unwrap().bytes)
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|rec| !sim::recorder::is_input(rec))
+        .map(|rec| Part::read(&rec).unwrap().effects.len())
+        .sum()
+}
+
 /// `w1` attends the hall's lecture on the east bench, then rises beside it (`intent` 2): seated, then standing near
 /// the lecture with its listener link kept. The tick it stood by.
 fn attend_and_rise(world: &answers::World, store: &Mem, initial: &Replica, from: i64) -> i64 {
@@ -146,7 +174,7 @@ fn i7943_a_listener_standing_near_may_leave_or_sit_back_down() {
         Some(hall_lecture()),
         seat(east_bench(), 1),
     );
-    let (sat, t, seated) = run_to(&world, t + 300, Some((t + 5, attend)));
+    let (sat, t, seated) = run_to(&world, t + 300, Some((t + 5, attend.clone())));
     let r = replay(&initial, &store);
     println!(
         "#7943 sat back down: {sat:?}, seated {seated:?}, listeners {}",
@@ -155,6 +183,22 @@ fn i7943_a_listener_standing_near_may_leave_or_sit_back_down() {
     assert!(matches!(sat, Some(Ok(_))), "sat back down: {sat:?}");
     assert_eq!(seated, vec![(w1(), east_bench())], "in its seat again");
     assert_eq!(listeners(&r, hall_lecture()), 1, "one listener link");
+    // The kept link's effect is in the log with its event (no change), so the run is complete: the same intent sent
+    // again is answered from the log, the same entries, and nothing sits a third time.
+    // `attend`'s link is its effect 0: keyed at the lecture each time, the second with no change.
+    let keyed = effect_keys(&store, hall_lecture(), 0);
+    assert_eq!(
+        keyed,
+        vec![vec![0], vec![]],
+        "its effect logged each time it attended"
+    );
+    let logged = logged_len(&store);
+    let (again, t, seated) = run_to(&world, t + 100, Some((t + 5, attend)));
+    println!("#7943 the same sit sent again: {again:?}");
+    assert_eq!(again, sat, "answered from the log");
+    assert_eq!(logged_len(&store), logged, "nothing written again");
+    assert_eq!(seated, vec![(w1(), east_bench())]);
+    assert_eq!(listeners(&replay(&initial, &store), hall_lecture()), 1);
     // Up again, then its own leave while it stands near.
     let rise = intent_bytes(w1(), 4, "eden:rise", None, BTreeMap::new());
     let (risen, t, seated) = run_to(&world, t + 300, Some((t + 5, rise)));

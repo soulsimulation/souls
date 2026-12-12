@@ -131,9 +131,10 @@ pub(super) fn link(
         });
     }
     // #7943: a link the actor already holds on the node (a member near the thing who stood up off its seat and sits
-    // back down) is kept, never made a second time, as the tree and the entries written since leave it.
+    // back down) is kept, never made a second time, as the tree and the entries written since leave it: one entry with
+    // no change, as an unlink with nothing to take down, so the effect is logged with its event.
     if next.is_none() && held.iter().any(|(_, other, _)| *other == end) {
-        return Ok(Vec::new());
+        return Ok(vec![(cx.node, Audience::Everyone, changes(Vec::new()))]);
     }
     let has = held.len() as u64;
     if most.is_some_and(|m| has >= m) {

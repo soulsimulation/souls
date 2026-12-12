@@ -168,6 +168,8 @@ export function join(input: Input & { receipt: string }): Joined {
   const f = has(entry.forms, act.form) ? entry.forms![act.form] : undefined;
   const links = (f?.effects ?? []).filter((e) => e && e.change === 'link' && (e.from ?? 'actor') === 'actor');
   if (!f || links.length !== 1 || links[0].link !== standing.members) return { verdict: 'no', reason: 'bad_input', detail: { what: 'not_a_joining_form', form: act.form } };
+  // A member joins once: a second join is refused, not kept as a form's held link is (#7943).
+  if ((state.nodes[act.this].links?.[standing.members] ?? []).includes(state.actor)) return { verdict: 'no', reason: 'already_linked', detail: { link: standing.members } };
   const done = effects({ kinds, state, act, receipt: input.receipt });
   return done.verdict === 'yes' && 'changes' in done ? { ...done, role: standing.members } : done;
 }
