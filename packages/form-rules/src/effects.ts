@@ -191,6 +191,8 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
     return heldAsAsked(entry.forms![act.form], def, work[actor]) && (work[p.node].slots?.[p.slot] ?? []).includes(actor);
   };
   const there = effectList.some(inOwn);
+  // Whether the actor holds a place in some thing's slot now (#7943): a form that moves it rises from there first.
+  const placed = Object.values(work).some((n) => Object.values(n?.slots ?? {}).some((held) => (held as unknown[]).includes(actor)));
   for (let i = 0; i < effectList.length; i++) {
     const e = effectList[i];
     const out: Change[] = [];
@@ -267,8 +269,11 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
         if (at < 0) return refuse(i, 'not_linked', { link: next });
         end = role[(at + 1) % role.length];
       }
-      // done where it is (`there`, above): a link of the actor's own it already holds is kept, never made twice
-      const kept = e.change === 'link' && ends.includes(end) && there && next === undefined;
+      // A link of the actor's own it already holds is kept, never made twice, as the engine's `links::link` keeps it:
+      // done where it is (`there`, #7193), or by an actor in no place it would rise from first (#7943: a member near
+      // its thing who stood up and sits back down). One that holds a place and would rise from it to be put elsewhere
+      // is refused `already_linked` before it moves, as the engine's start refuses it.
+      const kept = e.change === 'link' && ends.includes(end) && next === undefined && (there || !placed);
       if (e.change === 'link' && ends.includes(end) && !kept) return refuse(i, 'already_linked', { link: e.link });
       if (e.change === 'link' && !kept && ends.length >= def.most) return refuse(i, 'link_full', { link: e.link, most: def.most });
       // `from: "all"` frees every end of the link on this thing, each its own unlink, all of them this thing's own links
