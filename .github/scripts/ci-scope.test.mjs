@@ -869,3 +869,15 @@ test('the release bundle check runs on what the release bundle reads or installs
   assert.deepEqual(unscopedFiles(['v2/tools/ops/release/prepare.sh', 'v2/tools/ops/release/bundle-check.sh'], 'pull_request'), [],
     'the bundle check counts as checking the release scripts');
 });
+
+test('the release bundle check runs on what the release bundle reads or installs, and with no diff (#6367)', () => {
+  for (const f of ['packages/ground/src/forms.ts', 'v2/client/release.json', 'v2/tools/ops/release/release.sh', 'v2/tools/ops/install.sh',
+    'v2/tools/import-body/prepare.mjs', 'v2/web/package-lock.json', '.github/workflows/release-v2.yml', '.github/workflows/ci.yml',
+    'pnpm-lock.yaml', 'package.json']) assert.equal(bundleFor([f]), true, f);
+  for (const f of ['apps/web/src/main.ts', 'v2/crates/sim/src/lib.rs', 'docs/testing.md', 'v2/web/src/main.ts', 'changes/x.md'])
+    assert.equal(bundleFor([f]), false, f);
+  assert.equal(bundleFor(null), true);
+  assert.equal(bundleFor([]), true);
+  assert.deepEqual(unscopedFiles(['v2/tools/ops/release/prepare.sh', 'v2/tools/ops/release/bundle-check.sh'], 'pull_request'), [],
+    'the bundle check counts as checking the release scripts');
+});

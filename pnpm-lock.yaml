@@ -297,6 +297,8 @@ importers:
         specifier: ^22.20.7
         version: 22.20.7
 
+  tools/world-launcher: {}
+
 packages:
 
   '@babel/runtime@7.29.7':

@@ -50,8 +50,8 @@ if [ -f tools/assets/manifest.json ]; then
   node tools/assets/pull.mjs --check --quiet > "$OUT/V0-assets.log" 2>&1 || { cat "$OUT/V0-assets.log"; echo "media missing or wrong: pnpm assets:pull"; exit 1; }
 fi
 
-# V1 types (all packages)
-step V1-types 1200 pnpm -r exec tsc --noEmit -p .
+# V1 types (all packages but the launcher, which has no tsconfig)
+step V1-types 1200 pnpm -r --filter '!@souls/launcher' exec tsc --noEmit -p .
 # V2 builds: root (old worlds) and /worlds (launcher prefix)
 step V2-build-root 900 pnpm --filter ./apps/web build   # by path: the baseline may predate the @souls/* names (#1170)
 step V2-build-worlds 900 bash -c "cd apps/web && npx vite build --base /worlds/ --outDir $ROOT/.lane/web-worlds --emptyOutDir"
