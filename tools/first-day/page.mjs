@@ -1,23 +1,21 @@
 // The person's browser: a real Chromium (headed, or headless with the GPU) recording uncut real-speed video, and what
 // the page itself draws from, read for the explicit checks.
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { resolvePlaywright, browsersPath, launchArgs } from '../playtest/lib/platform.mjs';
+import { launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 
 export const VIEWPORT = { width: 1280, height: 800 };
 
-/** A browser and a context. `profile`: an owner's already signed-in profile folder (a persistent context). */
-export async function openBrowser({ out, headed = false, profile = null, gpu = 'metal' }) {
+/** A browser and a context. On a release runner (SHIP_GPU=<label>, release.yml's and first-day.yml's hardware GL pick)
+ *  its flags are the release checks' own (tools/world-launcher/deploy/ship/browser.mjs), never SwiftShader. */
+export async function openBrowser({ out, headed = false, gpu = 'metal', env = process.env }) {
   browsersPath();
   const pw = resolvePlaywright();
   if (!pw) throw new Error('no Playwright (install the workspace\'s dependencies: pnpm install --frozen-lockfile)');
-  const { args } = launchArgs({ gpu });
+  const { args } = env.SHIP_GPU ? launchOptions([], env) : launchArgs({ gpu });
   const video = join(out, 'video'); mkdirSync(video, { recursive: true });
   const opts = { viewport: VIEWPORT, recordVideo: { dir: video, size: VIEWPORT }, locale: 'en-US' };
-  if (profile) {
-    const context = await pw.chromium.launchPersistentContext(profile, { headless: !headed, args, ...opts });
-    return { context, browser: null, close: () => context.close() };
-  }
   const browser = await pw.chromium.launch({ headless: !headed, args });
   const context = await browser.newContext(opts);
   return { context, browser, close: async () => { await context.close(); await browser.close(); } };
@@ -77,6 +75,31 @@ export async function waitLive(page, sec = 15) {
 export async function shot(page, file) {
   await page.screenshot({ path: file }).catch(() => {});
   return file;
+}
+
+/** What on a page shows the signed-in account: the account menu (its avatar, its label, its menu). */
+export const ACCOUNT_SELECTOR = '.account-menu, .account-avatar';
+
+/** Run in the page: the signed-in account's label (the avatar's title), or null signed out; and whether that label is
+ *  also shown outside the account menu. */
+export function accountShown(doc = document) {
+  const avatar = doc.querySelector('summary.account-avatar');
+  if (!avatar) return { label: null, elsewhere: false };
+  const label = (avatar.getAttribute('title') ?? '').trim();
+  if (!label || label === 'Your account') return { label: null, elsewhere: false };
+  const count = (t) => String(t ?? '').split(label).length - 1;
+  const inMenu = [...doc.querySelectorAll('.account-menu')].reduce((n, m) => n + count(m.textContent), 0);
+  return { label, elsewhere: count(doc.body?.textContent) > inMenu };
+}
+
+/** #8027: a still that may be published (the run's artifact). A signed-out page is shot as it is; a signed-in one with
+ *  the account menu masked, and not at all when the account's label shows anywhere else on the page. The judge reads
+ *  the full stills (`shot`); only these leave the job. → the file, or null when none was written. */
+export async function publicShot(page, file) {
+  const a = await page.evaluate(accountShown).catch(() => null);
+  if (!a || a.elsewhere) return null;
+  mkdirSync(dirname(file), { recursive: true });
+  return page.screenshot({ path: file, mask: [page.locator(ACCOUNT_SELECTOR)], maskColor: '#7a7a7a' }).then(() => file, () => null);
 }
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
