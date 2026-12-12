@@ -45,7 +45,7 @@ fn wave(d: &Path, souls: u64, apart: i64, stand: Option<Vec3>) -> (Seeded, Serve
     else {
         panic!("places")
     };
-    places.iter_mut().find(|(k, _)| k == "apart_mm").unwrap().1 = json::Value::Int(apart);
+    places.iter_mut().find(|(k, _)| k == "apart_mm").unwrap().1 = json::Value::Int(i128::from(apart));
 
     std::fs::write(entries.join("wave_together.json"), entry.to_json()).unwrap();
     let w = seed_entries(
