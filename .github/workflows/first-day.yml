@@ -147,8 +147,10 @@ jobs:
             const failed = r.steps.filter((s) => s.pass === false && !s.skipped).map((s) => s.id);
             console.log(`### First day: ${r.aborted ? `stopped: ${r.aborted}` : `${r.passed} of ${r.steps.length} steps passed${failed.length ? `; failed: ${failed.join(", ")}` : ""}`}`);
             if (r.retired) console.log(`\nThe walk'"'"'s Souls: ${r.retired.result}, ${r.retired.note}`);' "$PER_RUN/out/walk/report.json" > "$PER_RUN/out/verdict.md" 2> /dev/null || echo '### First day: the walk wrote no report' > "$PER_RUN/out/verdict.md"
-          # the report goes public only when it holds no device detail (the runner's paths)
-          if node tools/proof/publication.mjs "$PER_RUN/out/walk/report.md" > /dev/null 2>&1; then cp "$PER_RUN/out/walk/report.md" "$PER_RUN/out/report.md"
+          # the report goes public only when it holds no device detail: the run's and the checkout's paths (an agent's
+          # words can quote them) are cut first, then publication.mjs must pass it
+          sed -e "s#$PER_RUN#<run>#g" -e "s#$GITHUB_WORKSPACE#<checkout>#g" "$PER_RUN/out/walk/report.md" > "$PER_RUN/out/report-cut.md" 2> /dev/null || true
+          if node tools/proof/publication.mjs "$PER_RUN/out/report-cut.md" > /dev/null 2>&1; then cp "$PER_RUN/out/report-cut.md" "$PER_RUN/out/report.md"
           else echo 'report.md held a device detail; it stays on the runner' >> "$PER_RUN/out/verdict.md"; fi
           { cat "$PER_RUN/out/verdict.md"; echo; cat "$PER_RUN/out/report.md" 2> /dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
           mkdir -p "$PER_RUN/out/stills"; cp "$PER_RUN"/out/walk/shots/*.png "$PER_RUN/out/stills/" 2> /dev/null || true
