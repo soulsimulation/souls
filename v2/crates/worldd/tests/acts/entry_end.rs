@@ -46,9 +46,13 @@ pub(super) const HELD_POST_ENTRY: &str = r#"{
   "kind": "test:held_post",
   "owner": "thing",
   "state": { "open": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
-  "links": { "keeper": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } } },
+  "links": {
+    "keeper": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } },
+    "watcher": { "n": 2, "from": "body", "most": 4, "audience": { "rule": "everyone" } },
+    "helper": { "n": 3, "from": "body", "most": 4, "audience": { "rule": "everyone" } }
+  },
   "geometry": { "bounds_mm": [300, 1200, 300] },
-  "roles": { "keeper": { "need": "optional" } },
+  "roles": { "keeper": { "need": "optional" }, "watcher": { "need": "optional" }, "helper": { "need": "optional" } },
   "forms": {
     "take_hold": {
       "who": "anyone",
@@ -63,6 +67,34 @@ pub(super) const HELD_POST_ENTRY: &str = r#"{
       "needs": [{ "need": "state", "field": "open", "is": true }],
       "steps": [],
       "effects": [{ "change": "unlink", "link": "keeper", "from": "actor", "event": "let_go" }]
+    },
+    "watch": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "unlinked", "link": "watcher", "end": "actor" }],
+      "steps": [],
+      "effects": [{ "change": "link", "link": "watcher", "from": "actor", "event": "watching" }]
+    },
+    "stop_watching": {
+      "who": { "link": "watcher" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "wait", "us": 2000000 }],
+      "effects": [{ "change": "unlink", "link": "watcher", "from": "actor", "event": "stopped_watching" }]
+    },
+    "help": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "unlinked", "link": "helper", "end": "actor" }],
+      "steps": [],
+      "effects": [{ "change": "link", "link": "helper", "from": "actor", "event": "helping" }]
+    },
+    "stop_helping": {
+      "who": { "link": "helper" },
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "wait", "us": 2000000 }],
+      "effects": [{ "change": "unlink", "link": "helper", "from": "actor", "event": "stopped_helping" }]
     }
   }
 }"#;
@@ -88,11 +120,19 @@ pub(super) fn post_notice() -> Id {
 pub(super) fn post_notice_at() -> Vec3 {
     Vec3::new(at1().x + 20_000_000, 0, at1().z + 4_000_000)
 }
+/// A notice tied to the ground: not a thing, so it ties nothing.
+pub(super) fn ground_notice() -> Id {
+    id(63)
+}
+pub(super) fn ground_notice_at() -> Vec3 {
+    Vec3::new(at1().x + 20_000_000, 0, at1().z + 8_000_000)
+}
 /// Each notice's `place` link: its id, its type and its ends.
 pub(super) fn links() -> Vec<(Id, &'static str, [Id; 2])> {
     vec![
         (id(61), "test:place", [notice(), hall_lecture()]),
         (id(62), "test:place", [post_notice(), held_post()]),
+        (id(64), "test:place", [ground_notice(), ground()]),
     ]
 }
 
@@ -186,6 +226,35 @@ fn exits(store: &Mem, timed: Id, links: &[Id]) -> Vec<(Id, Option<String>)> {
         }
     }
     out.into_iter().map(|(_, b, how)| (b, how)).collect()
+}
+
+/// When each form started under an intent `timed`'s end minted for one of `links` began and ended (world µs).
+fn spans(store: &Mem, timed: Id, links: &[Id]) -> Vec<(Micros, Option<Micros>)> {
+    let scopes: Vec<_> = links
+        .iter()
+        .map(|l| worldd::entry_ends::scope_of(timed, *l))
+        .collect();
+    let mut out: Vec<(Id, Micros, Option<Micros>)> = Vec::new();
+    for e in logged(store) {
+        let Cause::Intent(intent) = e.envelope.cause else {
+            continue;
+        };
+        if !scopes.contains(&intent.scope()) {
+            continue;
+        }
+        for ev in e.events.iter().flatten() {
+            match ev.name.as_str() {
+                "souls:form-started" => out.push((intent, e.envelope.at, None)),
+                "souls:form-ended" => {
+                    if let Some(r) = out.iter_mut().find(|r| r.0 == intent) {
+                        r.2 = Some(e.envelope.at);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out.into_iter().map(|(_, a, b)| (a, b)).collect()
 }
 
 /// `soul`'s link of `ty` on `thing`.
@@ -428,5 +497,63 @@ fn i7911_a_refused_exit_is_told_by_name_and_the_end_is_written_after_a_minute_wi
         at_bodies(&store, "souls:not-released", post_notice()).len(),
         2
     );
+    world.stop();
+}
+
+#[test]
+fn i7911_one_body_leaves_its_two_roles_one_after_the_other_and_a_notice_tied_to_the_ground_ends_nothing() {
+    let (world, store, initial, _) = hall_world(
+        "entry-end-two",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let watch = intent_bytes(w2(), 1, "test:watch", Some(held_post()), BTreeMap::new());
+    let (done, t, _) = run_to(&world, 2 * SECOND, Some((1, watch)));
+    assert!(matches!(done, Some(Ok(_))), "watches: {done:?}");
+    let help = intent_bytes(w2(), 2, "test:help", Some(held_post()), BTreeMap::new());
+    let (done, t, _) = run_to(&world, t + 2 * SECOND, Some((t + 1, help)));
+    assert!(matches!(done, Some(Ok(_))), "helps too: {done:?}");
+    let (done, t, _) = join_the_dance(&world, w1(), 1, t);
+    assert!(matches!(done, Some(Ok(_))), "the other dances: {done:?}");
+    let r = replay(&initial, &store);
+    let watching = link_on(&r, held_post(), "watcher", w2()).expect("a watcher");
+    let helping = link_on(&r, held_post(), "helper", w2()).expect("a helper");
+    let dancing = link_on(&r, dance_floor(), "dancer", w1()).expect("a dancer");
+    // Both ends at once: the post's, and the ground's, whose notice is tied to no thing.
+    let end = at_tick(&store, t) + 5_000_000;
+    let (done, t, _) = set_end(&world, w1(), 2, post_notice(), end, t);
+    assert!(matches!(done, Some(Ok(_))), "the post's end: {done:?}");
+    let (done, mut t, _) = set_end(&world, w1(), 3, ground_notice(), end, t);
+    assert!(matches!(done, Some(Ok(_))), "the ground's end: {done:?}");
+    while at_tick(&store, t) < end + 15_000_000 {
+        t = run_to(&world, t + SECOND, None).1;
+    }
+    let r = replay(&initial, &store);
+    let ran = spans(&store, post_notice(), &[watching, helping]);
+    println!("#7911 two roles: end {end}; exits {ran:?}");
+    assert_eq!(ran.len(), 2, "one exit for each role: {ran:?}");
+    let (first, second) = (ran[0], ran[1]);
+    assert!(
+        first.1.is_some_and(|e| e <= second.0),
+        "the second starts once the first has ended: {ran:?}"
+    );
+    assert!(second.1.is_some(), "and ends");
+    assert!(
+        at_bodies(&store, "souls:not-released", post_notice()).is_empty(),
+        "neither was refused"
+    );
+    assert!(r.tree().link(watching).is_none() && r.tree().link(helping).is_none());
+    assert_eq!(
+        field_of(&r, post_notice(), worldd::entry_ends::F_ENDED),
+        Some(Value::Uint(end as u64))
+    );
+    // The ground is no thing: its notice ends nothing, and the dancer on it dances on.
+    assert!(told(&store, ground_notice()).is_empty(), "nobody is told by the ground's notice");
+    assert!(r.tree().link(dancing).is_some(), "the dancer dances on");
+    assert_eq!(field_of(&r, ground_notice(), worldd::entry_ends::F_ENDED), None);
     world.stop();
 }

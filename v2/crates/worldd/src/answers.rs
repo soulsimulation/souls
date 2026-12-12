@@ -5874,9 +5874,9 @@ impl Clock {
         self.role_parts.0.extend(crate::parts::Parts::read(
             &replica::rules::json::Value::Obj(definitions.clone()),
         ));
-        self.entry_ends
-            .0
-            .extend(&replica::rules::json::Value::Obj(definitions.clone()));
+        // A kind defined or redefined may time things or stop timing them: the next tick reads them again.
+        let (ends, kept) = (&mut self.entry_ends.0, &mut self.entry_ends.1);
+        kept.redefined(ends, &replica::rules::json::Value::Obj(definitions.clone()));
         if !new.is_empty() {
             println!(
                 "activities defined in the world: {}",
@@ -7332,9 +7332,22 @@ impl Clock {
         }
         let tick = u64::try_from(self.tick).unwrap_or(0);
         let mut refusals = Vec::new();
+        // One exit per body at a time: a body holding two roles there leaves one, then the other, never both at once
+        // (a body running an exit this clock started, or one started this tick, waits).
+        let ours: BTreeSet<Id> = self.entry_ends.1.started.values().map(|(i, _)| *i).collect();
+        let mut busy = BTreeSet::new();
         self.forms.hold_sight();
         for (timed, h) in starts {
             let key = (timed, h.link);
+            if busy.contains(&h.body)
+                || self
+                    .forms
+                    .forms
+                    .run_intent(h.body)
+                    .is_some_and(|i| ours.contains(&i))
+            {
+                continue;
+            }
             if let Some((intent, at)) = self.entry_ends.1.started.get(&key) {
                 let running = self.forms.forms.run_intent(h.body) == Some(*intent);
                 if running || now.saturating_sub(*at) < ee::AGAIN {
@@ -7368,6 +7381,7 @@ impl Clock {
             );
             let kept = &mut self.entry_ends.1;
             kept.started.insert(key, (id, now));
+            busy.insert(h.body);
             if let Err(r) = started {
                 let said = (r.name.to_owned(), r.detail);
                 // Told once for each reason: a refusal asked again for the same reason says nothing more.

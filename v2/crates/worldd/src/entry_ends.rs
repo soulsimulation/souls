@@ -69,6 +69,8 @@ const BODY_OF: &str = "souls:body-of";
 struct Timed {
     field: u64,
     place: String,
+    /// What the link's entry says its other end is (`from`: `thing`): a target of another sort ties nothing.
+    from: Option<String>,
 }
 
 /// A role's exit on things of one kind.
@@ -85,6 +87,8 @@ pub struct Ends {
     timed: BTreeMap<String, Timed>,
     /// By the role link's full type (`<namespace>:<role>`).
     exits: BTreeMap<String, Vec<Exit>>,
+    /// Each kind's owner (`thing`, `place`, `family`), by its plain name: what a tied link's target is.
+    owners: BTreeMap<String, String>,
 }
 
 /// One holder of a role at a place whose time is up.
@@ -169,6 +173,9 @@ impl Ends {
 
     fn read_one(&mut self, kind: &str, entry: &Json) {
         let ns = kind.split_once(':').map_or("world", |(n, _)| n);
+        if let Some(owner) = entry.get("owner").and_then(Json::str) {
+            self.owners.insert(plain(kind).to_owned(), owner.to_owned());
+        }
         for (_, f) in entry.get("state").and_then(Json::obj).unwrap_or(&[]) {
             let (Some(link), Some(Json::Int(n))) = (f.get("ends").and_then(Json::str), f.get("n"))
             else {
@@ -182,6 +189,12 @@ impl Ends {
                 Timed {
                     field,
                     place: format!("{ns}:{link}"),
+                    from: entry
+                        .get("links")
+                        .and_then(|l| l.get(link))
+                        .and_then(|l| l.get("from"))
+                        .and_then(Json::str)
+                        .map(str::to_owned),
                 },
             );
         }
@@ -293,14 +306,21 @@ impl Ends {
         }
     }
 
-    /// The thing `timed` ties to: the one its declared link names; none without one.
+    /// The thing `timed` ties to: the one its declared link names; none without one, or when that link's target is
+    /// not of the sort the link's entry declares (`from: thing`: a room, a ground or a body ties nothing).
     pub fn place(&self, tree: &Tree, timed: Id) -> Option<Id> {
         let n = tree.handle(timed).and_then(|h| tree.node(h))?;
         let t = self.timed.get(plain(n.kind().as_str()))?;
-        tree.links_at(timed)
+        let other = tree
+            .links_at(timed)
             .iter()
             .find(|e| tree.ty(e).as_str() == t.place)
-            .map(|e| e.other)
+            .map(|e| e.other)?;
+        let Some(from) = &t.from else {
+            return Some(other);
+        };
+        let kind = tree.handle(other).and_then(|h| tree.node(h))?.kind().clone();
+        (self.owners.get(plain(kind.as_str())) == Some(from)).then_some(other)
     }
 
     /// Each holder of a role on `place` or on a thing in it, in tree order, then link order.
@@ -528,6 +548,13 @@ pub struct Kept {
 }
 
 impl Kept {
+    /// Kinds were defined or redefined (`more`, read into `ends`): a kind may now time things, or no longer, so the
+    /// timed things are read again from the tree at the next tick. What the clock keeps of ends it acts on stays.
+    pub fn redefined(&mut self, ends: &mut Ends, more: &Json) {
+        ends.extend(more);
+        self.index = None;
+    }
+
     /// Forgets all kept of `timed` but the holders in `held`: all of it once `held` is empty.
     pub fn keep(&mut self, timed: Id, held: &BTreeSet<Id>) {
         let keep = |(t, l): &(Id, Id)| *t != timed || held.contains(l);
@@ -560,7 +587,8 @@ mod tests {
             e.timed.get("x:notice"),
             Some(&Timed {
                 field: 29,
-                place: "x:place".into()
+                place: "x:place".into(),
+                from: Some("thing".into())
             })
         );
         assert_eq!(
@@ -586,6 +614,35 @@ mod tests {
         let (a, b) = (Id::new(s, 1).unwrap(), Id::new(s, 2).unwrap());
         assert_ne!(scope_of(a, b), scope_of(b, a));
         assert_eq!(intent_id(a, b, 7).unwrap().scope(), scope_of(a, b));
+    }
+
+    #[test]
+    fn a_kind_redefined_to_time_its_things_is_read_again_from_the_tree() {
+        let untimed = TIMED.replace(r#", "ends": "place""#, "");
+        let mut ends = Ends::read(&Json::Obj(vec![(
+            "x:notice".into(),
+            parse(&untimed).unwrap(),
+        )]));
+        assert!(ends.is_empty(), "an end with no `ends` times nothing");
+        let mut kept = Kept {
+            index: Some(Index::default()),
+            ..Kept::default()
+        };
+        kept.told.insert((Id::new(Scope([3; 16]), 1).unwrap(), Id::new(Scope([3; 16]), 2).unwrap()));
+        kept.redefined(
+            &mut ends,
+            &Json::Obj(vec![("x:notice".into(), parse(TIMED).unwrap())]),
+        );
+        assert!(!ends.is_empty(), "the revision times its notices");
+        assert!(kept.index.is_none(), "the timed things are read again at the next tick");
+        assert_eq!(kept.told.len(), 1, "what was told stays told");
+        // And back: a revision that no longer times them takes the kind out.
+        kept.index = Some(Index::default());
+        kept.redefined(
+            &mut ends,
+            &Json::Obj(vec![("x:notice".into(), parse(&untimed).unwrap())]),
+        );
+        assert!(ends.is_empty() && kept.index.is_none());
     }
 
     #[test]

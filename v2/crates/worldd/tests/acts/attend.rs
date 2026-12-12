@@ -381,6 +381,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             entry_end::post_notice_at(),
             BTreeMap::new(),
         ),
+        (
+            entry_end::ground_notice(),
+            NOTICE,
+            entry_end::ground_notice_at(),
+            BTreeMap::new(),
+        ),
     ]
 }
 
