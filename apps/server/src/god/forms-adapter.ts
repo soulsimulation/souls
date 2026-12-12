@@ -80,7 +80,7 @@ const HERE = '@here';
 const WORLD = '@world';
 /** Who may start a form here: anyone, or its holder (the rules' held_by_actor need decides who holds it). */
 const WHO = new Set([undefined, 'anyone', 'holder']);
-type Takes = Record<string, { type?: string; select?: { of?: string; kind?: string; order?: string; rank?: number | string; in?: string; anchor?: string } }>;
+type Takes = Record<string, { type?: string; select?: { of?: string; kind?: string | string[]; order?: string; rank?: number | string; in?: string; anchor?: string } }>;
 /** A form offered on an entry thing: its own, or the body's with the thing as its argument `thing`. */
 type FormRef = { form: Form & { takes?: Takes }; body: Entry | null };
 const argName = (v: unknown) => (v && typeof v === 'object' && 'arg' in (v as object) ? String((v as { arg: unknown }).arg) : null);
@@ -315,7 +315,7 @@ export function createFormsAdapter(h: FormsHost) {
       for (const [eid, e] of M().entities) {
         if (eid === id || Object.values(out).includes(eid)) continue;
         const x = thing(eid);
-        if (anchors.has(name) ? all()[eid]?.support?.kind === 'in-hand' || !freeTops(eid).length : a.select?.kind ? x?.entry.kind !== a.select.kind : !x) continue;
+        if (anchors.has(name) ? all()[eid]?.support?.kind === 'in-hand' || !freeTops(eid).length : a.select?.kind ? !x || ![a.select.kind].flat().includes(x.entry.kind) : !x) continue;
         const wp = M().worldPose(e), d = p ? Math.hypot(wp.x - p[0], wp.z - p[2]) : 0;
         if (d < best) { best = d; out[name] = eid; }
       }

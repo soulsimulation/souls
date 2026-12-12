@@ -1246,3 +1246,71 @@ fn carriers_apart_at_a_pen_mouth_never_rest_the_load_across_it() {
         "the stranger's walk is answered: {got:?}"
     );
 }
+
+/// #7759 (A1, A3): a crate's landing refused for a stranger's body is kept across a restart. The set-down onto the
+/// stranger is refused by name. After the restart the crate is still held where it was, by the same crew with the same
+/// contacts; the world says again why (`souls:set-down-waiting`, why `souls:world-restarted`, naming the stranger); the
+/// stranger and the carriers stand where they stood. Once the stranger steps clear, the crate lands clear of every
+/// body.
+#[test]
+fn a_refused_landing_is_kept_across_a_restart() {
+    let mut c = Case::new("refused-restart");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    let stood = c.at(2);
+    let got = c.set_down(crew);
+    assert!(
+        got.kind != 1 && got.why.contains("edit.would-bury"),
+        "refused by its name: {got:?}"
+    );
+    let (parent, slot, held_at) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(crew), "held by its crew before the restart");
+    let (copy, _) = served_copy(&c.w);
+    let holds = worldd::engine::holds_on(copy.tree(), crew).expect("its crew's contacts");
+    let crew_at = where_is(&c.w, crew).2;
+    let feet = [c.at(0), c.at(1)];
+    c.restart();
+    let (copy, _) = served_copy(&c.w);
+    let kept = worldd::engine::holds_on(copy.tree(), crew).expect("its crew's contacts, restarted");
+    println!(
+        "after the restart: {:?} {:?} {:?}",
+        where_is(&c.w, c.nodes["crate"]),
+        kept.phase,
+        where_is(&c.w, crew).2
+    );
+    assert_eq!(
+        where_is(&c.w, c.nodes["crate"]),
+        (Some(crew), slot, held_at),
+        "the crate is held where it was"
+    );
+    assert_eq!(
+        where_is(&c.w, crew).2,
+        crew_at,
+        "its crew's node where it was"
+    );
+    assert_ne!(
+        kept.phase,
+        sim::activity::carry::grips::RELEASED,
+        "still held"
+    );
+    assert_eq!(
+        kept.holds, holds.holds,
+        "by the same carriers at the same contacts"
+    );
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    assert_eq!([c.at(0), c.at(1)], feet, "nor were its carriers");
+    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    let got = c.set_down(crew);
+    let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(
+        parent,
+        Some(c.w.ground),
+        "the crate lies on the ground: {got:?}"
+    );
+    for hand in 0..3 {
+        assert!(!under(c.at(hand), at), "the crate came down on body {hand}");
+    }
+}

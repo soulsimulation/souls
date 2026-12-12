@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, windowFor, windowed } from './ci-scope.mjs';
+import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, bundleFor, windowFor, windowed } from './ci-scope.mjs';
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { LEFT_OUT, MEDIA, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 import { REPORT_ONLY } from './nightly-report.mjs';
@@ -204,7 +204,7 @@ test('ci.yml: qualify runs-on reads the matrix flag, and smoke stays hosted (#11
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const runsOn = /^  qualify:[\s\S]*?^    runs-on: (.*)$/m.exec(workflow)?.[1] ?? '';
   assert.equal(runsOn, "${{ matrix.heavy && vars.CI_HEAVY_RUNNER && (startsWith(vars.CI_HEAVY_RUNNER, '[') && fromJSON(vars.CI_HEAVY_RUNNER) || vars.CI_HEAVY_RUNNER) || matrix.light && vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}");
-  assert.equal(/^  smoke:[\s\S]*?^    runs-on: (.*)$/m.exec(workflow)?.[1], 'ubuntu-latest');
+  assert.equal(/^  smoke:[\s\S]*?^    runs-on: (.*)$/m.exec(workflow)?.[1], 'ubuntu-24.04', 'GitHub-hosted, and 24.04: 26.04 lacks the fonts --with-deps asks apt for');
 });
 
 test('the soul-tools job runs on its own paths, full scope included, and on nothing else (#1111)', () => {
@@ -486,8 +486,12 @@ test('ci-ok: a ready pull_request with only light legs green passes; a failed le
   const pr = run('--files', 'apps/web/src/main.ts', '--event', 'pull_request', '--draft', 'false', '--labels', '["ci:run"]');
   assert.equal(pr.deferred, 'false', 'the deferral step does not run');
   assert.equal(pr.smoke, 'true');
-  const needs = { SCOPE: 'success', REPO: 'success', QUALIFY: 'success', ANY: pr.any, SMOKE: 'success', SMOKE_SELECTED: pr.smoke };
+  const needs = { SCOPE: 'success', REPO: 'success', QUALIFY: 'success', ANY: pr.any, SMOKE: 'success', SMOKE_SELECTED: pr.smoke, BUNDLE: 'skipped', BUNDLE_SELECTED: pr.bundle };
+  assert.equal(pr.bundle, 'false', 'a page change does not move the release bundle');
   assert.equal(verdict(needs), 'pass');
+  assert.equal(verdict({ ...needs, BUNDLE_SELECTED: 'true', BUNDLE: 'success' }), 'pass');
+  assert.equal(verdict({ ...needs, BUNDLE_SELECTED: 'true', BUNDLE: 'failure' }), 'fail', 'the release bundle check failed (#6367)');
+  assert.equal(verdict({ ...needs, BUNDLE_SELECTED: 'true', BUNDLE: 'skipped' }), 'fail', 'a selected bundle check that did not run');
   assert.equal(verdict({ ...needs, QUALIFY: 'failure' }), 'fail', 'a light leg that failed');
   assert.equal(verdict({ ...needs, SMOKE: 'failure' }), 'fail');
   const none = run('--files', 'docs/a.md', '--event', 'pull_request', '--draft', 'false', '--labels', '["ci:run"]');
@@ -620,13 +624,13 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with a server 
 });
 
 test('v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack and the facts legs run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
-  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-worldd-rack', 'v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`)]) {
+  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-worldd-rack', 'v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) {
     for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes(leg), event);
     for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes(leg), event);
     for (const f of ['v2/crates/worldd/tests/edit_served.rs', 'v2/crates/sim/tests/routes.rs', 'v2/tools/import-eden/export/export.ts', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes(leg), f);
   }
   // The facts legs export with the workspace's packages: the matrix carries `pnpm`, and ci.yml installs for it (#6365).
-  for (const leg of ['v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`)]) assert.equal(JOBS.find(j => j.name === leg).pnpm, true, leg);
+  for (const leg of ['v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) assert.equal(JOBS.find(j => j.name === leg).pnpm, true, leg);
 });
 
 test('v2-worldd-rack only reports (#6397): ci.yml lets it fail, ci-ok reads it only through qualify, the nightly report skips it', () => {
@@ -769,7 +773,8 @@ test('ci-ok: on a green head it passes with repo, qualify and smoke skipped; a s
   const script = ok.slice(ok.indexOf('        run: |\n', ok.indexOf('SCOPE:')) + 15).split('\n').filter(l => l.startsWith('          ')).map(l => l.slice(10)).join('\n');
   const verdict = env => { try { execFileSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, ...env }, stdio: 'ignore' }); return 'pass'; } catch { return 'fail'; } };
   const g = run(...SERVER, '--event', 'pull_request', '--draft', 'false', '--labels', '["merge:ready"]', '--green-at-head', 'true');
-  const skipped = { SCOPE: 'success', REPO: 'skipped', QUALIFY: 'skipped', ANY: g.any, SMOKE: 'skipped', SMOKE_SELECTED: g.smoke, GREEN: g.green };
+  const skipped = { SCOPE: 'success', REPO: 'skipped', QUALIFY: 'skipped', ANY: g.any, SMOKE: 'skipped', SMOKE_SELECTED: g.smoke, GREEN: g.green, BUNDLE: 'skipped', BUNDLE_SELECTED: g.bundle };
+  assert.equal(g.bundle, 'false', 'a green head runs no bundle check');
   assert.equal(verdict(skipped), 'pass');
   assert.equal(verdict({ ...skipped, GREEN: 'false' }), 'fail', 'repo skipped without a green head');
   assert.equal(verdict({ ...skipped, SCOPE: 'failure' }), 'fail');
@@ -799,7 +804,7 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.match(job, /self-hosted/);
   assert.doesNotMatch(job, /cargo test|node --test|pnpm test/, 'compile only');
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
-  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, group-check\]/, 'ci-ok waits for it');
+  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, release-bundle, group-check\]/, 'ci-ok waits for it');
   assert.match(ok, /merge_group \]; then [^\n]*test "\$GROUP" = success/, 'a merge group passes only when the group compiles');
 });
 
@@ -838,7 +843,8 @@ test('every tools/playtest test file is in exactly one of the playtest sets or l
   for (const f of [...NIGHTLY, ...out]) assert.ok(all.includes(f), `${f} is listed but does not exist`);
   for (const reason of Object.values(LEFT_OUT)) assert.ok(reason.length > 20);
   assert.deepEqual([...ci.filter(f => !MEDIA.includes(f)), ...nightly, ...out].sort(), all);
-  assert.ok(ci.length > 100, `${ci.length} files in the playtest job`);
+  // a floor against a set emptied by mistake; #7806 deleted the old engine's playtest tests (89 left)
+  assert.ok(ci.length > 80, `${ci.length} files in the playtest job`);
 });
 
 test('a PR that only deletes files passes scope; one that adds an unchecked file still fails (found on PR 7163)', () => {
@@ -851,4 +857,18 @@ test('a PR that only deletes files passes scope; one that adds an unchecked file
   assert.deepEqual(deletedFiles('main', 'HEAD', git), gone);
   assert.deepEqual(calls[0], ['diff', '--name-only', '--diff-filter=D', 'main...HEAD']);
   assert.deepEqual(deletedFiles('', 'HEAD', git), [], 'a new branch: a full run, nothing deleted');
+});
+
+test('the release bundle check runs on what the release bundle reads or installs, and with no diff (#6367)', () => {
+  for (const f of ['packages/ground/src/forms.ts', 'v2/client/release.json', 'v2/tools/ops/release/release.sh', 'v2/tools/ops/install.sh',
+    'v2/tools/import-body/prepare.mjs', 'v2/web/package-lock.json', '.github/workflows/release-v2.yml', '.github/workflows/ci.yml',
+    'pnpm-lock.yaml', 'package.json', 'tools/world-launcher/canonical-appearance.mjs', 'tools/lib/is-main.mjs',
+    'v2/tools/origin/origin.mjs', 'worlds/templates/park/facts.json']) assert.equal(bundleFor([f]), true, f);
+  for (const f of ['apps/web/src/main.ts', 'v2/crates/sim/src/lib.rs', 'docs/testing.md', 'v2/web/src/main.ts', 'changes/x.md',
+    'tools/world-launcher/server.mjs'])
+    assert.equal(bundleFor([f]), false, f);
+  assert.equal(bundleFor(null), true);
+  assert.equal(bundleFor([]), true);
+  assert.deepEqual(unscopedFiles(['v2/tools/ops/release/prepare.sh', 'v2/tools/ops/release/bundle-check.sh'], 'pull_request'), [],
+    'the bundle check counts as checking the release scripts');
 });

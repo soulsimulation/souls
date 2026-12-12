@@ -122,7 +122,17 @@ impl Client {
                 .iter()
                 .map(|v| if let Value::Uint(n) = v { *n } else { 0 })
                 .collect()),
-            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => Err(t.as_str().to_owned()),
+            (Some(Value::Uint(2)), _, Some(Value::Text(t))) => {
+                // The refusal's words (what blocked it, where), so a failure names itself (#7721).
+                if let Some(Value::Bytes(w)) = a.get(&8) {
+                    println!(
+                        "{verb}: refused {}: {}",
+                        t.as_str(),
+                        String::from_utf8_lossy(w)
+                    );
+                }
+                Err(t.as_str().to_owned())
+            }
             other => panic!("an answer: {other:?}"),
         }
     }
@@ -1899,7 +1909,8 @@ const SHOWCASE_NEAR: i64 = 5_000_000;
 
 /// #5848: Eden's facts `text` with each showcase batch's `move` ops applied (a thing named `<building>/<name>`, or
 /// `<name>`, put at `at` metres and `r` radians in its parent's frame, as the batch moves it), so the sweep measures
-/// the things a batch moves where the showcase stands them. Returns the text and a line per move.
+/// the things a batch moves where the showcase stands them. A move of a thing an earlier showcase batch placed is
+/// skipped: placed things are not in the facts (a served run checks those). Returns the text and a line per move.
 fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
     use replica::rules::json::Value as J;
     let num = |v: &J| match v {
@@ -1919,15 +1930,29 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
         .collect();
     dirs.sort();
     let mut moves = Vec::new();
+    // The names a batch places, in the order the batches apply: a later batch's move of one is not in the facts.
+    let mut placed = std::collections::BTreeSet::new();
+    let mut said = Vec::new();
     for dir in dirs {
         let batch =
             replica::rules::json::parse(&std::fs::read_to_string(dir.join("batch.json")).unwrap())
                 .unwrap();
         for op in batch.get("ops").and_then(J::arr).unwrap_or(&[]) {
+            if op.get("op").and_then(J::str) == Some("place")
+                && let Some(name) = op.get("name").and_then(J::str)
+            {
+                placed.insert(name.to_owned());
+            }
             if op.get("op").and_then(J::str) != Some("move") {
                 continue;
             }
             let node = op.get("node").and_then(J::str).unwrap().to_owned();
+            if placed.contains(&node) {
+                said.push(format!(
+                    "{node} placed by a showcase batch, not measured here"
+                ));
+                continue;
+            }
             let at: Vec<f64> = op
                 .get("at")
                 .and_then(J::arr)
@@ -1960,7 +1985,6 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
             .and_then(|t| t.get("id").and_then(J::str))
             .map(str::to_owned)
     };
-    let mut said = Vec::new();
     for (node, at, r) in moves {
         let id = match node.split_once('/') {
             Some((building, name)) => {
@@ -3142,14 +3166,15 @@ fn edit_form(
 ///
 /// - the yoga mat's own `yoga` (a walk to `middle`, then a `stretch`, no `at`), with its `link` effect left out of the
 ///   served entries (effects are C24's);
-/// - the park swings' (e_7dacb4f7, 19 m away) `push`, a press `toward` its `who` argument, here the yoga mat, with its
-///   walk to the argument left out and the press made `"from": "here"`: the press reaches the mat, not the swings;
+/// - the park swings' (e_7dacb4f7, 19 m away) `press_toward`, a form given them here (the swings' own `push` took a
+///   `who` until #7638, and now takes a swing): a press `toward` its `who` argument, here the yoga mat, with its walk
+///   to the argument left out and the press made `"from": "here"`: the press reaches the mat, not the swings;
 /// - the same swings given the humanoid's own `touch` (a touch `at` its `target` argument), at the yoga mat, its walk
 ///   to the argument left out and made from here too, and without its needs: they are the body's own (`posture`), and
 ///   the world decides needs at commit (#3888) on the thing the form is on, whose kind has no such field
 ///   (`bad_input`).
 ///
-/// Without the argument the push is refused `arg-missing`; toward the swings themselves it ends `out-of-reach`. Made
+/// Without the argument the press is refused `arg-missing`; toward the swings themselves it ends `out-of-reach`. Made
 /// from here because a first move at a point is otherwise walked to first (#3688, `docs/soul-actions/entry-format.md`,
 /// steps): with the walk only left out, the far push walks the 19 m to the swings and ends `done` (#6820).
 #[test]
@@ -3177,7 +3202,18 @@ fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
             }
         }
     };
-    edit_form(&entries, "play/swings.json", "push", no_walk);
+    let press = parse(
+        r#"{ "who": "anyone", "starts": "act", "takes": { "who": { "type": "thing" } },
+        "needs": [{ "need": "within_reach", "point": { "arg": "who" } }, { "need": "hand", "free": true }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "who" } },
+          { "step": "move", "move": "press", "toward": { "arg": "who" } }], "effects": [] }"#,
+    )
+    .unwrap();
+    edit_form(&entries, "play/swings.json", "press_toward", |f| {
+        let J::Obj(p) = press else { panic!("a form") };
+        *f = p;
+        no_walk(f);
+    });
     let body =
         parse(&std::fs::read_to_string(entries.join("body/humanoid.json")).unwrap()).unwrap();
     let Some(J::Obj(touch)) = body.get("forms").and_then(|f| f.get("touch")).cloned() else {
@@ -3210,9 +3246,17 @@ fn c23_a2_moves_with_no_at_and_toward_or_at_an_argument_end_done() {
         done
     };
     let yoga = each("eden:yoga", mat, BTreeMap::new());
-    let missing = each("eden:push", swings, BTreeMap::new());
-    let push = each("eden:push", swings, args(&[("who", mat.to_value())]));
-    let far = each("eden:push", swings, args(&[("who", swings.to_value())]));
+    let missing = each("eden:press_toward", swings, BTreeMap::new());
+    let push = each(
+        "eden:press_toward",
+        swings,
+        args(&[("who", mat.to_value())]),
+    );
+    let far = each(
+        "eden:press_toward",
+        swings,
+        args(&[("who", swings.to_value())]),
+    );
     let touch = each("eden:touch", swings, args(&[("target", mat.to_value())]));
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
@@ -7191,32 +7235,38 @@ const INDOOR: &[Visit] = &[
 /// `INDOOR <building> | <ask> | <verb> | <answer> | <wanted>`. Every ask wanted done ends done, every ask wanted
 /// refused is refused by its name; a known gap is printed only. `INDOOR_ONLY=<words>` runs the buildings whose name
 /// holds them. Needs facts exported with Eden's map (`export.ts --map content/worlds/eden/map.json`), as live Eden's
-/// things name their entries.
+/// things name their entries. Each building is a world of its own, so the buildings are visited side by side, as many
+/// at once as the machine has cores (#7648: one after another they took ten minutes of a CI leg's 45); each building's
+/// asks are still sent in order, and its rows printed together.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn indoor_things_do_what_a_person_asks() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
     let only = std::env::var("INDOOR_ONLY").ok();
-    let mut failed = Vec::new();
-    for (i, (building, at, asks)) in INDOOR.iter().enumerate() {
-        if only.as_deref().is_some_and(|o| !building.contains(o)) {
-            continue;
-        }
+    let visits: Vec<_> = INDOOR
+        .iter()
+        .enumerate()
+        .filter(|(_, (building, _, _))| only.as_deref().is_none_or(|o| building.contains(o)))
+        .collect();
+    let visit = |i: usize, (building, at, asks): &Visit| -> Vec<String> {
         let (served, mut soul, dir) = serve(&facts, at, &format!("indoor{i}"), lineage);
         soul.0
             .set_read_timeout(Some(Duration::from_secs(300)))
             .unwrap();
+        let (mut rows, mut failed) = (String::new(), Vec::new());
         for (ask, verb, thing, want) in asks.iter() {
             let target = thing.map(|t| im.nodes[t]);
             let answer = soul.act_within(verb, target, BTreeMap::new(), 240_000_000);
-            println!("INDOOR {building} | {ask} | {verb} | {answer:?} | {want:?}");
+            rows += &format!("INDOOR {building} | {ask} | {verb} | {answer:?} | {want:?}\n");
             let ok = match want {
                 Done => answer.is_ok(),
                 Refused(name) => answer.as_ref().is_err_and(|e| e == name),
                 Gap(why) => {
-                    println!("INDOOR gap: {ask}: {why}");
+                    rows += &format!("INDOOR gap: {ask}: {why}\n");
                     true
                 }
             };
@@ -7226,9 +7276,29 @@ fn indoor_things_do_what_a_person_asks() {
                 ));
             }
         }
+        print!("{rows}");
         drop(served);
         let _ = std::fs::remove_dir_all(&dir);
-    }
+        failed
+    };
+    let (next, found) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let at_once = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(visits.len());
+    std::thread::scope(|s| {
+        for _ in 0..at_once {
+            s.spawn(|| {
+                while let Some(&(i, v)) = visits.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let failed = visit(i, v);
+                    found.lock().unwrap().push((i, failed));
+                }
+            });
+        }
+    });
+    // In INDOOR's order, whichever building finished first.
+    let mut found = found.into_inner().unwrap();
+    found.sort_by_key(|(i, _)| *i);
+    let failed: Vec<String> = found.into_iter().flat_map(|(_, f)| f).collect();
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
@@ -7670,6 +7740,12 @@ const AT_THE_QUAD: &[Ask] = &[
             "eden:light",
         )
     },
+];
+
+/// The commons' things, asked for by Souls born at the quad as [`AT_THE_QUAD`]'s are, in a world of their own and one
+/// at a time (#7721): their walks out of the quad share one route, and this test is each thing doing what is asked, not
+/// walkers passing each other (the crowd gate's).
+const AT_THE_COMMONS: &[Ask] = &[
     ask(
         "chess table",
         "play chess (white)",
@@ -7780,6 +7856,21 @@ const AT_THE_PARK: &[Ask] = &[
     ),
 ];
 
+/// The quad's things round its arrival point (within 13 m of the fountain): their asks end before the others set off.
+const QUAD_HERE: &[&str] = &[
+    "campus-quad-fountain",
+    "campus-quad-bench-1",
+    "trees-set-51",
+];
+/// The park's things round where its Souls are born (within 9 m of it), as [`QUAD_HERE`].
+const PARK_HERE: &[&str] = &[
+    "park-swings",
+    "park-slide",
+    "park-climbing-frame",
+    "park-see-saw",
+    "park-drinking-water",
+];
+
 /// Eden seeded at its old entry with its arrival place named `place`, as production Eden is, and served: its Souls
 /// are born round that place.
 fn serve_arriving(facts: &str, place: &str, tag: &str) -> (Served, PathBuf) {
@@ -7826,69 +7917,95 @@ fn serve_arriving(facts: &str, place: &str, tag: &str) -> (Served, PathBuf) {
     (served, dir)
 }
 
-/// Each ask of `asks` by its own Soul, joined in `dir` in turn and acting at once on its own thread: one line each,
-/// `kind | ask | act | ending`. A sit or lie that is done says whether the body is logged in one of the thing's slots.
+/// Each ask of `asks` by its own Soul, joined in `dir` in turn: one line each, `kind | ask | act | ending`, in `asks`'
+/// order. The asks at `here`, the things round where the Souls are born, act at once on their own threads and end
+/// first; then the rest act at once. `one_at_a_time`: each ask ends before the next is sent. A walker setting off never crosses a crowd still forming where it was born (#7721:
+/// under a loaded machine the Souls' starts spread out, and a walk out of the quad stalled `walk.blocked` beside the
+/// fountain as its four sitters gathered, a walk out of the park beside the slide), only bodies already at rest.
 fn ask_all(
     dir: &Path,
     asks: &'static [Ask],
+    here: &[&str],
+    one_at_a_time: bool,
     ids: &BTreeMap<String, Id>,
     lineage: Scope,
 ) -> Vec<String> {
-    let souls: Vec<(Client, Id)> = (0..asks.len())
+    let mut souls: Vec<Option<(Client, Id)>> = (0..asks.len())
         .map(|n| {
             let soul = join(dir, n as u64 + 2, lineage);
             let body = births(dir).last().expect("its birth logged").0;
-            (soul, body)
+            Some((soul, body))
         })
         .collect();
-    std::thread::scope(|s| {
-        let runs: Vec<_> = asks
-            .iter()
-            .zip(souls)
-            .map(|(a, (mut soul, body))| {
-                s.spawn(move || {
-                    soul.0
-                        .set_read_timeout(Some(Duration::from_secs(900)))
-                        .unwrap();
-                    // An agent's act does not lapse while its walk goes on: 10 minutes for a walk across Eden.
-                    let within = 600_000_000;
-                    let thing = ids[a.thing];
-                    let first = a.first.map(|(verb, on)| {
-                        soul.act_within(verb, Some(ids[on]), BTreeMap::new(), within)
-                    });
-                    let done = match a.arg {
-                        Some(arg) => {
-                            let arg = args(&[(arg, thing.to_value())]);
-                            soul.act_within(a.verb, Some(body), arg, within)
-                        }
-                        None => soul.act_within(a.verb, Some(thing), BTreeMap::new(), within),
-                    };
-                    let seated = last_frames(dir).get(&body).copied();
-                    let how = match (&done, seated) {
-                        (Err(name), _) => format!("refused {name}"),
-                        (Ok(_), Some((on, Some(slot)))) if on == thing => {
-                            format!("done, in its slot {slot}")
-                        }
-                        (Ok(_), _) if a.verb.ends_with(":sit") || a.verb.ends_with(":lie") => {
-                            "done, but not in its slot".to_owned()
-                        }
-                        (Ok(_), _) => "done".to_owned(),
-                    };
-                    let first = first.map_or(String::new(), |f| format!(" (first {f:?})"));
-                    format!(
-                        "{} | {} | {} {}{first} | {how}",
-                        a.kind, a.ask, a.verb, a.thing
-                    )
+    let mut lines: Vec<Option<String>> = vec![None; asks.len()];
+    let (first, rest): (Vec<usize>, Vec<usize>) =
+        (0..asks.len()).partition(|&k| here.contains(&asks[k].thing));
+    let waves: Vec<Vec<usize>> = if one_at_a_time {
+        first.into_iter().chain(rest).map(|k| vec![k]).collect()
+    } else {
+        vec![first, rest]
+    };
+    for wave in waves {
+        std::thread::scope(|s| {
+            let runs: Vec<_> = wave
+                .into_iter()
+                .map(|k| (k, &asks[k]))
+                .map(|(k, a)| {
+                    let (soul, body) = souls[k].take().expect("each Soul asks once");
+                    (k, s.spawn(move || ask_one(dir, a, soul, body, ids)))
                 })
-            })
-            .collect();
-        runs.into_iter().map(|r| r.join().unwrap()).collect()
-    })
+                .collect();
+            for (k, run) in runs {
+                lines[k] = Some(run.join().unwrap());
+            }
+        });
+    }
+    lines
+        .into_iter()
+        .map(|l| l.expect("every ask asked"))
+        .collect()
+}
+
+/// One ask by its Soul: `kind | ask | act | ending`. A sit or lie that is done says whether the body is logged in one of
+/// the thing's slots.
+fn ask_one(dir: &Path, a: &Ask, mut soul: Client, body: Id, ids: &BTreeMap<String, Id>) -> String {
+    soul.0
+        .set_read_timeout(Some(Duration::from_secs(900)))
+        .unwrap();
+    // An agent's act does not lapse while its walk goes on: 10 minutes for a walk across Eden.
+    let within = 600_000_000;
+    let thing = ids[a.thing];
+    let first = a
+        .first
+        .map(|(verb, on)| soul.act_within(verb, Some(ids[on]), BTreeMap::new(), within));
+    let done = match a.arg {
+        Some(arg) => {
+            let arg = args(&[(arg, thing.to_value())]);
+            soul.act_within(a.verb, Some(body), arg, within)
+        }
+        None => soul.act_within(a.verb, Some(thing), BTreeMap::new(), within),
+    };
+    let seated = last_frames(dir).get(&body).copied();
+    let how = match (&done, seated) {
+        (Err(name), _) => format!("refused {name}"),
+        (Ok(_), Some((on, Some(slot)))) if on == thing => {
+            format!("done, in its slot {slot}")
+        }
+        (Ok(_), _) if a.verb.ends_with(":sit") || a.verb.ends_with(":lie") => {
+            "done, but not in its slot".to_owned()
+        }
+        (Ok(_), _) => "done".to_owned(),
+    };
+    let first = first.map_or(String::new(), |f| format!(" (first {f:?})"));
+    format!(
+        "{} | {} | {} {}{first} | {how}",
+        a.kind, a.ask, a.verb, a.thing
+    )
 }
 
 /// Eden's outdoor things do what a person asks: from the campus quad, where every new Soul arrives, and from the
-/// park, each [`Ask`] of [`AT_THE_QUAD`] and [`AT_THE_PARK`] by its own Soul, all at once (four Souls sit on the
-/// fountain's edge together; one first sits on a bench). Prints `kind | ask | act | ending`; every ask a person would
+/// park, each [`Ask`] of [`AT_THE_QUAD`], [`AT_THE_COMMONS`] and [`AT_THE_PARK`] by its own Soul, in three worlds as
+/// [`ask_all`] orders them (four Souls sit on the fountain's edge together; one first sits on a bench). Prints `kind | ask | act | ending`; every ask a person would
 /// expect done is done (a sit or lie in one of the thing's slots), and each other ask names why not.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
@@ -7911,7 +8028,15 @@ fn eden_outdoor_things_do_what_a_person_asks() {
     let lines = std::thread::scope(|s| {
         let quad = s.spawn(|| {
             let (served, dir) = serve_arriving(&facts, "place-region-campus-quad", "outdoor-quad");
-            let out = ask_all(&dir, AT_THE_QUAD, &ids, lineage);
+            let out = ask_all(&dir, AT_THE_QUAD, QUAD_HERE, false, &ids, lineage);
+            drop(served);
+            let _ = std::fs::remove_dir_all(&dir);
+            out
+        });
+        let commons = s.spawn(|| {
+            let (served, dir) =
+                serve_arriving(&facts, "place-region-campus-quad", "outdoor-commons");
+            let out = ask_all(&dir, AT_THE_COMMONS, &[], true, &ids, lineage);
             drop(served);
             let _ = std::fs::remove_dir_all(&dir);
             out
@@ -7919,17 +8044,23 @@ fn eden_outdoor_things_do_what_a_person_asks() {
         let park = s.spawn(|| {
             let (served, first, dir) = serve(&facts, "18.0,99.0", "outdoor-park", lineage);
             drop(first);
-            let out = ask_all(&dir, AT_THE_PARK, &ids, lineage);
+            let out = ask_all(&dir, AT_THE_PARK, PARK_HERE, false, &ids, lineage);
             drop(served);
             let _ = std::fs::remove_dir_all(&dir);
             out
         });
         let mut lines = quad.join().unwrap();
+        lines.extend(commons.join().unwrap());
         lines.extend(park.join().unwrap());
         lines
     });
     let mut wrong = Vec::new();
-    for (a, line) in AT_THE_QUAD.iter().chain(AT_THE_PARK).zip(&lines) {
+    for (a, line) in AT_THE_QUAD
+        .iter()
+        .chain(AT_THE_COMMONS)
+        .chain(AT_THE_PARK)
+        .zip(&lines)
+    {
         let ok = line.ends_with("| done") || line.contains("| done, in its slot");
         let why = a
             .not_tonight

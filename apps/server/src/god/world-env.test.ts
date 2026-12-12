@@ -7,6 +7,7 @@ import { worldStateSchema } from '@souls/world-compiler';
 import { fixture, invite, accept, factory } from '../../test/native-owner-fixture.ts';
 import { EdgeLedger } from '../edge/ledger/ledger.ts';
 import { hereFrame } from '../edge/perception/here.ts';
+import { viewerWeatherKind } from '../edge/eyes/sight.ts';
 import { GodMode } from './god.ts';
 import { installEngineBridge } from './engine-bridge.ts';
 import { envClockConfig, PAUSED_DAY_TICKS } from './world-clock.ts';
@@ -124,7 +125,13 @@ test('a god sets dusk, a storm and slow time; the clock and a Soul\'s `here` fol
   assert.equal(f.host.living?.dayTicks, 72000);
   god.undo(); await settle(3);
   assert.equal((god.model.state.weather as any).kind, 'auto');
-  assert.notEqual(hereFrame(edge, ana).weather?.sky, 'thunderstorm');
+  // #7648: the world runs on the real clock, so auto weather is the schedule for today's date, which can itself be a
+  // storm; the god's storm is gone when the weather is the schedule's again and `here` says what the schedule says
+  const after = envView(f.host, god).weather;
+  assert.equal(after.scheduled, true, JSON.stringify(after));
+  assert.equal(after.kind, viewerWeatherKind(env()) ?? 'clear');
+  const sky = hereFrame(edge, ana).weather?.sky;
+  assert.equal(sky === 'thunderstorm', after.kind === 'storm', `here ${sky}, schedule ${after.kind} at ${env()}`);
 });
 
 test('#1649 envPatch on a real-time world: production previews the hour and refuses the accelerated clock; dev worlds may use it', () => {

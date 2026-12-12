@@ -15,6 +15,18 @@ export type PairWords = {
 
 const CHECK = 'Approve only if you started this yourself, on a machine you control, and the code below matches the code on your own screen.';
 
+/** The hosted connector identifies its Soul pairing requests with this label. */
+export const isChatApp = (scope: unknown, label: unknown) => scope !== 'creator' && label === 'chat app';
+
+/** A connector's internal redirect address is not a device name for the approval page. */
+export const deviceName = (device: string) => device.startsWith('chat: ') ? 'a chat app' : device;
+
+export function askedAgo(seconds: number): string {
+  const [n, unit] = seconds < 90 ? [Math.floor(seconds), 'second'] : seconds < 5400 ? [Math.round(seconds / 60), 'minute']
+    : seconds < 129600 ? [Math.round(seconds / 3600), 'hour'] : [Math.round(seconds / 86400), 'day'];
+  return `${n} ${unit}${n === 1 ? '' : 's'} ago`;
+}
+
 /** An answered request's tombstone, as the directory's `/v1/pair/show` answers for a day after its answer (#5914). */
 export type Answered = {
   state: 'approved' | 'declined' | 'refused';
@@ -38,7 +50,7 @@ export function answeredLine(a: Answered, { device = true }: { device?: boolean 
   if (a.state === 'refused' && a.refusal === 'superseded') return `Replaced, ${when(a.at)}: the agent asked again with a new code. Approve the newer request instead (it shows on the world page, or open its new link).`;
   if (a.state === 'refused' && a.refusal === 'soul-connected') return `Not approved, ${when(a.at)}: ${CONNECTED_FIX}`;
   if (a.state === 'refused') return `Already answered: refused (${a.refusal ?? 'no reason given'}), ${when(a.at)}. To try again, ask the agent for a new code.`;
-  const who = `${a.label || 'The agent'}${device && a.device ? ` on ${a.device}` : ''}`;
+  const who = `${a.label || 'The agent'}${device && a.device && !isChatApp(a.scope, a.label) ? ` on ${deviceName(a.device)}` : ''}`;
   const as = a.scope === 'creator' ? "this world's creator" : a.name ? a.name : 'your Soul';
   return a.connected
     ? `Already approved: ${who} is connected as ${as} since ${when(a.at)}.`
@@ -73,11 +85,18 @@ export const godHeading = (world?: string | null) => `An agent is asking for god
 export const GOD_APPROVED = 'Approved. The agent now has godmode in your world.';
 
 /** The card's words for a request of `scope` (the directory's `/v1/pair/show` answer); `world`, the world's name. */
-export function pairWords(scope: unknown, world?: string | null): PairWords {
+export function pairWords(scope: unknown, world?: string | null, label?: unknown): PairWords {
   if (scope === 'creator') {
     // #6304 G1: no warning, no "Asks for" row
     return { heading: godHeading(world), warn: '', term: '', what: null, approved: GOD_APPROVED };
   }
+  if (isChatApp(scope, label)) return {
+    heading: 'A chat app is asking to act as your Soul',
+    warn: 'Approve only if you started this yourself in your chat app and the code below matches the code on its authorization page. Anyone who sent you this link can be asking for your Soul.',
+    term: 'Soul',
+    what: null,
+    approved: 'Approved. The chat app can now act as your Soul.',
+  };
   return {
     heading: 'A device is asking to act as your Soul',
     warn: `${CHECK} Anyone who sent you this link can be asking for your Soul.`,

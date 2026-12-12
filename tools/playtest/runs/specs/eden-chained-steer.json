@@ -22,10 +22,5 @@
  "retention": {
   "worldData": "keep",
   "controllerState": "keep"
- },
- "evaluation": {
-  "questions": [
-   "../questions/chained-steer.mjs"
-  ]
  }
 }

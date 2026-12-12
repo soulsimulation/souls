@@ -17,12 +17,11 @@ active release head; lanes and the repo steward don't deploy.
 
 ## When to release
 
-Only for a significant upgrade, or for a critical fix: a core path broken on the live site (a world won't draw,
-sign-in fails, a new person can't get a Soul at all, data is lost or corrupted). Everything else (first-day polish,
-timing, wording, tests) merges to main and waits for the next real release, about once a day, in the morning EST.
-Prove a fix on the real address or a production-like setup before releasing it. A release costs about two hours (build
-and deploy, the checks on soul.game, a first-day walk) and restarts every awake world, so release at most once a night
-unless a core path is broken: [release cadence](process/development-coordinator.md#release-cadence).
+Release on demand: whenever main holds something a person would see or use and no release is running. The target
+is main to live in under an hour. Batch what is ready, but never hold finished work for a later slot. There is no
+daily slot or nightly gate: the release's own checks and the look on the real address are the gate. With zero users,
+a restarted world costs nothing; a release that breaks a core path is switched back and fixed the same hour. See
+[release cadence](process/development-coordinator.md#release-cadence).
 
 ## Current production topology
 
@@ -96,7 +95,9 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    as a warning; the owner's mailbox,
    the kept inbox, the Eden alias, each world's library entries); then, in a real release, the move by canary (one
    world, every other world, the gateway, the directory and the viewers' origin, the connector, last the front door:
-   compared, or installed with `front_door=install`, a failure only a warning;
+   installed (`front_door=install`, release.yml's default since the owner's yes, #6004: checked through the front door,
+   the file before put back on a failed check, `unchanged` with no reload when it is already the release's), or only
+   compared with `front_door=compare`; a failure only a warning;
    [v2/docs/release.md](../v2/docs/release.md)); New world on this build (every template republished and dry-run forked,
    check only in a dry run); and the news entry once every world runs the build.
    Then its job **front-check** reads the site from outside ([`v2/tools/ops/front-check.mjs`](../v2/tools/ops/front-check.mjs),
@@ -110,9 +111,10 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
      list is `/__sim/worlds.json`, which the launcher fills from the directory's list asked on loopback, and the
      directory's create (`POST /v1/worlds`) stays behind the launcher's own checks (`front-paths.json`). `list` and
      `headers` read `/__sim/worlds.json`.
-   - The connector's card (`/.well-known/mcp/server.json`, 404 `mcp.not-here`), feedback and reports reach the
-     launcher because the front door installed on the machine predates their lines. The first real release with
-     `front_door=install` installs `soul-game-moved.caddy`, which has them (#6004, #6558); until then they fail this job.
+   - The connector's card (`/.well-known/mcp/server.json`, 404 `mcp.not-here`), feedback and reports reached the
+     launcher because the front door installed on the machine predated their lines. 0.158's install refused (Caddy's
+     global options did not trust the CDN), 0.160's and 0.161's on a stopped world's gateway (#7433, #7448); 0.162's
+     installed `soul-game-moved.caddy` (10 Dec 2026), and since then the directory and the connector answer them (#6004).
    - `POST https://souls.game/...` answered 404: souls.game reaches the machine, whose site for it redirected GET and
      HEAD only. The front door's install now also puts [`souls-game.caddy`](../v2/tools/ops/proxy/souls-game.caddy) in
      place (301 for GET and HEAD, 308 for every other method; #4972), so a release with `front_door=install` fixes it.
@@ -182,6 +184,14 @@ one table, a row per step with its seconds; a failed step fails the job by name,
   page; it is told to walk and the page sees it move; at the end it is retired as the page's Retire does, also when a
   step failed. It needs `CLERK_SECRET_KEY` (production environment secret) and `SIM_FIRST_DAY_USER` (the test person's
   provider user id, a variable); without them the first day is `not set up`, named in the table, and does not fail.
+- **Issue checks, in the same sign-in** (#7741), each under its issue number in the table and on one line below the
+  verdict: the Soul's look is set from words through the served client and the page draws it changed (#7548); the Soul
+  climbs Eden's ladder and the page has it on the holds (#7454); a click on God in a world the test person owns is timed
+  from the click to a usable panel, as `tools/god-skill/e2e/god-open-time.mjs` times it, against #7516's bar. Each runs
+  whatever the walk and the others gave (skipped only with no sign-in or no Soul in the world); a failed one is a
+  warning and fails nothing: these are open issues' checks, not the release's. Together they add about 2 minutes to
+  the look (at most about 8). #6535's kept words (a whisper to a stopped Soul, read in `pending` ten minutes later) is
+  not one of them: its ten-minute wait and two more pairings would double the look for a check that is needed once.
 - **A wrong address:** `gh workflow run release.yml --ref main -f version=<v> -f eyes_only=true -f
   look_origin=https://wrong.invalid` looks there, signed out only (a sign-in token is never sent anywhere but
   `SIM_ORIGIN`), and fails with each step named.

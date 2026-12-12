@@ -70,6 +70,15 @@ pub fn mine(req: &Request, app: &App) -> Answer {
         Err(e) => return e,
     };
     let note = format!("account#{}", correlate(&account.account));
+    let recovered = match worlds.recover_owned(account.principal) {
+        Ok(worlds) => worlds,
+        Err(e) => return refuse(503, e.name),
+    };
+    for world in recovered {
+        if let Err(e) = complete_creation(app, &account, &world) {
+            return refuse(503, e.name);
+        }
+    }
     match worlds.mine(account.principal) {
         Ok(v) => (200, v, note),
         Err(e) => (
@@ -78,6 +87,40 @@ pub fn mine(req: &Request, app: &App) -> Answer {
             format!("{note} {}", e.name),
         ),
     }
+}
+
+/// The successful create's account registration, shared with recovery. Never register a stale owner or a world
+/// that became archived/handed off after placement. Publication reads current authority again and retains its retry.
+fn complete_creation(app: &App, account: &Account, world: &str) -> crate::directory::store::R<()> {
+    let worlds = app.worlds.as_ref().expect("worlds route");
+    {
+        let inner = worlds.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let (_, rows) = super::read_rows(&inner.dir.store)?;
+        let row = rows
+            .iter()
+            .find(|row| row["name"].as_str() == Some(world))
+            .ok_or_else(|| replica::effects::Refusal {
+                name: "world-missing",
+                detail: "world no longer listed".into(),
+            })?;
+        super::archive::active(row)?;
+        if row["ready"] == false
+            || super::handoff::ownership(&inner.dir.store, row)?.creator != Some(account.principal)
+        {
+            return crate::directory::store::refuse(
+                "not-the-creator",
+                "only the ready world's current creator",
+            );
+        }
+        let grant = crate::accounts::view::grant_text("creator", account.principal);
+        app.store.own(&account.account, &grant, None).or_else(|_| {
+            crate::directory::store::refuse("store", "creator grant registration failed")
+        })?;
+    }
+    if let Some(pairing) = &app.pairing {
+        pairing.publish_placed(world);
+    }
+    Ok(())
 }
 
 /// `POST /v1/worlds/settings`: a world's two switches, by its creator.
@@ -171,17 +214,8 @@ pub fn route(req: &Request, app: &App) -> Answer {
     let note = format!("account#{}", correlate(&account.account));
     match worlds.create_for(&ask, account.principal, &account.account, made, now()) {
         Ok(v) => {
-            let grant = format!(
-                "creator-{}",
-                crate::accounts::principal_text(account.principal).replace(':', "-")
-            );
-            if app.store.own(&account.account, &grant, None).is_err() {
-                return refuse(503, "store");
-            }
-            // Placed (an answer here is a ready world): its tokens file names its creator now, so the creator's page
-            // is given God Mode on arrival (27 Nov: none was until the directory restarted).
-            if let Some(pairing) = &app.pairing {
-                pairing.publish_placed(&ask.name);
+            if let Err(e) = complete_creation(app, &account, &ask.name) {
+                return refuse(503, e.name);
             }
             (200, v, note)
         }

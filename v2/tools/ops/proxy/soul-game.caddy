@@ -44,7 +44,7 @@ https://soul.game {
 	@api path /__sim/* /v1/* /w/*/v1/* /w/*/v2/* /s/*
 	header @api ?X-Robots-Tag "noindex, nofollow"
 
-	@agents path_regexp agents ^/w/([a-z0-9][a-z0-9-]{0,62})/v2/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads/1220[0-9a-f]{64})$
+	@agents path_regexp agents ^/w/([a-z0-9][a-z0-9-]{0,62})/v2/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads|uploads/1220[0-9a-f]{64})$
 	handle @agents {
 		# The outer match sets the slug capture before the dependent activation-file lookup.
 		@active file {

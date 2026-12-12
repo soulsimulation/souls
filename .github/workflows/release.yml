@@ -125,10 +125,10 @@ on:
         description: Why Engine v2 releases although the last scheduled ci run on main is not green or is over 36 h old (release-v2.yml's preflight; the first line of the summary). Empty = a real run stops there
         required: false
       front_door:
-        description: 'Engine v2 only, the front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
+        description: 'Engine v2 only, the front door (#6558): install (the default: the owner''s yes of 7 Dec 2026, #6004) = the move installs it, checks it through the front door and puts the file before back on a failed check (unchanged: no reload; a failure only warns); compare = only say whether the live one is this release''s, and the one root command that installs it when not'
         type: choice
         options: [compare, install]
-        default: compare
+        default: install
 permissions:
   contents: read
 concurrency:
@@ -314,7 +314,8 @@ jobs:
     # receipts_only ends at the receipts (#2262); a real ship needs them clean, a dry run (no-switch) does not check them first.
     # #5829: with v2, only once Engine v2 has moved, so the new page is probed and walked against the origin it needs.
     if: ${{ !cancelled() && !inputs.receipts_only && !inputs.feed_only && !inputs.eyes_only && needs.preflight.result == 'success' && (needs.receipts.result == 'success' || ((inputs.dry_run || inputs.gate == 'report') && needs.receipts.result == 'skipped')) && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')) }}
-    runs-on: ubuntu-latest
+    # ubuntu-24.04, not ubuntu-latest: on 26.04 `playwright install --with-deps` fails, its apt font packages are gone.
+    runs-on: ubuntu-24.04
     timeout-minutes: 240   # setup + the 20-min eyes wait + ship.sh + the 45-min verdict wait + margin, so the verdict and its rollback line always print
     environment: production
     permissions:
@@ -891,13 +892,16 @@ jobs:
   # test person (CLERK_SECRET_KEY and SIM_FIRST_DAY_USER in the production environment): the scripted first day, a fake
   # agent on the served client (no model) pairs a Soul, the page's own Approve approves it, the Soul is seen and walks
   # on the page, and it is retired at the end. Without those two it says `not set up` and does not fail. Each step and
-  # its seconds go to the summary; a failed step fails the job by name and publish waits for it, as for controls.
+  # its seconds go to the summary; a failed step fails the job by name and publish waits for it, as for controls. In the
+  # same sign-in, three checks for open issues (#7741: a look from words #7548, Eden's ladder #7454, God Mode's time
+  # #7516) land in the summary under their issue numbers; a failed one is a warning and fails nothing.
   # look_origin (with eyes_only) looks at another address, signed out only: a ticket is never sent anywhere but
   # SIM_ORIGIN. A hosted runner: the look reads the page's state, not its frame rate, so it needs no GPU.
   look:
     needs: [preflight, ship, v2-move]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.eyes_only || (needs.ship.result == 'success' && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')))) }}
-    runs-on: ubuntu-latest
+    # ubuntu-24.04, not ubuntu-latest: on 26.04 `playwright install --with-deps` fails, its apt font packages are gone.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: production
     permissions:
@@ -925,7 +929,7 @@ jobs:
           rc=$?
           set -e
           { echo '### The look'; cat "$RUNNER_TEMP/look.md" 2> /dev/null || echo 'look.mjs wrote no table'; } >> "$GITHUB_STEP_SUMMARY"
-          node -e 'for (const r of JSON.parse(require("fs").readFileSync(process.argv[1])).rows) if (r.result === "fail") console.log(`::error title=look::${r.part}: ${r.step}: ${r.note}`)' "$RUNNER_TEMP/look/look.json" 2> /dev/null || true
+          node -e 'for (const r of JSON.parse(require("fs").readFileSync(process.argv[1])).rows) if (r.result === "fail") console.log(r.issue === undefined ? `::error title=look::${r.part}: ${r.step}: ${r.note}` : `::warning title=look #${r.issue}::${r.step}: ${r.note}`)' "$RUNNER_TEMP/look/look.json" 2> /dev/null || true
           exit $rc
       # the signed-out screenshots (the public page) and the table; the signed-in ones name the test person and stay here
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

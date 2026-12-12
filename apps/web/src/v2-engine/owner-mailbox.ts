@@ -12,6 +12,8 @@ import { v2Stream } from './use-v2-souls.ts';
 import { BASE } from '../base-path.ts';
 import { worldKeyFrom } from '../snapshot-prefetch.ts';
 import { local as localStore } from '../browser-storage.ts';
+import { notifyAccountChanged, watchAccountChanges } from '../account-refresh.ts';
+export { OWNED_CHANGED_EVENT } from '../account-refresh.ts';
 
 /** One message, as the v2 page's box keeps it (v2/web/src/owner/box.ts `Message`). */
 export type BoxMessage = {
@@ -297,13 +299,37 @@ export class NothingOwned extends Error {
 
 /** The directory's session exchange (V13b, v2/web/src/source/socket.ts `exchange`): a short-lived view token, held in
  *  memory alone, and the grants it may watch. Throws `NothingOwned` for a signed-in person with no Soul. */
-export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch, signedIn: () => Promise<string | null> = () => pageSession().getToken()): Promise<{ token: string; expires: number; owned: { grant: string }[] }> {
+export async function viewToken(place: MailboxPlace, post: typeof fetch = fetch, signedIn: () => Promise<string | null> = () => pageSession().getToken()): Promise<ViewAnswer> {
   let name = 'testName' in place.session ? place.session.testName : null, bearer: string | null = null;
   if (!name) {
     const t = await signedIn().catch(() => null);
     if (!t) throw new Error('no view: not signed in');
     if (t.startsWith('dev:')) name = t.slice(4); else bearer = t;
   }
+  // #7516: one exchange for the page's readers that ask within moments of each other (the owned list, the heard
+  // socket, the creator's check and mailbox, each Soul's box: five at once on an owner's page load); keyed by the
+  // directory and this sign-in, so another account never gets this one's grants
+  if (!watchingViews && typeof window !== 'undefined' && typeof document !== 'undefined') { watchingViews = true; watchAccountChanges(() => { sharedViews = new WeakMap(); }); }
+  const key = `${place.directory} ${name === null ? `bearer ${bearer}` : `name ${name}`}`;
+  const shared = sharedViews.get(post) ?? new Map<string, SharedView>();
+  sharedViews.set(post, shared);
+  const held = shared.get(key), now = Date.now();
+  if (held && !held.got) return held.asked;
+  if (held?.got && now - held.at < VIEW_SHARED_MS && held.got.expires * 1000 - now > VIEW_LEFT_MS) return held.got;
+  const view: SharedView = { at: now, got: null, asked: askView(place, post, name, bearer) };
+  shared.set(key, view);
+  view.asked.then((g) => { view.got = g; }, () => { if (shared.get(key) === view) shared.delete(key); });
+  return view.asked;
+}
+type ViewAnswer = { token: string; expires: number; owned: { grant: string }[] };
+type SharedView = { at: number; got: ViewAnswer | null; asked: Promise<ViewAnswer> };
+/** #7516: an answered view token is reused this long after it was asked, while it has at least VIEW_LEFT_MS to live
+ *  (directoryd gives 120 s); a failure is never kept, and the account changing (an approval here or in another tab)
+ *  drops them all, so a new Soul's grant is asked for. Shared per `post`, so a test's stand-in has its own. */
+const VIEW_SHARED_MS = 10_000, VIEW_LEFT_MS = 60_000;
+let sharedViews = new WeakMap<typeof fetch, Map<string, SharedView>>(), watchingViews = false;
+
+async function askView(place: MailboxPlace, post: typeof fetch, name: string | null, bearer: string | null): Promise<ViewAnswer> {
   const res = await post(`${place.directory}/v1/account/view-token`, { method: 'POST',
     headers: bearer ? { authorization: `Bearer ${bearer}` } : { 'content-type': 'application/json' },
     ...(bearer ? {} : { body: JSON.stringify({ name }) }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
@@ -424,31 +450,26 @@ export const v2MailboxPlace = (): MailboxPlace | null => (PAGE_STREAM && typeof 
  *  owner view; empty on an old-engine world, signed out, or while the directory cannot be asked. */
 export function useV2OwnedSouls(): readonly string[] {
   const s = useSession();
-  // first day (28 Nov): a card that opens at arrival starts from the page's last exchange (the approval's box made one),
-  // not from nothing: else it is a visitor's card until its own exchange answers
-  const [owned, setOwnedState] = useState<readonly string[]>(() => ownedSeen(s.label));
-  const setOwned = (ids: readonly string[]) => { setOwnedState(ids); sawOwned(s.label, ids); };
-  // first day (28 Nov): asked again when this page approves a Soul, or its card opened as a visitor's at arrival
+  const [state, setState] = useState<{ session: typeof s; ids: readonly string[] }>(() => ({ session: s, ids: ownedSeen(s) }));
   const [asked, setAsked] = useState(0);
+  useEffect(() => typeof window === 'undefined' ? undefined : watchAccountChanges(() => setAsked(n => n + 1)), []);
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const again = () => setAsked((n) => n + 1);
-    window.addEventListener(OWNED_CHANGED_EVENT, again);
-    return () => window.removeEventListener(OWNED_CHANGED_EVENT, again);
-  }, []);
-  useEffect(() => {
-    const place = PAGE_STREAM ? mailboxPlace(location.href, PAGE_CONFIG, PAGE_STREAM) : null;
-    if (!place || (!s.authed && !('testName' in place.session))) { setOwned([]); return; }
+    const place = v2MailboxPlace();
+    if (!place || (!s.authed && !('testName' in place.session))) { setState({ session: s, ids: [] }); return; }
     let live = true;
     void (async () => {
       try {
         const [{ soulIdOf }, g] = await Promise.all([import('./bridge.ts'), viewToken(place)]);
-        if (live) setOwned(g.owned.map((o) => soulIdOf(o.grant)));
-      } catch { if (live) setOwned([]); }
+        if (live && pageSession() === s) {
+          const ids = g.owned.map(o => soulIdOf(o.grant));
+          setState({ session: s, ids }); sawOwned(s, ids);
+        }
+      } catch { if (live) setState({ session: s, ids: [] }); }
     })();
     return () => { live = false; };
-  }, [s.authed, s.mode, s.label, asked]);
-  return owned;
+  }, [s, asked]);
+  const place = v2MailboxPlace();
+  return state.session === s && (s.authed || (place && 'testName' in place.session)) ? state.ids : [];
 }
 /** One of the signed-in person's Souls on this world, as the navbar lists it (the directory's `/v1/account/souls`). */
 export type V2AccountSoul = { id: string; name: string | null; retireAsked?: true };
@@ -490,10 +511,12 @@ export function keepAccountSouls(world: string, s: Who, souls: readonly V2Accoun
 
 /** A POST to this world's directory signed in as the person (the view-token exchange's sign-in: a provider session as
  *  the bearer, a local `dev:<name>` or `?as=` as the directory's test person); null when no one is signed in. */
-async function accountPost(place: MailboxPlace, path: string, body: Record<string, unknown>): Promise<Response | null> {
+async function accountPost(place: MailboxPlace, path: string, body: Record<string, unknown>, expected = pageSession(), signal?: AbortSignal): Promise<Response | null> {
+  if (pageSession() !== expected || (!expected.authed && !('testName' in place.session))) return null;
   let name = 'testName' in place.session ? place.session.testName : null, bearer: string | null = null;
-  if (!name) { const t = await pageSession().getToken().catch(() => null); if (!t) return null; if (t.startsWith('dev:')) name = t.slice(4); else bearer = t; }
-  return fetch(`${place.directory}${path}`, { method: 'POST',
+  if (!name) { const t = await expected.getToken().catch(() => null); if (!t) return null; if (t.startsWith('dev:')) name = t.slice(4); else bearer = t; }
+  if (pageSession() !== expected) return null;
+  return fetch(`${place.directory}${path}`, { signal, method: 'POST',
     headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
     body: JSON.stringify(name ? { ...body, test_person: name } : body), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
 }
@@ -522,11 +545,13 @@ export const retireByDirectory = (soulId: string, call: AccountCall, soulIdOf: (
 export function v2Act(act: DirectoryAct): ((soulId: string) => Promise<boolean>) | null {
   const place = typeof window !== 'undefined' && PAGE_STREAM ? mailboxPlace(location.href, PAGE_CONFIG, PAGE_STREAM) : null;
   if (!place) return null;
+  const expected = pageSession();
   return async (soulId) => {
+    if (pageSession() !== expected) return false;
     const { soulIdOf } = await import('./bridge.ts');
-    const call: AccountCall = async (path, body) => { const r = await accountPost(place, path, body); return r ? { status: r.status, body: await r.json().catch(() => null) } : null; };
+    const call: AccountCall = async (path, body) => { const r = await accountPost(place, path, body, expected); return r && pageSession() === expected ? { status: r.status, body: await r.json().catch(() => null) } : null; };
     const ok = await byDirectory(act, soulId, call, soulIdOf);
-    if (ok) window.dispatchEvent(new Event(OWNED_CHANGED_EVENT));
+    if (ok && pageSession() === expected) notifyAccountChanged();
     return ok;
   };
 }
@@ -534,52 +559,61 @@ export const v2Retire = () => v2Act('retire');
 
 /** First day (25 Nov): the signed-in person's Souls on this v2 world, named, whether or not their body is here yet (the
  *  navbar's "your Souls"); asked again when this page approves one. Empty on an old-engine world or signed out. */
-export function useV2AccountSouls(world: string | null = v2WorldName()): readonly V2AccountSoul[] {
-  const s = useSession();
-  const [souls, setSouls] = useState<readonly V2AccountSoul[]>(() => keptAccountSouls(world, s));
+export type V2AccountState = { status: 'inactive' | 'loading' | 'ready' | 'error'; souls: readonly V2AccountSoul[]; retry(): void };
+/** Only a successful response for the current session/world can supply account controls. */
+export function useV2AccountState(world: string | null = v2WorldName()): V2AccountState {
+  const s = useSession(), place = v2MailboxPlace();
+  const enabled = !!place && !!world && (s.authed || 'testName' in place.session);
   const [asked, setAsked] = useState(0);
+  const [state, setState] = useState<{ session: typeof s; world: string | null; status: V2AccountState['status']; souls: readonly V2AccountSoul[] }>({ session: s, world, status: 'loading', souls: [] });
+  const retry = () => setAsked(n => n + 1);
+  useEffect(() => typeof window === 'undefined' ? undefined : watchAccountChanges(retry), []);
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const again = () => setAsked((n) => n + 1);
-    window.addEventListener(OWNED_CHANGED_EVENT, again);
-    return () => window.removeEventListener(OWNED_CHANGED_EVENT, again);
-  }, []);
-  useEffect(() => {
-    const place = PAGE_STREAM ? mailboxPlace(location.href, PAGE_CONFIG, PAGE_STREAM) : null;
-    if (!place || !world || (!s.authed && !('testName' in place.session))) { setSouls(place ? keptAccountSouls(world, s) : []); return; }
+    if (!enabled || !place || !world) return;
     let live = true;
-    setSouls((now) => (now.length ? now : keptAccountSouls(world, s)));
+    const controller = new AbortController();
+    const timer = setTimeout(() => { controller.abort(); if (live) setState({ session: s, world, status: 'error', souls: [] }); }, 15_000);
+    setState({ session: s, world, status: 'loading', souls: [] });
     void (async () => {
       try {
-        const [{ soulIdOf }, res] = await Promise.all([import('./bridge.ts'), accountPost(place, '/v1/account/souls', {})]);
-        if (!res) return;
-        const body = res.ok ? await res.json().catch(() => null) : null;
-        if (live && body) { const list = accountSoulsOf(body, world, soulIdOf); setSouls(list); keepAccountSouls(world, s, list); }
-        // #7074: the portraits this page draws of these Souls are kept by the directory, for the home's My Souls
-        if (live && body) void import('./portrait-keeper.ts').then((k) => k.keepPortraits(k.keptPortraits(body, soulIdOf),
-          async (soul, portrait) => (await accountPost(place, '/v1/account/souls/portrait', { soul, portrait }))?.ok === true));
-      } catch { /* the directory is unreachable now: keep the last list */ }
+        const [{ soulIdOf }, res] = await Promise.all([import('./bridge.ts'), accountPost(place, '/v1/account/souls', {}, s, controller.signal)]);
+        const body = res?.ok ? await res.json() : null;
+        if (!body || !Array.isArray(body.souls)) throw new Error('Account list unavailable');
+        if (!live || controller.signal.aborted || pageSession() !== s) return;
+        const souls = accountSoulsOf(body, world, soulIdOf);
+        setState({ session: s, world, status: 'ready', souls }); keepAccountSouls(world, s, souls);
+        // Names/portraits are display data; the directory still authorizes every write.
+        void import('./portrait-keeper.ts').then(k => {
+          if (live && pageSession() === s) return k.keepPortraits(k.keptPortraits(body, soulIdOf),
+            async (soul, portrait) => (await accountPost(place, '/v1/account/souls/portrait', { soul, portrait }, s))?.ok === true);
+        });
+      } catch { if (live && pageSession() === s) setState({ session: s, world, status: 'error', souls: [] }); }
+      finally { clearTimeout(timer); }
     })();
-    return () => { live = false; };
-  }, [s.authed, s.ready, s.mode, s.label, s.scope, asked, world]);
-  return souls;
+    return () => { live = false; clearTimeout(timer); controller.abort(); };
+  }, [s, world, enabled, asked]);
+  if (!enabled) return { status: 'inactive', souls: [], retry };
+  if (state.session !== s || state.world !== world) return { status: 'loading', souls: [], retry };
+  return { status: state.status, souls: state.souls, retry };
 }
-/** Said on the window when this page approved a Soul: the owned list is asked again (useV2OwnedSouls). */
-export const OWNED_CHANGED_EVENT = 'sim:v2-owned-changed';
-
+/** Cached rows are navbar display only; account controls use useV2AccountState directly. */
+export function useV2AccountSouls(world: string | null = v2WorldName()): readonly V2AccountSoul[] {
+  const s = useSession(), state = useV2AccountState(world);
+  return state.status === 'ready' ? state.souls : keptAccountSouls(world, s);
+}
 /** First day (28 Nov): this page approved `soulId`. The owned lists are asked again, and its box starts now: its body
  *  arrives some seconds later (about 28 s on soul.game), by when the gateway has said whether its agent is connected,
  *  so the card's first read says Connected instead of Checking… while the box signs in. */
 export function v2Approved(soulId: string): void {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(new Event(OWNED_CHANGED_EVENT));
+  notifyAccountChanged();
   v2OwnerMailbox(soulId);
 }
 
 /** The Soul ids the page's last view-token exchange listed, and for which sign-in. */
-let lastOwned: { label: string | null; ids: readonly string[] } | null = null;
-const sawOwned = (label: string | null, ids: readonly string[]) => { lastOwned = { label, ids }; };
-const ownedSeen = (label: string | null): readonly string[] => (lastOwned && lastOwned.label === label ? lastOwned.ids : []);
+let lastOwned: { session: ReturnType<typeof pageSession>; ids: readonly string[] } | null = null;
+const sawOwned = (session: ReturnType<typeof pageSession>, ids: readonly string[]) => { lastOwned = { session, ids }; };
+const ownedSeen = (session: ReturnType<typeof pageSession>): readonly string[] => (lastOwned?.session === session ? lastOwned.ids : []);
 
 const boxes = new Map<string, V2OwnerMailbox>();
 /** What watches each Soul's box (`watchV2OwnerMailbox`): kept by Soul, so a box made again after a failed start tells
@@ -596,7 +630,8 @@ export function v2OwnerMailbox(soulId: string): V2OwnerMailbox | null {
   if (typeof window === 'undefined') return null;
   const stream = PAGE_STREAM;
   if (!stream) return null;
-  const key = `${soulId} ${pageSession().label ?? ''}`, known = boxes.get(key); // a new sign-in, a new exchange
+  const ownerSession = pageSession();
+  const key = `${soulId} ${ownerSession.label ?? ''}`, known = boxes.get(key); // a new sign-in, a new exchange
   if (known) return known;
   const place = mailboxPlace(location.href, PAGE_CONFIG, stream);
   const mb = new V2OwnerMailbox(async (self) => {
@@ -605,7 +640,7 @@ export function v2OwnerMailbox(soulId: string): V2OwnerMailbox | null {
     const { soulIdOf } = await import('./bridge.ts');
     const renew = () => viewToken(place);
     const g = await renew();
-    sawOwned(pageSession().label ?? null, g.owned.map((o) => soulIdOf(o.grant)));
+    if (pageSession() === ownerSession) sawOwned(ownerSession, g.owned.map(o => soulIdOf(o.grant)));
     const own = g.owned.find((o) => soulIdOf(o.grant) === soulId);
     if (!own) throw new Error('This Soul is not yours on this world.');
     self.attach(new MailBox(), new BoxSocket(place.gateway, g, renew), own.grant);

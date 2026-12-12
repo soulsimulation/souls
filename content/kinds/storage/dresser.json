@@ -70,6 +70,7 @@
         785,
         0
       ],
+      "places_mm": [[-362, 785, 0], [-217, 785, 0], [-72, 785, 0], [73, 785, 0], [218, 785, 0], [363, 785, 0]],
       "fits_mm": [
         600,
         600,
@@ -211,7 +212,7 @@
         }
       ]
     },
-    "put_away": {"who": "anyone", "starts": "act", "takes": {"garment": {"type": "thing"}}, "needs": [{"need": "state", "field": "open", "not": "shut", "says": "open_a_drawer"}, {"need": "state", "field": "garments", "at_most": 11, "says": "drawers_full"}, {"need": "held_by_actor", "thing": {"arg": "garment"}}, {"need": "hand", "holds": "eden:garment"}], "steps": [{"step": "walk_to", "point": "stand"}, {"step": "move", "move": "press", "at": "middle"}], "effects": [{"change": "remove", "what": {"arg": "garment"}, "event": "put_away"}, {"change": "set", "field": "garments", "by": 1, "event": "drawer_filled"}]},
+    "put_away": {"who": "anyone", "starts": "act", "takes": {"garment": {"type": "thing", "select": {"of": "things", "kind": "eden:garment", "in": "held", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "state", "field": "open", "not": "shut", "says": "open_a_drawer"}, {"need": "state", "field": "garments", "at_most": 11, "says": "drawers_full"}, {"need": "held_by_actor", "thing": {"arg": "garment"}}, {"need": "hand", "holds": "eden:garment"}], "steps": [{"step": "walk_to", "point": "stand"}, {"step": "move", "move": "press", "at": "middle"}], "effects": [{"change": "remove", "what": {"arg": "garment"}, "event": "put_away"}, {"change": "set", "field": "garments", "by": 1, "event": "drawer_filled"}]},
     "restock": {
       "who": "world",
       "starts": "timer",

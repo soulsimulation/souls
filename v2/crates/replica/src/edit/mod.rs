@@ -1128,7 +1128,7 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
                 "the definition is its souls-entry/1 record, as bytes".into(),
             ));
         };
-        let d = defined::read(sent, &|ns| boot.contains(ns)).map_err(|(n, d)| no(n, d))?;
+        let d = defined::read_new(sent, &|ns| boot.contains(ns)).map_err(|(n, d)| no(n, d))?;
         if fields
             .keys()
             .any(|k| ![defined::NAME, defined::ENTRY].contains(k))

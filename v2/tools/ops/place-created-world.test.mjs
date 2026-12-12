@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir } from 'node:
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { placeRequest, drain, refusedPause, prepareData, publishData, streamPath, directoryStore, storeSettings, bucketNamed, command } from './place-created-world.mjs';
+import { placeRequest, drain, refusedPause, prepareData, publishData, streamPath, directoryStore, storeSettings, bucketNamed, command, checkedConfig } from './place-created-world.mjs';
 
 // Canonical T0 fixture data, independent of the initializer's decoder. Actual native proof uses Rust's real records.
 const cbor = value => {
@@ -257,6 +257,38 @@ test('#1960 B7: on a folder store placement names the folder, and place-world.sh
       assert.equal(conf.includes('Environment=WORLDD_STORE=/var/lib/souls/worlds/directory'),folder,conf);
     }
   } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('#6586: a machine whose placement config says "sleep": true places worlds that sleep from their first start; absent, as before',async()=>{
+  const f=await fixture();
+  try {
+    await placeRequest(f.config,f.request,{run:routed(f),asSouls:async()=>{},store:directoryStore(f.config,{})});
+    assert.ok(!f.configured.includes('--sleep'),'no "sleep": placement unchanged');
+    for (const bad of ['yes',1,null]) assert.throws(()=>checkedConfig({...f.config,sleep:bad}),/placement-config-invalid/);
+    const script=join(import.meta.dirname,'place-world.sh'),rollout=await readFile(join(import.meta.dirname,'sleep-rollout.sh'),'utf8');
+    for (const sleep of [true,false]) {
+      const root=join(f.dir,`install-${sleep}`);await mkdir(root);
+      const args=[script,'--configuration-only','--instance',f.instance,'--creator',`${'2'.repeat(32)}-0`,'--port','7500','--build',f.config.build,
+        '--directory','localhost:7310','--resume',...(sleep?['--sleep']:[])];
+      const result=spawnSync('/bin/bash',args,{env:{...process.env,PLACE_ROOT:root},encoding:'utf8'});assert.equal(result.status,0,result.stderr);
+      const units=join(root,'etc/systemd/system',`worldd@${f.instance}.service.d`);
+      assert.deepEqual((await readdir(units)).sort(),sleep?['60-sleep.conf','place.conf']:['place.conf']);
+      if (sleep) {
+        // sleep-rollout.sh's drop-in: its name, and the same [Service] lines
+        assert.match(rollout,/DROPIN=60-sleep\.conf/);
+        assert.match(await readFile(join(units,'60-sleep.conf'),'utf8'),/\n\[Service\]\nEnvironment=SOULS_SLEEP=1\n$/);
+        assert.match(rollout,/\[Service\]\\nEnvironment=SOULS_SLEEP=1\\n/);
+      }
+      assert.match(await readFile(join(root,'etc/souls',`gateway-${f.instance}.env`),'utf8'),new RegExp(` --wake /var/lib/souls/worlds/alarms\\.sock --world-name ${f.instance} `),'its gateway can wake it');
+      const again=spawnSync('/bin/bash',args,{env:{...process.env,PLACE_ROOT:root},encoding:'utf8'});assert.equal(again.status,0,again.stderr);
+    }
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+  const g=await fixture();
+  try {
+    await placeRequest({...g.config,sleep:true},g.request,{run:routed(g),asSouls:async()=>{},store:directoryStore(g.config,{})});
+    assert.ok(g.configured.includes('--sleep'),'"sleep": true passes --sleep');
+    assert.equal(g.configured.at(-1),'--start','the drop-in is written by the same call, before the first start');
+  } finally {await rm(g.dir,{recursive:true,force:true});}
 });
 
 // Run as souls-place.service runs it: the script is node's entry, with one request in the inbox. drain imports

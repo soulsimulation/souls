@@ -113,10 +113,12 @@ test('a look: down, stalled, lag, restart-loop; asleep and stopped are healthy; 
   m.set(W(7), { state: 'running', frozen: true, ageMs: 600_000 });         // gone to sleep: the directory says so
   m.sleep(W(7));
   m.set(W(8), { state: 'asleep', frozen: true, ageMs: 600_000 });          // gone to sleep: its health record says so (#6377)
+  m.set(W(9), { state: 'held', lastExit: 'held: pin.missing: record-missing: w/x', frozen: true, ageMs: 600_000 }); // #7783
   const t = Date.now();
   const r = await look(m.root, { alarms: m.alarms, now: () => t, pause: async () => m.beat() });
   const trouble = Object.fromEntries(r.worlds.map((w) => [w.world, w.trouble]));
-  assert.deepEqual(trouble, { [W(1)]: null, [W(2)]: 'down', [W(3)]: 'stalled', [W(4)]: 'lag', [W(5)]: 'restart-loop', [W(6)]: null, [W(7)]: null, [W(8)]: null });
+  assert.deepEqual(trouble, { [W(1)]: null, [W(2)]: 'down', [W(3)]: 'stalled', [W(4)]: 'lag', [W(5)]: 'restart-loop', [W(6)]: null, [W(7)]: null, [W(8)]: null, [W(9)]: 'held' });
+  assert.equal(r.worlds.find((w) => w.world === W(9)).detail, 'held: pin.missing: record-missing: w/x', 'a held world is listed with its reason');
   assert.equal(r.worlds.find((w) => w.world === W(7)).state, 'asleep');
   assert.equal(r.worlds.find((w) => w.world === W(8)).state, 'asleep');
   assert.ok(readWorlds(m.root, t).every((row) => row.watcher === t), 'every row shows the last look');
@@ -876,6 +878,8 @@ test('#6527 A2 two runs after 07:00 UTC on one day send one daily message; one n
   assert.equal(it.state.last.daily, true);
   const lines = sent[0].split('\n');
   assert.equal(lines[0], 'Souls daily, 2026-12-08: the 24 h to 07:04 UTC');
+  assert.equal(lines[1], 'watcher: 2 runs since 2026-12-08 06:55 UTC; silent never over 30 min', 'the heartbeat says how the watcher ran');
+  lines.splice(1, 1);
   assert.match(lines[1], /^a: services down: none; disk 50\.0 GB free of 100\.0 GB, days to full not known yet; room (not known \(no cap\)|for \d+ more worlds?)$/);
   assert.match(lines[2], /; ticks on time 99\.17 %; memory -; asleep 0 %; dollars not metered$/);
   assert.match(lines[2], /^- eden: up 99\.\d\d %; unplanned 1 \(tick-stalled \(exited 86\) x1\); planned 0;/);
@@ -886,11 +890,28 @@ test('#6527 A2 two runs after 07:00 UTC on one day send one daily message; one n
   it.state = await run([it.A.inst], it.state, async () => false, { sleep: async () => {}, env, ...daily7, now: at('2026-12-09T07:02:00Z') });
   assert.equal(it.state.daily.posted_day, '2026-12-08', 'not delivered: the day is not recorded');
   const again = await it.tick({ ...daily7, now: at('2026-12-09T07:07:00Z') });
-  assert.equal(again.length, 1);
+  assert.equal(again.length, 2, 'the watcher\'s silence overnight, and the daily line');
+  assert.equal(again[0], 'Souls watcher: it was silent, so trouble in that time was not told as it came\n- no run from 2026-12-08 07:09 UTC to 2026-12-09 07:02 UTC (23 h 53 min; it runs every 5 min)');
+  again.shift();
+  assert.match(again[0], /\nwatcher: 3 runs since 2026-12-08 07:04 UTC; silent 23 h 53 min over 30 min, the longest 23 h 53 min from 2026-12-08 07:09 UTC\n/);
   assert.match(again[0], /disk 40\.0 GB free of 100\.0 GB, about 4 days to full/, '10 GB gone in a day and 3 minutes, 40 GB left');
   assert.match(again[0], /The last 2 days posted:\n- eden: up 99\.\d\d %; unplanned 2; planned 0; ticks on time/);
   assert.deepEqual(await it.tick({ ...daily7, now: at('2026-12-09T07:12:00Z') }), []);
-  assert.deepEqual(await it.tick({ now: at('2026-12-10T07:12:00Z') }), [], 'no --daily-hour: no daily message');
+  assert.deepEqual(await it.tick({ now: at('2026-12-09T07:17:00Z') }), [], 'no --daily-hour: no daily message');
+});
+
+test('#6527 the watcher\'s own silence is told on its next run, once, and again until delivered; never read as health', async (t) => {
+  const it = await watched(t);
+  assert.deepEqual(await it.tick({ now: at('2026-12-10T10:00:00Z') }), [], 'a first run: nothing to compare');
+  assert.deepEqual(await it.tick({ now: at('2026-12-10T10:29:00Z') }), [], 'late by GitHub\'s usual 15 min and more: under 30 min, quiet');
+  it.state = await run([it.A.inst], it.state, async () => false, { sleep: async () => {}, env, now: at('2026-12-10T22:00:00Z') });
+  assert.equal(it.state.last.silent_ms, (11 * H + 31 * MIN), 'the run says how long it was silent before it');
+  assert.equal(it.state.silent.length, 1, 'not delivered: kept');
+  const told = await it.tick({ now: at('2026-12-10T22:05:00Z') });
+  assert.deepEqual(told, ['Souls watcher: it was silent, so trouble in that time was not told as it came\n- no run from 2026-12-10 10:29 UTC to 2026-12-10 22:00 UTC (11 h 31 min; it runs every 5 min)']);
+  assert.equal(it.state.silent, undefined);
+  assert.deepEqual(await it.tick({ now: at('2026-12-10T22:10:00Z') }), [], 'said once');
+  assert.deepEqual(it.state.runs, { since: Date.parse('2026-12-10T10:00:00Z'), count: 5, silent_ms: (11 * H + 31 * MIN), longest_ms: (11 * H + 31 * MIN), longest_from: Date.parse('2026-12-10T10:29:00Z') });
 });
 
 test('#6527 the seven-day sums keep seven days; over Discord\'s cut the message names the worlds not at 100 % and counts the rest', async (t) => {

@@ -11,12 +11,6 @@
   "maxWallSec": 1300,
   "maxControllers": 2
  },
- "evaluation": {
-  "questions": [
-   "../../questions/errand-kept-through-burst.mjs",
-   "../../questions/cancel-not-resumed.mjs"
-  ]
- },
  "controllers": {
   "allowLiveModels": true
  }

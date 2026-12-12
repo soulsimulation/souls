@@ -15,16 +15,23 @@ sky's light, day and weather, the bodies' moves and wind-down, the activities an
 forms' timers: a bell's fade, a planter's next stage). A form's timer pending when the world sleeps or restarts goes
 back on its list from the timers the tree holds, at the first tick (#3991), and fires in a world with no bodies too;
 its form's needs are decided when it fires, and one refused is written on its thing as `souls:timer-refused`. Still for 60 s on end, with nothing due
-within 60 s (`supervisor::sleep::may_sleep`), it sleeps. Agents' sockets live in the gateway and keep no world awake.
+within 60 s (`supervisor::sleep::may_sleep`), it sleeps. A world its alarm started (the daemon answers its `awake`
+with `alarm <due>`) stays up until the due change it was woken for commits (a crowd's front is woken minutes early),
+then is still for only 2 s after its last due change; anything not still after its start (an intent in hand, a body
+moving) puts the full 60 s back (#5487). After the shipped wait below, it sleeps only if it is as it was read before
+that wait: still, the same next due time, no new records. Agents' sockets live in the gateway and keep no world awake.
 The order is fixed:
 
-1. its log durable to the last record (a woken world resumes from its newest checkpoint and the records after it, as
+1. its copy off the machine current (#5487): every log record landed in the bucket and no act unshipped (O3's
+   `shipping::Mark`), and the public stream's backup holding its spool's head, waited for up to 30 s; past that the
+   world stays up, says `worldd: staying awake: unshipped: <why>` once, and tries again at its next quiet spell;
+2. its log durable to the last record (a woken world resumes from its newest checkpoint and the records after it, as
    after any restart);
-2. its alarm, a real time (its next due change) or `none` (nothing due: only an intent wakes it), sent to the
+3. its alarm, a real time (its next due change) or `none` (nothing due: only an intent wakes it), sent to the
    machine's alarm daemon, which writes it to the directory and answers `ok`;
-3. the public stream's pointer: still until that due time (S4w, `PublicWriter::sleep`; refused `stream-sleep` when
+4. the public stream's pointer: still until that due time (S4w, `PublicWriter::sleep`; refused `stream-sleep` when
    what it published is not the world's still state, and then the world stays up);
-4. exit 75. `worldd@.service` neither restarts it (`RestartPreventExitStatus=75`) nor counts it a failure
+5. exit 75. `worldd@.service` neither restarts it (`RestartPreventExitStatus=75`) nor counts it a failure
    (`SuccessExitStatus=75`).
 
 An alarm not acknowledged (no daemon, the store out of reach) is no sleep: the world stays up and waits another quiet
@@ -59,16 +66,48 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   no alarm: an alarm that came due while it was down is fired at once.
 - **Early:** a world is started at its due time less the longest wake measured lately and a quarter more (the
   daemon's start to the world's `awake`; a world its unit started says how long its own start took, `awake <world>
-  <µs>`, so its first alarm is early enough too; at least 0.5 s) less 80 ms (systemd starts units one at a time, measured 30 to 68 ms each) for each other world due within a second either side of it, and never after a
-  world due later than it. Every world whose time has come is started in one `systemctl start` call (one call per
-  world took about 20 ms each, 2 s for 100). 100 worlds due in one second are started in order, each up before its
-  due change. A world woken early waits; it never commits early.
+  <µs>`, so its first alarm is early enough too; at least 0.5 s), at least 5 s before the world four places after
+  it in the queue of due times, and never after a world due later than it (#5487).
+- **A few at a time (#5487):** at most four alarm starts are in flight; a start's place is freed by its world's
+  `awake`, or 5 s after it. A start peaks near twice a world's settled memory, and four Eden villages starting is
+  about 4 GB. Twenty worlds due in one second are woken about 20 s early, in five calls, each up before its due
+  change; worlds due at uneven times each take a free place at once. A world woken early waits; it never commits
+  early.
+- **Not while going down (#5487):** a world is going down for 20 s after its alarm is accepted (its last word to the
+  public stream, up to 5 s, and its unit's stop, up to 10 s). A world still going down is a unit still up, and
+  `systemctl start` leaves that as it is, so a start then would be lost. An alarm the plan would wake within 20 s is
+  refused (`no wake-near`) and the world stays up, asking again later: a crowd's front, and a world whose next due
+  change is seconds after the one it was woken for, stay up rather than sleep for a moment. Alarms set later can
+  move a world's wake earlier; the daemon holds a world back until its 20 s are up, which is never later than the
+  wake it was accepted with.
+- **A start with no `awake` within 30 s is made again (#5487):** the first was lost, or the unit is still starting and
+  the second start leaves it as it is. A start measured over 30 s is not counted in the lead, so one lost start
+  answered hours later never sets it.
+- **`awake` is answered** `alarm <due>` when the daemon's alarm made this start (the due time it was woken for), else
+  `asked` (an intent's start, a unit's, or one a restarted daemon does not know): only `alarm <due>` shortens the
+  world's quiet spell, and only once that due change has committed.
 - **By an intent:** the gateway, started with `--wake $WORLDS_ROOT/alarms.sock --world-name <world>`, holds an
   intent for a world that is away and asks the daemon, once, to wake it (`wake <world>`; only a world asleep is
   started); the intent goes when the world is reachable. A sync request asks the same wake (only an agent sends one, and a Soul's client syncs before
   its first intent, so a Soul arriving at a sleeping world would otherwise wait forever); it is still answered
-  `world.restarting`, and the client asks again a few seconds later, when the world is up. A viewer never reaches
-  the daemon.
+  `world.restarting`, and the client asks again a few seconds later, when the world is up. A viewer reaches the
+  daemon only through the origin's `watched` (below), never by a request of its own.
+- **Lazy when nobody could see (#6531):** a world nobody is connected to and nobody has watched for ten minutes is
+  not started when its alarm comes due. Two lines say who could see it, kept in the daemon's memory only:
+  `agents <world> <n>` from its gateway (at its start, and each time its grants with an open socket go between none
+  and some), and `watched <world>` from the viewers' origin when it serves the world's stream pointer (at most once a
+  minute a world in each origin process; the origin's unit names the socket, `ORIGIN_ALARMS`). An alarm is lazy when
+  the gateway said `agents 0` and neither that nor a `watched` came in the last ten minutes. A lazy alarm past due is
+  started at once when an agent connects (`agents` above 0) or a viewer looks (`watched`), as an alarm start, four
+  at a time like any other; an intent's `wake` starts it too. The world then runs every owed tick, each due change at
+  its due world time, before it answers: world time stays exact, only the wall clock is late, and only where nobody
+  could see. A world with an agent connected, or watched in the last ten minutes, is woken before its due change as
+  above. A daemon restarted has heard no `agents`, so every alarm is eager until the gateways next say so, which is
+  safe. The look and the canary read files and the gateway, never the stream pointer, so they do not count as
+  watching; a crawler reading pointers does, bounded by the four-at-a-time starts.
+- **What a visitor sees** of a lazy world: the still picture the stream's pointer kept when it slept (the sky and
+  everything as they were), then, a few seconds after the first look (its start and the owed ticks), the world as it
+  is now, its owed changes committed at their world times while it caught up, and movement from there.
 - **Waking** is `systemctl start --no-block worldd@<world>.service` (a world already running is left as it is), or
   with `$SUPERVISOR_WAKE` set, that program run with the world's name.
 - **Idle**, it blocks on its queue and reads the wall clock again at least once a second, so a stepped clock moves an
@@ -108,6 +147,13 @@ bash v2/tools/ops/sleep-rollout.sh undo release-probe        # always on again
   daemon stays (other worlds may sleep), and an alarm it holds for that world is harmless.
 - **Order on production:** after the release that carries it, `release-probe` first, then `check` and one wake timed
   (a test Soul's intent while it sleeps, [test-souls.md](test-souls.md)); then the other worlds one at a time.
+- **New worlds** (#6586): a machine whose placement config (`/etc/souls/placement.json`, the file
+  `DIRECTORYD_PLACEMENT_CONFIG` names) says `"sleep": true` places each new world with `place-world.sh --sleep`, which
+  writes the same `60-sleep.conf` before the world's first start (its gateway always has `--wake`), so it sleeps from
+  its first quiet spell. Absent or false (the default), placement is as before. Such a world has no backup for `undo`:
+  to keep it awake, remove the drop-in and restart it.
+- **Releases** leave a sleeping world asleep: every world but the canary is deployed `--leave-asleep`, pinned to the new
+  build and given its entries, and not started; its next wake runs them ([deploy-and-roll-back.md](deploy-and-roll-back.md)).
 - **The local run:** `v2/tools/ops/tests/sleep-rollout-e2e.sh` (header lists its builds) runs plan, a refused apply,
   apply, check and undo on two local worlds, with imported Eden as the one that sleeps. Measured on a laptop (24 Nov
   2026): Eden slept 56 s after its restart; a test Soul's say while it slept was answered with a receipt in 1.87 s;
@@ -145,4 +191,3 @@ agent's wave sent while the world sleeps.
   one, the planner given a copy). A world's first start after its facts, entries or build change is slower (about
   4.4 s for Eden): it prepares its facts again. `worldd seed` keeps them for its own build, so a freshly seeded
   world's first start does not.
-- "Nothing unshipped" (O3) before a world sleeps is not checked yet.

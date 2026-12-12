@@ -64,6 +64,7 @@ jobs:
       deferred: ${{ steps.scope.outputs.deferred }}
       green: ${{ steps.scope.outputs.green }}
       window: ${{ steps.scope.outputs.window }}
+      bundle: ${{ steps.scope.outputs.bundle }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
@@ -144,6 +145,7 @@ jobs:
           .github/scripts/server-test-durations.test.mjs
           .github/scripts/guards.test.mjs
           .github/scripts/client-copy-gone.test.mjs
+          .github/scripts/old-server-gone.test.mjs
           tools/test-harness/browser-channel.test.mjs
           tools/test-harness/web-checks.test.mjs
           .github/scripts/merge-train.test.mjs
@@ -259,18 +261,21 @@ jobs:
         run: node tools/world-launcher/soul/inline.mjs
       # Engine v2 (K15, #2637): the toolchain v2/rust-toolchain.toml pins, and a cargo cache keyed on it and the lockfile.
       # The decoder job (#5744) too, for the replica WASM package it builds.
+      # ops-tools too (#7782), for the worldd and publish-template the placement dry run stages.
       - name: Install the pinned Rust toolchain
-        if: matrix.kind == 'v2' || matrix.kind == 'decoder'
+        if: matrix.kind == 'v2' || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         working-directory: v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
           cargo --version
       # Every v2 leg restores the one cache (about 7.6 GB of the repo's 10 GB, so no cache per leg); only the rust leg,
-      # which builds most of the workspace's dependencies, saves it, on a miss, after its checks (below).
+      # which builds most of the workspace's dependencies, saves it, on a miss, after its checks (below). Not the worldd
+      # and tools facts legs: they build only in release, which the cache (debug builds) holds none of, and its 9 GB took
+      # them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: matrix.kind == 'v2' || matrix.kind == 'decoder'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -395,6 +400,9 @@ jobs:
               # caddy for the stream proxy's site file (v2/tools/ops/proxy/stream-soul-game.test.mjs), which skips without it (#7684)
               PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH
               node --test tools/release/**/*.test.mjs tools/ci/*.test.mjs tools/kit/*.test.mjs v2/tools/ops/release/*.test.mjs v2/tools/ops/proxy/*.test.mjs
+              # #7782: release.sh placement's dry run, on this head's worldd and publish-template (the v2 cargo cache).
+              (cd v2 && cargo build -q -p worldd -p templates)
+              bash v2/tools/ops/tests/placement-dry-run.sh
               ;;
             client-cli)
               # V3-client-cli
@@ -525,7 +533,8 @@ jobs:
     if: needs.scope.outputs.smoke == 'true'
     # Always GitHub-hosted, whatever CI_HEAVY_RUNNER says: `playwright install --with-deps` installs Chromium's system
     # libraries through apt, which a self-hosted runner without root, or with an OS Playwright does not support, cannot do.
-    runs-on: ubuntu-latest
+    # ubuntu-24.04, not ubuntu-latest: on 26.04 `playwright install --with-deps` fails, its apt font packages are gone.
+    runs-on: ubuntu-24.04
     timeout-minutes: 50
     # #7312: the smoke's `gh release download` of the pinned `soul` client goes with a token (read only: the workflow's
     # `contents: read`), as the v2-client leg's does; unauthenticated, a busy runner meets the rate limit.
@@ -637,6 +646,31 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # The release bundle (#6367): release-v2.yml's own install (v2/tools/ops/release/prepare.sh, the same file the release
+  # runs) and its bundle step (release.sh bundle: the served client, the connector's mcp.tar, the manifest), without
+  # cargo: the programs and the page's WASM are empty stand-ins (bundle-check.sh). A change that breaks the bundle, such
+  # as an import the release's install set lacks (0.157: zod), fails here and not in a release. Picked by ci-scope.mjs
+  # (BUNDLE_PATHS) and on every daily and manual run. On the release job's runner image.
+  release-bundle:
+    needs: scope
+    if: needs.scope.outputs.bundle == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - name: The release's packages and page folder
+        run: bash v2/tools/ops/release/prepare.sh "$RUNNER_TEMP/page"
+      - name: The release's bundle and its manifest, without cargo
+        env:
+          # As release-v2.yml: while soulsimulation/soul is internal, SOUL_READ_TOKEN reads its pinned release.
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+        run: bash v2/tools/ops/release/bundle-check.sh "$RUNNER_TEMP/bundle-check" "$RUNNER_TEMP/page"
+
   # B1-8: in a merge group the combined code must still compile. Two PRs green at their own heads can combine into a red
   # main (#4220 + #4291: a struct field one added and the other did not set). Compile only, no tests: `cargo check` of
   # the v2 workspace and `tsc -p apps/web`, each only when the group changed what it builds from (ci-scope.mjs
@@ -722,7 +756,7 @@ jobs:
   # head, and the group's combined code must compile (B1-8).
   ci-ok:
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    needs: [scope, repo, client-moved, qualify, smoke, group-check]
+    needs: [scope, repo, client-moved, qualify, smoke, release-bundle, group-check]
     if: always()
     timeout-minutes: 5
     steps:
@@ -745,16 +779,20 @@ jobs:
           EVENT: ${{ github.event_name }}
           GROUP: ${{ needs.group-check.result }}
           CLIENT_MOVED: ${{ needs.client-moved.result }}
+          BUNDLE: ${{ needs.release-bundle.result }}
+          BUNDLE_SELECTED: ${{ needs.scope.outputs.bundle }}
         run: |
           echo "scope=$SCOPE repo=$REPO qualify=$QUALIFY jobs_selected=$ANY smoke=$SMOKE smoke_selected=$SMOKE_SELECTED green_at_head=$GREEN"
           if [ "$EVENT" = merge_group ]; then echo "merge group: the PR's own ci-ok passed at its head; the combined code compiles: group-check=$GROUP"; test "$GROUP" = success; exit 0; fi
           # #6362: changed files no job here checks (ci-scope.mjs unscopedFiles); with no job run at all, that fails.
           if [ -n "$UNSCOPED" ]; then
             echo "changed and checked by nothing:"; printf '  %s\n' $UNSCOPED
-            if [ "$GREEN" != true ] && [ "$ANY" != true ] && [ "$SMOKE_SELECTED" != true ]; then echo "::error title=Checked by nothing::No job ran, and these changed files are checked by nothing: $UNSCOPED"; exit 1; fi
+            if [ "$GREEN" != true ] && [ "$ANY" != true ] && [ "$SMOKE_SELECTED" != true ] && [ "$BUNDLE_SELECTED" != true ]; then echo "::error title=Checked by nothing::No job ran, and these changed files are checked by nothing: $UNSCOPED"; exit 1; fi
           fi
           test "$SCOPE" = success
           case "$CLIENT_MOVED" in failure|cancelled) echo "client-moved: $CLIENT_MOVED (#6216: client work goes to soulsimulation/soul)"; exit 1;; esac
           if [ "$GREEN" = true ]; then test "$REPO" = skipped; else test "$REPO" = success; fi
           if [ "$ANY" = true ]; then test "$QUALIFY" = success; else test "$QUALIFY" = skipped; fi
           if [ "$SMOKE_SELECTED" = true ]; then test "$SMOKE" = success; else test "$SMOKE" = skipped; fi
+          echo "release_bundle=$BUNDLE bundle_selected=$BUNDLE_SELECTED (#6367)"
+          if [ "$BUNDLE_SELECTED" = true ]; then test "$BUNDLE" = success; else test "$BUNDLE" = skipped; fi

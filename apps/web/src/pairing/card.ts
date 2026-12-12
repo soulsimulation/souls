@@ -1,6 +1,7 @@
+import { notifyAccountChanged } from '../account-refresh.ts';
 // X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
-import { alreadyLine, answeredLine, pairWords, refusedLine } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, pairWords, refusedLine } from './words.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -24,6 +25,9 @@ function invalidate() {
   for (const id of ['code', 'device', 'label', 'name', 'soul', 'age', 'connected']) $(id).textContent = '';
   nameShown(false); connectedShown(true); $('asked-code').hidden = false;
   for (const id of ['warn', 'label-row-label', 'label', 'soul-label', 'soul']) $(id).hidden = false;
+  words = pairWords('soul'); say();
+  document.title = 'Approve a device'; $('approve').textContent = 'Approve this device';
+  $('device-label').hidden = false; $('device').hidden = false;
 }
 async function post(path: string, body: Record<string, unknown>) {
   const owned = session, attempt = generation;
@@ -34,7 +38,6 @@ async function post(path: string, body: Record<string, unknown>) {
   if (session !== owned || attempt !== generation) throw new Error('Account changed. Sign in again.');
   return { status: r.status, body: answer };
 }
-const age = (s: number) => s < 90 ? `${s} seconds ago` : s < 5400 ? `${Math.round(s / 60)} minutes ago` : s < 129600 ? `${Math.round(s / 3600)} hours ago` : `${Math.round(s / 86400)} days ago`;
 const accountPath = `/v1/account/requests/${encodeURIComponent(request ?? '')}`;
 /** #6304 G1: the world's name for a creator's card (its page's public `/v1/config`), else its key, else null. */
 async function worldName(world: unknown): Promise<string | null> {
@@ -48,7 +51,12 @@ async function worldName(world: unknown): Promise<string | null> {
 async function show() {
   const { status, body } = await post(request ? accountPath : '/v1/pair/show', { code });
   // #5914: a code answered in the last day says how it was answered, with no Approve button
-  if (status === 410 && body.answered) { $('said').textContent = answeredLine(body.answered); return; }
+  if (status === 410 && body.answered) {
+    if (isChatApp(body.answered.scope, body.answered.label)) {
+      words = pairWords(body.answered.scope, null, body.answered.label); say(); document.title = 'Approve a chat app';
+    }
+    $('said').textContent = answeredLine(body.answered); return;
+  }
   if (status !== 200) { $('said').textContent = `Nothing to approve: ${body.refused}`; return; }
   if (request) {
     const r = body.request;
@@ -56,22 +64,26 @@ async function show() {
     $('code').textContent = r.confirm; $('device').textContent = r.device.name; $('label').textContent = r.agentLabel;
     $('soul').textContent = 'Your account: this agent may list and adopt your Souls without another code.';
     const seconds = Math.max(0, (Date.now() - r.createdAt) / 1000);
-    $('age').textContent = `${age(seconds)}${seconds > 86400 ? ' — an older request; check carefully that you started it' : ''}`;
+    $('age').textContent = `${askedAgo(seconds)}${seconds > 86400 ? ' — an older request; check carefully that you started it' : ''}`;
     $('connected').textContent = r.status === 'pending' ? 'Waiting for your approval. You can disconnect this agent on your account page.' : r.status;
     $<HTMLButtonElement>('approve').disabled = r.status !== 'pending';
     $('card').hidden = r.status !== 'pending';
     $('cancel').hidden = r.status !== 'pending';
     if (r.status !== 'pending') $('said').textContent = `Request ${r.status}.`;
   } else {
-    $('code').textContent = body.code; $('device').textContent = body.device; $('label').textContent = body.label;
+    const chat = isChatApp(body.scope, body.label);
+    $('code').textContent = body.code; $('device').textContent = chat ? '' : deviceName(body.device); $('label').textContent = body.label;
+    $('device-label').hidden = chat; $('device').hidden = chat;
+    document.title = chat ? 'Approve a chat app' : 'Approve a device';
+    $('approve').textContent = chat ? 'Approve this chat app' : 'Approve this device';
     // trial of 0.137: the name the agent asked for (`souls.mjs pair --name`), for a new Soul
     $('name').textContent = typeof body.name === 'string' ? body.name : ''; nameShown(typeof body.name === 'string');
     const god = body.scope === 'creator';
-    words = pairWords(body.scope, god ? await worldName(body.world) : null); say();
+    words = pairWords(body.scope, god ? await worldName(body.world) : null, body.label); say();
     $('soul').textContent = words.what ?? body.soul ?? (body.former ? `${body.former}, brought over from today's client` : 'a new Soul');
-    $('age').textContent = age(body.age);
+    $('age').textContent = askedAgo(body.age);
     // #6304 G2: approving moves it from the device that holds it now
-    $('connected').textContent = body.connected ? `${body.connected} (approving moves it to this device)` : '';
+    $('connected').textContent = body.connected ? `${deviceName(body.connected)} (approving moves it to this ${chat ? 'chat app' : 'device'})` : '';
     connectedShown(!!body.connected && !god);
     // #6304 G1: a creator's request shows Code, Device and Asked, and nothing more
     $('warn').hidden = god; $('label-row-label').hidden = god; $('label').hidden = god;
@@ -88,6 +100,7 @@ $('approve').onclick = async () => {
   $<HTMLButtonElement>('approve').disabled = true;
   try {
     const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true });
+    if (status === 200) notifyAccountChanged();
     $('said').textContent = status === 200 ? request ? 'Approved. This computer can now connect to your account.' : words.approved
       : refusedLine(body.refused);
   } catch (e) { $('said').textContent = (e as Error).message; }

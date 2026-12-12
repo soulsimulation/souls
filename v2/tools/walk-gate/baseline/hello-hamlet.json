@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "name": "hello-hamlet",
+  "totals": {"things": 16, "roots": 10, "seats": 5, "unreachable": 0, "oneWay": 0, "noRoom": 0, "goalless": 0, "float": 0, "unusable": 0},
+  "places": {},
+  "unreachable": [],
+  "oneWay": [],
+  "noRoom": [],
+  "goalless": [],
+  "float": [],
+  "unusable": []
+}

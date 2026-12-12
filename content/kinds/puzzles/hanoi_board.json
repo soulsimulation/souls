@@ -418,18 +418,13 @@
     "solve": {
       "text": "howto_solve",
       "steps": [
-        {
-          "form": "move_small"
-        },
-        {
-          "form": "move_medium"
-        },
-        {
-          "form": "move_small"
-        },
-        {
-          "form": "move_large"
-        }
+        {"form": "move_small", "args": {"to": "c"}},
+        {"form": "move_medium", "args": {"from": "a", "to": "b"}},
+        {"form": "move_small", "args": {"to": "b"}},
+        {"form": "move_large", "args": {"from": "a", "to": "c"}},
+        {"form": "move_small", "args": {"to": "a"}},
+        {"form": "move_medium", "args": {"from": "b", "to": "c"}},
+        {"form": "move_small", "args": {"to": "c"}}
       ]
     }
   }

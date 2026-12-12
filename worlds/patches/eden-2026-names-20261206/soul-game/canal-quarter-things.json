@@ -1,0 +1,19 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Names the Canal Quarter shop counters and tells apart the two rowing boats on the Town Canal. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 6,
+  "with_uses": 4,
+  "bytes": 250
+ },
+ "ops": [
+{"op":"about","id":"9eb7c3f6f6d48e1621571a4aacfa9688-9948","kind":"eden:workbench","at":[143.7,-0.829,56.812],"node":"shop-counter","title":"counter","aliases":["sales counter","till","shop-counter"],"uses":["serve customers","sell goods"],"merge":true},
+{"op":"about","id":"9eb7c3f6f6d48e1621571a4aacfa9688-4899","kind":"eden:workbench","at":[153.3,-0.829,56.812],"node":"shop-counter","title":"counter","aliases":["sales counter","till","shop-counter"],"uses":["serve customers","sell goods"],"merge":true},
+{"op":"about","id":"9eb7c3f6f6d48e1621571a4aacfa9688-8891","kind":"eden:workbench","at":[124.5,0.1,56.812],"node":"shop-counter","title":"counter","aliases":["sales counter","till","shop-counter"],"uses":["serve customers","sell goods"],"merge":true},
+{"op":"about","id":"9eb7c3f6f6d48e1621571a4aacfa9688-9534","kind":"eden:workbench","at":[134.1,-0.866,56.812],"node":"shop-counter","title":"counter","aliases":["sales counter","till","shop-counter"],"uses":["serve customers","sell goods"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-9076","kind":"eden:rowing_boat","at":[137.8,-0.7,42],"node":"canal-rowing-boat","title":"south rowing boat","aliases":["south boat","canal-rowing-boat"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-8878","kind":"eden:rowing_boat","at":[136.5,-0.7,12],"node":"land-canal-boat-south","title":"north rowing boat","aliases":["north boat","land-canal-boat-south"],"merge":true}
+ ]
+}
