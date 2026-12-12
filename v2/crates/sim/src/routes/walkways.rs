@@ -6,7 +6,7 @@
 //!   a footpath is one because of what it is, and a thing with a line but no floor (a hedge) is not.
 //! - **The graph**: each line cut every [`CUT`] into points, in the things' id order and each line's own order, so the
 //!   same tree gives the same graph however the map got there (a start, a restart, after edits). A point is kept only
-//!   where the map's dry open ground holds it ([`Map::spot`]), and two kept points of a line are joined across at most
+//!   within [`NEAR`] of the map's dry open ground ([`Map::spot_near`]), and two kept points of a line are joined across at most
 //!   [`GAP`] of it off that ground (a thing standing on the path is walked round), so a bridge's deck over water, a link
 //!   away from the ground, is never in it. Neighbouring kept points of one line are joined, and points of two lines that lie
 //!   within the sum of their half-widths (where two paths meet).
@@ -29,6 +29,10 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 /// How far apart a line's points are cut, mm.
 pub const CUT: i64 = 1_000;
+/// How far off the map's dry open ground a line's point may lie and still be kept, mm: the ground is the walkable
+/// ground shrunk by a body's radius, so a path's middle beside a lamp or a wall lies just off it. Its via point is the
+/// nearest spot on the ground ([`Map::spot_near`]).
+pub const NEAR: i64 = 1_500;
 /// The longest stretch of a line off the dry ground that the graph still joins across, mm: a thing standing on a
 /// path (a lamp, a bench) is walked round; a deck over water is a link, and the line stops at its ends.
 pub const GAP: i64 = 4_000;
@@ -367,7 +371,7 @@ impl Map {
         self.walkways
             .get_or_init(|| {
                 let keep = |p: [i64; 2]| {
-                    self.spot(ground, Vec3::new(p[0] * 1000, 0, p[1] * 1000))
+                    self.spot_near(ground, Vec3::new(p[0] * 1000, 0, p[1] * 1000), NEAR)
                         .is_some()
                 };
                 std::sync::Arc::new(Walkways::of(&lines_of(tree, ground), &keep))
@@ -455,7 +459,7 @@ impl Map {
         let mut via = Vec::with_capacity(points.len());
         for p in &points {
             via.push(
-                self.spot(open, Vec3::new(p[0] * 1000, 0, p[1] * 1000))
+                self.spot_near(open, Vec3::new(p[0] * 1000, 0, p[1] * 1000), NEAR)
                     .ok_or("walkways-off-ground")?,
             );
         }
