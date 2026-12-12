@@ -109,6 +109,21 @@ export class WorldRenderedVisibility {
         this.hits.length=0;if(wall)hit++;}
       return hit/FOREGROUND_GRID.length;});
   }
+  /** #7924: the drawn scene's depth across the frame: for each NDC point of `grid`, the distance from the eye to the
+   * first opaque surface the camera sees there (Infinity when none within `far`), and that surface's world normal
+   * height (1 a floor seen from above, -1 a ceiling or underside from below, 0 a wall). Flat `d, ny` pairs. */
+  depths(pose:CameraPose,aspect:number,grid:readonly (readonly [number,number])[],far:number):number[]{
+    const out:number[]=[];if(!this.objects.length){for(let i=0;i<grid.length;i++)out.push(Infinity,0);return out;}
+    const eye=this.eye.fromArray(pose.position),forward=this.direction.fromArray(pose.target).sub(eye),d=forward.length();
+    if(!(d>1e-3)||!(aspect>0)||!Number.isFinite(pose.fov)){for(let i=0;i<grid.length;i++)out.push(Infinity,0);return out;}
+    forward.multiplyScalar(1/d);const right=this.side.crossVectors(forward,UP);if(right.lengthSq()<1e-8)right.set(1,0,0);right.normalize();const up=this.upward.crossVectors(right,forward),t=Math.tan(pose.fov*Math.PI/360);
+    return this.instances.withQuery(this.objects,()=>{
+      for(const [x,y] of grid){this.work++;this.point.copy(forward).addScaledVector(right,x*t*aspect).addScaledVector(up,y*t).normalize();this.ray.set(eye,this.point);this.ray.near=.05;this.ray.far=far;this.hits.length=0;
+        let nearest=Infinity,ny=0;const along=this.instances.along(this.ray,this.along);
+        for(let k=0;k<along.length;k++){const o=along[k];const from=this.hits.length;this.instances.intersect(this.objects[o],this.ray,this.hits,o);for(let h=from;h<this.hits.length;h++){const q=this.hits[h];if(q.distance<nearest&&q.face&&this.opaque(q)){nearest=q.distance;ny=this.worldNormal(q).y;this.ray.far=nearest;}}this.hits.length=0;}
+        out.push(nearest,ny);}
+      return out;});
+  }
   private side=new THREE.Vector3();private upward=new THREE.Vector3();private normalW=new THREE.Vector3();private instanceMatrix=new THREE.Matrix4();
   private worldNormal(hit:THREE.Intersection){
     const n=this.normalW.copy(hit.face!.normal),mesh=hit.object as THREE.InstancedMesh;
