@@ -16,6 +16,13 @@
 //!   the graph point nearest the goal; via points are the lines' corners and joins, each stretch walked by today's
 //!   route. It is taken when its length W is at most the bound times today's S and at least half of W is on walkway.
 //! - **The picture**: with `WALKWAYS_SVG=<file>`, 20 walks over the walkways, today's line red and the graph's blue.
+//! - **The options** (#6525, after #6715 joined Eden's paths): the same way for each arm of [`ARMS`], a reach from the
+//!   start and how the graph is joined: at the point nearest the start and left at the point nearest the goal (the
+//!   decided rule), or at the best points (one search from every graph point within the reach, a metre off the graph
+//!   weighed `k` times a metre on it, left where that weight plus the rest to the goal is least). For each arm and bound:
+//!   the share, how many walks take the graph, W/S at p50 and p99 of those, and how many walks are at least half on a
+//!   walkway (what a Follow shot shows). Then the content each would still need for a share: the off-walkway metres of
+//!   the walks as they would go, counted in 4 m squares, the busiest squares first, a square standing for 4 m of path.
 //!
 //! `cargo test -p bench --release --test walkways -- --ignored --nocapture` from `v2/`.
 
@@ -36,12 +43,27 @@ const ASKS: usize = 1000;
 /// mm: the least straight distance of an ask, the graph's reach from the start, the cut of a line.
 const OVER: f64 = 15_000.0;
 const ON_WITHIN: f64 = 8_000.0;
-/// The graph's reach from the start: the decided 8 m, and anywhere (what a walk free to join a walkway where it likes
-/// would find, the most the costed-pieces design could buy by the same rule).
-const REACHES: [f64; 2] = [ON_WITHIN, f64::INFINITY];
+/// The ways onto the graph (#6525's options): the reach from the start, and `k`, the weight of a metre off the graph
+/// when the best points are chosen (0: the decided rule, nearest the start and nearest the goal). The first two are
+/// #6524's: the decided 8 m, and anywhere (what a walk free to join a walkway where it likes would find).
+const ARMS: [(f64, f64); 10] = [
+    (ON_WITHIN, 0.0),
+    (f64::INFINITY, 0.0),
+    (15_000.0, 0.0),
+    (20_000.0, 0.0),
+    (ON_WITHIN, 1.5),
+    (15_000.0, 1.5),
+    (20_000.0, 1.5),
+    (ON_WITHIN, 3.0),
+    (15_000.0, 3.0),
+    (20_000.0, 3.0),
+];
 const CUT: f64 = 1_000.0;
 /// The bounds on W over S; the last, none, is the most the graph gives with Eden's walkways as they are.
-const BOUNDS: [f64; 4] = [1.15, 1.25, 1.3, f64::INFINITY];
+const BOUNDS: [f64; 6] = [1.15, 1.25, 1.3, 1.5, 2.0, f64::INFINITY];
+/// The content estimate: the square a stretch of new path stands for, and the shares asked of it.
+const SQUARE: f64 = 4_000.0;
+const SHARES: [f64; 4] = [0.3, 0.4, 0.5, 0.6];
 
 fn facts_path() -> String {
     std::env::var("EDEN_FACTS").unwrap_or_else(|_| {
@@ -113,8 +135,41 @@ struct Way {
     half: f64,
 }
 
+/// The walkways' pieces by 10 m square, for asking whether a point is on one.
+struct Ways(std::collections::HashMap<(i64, i64), Vec<(P, P, f64)>>);
+const GRID: f64 = 10_000.0;
+impl Ways {
+    fn new(ways: &[Way]) -> Self {
+        let mut g: std::collections::HashMap<(i64, i64), Vec<(P, P, f64)>> = Default::default();
+        for y in ways {
+            for s in y.line.windows(2) {
+                let lo = [s[0][0].min(s[1][0]) - y.half, s[0][1].min(s[1][1]) - y.half];
+                let hi = [s[0][0].max(s[1][0]) + y.half, s[0][1].max(s[1][1]) + y.half];
+                for i in (lo[0] / GRID).floor() as i64..=(hi[0] / GRID).floor() as i64 {
+                    for j in (lo[1] / GRID).floor() as i64..=(hi[1] / GRID).floor() as i64 {
+                        g.entry((i, j)).or_default().push((s[0], s[1], y.half));
+                    }
+                }
+            }
+        }
+        Ways(g)
+    }
+    fn on(&self, p: P) -> bool {
+        let c = ((p[0] / GRID).floor() as i64, (p[1] / GRID).floor() as i64);
+        self.0
+            .get(&c)
+            .is_some_and(|v| v.iter().any(|&(a, b, h)| seg_d(p, a, b) <= h))
+    }
+}
+
 /// mm of `l`, and mm of it on a walkway (sampled every 0.25 m).
-fn on_ways(l: &[P], ways: &[Way]) -> (f64, f64) {
+fn on_ways(l: &[P], ways: &Ways) -> (f64, f64) {
+    let mut off = |_: P, _: f64| {};
+    on_ways_off(l, ways, &mut off)
+}
+
+/// The same, handing each off-walkway sample (its point and length) to `off`.
+fn on_ways_off(l: &[P], ways: &Ways, off: &mut dyn FnMut(P, f64)) -> (f64, f64) {
     let (mut all, mut on) = (0.0, 0.0);
     for w in l.windows(2) {
         let len = d(w[0], w[1]);
@@ -125,11 +180,13 @@ fn on_ways(l: &[P], ways: &[Way]) -> (f64, f64) {
                 w[0][0] + (w[1][0] - w[0][0]) * t,
                 w[0][1] + (w[1][1] - w[0][1]) * t,
             ];
-            let hit = ways
-                .iter()
-                .any(|y| y.line.windows(2).any(|s| seg_d(p, s[0], s[1]) <= y.half));
+            let hit = ways.on(p);
             all += len / n as f64;
-            on += if hit { len / n as f64 } else { 0.0 };
+            if hit {
+                on += len / n as f64;
+            } else {
+                off(p, len / n as f64);
+            }
         }
     }
     (all, on)
@@ -355,6 +412,8 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         )
     };
 
+    let index = Ways::new(&ways);
+
     // The asks.
     let mut seed = Seed(6524);
     let (mut tries, mut linked) = (0, 0);
@@ -362,11 +421,12 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         s: f64,
         s_on: f64,
         today: Vec<P>,
-        /// The way by the graph for each reach from the start ([`REACHES`]).
+        /// The way by the graph for each arm ([`ARMS`]): W, W on walkway, the line.
         graph: Vec<Option<(f64, f64, Vec<P>)>>,
     }
     let mut asks: Vec<Ask> = Vec::new();
-    let (mut no_entry, mut off_ground, mut stretch_linked) = (0, 0, 0);
+    let mut no_entry = [0usize; ARMS.len()];
+    let (mut off_ground, mut stretch_linked) = (0, 0);
     let mut starts: Vec<f64> = Vec::new();
     let mut checks: Vec<f64> = Vec::new();
     while asks.len() < ASKS && tries < 50 * ASKS {
@@ -383,51 +443,83 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             continue;
         };
         checks.push(OVER_WALKED.with(|o| *o.borrow().last().expect("a walk")));
-        let (s, s_on) = on_ways(&today, &ways);
-        // The way by the graph.
+        let (s, s_on) = on_ways(&today, &index);
+        // The way by the graph, for each arm; the walk for one entry and exit is made once.
         let near =
             |p: P| (0..nodes.len()).min_by(|&i, &j| d(nodes[i], p).total_cmp(&d(nodes[j], p)));
-        starts.push(near(xz(&a)).map_or(f64::INFINITY, |i| d(nodes[i], xz(&a))));
+        let (from, to) = (xz(&a), xz(&b));
+        starts.push(near(from).map_or(f64::INFINITY, |i| d(nodes[i], from)));
+        let mut made: BTreeMap<(usize, usize), Option<(f64, f64, Vec<P>)>> = BTreeMap::new();
         let mut graph = Vec::new();
-        for (arm, reach) in REACHES.into_iter().enumerate() {
+        for (arm, (reach, k)) in ARMS.into_iter().enumerate() {
             let first = arm == 0;
-            let entry = near(xz(&a)).filter(|&i| d(nodes[i], xz(&a)) <= reach);
-            graph.push((|| {
-                let Some(entry) = entry else {
-                    no_entry += usize::from(first);
-                    return None;
+            let mut dist = vec![f64::INFINITY; nodes.len()];
+            let mut prev = vec![usize::MAX; nodes.len()];
+            let mut heap = BinaryHeap::new();
+            let fixed_exit = if k == 0.0 {
+                // The decided rule: on nearest the start, off nearest the goal.
+                let Some(entry) = near(from).filter(|&i| d(nodes[i], from) <= reach) else {
+                    no_entry[arm] += 1;
+                    graph.push(None);
+                    continue;
                 };
-                let exit = near(xz(&b))?;
-                // Dijkstra over the graph.
-                let mut dist = vec![f64::INFINITY; nodes.len()];
-                let mut prev = vec![usize::MAX; nodes.len()];
-                let mut heap = BinaryHeap::new();
                 dist[entry] = 0.0;
-                heap.push((std::cmp::Reverse((0.0f64).to_bits()), entry));
-                while let Some((std::cmp::Reverse(c), u)) = heap.pop() {
-                    let c = f64::from_bits(c);
-                    if c > dist[u] || u == exit {
-                        if u == exit {
-                            break;
-                        }
-                        continue;
-                    }
-                    for &(v, l, _) in &adj[u] {
-                        if c + l < dist[v] {
-                            dist[v] = c + l;
-                            prev[v] = u;
-                            heap.push((std::cmp::Reverse((c + l).to_bits()), v));
-                        }
+                heap.push((std::cmp::Reverse(0.0f64.to_bits()), entry));
+                near(to)
+            } else {
+                // The best points: every graph point within the reach is an entry, weighed k per metre off.
+                for (i, n) in nodes.iter().enumerate() {
+                    let o = d(*n, from);
+                    if o <= reach {
+                        dist[i] = k * o;
+                        heap.push((std::cmp::Reverse(dist[i].to_bits()), i));
                     }
                 }
-                if !dist[exit].is_finite() {
-                    return None;
+                if heap.is_empty() {
+                    no_entry[arm] += 1;
+                    graph.push(None);
+                    continue;
                 }
-                let mut path = vec![exit];
-                while *path.last().unwrap() != entry {
-                    path.push(prev[*path.last().unwrap()]);
+                None
+            };
+            while let Some((std::cmp::Reverse(c), u)) = heap.pop() {
+                let c = f64::from_bits(c);
+                if c > dist[u] {
+                    continue;
                 }
-                path.reverse();
+                if Some(u) == fixed_exit {
+                    break;
+                }
+                for &(v, l, _) in &adj[u] {
+                    if c + l < dist[v] {
+                        dist[v] = c + l;
+                        prev[v] = u;
+                        heap.push((std::cmp::Reverse((c + l).to_bits()), v));
+                    }
+                }
+            }
+            let exit = fixed_exit.or_else(|| {
+                (0..nodes.len())
+                    .filter(|&i| dist[i].is_finite())
+                    .min_by(|&i, &j| {
+                        (dist[i] + k * d(nodes[i], to)).total_cmp(&(dist[j] + k * d(nodes[j], to)))
+                    })
+            });
+            let Some(exit) = exit.filter(|&e| dist[e].is_finite()) else {
+                graph.push(None);
+                continue;
+            };
+            let mut path = vec![exit];
+            while prev[*path.last().unwrap()] != usize::MAX {
+                path.push(prev[*path.last().unwrap()]);
+            }
+            path.reverse();
+            let entry = path[0];
+            if let Some(got) = made.get(&(entry, exit)) {
+                graph.push(got.clone());
+                continue;
+            }
+            let got = (|| {
                 // Via points: the ends, the lines' corners and the joins' ends.
                 let via: Vec<P> = path
                     .iter()
@@ -458,9 +550,11 @@ fn how_much_of_a_walk_follows_edens_walkways() {
                     };
                     line.extend(l);
                 }
-                let (w, w_on) = on_ways(&line, &ways);
+                let (w, w_on) = on_ways(&line, &index);
                 Some((w, w_on, line))
-            })());
+            })();
+            made.insert((entry, exit), got.clone());
+            graph.push(got);
         }
         asks.push(Ask {
             s,
@@ -478,14 +572,15 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         .iter()
         .fold((0.0, 0.0), |m, a| (m.0 + a.s, m.1 + a.s_on));
     eprintln!(
-        "today: {:.1} km walked, {:.1} % on walkways; median ask {:.1} m",
+        "today: {:.1} km walked, {:.1} % on walkways; median ask {:.1} m; walks at least half on walkways {}",
         all / 1e6,
         100.0 * on / all,
         {
             let mut v: Vec<f64> = asks.iter().map(|a| a.s).collect();
             v.sort_by(f64::total_cmp);
             v[v.len() / 2] / 1000.0
-        }
+        },
+        asks.iter().filter(|a| a.s_on >= 0.5 * a.s).count()
     );
     checks.sort_by(f64::total_cmp);
     eprintln!(
@@ -495,8 +590,9 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         checks[checks.len() * 99 / 100]
     );
     eprintln!(
-        "graph: no point within {} m of the start {no_entry}; a via point off the open ground {off_ground}; a stretch across a link {stretch_linked}",
-        ON_WITHIN / 1000.0
+        "graph: no point within {} m of the start {}; a via point off the open ground {off_ground}; a stretch across a link {stretch_linked}",
+        ON_WITHIN / 1000.0,
+        no_entry[0]
     );
     starts.sort_by(f64::total_cmp);
     eprintln!(
@@ -505,36 +601,144 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         starts[starts.len() / 4] / 1000.0,
         starts[starts.len() * 3 / 4] / 1000.0
     );
-    for (arm, reach) in REACHES.into_iter().enumerate() {
-        eprintln!("on the graph within {} m of the start:", reach / 1000.0);
-        for bound in BOUNDS {
-            let (mut within, mut taken, mut walked, mut walked_on, mut ratios) =
-                (0, 0, 0.0, 0.0, vec![]);
-            for a in &asks {
-                let mut way = (a.s, a.s_on);
-                if let Some((w, w_on, _)) = &a.graph[arm]
-                    && *w <= bound * a.s
-                {
-                    within += 1;
-                    if *w_on >= 0.5 * *w {
-                        taken += 1;
-                        way = (*w, *w_on);
-                    }
+    // The walk each ask makes under an arm and a bound: the graph's when taken, else today's.
+    let chosen = |arm: usize, bound: f64| -> Vec<(&[P], f64, f64, bool)> {
+        asks.iter()
+            .map(|a| match &a.graph[arm] {
+                Some((w, w_on, l)) if *w <= bound * a.s && *w_on >= 0.5 * *w => {
+                    (l.as_slice(), *w, *w_on, true)
                 }
-                walked += way.0;
-                walked_on += way.1;
-                ratios.push(way.0 / a.s);
+                _ => (a.today.as_slice(), a.s, a.s_on, false),
+            })
+            .collect()
+    };
+    for (arm, (reach, k)) in ARMS.into_iter().enumerate() {
+        let how = if k == 0.0 {
+            "on nearest the start, off nearest the goal".to_owned()
+        } else {
+            format!("on and off at the best points, a metre off weighed {k}")
+        };
+        eprintln!(
+            "on the graph within {} m of the start, {how} ({} asks have no point within reach):",
+            reach / 1000.0,
+            no_entry[arm]
+        );
+        for bound in BOUNDS {
+            let within = asks
+                .iter()
+                .filter(|a| a.graph[arm].as_ref().is_some_and(|g| g.0 <= bound * a.s))
+                .count();
+            let ways = chosen(arm, bound);
+            let (mut walked, mut walked_on, mut ratios, mut taken_ratios, mut half) =
+                (0.0, 0.0, vec![], vec![], 0);
+            for (a, (_, w, w_on, taken)) in asks.iter().zip(&ways) {
+                walked += w;
+                walked_on += w_on;
+                ratios.push(w / a.s);
+                if *taken {
+                    taken_ratios.push(w / a.s);
+                }
+                half += usize::from(*w_on >= 0.5 * *w);
             }
             ratios.sort_by(f64::total_cmp);
+            taken_ratios.sort_by(f64::total_cmp);
+            let q = |v: &[f64], p: usize| {
+                if v.is_empty() {
+                    f64::NAN
+                } else {
+                    v[(v.len() * p / 100).min(v.len() - 1)]
+                }
+            };
             eprintln!(
-                "bound {bound}: {within} of {} have a way by the graph within it, {taken} take it (half on walkway); {:.1} % of walked metres on walkways; {:.1} km walked ({:+.1} %); length over shortest p99 {:.3}, max {:.3}",
+                "bound {bound}: {within} of {} have a way by the graph within it, {} take it (half on walkway); {:.1} % of walked metres on walkways; {:.1} km walked ({:+.1} %); length over shortest p99 {:.3}, max {:.3}; of those taken p50 {:.3}, p99 {:.3}; walks at least half on walkways {half}",
                 asks.len(),
+                taken_ratios.len(),
                 100.0 * walked_on / walked,
                 walked / 1e6,
                 100.0 * (walked / all - 1.0),
                 ratios[ratios.len() * 99 / 100],
-                ratios[ratios.len() - 1]
+                ratios[ratios.len() - 1],
+                q(&taken_ratios, 50),
+                q(&taken_ratios, 99),
             );
+        }
+    }
+
+    // The content each would still need: the busiest 4 m squares of off-walkway walking, each standing for 4 m of path.
+    let need = |ways: &[(&[P], f64, f64, bool)]| {
+        let mut squares: BTreeMap<(i64, i64), f64> = BTreeMap::new();
+        let (mut walked, mut walked_on) = (0.0, 0.0);
+        for (l, ..) in ways {
+            let (w, w_on) = on_ways_off(l, &index, &mut |p, len| {
+                *squares
+                    .entry(((p[0] / SQUARE).floor() as i64, (p[1] / SQUARE).floor() as i64))
+                    .or_default() += len;
+            });
+            walked += w;
+            walked_on += w_on;
+        }
+        let mut busy: Vec<((i64, i64), f64)> = squares.into_iter().collect();
+        busy.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(&y.0)));
+        let picks: Vec<usize> = SHARES
+            .iter()
+            .map(|&t| {
+                let mut got = walked_on;
+                let mut n = 0;
+                while got < t * walked && n < busy.len() {
+                    got += busy[n].1;
+                    n += 1;
+                }
+                n
+            })
+            .collect();
+        (100.0 * walked_on / walked, busy, picks)
+    };
+    eprintln!(
+        "content still needed (km of new path on the busiest {} m squares) for {:?} of walked metres:",
+        SQUARE / 1000.0,
+        SHARES
+    );
+    let today_ways: Vec<(&[P], f64, f64, bool)> = asks
+        .iter()
+        .map(|a| (a.today.as_slice(), a.s, a.s_on, false))
+        .collect();
+    let (share, _, picks) = need(&today_ways);
+    eprintln!(
+        "today's routes: {share:.1} % now; {:?}",
+        picks.iter().map(|n| *n as f64 * SQUARE / 1e6).collect::<Vec<_>>()
+    );
+    for (arm, (reach, k)) in ARMS.into_iter().enumerate() {
+        for bound in [1.25, 1.3, 1.5] {
+            let (share, busy, picks) = need(&chosen(arm, bound));
+            eprintln!(
+                "reach {} m, k {k}, bound {bound}: {share:.1} % now; {:?}",
+                reach / 1000.0,
+                picks.iter().map(|n| *n as f64 * SQUARE / 1e6).collect::<Vec<_>>()
+            );
+            // Where, for the decided rule at 1.25: the squares for the highest share by their nearest named place.
+            if arm == 0 && bound == 1.25 {
+                for (t, &n) in SHARES.iter().zip(&picks) {
+                    let mut by: BTreeMap<&str, f64> = BTreeMap::new();
+                    for (c, _) in &busy[..n] {
+                        let m = [(c.0 as f64 + 0.5) * SQUARE, (c.1 as f64 + 0.5) * SQUARE];
+                        let (name, _) = places
+                            .iter()
+                            .min_by(|x, y| d(xz(&x.1), m).total_cmp(&d(xz(&y.1), m)))
+                            .expect("a place");
+                        *by.entry(name.as_str()).or_default() += SQUARE / 1000.0;
+                    }
+                    let mut by: Vec<(&str, f64)> = by.into_iter().collect();
+                    by.sort_by(|x, y| y.1.total_cmp(&x.1).then(x.0.cmp(y.0)));
+                    let top: f64 = by.iter().take(15).map(|x| x.1).sum();
+                    eprintln!(
+                        "  where, for {:.0} %: {} places; the top 15 ({top:.0} m of {:.0} m): {:?}",
+                        t * 100.0,
+                        by.len(),
+                        n as f64 * SQUARE / 1000.0,
+                        by.iter().take(15).map(|(p, m)| format!("{p} {m:.0} m")).collect::<Vec<_>>()
+                    );
+                }
+            }
         }
     }
 
