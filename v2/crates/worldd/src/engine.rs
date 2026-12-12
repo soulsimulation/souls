@@ -77,22 +77,6 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     }
 }
 
-/// A crew member's leave refused because what it holds up would then stand or hang unheld (B18's `support.none`,
-/// `support.holders`), with the next step that frees it (E16): a lone holder lays the part down (`part:unseat`, beside
-/// its bay); one of a crew takes it down with the others first, or leaves once another Soul holds it too. Any other
-/// refusal is returned as it is.
-fn held_up(r: Refusal, lone: bool) -> Refusal {
-    if !matches!(r.name, "support.none" | "support.holders") {
-        return r;
-    }
-    let next = if lone {
-        "lay it down first (part:unseat), then leave"
-    } else {
-        "take it down together first (part:unseat), or leave once another Soul holds it"
-    };
-    refusal(r.name, format!("{}; next: {next}", r.detail))
-}
-
 /// The walk parameter that names the crew a walk carries a load with (#5373): its activity's id. Beside parameter 1
 /// (the point), 2 (the gait) and 3 (the carry's heading at the goal). While a load is carried, only such a walk moves
 /// a carrier: it leads the whole crew, whoever sends it.
@@ -478,6 +462,11 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     leave_waits: BTreeMap<Id, Id>,
+    /// The leaves kept on an activity's node ([`steps::F_PARKED_LEAVES`]), by intent: however each one's request ends,
+    /// its row is cleared with its answer ([`Engine::kept_leave_ended`]).
+    kept_leaves: BTreeSet<Id>,
+    /// Why each kept holder's leave last waited, as the world said it ([`Engine::holder_leave_step`]), by intent.
+    leave_said: BTreeMap<Id, &'static str>,
     /// The crews keeping their load held as breaking off would set it down on bodies outside them (#7250, #7259), and
     /// the bodies the world last said were in the way ([`Engine::say_waiting`]); forgotten when it breaks off or its
     /// carry goes on.
@@ -1681,6 +1670,8 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
+            kept_leaves: BTreeSet::new(),
+            leave_said: BTreeMap::new(),
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
             rerun: Vec::new(),
@@ -1731,10 +1722,15 @@ impl Engine {
         // held (answered, or its crew gone) waits no more.
         let held = &mut self.held;
         let rerun = &mut self.rerun;
+        let riding = &self.riding;
         self.leave_waits.retain(|intent, activity| {
             let Some(acts) = held.get_mut(activity) else {
                 return false;
             };
+            // A leave kept across a restart waits while the restart still sets its crew's load down.
+            if riding.iter().any(|(r, _)| r == activity) {
+                return true;
+            }
             let Some(i) = acts.iter().position(|a| a.id == *intent) else {
                 return false;
             };
@@ -2016,6 +2012,7 @@ impl Engine {
             }
         }
         self.restore_finishing(live);
+        self.restore_member_leaves(live);
         Ok(())
     }
 
@@ -2412,7 +2409,7 @@ impl Engine {
                 // #7128: a member's leave cancels its crew's lift waiting for its commit (nothing of it is written);
                 // a leave while the crew's landing waits for its commit runs again once it is written or refused.
                 if self.carry_landings.contains_key(&activity) {
-                    self.hold(activity, a);
+                    self.keep_parked_leave(&mut tree, activity, a, now)?;
                     return Ok(());
                 }
                 if self.carry_commits.contains_key(&activity)
@@ -2423,6 +2420,24 @@ impl Engine {
                 {
                     self.carry_commits.remove(&activity);
                     self.unhold(activity);
+                }
+                // The fifth order: a holder's kept leave waits while its crew's part is on its way, or its own safe step
+                // waits for its commit; it is asked again each tick ([`Engine::holder_leave_step`]).
+                if self.kept_leaves.contains(&a.id) && self.crew_busy(activity) {
+                    self.keep_parked_leave(&mut tree, activity, a, now)?;
+                    self.leave_waits.insert(a.id, activity);
+                    return Ok(());
+                }
+                // A member's leave while its crew's part turns is kept, and taken once it stands or lies, or (stopped
+                // held) once the leave's own lowering has laid it down.
+                if self.raising.contains_key(&activity)
+                    && self
+                        .activities
+                        .members(activity)
+                        .is_some_and(|m| m.iter().any(|m| m.body == a.body))
+                {
+                    let step = self.raise_parked(activity).then_some(Verb::Lower);
+                    return self.holder_leave_step(live, c, slots, town, activity, a, step, now);
                 }
                 // 0.135 A2: while a crew's part is on its way in or back, or its take or seating waits for its commit,
                 // the crew is not left; at any other time a leave breaks its carry off, as any carry's.
@@ -2440,13 +2455,14 @@ impl Engine {
                         .members(activity)
                         .is_some_and(|m| m.len() == 1 && m[0].body == a.body)
                 {
-                    self.hold(activity, a);
+                    self.keep_parked_leave(&mut tree, activity, a, now)?;
                     return Ok(());
                 }
                 // 0.135 C3: a carrier's leave breaks the carry off; its load is set down where it is (a lift's track
                 // ended by name and gone back down, #5067). A side carrier's with the load's crew left does not (C5).
-                // A leave the world refuses (`support.holders`: a frame its crew holds) changes nothing: the holds a
-                // carrier's leave would say without it are taken back with it (#5067).
+                // A leave B18 would refuse (`support.none`, `support.holders`: a part its crew holds up) changes nothing
+                // here: the holds a carrier's leave would say without it are taken back with it (#5067), and the leave
+                // is kept while the part is laid down first ([`Engine::holder_leave_step`]).
                 // #7250: a leave that breaks a carry off never sets its load down on a body that does not hold it. It is
                 // taken and waits, as the last member's leave waits above: the crew keeps holding, the world says why on
                 // the crew ([`Engine::say_waiting`]), and the leave is asked again each tick ([`Engine::reruns`]) until
@@ -2457,9 +2473,21 @@ impl Engine {
                     let why = "souls:partner-left";
                     let load = self.carries.get(&activity).map_or(activity, |c| c.board);
                     let who = (Some(a.body), None);
+                    let (said, before) = (
+                        self.activities.stream.len(),
+                        self.waiting_said.get(&activity).cloned(),
+                    );
                     self.say_waiting(&mut tree, (activity, load), why, who, in_way, w);
+                    // Not kept, nothing of it is said.
+                    if let Err(r) = self.keep_parked_leave(&mut tree, activity, a, now) {
+                        self.activities.stream.truncate(said);
+                        match before {
+                            Some(b) => self.waiting_said.insert(activity, b),
+                            None => self.waiting_said.remove(&activity),
+                        };
+                        return Err(r);
+                    }
                     self.leave_waits.insert(a.id, activity);
-                    self.hold(activity, a);
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
@@ -2467,29 +2495,30 @@ impl Engine {
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
                 self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), true)?;
-                // Alone among the members whose bodies are in the world (a body taken out at a restart keeps no place).
-                let lone = self
-                    .activities
-                    .members(activity)
-                    .is_some_and(|m| m.iter().filter(|m| c.body(m.body).is_some()).count() == 1);
                 let e = &mut self.activities;
                 e.next = tree.next();
-                let left = e
-                    .leave(
-                        &mut tree,
-                        c,
-                        &mut self.moves,
-                        &mut self.due,
-                        &mut self.mint,
-                        ask,
-                        a.body,
-                        activity,
-                    )
-                    .map_err(|r| held_up(r, lone));
+                let left = e.leave(
+                    &mut tree,
+                    c,
+                    &mut self.moves,
+                    &mut self.due,
+                    &mut self.mint,
+                    ask,
+                    a.body,
+                    activity,
+                );
                 if let Err(r) = left {
                     self.activities.stream.truncate(said);
+                    // The fifth order: a holder whose part would stand held by too few (B18) is not refused. Its leave
+                    // is kept and the part is laid down first, under the leave, as its holder would lay it.
+                    if matches!(r.name, "support.none" | "support.holders") {
+                        let step = Some(Verb::Unseat);
+                        return self
+                            .holder_leave_step(live, c, slots, town, activity, a, step, now);
+                    }
                     return Err(r);
                 }
+                self.clear_parked_leave(&mut tree, activity, a, now);
                 // A carry ends with its activity: what it carried stays where the last sample put it.
                 if self.activities.members(activity).is_none() {
                     self.carries.remove(&activity);

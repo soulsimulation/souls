@@ -1314,3 +1314,338 @@ fn a_refused_landing_is_kept_across_a_restart() {
         assert!(!under(c.at(hand), at), "the crate came down on body {hand}");
     }
 }
+
+/// The ids a kept leave's row names, `[intent, Soul, body, activity]`, and its answer, as `crew`'s node last had them
+/// in `parts` (`worldd::engine::steps::F_PARKED_LEAVES`).
+fn kept_leaves(parts: &[replica::effects::Part], crew: Id) -> Option<Vec<(Vec<Value>, Value)>> {
+    use replica::effects::{Body, Change};
+    let mut last = None;
+    for e in parts.iter().flat_map(|p| &p.effects) {
+        let Body::Changes(cs) = &e.body else { continue };
+        for c in cs {
+            if let Change::Set {
+                node, field, to, ..
+            } = &c.change
+                && *node == crew
+                && *field == worldd::engine::steps::F_PARKED_LEAVES
+            {
+                last = Some(to.clone());
+            }
+        }
+    }
+    let Value::Array(top) = last? else {
+        panic!("kept leaves")
+    };
+    let Value::Array(rows) = &top[1] else {
+        panic!("kept rows")
+    };
+    Some(
+        rows.iter()
+            .map(|r| match r {
+                Value::Array(pair) => match (&pair[0], &pair[1]) {
+                    (Value::Array(ids), answer) => (ids.clone(), answer.clone()),
+                    _ => panic!("kept row"),
+                },
+                _ => panic!("kept row"),
+            })
+            .collect(),
+    )
+}
+
+/// The final answers the log holds for `intent` (progress answers left out).
+fn final_answers(w: &Seeded, intent: Id) -> Vec<Got> {
+    logged(w)
+        .iter()
+        .flat_map(|p| match p.rest.get(&answers::ANSWERED) {
+            Some(Value::Array(rows)) => rows.clone(),
+            _ => Vec::new(),
+        })
+        .filter_map(|r| {
+            let Value::Map(row) = r else { return None };
+            if row.get(&3) != Some(&intent.to_value()) {
+                return None;
+            }
+            let Some(Value::Bytes(frame)) = row.get(&4) else {
+                return None;
+            };
+            (!answers::is_progress(frame)).then(|| read_answer(&decode(frame).unwrap().value))
+        })
+        .collect()
+}
+
+/// The fifth order: a leave is always accepted, and while what its member holds still needs it, it waits for the next
+/// safe moment. Here a two-member hold of a plain load (no rack, no assembly) that a leave would set down on a stranger:
+/// the leave is kept on the crew's node with its accepted request in the same commit, is not timed out by the act's
+/// deadline, outlives a restart, and is answered once, a receipt, at the safe moment after it.
+#[test]
+fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
+    let mut c = Case::new("kept-leave");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    assert!(
+        under(c.at(2), center),
+        "the stranger stands where the load would rest"
+    );
+    let leaver = body_of(&c.w, c.w.souls[1]);
+    c.hands[1].send("activity:leave", crew, BTreeMap::new());
+    let end = Instant::now() + Duration::from_secs(20);
+    let rows = loop {
+        if let Some(rows) = kept_leaves(&logged(&c.w), crew).filter(|r| !r.is_empty()) {
+            break rows;
+        }
+        assert!(Instant::now() < end, "the leave was never kept");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    // One row: this leave, and its answer written with it (never an empty answer in the log).
+    assert_eq!(rows.len(), 1, "one kept leave: {rows:?}");
+    let (ids, answer) = &rows[0];
+    let intent = replica::effects::read_id(&ids[0]).unwrap();
+    assert_eq!(ids[2], leaver.to_value(), "the leaver's body");
+    assert_eq!(ids[3], crew.to_value(), "the activity it leaves");
+    assert!(
+        matches!(answer, Value::Array(a) if a.len() == 4 && a[0] == ids[0]),
+        "the accepted request is kept with it: {answer:?}"
+    );
+    // Past the act's deadline, on the world's own clock: still waiting, never timed out.
+    past_deadline(&mut c, 0);
+    assert!(
+        final_answers(&c.w, intent).is_empty(),
+        "not answered while it waits"
+    );
+    let kept = logged(&c.w);
+    assert_eq!(
+        kept_leaves(&kept, crew).map(|rows| rows.len()),
+        Some(1),
+        "still kept as the world stops"
+    );
+    c.restart();
+    // The kept leave is asked again against the world as the restart left it, and goes through once its load can come
+    // down clear of the stranger (#7259): answered once, a receipt.
+    let end = Instant::now() + Duration::from_secs(20);
+    let got = loop {
+        let got = final_answers(&c.w, intent);
+        if !got.is_empty() {
+            break got;
+        }
+        assert!(Instant::now() < end, "the kept leave was never answered");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    // The clock lowers the load, clear of every body.
+    let end = Instant::now() + Duration::from_secs(20);
+    let at = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(Instant::now() < end, "the load never came down");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    c.settle();
+    for hand in 0..3 {
+        assert!(
+            !under(c.at(hand), at),
+            "never on body {hand}: {:?}, load {at:?}",
+            c.at(hand)
+        );
+    }
+    // A later tick of the world's: still answered once.
+    let probe = c.hands[0].act("test:clock-probe", c.w.ground, BTreeMap::new());
+    assert_eq!(probe.kind, 2, "the clock probe changes nothing");
+    let got_again = final_answers(&c.w, intent);
+    assert_eq!(got_again.len(), 1, "answered once: {got_again:?}");
+    let parts = logged(&c.w);
+    assert!(
+        parts[kept.len()..].iter().any(|p| matches!(p.rest.get(&answers::ANSWERED),
+            Some(Value::Array(rows)) if rows.iter().any(|r| matches!(r, Value::Map(m) if m.get(&3) == Some(&intent.to_value()))))),
+        "answered by the restarted world"
+    );
+    assert_eq!(got[0].kind, 1, "the leave is done: {:?}", got[0]);
+    assert!(
+        kept_leaves(&parts, crew).is_none_or(|rows| rows.is_empty()) || copy_lacks(&c.w, crew),
+        "the kept row is cleared once the leave goes through"
+    );
+}
+
+/// Whether `crew` is gone from the served world.
+fn copy_lacks(w: &Seeded, crew: Id) -> bool {
+    let (copy, _) = served_copy(w);
+    copy.tree().handle(crew).is_none()
+}
+
+/// The last tick the world has logged.
+fn tick_of(w: &Seeded) -> u64 {
+    logged(w)
+        .iter()
+        .filter_map(|p| match p.rest.get(&answers::TICK) {
+            Some(Value::Uint(t)) => Some(*t),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Waits until the world's own clock has passed an act's deadline: hand `prober` asks a verb nobody has (refused,
+/// changing nothing) each half second, so idle ticks are logged.
+fn past_deadline(c: &mut Case, prober: usize) {
+    let cfg = answers::Config::new(c.w.root.scope(), 1);
+    let ticks = u64::try_from(cfg.deadline).unwrap() / cfg.tick.as_micros() as u64 + 2;
+    let from = tick_of(&c.w);
+    let end = Instant::now() + Duration::from_secs(60);
+    while tick_of(&c.w) <= from + ticks {
+        let probe = c.hands[prober].act("test:clock-probe", c.w.ground, BTreeMap::new());
+        assert_eq!(probe.kind, 2, "the clock probe changes nothing");
+        assert!(
+            Instant::now() < end,
+            "the world's clock never passed the deadline"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// The bodies `crew`'s node names as its members, in the served world.
+fn members_of(w: &Seeded, crew: Id) -> Vec<Id> {
+    let (copy, _) = served_copy(w);
+    let Some(n) = copy.tree().handle(crew).and_then(|h| copy.tree().node(h)) else {
+        return Vec::new();
+    };
+    let Some(Value::Array(ms)) = n.fields().get(&replica::activity::F_MEMBERS) else {
+        return Vec::new();
+    };
+    ms.iter()
+        .filter_map(|m| match m {
+            Value::Array(m) => replica::effects::read_id(&m[1]).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Hand `hand` cancels its own open act `replaces` (`souls:cancel`).
+fn send_cancel(hand: &mut Hand, replaces: u64) {
+    hand.sequence += 1;
+    let i = Intent {
+        actor: Actor::Soul(hand.soul),
+        verb: Name::new("souls:cancel").unwrap(),
+        target: None,
+        parameters: BTreeMap::new(),
+        sequence: hand.sequence,
+        basis: basis(hand.lineage, 0),
+        expiry: answers::now() + 120_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: Some(replaces),
+        body: None,
+        reflex: false,
+    };
+    let bytes = encode(&i.to_value()).unwrap();
+    hand.s
+        .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+        .unwrap();
+    hand.s.write_all(&bytes).unwrap();
+}
+
+/// The intents of the kept rows on `crew`, waiting until there are `n`.
+fn kept_intents(c: &Case, crew: Id, n: usize) -> Vec<Id> {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(rows) = kept_leaves(&logged(&c.w), crew).filter(|r| r.len() == n) {
+            return rows
+                .iter()
+                .map(|(ids, _)| replica::effects::read_id(&ids[0]).unwrap())
+                .collect();
+        }
+        assert!(Instant::now() < end, "{n} leaves were never kept");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A kept leave's row goes with its answer however its request ends, not only when the leave goes through: cancelled
+/// by its Soul (the member stays in its crew), or a second leave by the same Soul, answered once the first is through. More than
+/// the 16 answers a Soul's sequence keeps are then sent, and the world restarted: each leave is still answered once,
+/// and no row is left to open it again.
+#[test]
+fn a_kept_leave_ended_any_way_is_cleared_with_its_answer_and_never_answered_again() {
+    for twice in [false, true] {
+        let mut c = Case::new(if twice {
+            "kept-leave-twice"
+        } else {
+            "kept-leave-cancel"
+        });
+        let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+        c.carry(Vec3::new(4 * M, 0, 0));
+        let (a, b) = (c.at(0), c.at(1));
+        let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+        c.walk(2, center);
+        let leaver = body_of(&c.w, c.w.souls[1]);
+        c.hands[1].send("activity:leave", crew, BTreeMap::new());
+        let first = c.hands[1].sequence;
+        let mut intents = kept_intents(&c, crew, 1);
+        if twice {
+            // The same Soul asks to leave again while the first waits: kept too. The stranger steps clear: the first
+            // goes through, then the second, no longer a member's, is answered done and changes nothing.
+            c.hands[1].send("activity:leave", crew, BTreeMap::new());
+            intents = kept_intents(&c, crew, 2);
+            c.walk(2, Vec3::new(center.x - 6 * M, 0, center.z - 6 * M));
+        } else {
+            send_cancel(&mut c.hands[1], first);
+        }
+        let end = Instant::now() + Duration::from_secs(30);
+        while intents.iter().any(|i| final_answers(&c.w, *i).is_empty()) {
+            assert!(Instant::now() < end, "a kept leave was never answered");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let answered: Vec<u64> = intents
+            .iter()
+            .map(|i| final_answers(&c.w, *i)[0].kind)
+            .collect();
+        if twice {
+            assert_eq!(
+                answered,
+                vec![1, 1],
+                "the first goes through, then the second, a leave of nothing"
+            );
+        } else {
+            assert_eq!(answered, vec![2], "the cancelled leave is ended, not done");
+            assert!(
+                members_of(&c.w, crew).contains(&leaver),
+                "still in its crew"
+            );
+        }
+        assert!(
+            kept_leaves(&logged(&c.w), crew).is_none_or(|rows| rows.is_empty()),
+            "no row is left once each request has ended"
+        );
+        // More answers than a Soul's sequence keeps, on a new connection (the old one holds the ended answers).
+        let sequence = c.hands[1].sequence;
+        c.hands[1] = Hand {
+            sequence,
+            ..Hand::new(&c.socket, &c.w, c.w.souls[1])
+        };
+        for _ in 0..17 {
+            let probe = c.hands[1].act("test:clock-probe", c.w.ground, BTreeMap::new());
+            assert_eq!(probe.kind, 2, "the probe changes nothing");
+        }
+        c.restart();
+        let probe = c.hands[0].act("test:clock-probe", c.w.ground, BTreeMap::new());
+        assert_eq!(probe.kind, 2, "the restarted world answers");
+        for i in &intents {
+            assert_eq!(
+                final_answers(&c.w, *i).len(),
+                1,
+                "answered once across the restart"
+            );
+        }
+        assert!(
+            kept_leaves(&logged(&c.w), crew).is_none_or(|rows| rows.is_empty()),
+            "no row came back"
+        );
+        if !twice {
+            assert!(
+                members_of(&c.w, crew).contains(&leaver),
+                "the cancelled leaver is still in its crew after the restart"
+            );
+        }
+    }
+}

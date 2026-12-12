@@ -843,28 +843,63 @@ fn gap_a_frame_under_a_soul_on_the_deck_is_refused_support_none_not_part_stood_o
 }
 
 /// With every beam out, frame 1 stands only while held. `test_deck_frame`'s `hold_crew` is 1 (its card: one holds it
-/// up for its beams, as the build has it), so one of its two holders lets go and the other holds it up alone; the
-/// last holder letting go is refused `support.none`, with the step that frees it, and the frame stays in its slot. A
-/// frame two must hold refuses the first leave `support.holders` (the 12 ft upright, in the take-down below).
+/// up for its beams, as the build has it), so one of its two holders lets go and the other holds it up alone. The last
+/// holder's leave is not refused (the fifth order): it is kept, the holder holding on, and frame 1 is to be laid down
+/// beside the bay under it first. Here no side of the bay is clear to lay it on, so the world says once why the leave
+/// waits, and frame 1 stays standing in its slot, held: never left unheld. (Laid down once room is made:
+/// `a2_souls_take_put_and_unseat_rack_parts_by_intents`; a frame two must hold: `closed_held_admission`'s post.)
 #[test]
-fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
+fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_with_no_room_waits_holding_it() {
     let (mut k, crews) = Bay::down_to("tdw4", 6);
     let c = crews.unwrap()[0];
     k.leave(2, c);
-    let got = k.hands[3].act("activity:leave", c, BTreeMap::new());
-    refused_as(
-        &got,
-        "support.none",
-        "the last holder lets go of unbraced frame 1",
-    );
-    assert!(
-        got.detail.contains("part:unseat"),
-        "names the step that frees it: {got:?}"
+    let from = logged(&k.w).len();
+    k.hands[3].send("activity:leave", c, BTreeMap::new());
+    pass(&k.w, Duration::from_secs(5));
+    let said: Vec<Vec<u8>> = logged(&k.w)[from..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+        .filter_map(|ev| match ev.fields.get(&2) {
+            Some(Value::Bytes(b)) => Some(b.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        vec![b"laydown.no-room".to_vec()],
+        "the kept leave says once why it waits"
     );
     assert_eq!(
         where_is(&k.w, k.frames[0]).0,
         Some(k.bay),
-        "frame 1 still in its slot"
+        "frame 1 still standing in its slot, held"
+    );
+    // Its leaver is still a member, and its leave is unanswered.
+    let leaver = body_of(&k.w, k.hands[3].soul);
+    let (copy, _) = served_copy(&k.w);
+    let t = copy.tree();
+    let Some(Value::Array(members)) = t
+        .handle(c)
+        .and_then(|h| t.node(h))
+        .and_then(|n| n.fields().get(&replica::activity::F_MEMBERS).cloned())
+    else {
+        panic!("the crew's members")
+    };
+    assert!(
+        members.iter().any(|m| matches!(m, Value::Array(m)
+            if replica::effects::read_id(&m[1]).ok() == Some(leaver))),
+        "the leaver still holds frame 1"
+    );
+    let clock = clock_of(&k.w.dir).expect("a test clock");
+    let key = (
+        encode(&k.hands[3].soul.to_value()).unwrap(),
+        k.hands[3].sequence,
+    );
+    assert!(
+        !clock.lock().unwrap().answered.contains(&key),
+        "the leave is kept, not answered"
     );
 }
 
@@ -1564,18 +1599,8 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         k.leave(5, c);
     }
 
-    // Wrong: a holder lets go of frame 1, braced by nothing now.
-    let got = k.hands[2].act("activity:leave", crews[0], BTreeMap::new());
-    refused_as(
-        &got,
-        "support.holders",
-        "a holder lets go of unbraced frame 1",
-    );
-    assert_eq!(
-        where_is(&k.w, k.frames()[0]).0,
-        Some(bay),
-        "frame 1 still in its slot"
-    );
+    // (A holder's leave of frame 1, braced by nothing now, would be kept and frame 1 taken down first: the fifth order,
+    // `teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_with_no_room_waits_holding_it`.)
 
     // (4) Each frame lowered out of its slot, away from the bay, by its holders (the asker its lifter).
     for (f, (a, b)) in [(1, 2), (3, 4)].into_iter().enumerate() {
