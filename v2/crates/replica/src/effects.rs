@@ -1697,6 +1697,9 @@ impl State {
                 if let TransferRec::Return { .. } = t {
                     self.nodes.extend(f.nodes);
                     self.links.extend(f.links);
+                } else {
+                    // souls#7956: a subtree settled elsewhere ends its timers here, as a remove does
+                    self.timers.retain(|_, t| !f.nodes.contains_key(&t.node));
                 }
             }
         }

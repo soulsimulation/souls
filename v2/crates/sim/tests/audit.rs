@@ -464,3 +464,131 @@ fn k21_a_slice_out_of_time_still_audits_every_node_within_the_stated_slices() {
         assert_eq!(sorted, want, "{arm}: every node audited");
     }
 }
+
+/// souls#7956: a fault that stands is said once a pass, counted: Eden's 28 orphan timers were 28 lines every pass.
+/// A pass's faults, over its slices, come out as one line a name, the first found shown and the rest counted; a name
+/// found once prints as it always did; the next pass counts afresh.
+#[test]
+fn a_repeated_fault_is_one_counted_line_a_pass() {
+    use sim::audit::Tally;
+    let fault = |name, n| Fault {
+        name,
+        node: gone(n),
+        detail: format!("the fault on {}", show(gone(n))),
+    };
+    let mut tally = Tally::default();
+    // Two slices of one pass: 28 orphans, one other fault.
+    tally.add(
+        &(0..20)
+            .map(|n| fault("timer-orphan", n))
+            .collect::<Vec<_>>(),
+    );
+    tally.add(&[fault("support-missing", 90)]);
+    tally.add(
+        &(20..28)
+            .map(|n| fault("timer-orphan", n))
+            .collect::<Vec<_>>(),
+    );
+    let lines: Vec<String> = tally.end().iter().map(ToString::to_string).collect();
+    println!("{lines:#?}");
+    assert_eq!(lines.len(), 2, "one line a name");
+    assert!(lines[0].starts_with("Fault { name: \"support-missing\""));
+    assert!(
+        !lines[0].contains("this pass"),
+        "found once: as it always printed"
+    );
+    assert!(
+        lines[1].starts_with("Fault { name: \"timer-orphan\""),
+        "the first found shown"
+    );
+    assert!(lines[1].contains(&show(gone(0))));
+    let tail = format!(
+        " (28 timer-orphan this pass; also on {}, {})",
+        show(gone(1)),
+        show(gone(2))
+    );
+    assert!(
+        lines[1].ends_with(&tail),
+        "the next two named: {}",
+        lines[1]
+    );
+    assert!(tally.end().is_empty(), "the next pass counts afresh");
+}
+
+/// A tree read back from a checkpoint whose public record carries one more timer, on `node`, which the zone does
+/// not hold: what a world's checkpoint held after a restart lost the timers' index (souls#7956).
+fn with_orphan(tree: &Tree, timer: Id, node: Id) -> Tree {
+    use replica::encode::{Value, decode, encode};
+    use replica::ids::{Hash, Purpose};
+    use replica::world_model::Audience;
+    let whole = tree.seal_whole().unwrap();
+    let mut all = std::collections::BTreeMap::new();
+    for (h, b) in &whole.nodes {
+        all.insert(h.to_bytes(), b.clone());
+    }
+    let mut audiences = Vec::new();
+    for (a, h, b) in &whole.audiences {
+        let (h, b) = if *a == Audience::Everyone {
+            let Value::Map(mut m) = decode(b).unwrap().value else {
+                panic!("the public record")
+            };
+            let Some(Value::Array(timers)) = m.get_mut(&4) else {
+                panic!("its timers")
+            };
+            timers.push(Value::Array(vec![
+                timer.to_value(),
+                Value::Map(std::collections::BTreeMap::from([
+                    (1, node.to_value()),
+                    (2, Value::Uint(5)),
+                    (
+                        3,
+                        Value::Text(replica::encode::Name::new("souls:loose-ends").unwrap()),
+                    ),
+                ])),
+            ]));
+            let b = encode(&Value::Map(m)).unwrap();
+            (Hash::of(Purpose::StatePublic, &b), b)
+        } else {
+            (*h, b.clone())
+        };
+        all.insert(h.to_bytes(), b);
+        audiences.push((*a, h.to_bytes()));
+    }
+    Tree::unseal(&audiences, &mut |h| {
+        all.get(h).cloned().ok_or(replica::effects::Refusal {
+            name: "checkpoint-missing",
+            detail: String::new(),
+        })
+    })
+    .unwrap()
+}
+
+/// One whole pass of the auditor over `tree`: its faults.
+fn pass(tree: &Tree) -> Vec<Fault> {
+    let mut a = Auditor::new();
+    let mut found = Vec::new();
+    loop {
+        let s = a.slice(tree, BUDGET);
+        found.extend(s.faults);
+        if s.pass_ended {
+            return found;
+        }
+    }
+}
+
+/// souls#7956: a tree read back from a checkpoint with a timer on a node gone audits that timer; cleared once as a
+/// world clears it when it starts, it audits clean, and a second clear finds nothing.
+#[test]
+fn a_checkpoints_orphan_timer_cleared_once_audits_clean() {
+    let tree = eden();
+    let mut back = with_orphan(&tree, gone(50), gone(51));
+    let before = pass(&back);
+    assert_eq!(
+        before.iter().map(|f| (f.name, f.node)).collect::<Vec<_>>(),
+        [("timer-orphan", gone(51))],
+        "the orphan read back is the one fault"
+    );
+    assert_eq!(back.clear_orphan_timers(), [(gone(50), gone(51))]);
+    assert_eq!(pass(&back), [], "cleared, the tree audits clean");
+    assert_eq!(back.clear_orphan_timers(), [], "once");
+}

@@ -505,6 +505,10 @@ export class FollowPlanner {
    *  (a start after a change of subject): the rig's limiter counts it, so the planner's own cuts keep their spacing
    *  from every cut on screen. */
   noteCut(t: number): void { this.rig.cuts.seen(t); }
+  /** #7980: a solid near the lens covers much of the frame from `eye` (Broadcast measures it on the drawn scene): the
+   *  place is distrusted, so the running shot fails there and the planner finds the subject another, as for a view the
+   *  drawn scene does not confirm. */
+  screened(t: number, eye: Vec3): void { this.doubt(t, eye); }
 
   private count(reason: string): void { this.stats.changes[reason] = (this.stats.changes[reason] ?? 0) + 1; }
 

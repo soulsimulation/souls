@@ -155,3 +155,54 @@ test('#7964: over three minutes with Souls about, most of the time a Soul is in 
   assert.ok(after.longest <= EMPTY.establish + EMPTY.every + .1, `the longest run with no Soul in view: ${after.longest.toFixed(2)} s`);
   console.log(`#7964 programme: a Soul in view ${(before.share * 100).toFixed(0)} % before, ${(after.share * 100).toFixed(0)} % after; longest run with none ${before.longest.toFixed(1)} s before, ${after.longest.toFixed(1)} s after`);
 });
+
+// #7980: a solid 1.5 m from the lens covering the left third of the frame, the Soul in clear sight beside it (an open
+// door in the showcase's stills): the planner is asked for another place for the same subject, or the shot is left.
+const screen = () => {
+  const forward = LOOK.clone().sub(EYE).setY(0).normalize(), left = new THREE.Vector3(forward.z, 0, -forward.x).negate();
+  const c = EYE.clone().addScaledVector(forward, 1.55).addScaledVector(left, .8);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(.9, 4, .1), material);
+  m.position.set(c.x, 2, c.z); m.rotation.y = Math.atan2(forward.x, forward.z); m.updateMatrixWorld(true);
+  const g = new THREE.Group(); g.add(m); g.updateMatrixWorld(true); return g;
+};
+async function filmScreened(moves: boolean, seconds = 10, fps = 60) {
+  const g = globalThis as unknown as { __soulsBroadcastEmpty?: { key: string; why: string }[] };
+  g.__soulsBroadcastEmpty = [];
+  const loader = fakeStage({ answer: 'shot', calls: 0, moves }), camera = new WorldBroadcast(loader); camera.hints = eden;
+  await loaded();
+  const inner = camera as unknown as { choice: { key: string } | null };
+  const roots = [screen()];
+  let on: number | null = null, left: number | null = null, key: string | null = null;
+  for (let i = 0; i < seconds * fps && left === null; i++) {
+    const t = i / fps, s = camera.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / fps, roots);
+    if (on === null && s && 'planned' in s) { on = t; key = inner.choice!.key; }
+    else if (on !== null && inner.choice?.key !== key) left = t;
+  }
+  const whys = g.__soulsBroadcastEmpty.filter((x) => x.key === key).map((x) => x.why);
+  return { on, left, screens: loader.stage.screens ?? 0, whys };
+}
+test('#7980: the rule: a quarter of the frame covered near the lens, facing it, between the lens and the subject', () => {
+  const v = new WorldRenderedVisibility(), pose = { position: EYE.toArray(), target: LOOK.toArray(), fov: 45 };
+  v.prepare([screen()]);
+  const depths = v.evaluate(() => v.depths(pose, 16 / 9, EMPTY_GRID, EMPTY.near + .05)), look = EYE.distanceTo(LOOK);
+  assert.equal(emptyWhy(depths, look, true, true, look), 'cover');
+  assert.equal(emptyWhy(depths, look, true, true, 1.2), null, 'a solid behind the subject is not between it and the lens');
+  // a wall along the line of sight (a corridor's side, met edge on) is no screen
+  const side = new THREE.Mesh(new THREE.BoxGeometry(.1, 4, 3), material), f = LOOK.clone().sub(EYE).setY(0).normalize();
+  side.position.copy(EYE.clone().addScaledVector(f, 1.6).addScaledVector(new THREE.Vector3(-f.z, 0, f.x), 1.1)).setY(2); side.rotation.y = Math.atan2(f.x, f.z); side.updateMatrixWorld(true);
+  v.prepare([side]);
+  assert.equal(emptyWhy(v.evaluate(() => v.depths(pose, 16 / 9, EMPTY_GRID, EMPTY.near + .05)), look, true, true, look), null);
+});
+test('#7980: a shot covered near the lens: the planner films the same subject from another place', async () => {
+  const r = await filmScreened(true);
+  assert.ok(r.on !== null, 'the planner filmed the Soul');
+  assert.ok(r.screens >= 1, 'the planner was told');
+  assert.equal(r.left, null, 'the same subject, from elsewhere: not left');
+  assert.ok(r.whys.includes('cover') && r.whys.at(-1) === '', `covered, then clear: ${[...new Set(r.whys)]}`);
+});
+test('#7980: a shot that stays covered near the lens is left', async () => {
+  const r = await filmScreened(false);
+  assert.ok(r.on !== null && r.left !== null, 'filmed, then left');
+  assert.ok(r.left! - r.on! >= EMPTY.screen && r.left! - r.on! < EMPTY.screen + 1, `left ${(r.left! - r.on!).toFixed(2)} s after it began`);
+  assert.deepEqual([...new Set(r.whys.filter(Boolean))], ['cover']);
+});

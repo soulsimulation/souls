@@ -7,7 +7,11 @@
 // - `wall`: the shot is of no Soul and nearly all of it is wall-like surface within EMPTY.wall m (no sky, no ground,
 //   no depth: a facade filling the frame);
 // - `none` (#7964): no Soul is in view: none spans EMPTY.least of the frame's height inside it and in clear sight (a
-//   high wide over empty ground, a view of a place nobody is in).
+//   high wide over empty ground, a view of a place nobody is in);
+// - `cover` (#7980): the shot is of Souls and a sixth or more of the frame is solid between the lens and its lead, in
+//   the nearer part of the way and facing the lens (an open door, a post, a cabinet beside the Soul): the planner is
+//   asked for another place for the same subject (BroadcastStage.screened), and the shot is left if it is still
+//   covered EMPTY.screen s on.
 // #7964: `hidden` reads the lead's whole body, not its head alone: a grid of points (bodyPoints) of which at least
 // EMPTY.clear are in clear sight, so a nearer solid that covers the body with the head beside it (a speaker on its
 // stand) hides it too.
@@ -17,8 +21,8 @@
 // a kind: it reads depths, lines and where the Souls are.
 // `?empty=keep` measures without leaving (the before arm of a capture).
 
-/** The depth grid (NDC across and up), 5 by 3 over the frame. */
-export const EMPTY_GRID: readonly (readonly [number, number])[] = [-.6, 0, .6].flatMap(y => [-.8, -.4, 0, .4, .8].map(x => [x, y] as const));
+/** The depth grid (NDC across and up), 9 by 7 over the frame (#7980: fine enough to tell a sixth of it). */
+export const EMPTY_GRID: readonly (readonly [number, number])[] = [-.86, -.57, -.29, 0, .29, .57, .86].flatMap(y => [-.89, -.67, -.44, -.22, 0, .22, .44, .67, .89].map(x => [x, y] as const));
 export const EMPTY = {
   /** A surface nearer than this (m), and nearer than `short` of the distance to the look point, is in the lens's way. */
   near: 3, short: .75,
@@ -36,8 +40,14 @@ export const EMPTY = {
   /** #7964: the share of a Soul's body points (bodyPoints) in clear sight for it to be seen, and how many Souls in the
    *  frame are looked for (the largest first). */
   clear: .6, look: 4,
+  /** #7980: a solid in the nearer `short` of the way to the subject, facing the lens (the cosine of its face to the line
+   *  of sight at least `facing`: a side wall met edge on is none), over `cover` of the frame, stands between the lens and
+   *  the subject (a sixth: an open door beside the Soul, a third of the frame's width, read as one in the showcase). */
+  cover: .15, facing: .6,
+  /** #7980: how long a covered shot may stay covered (the planner's time to take another place) before it is left. */
+  screen: 3,
 };
-export type EmptyWhy = 'near' | 'hidden' | 'wall' | 'none';
+export type EmptyWhy = 'near' | 'hidden' | 'wall' | 'none' | 'cover';
 
 /** #7964: points over a body standing at `p`, `height` tall, as the lens at `eye` sees it: head, chest and hips, each at
  *  its middle and a shoulder's width to either side across the line of sight. */
@@ -48,15 +58,24 @@ export function bodyPoints(p: readonly number[], height: number, eye: readonly n
   return out;
 }
 
-/** Why a frame has nothing to see, or null. `depths`: flat `d, ny` per grid point (WorldRenderedVisibility.depths);
- *  `look`: the eye's distance to its look point; `lead`: null for a shot of no Soul, else whether its lead's head is
- *  in the frame and its body in clear sight; `souls` (#7964): whether any Soul is in view (null: not measured). */
-export function emptyWhy(depths: readonly number[], look: number, lead: boolean | null, souls: boolean | null = null): EmptyWhy | null {
-  const n = depths.length / 2;
+/** #7980: the share of the frame a solid between the lens and a subject `subject` m off covers near the lens, facing it
+ *  (`depths` as emptyWhy's). */
+export function coverShare(depths: readonly number[], subject: number): number {
+  const n = depths.length / 3, before = EMPTY.short * subject;
+  let cover = 0;
+  for (let i = 0; i < depths.length; i += 3) if (depths[i] <= before && Math.abs(depths[i + 1]) < EMPTY.floor && depths[i + 2] >= EMPTY.facing) cover++;
+  return n ? cover / n : 0;
+}
+/** Why a frame has nothing to see, or null. `depths`: flat `d, ny, facing` per grid point
+ *  (WorldRenderedVisibility.depths); `look`: the eye's distance to its look point; `lead`: null for a shot of no Soul,
+ *  else whether its lead's head is in the frame and its body in clear sight; `souls` (#7964): whether any Soul is in
+ *  view (null: not measured); `subject` (#7980): the eye's distance to the subject (the look point when none). */
+export function emptyWhy(depths: readonly number[], look: number, lead: boolean | null, souls: boolean | null = null, subject = look): EmptyWhy | null {
+  const n = depths.length / 3;
   if (!n) return lead === false ? 'hidden' : souls === false ? 'none' : null;
   const near = Math.min(EMPTY.near, EMPTY.short * look);
   let close = 0, wall = 0;
-  for (let i = 0; i < depths.length; i += 2) {
+  for (let i = 0; i < depths.length; i += 3) {
     const d = depths[i], ny = depths[i + 1];
     if (d <= near && ny < EMPTY.floor) close++;
     if (d <= EMPTY.wall && Math.abs(ny) < EMPTY.floor) wall++;
@@ -64,6 +83,7 @@ export function emptyWhy(depths: readonly number[], look: number, lead: boolean 
   if (close / n >= EMPTY.nearShare) return 'near';
   if (lead === false) return 'hidden';
   if (lead === null && wall / n >= EMPTY.wallShare) return 'wall';
+  if (lead !== null && coverShare(depths, subject) >= EMPTY.cover) return 'cover';
   return souls === false ? 'none' : null;
 }
 
@@ -81,7 +101,7 @@ export class EmptyWatch {
     if (key !== this.key) { this.key = key; this.since = null; }
     if (!why) { this.since = null; return false; }
     this.since ??= now;
-    return now - this.since >= (why === 'none' ? EMPTY.establish : EMPTY.hold);
+    return now - this.since >= (why === 'none' ? EMPTY.establish : why === 'cover' ? EMPTY.screen : EMPTY.hold);
   }
   reset(): void { this.key = null; this.since = null; this.at = -Infinity; }
 }
