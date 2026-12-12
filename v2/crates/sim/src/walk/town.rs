@@ -4332,11 +4332,8 @@ fn plan_on(
                 link: None,
             });
         }
-        for sq in by.squares {
-            if squares.last() != Some(&sq) {
-                squares.push(sq);
-            }
-        }
+        // The squares the walk crosses, in its order (G3: an edit on one replans it).
+        squares = by.squares;
         (walked_mm, length_mm) = (by.walked, by.length);
     }
     legs.push(Leg {

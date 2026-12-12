@@ -22,6 +22,11 @@ const PATH_WIDTH: i64 = 2_000;
 
 /// The test world's facts, with the footpath across its square when `path` is set.
 fn facts(path: bool) -> String {
+    facts_at(path, 0)
+}
+
+/// The same, the footpath thing placed `dz` mm along z (its line and floor in its own frame).
+fn facts_at(path: bool, dz: i64) -> String {
     let w = testworld::generate(1, 0).expect("the test world");
     if !path {
         return w.text;
@@ -41,7 +46,15 @@ fn facts(path: bool) -> String {
             ("def", Json::Str("testworld-square@1".into())),
             ("ref", Json::Str("testworld-square@1".into())),
             ("parent", Json::Null),
-            ("pose", Json::Arr(vec![Json::Int(0); 4])),
+            (
+                "pose",
+                Json::Arr(vec![
+                    Json::Int(0),
+                    Json::Int(0),
+                    Json::Int(dz),
+                    Json::Int(0),
+                ]),
+            ),
             ("scale_ppm", Json::Int(1_000_000)),
             ("name", Json::Str("the footpath".into())),
             (
@@ -209,4 +222,39 @@ fn a_walker_along_the_path_arrives() {
     assert!(dist(p, b) <= skills::route::AT_GOAL, "at the goal: {p:?}");
     // Some 50 m of its 60 on the path at 1.4 m a second, 20 ticks a second.
     assert!(on >= 500, "{on} ticks on the path");
+}
+
+/// A walkway's line goes where its thing stands, as its floor does: the footpath placed 4 m along z has its graph there.
+#[test]
+fn the_graph_follows_the_things_place() {
+    let im = import_eden::load(&facts_at(true, 4_000)).expect("loads");
+    let (t, nodes) = common::town_of(im, b"souls/walkways-test/1");
+    let lines = sim::routes::walkways::lines_of(&t.tree, nodes["ground"]);
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].0.iter().all(|p| p[1] == PATH_Z + 4_000),
+        "{lines:?}"
+    );
+    assert_eq!(t.map.walkways(&t.tree, nodes["ground"]).counts().0, 55);
+}
+
+/// Two lines that share a corner (a zero-length join) and a start beside the corner: the way is found and ends
+/// (#6525's review: equal ways in once named each other and the way back never ended).
+#[test]
+fn lines_sharing_a_corner_give_a_way() {
+    use sim::routes::walkways::Walkways;
+    let lines = vec![
+        (vec![[0, 0], [10_000, 0]], 2_000),
+        (vec![[10_000, 0], [10_000, 20_000]], 2_000),
+        (
+            vec![[10_000, 20_000], [10_000, 20_000], [10_000, 30_000]],
+            2_000,
+        ),
+    ];
+    let g = Walkways::of(&lines, &|_| true);
+    for from in [[12_000, -2_000], [10_000, -3_000], [-1_000, 1_000]] {
+        let via = g.best(from, [10_000, 32_000]).expect("a way");
+        assert!(via.len() >= 2 && via.len() < 20, "{via:?}");
+        assert_eq!(*via.last().unwrap(), [10_000, 30_000]);
+    }
 }

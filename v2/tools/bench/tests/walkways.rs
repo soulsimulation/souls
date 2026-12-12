@@ -265,6 +265,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
 
     // The walkways, by their entry, each its own line and width.
     let mut ways: Vec<Way> = Vec::new();
+    let mut kinds: Vec<String> = Vec::new();
     let mut by_kind: BTreeMap<String, (usize, f64)> = BTreeMap::new();
     let (mut own_width, mut params_width) = (0, 0);
     for &id in im.nodes.values() {
@@ -315,6 +316,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         e.1 += length(&line);
         let in_graph =
             std::env::var("WALKWAYS_GRAPH").as_deref() != Ok("open") || kind == "eden:footpath";
+        kinds.push(kind.clone());
         ways.push(Way {
             line,
             half: width / 2.0,
@@ -433,6 +435,29 @@ fn how_much_of_a_walk_follows_edens_walkways() {
     };
 
     let index = Ways::new(&ways);
+
+    // The engine's own walkways (#6525): its build time, and how many of its points lie on a pier's or a bridge's line
+    // (the decision keeps them out: only the open ground's walkways).
+    #[allow(clippy::disallowed_methods)]
+    let t0 = std::time::Instant::now();
+    let engine_ways = map.walkways(&im.tree, ground);
+    #[allow(clippy::disallowed_methods)]
+    let built = t0.elapsed();
+    let decks = engine_ways
+        .points()
+        .iter()
+        .filter(|p| {
+            let q = [p[0] as f64, p[1] as f64];
+            ways.iter().zip(&kinds).any(|(y, k)| {
+                k != "eden:footpath" && y.line.windows(2).any(|s| seg_d(q, s[0], s[1]) <= y.half)
+            })
+        })
+        .count();
+    let (points, joins) = engine_ways.counts();
+    eprintln!(
+        "engine walkways: {points} points, {joins} joins, built in {} ms; points on a pier's or a bridge's deck {decks}",
+        built.as_millis()
+    );
 
     // The asks.
     let mut seed = Seed(6524);

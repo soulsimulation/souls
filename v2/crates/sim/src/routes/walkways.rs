@@ -1,8 +1,8 @@
 //! The walkways of the open ground as a graph (#6525, the graph #6576 named): what a walk over the open ground may
 //! follow instead of its straight line.
 //!
-//! - **A walkway** is a thing at the open ground's root laid along a line (its line, field 16, and the line's width,
-//!   field 17, in the ground's frame) that holds a floor with no room: ground cover laid as a line. No kind is named;
+//! - **A walkway** is a thing at the open ground's root laid along a line (its line, field 16, carried by the thing's
+//!   place as its floor is, and the line's width, field 17) that holds a floor with no room: ground cover laid as a line. No kind is named;
 //!   a footpath is one because of what it is, and a thing with a line but no floor (a hedge) is not.
 //! - **The graph**: each line cut every [`CUT`] into points, in the things' id order and each line's own order, so the
 //!   same tree gives the same graph however the map got there (a start, a restart, after edits). A point is kept only
@@ -17,7 +17,7 @@
 //! map's ground changes; it is never written to the log or a checkpoint.
 
 use super::{Hop, Map, Mask, Route, Scratch, Spot};
-use crate::ground::scene::{F_LINE, F_LINE_WIDTH, FLOOR, ROOM};
+use crate::ground::scene::{F_LINE, F_LINE_WIDTH, FLOOR, ROOM, xform_to};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::pose::Vec3;
@@ -121,6 +121,11 @@ impl Walkways {
         (self.points.len(), ends / 2)
     }
 
+    /// Its points, mm, in their numbers' order.
+    pub fn points(&self) -> &[[i64; 2]] {
+        &self.points
+    }
+
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
     }
@@ -185,12 +190,12 @@ impl Walkways {
             }
             for &(v, l) in &self.next[u as usize] {
                 let c2 = c + ON * l;
-                if c2 < cost[v as usize] || (c2 == cost[v as usize] && u < prev[v as usize]) {
-                    if c2 < cost[v as usize] {
-                        heap.push(Reverse((c2, v)));
-                    }
+                // Only a cheaper way rewrites a point's way in: ties keep the first, which the queue's order fixes, so
+                // two points a zero-length join apart never each name the other.
+                if c2 < cost[v as usize] {
                     cost[v as usize] = c2;
                     prev[v as usize] = u;
+                    heap.push(Reverse((c2, v)));
                 }
             }
         }
@@ -251,6 +256,18 @@ pub fn lines_of(tree: &Tree, ground: Id) -> Vec<(Vec<[i64; 2]>, i64)> {
         let Some(line) = line.filter(|l| l.len() >= 2) else {
             continue;
         };
+        // The line where the thing stands now, as its floor is read (a god's move changes only its pose).
+        let Ok(x) = xform_to(tree, c, gh) else {
+            continue;
+        };
+        let line: Option<Vec<[i64; 2]>> = line
+            .iter()
+            .map(|p| {
+                let w = x.point(Vec3::new(p[0] * 1000, 0, p[1] * 1000)).ok()?;
+                Some([w.x.div_euclid(1000), w.z.div_euclid(1000)])
+            })
+            .collect();
+        let Some(line) = line else { continue };
         let kids = tree.children(c).unwrap_or_default();
         let cover = kids.iter().any(|&k| {
             tree.node(k)
