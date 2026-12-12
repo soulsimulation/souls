@@ -3658,7 +3658,14 @@ impl Bodies {
 
     /// Starts the walk of member `key` (activity, body) to its place `to` on `node` ([`Bodies::take_places`]); one
     /// that cannot start (a move holds the member's legs) leaves it off its place. It walks under `by` when given.
-    fn place_walk(&mut self, key: (Id, Id), node: Id, to: Vec3, by: Option<Id>, walked: &mut Vec<(Id, Id)>) {
+    fn place_walk(
+        &mut self,
+        key: (Id, Id),
+        node: Id,
+        to: Vec3,
+        by: Option<Id>,
+        walked: &mut Vec<(Id, Id)>,
+    ) {
         let (activity, body) = key;
         let started = by
             .or_else(|| self.mint.mint().ok())
