@@ -1251,7 +1251,7 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
         built.root.scope(),
     )
     .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
-    let mut geometry = engine.resting_geometry(live.tree(), 0).map_err(refusal)?;
+    let mut geometry = engine.starting_geometry(live.tree(), 0).map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
     }

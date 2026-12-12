@@ -3,7 +3,7 @@
   "kind": "eden:sawhorse",
   "owner": "thing",
   "points": {"side": {"role": "stand", "at_mm": [0, 0, 750], "yaw_mdeg": 180000}},
-  "slots": {"top": {"admits": "thing", "most": 3, "at_mm": [0, 871, 0], "fits_mm": [1900, 600, 560], "stand": "side"}},
+  "slots": {"top": {"admits": "thing", "most": 3, "at_mm": [0, 871, 0], "places_mm": [[-625, 871, 0], [0, 871, 0], [625, 871, 0]], "fits_mm": [1900, 600, 560], "stand": "side"}},
   "geometry": { "bounds_mm": [1976, 871, 876] },
   "forms": {"put_on": {"who": "anyone", "starts": "act", "takes": {"thing": {"type": "thing", "select": {"of": "things", "in": "held", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "held_by_actor", "thing": {"arg": "thing"}}, {"need": "slot_free", "slot": "top"}], "steps": [{"step": "walk_to", "point": "side"}], "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "top", "event": "put_on"}]}, "take_off": {"who": "anyone", "starts": "act", "takes": {"thing": {"type": "thing", "select": {"of": "things", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}}, "needs": [{"need": "hand", "free": true}], "steps": [{"step": "walk_to", "point": "side"}], "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "actor_hand", "event": "taken_off"}]}},
   "motion": { "how": "two_hands" },

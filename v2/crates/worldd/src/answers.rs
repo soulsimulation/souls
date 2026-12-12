@@ -9642,7 +9642,7 @@ pub fn start<S: Storage + 'static>(
                 engine_scope,
             )
             .with_loads(&engine_entries);
-            let mut effects = engine.resting_geometry(world.tree(), body_start)?;
+            let mut effects = engine.starting_geometry(world.tree(), body_start)?;
             for (k, effect) in effects.iter_mut().enumerate() {
                 effect.envelope.sequence = world.version() + k as u64;
             }
@@ -10354,7 +10354,7 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
             name: "kind.invalid",
             detail,
         };
-        let d = defined::read(b, &|_| false).map_err(|(_, why)| no(why))?;
+        let d = defined::read_new(b, &|_| false).map_err(|(_, why)| no(why))?;
         // #7309: its roles make its activity as a start's entry's do, or it is refused by why they do not.
         crate::activity_kinds::activity_kinds(&[(
             replica::world_model::plain(&d.full).to_owned(),
@@ -10991,6 +10991,7 @@ fn edit_checker(
                                         &entries,
                                         copy.tree(),
                                     );
+                                    crate::assembly::placed_in_slots(&mut e, copy.tree());
                                     // A part placed into a bay's slot joins as a Soul's put joins it (racks, lane C).
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,

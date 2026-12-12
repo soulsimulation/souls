@@ -1032,6 +1032,81 @@ pub fn slot_point(tree: &Tree, h: Handle, n: u64) -> Option<Vec3> {
     })
 }
 
+/// #7748: where a thing goes in slot `n` of a thing whose slots field (`F_SLOTS`) is `slots`, as its own pose in the
+/// slot: its offset from the slot's point, µm, and its turn. The world's one choice of a place, for a creator's place, a
+/// Soul's put and a seeded holder alike: the first of the slot's places (its row's places, from its ninth value on, mm
+/// in the thing's frame) that no holder stands at (`taken`, the holders' own offsets); a slot that names none has its
+/// point as its one place. In a slot whose row says what it holds hangs (its seventh value, how far below the place the
+/// middle hangs, mm), the thing hangs by its shorter side, that far below: its depth (+z) turned down, a quarter about
+/// its width; or, when the eighth value is 1, its width (+x) turned down and its depth along the width's line (x to y,
+/// y to z, z to x). `None` when every place is taken, or the slot is not in the field.
+pub fn slot_spot(slots: &Value, n: u64, taken: &[Vec3]) -> Option<(Vec3, Quat)> {
+    let (spots, turn) = slot_spots(slots, n)?;
+    spots
+        .into_iter()
+        .find(|o| !taken.iter().any(|t| same_spot(*t, *o)))
+        .map(|o| (o, turn))
+}
+
+/// Every place of slot `n` as [`slot_spot`] gives one (offsets from the slot's point, µm), with the turn what it holds
+/// is given; `None` when the slot is not in the field. Whether the slot names places or hangs: its row is longer than
+/// six values.
+pub fn slot_spots(slots: &Value, n: u64) -> Option<(Vec<Vec3>, Quat)> {
+    let r = row(slots)
+        .iter()
+        .map(row)
+        .find(|r| r.first().and_then(int) == i64::try_from(n).ok())?;
+    let at = |k: usize| r.get(k).and_then(um);
+    let point = Vec3::new(at(1)?, at(2)?, at(3)?);
+    let drop = r.get(6).and_then(um).unwrap_or(0);
+    let width_down = r.get(7).and_then(int) == Some(1);
+    let places: Vec<Vec3> = match r.get(8..).filter(|p| p.len() >= 3) {
+        Some(p) => p
+            .chunks_exact(3)
+            .map(|c| Some(Vec3::new(um(&c[0])?, um(&c[1])?, um(&c[2])?)))
+            .collect::<Option<_>>()?,
+        None => vec![point],
+    };
+    let turn = match (drop > 0, width_down) {
+        // a third of a turn about (1, 1, 1): x to y, y to z, z to x
+        (true, true) => Quat::new(1 << 29, 1 << 29, 1 << 29, 1 << 29).ok()?,
+        (true, false) => {
+            let [w, _, y, _] = Quat::from_yaw_mdeg(90_000).ok()?.parts();
+            Quat::new(w, y, 0, 0).ok()?
+        }
+        (false, _) => Quat::IDENTITY,
+    };
+    let spots = places
+        .into_iter()
+        .map(|p| Vec3::new(p.x - point.x, p.y - point.y - drop, p.z - point.z))
+        .collect();
+    Some((spots, turn))
+}
+
+/// Within a millimetre on every axis is the same place in a slot.
+pub fn same_spot(a: Vec3, b: Vec3) -> bool {
+    a.apart(b) < 1_000
+}
+
+/// Whether slot `n`'s row names places or says what it holds hangs (#7748): longer than six values.
+pub fn slot_has_places(slots: &Value, n: u64) -> bool {
+    row(slots)
+        .iter()
+        .map(row)
+        .any(|r| r.first().and_then(int) == i64::try_from(n).ok() && r.len() > 6)
+}
+
+/// The own offsets of the things slot `n` of node `h` holds now (#7748: the places [`slot_spot`] counts as taken).
+pub fn slot_holders(tree: &Tree, h: Handle, n: u64) -> Vec<Vec3> {
+    tree.children(h)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|c| tree.node(*c))
+        .filter(|c| c.slot() == Some(n))
+        .filter_map(|c| c.place().map(|p| p.position))
+        .collect()
+}
+
 /// Each slot of node `h` and its point in the frame of its ancestor `frame`, µm (none when it has no slots).
 pub fn slot_points(tree: &Tree, h: Handle, frame: Handle) -> Result<Vec<(u64, Vec3)>, String> {
     let Some(v) = tree.node(h).and_then(|n| n.fields().get(&F_SLOTS).cloned()) else {

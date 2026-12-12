@@ -2102,6 +2102,61 @@ pub fn turned_into_slots(
     }
 }
 
+/// #7748: a creator's place into a slot its holder gives a point stands at the slot's first free place, turned as the
+/// slot hangs what it holds: the world's one choice ([`sim::ground::scene::slot_spot`]), as a Soul's put and a seeded
+/// holder take it. A place that states its own spot in the slot keeps it. The places taken are those of the slot's
+/// holders in `tree` and of things placed into it earlier in the batch; the holder's slots field is the tree's, or the
+/// one its own place in the batch carries.
+pub fn placed_in_slots(edit: &mut replica::edit::Edit, tree: &Tree) {
+    use replica::edit::{Op, Ref};
+    use sim::ground::scene::{F_SLOTS, slot_holders, slot_spot};
+    let mut rows: BTreeMap<u64, replica::encode::Value> = BTreeMap::new();
+    let mut taken: BTreeMap<(Ref, u64), Vec<Vec3>> = BTreeMap::new();
+    for op in &mut edit.ops {
+        let Op::Place {
+            name,
+            parent,
+            at,
+            fields,
+            ..
+        } = op
+        else {
+            continue;
+        };
+        let k = at.slot;
+        if let Some(v) = fields.get(&F_SLOTS) {
+            rows.insert(*name, v.clone());
+        }
+        let Some(k) = k else { continue };
+        if at.position != Vec3::ZERO {
+            continue;
+        }
+        let slots = match parent {
+            Ref::Node(id) => tree
+                .handle(*id)
+                .and_then(|h| tree.node(h))
+                .and_then(|n| n.fields().get(&F_SLOTS).cloned()),
+            Ref::New(n) => rows.get(n).cloned(),
+        };
+        let Some(slots) = slots else { continue };
+        let used = taken.entry((*parent, k)).or_insert_with(|| match parent {
+            Ref::Node(id) => tree
+                .handle(*id)
+                .map(|h| slot_holders(tree, h, k))
+                .unwrap_or_default(),
+            Ref::New(_) => Vec::new(),
+        });
+        let Some((spot, turn)) = slot_spot(&slots, k, used) else {
+            continue;
+        };
+        used.push(spot);
+        at.position = spot;
+        if let Ok(q) = at.orientation.then(turn) {
+            at.orientation = q;
+        }
+    }
+}
+
 /// The changes that set `assembly`'s facts to what they are as `tree` has it (#5374, E209): what its empty places
 /// wait on ([`sim::structure::F_WAITS`], each judged with the joins its plan lists, [`Structure::waits`]), its
 /// braced places ([`sim::structure::F_BRACED`], [`Structure::braced`]) and what keeps each filled place filled
@@ -3939,6 +3994,74 @@ impl Assembly {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #7748: two linens a creator places on one laundry line stand at its first two places, not at its one point, and
+    /// hang from them (the long side down, the top edge at the place); a third keeps its stated spot.
+    #[test]
+    fn things_placed_into_a_slot_of_several_stand_apart_and_hang() {
+        use replica::edit::{Edit, Op, Ref, Spot};
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../content/kinds/fibre/laundry_line.json"
+        );
+        let line = replica::rules::json::parse(&std::fs::read_to_string(path).expect("an entry"))
+            .expect("the entry");
+        let rows = replica::kinds::defined::slots_of(&line).expect("the line's slots");
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let tree = Tree::start(id(1), Name::new("souls:zone").expect("a name"));
+        let spot = |slot, position| Spot {
+            slot,
+            position,
+            orientation: Quat::IDENTITY,
+            support: Support::Slot,
+        };
+        let place = |name, parent, at, fields| Op::Place {
+            name,
+            kind: Name::new("yard:thing").expect("a kind"),
+            parent,
+            at,
+            audience: Audience::Everyone,
+            fields,
+        };
+        let stated = Vec3::new(5_000, 0, 0);
+        let none = BTreeMap::new;
+        let mut edit = Edit {
+            intent: id(2),
+            actor: replica::effects::Actor::World,
+            planned: 0,
+            ops: vec![
+                place(
+                    1,
+                    Ref::Node(id(1)),
+                    spot(None, Vec3::ZERO),
+                    BTreeMap::from([(sim::ground::scene::F_SLOTS, rows)]),
+                ),
+                place(2, Ref::New(1), spot(Some(1), Vec3::ZERO), none()),
+                place(3, Ref::New(1), spot(Some(1), Vec3::ZERO), none()),
+                place(4, Ref::New(1), spot(Some(1), stated), none()),
+            ],
+            claim: None,
+        };
+        placed_in_slots(&mut edit, &tree);
+        let at = |k: usize| match &edit.ops[k] {
+            Op::Place { at, .. } => *at,
+            _ => unreachable!(),
+        };
+        // The line's places are 1794 mm up, its point 1500 mm: what fits it is 400 mm wide and 300 mm deep, so it hangs
+        // by its depth, its width turned down, its middle 200 mm below; its depth runs along the line.
+        assert_eq!(at(1).position, Vec3::new(-600_000, 94_000, 0));
+        assert_eq!(at(2).position, Vec3::new(0, 94_000, 0));
+        assert_eq!(at(3).position, stated);
+        let turn = at(1).orientation;
+        let down = turn.rotate(Vec3::new(200_000, 0, 0)).expect("turned");
+        let along = turn.rotate(Vec3::new(0, 0, 150_000)).expect("turned");
+        assert!(down.y.abs() > 199_000 && down.z.abs() < 1_000, "{down:?}");
+        assert!(
+            along.x.abs() > 149_000 && along.y.abs() < 1_000,
+            "{along:?}"
+        );
+        assert_eq!(at(0).position, Vec3::ZERO);
+    }
 
     /// FOR-FABLE 6: a 2x4 fed west over a beam, its crew in line east of the bay. It is raised, then slid; the carrier
     /// behind walks it in; the one by the bay, who cannot follow, lets go once the part rests on the beam, never

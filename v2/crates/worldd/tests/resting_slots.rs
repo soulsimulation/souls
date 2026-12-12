@@ -75,6 +75,16 @@ fn changes(tree: &mut Tree, header: &Header, cs: Vec<Change>) {
 /// A world with `holder` (an entry of the catalogue, no slot points, or `points` when given) on the ground and a cloth
 /// in its first thing slot `slot`, at the slot's own origin as a creator's place puts it.
 fn world(holder: Json, slot: u64, points: Option<Value>) -> (Tree, Header, Engine, Id, Id) {
+    world_with(holder, slot, points, &[])
+}
+
+/// [`world`], with more kinds defined in it (`more`, entries), as a creator's are.
+fn world_with(
+    holder: Json,
+    slot: u64,
+    points: Option<Value>,
+    more: &[Json],
+) -> (Tree, Header, Engine, Id, Id) {
     let mut im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
     let header = Header::read(&im.log.0).unwrap();
     let ground = im.nodes["ground"];
@@ -83,7 +93,11 @@ fn world(holder: Json, slot: u64, points: Option<Value>) -> (Tree, Header, Engin
     let read =
         [&holder, &cloth()].map(|e| defined::read(e.to_json().as_bytes(), &|_| false).unwrap());
     // Each kind stored as a definition in the world's history, as a creator's kind is: that admits it.
-    for (k, d) in read.iter().enumerate() {
+    let extra: Vec<_> = more
+        .iter()
+        .map(|e| defined::read(e.to_json().as_bytes(), &|_| false).unwrap())
+        .collect();
+    for (k, d) in read.iter().chain(&extra).enumerate() {
         im.rules.kinds.insert(d.full.clone(), d.kind.clone());
         changes(
             &mut im.tree,
@@ -270,4 +284,155 @@ fn a_thing_with_points_of_its_own_keeps_them_and_a_seat_only_thing_gets_none() {
     );
     let bench = json::parse(r#"{"format":"souls-entry/1","kind":"test:bench","owner":"thing","slots":{"seat":{"admits":"body","at_mm":[0,450,0]}}}"#).unwrap();
     assert_eq!(thing_slot_rows(&bench), None);
+}
+
+/// #7748: two cloths seeded at a line's one point, on a line whose slot names a place for each and hangs what it holds,
+/// stand at its first two places at the start, apart and hung (the world's one choice, as a creator's place and a
+/// Soul's put take it); once there, the next start moves nothing.
+#[test]
+fn seeded_things_at_one_point_stand_apart_at_the_slots_places() {
+    let hung = json::parse(r#"{"format":"souls-entry/1","kind":"test:line","owner":"thing","geometry":{"bounds_mm":[3600,1900,50]},"slots":{"line":{"admits":"thing","kinds":["test:cloth"],"most":2,"at_mm":[0,1500,0],"hang":true,"places_mm":[[-600,1794,0],[600,1794,0]],"fits_mm":[400,400,300]}},"motion":{"how":"fixed"}}"#).unwrap();
+    let (mut tree, header, engine, line_id, first) = world(hung, 1, None);
+    let second = Id::new(Scope([97; 16]), 3).unwrap();
+    let cloth_kind = tree
+        .node(tree.handle(first).unwrap())
+        .unwrap()
+        .kind()
+        .clone();
+    changes(
+        &mut tree,
+        &header,
+        vec![Change::Create {
+            node: second,
+            kind: cloth_kind,
+            pose: Pose {
+                frame: Frame {
+                    node: line_id,
+                    slot: Some(1),
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }],
+    );
+    let mut after = tree.frozen();
+    apply(
+        &mut after,
+        &header,
+        engine.starting_geometry(&tree, 0).unwrap(),
+    );
+    let mut at = [first, second].map(|c| standing(&after, c, line_id).unwrap());
+    at.sort_by_key(|p| p.x);
+    assert_eq!(
+        at,
+        [
+            Vec3::new(-600_000, 1_594_000, 0),
+            Vec3::new(600_000, 1_594_000, 0)
+        ],
+        "apart, each hung by its long side, 200 mm below its place"
+    );
+    let turned = after
+        .node(after.handle(first).unwrap())
+        .unwrap()
+        .place()
+        .unwrap()
+        .orientation;
+    assert_ne!(turned, Quat::IDENTITY, "hung, turned about its width");
+    assert!(
+        engine
+            .starting_geometry(&after, 0)
+            .unwrap()
+            .iter()
+            .all(|e| e.envelope.node != first && e.envelope.node != second),
+        "once apart, nothing moves"
+    );
+    // While the world runs (a take, a seating, a lift), the geometry alone: nothing is stood apart then.
+    assert!(
+        engine
+            .resting_geometry(&tree, 0)
+            .unwrap()
+            .iter()
+            .all(|e| e.envelope.node != first && e.envelope.node != second),
+        "only at start"
+    );
+}
+
+/// #7748 (review): a body seated in a body's place is never moved at start, even where the place's row is long (names
+/// places and hangs what it holds, as a row written before the entry check refused that on a body's place): only a
+/// plain thing of the world's rules, holding nothing, is stood apart; a body is left to the judged paths.
+#[test]
+fn a_body_seated_in_a_long_row_is_not_moved_at_start() {
+    let seat = json::parse(r#"{"format":"souls-entry/1","kind":"test:seat","owner":"thing","geometry":{"bounds_mm":[1200,1000,600]},"slots":{"seat":{"admits":"body","at_mm":[0,450,0]},"top":{"admits":"thing","at_mm":[0,900,0]}},"motion":{"how":"fixed"}}"#).unwrap();
+    let n = |v: i64| match u64::try_from(v) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(v.unsigned_abs() - 1),
+    };
+    // Slot 1, the seat, with a long row: a hang of 250 mm by its width, and a place 300 mm across from its point.
+    let rows = Value::Array(vec![
+        Value::Array([1, 0, 450, 0, 0, 1, 250, 1, 300, 450, 0].map(n).to_vec()),
+        Value::Array([2, 0, 900, 0, 0, 1].map(n).to_vec()),
+    ]);
+    // A body's kind, defined in the world as a creator's kind is: its owner a family.
+    let body =
+        json::parse(r#"{"format":"souls-entry/1","kind":"test:sitter","owner":"family"}"#).unwrap();
+    let body_kind = defined::read(body.to_json().as_bytes(), &|_| false)
+        .unwrap()
+        .full;
+    let (mut tree, header, engine, seat_id, _) = world_with(seat, 2, Some(rows), &[body]);
+    let sitter = Id::new(Scope([97; 16]), 4).unwrap();
+    changes(
+        &mut tree,
+        &header,
+        vec![Change::Create {
+            node: sitter,
+            kind: Name::new(&body_kind).unwrap(),
+            pose: Pose {
+                frame: Frame {
+                    node: seat_id,
+                    slot: Some(1),
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }],
+    );
+    assert!(
+        engine
+            .starting_geometry(&tree, 0)
+            .unwrap()
+            .iter()
+            .all(|e| e.envelope.node != sitter),
+        "the seated body keeps its place"
+    );
+}
+
+/// #7748 (review): the new place rules bind a new definition only. A record stored before them (a thing slot of
+/// several at one point, as the line here) keeps its bytes and is still found by the loader and the form runner, while
+/// the same record sent as a new definition is refused by name.
+#[test]
+fn a_kind_stored_before_the_place_rules_is_still_found_and_only_a_new_one_is_refused() {
+    let (tree, ..) = world(line(), 2, None);
+    let full = defined::read(line().to_json().as_bytes(), &|_| false)
+        .unwrap()
+        .full;
+    assert!(
+        defined::kinds_in(&tree).contains_key(&full),
+        "the loader finds it"
+    );
+    assert!(
+        defined::entry_named(&tree, &full).is_some(),
+        "the form runner reads it"
+    );
+    assert_eq!(
+        defined::read_new(line().to_json().as_bytes(), &|_| false)
+            .err()
+            .map(|e| e.0),
+        Some("kind.slot-one-point")
+    );
 }

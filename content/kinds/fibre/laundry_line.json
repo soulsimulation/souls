@@ -6,7 +6,7 @@
     "stand": { "role": "stand", "at_mm": [0, 0, 600], "yaw_mdeg": 180000 }
   },
   "slots": {
-    "line": { "admits": "thing", "kinds": ["eden:camp_linen"], "most": 3, "at_mm": [0, 1500, 0], "fits_mm": [400, 400, 300], "stand": "stand" }
+    "line": { "admits": "thing", "kinds": ["eden:camp_linen"], "most": 3, "at_mm": [0, 1500, 0], "hang": true, "places_mm": [[-600, 1794, 0], [0, 1794, 0], [600, 1794, 0]], "fits_mm": [400, 400, 300], "stand": "stand" }
   },
   "geometry": { "bounds_mm": [3640, 1885, 50] },
   "forms": {

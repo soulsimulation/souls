@@ -228,7 +228,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -267,6 +267,17 @@ export function validateEntry(entry) {
       const reached = (q) => feet.some(f => q[1] - f[1] >= GRIP_BAND_MM[0] && q[1] - f[1] <= GRIP_BAND_MM[1] && Math.hypot(q[0] - f[0], q[2] - f[2]) <= GRIP_REACH_MM);
       if (ok && s.grips_mm.every(clear) && !s.grips_mm.every(reached)) err(`${p}.grips_mm`, `out of reach: each grip ${GRIP_BAND_MM[0]} to ${GRIP_BAND_MM[1]} mm above a point the feet take (the stand point, each hold, the slot's point) and within ${GRIP_REACH_MM} mm across of it`);
     }
+    // #7748: a thing slot of several names a place for each, so what it holds is drawn apart, never in one point
+    // (replica::kinds::defined::slot_places). A slot of one needs none; one of several with a point and none is refused.
+    if (s.admits === 'thing' && isInt(s.most) && s.most > 1 && Array.isArray(s.at_mm) && s.places_mm === undefined) err(`${p}.places_mm`, `kind.slot-one-point: it admits ${s.most} things at one point; name a place for each, [x, y, z] in whole millimetres, ${s.most} of them`);
+    if (s.places_mm !== undefined) {
+      const isPt = (h) => Array.isArray(h) && h.length === 3 && h.every(isInt);
+      const ok = s.admits === 'thing' && isInt(s.most) && s.most > 1 && Array.isArray(s.places_mm) && s.places_mm.length === s.most && s.places_mm.every(isPt);
+      const apart = ok && new Set(s.places_mm.map(q => q.join())).size === s.most;
+      if (!ok || !apart) err(`${p}.places_mm`, `kind.slot-places: a thing slot of several only: one place for each thing it admits (${s.most}), each [x, y, z] in whole millimetres, no two the same`);
+    }
+    // #7748: a thing held in it hangs from its place (a cloth on a line): its long side down, its top edge at the place
+    if (s.hang !== undefined && !(s.hang === true && s.admits === 'thing' && Array.isArray(s.fits_mm))) err(`${p}.hang`, 'kind.slot-hang: a thing slot with fits_mm only: true when what it holds hangs from its place, its top edge there, the longer of the width and depth it fits hanging down');
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
   rows(slots, err);
@@ -734,7 +745,8 @@ export function joinErrors(entry, kinds) {
 function places(entry, points, slots, err) {
   const b = entry.geometry?.bounds_mm;
   const named = [...Object.entries(points).map(([n, v]) => [`points.${n}`, v.at_mm, v.role === 'stand' ? STAND_MARGIN_MM : POINT_MARGIN_MM]),
-    ...Object.entries(slots).map(([n, v]) => [`slots.${n}`, v?.at_mm, POINT_MARGIN_MM])];
+    ...Object.entries(slots).map(([n, v]) => [`slots.${n}`, v?.at_mm, POINT_MARGIN_MM]),
+    ...Object.entries(slots).flatMap(([n, v]) => (Array.isArray(v?.places_mm) ? v.places_mm : []).map((q, k) => [`slots.${n}.places_mm.${k}`, q, POINT_MARGIN_MM]))];
   if (!Array.isArray(b) || b.length !== 3 || !b.every(isInt)) {
     if (Object.values(points).some(v => isObj(v) && v.role !== 'stand') || Object.keys(slots).length) err('geometry.bounds_mm', 'a point or a slot is declared; say the bounds it lies within');
     return;
@@ -743,7 +755,7 @@ function places(entry, points, slots, err) {
   for (const [path, at, margin] of named) {
     if (!Array.isArray(at) || at.length !== 3 || !at.every(isInt)) continue;
     const axis = at.findIndex((v, i) => v < lo[i] - margin || v > hi[i] + margin);
-    if (axis >= 0) err(`${path}.at_mm`, `${'xyz'[axis]} = ${at[axis]} mm is more than ${margin} mm outside the thing's bounds (${lo[axis]} to ${hi[axis]} mm on ${'xyz'[axis]}, in its own frame)`);
+    if (axis >= 0) err(path.includes('.places_mm.') ? path : `${path}.at_mm`, `${'xyz'[axis]} = ${at[axis]} mm is more than ${margin} mm outside the thing's bounds (${lo[axis]} to ${hi[axis]} mm on ${'xyz'[axis]}, in its own frame)`);
   }
 }
 
