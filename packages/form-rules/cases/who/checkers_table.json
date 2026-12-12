@@ -1,0 +1,248 @@
+{
+  "format": "souls-who-cases/1",
+  "about": "Who may leave a side of eden:checkers_table: that side's player may, the other side's player may not.",
+  "cases": [
+    {
+      "name": "checkers_table_leave_dark_by_dark",
+      "act": {
+        "this": "c1",
+        "form": "leave_dark"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "c1": {
+            "kind": "eden:checkers_table",
+            "fields": {
+              "phase": "playing",
+              "turn": "dark"
+            },
+            "links": {
+              "dark": [
+                "b1"
+              ],
+              "light": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes",
+        "who": {
+          "link": "dark"
+        }
+      }
+    },
+    {
+      "name": "checkers_table_leave_dark_by_light",
+      "act": {
+        "this": "c1",
+        "form": "leave_dark"
+      },
+      "state": {
+        "actor": "b2",
+        "nodes": {
+          "c1": {
+            "kind": "eden:checkers_table",
+            "fields": {
+              "phase": "playing",
+              "turn": "dark"
+            },
+            "links": {
+              "dark": [
+                "b1"
+              ],
+              "light": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_permitted",
+        "who": {
+          "link": "dark"
+        }
+      }
+    },
+    {
+      "name": "checkers_table_leave_light_by_light",
+      "act": {
+        "this": "c1",
+        "form": "leave_light"
+      },
+      "state": {
+        "actor": "b2",
+        "nodes": {
+          "c1": {
+            "kind": "eden:checkers_table",
+            "fields": {
+              "phase": "playing",
+              "turn": "dark"
+            },
+            "links": {
+              "dark": [
+                "b1"
+              ],
+              "light": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes",
+        "who": {
+          "link": "light"
+        }
+      }
+    },
+    {
+      "name": "checkers_table_leave_light_by_dark",
+      "act": {
+        "this": "c1",
+        "form": "leave_light"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "c1": {
+            "kind": "eden:checkers_table",
+            "fields": {
+              "phase": "playing",
+              "turn": "dark"
+            },
+            "links": {
+              "dark": [
+                "b1"
+              ],
+              "light": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "not_permitted",
+        "who": {
+          "link": "light"
+        }
+      }
+    }
+  ]
+}
