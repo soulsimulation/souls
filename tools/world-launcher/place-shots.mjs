@@ -20,8 +20,9 @@ import { spawn } from 'node:child_process';
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { setPriority } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { isMain } from '../lib/is-main.mjs';
+import { drawingBrowser } from './drawing-browser.mjs';
 import { snapshotPlaces } from './cutover.mjs';
 
 const SHOT = /^\/v1\/world\/context\/shot\/([0-9a-f]{64})\.webp$/;
@@ -216,10 +217,9 @@ if (isMain(import.meta.url)) {
   const page = opt('page'), out = opt('out'), plan = argv.includes('--plan'), nice = Number(opt('nice'));
   if (!page || !out) { console.error('usage: place-shots.mjs --page <world page URL> --out <data>/place-shots/<slug> [--plan] [--nice <0-19>]'); process.exit(2); }
   if (Number.isInteger(nice) && nice >= 0 && nice <= 19) try { setPriority(nice); } catch { /* not allowed here */ }
-  const { resolvePlaywright, launchArgs, browsersPath } = await import(pathToFileURL(resolve(import.meta.dirname, '../playtest/lib/platform.mjs')).href);
-  browsersPath();
-  const pw = resolvePlaywright({ serverRoot: resolve(import.meta.dirname, '../..') });
-  if (!pw) { console.error('place-shots: Playwright not found (pnpm install --frozen-lockfile)'); process.exit(1); }
-  const r = await makeShots({ page: page.endsWith('/') ? page : `${page}/`, out: resolve(out), chromium: pw.chromium, args: launchArgs().args, plan, log: (s) => console.error(s) });
+  // #7931: the launcher's own Playwright and the Chromium the release installs (drawing-browser.mjs)
+  const { chromium, args } = await drawingBrowser();
+  if (!chromium) { console.error('place-shots: Playwright not found (pnpm install --frozen-lockfile --filter @souls/launcher...)'); process.exit(1); }
+  const r = await makeShots({ page: page.endsWith('/') ? page : `${page}/`, out: resolve(out), chromium, args, plan, log: (s) => console.error(s) });
   console.log(JSON.stringify(r));
 }

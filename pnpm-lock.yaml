@@ -303,7 +303,11 @@ importers:
         specifier: ^22.20.7
         version: 22.20.7
 
-  tools/world-launcher: {}
+  tools/world-launcher:
+    dependencies:
+      playwright:
+        specifier: 1.65.2
+        version: 1.65.2
 
 packages:
 
