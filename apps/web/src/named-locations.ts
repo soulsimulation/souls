@@ -6,6 +6,7 @@
 // `eden:part` by its box (field 108, mm in its own frame) where its node stands. Nothing here draws or moves anything.
 import type { WorldLocation } from './WorldLocations.ts';
 import { placedOf } from './v2-engine/world-state.ts';
+import { KIND_JOINS } from './v2-engine/source/kind-bounds.ts';
 
 /** A node as the stream reader posts it (v2-engine/source/source.ts NodeRec), the fields read here. */
 export type NamedNode = { id: string; kind: string; parent: string | null; slot?: number | null; slots?: number[][]; soul?: string | null;
@@ -18,16 +19,20 @@ export type NamedLocation = WorldLocation & { aliases: readonly string[]; origin
   /** #6572: a listed thing (`listedThing`): its listed row, when loaded, keeps its framing and picture and takes these words. */
   row?: true;
   /** #7927: the imported places of the other rows this one place was named by (`distinctLabels`): their listed rows too. */
-  alsoOrigins?: readonly string[] };
+  alsoOrigins?: readonly string[];
+  /** #7967: what is on here (`placeLife`): the words of each gathering in it (a thing that many may join: its name and
+   *  its kind's, "Party table", "party"), which a search finds it by, and how many Souls are in it now. */
+  doing?: readonly string[]; souls?: number };
 
 const plain = (k: string) => k.split('@')[0];
 /** Lower-case, accents removed: what Explore's search compares (EdenTour.tsx `searchKey`). */
 const key = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase();
 
-/** Whether `loc` is found by `query`: its name, one of its aliases or its description holds the typed words. */
-export function locationMatches(loc: { label: string; aliases?: readonly string[]; what?: string }, query: string): boolean {
+/** Whether `loc` is found by `query`: its name, one of its aliases, its description or what is on there (`doing`) holds
+ *  the typed words. */
+export function locationMatches(loc: { label: string; aliases?: readonly string[]; what?: string; doing?: readonly string[] }, query: string): boolean {
   const q = key(query.trim());
-  return !q || [loc.label, ...(loc.aliases ?? []), loc.what ?? ''].some((w) => key(w).includes(q));
+  return !q || [loc.label, ...(loc.aliases ?? []), loc.what ?? '', ...(loc.doing ?? [])].some((w) => key(w).includes(q));
 }
 
 /** The height (m) a named place stands at: its storey's floor when it names one, else its building's, else its own. */
@@ -122,7 +127,51 @@ export function namedLocations(nodes: ReadonlyMap<string, NamedNode> | null, que
     const loc = namedLocation(nodes, n);
     if (loc) found.push({ loc, n });
   }
-  return distinctLabels(nodes, found).filter((l) => locationMatches(l, query)).sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+  return placeLife(nodes, distinctLabels(nodes, found)).filter((l) => locationMatches(l, query)).sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+}
+
+/** #7967: a gathering is a thing this many bodies or more may join at once (its entry's links from bodies, `KIND_JOINS`):
+ *  a party (13), a shared meal, a card game, a dance floor; not a bench, a bed or a see-saw. */
+export const GATHERING_BODIES = 6;
+const plainKind = (n: NamedNode) => plain(typeof n.fields?.[27] === 'string' ? (n.fields[27] as string) : n.kind);   // an imported thing borrows an entry (field 27)
+/** Where a node stands (m, the world's x and z): a thing where it is placed; a body (placedOf leaves bodies out) at its
+ *  node's own point in its frame's. */
+function standsAt(nodes: ReadonlyMap<string, NamedNode>, n: NamedNode): [number, number] | null {
+  if (!n.soul) { const at = placedOf(nodes, n.id); return at ? [at.p[0], at.p[2]] : null; }
+  if (!n.pos) return null;
+  const up = n.parent ? (nodes.get(n.parent)?.parent === null ? { p: [0, 0, 0], yaw: 0 } : placedOf(nodes, n.parent)) : null;
+  if (!up) return null;
+  const [x, , z] = n.pos.map((v) => v / 1e6) as [number, number, number], c = Math.cos(up.yaw ?? 0), s = Math.sin(up.yaw ?? 0);
+  return [up.p[0] + x * c + z * s, up.p[2] - x * s + z * c];
+}
+/** #7967: what is on in each place, from the stream: the gatherings in it (`GATHERING_BODIES`), as their words, and the
+ *  Souls in it now. A thing or a body counts in the smallest place that holds it (its outline, else within its radius of
+ *  where it is framed), so the Commons is not "on" for every party in it. */
+export function placeLife<L extends NamedLocation>(nodes: ReadonlyMap<string, NamedNode>, locations: readonly L[], joins: Readonly<Record<string, number>> = KIND_JOINS): L[] {
+  const shapes = locations.map((loc) => {
+    const o = nodes.get(loc.id.replace(/^named:/, ''))?.outline;
+    return o && o.length >= 3 ? { o, size: areaOf(o) / 1e6 } : { o: null, size: Math.PI * loc.radius * loc.radius };
+  });
+  const holder = (x: number, z: number) => {
+    let best = -1;
+    for (let i = 0; i < locations.length; i++) {
+      const sh = shapes[i]!, loc = locations[i]!;
+      if (!(sh.o ? inside(sh.o, x, z) : Math.hypot(loc.target[0] - x, loc.target[2] - z) <= loc.radius)) continue;
+      if (best < 0 || sh.size < shapes[best]!.size) best = i;
+    }
+    return best;
+  };
+  const doing = new Map<number, string[]>(), souls = new Map<number, number>();
+  for (const n of nodes.values()) {
+    const kind = plainKind(n), gathering = !n.soul && (joins[kind] ?? 0) >= GATHERING_BODIES;
+    if (!gathering && !n.soul) continue;
+    const at = standsAt(nodes, n), i = at ? holder(at[0], at[1]) : -1;
+    if (i < 0) continue;
+    if (n.soul) { souls.set(i, (souls.get(i) ?? 0) + 1); continue; }
+    const words = [n.creatorNamed ? n.placeName?.trim() : undefined, kind.split(':').pop()!.replace(/_/g, ' ')].filter((w): w is string => !!w);
+    doing.set(i, [...new Set([...(doing.get(i) ?? []), ...words])]);
+  }
+  return locations.map((loc, i) => (doing.has(i) || souls.has(i) ? { ...loc, ...(doing.has(i) ? { doing: doing.get(i)! } : {}), ...(souls.has(i) ? { souls: souls.get(i)! } : {}) } : loc));
 }
 
 /** A point (m, x and z) inside an outline (mm, the world's x and z)? */

@@ -665,13 +665,29 @@ fn e7_a_swing_links_its_swinger_at_the_seat_so_get_off_works_mid_swing_or_after_
 /// order: so both readers give the same changes. The kind is data from the cases; no engine code names it.
 #[test]
 fn i6485_the_turn_passes_to_the_next_member_as_the_reference_cases_say() {
+    let steps = circle_cases("effects/turns.json");
+    assert!(steps >= 30, "{steps} steps");
+}
+
+/// #7943's shared cases (form-rules `cases/effects/held_link.json`): a member who joins the circle again keeps its one
+/// link, the join done with no change, as the reference says; its leave takes that one down.
+#[test]
+fn i7943_a_link_already_held_is_kept_as_the_reference_cases_say() {
+    let steps = circle_cases("effects/held_link.json");
+    assert!(steps >= 5, "{steps} steps");
+}
+
+/// Runs the reference's story-circle cases in `file` (under form-rules `cases/`) on the bench, step by step: each step
+/// done or refused as the reference says, each link type's ends after it as the reference's changes leave them, in
+/// joining order. The number of steps run.
+fn circle_cases(file: &str) -> usize {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
         .join("packages/form-rules/cases");
     let read =
         |p: &Path| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let entry = read(&root.join("kinds/test/story_circle.json"));
-    let doc = parse(&read(&root.join("effects/turns.json"))).expect("JSON");
+    let doc = parse(&read(&root.join(file))).expect("JSON");
     let kind = parse(&entry)
         .expect("JSON")
         .get("kind")
@@ -693,7 +709,7 @@ fn i6485_the_turn_passes_to_the_next_member_as_the_reference_cases_say() {
         }
     };
     let cases = doc.get("cases").and_then(json::Value::arr).expect("cases");
-    assert!(cases.len() >= 3);
+    assert!(!cases.is_empty());
     let mut steps = 0;
     for c in cases {
         let name = c.get("name").and_then(json::Value::str).expect("a name");
@@ -778,7 +794,7 @@ fn i6485_the_turn_passes_to_the_next_member_as_the_reference_cases_say() {
             steps += 1;
         }
     }
-    assert!(steps >= 30, "{steps} steps");
+    steps
 }
 
 #[test]
