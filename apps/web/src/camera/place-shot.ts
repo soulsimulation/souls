@@ -19,12 +19,14 @@ export type PlaceShot = { p: Mut3; target: Mut3; how: 'under' | 'front' | 'aroun
 export const PLACE_SHOT = {
   /** A body's eyes over the floor (m), and the least room kept under a roof or ceiling above the lens. */
   eye: 1.6, headroom: 0.35,
-  /** What a place holds is looked at this far over its floor (a table, a bench, a stand). */
-  contents: 1,
+  /** What a place holds is looked at this far over its floor (a table, a bench, a stand), or this far `over` the top
+   *  of what stands at its middle. */
+  contents: 1, over: 0.15,
   /** A floor is a surface with this much clear height over it; floors are looked for this far under the target. */
   standing: 1.9, below: 6,
-  /** Cover is looked for this far over the floor; it must stand over the middle and over three of four points round
-   *  it, `ring` of the place's radius out (between `ringNear` and `ringFar` m): a sign's or a lamp's cap is no roof. */
+  /** Cover is looked for this far over the floor; it must stand over the floor at three of eight points round the
+   *  middle, `ring` of the place's radius out (between `ringNear` and `ringFar` m), and at three in four of those with
+   *  a floor: a sign's or a lamp's cap is no roof. */
   cover: 9, ring: 0.35, ringNear: 1, ringFar: 1.5,
   /** The eye keeps this far from any solid it walked out to, and is at least `near` from the middle. */
   clearance: 0.5, near: 1.2, step: 0.25, turns: 16,
@@ -66,24 +68,41 @@ function coverOver(probe: SolidProbe, x: number, y: number, z: number, far: numb
 /** The view under a roof or ceiling, or null when the place is not covered (or no eye under it sees it). */
 function underCover(view: PlaceView, probe: SolidProbe, front: V3 | null): PlaceShot | null {
   const c = view.target, r = Math.max(1, view.radius), o = Math.min(PLACE_SHOT.ringFar, Math.max(PLACE_SHOT.ringNear, r * PLACE_SHOT.ring));
-  const ring = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => [c[0] + x * o, c[2] + z * o] as const);
-  // each column's highest floor with cover over it (a flat roof's own top is open to the sky, so it is passed): one at
-  // three of the four round the middle, the floor the lowest of them and the middle's (under a table, the middle may
-  // have none), and the middle covered over it
-  const covered = (x: number, z: number) => floorsUnder(probe, [x, c[1], z]).find((f) => coverOver(probe, x, f + PLACE_SHOT.contents, z) !== null) ?? null;
-  const around = ring.map(([x, z]) => covered(x, z)).filter((y): y is number => y !== null), middle = covered(c[0], c[2]);
-  if (around.length < 3) return null;
-  const floor = Math.min(...around, ...(middle === null ? [] : [middle])), look = floor + PLACE_SHOT.contents, roof = coverOver(probe, c[0], look, c[2]);
-  if (roof === null) return null;
-  const eyeY = Math.max(look, Math.min(floor + PLACE_SHOT.eye, roof - PLACE_SHOT.headroom)), target: Mut3 = [c[0], look, c[2]];
-  // walk out from the middle at eye height, each way round, while the roof is still overhead and no solid is near
+  const ring = Array.from({ length: 8 }, (_, i) => [c[0] + Math.sin(i * Math.PI / 4) * o, c[2] + Math.cos(i * Math.PI / 4) * o] as const);
+  // each column's highest floor with cover over it (a flat roof's own top is open to the sky, so it is passed), and the
+  // cover over that floor (#7962: never what is over the middle, where a table's underside is a hand over the floor).
+  // Covered: three of the columns round the middle and three in four of those with a floor (furniture over a column
+  // leaves it no floor: a market's stalls say nothing either way); the floor the lowest of them and the middle's
+  const covered = (x: number, z: number): { floor: number; roof: number } | 'open' | null => {
+    const floors = floorsUnder(probe, [x, c[1], z]);
+    for (const f of floors) { const roof = coverOver(probe, x, f + PLACE_SHOT.contents, z); if (roof !== null) return { floor: f, roof }; }
+    return floors.length ? 'open' : null;
+  };
+  const columns = ring.map(([x, z]) => covered(x, z)), middle = covered(c[0], c[2]);
+  const around = columns.filter((v): v is { floor: number; roof: number } => v !== null && v !== 'open'), open = columns.filter((v) => v === 'open').length;
+  if (around.length < 3 || open * 3 > around.length) return null;
+  const mid = middle !== null && middle !== 'open' ? [middle.floor] : [];
+  const floor = Math.min(...around.map((v) => v.floor), ...mid), roof = Math.min(...around.map((v) => v.roof));
+  const eyeY = Math.max(floor + PLACE_SHOT.contents, Math.min(floor + PLACE_SHOT.eye, roof - PLACE_SHOT.headroom));
+  // what the middle holds is looked at from over the highest top there under the eye (a table's, past a centrepiece
+  // taller than that: a look under a table's top meets the top first)
+  let look = floor + PLACE_SHOT.contents;
+  for (let y = eyeY, i = 0; i < 4; i++) {
+    const d = probe([c[0], y, c[2]], DOWN, y - floor - 0.02);
+    if (d === null) break;
+    if (y - d + PLACE_SHOT.over < eyeY) { look = Math.max(look, y - d + PLACE_SHOT.over); break; }
+    y -= d + 0.02;
+  }
+  const target: Mut3 = [c[0], look, c[2]], overMiddle = coverOver(probe, c[0], eyeY, c[2], roof - eyeY + 1.5) ?? roof;
+  // walk out from the middle at eye height, each way round, while the roof is still overhead (from what is over the
+  // middle: a market stall's awning, then the hall's roof) and no solid is near
   const away = [view.p[0] - c[0], view.p[2] - c[2]], awayLen = Math.hypot(away[0], away[1]) || 1;
   let best: { p: Mut3; score: number } | null = null;
   for (let i = 0; i < PLACE_SHOT.turns; i++) {
     const a = (i / PLACE_SHOT.turns) * Math.PI * 2, dir: V3 = [Math.sin(a), 0, Math.cos(a)], reach = r * 1.25;
     const start: V3 = [c[0], eyeY, c[2]], wall = probe(start, dir, reach) ?? reach;
     let out = 0;
-    let over = roof;
+    let over = overMiddle;
     for (let s = PLACE_SHOT.step; s <= wall - PLACE_SHOT.clearance; s += PLACE_SHOT.step) {
       const at = add(start, dir, s), down = probe(at, DOWN, eyeY - floor + 0.5), up = coverOver(probe, at[0], eyeY, at[2], roof - eyeY + 1.5);
       // still under the cover, under no lintel (the head of a doorway or a window: the overhead drops at once), not off
@@ -96,7 +115,8 @@ function underCover(view: PlaceView, probe: SolidProbe, front: V3 | null): Place
     }
     if (out < PLACE_SHOT.near) continue;
     const p = add(start, dir, out), line: V3 = [target[0] - p[0], target[1] - p[1], target[2] - p[2]], l = len(line);
-    if (probe(p, [line[0] / l, line[1] / l, line[2] / l], l - 0.3) !== null) continue;
+    // a clear line until the middle's own ring: what stands there (a table's dishes and chairs) is what it holds
+    if (probe(p, [line[0] / l, line[1] / l, line[2] / l], l - o) !== null) continue;
     // the farthest eye frames the most; the thing's front first when it has one, else the side the view was from
     const facing = front ? 2 * (dir[0] * front[0] + dir[2] * front[2]) : 0.3 * (dir[0] * away[0] + dir[2] * away[1]) / awayLen;
     const score = out + facing;
