@@ -418,6 +418,8 @@ importers:
         specifier: ^22.20.7
         version: 22.20.7
 
+  tools/world-launcher: {}
+
 packages:
 
   '@aws-sdk/checksums@3.1002.8':

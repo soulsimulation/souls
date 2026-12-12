@@ -1,6 +1,5 @@
-import { publicAuthEnvironment } from './clerk-public-env.mjs';
-// World processes behind the launcher: one `apps/server/src/main.ts` per world on
-// a free port from a private range, edge minds (no server thinking), dev auth, its own data dir.
+// World processes behind the launcher: one per world, the program its `command` names, on a free port from a private
+// range, with its own data dir.
 // Crashed and wedged children restart with full-jitter backoff, held after too many failures; a stop is final.
 // Lane L1 (LOAD-CONTRACT §4): running worlds are watched (guard()), boots are judged by progress, not a deadline.
 import { spawn, execFileSync } from 'node:child_process';
@@ -8,9 +7,8 @@ import { createServer } from 'node:net';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { cgroupHeadroomMb, memAvailableMb, PREWARM_MB, prewarmBlocked, pssMb, rotateLog } from './production.mjs';
-import { SLUG_RE, isTimeZone, worldIdOf } from './registry.mjs';
+import { SLUG_RE } from './registry.mjs';
 import { GUARD, bootMark, jitterMs, liveWedge, readLive } from './guard.mjs';
-const STRIP_HOOK = 'apps/server/src/strip-cache.mjs'; // lane BOOT2 (defaultCommand, kept for the boot rehearsal until #6561)
 
 /** Printed by a world process started with SIM_STANDBY=1 once its code is loaded (apps/server/src/standby.ts). */
 export const STANDBY_MARK = '[standby] ready';
@@ -843,83 +841,6 @@ export class ChildPool {
     k.status = 'stopped';
   }
   async closeAll() { this.closing = true; this.stopGuard(); await Promise.all([...this.kids.keys()].map((s) => this.stop(s))); }
-}
-
-export const EYES_ENV = ['EDGE_EYES', 'EDGE_EYES_GPU', 'EDGE_EYES_CHROME', 'EDGE_EYES_SOUL_SECONDS', 'EDGE_EYES_GLOBAL_PER_MINUTE', 'EDGE_EYES_TIMEOUT_SECONDS', 'EDGE_EYES_RELOAD_HOURS', 'EDGE_EYES_NICE', 'EDGE_EYES_CPUS', 'EDGE_EYES_CHROME_ARGS', 'PLAYWRIGHT_BROWSERS_PATH', 'SIM_RENDER_LOCK_DIR', 'GOD_LOOK_CHROME', 'EDEN_GOD_GL'];
-
-/** Launcher-only exact world allowlist; the server still checks its own viewer URL and world path.
- *  Unset keeps the legacy env bytes. Empty disables all; enabling members requires EDGE_EYES=world.
- *  Explicit off wins, and excluded children get off so --env-file cannot enable them. */
-function eyesEnv(slug) {
-  const env = Object.fromEntries(EYES_ENV.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
-  const raw = process.env.EDGE_EYES_WORLDS;
-  if (raw === undefined) return env;
-  const tokens = raw.trim() === '' ? [] : raw.split(',').map((s) => s.trim());
-  if (tokens.some((s) => !SLUG_RE.test(s))) throw new Error('EDGE_EYES_WORLDS must be comma-separated exact world slugs');
-  const worlds = new Set(tokens);
-  if (env.EDGE_EYES === 'off' || worlds.size === 0) return { ...env, EDGE_EYES: 'off' };
-  if (env.EDGE_EYES && env.EDGE_EYES !== 'world') throw new Error('EDGE_EYES_WORLDS with a nonempty list requires EDGE_EYES=world or off; explicit viewer URLs are ambiguous');
-  return { ...env, EDGE_EYES: env.EDGE_EYES === 'world' && worlds.has(slug) ? 'world' : 'off' };
-}
-
-/** #6563: no pool runs this any more; it stays only because the release's boot rehearsal
- *  (deploy/ship/host-rehearse.sh) imports it, and goes with that rehearsal (#6561).
- *  The Sim server for one entity world (same env as tools/god-skill/dev-world.mjs).
- *  With `o.auth.envFile` (Clerk, production sign-in) the child reads its Clerk settings from that file by path
- *  (`node --env-file`); dev auth is off and every world shares one account registry, so a person is the same
- *  account in every world. Settings set here win over the file. */
-export function defaultCommand(world, port, o) {
-  const marsWeb = o.marsWebDir ? resolve(o.marsWebDir) : null;
-  const clerk = o.auth?.envFile ? o.auth : null;
-  const env = {
-    PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, LANG: process.env.LANG,
-    // fake minds and no model keys: $0 model spend, always
-    ANTHROPIC_API_KEY: '', TYPESAFE_API_KEY: '', OPENAI_API_KEY: '', BRAIN_MODE: 'fake',
-    WORLD_KEY: world.worldKey ?? world.slug, WORLD_ID: worldIdOf(world), WORLD_SLUG: world.slug, WORLD_NAME: world.name ?? '', ENGINE: 'mars', PORT: String(port), HOST: '127.0.0.1',
-    DEV_AUTH: clerk ? '0' : '1', SEED_NATIVES: '0', DATA_DIR: world.dataDir, PUBLIC_URL: o.publicOrigin, ENABLE_WORLD_ENGINE: '1',
-    WORLD_PATH: `/w/${world.slug}`,
-    // #717: every world of this launcher shares one body-collection store (membership and attribution; bytes stay per world)
-    ...(world.bodyCollectionPath ? { BODY_COLLECTION_PATH: world.bodyCollectionPath } : {}),
-    // The launcher verifies signed-in creators before genesis, then confirms the same principal by claiming.
-    ...(clerk ? { ...publicAuthEnvironment(clerk), AUTH_PROVIDER: 'clerk', ACCOUNT_AUTH_REQUIRED: '1', ACCOUNT_REGISTRY_PATH: clerk.registryPath, CLERK_SATELLITE_DOMAIN: clerk.satellite?.domain ?? '', CLERK_SIGN_IN_URL: clerk.satellite?.signInUrl ?? '', INVITE_REQUIRED: '0', WORLD_OWNER_ID: '' } : {}),
-    // Verified creator or loopback operator account only; user JSON cannot supply this value.
-    ...(world.bornOwner ? { WORLD_OWNER_ID: world.bornOwner } : {}),
-    // anyone signed in may join as a Soul under dev sign-in too (Clerk sets it above; edge minds: config default + production)
-    ...(clerk ? {} : { INVITE_REQUIRED: '0' }),
-    // Native Soul arrival/removal (lifecycle), so a Soul is made exactly as on the live worlds: the agent's create-soul,
-    // and under Clerk the human's approval of it (main's accounts/). Lane P2.
-    SOUL_LIFECYCLE: '1',
-    // Souls fade and are lifted up after an hour without an action (green → yellow → red → beam-up), as on /w/eden (R4-LIVE)
-    EDGE_FADING: '1',
-    // Eyes (apps/server/src/edge/eyes): a Soul's first-person picture. Off unless the launcher's own environment sets EDGE_EYES
-    // (`world` = each world renders its own public page), optionally scoped by EDGE_EYES_WORLDS. The browser path,
-    // GPU mode, budgets and nice level come with it; the allowlist itself is not a server setting.
-    ...eyesEnv(world.slug),
-    // measurement only (lane SLEEP): log the engine state hash at boot and at stop
-    ...(process.env.SIM_BOOT_HASH === '1' ? { SIM_BOOT_HASH: '1' } : {}),
-    // #1649: the zone chosen at creation (recorded by the world's first real-time boot), and the launcher's real-time flag
-    ...(isTimeZone(world.timeZone) ? { WORLD_TIME_ZONE: world.timeZone } : {}),
-    ...(process.env.SIM_REAL_TIME ? { SIM_REAL_TIME: process.env.SIM_REAL_TIME } : {}),
-    // Soul mode of the world's one skill (/SKILL.md) points at the Soul skill (/skill.md) and client (/eden.mjs),
-    // served as is from the published files when the launcher is given them (--soul-skill).
-    ...(o.soulSkillFile && existsSync(o.soulSkillFile) ? { EDGE_SKILL_FILE: resolve(o.soulSkillFile) } : {}),
-    ...(o.soulControllerCliFile && existsSync(o.soulControllerCliFile) ? { EDGE_CONTROLLER_CLI_FILE: resolve(o.soulControllerCliFile) } : {}),
-    ...(o.soulInstructionsFile && existsSync(o.soulInstructionsFile) ? { EDGE_INSTRUCTIONS_FILE: resolve(o.soulInstructionsFile) } : {}),
-    ...(marsWeb && existsSync(marsWeb) ? { MARS_WEB_DIR: marsWeb } : {}),
-    ...(world.templateFile ? { GENESIS_FILE: world.templateFile } : {}),
-    // Travel between worlds (M3): the launcher's loopback relay and this run's site key (docs/sim/TRAVEL.md)
-    ...(o.site?.url && o.site?.key ? { SIM_SITE_URL: o.site.url, SIM_SITE_KEY: o.site.key } : {}),
-    // M4 shared library: one directory per launcher, <data>/library (Gene 2026-10-16 default)
-    ...(o.libraryDir ? { SIM_LIBRARY_DIR: o.libraryDir } : {}),
-    // Y4b co-builder tokens: off unless the launcher runs with --cobuilders (one god per world, Gene 2026-10-16)
-    ...(o.cobuilders ? { SIM_COBUILDERS: '1' } : {}),
-    // Lane P5: V8's compile cache for this release's code (compileCacheDir): a world boots with ~0.4 s less CPU
-    ...(o.compileCache ? { NODE_COMPILE_CACHE: o.compileCache } : {}),
-  };
-  // Lane BOOT2: with the compile cache, the server's TypeScript is stripped once per build, not on every boot (strip-cache.mjs).
-  // The hook is imported only when the release the world runs from (its cwd, o.root) ships it, so a release without it still boots.
-  const strip = o.compileCache && existsSync(join(o.root ?? '.', STRIP_HOOK));
-  return { cmd: process.execPath, args: [...(clerk ? [`--env-file=${resolve(clerk.envFile)}`] : []), ...(strip ? ['--import', `./${STRIP_HOOK}`] : []), 'apps/server/src/main.ts'], env };
 }
 
 /** Lane P5: the directory for world processes' V8 compile cache (NODE_COMPILE_CACHE), one per build under
