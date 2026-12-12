@@ -1,15 +1,17 @@
 //! The walkways of the open ground as a graph (#6525, the graph #6576 named): what a walk over the open ground may
 //! follow instead of its straight line.
 //!
-//! - **A walkway** is a thing at the open ground's root laid along a line (its line, field 16, carried by the thing's
-//!   place as its floor is, and the line's width, field 17) that holds a floor with no room: ground cover laid as a line. No kind is named;
-//!   a footpath is one because of what it is, and a thing with a line but no floor (a hedge) is not.
+//! - **A walkway** is a thing at the open ground's root laid along a line (its line, field 16, carried by the
+//!   thing's place as its floor is, and the line's width, field 17) that holds a floor with no room: ground cover laid
+//!   as a line. No kind is named; a footpath is one because of what it is, and a thing with a line but no floor (a
+//!   hedge) is not.
 //! - **The graph**: each line cut every [`CUT`] into points, in the things' id order and each line's own order, so the
 //!   same tree gives the same graph however the map got there (a start, a restart, after edits). A point is kept only
-//!   within [`NEAR`] of the map's dry open ground ([`Map::spot_near`]), and two kept points of a line are joined across at most
-//!   [`GAP`] of it off that ground (a thing standing on the path is walked round), so a bridge's deck over water, a link
-//!   away from the ground, is never in it. Neighbouring kept points of one line are joined, and points of two lines that lie
-//!   within the sum of their half-widths (where two paths meet).
+//!   within [`NEAR`] of the map's dry open ground ([`Map::spot_near`]). Neighbouring kept points of one line are
+//!   joined across at most [`GAP`] off that ground (a thing standing on the path is walked round), so a deck over
+//!   water reached by links (a bridge's) is never in it; a low deck the ground is cut over as dry cover (a pier's) is
+//!   open ground and stays. Points of two lines that lie within the sum of their half-widths are joined (where two
+//!   paths meet).
 //! - **The best points** ([`Walkways::best`]): one search over the graph from every point within [`REACH`] of the
 //!   start, a metre off the graph weighed [`OFF`] over [`ON`] a metre on it; the walk leaves the graph where its
 //!   weight so far plus the weighed straight rest to the goal is least. Equal weights go by the point's number.

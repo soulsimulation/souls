@@ -541,6 +541,17 @@ sleeps on, and one wandering or walking out starts its hour again.
 `error[E0433]: failed to resolve: use of unresolved module or unlinked crate 'sim'`. The same crate using only
 `replica` compiles. The boundary is a wall.
 
+## Walks by the walkways (#6525)
+
+A walk over the open ground longer than 12 m that crosses no link (no door, stair or shore) may follow the walkways:
+the things laid as ground cover along a line (a footpath). The planner joins their graph at the best point within
+20 m of the start (a metre off a path weighs 1.5 metres on it) and leaves it where that weight plus the rest to the
+goal is least. It takes that way when the whole is at most 1.25 times today's shortest walk and at least half of it
+is on a walkway; otherwise today's route stands, and a walk under 12 m, indoors or across a link is unchanged. The
+path's corners are points on the way (legs with no link), each stretch walked by its own shortest line; a walker
+passes one within 0.3 m, or within 1 m when a body at rest stands nearer it. The rule reads only the map and the
+tree (`sim::routes::walkways`), so a restart and a replay give the same walks.
+
 ## What would quietly break this
 
 - **A body plan in the engine** (legs, two hands, gaze, voice). Four-legged, handless or many-armed bodies need a
