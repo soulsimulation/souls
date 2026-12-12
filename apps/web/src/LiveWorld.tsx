@@ -137,7 +137,7 @@ import {entityId} from './v2-engine/entity-id.ts';
 import { composeVisibleViewport, viewportNote, visibleViewport, type ViewportInsets } from './WorldViewport.ts';
 import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, type LabelBox, type LabelOffset } from './WorldLabels.ts';
 import { DrawnHeads, FLOATER_GAP, tagPlace } from './WorldTagAnchor.ts';
-import { cardLook, fadeCard, TAG_SHOWN_MIN } from './WorldCardSight.ts';
+import { cardLook, cardRevealed, fadeCard, TAG_SHOWN_MIN } from './WorldCardSight.ts';
 import {projectSpeechAnchors,type SpeechAnchorPoint} from './WorldSpeechAnchors.ts';
 import {bubbleLift,bubbleShows,paintSpeakingDot,speakingClock,speakingNow} from './dialogue-speaking.ts';
 import {WorldGames} from './WorldGames.ts';
@@ -485,6 +485,17 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     const placeShotFor=(view:{p:readonly number[];target:readonly number[];radius:number},thing:string|null):PlaceShot=>{
       const t=[view.target[0],view.target[1],view.target[2]] as const,roots=worldCameraRenderRoots(geometry.group,[],[planting?.group,connectedDressing?.group,expansion?.group,entityLayer.active?entityLayer.group:null]);
       const probe=drawnSolidProbe(roots,t,Math.max(12,view.radius*2.5+4));return placeShot({p:[view.p[0],view.p[1],view.p[2]],target:t,radius:view.radius},probe,thing?thingFrontOf(thing):null);};
+    // #7962: a place far from the camera may not be drawn yet when it is picked (a phone draws less of the far world): its
+    // shot is taken again as the world round it draws, for ten seconds, until a person moves the camera or it is moved
+    let placeRetake:ReturnType<typeof setTimeout>|undefined;const stopRetake=()=>clearTimeout(placeRetake);
+    for(const type of ['pointerdown','wheel','keydown'])renderer.domElement.addEventListener(type,stopRetake,{signal:abort.signal});
+    const placeLocation=(listed:WorldLocation,thing:string|null,left=20)=>{
+      stopRetake();const view=placeShotFor(listed,thing);
+      framing.place(camera,()=>controls,view,()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},()=>{rts.release();navigation?.release();});
+      const set=camera.position.clone(),moved=(a:readonly number[],b:readonly number[])=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])>.25;
+      const again=()=>{if(abort.signal.aborted||camera.position.distanceTo(set)>.5)return;const next=placeShotFor(listed,thing);
+        if(next.how!==view.how||moved(next.p,view.p)||moved(next.target,view.target))placeLocation(listed,thing,left-1);else if(--left>0)placeRetake=setTimeout(again,500);};
+      if(left>0)placeRetake=setTimeout(again,500);};
     const rts=new WorldRtsCamera(renderer.domElement,camera,{arrived:()=>hapticTick(),controls:()=>controls,mode:()=>context.current.cameraMode,takeOver:()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;if(!navigation?.sync(true))navigation?.release(false);context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},scene:()=>scene,pickRoots:()=>[floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],focusAt:(x,y)=>{const target=hover.pick(x,y);if(target){inspectHover(target);const c=target.point.toArray(),shot=target.kind==='soul'?null:placeShotFor({p:camera.position.toArray(),target:c,radius:target.radius},target.kind==='object'?target.id:null);return {center:target.point,radius:target.radius,...(shot&&(shot.how==='under'||shot.how==='front')?{shot}:{})};}return null;},
       // #7925: a double-click on a roof (or on what stands under one) is a fly under it, at eye height
       shotAt:point=>{const shot=placeShotFor({p:camera.position.toArray(),target:[point.x,point.y+.05,point.z],radius:3},null);return shot.how==='under'?shot:null;},enabled:()=>!(context.current.cameraMode==='manual'&&context.current.manualNavigation==='free'),
@@ -669,7 +680,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         // a searched listing (the context's) gets those its query finds, an unsearched one all of them (Explore filters)
         const named=past.current?[]:namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,!expansion&&entityLayer.active?contextViews.page()?.query??'':'');
         return withNamed(named,listed);},
-      frameLocation:id=>{if(initialGate?.snapshot().stage!=='ready')return false;const listed=controlsApi.current?.locations().find(p=>p.id===id);if(!listed)return false;const view=placeShotFor(listed,/^(?:context|named):/.test(id)?id.slice(id.indexOf(':')+1):null);framing.place(camera,()=>controls,view,()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},()=>{rts.release();navigation?.release();});return true;},
+      frameLocation:id=>{if(initialGate?.snapshot().stage!=='ready')return false;const listed=controlsApi.current?.locations().find(p=>p.id===id);if(!listed)return false;placeLocation(listed,/^(?:context|named):/.test(id)?id.slice(id.indexOf(':')+1):null);return true;},
       locationPreview:id=>{if(id.startsWith('context:'))return contextViews.picture(id);if(initialGate?.snapshot().stage!=='ready')return Promise.resolve(null);const location=controlsApi.current?.locations().find(p=>p.id===id);if(!location)return Promise.resolve(null);return location.regionId?placePreviews.captureLocation(location,sceneKey??''):placePreviews.capture(id as WorldPlaceId);},
       framePlace: place => {const view=worldPlaceView(place);if(!view||!expansion||past.current)return false;framing.place(camera,()=>controls,view,()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},()=>{rts.release();navigation?.release();});return true;},
       releaseInput: () => {rts.release();navigation?.release();},
@@ -1187,6 +1198,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         const fb = drawnBody?.family === 'floater' ? floaterBody(drawnBody) : null, lift = fb ? fb.hoverHeight + fb.radius + 0.15 : 2.05;
         if((refresh||!soulAvatars.images.has(soul.id))&&!eyes&&!soul.profilePhoto&&soulAvatars.wanted.has(soul.id))void portraits.capture(soul.id,JSON.stringify([drawnBody,soul.entityId]),people?.bodyObject(soul.entityId)??floaters.object(soul.entityId)??standIns.getObjectByName(soul.entityId)??null,drawnBody?.family==='floater',now);
         const l = labelFor(soul);
+        // #7966: the followed look (outline, doing and card lines, full strength) is Follow's and the free camera's; in
+        // Broadcast a Soul still selected from a Follow just left wears an ordinary tag (cardRevealed)
+        const picked = soul.id === soulId && viewing !== 'broadcast';
         // 24 Nov: a seated body's plate sits over its head (seatedPlate): under it, side by side on a bench, it lay on the
         // next Soul's legs and its own floated a metre below its body. Its speech bubble then stands on the plate.
         const sat = fb ? null : seatedPlate(at.entities[soul.entityId]?.activity, at.entities[soul.entityId]?.state?.seatHeight);
@@ -1208,16 +1222,16 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           const doing = past.current ? activityWords(activity,soul.id) : away ?? doingText(soul.doing,activity,soul.id);
           const card = cardText(cards.get(soul.id));
           const hovered = hover.hoveredSoul === soul.id;   // #1645: hovering shows the doing here, under the body, not in a bubble above
-          const text = `${soul.name}|${doing}|${card}|${soul.id === soulId||groupSelection.has(soul.id)}|${hovered}`;
+          const text = `${soul.name}|${doing}|${card}|${picked||groupSelection.has(soul.id)}|${hovered}`;
           if (text !== l.text) {
             l.text = text; l.name.textContent = soul.name; l.line.textContent = clip(doing, 200); l.line.title = doing; l.card.textContent = clip(card, 48);
-            l.line.style.display = doing && (soul.id===soulId||!!away||hovered) ? DOING_DISPLAY : 'none'; l.card.style.display = card && soul.id===soulId ? '' : 'none';
-            (l.obj.element as HTMLElement).style.outline = soul.id === soulId||groupSelection.has(soul.id) ? '2px solid #ffd34d' : 'none';
+            l.line.style.display = doing && (picked||!!away||hovered) ? DOING_DISPLAY : 'none'; l.card.style.display = card && picked ? '' : 'none';
+            (l.obj.element as HTMLElement).style.outline = picked||groupSelection.has(soul.id) ? '2px solid #ffd34d' : 'none';
           }
         }
         if (soul.id === soulId) { focus = spot.set(pos[0], pos[1], pos[2]); focusRiding = at.entities[soul.entityId]?.activity === 'ride' || !!ridingCarrier(pos, rideCarriers); }
         const depth = cardOffset.set(pos[0] - eye.x, pos[1] - eye.y, pos[2] - eye.z).dot(cardForward);
-        const look = cardLook({ mine: owned.has(soul.id), revealed: soul.id === soulId || groupSelection.has(soul.id) || hover.hoveredSoul === soul.id,
+        const look = cardLook({ mine: owned.has(soul.id), revealed: cardRevealed({ selected: soul.id === soulId, grouped: groupSelection.has(soul.id), hovered: hover.hoveredSoul === soul.id, broadcast: viewing === 'broadcast' }),
           state: past.current ? null : soul.body?.state, speaking: cardSpeakers.has(soul.id), distance: cardOffset.length(), height: eye.y - pos[1], depth, focusDepth, occluded: l.occluded });
         const shown = fadeCard(l.shown, look.opacity, step), el = l.obj.element as HTMLElement;
         if (shown !== l.shown) { l.shown = shown; el.style.opacity = shown.toFixed(2); el.style.pointerEvents = shown > 0.3 ? 'auto' : 'none'; }
@@ -1534,6 +1548,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
     frame=requestAnimationFrame(animate);  // the first shader uploads/draw get their own task after React's mount
 
     return () => {
+      stopRetake();
       releaseTexturePreparation();
       releaseAssetLoader();
       releaseDownloads();

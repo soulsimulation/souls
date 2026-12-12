@@ -166,3 +166,24 @@ test('#7927: a description that only repeats an internal name is not shown', () 
   assert.equal(at('Where the films are shown.'), 'Where the films are shown.');
   assert.equal(internalWhat('film room', ['street-notice-board-noticeboard-1']), false);
 });
+
+// #7967: a search finds a place by what is on there: a gathering in it (a thing many may join, by its entry's links)
+test('a gathering\'s words find the smallest place that holds it, and Souls in a place are counted there', async () => {
+  const { placeLife } = await import('./named-locations.ts');
+  const w = world();
+  // a court (10 by 10 m) inside a big green (100 by 100 m); a party table under a pavilion in the court; a bench beside it
+  w.set('green', n('green', 'eden:place@1', 'ground', [0, 0, 0], { placeName: 'Village Green', outline: [[-50000, -50000], [50000, -50000], [50000, 50000], [-50000, 50000]] }));
+  w.set('court', n('court', 'eden:place@1', 'ground', [0, 0, 0], { placeName: 'Pergola Court', outline: [[0, 0], [10000, 0], [10000, 10000], [0, 10000]] }));
+  w.set('pavilion', n('pavilion', 'eden:pavilion@1', 'ground', [5e6, 0, 5e6]));
+  w.set('party', n('party', 'eden:party@3', 'pavilion', [0, 0, 0], { placeName: 'Party table' }));
+  w.set('bench', n('bench', 'eden:bench@1', 'ground', [-20e6, 0, 0], { placeName: 'East bench' }));
+  w.set('ada', n('ada', 'eden:humanoid@1', 'ground', [2e6, 0, 3e6], { soul: 's-ada', creatorNamed: undefined }));
+  const joins = { 'eden:party': 13, 'eden:bench': 3 };
+  const places = placeLife(w, namedLocations(w), joins);
+  const court = places.find((l) => l.label === 'Pergola Court'), green = places.find((l) => l.label === 'Village Green');
+  assert.deepEqual(court?.doing, ['Party table', 'party'], 'the party, by its name and its kind\'s');
+  assert.equal(court?.souls, 1, 'Ada stands in the court');
+  assert.equal(green?.doing, undefined, 'the green around it is not "on" for it, nor for a bench (three may sit: no gathering)');
+  assert.equal(locationMatches(court!, 'party'), true);
+  assert.equal(locationMatches(green!, 'party'), false);
+});

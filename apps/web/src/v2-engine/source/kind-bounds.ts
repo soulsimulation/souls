@@ -16,3 +16,7 @@ export const KIND_STATE_URL: string | null = null;
  *  a seat. Public stream slot coordinates take precedence over these entry coordinates when present. */
 export type BodySlot = { row: number[]; posture: 'stand' | 'sit' | 'lie' };
 export const KIND_SLOTS: Record<string, BodySlot[]> = {};
+// #7967: how many bodies may join a content kind's thing at once (the `most` of its links from bodies, summed), by kind
+// name, for the kinds more than one may join: Explore lists a place holding one that many join as a gathering
+// (named-locations.ts). The build fills it, as it does the sizes.
+export const KIND_JOINS: Record<string, number> = {};

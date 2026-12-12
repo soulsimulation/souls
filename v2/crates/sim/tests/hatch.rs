@@ -334,6 +334,155 @@ fn a4_the_hatch_uses_in_the_kit_are_counted() {
     );
 }
 
+/// A position from rows of eight characters, the eighth rank first: `PNBRQK` white, lower case black, `.` empty.
+fn position(rows: [&str; 8]) -> Vec<(u64, u64)> {
+    let mut pieces = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        for (f, c) in row.chars().enumerate() {
+            let Some(p) = "pnbrqk".find(c.to_ascii_lowercase()) else {
+                continue;
+            };
+            let black = if c.is_ascii_lowercase() { 8 } else { 0 };
+            pieces.push((((7 - i) * 8 + f) as u64, p as u64 + 1 + black));
+        }
+    }
+    pieces.sort();
+    pieces
+}
+
+/// #7974: a legal castle, either way and either colour, is accepted within the table's own budget, from the opening,
+/// from the rehearsal's game (the move it refused `hatch-over-budget`) and from a crowded middlegame; the rook lands
+/// beside the king and the side's castling bits are cleared. A castle through or out of check, onto an attacked
+/// square, after the rook has moved or with a piece between is refused `hatch-said-no` by its `why`.
+#[test]
+fn i7974_a_legal_castle_fits_the_budget_and_an_illegal_one_is_refused_by_name() {
+    let entry = chess_table();
+    let module = |form| {
+        let hatch = bind_hatch(&entry, form)
+            .unwrap()
+            .expect("the move has a hatch");
+        let loaded = Loaded::load(CHESS, &hatch.module).expect("the check loads by its hash");
+        (hatch, loaded)
+    };
+    let (white, black) = (module("move_white"), module("move_black"));
+    let castle = |pieces: &[(u64, u64)], turn: u64, castling: u64, from: u64, to: u64| {
+        let (hatch, loaded) = if turn == 0 { &white } else { &black };
+        run_hatch(
+            hatch,
+            loaded,
+            &entry,
+            &case(pieces, turn, 64, castling, (from, to, 0)),
+        )
+    };
+    let positions = [
+        (
+            "opening",
+            position([
+                "r...k..r", "pppppppp", "........", "........", "........", "........", "PPPPPPPP",
+                "R...K..R",
+            ]),
+        ),
+        (
+            "rehearsal",
+            position([
+                "r...k..r", "..ppbppp", "p.n..n..", ".p..p...", "....P...", ".BNP.N..", "PPP..PPP",
+                "R...K..R",
+            ]),
+        ),
+        (
+            "crowded middlegame",
+            position([
+                "r...k..r", "ppqbbppp", "..nppn..", "........", "..BPP...", "..N..N..", "PPQB.PPP",
+                "R...K..R",
+            ]),
+        ),
+    ];
+    // (turn, from, to, the rook's corner, where it lands, the castling bits left).
+    let ways = [
+        (0, 4, 6, 7, 5, 12),
+        (0, 4, 2, 0, 3, 12),
+        (1, 60, 62, 63, 61, 3),
+        (1, 60, 58, 56, 59, 3),
+    ];
+    let mut most = 0;
+    for (name, pieces) in &positions {
+        for (turn, from, to, corner, lands, left) in ways {
+            let v = castle(pieces, turn, 15, from, to)
+                .unwrap_or_else(|r| panic!("{name} {from}-{to}: refused {}", r.name));
+            assert!(v.yes, "{name} {from}-{to} is legal");
+            assert!(
+                v.steps <= white.0.steps_most,
+                "{name} {from}-{to}: {} steps",
+                v.steps
+            );
+            most = most.max(v.steps);
+            let at = |s: u64| match &v.sets[0].1 {
+                V::Array(ps) => ps.iter().find_map(|p| match p {
+                    V::Map(m) if m.get(&1) == Some(&V::Uint(s)) => m.get(&2).cloned(),
+                    _ => None,
+                }),
+                other => panic!("pieces: {other:?}"),
+            };
+            let side = 8 * turn;
+            assert_eq!(
+                (at(to), at(lands), at(from), at(corner)),
+                (Some(V::Uint(6 + side)), Some(V::Uint(4 + side)), None, None),
+                "{name} {from}-{to}"
+            );
+            assert_eq!(
+                v.sets[2].1,
+                V::Uint(left),
+                "{name} {from}-{to}: castling bits"
+            );
+        }
+    }
+
+    let open = position([
+        "r...k..r", "pppppppp", "........", "........", "........", "........", "PPPPPPPP",
+        "R...K..R",
+    ]);
+    // The opening's castling position with squares emptied and pieces added.
+    let edited = |empty: &[u64], add: &[(u64, u64)]| {
+        let mut p: Vec<(u64, u64)> = open
+            .iter()
+            .copied()
+            .filter(|(s, _)| !empty.contains(s))
+            .collect();
+        p.extend_from_slice(add);
+        p.sort();
+        p
+    };
+    // A black bishop on c4, e2 open, strikes f1, the square the king passes; on b4, d2 open, it checks e1. A black
+    // knight on h3 strikes g1, where the king would land. A white bishop on f1 stands between.
+    let through = edited(&[12], &[(26, 11)]);
+    let checked = edited(&[11], &[(25, 11)]);
+    let onto = edited(&[], &[(23, 10)]);
+    let between = edited(&[], &[(5, 3)]);
+    let illegal = [
+        ("through check", &through, 0, 15, 4, 6),
+        ("out of check", &checked, 0, 15, 4, 6),
+        ("onto an attacked square", &onto, 0, 15, 4, 6),
+        ("the king-side rook has moved", &open, 0, 14, 4, 6),
+        ("the queen-side rook has moved", &open, 1, 7, 60, 58),
+        ("a bishop between", &between, 0, 15, 4, 6),
+    ];
+    for (why, pieces, turn, castling, from, to) in illegal {
+        let v = castle(pieces, turn, castling, from, to)
+            .unwrap_or_else(|r| panic!("{why}: refused {}", r.name));
+        assert!(!v.yes && v.sets.is_empty(), "{why}: refused");
+    }
+    let refused = hatch_no(&white.0);
+    assert_eq!(
+        (refused.name, refused.detail.as_str()),
+        ("hatch-said-no", "why_chess")
+    );
+    println!(
+        "castles both ways, both colours, from {} positions: at most {most} of {} steps",
+        positions.len(),
+        white.0.steps_most
+    );
+}
+
 /// A module of one section each of `sections`: `(id, contents)`, the size written here.
 fn sections(sections: &[(u8, &[u8])]) -> Vec<u8> {
     let mut m = Vec::new();

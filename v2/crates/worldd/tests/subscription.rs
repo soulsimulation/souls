@@ -1497,14 +1497,21 @@ fn speech_with(
     }
     let mut runs = Vec::new();
     let mut spent = std::time::Duration::ZERO;
-    let roles: Vec<RoleLink> = [LECTERN, AUDIENCE]
-        .map(|r| RoleLink {
-            ty: Name::new(r).expect("a name"),
-            soul: false,
-            on: "eden:hall_lecture".into(),
-            most: None,
-        })
-        .into();
+    let roles: Vec<RoleLink> = [
+        (LECTERN, "eden:hall_lecture"),
+        (AUDIENCE, "eden:hall_lecture"),
+        (LECTERN, "eden:screen_lecture"),
+        (AUDIENCE, "eden:screen_lecture"),
+        (HOST, "eden:party"),
+        (GUEST, "eden:party"),
+    ]
+    .map(|(r, on)| RoleLink {
+        ty: Name::new(r).expect("a name"),
+        soul: false,
+        on: on.into(),
+        most: None,
+    })
+    .into();
     for replay in [false, true] {
         let mut hub = Hub::with_words(store.clone());
         hub.roles(&roles);
@@ -1564,6 +1571,9 @@ const SAY: u64 = worldd::words::SAY_REACH_MM;
 /// A lecture's role links on its thing (`content/kinds/hall/lecture.json`), as the world's activity kinds give them.
 const LECTERN: &str = "eden:speaker";
 const AUDIENCE: &str = "eden:listener";
+/// A party's role links on its thing (`content/kinds/celebration/party.json`).
+const HOST: &str = "eden:host";
+const GUEST: &str = "eden:guest";
 const M: i64 = 1_000_000;
 
 fn words(lines: &[(String, Option<u64>)]) -> Vec<&str> {
@@ -1739,6 +1749,68 @@ fn i5880_a_pending_askers_say_reaches_someone_near() {
         Step::Say(asker, "shall we dance", SAY, None),
     ]);
     assert_eq!(words(&got[&near]), ["shall we dance"]);
+}
+
+/// #7992, as a screen lecture holds it: its listener seated 9 m from the lectern hears the speaker there (the circle,
+/// #5880). Once the speaker steps down (its role link let go) it is in no circle, and its say is heard by distance
+/// alone, the say's reach of 5 m: by a listener 4 m away and not by the one 9 m away. Before #7992 was read this
+/// looked like a role cutting off hearing; it is #5880's rule.
+#[test]
+fn i7992_a_lecture_is_heard_from_its_lectern_and_by_distance_once_its_speaker_steps_down() {
+    let (speaker, near, far, lecture) = (id(10), id(11), id(12), id(50));
+    let got = speech(vec![
+        Step::Thing(lecture, "eden:screen_lecture"),
+        Step::Stand(speaker, 0),
+        Step::Stand(near, 4 * M),
+        Step::Stand(far, 9 * M),
+        Step::Role(id(60), speaker, lecture, LECTERN),
+        Step::Role(id(61), near, lecture, AUDIENCE),
+        Step::Role(id(62), far, lecture, AUDIENCE),
+        Step::SayNear(speaker, "welcome, everyone", vec![speaker, near]),
+        Step::Leave(id(60), lecture),
+        Step::SayNear(speaker, "thank you for coming", vec![speaker, near]),
+    ]);
+    assert_eq!(
+        words(&got[&far]),
+        ["welcome, everyone"],
+        "9 m away: the lectern reaches it, the speaker beside it no longer does"
+    );
+    assert_eq!(
+        words(&got[&near]),
+        ["welcome, everyone", "thank you for coming"],
+        "4 m away: heard at the lectern and by distance after"
+    );
+}
+
+/// #7992 at a party table: a guest who leaves its role and stays 2 m from the host does not overhear the host's say to
+/// the guest still at the table (no overhearing, #5880), and its own say is heard by distance: by the host 2 m away,
+/// not by the guest 6 m away.
+#[test]
+fn i7992_one_who_leaves_its_role_does_not_overhear_and_is_heard_by_distance() {
+    let (host, guest, left, party) = (id(10), id(11), id(12), id(50));
+    let got = speech(vec![
+        Step::Thing(party, "eden:party"),
+        Step::Stand(host, 0),
+        Step::Stand(guest, 4 * M),
+        Step::Stand(left, -2 * M),
+        Step::Role(id(60), host, party, HOST),
+        Step::Role(id(61), guest, party, GUEST),
+        Step::Role(id(62), left, party, GUEST),
+        Step::Leave(id(62), party),
+        Step::SayNear(host, "more cake", vec![host, guest, left]),
+        Step::SayNear(left, "I'll be off", vec![left, host]),
+    ]);
+    assert_eq!(words(&got[&guest]), ["more cake"]);
+    assert_eq!(
+        words(&got[&left]),
+        ["I'll be off"],
+        "2 m away, no longer a member: no overhearing"
+    );
+    assert_eq!(
+        words(&got[&host]),
+        ["more cake", "I'll be off"],
+        "its say is heard by distance"
+    );
 }
 
 /// #5880 A5: a speaker in two activities is heard by the members of both, and by no one else.

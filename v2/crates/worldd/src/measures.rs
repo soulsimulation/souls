@@ -805,6 +805,8 @@ impl EditChecks {
 /// lines the clock queued for the printer, printed, and dropped because the queue was full or the printer gone (the
 /// clock never waits for it). One per process, written by the clock and the printer threads.
 pub struct Audit {
+    /// The lines the queue holds (`answers::Config::audit_lines`).
+    limit: AtomicU64,
     passes: AtomicU64,
     cut: AtomicU64,
     sent: AtomicU64,
@@ -850,6 +852,7 @@ impl Sunk {
 
 /// This process's auditor.
 pub static AUDIT: Audit = Audit {
+    limit: AtomicU64::new(crate::answers::AUDIT_LINES as u64),
     passes: AtomicU64::new(0),
     cut: AtomicU64::new(0),
     sent: AtomicU64::new(0),
@@ -858,6 +861,16 @@ pub static AUDIT: Audit = Audit {
 };
 
 impl Audit {
+    /// The world's start: the lines its printer's queue holds.
+    pub fn limit(&self, lines: usize) {
+        self.limit.store(lines as u64, Ordering::Relaxed);
+    }
+
+    /// The lines the queue holds.
+    pub fn limit_now(&self) -> u64 {
+        self.limit.load(Ordering::Relaxed)
+    }
+
     /// Clock thread: a slice ended, cut short by time or not, with the auditor's passes so far.
     pub fn slice(&self, cut: bool, passes: u64) {
         self.passes.store(passes, Ordering::Relaxed);
@@ -895,7 +908,7 @@ impl Audit {
             "{{\"passes\":{},\"cut_slices\":{},\"limit\":{},\"queued\":{},\"printed\":{printed},\"dropped\":{}}}",
             self.passes.load(Ordering::Relaxed),
             self.cut.load(Ordering::Relaxed),
-            crate::answers::AUDIT_LINES,
+            self.limit_now(),
             self.sent.load(Ordering::Relaxed).saturating_sub(printed),
             self.drops()
         );
