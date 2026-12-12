@@ -1,0 +1,167 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:notice_board take_notice (#7902; its forms are the pin board's, #7194): the town calendar's notice board holds a counted stack of blank notices, 24 at most; taking one needs a blank left (says no_blanks) and a free hand, and makes a blank eden:calendar_entry in that hand.",
+ "cases": [
+  {
+   "name": "take_notice_every_need_met",
+   "act": {
+    "this": "p1",
+    "form": "take_notice"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "p1": {
+      "kind": "eden:notice_board",
+      "fields": {
+       "blanks": 24
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1350,
+       250
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "take_notice_no_blanks_left",
+   "act": {
+    "this": "p1",
+    "form": "take_notice"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "p1": {
+      "kind": "eden:notice_board",
+      "fields": {
+       "blanks": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1350,
+       250
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "blanks",
+     "found": 0,
+     "wanted": {
+      "at_least": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "take_notice_both_hands_full",
+   "act": {
+    "this": "p1",
+    "form": "take_notice"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "p1": {
+      "kind": "eden:notice_board",
+      "fields": {
+       "blanks": 24
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": "c2"
+      },
+      "effector_mm": [
+       0,
+       1350,
+       250
+      ]
+     },
+     "c1": {
+      "kind": "eden:calendar_entry"
+     },
+     "c2": {
+      "kind": "eden:calendar_entry"
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "no_free_hand",
+    "need": 1
+   }
+  }
+ ]
+}
