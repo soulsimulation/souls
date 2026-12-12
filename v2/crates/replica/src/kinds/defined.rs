@@ -303,7 +303,7 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                 o,
                 &[
                     "need", "least", "turns", "places", "move", "on_beat", "follows", "open",
-                    "part", "turn",
+                    "part", "turn", "leads",
                 ],
                 &p,
             )?;
@@ -374,6 +374,24 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
             // the world publishes the field, and a member's client reads the turn from it.
             if let Some(t) = v.get("turn") {
                 field_is(t, state, Some(role), &format!("{p}.turn"))?;
+            }
+            // souls#7922: the other roles this one leads (a deck's player leads the dancers): the roles whose part or play
+            // waits on its holder. Only the names are checked: a member's client names the lead when nobody holds it.
+            if let Some(l) = v.get("leads") {
+                let lp = format!("{p}.leads");
+                let Some(list) = l.arr().filter(|l| !l.is_empty()) else {
+                    return at(lp, "a list of this kind's other roles, never empty");
+                };
+                for (i, n) in list.iter().enumerate() {
+                    let ok = n.str().is_some_and(|n| {
+                        n != role.as_str()
+                            && !matches!(n, "now" | "lasts_s")
+                            && table.iter().any(|(k, _)| k == n)
+                    });
+                    if !ok || list[..i].contains(n) {
+                        return at(format!("{lp}.{i}"), "names another role of this kind, once");
+                    }
+                }
             }
             let pp = format!("{p}.places");
             let Some(pl) = v.get("places").filter(|p| p.obj().is_some()) else {
@@ -1816,6 +1834,37 @@ mod tests {
                 .err()
                 .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()));
             assert_eq!(why, Some(("kind.invalid", path.to_owned())), "{turn}");
+        }
+    }
+
+    /// souls#7922: a role's `leads` names the kind's other roles it leads; anything else is refused by its path.
+    #[test]
+    fn a_role_leads_other_roles_by_name() {
+        let floor = |leads: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:floor", "owner": "thing",
+                    "links": {{"caller": {{"n": 1, "from": "body", "most": 1}}, "walker": {{"n": 2, "from": "body", "most": 4}}}},
+                    "geometry": {{"bounds_mm": [1000, 800, 1000]}},
+                    "forms": {{"wave": {{"who": "anyone", "starts": "act", "needs": [], "steps": [], "effects": []}}}},
+                    "roles": {{"caller": {{"need": "required", "leads": {leads}, "places": {{"in": "here", "within_mm": 1500}}}},
+                              "walker": {{"need": "optional", "places": {{"in": "here", "within_mm": 1500}}}},
+                              "now": {{"floor": "caller"}}}}}}"#
+            )
+        };
+        let r = read(floor(r#"["walker"]"#).as_bytes(), &|_| false);
+        assert!(r.is_ok(), "{:?}", r.err());
+        for (leads, path) in [
+            (r#""walker""#, "roles.caller.leads"),
+            ("[]", "roles.caller.leads"),
+            (r#"["caller"]"#, "roles.caller.leads.0"),
+            (r#"["now"]"#, "roles.caller.leads.0"),
+            (r#"["dancer"]"#, "roles.caller.leads.0"),
+            (r#"["walker", "walker"]"#, "roles.caller.leads.1"),
+        ] {
+            let why = read(floor(leads).as_bytes(), &|_| false)
+                .err()
+                .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()));
+            assert_eq!(why, Some(("kind.invalid", path.to_owned())), "{leads}");
         }
     }
 

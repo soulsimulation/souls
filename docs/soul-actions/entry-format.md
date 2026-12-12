@@ -886,6 +886,11 @@ not prove visible contact.
   from its copy and wakes the role's holder when it comes (when it holds and one of the role's own acts can be sent),
   as a word said to it does; the join answer and `look` say `your turn` beside the role's own acts. A turn that never
   comes (the other side left) is told by the role's leave, never a timeout.
+- **leads** (souls#7922) names the entry's other roles this one leads, the roles whose part or play waits on its
+  holder: a deck's player leads the dancers (`"leads": ["dancer"]`), a band's leader its players and listeners, a
+  lecture's speaker its listeners. A list of the entry's other roles, each once. The world only checks the names. While
+  nobody holds the lead, a member's Soul client names it with its join in the join answer and `look`, whatever its
+  `need`; a plain `join <id> --told` (the owner told the Soul to go and do it) takes it when its join is open to anyone.
 - **places** say where a member of the role may be, in a fixed order. `in: "this"`: the activity's own `slots`, in
   the order listed, so a body becomes the activity's child. `in: "here"`: the slots of things in the same place as
   the activity whose origin is within `within_mm` of the activity's, nearest first, then by node id, then in the

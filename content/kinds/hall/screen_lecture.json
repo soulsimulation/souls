@@ -19,7 +19,7 @@
   },
   "geometry": { "bounds_mm": [4200, 3400, 7000], "solids_mm": [[0, 157, 350, 267, 0, 0, 1170], [-1600, -3200, 40, 300, 0, 0, 3300], [1600, -3200, 40, 300, 0, 0, 3300]] },
   "roles": {
-    "speaker": { "need": "required", "places": { "in": "this", "slots": ["lectern"] } },
+    "speaker": { "need": "required", "leads": ["listener"], "places": { "in": "this", "slots": ["lectern"] } },
     "listener": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
     "now": { "floor": "speaker", "stage": "phase" }
   },

@@ -299,6 +299,27 @@ test('souls#7921: a role may say its `turn`, a field and its value or an enum fi
   refused(extra, 'roles.dark.turn.when', 'unknown key');
 });
 
+test('souls#7922: a role may say which of the kind\'s other roles it `leads`; anything else is refused by name', () => {
+  const floor = load('content/kinds/together/dance_floor.json'), band = load('content/kinds/music/band.json'), lecture = load('content/kinds/hall/lecture.json');
+  assert.deepEqual(floor.roles.dj.leads, ['dancer']);
+  assert.deepEqual(band.roles.leader.leads, ['player', 'listener']);
+  assert.deepEqual(lecture.roles.speaker.leads, ['listener']);
+  for (const e of [floor, band, lecture]) assert.deepEqual(F.validateEntry(e), [], e.kind);
+
+  const word = copy(floor); word.roles.dj.leads = 'dancer';
+  refused(word, 'roles.dj.leads', 'never empty');
+  const none = copy(floor); none.roles.dj.leads = [];
+  refused(none, 'roles.dj.leads', 'never empty');
+  const self = copy(floor); self.roles.dj.leads = ['dj'];
+  refused(self, 'roles.dj.leads.0', 'another role of this kind');
+  const now = copy(lecture); now.roles.speaker.leads = ['now'];
+  refused(now, 'roles.speaker.leads.0', 'another role of this kind');
+  const unknown = copy(band); unknown.roles.leader.leads = ['drummer'];
+  refused(unknown, 'roles.leader.leads.0', 'another role of this kind');
+  const twice = copy(band); twice.roles.leader.leads = ['player', 'player'];
+  refused(twice, 'roles.leader.leads.1', 'once');
+});
+
 test('#6592: a role may say `open` and `part`; a wrong shape of either is refused by name', () => {
   const floor = load('content/kinds/together/dance_floor.json'), chess = load('content/kinds/games/chess_table.json');
   assert.deepEqual(floor.roles.dancer.part, {act: 'dance', while: {field: 'playing', is: true}, on_beat: true});

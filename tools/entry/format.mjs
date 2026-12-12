@@ -882,7 +882,7 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'least', 'turns', 'places', 'move', 'on_beat', 'follows', 'open', 'part', 'turn'], p, err);
+    only(r, ['need', 'least', 'turns', 'places', 'move', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads'], p, err);
     // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
     // `turns: false` when its members are never turned to face the others (hands on a load).
     if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
@@ -894,6 +894,14 @@ function roles(entry, err) {
     // souls#7921: when it is this role's turn, a state field and its value (a part's `while` shape), or an enum field
     // one of whose values is the role's name; a member's client reads it from the copy and wakes the role's holder.
     if (r.turn !== undefined) fieldIs(entry, r.turn, `${p}.turn`, err, name);
+    // souls#7922: the other roles this one leads (a deck's player leads the dancers), the roles whose part or play waits
+    // on its holder; a member's client names the lead role with its join when nobody holds it.
+    if (r.leads !== undefined) {
+      if (!Array.isArray(r.leads) || !r.leads.length) err(`${p}.leads`, 'a list of this kind\'s other roles, never empty');
+      else r.leads.forEach((n, i) => {
+        if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
+      });
+    }
     // 0.135 G2: the role whose member follows the other's.
     if (r.follows !== undefined && r.follows !== true) err(`${p}.follows`, 'true, or left out');
     // 0.134 T3: the move begins on the world's beat, and again on the next after it ends, until the member leaves.
