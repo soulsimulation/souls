@@ -176,7 +176,8 @@ fn conjured_parts_rest_as_their_kind_says() {
     let mut c = Conjure::serve("rest", 2);
     let g = c.w.ground;
     let row_z = -32 * M;
-    let xs = [48 * M, 53 * M, 57 * M, 59 * M, 61 * M];
+    // The 12 ft frame at 54 m, not 53: the frame laid over the front carrier below lies between it and the first (#8001).
+    let xs = [48 * M, 54 * M, 57 * M, 59 * M, 61 * M];
     let ops = PARTS
         .iter()
         .zip(xs)
@@ -347,7 +348,8 @@ fn conjured_parts_rest_as_their_kind_says() {
     );
     // The judge sees the lying pose: a frame whose point is 1.1 m beside the Soul would stand clear of it (0.61 m either
     // side of the point), but lies over it (1.22 m either side); so too, 1 m off, turned 90 degrees, lying along z.
-    // Along x it lies 1.1 m off, not 1 m: at 1 m it also lay through the end of the row's first frame (#8001).
+    // Along x it lies 1.1 m off, not 1 m, between the row's first two parts: at 1 m it also lay through the end of the
+    // first frame (#8001).
     for (at, turn, what) in [
         (
             Vec3::new(stood.x + 1_100_000, 0, stood.z),
