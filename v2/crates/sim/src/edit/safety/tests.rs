@@ -1081,6 +1081,18 @@ fn i8000_the_judges_cost() {
         let t = w.town();
         let part = w.part(creator(), vec![change]);
         let (guard, _) = check_on(&w.tree, &w.header, &part, &held, &Known::of(&t)).expect("checked");
+        let sides = guard.sides.as_ref().expect("sides");
+        let unchanged = held
+            .iter()
+            .filter(|h| h.rise.is_some_and(|r| sides.rise_unchanged(&r)))
+            .count();
+        let r = held[0].rise.expect("a rise");
+        let c = [r.point.x / 1000, (r.point.z + 900 * MM) / 1000];
+        println!(
+            "#8000 cost, {what}: {unchanged} of 8 rises' ground unchanged; stamps of the first {} -> {}",
+            sides.before.map.stamp(g, c, 400),
+            sides.after.map.stamp(g, c, 400)
+        );
         for (how, bodies) in [("with rises", &held), ("old rule", &from_tree)] {
             let mut us: Vec<u128> = (0..400)
                 .map(|_| {
