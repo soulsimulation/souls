@@ -123,7 +123,7 @@
   "assets/old-scene-kit.js": {"files":1,"bytes":117519,"gzip":28013},
   "assets/order.js": {"files":1,"bytes":618,"gzip":403},
   "assets/owner-mailbox.js": {"files":1,"bytes":27046,"gzip":10240},
-  "assets/pairing.js": {"files":1,"bytes":8340,"gzip":3348},
+  "assets/pairing.js": {"files":1,"bytes":12884,"gzip":4859},
   "assets/people-kit.js": {"files":1,"bytes":59690,"gzip":20963},
   "assets/people.js": {"files":1,"bytes":11937,"gzip":5391},
   "assets/pixel-town.js": {"files":1,"bytes":17963,"gzip":7171},
