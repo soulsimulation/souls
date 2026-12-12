@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { movedSoul, table, verdictLine, exitCode, setupMissing, mintTicket, askProvider, approveAt } from './look.mjs';
+import { movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt } from './look.mjs';
 
 test('a Soul moves: a step on the ground, or a walk begun; a turn on the spot or a new Soul is not one', () => {
   const a = [{ id: 's1', name: 'Ada', p: [0, 0, 0], doing: 'standing' }];
@@ -80,4 +80,22 @@ test('the Approve pressed is the shown one of the look\'s own pending card, neve
   assert.equal(approveAt('AAAA-BBBB', doc(button('CCCC-DDDD'))), null, 'an earlier run\'s card is not the look\'s');
   assert.equal(approveAt('AAAA-BBBB', doc(button('AAAA-BBBB', { state: 'arriving' }))), null);
   assert.equal(approveAt('AAAA-BBBB', doc(button('AAAA-BBBB', { disabled: true }))), null);
+});
+
+test('#7741: an issue check is reported under its issue number, a failed one hides none of the others and fails no look', () => {
+  const rows = [
+    { part: 'first day', step: 'instruct it: a walk, seen on the page (a Soul moves)', result: 'pass', s: 9, note: 'walk sent' },
+    { part: 'first day', step: 'a look from words, drawn on the page', result: 'fail', s: 60, note: 'did not change', issue: 7548 },
+    { part: 'first day', step: 'climb Eden\'s ladder, seen on the holds', result: 'pass', s: 40, note: 'on the holds', issue: 7454 },
+    { part: 'first day', step: 'God Mode opens: click to usable, timed', result: 'fail', s: 20, note: 'warm usable 6990 ms', issue: 7516 },
+  ];
+  assert.equal(exitCode(rows), 0);
+  assert.equal(verdictLine(rows), 'passed');
+  assert.equal(issueLine(rows), 'Issue checks (they do not fail the look): #7548 fail, #7454 pass, #7516 fail');
+  const md = table('https://soul.game', rows);
+  assert.match(md, /\| #7548 \| a look from words, drawn on the page \| \*\*FAIL\*\* \|/);
+  assert.match(md, /\| #7454 \| climb Eden's ladder, seen on the holds \| pass \|/);
+  assert.match(md, /\| #7516 \| God Mode opens: click to usable, timed \| \*\*FAIL\*\* \| 20 \| warm usable 6990 ms \|/);
+  assert.equal(issueLine(rows.slice(0, 1)), null, 'no issue line without issue checks');
+  assert.equal(exitCode([...rows, { part: 'first day', step: 'see the Soul', result: 'fail' }]), 1, 'a first-day step still fails the look');
 });
