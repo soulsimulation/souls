@@ -140,15 +140,9 @@ ssh "$HOST" "set -e; $INSTALL; chown -R simworlds:simworlds $REL; touch $RELROOT
 # The launcher's own install set (#6561): tools/world-launcher/package.json names what the host's launcher code imports
 # (install-set.test.mjs keeps it true), never the old server's.
 # #7931: the launcher draws the home page's world covers and Explore's place shots in a headless Chromium
-# (drawing-browser.mjs). Its pinned Playwright came with the install set above; that version's Chromium and the system
-# libraries it needs go to /opt/pw-browsers (where platform.mjs browsersPath looks), idempotently: an installed revision
-# is kept. Then the launcher's user must be able to draw, or the release stops here, before anything is switched.
-if [ "$STAGE" != legacy ]; then
-  echo "== the drawing browser (Playwright's Chromium for world covers and place shots)"
-  ssh "$HOST" "set -e; cd $REL/tools/world-launcher
-    PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers nice -n 10 ./node_modules/.bin/playwright install --with-deps chromium > $RELROOT/$BUILD.browser.log 2>&1 || { tail -20 $RELROOT/$BUILD.browser.log; echo 'the drawing browser did not install'; exit 1; }
-    sudo -u simworlds -H env PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers node $REL/tools/world-launcher/drawing-browser.mjs || { echo 'the launcher cannot draw pictures here (world covers, place shots): see the line above'; exit 1; }"
-fi
+# (drawing-browser.mjs). Its pinned Playwright came with the install set above; deploy/drawing-step.sh installs that
+# version's Chromium on the host and checks the launcher can draw. A failure there is a loud warning, never a stop.
+[ "$STAGE" = legacy ] || bash "$ROOT/tools/world-launcher/deploy/drawing-step.sh" "$HOST" "$REL" "$RELROOT" "$BUILD"
 # The Eden Eyes browser step (#1340) left with the old server's Eyes worker (#2839).
 
 if [ "$ACTIVATE" = 0 ]; then echo "uploaded $BUILD (not activated)"; exit 0; fi
