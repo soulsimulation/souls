@@ -94,7 +94,7 @@ fn a7_members_take_their_places_and_wave_after_join() {
                 }
                 _ => None,
             })
-            .last()
+            .next_back()
     };
     let mut joins = BTreeMap::new();
     for hand in &mut hands {
