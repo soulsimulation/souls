@@ -192,7 +192,14 @@ export const aimHeight = (s: Pick<Subject, 'height' | 'aim'>) => s.aim ?? 0.62 *
 /** One Soul with a thing in use is framed for the Soul: the thing (a bench) counts for this much of the width at most
  *  (C12: a Soul on a bench was filmed from 24 to 37 m in an upright frame, a twentieth of its height). */
 const SOLO_WIDE = 0.7;
-const sizeOf = (s: Subject, aspect: number) => Math.max(s.height, (2 * (s.kind === 'soul' ? Math.min(s.radius, SOLO_WIDE) : s.radius)) / Math.max(0.4, aspect) + 0.6);
+/** #7926: in an upright frame (a phone held upright) the width a subject spans is framed only up to `span` times its
+ *  height: a group spread across the ground is not fitted whole into the narrow frame (that left a phone's Souls a
+ *  twelfth of its height in a lawn), and its eye heights keep to the lower `heights` of the band: closer and lower. */
+export const UPRIGHT_FRAME = { span: 1.6, heights: 2 };
+const sizeOf = (s: Subject, aspect: number) => {
+  const wide = (2 * (s.kind === 'soul' ? Math.min(s.radius, SOLO_WIDE) : s.radius)) / Math.max(0.4, aspect) + 0.6;
+  return Math.max(s.height, aspect < 1 ? Math.min(wide, UPRIGHT_FRAME.span * s.height) : wide);
+};
 /** In an upright frame the subject takes this much more of the part that shows (C12: under a phone's Soul card the
  *  part that shows is short, and a lead stood 10 to 15 m off). */
 const UPRIGHT = 1.25;
@@ -237,7 +244,7 @@ export function candidates(s: Subject, fov: number, aspect: number, ctx: Scene =
   const dists = (ride ? RIDE.fills : s.rider ? RIDER_FILLS : FILLS).map((f) => Math.max(2.4, ride ? s.shell + 2 * ROOM : 0, distanceFor(s, pref.fill * f * (aspect < 1 && !ride ? UPRIGHT : 1), fov, aspect)));
   // (and a rider sat in an open car is looked at over the car's side: from `rider.down` above it, and a little more)
   const into = s.rider?.down ? [s.rider.down, s.rider.down + INTO] : null;
-  const heights = (d: number) => into ? into.map((a) => aim + Math.tan(a) * d) : ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : HEIGHTS.map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
+  const heights = (d: number) => into ? into.map((a) => aim + Math.tan(a) * d) : ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : (aspect < 1 ? HEIGHTS.slice(0, UPRIGHT_FRAME.heights) : HEIGHTS).map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
   for (let i = 0; i < BEARINGS; i++) {
     const az = wrap((i * 2 * Math.PI) / BEARINGS);
     for (const dist of dists) for (const height of heights(dist)) {

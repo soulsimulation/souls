@@ -1012,3 +1012,18 @@ test('#5389: two drags in one frame both count', () => {
     assert.ok(most < 2 * DEG, `the camera turned ${(most / DEG).toFixed(1)}° round the Soul`);
   });
 }
+
+test('#7926: in an upright frame a group spread across the ground is framed closer and lower; a landscape frame is as before', () => {
+  const still = along([[0, 0], [0.001, 0]]);
+  const s = subjectOf(still, 2, () => ({ company: [] }));
+  const group = { ...s, kind: 'group' as const, radius: 4 };
+  const fov = 45, up = candidates(group, fov, 390 / 844), flat = candidates(group, fov, 16 / 9);
+  const shareAt = (d: number) => group.height / (2 * d * Math.tan((fov * Math.PI) / 360));
+  assert.ok(Math.max(...up.map((c) => c.dist)) < Math.max(...flat.map((c) => c.dist)) / 2, 'closer than fitting its width into the narrow frame');
+  assert.ok(up.every((c) => c.kind === 'wide' || shareAt(c.dist) >= SCALES_UPRIGHT), `each framing shows a body at least ${SCALES_UPRIGHT} of the frame: ${Math.min(...up.map((c) => shareAt(c.dist))).toFixed(3)}`);
+  assert.ok(Math.max(...up.map((c) => c.height)) < Math.max(...flat.map((c) => c.height)), 'lower');
+  // a landscape frame: the distances the old rule gave (the width across the frame, or the height)
+  const old = (f: number) => Math.max(2.4, Math.max(group.height, (2 * group.radius) / (16 / 9) + 0.6) / (2 * Math.tan((fov * Math.PI) / 360) * f));
+  assert.deepEqual([...new Set(flat.map((c) => c.dist))].sort(), [...new Set([1.35, 1, 0.72].map((k) => old(0.44 * k)))].sort());
+});
+const SCALES_UPRIGHT = 0.2;
