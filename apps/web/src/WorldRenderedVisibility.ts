@@ -57,6 +57,9 @@ export class WorldRenderedVisibility {
   // Component/fixture render poses may change before renderer.render updates
   // matrices. Flush once per evaluation, not once per candidate or subject ray.
   evaluate<T>(run:()=>T):T{for(const root of this.roots)flushMatrices(root);return this.instances.withQuery(this.objects,run);}
+  /** #7924: as evaluate, on the matrices of the frame last drawn (no walk of the scene): one bounds pass for every ray
+   * of `run`, the dear part of a query over a whole town. For a coarse check a few times a second. */
+  drawn<T>(run:()=>T):T{return this.instances.withQuery(this.objects,run);}
   score(pose:CameraPose,ids:readonly string[],subjects:Record<string,SubjectPose>){
     if(!ids.length)return 1;return this.instances.withQuery(this.objects,()=>{this.eye.fromArray(pose.position);let clear=0,total=0;
     for(const id of ids){const subject=subjects[id];if(!subject)return 0;const points=subject.points??[[subject.p[0],subject.p[1]+(subject.height??1.75)*.6,subject.p[2]],[subject.p[0],subject.p[1]+(subject.height??1.75)*.95,subject.p[2]]];

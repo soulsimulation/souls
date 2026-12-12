@@ -10,8 +10,8 @@
 // the choice; the cut limiter does not hold it). Nothing here names a place or a kind: it reads depths and a line.
 // `?empty=keep` measures without leaving (the before arm of a capture).
 
-/** The depth grid (NDC across and up), 7 by 5 over the frame. */
-export const EMPTY_GRID: readonly (readonly [number, number])[] = [-.8, -.4, 0, .4, .8].flatMap(y => [-.86, -.57, -.29, 0, .29, .57, .86].map(x => [x, y] as const));
+/** The depth grid (NDC across and up), 5 by 3 over the frame. */
+export const EMPTY_GRID: readonly (readonly [number, number])[] = [-.6, 0, .6].flatMap(y => [-.8, -.4, 0, .4, .8].map(x => [x, y] as const));
 export const EMPTY = {
   /** A surface nearer than this (m), and nearer than `short` of the distance to the look point, is in the lens's way. */
   near: 3, short: .75,
