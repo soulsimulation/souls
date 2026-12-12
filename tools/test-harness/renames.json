@@ -119,6 +119,13 @@
     },
     {
       "step": "V3-launcher-unit",
+      "from": "first day: a search lists the places a newcomer means first, and small things after them",
+      "to": "first day, \\#7927: a search lists only places, the ones a newcomer means first",
+      "reason": "Same test; a search no longer lists things with no authored meaning after the places, as #7927 decides",
+      "pr": "#7945"
+    },
+    {
+      "step": "V3-launcher-unit",
       "from": "\\#1150, \\#1326 halted: live.json says the clock stopped; a `halted` problem, then one restart per breaker window; a second halt in the window stays up for an operator",
       "to": "\\#1150, \\#1326, \\#2133 halted: live.json says the clock stopped; a `halted` problem and a restart every time; a halt that repeats at once ends held, named, after breakerN",
       "reason": "Same test, renamed when a halted world restarts every time and is held only when the halt repeats at once (#2133)",
