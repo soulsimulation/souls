@@ -1445,7 +1445,11 @@ fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
     };
     c.settle();
     for hand in 0..3 {
-        assert!(!under(c.at(hand), at), "never on body {hand}: {:?}, load {at:?}", c.at(hand));
+        assert!(
+            !under(c.at(hand), at),
+            "never on body {hand}: {:?}, load {at:?}",
+            c.at(hand)
+        );
     }
     std::thread::sleep(Duration::from_secs(1));
     let got_again = final_answers(&c.w, intent);
