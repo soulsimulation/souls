@@ -1,7 +1,7 @@
 # Campus scenes → engine `SpatialScene`
 
-Code: `engine/campus/*`; extractors `mars/viewer/deploy/engine-scene.mjs` (the CAD-derived scene) and
-`mars/viewer/deploy/history-scenes.mjs` (procedural year scenes); data `mars/viewer/public/engine/campus-<year>.json`;
+Code: `engine/campus/*`; its extractors (`deploy/engine-scene.mjs` for the CAD-derived scene,
+`deploy/history-scenes.mjs` for the procedural year scenes) were deleted in #6402; data `mars/viewer/public/engine/campus-<year>.json`;
 tests `engine/test/campus*.test.ts`. Spec: [spec.md](spec.md) §4, §5, §21.
 
 ## API

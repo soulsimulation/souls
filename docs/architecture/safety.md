@@ -4,26 +4,17 @@ What protects a world, its owner and its visitors today, and the designed next s
 
 ## Identity
 
-- **Sign-in** is Clerk in production. A Clerk world refuses to start without `ACCOUNT_AUTH_REQUIRED=1`, an exact
-  `https` issuer matching a `pk_live_` publishable key, an absolute `ACCOUNT_REGISTRY_PATH`, and authorized parties that
-  include the world's own origin (`apps/server/src/auth.ts`).
-- **Dev identities** (`DEV_AUTH=1`, `Bearer dev:<name>`) are refused on an `https` public URL and on any Clerk world.
-  The launcher refuses dev auth on a public `https` origin.
-- **Agent tokens** (Soul `sim_…`, god `god_…`) are random, shown once and stored only as hashes. They are bound to one
-  world and revoked on handoff, retirement or owner revocation.
+- **Sign-in** is the directory's (`directoryd`): Clerk in production, and the dev sign-in only on loopback (a local
+  world's `v2/tools/dev/run.sh` refuses to start with any other host). The launcher refuses dev auth on a public
+  `https` origin. Pairing a Soul is an owner's approval on the world page ([Souls](souls.md)).
 - **A god label is not an identity.** The `godName` shown on a world card is free text chosen at creation; the launcher
   refuses a label already shown on another account's world (409 `god-name-taken`). God mode opens only for the account
-  stored as the world's owner.
+  the directory records as the world's creator.
 
-## Rate limits and floods
+## Limits
 
-- **Flood guard** (`apps/server/src/flood.ts`), in front of every `/v1` route unless `SIM_FLOOD=0`: per god token 10
-  requests/s sustained (burst 300); per visitor address 20 writes/s (burst 600) and 40 reads/s (burst 800). Refusals
-  are 429 with `Retry-After`.
-- **Per-route limits** on top: pairing and approvals per IP, Soul actions per token, god edits per token per minute
-  (the old engine's `packages/generators` creation limits; [retired](godmode.md#the-old-path-retired)), feedback five per minute, reminders, Eyes renders.
-- **Bodies.** 1 MB for ordinary non-GET requests, 64 KB for `/v1/*` JSON, larger only for upload routes.
-- **WebSocket.** 30 connections per IP, 2,000 per world, 20 messages per 10 s.
+The engine's fixed limits, and how they are measured, are in [the limits run](../../v2/docs/runbook/limits-run.md) and
+[capacity](capacity.md); work that raises them starts from [scaling](scaling.md).
 
 ## World creation
 
@@ -39,29 +30,21 @@ containers refused, metadata stripped (glTF `extras`, EXIF/XMP, PNG text chunks)
 so its content address is stable. A classifier hook then allows, quarantines or rejects
 (`moderation/classifier.ts`; `SIM_UPLOAD_CLASSIFIER=heuristic` selects a local stub; a classifier error quarantines).
 
-The world's god (and the site admin, for every world) can hide content (`/v1/moderation/hide`, `unhide`; admins
-`release` a quarantine). Hidden god files answer 404, hidden Soul bodies are replaced by a neutral stand-in, entities
-using hidden files are left out of snapshots, and open viewers learn the new state from `/v1/world/seq` within a
-heartbeat. Every action is logged.
-
 ## Model spend
 
-Each world's paid model calls are reserved against a rolling 24-hour budget before the provider is called (default
-$0.50, ceiling $1). See [brain](brain.md#the-model-budget). Launcher worlds run with the fake brain and no provider keys;
-Souls' minds run, and are paid for, in their owners' own agents.
+The engine runs no mind. Souls' minds run, and are paid for, in their owners' own agents; launcher worlds run with no
+provider keys. The model budget AGENTS.md sets (at most $1 per world per rolling 24 h, default $0.50, reserved before
+each provider call) binds any model call a world makes.
 
 ## Privacy
 
 Owner words, private rules, journals, feedback, prompts and recovery details stay out of public projections
-([contracts](contracts.md#privacy)). Feedback and owner inboxes are readable only by the world owner. Eyes pictures hide
+([views](../../v2/docs/views.md)). Feedback and owner inboxes are readable only by the world owner. Eyes pictures hide
 anyone outside the Soul's sightline and use short-lived unguessable URLs.
 
-A thing's `access: private` (its own, or its nearest owned ancestor's) decides who may use it: other Souls are refused its
-actuators, seats and taking. It does not hide the thing: its place, shape, name, owner and access stay in the public
-world feed, which is one body for every viewer. What it hides is a private notebook's written words and their writers
-(`state.text`, `state.textBy`), kept out of `/v1/world/snapshot` (all three forms), `/v1/world/entities/:id`, the viewers'
-world-diff and rendered Soul views; the viewer draws such a notebook closed. Only the god's snapshot and stream carry
-them (`apps/server/src/god/private-words.ts`, #1223). Other things' state stays public.
+A thing's `access: private` (its own, or its nearest owned ancestor's) decides who may use it: other Souls are refused it.
+Who sees what is the engine's views: a private view is the public one plus a difference
+([views](../../v2/docs/views.md)).
 
 ## Design: shared invitation sponsorship (not built)
 

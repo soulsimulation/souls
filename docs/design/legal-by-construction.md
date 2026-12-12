@@ -2,30 +2,31 @@
 
 **A design note for a yes or no. Nothing here is built.** Issue
 [#1983](https://github.com/soulsimulation/souls/issues/1983), under [#1959](https://github.com/soulsimulation/souls/issues/1959).
-Code read at `6e68020db`.
+Code read at `6e68020db`; the old server and its Mars adapter named below were deleted with #2839 (read them at that
+commit). The new engine refuses an edit that would cut a Soul off (`v2/crates/sim/src/edit/safety/mod.rs`).
 
 Today the engine moves, checks, then undoes poses only; anything else goes to the repair ladder (`recoverFault` in
-`apps/server/src/world.ts`). The goal: a state that breaks a rule is never committed.
+the old server's `world.ts`). The goal: a state that breaks a rule is never committed.
 
 ## Today's invariants
 
 Rule | Prevented before | Detected after | File that decides
 ---|---|---|---
-`collision.human-static` | Steps (step guard), placements (`placeClearV1`), arrivals; not god edits | Yes | `mars/viewer/engine/runtime/static-step.ts`, `runtime/invariants.ts`, `packages/engine-mars/src/arrival-search.ts`
+`collision.human-static` | Steps (step guard), placements (`placeClearV1`), arrivals; not god edits | Yes | `mars/viewer/engine/runtime/static-step.ts`, `runtime/invariants.ts`, the old Mars adapter's `arrival-search.ts`
 `collision.human-human` | Placements and arrivals, each its own spacing | Yes | `runtime/invariants.ts`
-`motion.teleport`, `motion.overspeed` | No | Yes | `runtime/invariants.ts`, `packages/engine-mars/src/ground-bridge.ts`
+`motion.teleport`, `motion.overspeed` | No | Yes | `runtime/invariants.ts`, the old Mars adapter's `ground-bridge.ts`
 `support.unsupported`, `support.holder-missing` | No | Yes | `runtime/invariants.ts`
 Sleep safety | At lie-down | Yes | `mars/viewer/engine/activities/sleep.ts`
 `carry.*`, `collision.human-load` | Set-down only | Yes | `mars/viewer/engine/carry/invariants.ts`, `carry/validate.ts`
-Construction (`support.*`, `frame.*`, `deck.*`, `stair.*` and others) | Plan feasibility | Yes | `mars/viewer/engine/construction/`, `packages/engine-mars/src/{beam-connect,deck-install,stair-install,raise-hold}.ts`
+Construction (`support.*`, `frame.*`, `deck.*`, `stair.*` and others) | Plan feasibility | Yes | `mars/viewer/engine/construction/`, the old Mars adapter's `{beam-connect,deck-install,stair-install,raise-hold}.ts`
 `vehicle.*`, `forklift.*`, `carrier.alight` | Carrier landing (marks only) | Yes | `mars/viewer/engine/vehicles/`
 Object inside a solid | God admission only (`overlap.solid`, `support.none`) | No | `packages/world-compiler/src/compile.ts`
-Ways a god edit cuts off | Repaired in the same batch | No | `apps/server/src/god/buildsafe.ts`
-Seat out of reach | God admission | No | `apps/server/src/god/use-check.ts`
+Ways a god edit cuts off | Repaired in the same batch | No | the old server's `god/buildsafe.ts`
+Seat out of reach | God admission | No | the old server's `god/use-check.ts`
 
 ## 1. God edits through the check-on-a-copy path
 
-**Today.** `commitBatch` (`apps/server/src/god/god.ts`) refuses an edit only for objects and for a resident's own body.
+**Today.** `commitBatch` (the old server's `god/god.ts`) refuses an edit only for objects and for a resident's own body.
 Residents in the way are walked out (`god/walkout.ts`, Gene's G1 rule of 15 October), and `applyWorldEditV1`
 (`engine.ts`) moves any standing body a new solid buries to clear ground; seated, sleeping and riding bodies are
 skipped, and buried upstairs bodies end `trapped`.
