@@ -8,6 +8,8 @@ export type Target = {
         number
     ];
     radius: number;
+    /** The place's description, when its listing has one (tools/world-launcher/cutover.mjs `snapshotPlaces`). */
+    what?: string;
     enclosed?: boolean;
     camera?: {
         eye: [
@@ -38,7 +40,7 @@ export type Target = {
  *  its card's only label (#5038: no hover text about how the picture was made). */
 export function contextLocation(t: Target, revision: number | string): WorldLocation {
     const camera = t.viewpoint ?? t.camera;
-    return { id: 'context:' + t.ref, regionId: 'context:' + t.ref, label: t.title,
+    return { id: 'context:' + t.ref, regionId: 'context:' + t.ref, label: t.title, ...(t.what ? { what: t.what } : {}),
         previewRevision: revision,
         target: camera?.at ?? t.point,
         p: camera?.eye ?? [t.point[0] + t.radius * 1.5, t.point[1] + t.radius, t.point[2] + t.radius * 1.5] as [number, number, number],
