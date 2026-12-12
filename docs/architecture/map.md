@@ -402,10 +402,8 @@ The CLI does not run the compiler locally (it imports only `obbOverlap`), contra
 `<data>/worlds.json` (`world-launcher-registry/1`); templates are `worlds/templates/*.json` (`genesis/1`).
 `createWorld` verifies the creator (`creator-auth.mjs` spawning `verify-session.mjs`), applies `creation-policy.mjs`
 (5 worlds per account; new accounts 2 and one per hour), then `pool.ensure` and `POST /w/<slug>/v1/god/claim` with the
-creator's own token. `children.mjs defaultCommand` (`:405-454`) starts `node apps/server/src/main.ts` with
-`BRAIN_MODE=fake`, empty provider keys, `ENGINE=mars`, `ENABLE_WORLD_ENGINE=1`, `WORLD_KEY=<slug>`, `DATA_DIR`,
-`PUBLIC_URL`, `WORLD_PATH`, `SOUL_LIFECYCLE=1`, `EDGE_FADING=1`, and either
-`AUTH_PROVIDER=clerk` + `ACCOUNT_REGISTRY_PATH` (with `--auth-env`) or `DEV_AUTH=1`. The launcher↔child contract is
+creator's own token. The launcher has no default child command: the old server it once started is gone (#6561,
+#2839), and every world runs as the new engine's `worldd` and gateway pair. The launcher↔child contract is
 HTTP only: `GET healthz` (boot poll), `/v1/config`, `/v1/god/status`, `/v1/world/souls`, `/v1/god/claim`,
 `/v1/op/souls/*`, `/v1/op/god/*`, `/v1/site/*` with a per-run `x-sim-site-key`, plus read-only opens of the child's
 `sim.db` (`worldOwner`). Idle: no freeze and no exit by default (#2235: world time never stops); with `--sleep-ms` set, `SIGSTOP` after that long
