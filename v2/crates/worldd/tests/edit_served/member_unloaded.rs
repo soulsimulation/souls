@@ -4,8 +4,9 @@ use replica::effects::Cause;
 
 /// A served world whose copy of `wave_together` gives its members their steps (`member_steps` is `moves`), with
 /// `souls` Souls: the first two each propose once (their bodies born where they stand, neither walking), and the
-/// first one's activity is returned for them to join. A third Soul, when `stand` gives a point, walks there first.
-fn wave(d: &Path, souls: u64, stand: Option<Vec3>) -> (Seeded, Served, Vec<Hand>, Id) {
+/// first one's activity is returned for them to join. Its ring's places are `apart` mm apart round it. A third Soul,
+/// when `stand` gives a point, walks there first.
+fn wave(d: &Path, souls: u64, apart: i64, stand: Option<Vec3>) -> (Seeded, Served, Vec<Hand>, Id) {
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -44,7 +45,7 @@ fn wave(d: &Path, souls: u64, stand: Option<Vec3>) -> (Seeded, Served, Vec<Hand>
     else {
         panic!("places")
     };
-    places.iter_mut().find(|(k, _)| k == "apart_mm").unwrap().1 = json::Value::Int(2400);
+    places.iter_mut().find(|(k, _)| k == "apart_mm").unwrap().1 = json::Value::Int(apart);
 
     std::fs::write(entries.join("wave_together.json"), entry.to_json()).unwrap();
     let w = seed_entries(
@@ -138,7 +139,7 @@ fn flat(a: Vec3, b: Vec3) -> i64 {
 
 #[test]
 fn a7_members_take_their_places_and_wave_after_join() {
-    let (w, _server, mut hands, activity) = wave(&scratch("ms-wave"), 2, None);
+    let (w, _server, mut hands, activity) = wave(&scratch("ms-wave"), 2, 2400, None);
     let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     let before: Vec<_> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     let joins = join_all(&w, &mut hands, activity);
@@ -267,9 +268,10 @@ fn within<T>(seconds: u64, what: &str, mut read: impl FnMut() -> Option<T>) -> T
 /// moves begin, each still naming its member's join.
 #[test]
 fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
-    // The places, as a first world lays them for these two members.
+    // The places, as a first world lays them for these two members: 9 m round a ring of two, each place well off
+    // where any of the three is born, so the third can stand on one before the two are born.
     // Three Souls are seeded in both, as where each is born follows how many there are; here the third never acts.
-    let (w, mut server, mut hands, activity) = wave(&scratch("ms-off-a"), 3, None);
+    let (w, mut server, mut hands, activity) = wave(&scratch("ms-off-a"), 3, 9000, None);
     let bodies: Vec<_> = hands[..2].iter().map(|h| body_of(&w, h.soul)).collect();
     let before: Vec<_> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     join_all(&w, &mut hands[..2], activity);
@@ -281,7 +283,7 @@ fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
     server.child.kill().unwrap();
     server.child.wait().unwrap();
     // The same two members in a second world, and a third Soul standing on the second member's place.
-    let (w, _server, mut hands, activity) = wave(&scratch("ms-off-b"), 3, Some(places[1]));
+    let (w, _server, mut hands, activity) = wave(&scratch("ms-off-b"), 3, 9000, Some(places[1]));
     let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     assert_eq!(
         bodies[..2].iter().map(|b| body_at(&w, *b)).collect::<Vec<_>>(),
@@ -313,7 +315,7 @@ fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
 /// names it after, and the activity does not wait on it.
 #[test]
 fn a_member_leaving_while_it_walks_to_its_place_is_let_go() {
-    let (w, _server, mut hands, activity) = wave(&scratch("ms-leave"), 2, None);
+    let (w, _server, mut hands, activity) = wave(&scratch("ms-leave"), 2, 9000, None);
     let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     join_all(&w, &mut hands, activity);
     let (leaver, place) = within(10, "a member's step", || {
