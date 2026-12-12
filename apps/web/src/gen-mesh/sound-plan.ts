@@ -15,7 +15,7 @@
 //     high ground, frogs sing at ponds by night and gulls call over the sea by day.
 // Everything is quiet by default (MASTER_DEFAULT) and ambient music is opt-in.
 import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
-import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
+import { looks as lookTable, type Heard, type LookRow } from '../../../../packages/form-rules/src/looks.ts';
 
 export type SoundKind =
   | 'water' | 'stream' | 'fire' | 'wind' | 'creak' | 'birds' | 'bell' | 'hum' | 'engine' | 'chime' | 'frogs' | 'music'
@@ -106,9 +106,13 @@ export function pieceOf<T extends { id: string }>(row: { tune?: string; mood?: s
   const t = row.tune !== undefined ? tunes.find((x) => x.id === row.tune) : pick(row.mood ?? '');
   return t ? { tune: t } : null;
 }
-/** #6484 (#6832): who plays with whom, from the links the world publishes. `ends`: the bodies at the other end of a
- *  thing's links of a name (null when the page does not know the thing); `holders`: the bodies holding a thing. */
-export type LinkEnds = { ends(thing: string, link: string): readonly string[] | null; holders(thing: string): readonly string[]; at(body: string): readonly [number, number, number] | null };
+/** #6484 (#6832): who plays with whom and what, from what the world publishes. `ends`: the bodies at the other end of a
+ *  thing's links of a name (null when the page does not know the thing); `holders`: the bodies holding a thing; `at`:
+ *  where a body is; `sounders`: the things whose kind's looks table plays a tune; `looks`: a thing's table,
+ *  state and enum values as its kind's entry and its node publish them (null when not known: the page's def is read). */
+export type LinkEnds = { ends(thing: string, link: string): readonly string[] | null; holders(thing: string): readonly string[]; at(body: string): readonly [number, number, number] | null;
+  sounders?(): readonly string[]; looks?(thing: string): Published | null };
+export type Published = { table: readonly LookRow[]; state: Record<string, boolean | number | string>; values(field: string): readonly string[] | undefined; at: readonly [number, number, number] | null };
 /** The bodies at the ends of every tune row that names a link, for the things given (`table` reads a thing's rows). */
 export function tuneEnds(things: Iterable<string>, table: (thing: string) => readonly LookRow[], E: LinkEnds): Set<string> {
   const out = new Set<string>();
@@ -118,6 +122,25 @@ export function tuneEnds(things: Iterable<string>, table: (thing: string) => rea
 /** A thing held by a body at the end of a tune row's link gives way: its own tune rows are silent, and it is heard
  *  playing that row's piece, from the ends, on the one world clock. An instrument played alone keeps its own. */
 export const givesWay = (thing: string, ends: ReadonlySet<string>, E: LinkEnds) => ends.size > 0 && E.holders(thing).some((b) => ends.has(b));
+/** #6832: a thing's sound rows, the state they read and each enum field's values: as the world publishes them
+ *  (`LinkEnds.looks`), else as the page's def draws it (an old-engine world). */
+export type Sounder = Pick<Published, 'table' | 'state' | 'values'>;
+/** #6832: the tune rows sounding now: each thing's tune rows its state turns on, with the piece each plays. A thing held
+ *  at a link end of another's tune row gives way (`givesWay`); an instrument played alone keeps its own rows. `sounder`
+ *  is null for a thing the page knows no rows of. */
+export function tunesNow<T extends { id: string }>(things: Iterable<string>, sounder: (thing: string) => Sounder | null, E: LinkEnds | null,
+  tunes: readonly T[], pick: (mood: string, thing: string) => T | undefined): { id: string; row: number; heard: Heard; piece: Piece<T> }[] {
+  const ids = [...new Set(things)], ends = E ? tuneEnds(ids, (id) => sounder(id)?.table ?? [], E) : new Set<string>(), out: { id: string; row: number; heard: Heard; piece: Piece<T> }[] = [];
+  for (const id of ids) {
+    const s = sounder(id); if (!s) continue;
+    const yields = !!E && givesWay(id, ends, E);
+    for (const [row, heard] of Object.values(lookTable({ table: [...s.table], state: s.state })).flatMap((p) => p.sounds ?? []).entries()) {
+      if (heard.sound !== 'tune' || (yields && heard.link === undefined)) continue;
+      const piece = pieceOf(heard, s.state, s.values, tunes, (mood) => pick(mood, id)); if (piece) out.push({ id, row, heard, piece });
+    }
+  }
+  return out;
+}
 /** How loud a row that names a link is at (x, y, z): it is heard at each of its ends (a body's place), as loud as at the
  *  nearest; null when the page does not know its ends (it is heard at the thing, as any row). */
 export function endsGain(ends: readonly string[] | null, E: LinkEnds, x: number, y: number, z: number, radius: number, volume: number): number | null {

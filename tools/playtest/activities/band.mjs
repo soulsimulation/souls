@@ -141,8 +141,11 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
       for (const a of p.acts) row.acts.push({ act: a, ...(await ended(seat, await seat.cli('act', `${a}:${thing?.id}`, '--wait'))) });
       out.players[k] = row;
     }));
-    // #6832: before anyone joins, each instrument played alone is heard playing its own tune rows
-    if (tab) { await tab.sound(); await sleep(3000); out.solo = await tab.sound(); log(`sound, played alone: ${JSON.stringify(out.solo.rows)}`); }
+    // #6832: before anyone joins, each instrument played alone is heard playing its own tune rows (`solo-with-sound.webm`)
+    if (tab) {
+      await tab.sound(); await tab.record(join(dir, 'solo-with-sound.webm')); await sleep(10_000);
+      out.solo = await tab.sound(); await tab.stop(); log(`sound, played alone: ${JSON.stringify(out.solo.rows)}`);
+    }
     // then each joins the band
     await Promise.all(PLAYERS.map(async (p, k) => {
       const seat = seats[k], row = out.players[k];
