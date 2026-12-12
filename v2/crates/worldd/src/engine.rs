@@ -9903,3 +9903,39 @@ mod out_from_tests {
         assert_eq!(span_kept(SPAN, &led(0, from), beyond + 100_000), beyond);
     }
 }
+
+#[cfg(test)]
+mod joint_tests {
+    use super::*;
+
+    /// #6501 point 1: a step of the load refused for a reason that is not its ground's (a pose that cannot be made,
+    /// `carry-pose`) holds the crew, named, and takes no step: the bodies never step on without the load.
+    #[test]
+    fn a_step_refused_for_a_pose_that_cannot_be_made_holds_the_crew() {
+        let mut mint = Minter::new(Scope([7; 16]));
+        let mut id = || mint.mint().unwrap();
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let header = Header::read(&fixture).unwrap();
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+        };
+        let everyone = replica::world_model::Audience::Everyone;
+        let mut carry = Carry::new(id(), id(), id(), everyone, header, rules);
+        // Held off its carriers by more than a turned offset can be: turning it is refused.
+        carry.held = Some((
+            Vec3::new(i64::MAX, 0, i64::MAX),
+            replica::pose::Quat::IDENTITY,
+        ));
+        let (front, back) = (Vec3::new(1_000_000, 0, 1_000_000), Vec3::ZERO);
+        let held = joint_step(&mut carry, 50_000, (front, back), &Fixed::new(Vec::new()));
+        let held = held.expect("the crew is held");
+        assert!(held.said.contains("carry-pose"), "{}", held.said);
+        assert!(held.way.is_none());
+        assert!(
+            carry.staged.is_none() && carry.track.is_empty(),
+            "no step taken"
+        );
+    }
+}
