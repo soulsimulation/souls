@@ -5,9 +5,16 @@
 //   meets a surface nearer than EMPTY.near m and well short of the look point, floors seen from above aside;
 // - `hidden`: the shot is of Souls and its lead's head is out of the frame or behind something opaque;
 // - `wall`: the shot is of no Soul and nearly all of it is wall-like surface within EMPTY.wall m (no sky, no ground,
-//   no depth: a facade filling the frame).
+//   no depth: a facade filling the frame);
+// - `none` (#7964): no Soul is in view: none spans EMPTY.least of the frame's height inside it and in clear sight (a
+//   high wide over empty ground, a view of a place nobody is in).
+// #7964: `hidden` reads the lead's whole body, not its head alone: a grid of points (bodyPoints) of which at least
+// EMPTY.clear are in clear sight, so a nearer solid that covers the body with the head beside it (a speaker on its
+// stand) hides it too.
 // A shot whose frames have had nothing to see for EMPTY.hold s is left at once (WorldBroadcast: the director rejects
-// the choice; the cut limiter does not hold it). Nothing here names a place or a kind: it reads depths and a line.
+// the choice; the cut limiter does not hold it); one with no Soul in view is an establishing beat, left after
+// EMPTY.establish s, and the director's next shots go to Souls (WorldDirector.restViews). Nothing here names a place or
+// a kind: it reads depths, lines and where the Souls are.
 // `?empty=keep` measures without leaving (the before arm of a capture).
 
 /** The depth grid (NDC across and up), 5 by 3 over the frame. */
@@ -23,15 +30,30 @@ export const EMPTY = {
   floor: .7,
   /** Seconds between measures, and how long a shot may have nothing to see before it is left. */
   every: .25, hold: 2,
+  /** #7964: a Soul is in view when it spans this share of the frame's height (a body a viewer can make out); a frame with
+   *  none in view is an establishing beat of at most `establish` s. */
+  least: .04, establish: 4,
+  /** #7964: the share of a Soul's body points (bodyPoints) in clear sight for it to be seen, and how many Souls in the
+   *  frame are looked for (the largest first). */
+  clear: .6, look: 4,
 };
-export type EmptyWhy = 'near' | 'hidden' | 'wall';
+export type EmptyWhy = 'near' | 'hidden' | 'wall' | 'none';
+
+/** #7964: points over a body standing at `p`, `height` tall, as the lens at `eye` sees it: head, chest and hips, each at
+ *  its middle and a shoulder's width to either side across the line of sight. */
+export function bodyPoints(p: readonly number[], height: number, eye: readonly number[]): [number, number, number][] {
+  const dx = p[0] - eye[0], dz = p[2] - eye[2], d = Math.hypot(dx, dz) || 1, sx = -dz / d * .2, sz = dx / d * .2;
+  const out: [number, number, number][] = [];
+  for (const k of [.92, .7, .5]) for (const s of [-1, 0, 1]) out.push([p[0] + s * sx, p[1] + height * k, p[2] + s * sz]);
+  return out;
+}
 
 /** Why a frame has nothing to see, or null. `depths`: flat `d, ny` per grid point (WorldRenderedVisibility.depths);
  *  `look`: the eye's distance to its look point; `lead`: null for a shot of no Soul, else whether its lead's head is
- *  in the frame and in clear sight. */
-export function emptyWhy(depths: readonly number[], look: number, lead: boolean | null): EmptyWhy | null {
+ *  in the frame and its body in clear sight; `souls` (#7964): whether any Soul is in view (null: not measured). */
+export function emptyWhy(depths: readonly number[], look: number, lead: boolean | null, souls: boolean | null = null): EmptyWhy | null {
   const n = depths.length / 2;
-  if (!n) return lead === false ? 'hidden' : null;
+  if (!n) return lead === false ? 'hidden' : souls === false ? 'none' : null;
   const near = Math.min(EMPTY.near, EMPTY.short * look);
   let close = 0, wall = 0;
   for (let i = 0; i < depths.length; i += 2) {
@@ -42,11 +64,12 @@ export function emptyWhy(depths: readonly number[], look: number, lead: boolean 
   if (close / n >= EMPTY.nearShare) return 'near';
   if (lead === false) return 'hidden';
   if (lead === null && wall / n >= EMPTY.wallShare) return 'wall';
-  return null;
+  return souls === false ? 'none' : null;
 }
 
 /** The time a shot has had nothing to see: `update` with each measure of the framing `key`; true once it has had
- *  nothing to see for EMPTY.hold s running (a frame with something to see, or another framing, starts it again). */
+ *  nothing to see for EMPTY.hold s running, or (#7964) no Soul in view for EMPTY.establish s (a frame with something to
+ *  see, or another framing, starts it again). */
 export class EmptyWatch {
   private key: string | null = null;
   private since: number | null = null;
@@ -58,7 +81,7 @@ export class EmptyWatch {
     if (key !== this.key) { this.key = key; this.since = null; }
     if (!why) { this.since = null; return false; }
     this.since ??= now;
-    return now - this.since >= EMPTY.hold;
+    return now - this.since >= (why === 'none' ? EMPTY.establish : EMPTY.hold);
   }
   reset(): void { this.key = null; this.since = null; this.at = -Infinity; }
 }
