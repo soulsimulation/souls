@@ -138,10 +138,11 @@ export class WorldVisibilityInstances {
   // nothing changes the scene inside a synchronous query, so the answer is the same. Objects with their own raycast
   // (the page's scenery has hundreds of no-op ones) are still called as they are, but no longer send every stock
   // instanced mesh back to revalidating its instances on each ray: a raycast is a read.
-  const previousMembers=this.members;this.members=!previous?new Set(objects.filter((o):o is THREE.InstancedMesh=>o instanceof THREE.InstancedMesh)):undefined;
-  this.query=this.members?new Map():undefined;
-  // #7948: the bounds pass reads every object's matrix but works out only the spheres of those whose matrix or bounds changed.
+  // #7948: the bounds are kept from one query to the next with their grid, which is built again only when many moved;
+  // the instanced members are listed again only when an object in the list changed.
   let kept=this.kept.get(objects);if(!kept)this.kept.set(objects,kept=newKept());refresh(objects,kept);
+  const previousMembers=this.members;this.members=!previous?kept.members??=new Set(objects.filter((o):o is THREE.InstancedMesh=>o instanceof THREE.InstancedMesh)):undefined;
+  this.query=this.members?new Map():undefined;
   this.queryObjects=objects;const previousBounds=this.bounds,previousBoundsObjects=this.boundsObjects,previousKept=this.keptNow;this.bounds=kept.bounds;this.boundsObjects=objects;this.keptNow=kept;this.stats.boundsPasses++;this.queryDepth++;
   try{return run();}finally{this.queryDepth--;if(this.generation===generation){this.query=previous;this.members=previousMembers;this.queryObjects=previousObjects;this.bounds=previousBounds;this.boundsObjects=previousBoundsObjects;this.keptNow=previousKept;}}
  }
@@ -220,41 +221,39 @@ export class WorldVisibilityInstances {
   }
  }
 }
-/** #7948: one query list's world bounds, the inputs each was worked out from (the 16 matrixWorld elements,
- *  then the local sphere's centre and radius; NaN when it has none), its grid and the objects moved since the grid. */
-type Kept={n:number;inputs:Float64Array;bounds:Float64Array;grid?:Grid;moved:number[];isMoved:Uint8Array};
-const KEPT_INPUTS=20,MOVED_MIN=64,MOVED_SHIFT=5;
-const newKept=():Kept=>({n:-1,inputs:new Float64Array(0),bounds:new Float64Array(0),moved:[],isMoved:new Uint8Array(0)});
-/** Bring k's bounds up to objects' matrices, working out only the spheres whose inputs changed. A changed sphere marks
- *  its object moved for the grid; a new length starts again.
+/** #7948: one query list's objects as last seen, its instanced members, its world bounds, its grid and the objects whose
+ *  bounds changed since the grid was built. Up to a quarter of the list may move before the grid is built again: a moved
+ *  object costs each ray one sphere test, a new grid a pass over every object. */
+type Kept={n:number;objects:(THREE.Object3D|undefined)[];members?:Set<THREE.InstancedMesh>;bounds:Float64Array;grid?:Grid;moved:number[];isMoved:Uint8Array};
+const MOVED_MIN=64,MOVED_SHIFT=2;
+const newKept=():Kept=>({n:-1,objects:[],bounds:new Float64Array(0),moved:[],isMoved:new Uint8Array(0)});
+/** Bring k's bounds up to objects' matrices; an object whose sphere changed is marked moved for the grid, and a new
+ *  length starts again. Every sphere is worked out again: measured on Eden 2026, comparing a mesh's matrix with a kept
+ *  copy costs more than the few products that turn it into a sphere (the pass is the loads of every object's matrix).
  *  Every Mesh/InstancedMesh hit is a point inside its (stock-used) world bounding sphere at a distance in [near,far];
  *  other object kinds are never pre-rejected. */
-// PERF-PASSES: ~6,000 objects per pass on Eden 2026, once per query: no closures or arrays per object. A non-finite
+// PERF-PASSES: ~6,800 objects per pass on Eden 2026, once per query: no closures or arrays per object. A non-finite
 // matrix element gives a non-finite centre or radius here (NaN/Infinity propagate through the products), so the
 // finiteness test is on the result; a sphere that stays finite under such a matrix would bound the same points.
 function refresh(objects:readonly THREE.Object3D[],k:Kept){
  const n=objects.length;
- if(k.n!==n){k.n=n;k.inputs=new Float64Array(n*KEPT_INPUTS).fill(NaN);k.bounds=new Float64Array(n*4).fill(NaN);k.grid=undefined;k.moved=[];k.isMoved=new Uint8Array(n);}
- const inputs=k.inputs,out=k.bounds,isMoved=k.isMoved,moved=k.moved,gridded=!!k.grid;
+ if(k.n!==n){k.n=n;k.bounds=new Float64Array(n*4).fill(NaN);k.grid=undefined;k.moved=[];k.isMoved=new Uint8Array(n);k.objects=new Array(n);}
+ const out=k.bounds,isMoved=k.isMoved,moved=k.moved,gridded=!!k.grid,seen=k.objects;
  for(let i=0;i<n;i++){
   const o=objects[i];let s:THREE.Sphere|null=null;const kind:unknown=o.constructor;
+  if(seen[i]!==o){seen[i]=o;k.members=undefined;}
   if(kind===THREE.InstancedMesh&&o.raycast===instanceRaycast)s=(o as THREE.InstancedMesh).boundingSphere;
   else if(kind===THREE.Mesh&&o.raycast===meshRaycast)s=(o as THREE.Mesh).geometry.boundingSphere;
-  const j=i*KEPT_INPUTS,q=i*4;let cx=NaN,cy=NaN,cz=NaN,r=NaN;
-  if(!s||!Number.isFinite(s.radius))inputs[j+19]=NaN;// no sphere: never pre-rejected (and a later sphere is worked out)
-  else{
-   const e=o.matrixWorld.elements,c=s.center,x=c.x,y=c.y,z=c.z,R=s.radius;
-   // The same inputs give the same sphere (a NaN input never compares equal, so it is always worked out again).
-   if(inputs[j]===e[0]&&inputs[j+1]===e[1]&&inputs[j+2]===e[2]&&inputs[j+3]===e[3]&&inputs[j+4]===e[4]&&inputs[j+5]===e[5]&&inputs[j+6]===e[6]&&inputs[j+7]===e[7]&&
-    inputs[j+8]===e[8]&&inputs[j+9]===e[9]&&inputs[j+10]===e[10]&&inputs[j+11]===e[11]&&inputs[j+12]===e[12]&&inputs[j+13]===e[13]&&inputs[j+14]===e[14]&&inputs[j+15]===e[15]&&
-    inputs[j+16]===x&&inputs[j+17]===y&&inputs[j+18]===z&&inputs[j+19]===R)continue;
-   for(let m=0;m<16;m++)inputs[j+m]=e[m];inputs[j+16]=x;inputs[j+17]=y;inputs[j+18]=z;inputs[j+19]=R;
+  const q=i*4;let cx=NaN,cy=NaN,cz=NaN,r=NaN;
+  if(s&&Number.isFinite(s.radius)){
+   const e=o.matrixWorld.elements,c=s.center,x=c.x,y=c.y,z=c.z;
    const w=1/(e[3]*x+e[7]*y+e[11]*z+e[15]),px=(e[0]*x+e[4]*y+e[8]*z+e[12])*w,py=(e[1]*x+e[5]*y+e[9]*z+e[13])*w,pz=(e[2]*x+e[6]*y+e[10]*z+e[14])*w;
-   const sx=e[0]*e[0]+e[1]*e[1]+e[2]*e[2],sy=e[4]*e[4]+e[5]*e[5]+e[6]*e[6],sz=e[8]*e[8]+e[9]*e[9]+e[10]*e[10],pr=R*Math.sqrt(Math.max(sx,sy,sz));
+   // Sphere.applyMatrix4: the radius scales by the matrix's largest axis scale
+   const sx=e[0]*e[0]+e[1]*e[1]+e[2]*e[2],sy=e[4]*e[4]+e[5]*e[5]+e[6]*e[6],sz=e[8]*e[8]+e[9]*e[9]+e[10]*e[10],pr=s.radius*Math.sqrt(Math.max(sx,sy,sz));
    if(Number.isFinite(px+py+pz+pr)){cx=px;cy=py;cz=pz;r=pr*(1+1e-6)+1e-6;}
   }
-  if(r!==r&&out[q+3]!==out[q+3])continue;// no sphere before or now
-  if(out[q]===cx&&out[q+1]===cy&&out[q+2]===cz&&out[q+3]===r)continue;
+  if(r!==r){if(out[q+3]!==out[q+3])continue;}// no sphere before or now
+  else if(out[q]===cx&&out[q+1]===cy&&out[q+2]===cz&&out[q+3]===r)continue;
   out[q]=cx;out[q+1]=cy;out[q+2]=cz;out[q+3]=r;
   if(gridded&&!isMoved[i]){isMoved[i]=1;moved.push(i);}
  }
