@@ -6267,9 +6267,15 @@ impl Clock {
                 .pending_places(&b.runner.controller, &moving, &place_walks, &mut b.town)
                 .into_iter()
                 .partition(|t| self.forms.acting(t.1));
-            let mut taken = b.take_places(&todo);
+            // The members of an activity whose entry gives them their steps walk under their joins (the fifth order),
+            // each walk said as its step once it is under way.
+            let joins = e.member_joins(&todo);
+            let (mut taken, walked) = b.take_places_by(&todo, &joins);
             taken.placed.extend(acting.iter().map(|t| (t.0, t.1)));
             e.placed(self.replica.tree(), &mut b.runner.controller, &taken, now);
+            if !joins.is_empty() {
+                e.member_steps_said(self.replica.tree(), &todo, &walked, &joins, now);
+            }
         }
     }
 

@@ -3512,6 +3512,17 @@ impl Bodies {
     ///
     /// Returns the members whose taking has ended, by (activity, body): placed, or left off their places.
     pub fn take_places(&mut self, todo: &[(Id, Id, Id, Id, Vec3, Quat)]) -> Taken {
+        self.take_places_by(todo, &BTreeMap::new()).0
+    }
+
+    /// [`Bodies::take_places`], each member named in `joins` (by activity and body) walking under the intent there,
+    /// its join, rather than one of its own: the fifth order (`crate::engine::steps`). Also returns the place walks it
+    /// started, by (activity, body).
+    pub fn take_places_by(
+        &mut self,
+        todo: &[(Id, Id, Id, Id, Vec3, Quat)],
+        joins: &BTreeMap<(Id, Id), Id>,
+    ) -> (Taken, Vec<(Id, Id)>) {
         let gone: Vec<((Id, Id), Id)> = self
             .place_moves
             .iter()
@@ -3532,7 +3543,7 @@ impl Bodies {
         let flat = |p: Vec3, q: Vec3| {
             (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt()
         };
-        let mut out = Taken::default();
+        let (mut out, mut walked) = (Taken::default(), Vec::new());
         for &(activity, body, _, node, to, facing) in todo {
             let key = (activity, body);
             let Some(m) = self.runner.controller.body(body) else {
@@ -3587,7 +3598,7 @@ impl Bodies {
                     continue;
                 }
                 self.places_again.remove(&activity);
-                self.place_walk(key, node, to);
+                self.place_walk(key, node, to, joins.get(&key).copied(), &mut walked);
                 continue;
             }
             self.places_off.remove(&key);
@@ -3638,25 +3649,31 @@ impl Bodies {
             for key in off {
                 if let Some(&(_, _, _, node, to, _)) = todo.iter().find(|t| (t.0, t.1) == key) {
                     self.places_off.remove(&key);
-                    self.place_walk(key, node, to);
+                    self.place_walk(key, node, to, joins.get(&key).copied(), &mut walked);
                 }
             }
         }
-        out
+        (out, walked)
     }
 
     /// Starts the walk of member `key` (activity, body) to its place `to` on `node` ([`Bodies::take_places`]); one
-    /// that cannot start (a move holds the member's legs) leaves it off its place.
-    fn place_walk(&mut self, key: (Id, Id), node: Id, to: Vec3) {
+    /// that cannot start (a move holds the member's legs) leaves it off its place. It walks under `by` when given.
+    fn place_walk(
+        &mut self,
+        key: (Id, Id),
+        node: Id,
+        to: Vec3,
+        by: Option<Id>,
+        walked: &mut Vec<(Id, Id)>,
+    ) {
         let (activity, body) = key;
-        let started = self
-            .mint
-            .mint()
-            .ok()
+        let started = by
+            .or_else(|| self.mint.mint().ok())
             .filter(|id| self.walk_own(body, node, to, *id, activity).is_ok());
         match started {
             Some(id) => {
                 self.place_moves.insert(key, (id, to));
+                walked.push(key);
             }
             None => {
                 self.places_off.insert(key, to);

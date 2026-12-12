@@ -63,6 +63,9 @@ use sim::slots::Slots;
 use sim::timers::DueList;
 
 mod raise;
+/// The steps a joined activity's members are given, from its entry and the world (the fifth order).
+#[path = "steps.rs"]
+pub mod steps;
 mod turning;
 
 type R<T> = Result<T, Refusal>;
@@ -4163,6 +4166,7 @@ impl Engine {
             self.out.extend(trip_end(live, thing, &ends, now));
         }
         let mut tree = None;
+        self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.activities.next = tr.next();
