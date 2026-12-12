@@ -16,7 +16,7 @@
 //! The graph is built on first need ([`Map::walkways`]), off the clock, in whole millimetres, and dropped whenever the
 //! map's ground changes; it is never written to the log or a checkpoint.
 
-use super::Map;
+use super::{Hop, Map, Mask, Route, Scratch, Spot};
 use crate::ground::scene::{F_LINE, F_LINE_WIDTH, FLOOR, ROOM};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -30,6 +30,10 @@ use std::collections::{BTreeMap, BinaryHeap};
 pub const CUT: i64 = 1_000;
 /// How far from the start a walk may join the graph, mm (#6525's B3).
 pub const REACH: i64 = 20_000;
+/// How long an open-ground walk must be, by today's line, before it may follow the walkways, mm (#6525).
+pub const LEAST: u64 = 12_000;
+/// The most a walk by the walkways may be over today's line: `BOUND.0 / BOUND.1` (1.25, #6525).
+pub const BOUND: (u64, u64) = (5, 4);
 /// A metre off the graph weighs `OFF / ON` metres on it (3/2, #6525's B3).
 pub const OFF: u64 = 3;
 pub const ON: u64 = 2;
@@ -277,5 +281,121 @@ impl Map {
                 std::sync::Arc::new(Walkways::of(&lines_of(tree, ground), &keep))
             })
             .clone()
+    }
+}
+
+/// A walk by the walkways (#6525): its via points, the open ground's squares its stretches cross, its lengths (mm), and
+/// how much of it lies between where it joins the walkways and where it leaves them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByWalkways {
+    pub via: Vec<Spot>,
+    pub squares: Vec<(i32, i32)>,
+    pub walked: u64,
+    pub length: u64,
+    pub along: u64,
+}
+
+impl Map {
+    /// [`Map::by_walkways_in`] with the map's own scratch.
+    pub fn by_walkways(
+        &mut self,
+        tree: &Tree,
+        open: Id,
+        has: Mask,
+        ends: (Spot, Spot),
+        route: &Route,
+        shortest: u64,
+    ) -> Option<ByWalkways> {
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let w = self.by_walkways_in(&mut scratch, tree, open, has, ends, route, shortest);
+        self.keep(&mut scratch);
+        self.scratch = scratch;
+        w
+    }
+
+    /// The walk from `from` to `to` by the open ground's walkways, when it is the one to take (#6525): `route` crosses
+    /// only the open ground `open` and today's walk of it (`shortest`, mm) is over [`LEAST`]; the walkways' best
+    /// points ([`Walkways::best`]) give via points, each stretch between two walked by its own route, none across a
+    /// link; and the whole is at most [`BOUND`] times `shortest` with at least half of it between where it joins the
+    /// walkways and where it leaves them. Otherwise `None`, and today's route stands. It reads only the map and the
+    /// tree, so the same ground and ask give the same walk after a restart and on a replay.
+    #[allow(clippy::too_many_arguments)]
+    pub fn by_walkways_in(
+        &self,
+        sc: &mut Scratch,
+        tree: &Tree,
+        open: Id,
+        has: Mask,
+        (from, to): (Spot, Spot),
+        route: &Route,
+        shortest: u64,
+    ) -> Option<ByWalkways> {
+        let outdoors = |s: Spot| {
+            let at = self.patch_of(s.piece);
+            at.node == open && at.square.is_some()
+        };
+        let only_open = route.hops.iter().all(|h| match h {
+            Hop::Patch { at, .. } => at.node == open && at.square.is_some(),
+            Hop::Link { .. } => false,
+        });
+        if shortest <= LEAST || !only_open || !outdoors(from) || !outdoors(to) {
+            return None;
+        }
+        let ways = self.walkways(tree, open);
+        let xz = |s: Spot| [s.at[0], s.at[2]];
+        let points = ways.best(xz(from), xz(to))?;
+        let most = shortest * BOUND.0 / BOUND.1;
+        // The straight lengths are the least each stretch may be: a way already too long is not searched.
+        let mut straight = 0u64;
+        let mut at = xz(from);
+        for &p in points.iter().chain([&xz(to)]) {
+            straight += dist(at, p);
+            at = p;
+        }
+        if straight > most {
+            return None;
+        }
+        let mut via = Vec::with_capacity(points.len());
+        for p in &points {
+            via.push(self.spot(open, Vec3::new(p[0] * 1000, 0, p[1] * 1000))?);
+        }
+        let (mut walked, mut length, mut along) = (0u64, 0u64, 0u64);
+        let mut squares: Vec<(i32, i32)> = Vec::new();
+        let stops: Vec<Spot> = [from]
+            .into_iter()
+            .chain(via.iter().copied())
+            .chain([to])
+            .collect();
+        for (k, w) in stops.windows(2).enumerate() {
+            let r = self.route_in(sc, tree, w[0], w[1], has).ok()?;
+            for h in &r.hops {
+                match h {
+                    Hop::Patch { at, .. } if at.node == open => {
+                        if let Some(sq) = at.square
+                            && squares.last() != Some(&sq)
+                        {
+                            squares.push(sq);
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            let wk = self.walked_in(sc, &r, w[0], w[1]);
+            walked += wk;
+            length += r.length;
+            if k > 0 && k + 2 < stops.len() {
+                along += wk;
+            }
+            if walked > most {
+                return None;
+            }
+        }
+        (2 * along >= walked).then_some(ByWalkways {
+            via,
+            squares,
+            walked,
+            length: length.max(walked),
+            along,
+        })
     }
 }

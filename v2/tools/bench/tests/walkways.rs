@@ -24,6 +24,12 @@
 //!   walkway (what a Follow shot shows). Then the content each would still need for a share: the off-walkway metres of
 //!   the walks as they would go, counted in 4 m squares, the busiest squares first, a square standing for 4 m of path.
 //!
+//! - **The engine's rule** (#6525, as built: `Map::by_walkways`): each ask as the world plans it, its walkways the
+//!   engine's own (`sim::routes::walkways`, open ground only); the line is each stretch between its via points walked
+//!   as today's. Printed: the share, how many walks take the walkways, W/S (the world's measure) at p50, p99 and max of
+//!   those and p99 of all, and how many walks are at least half on a walkway. Asserted: A1 (at least twice today's
+//!   share) and A2 (none over 1.3, 99 in 100 within 1.25).
+//!
 //! `cargo test -p bench --release --test walkways -- --ignored --nocapture` from `v2/`.
 
 use import_eden::json::{self, Json};
@@ -437,6 +443,9 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         today: Vec<P>,
         /// The way by the graph for each arm ([`ARMS`]): W, W on walkway, the line.
         graph: Vec<GraphWay>,
+        /// The engine's walk: its length and length on walkway as drawn here, the world's W over S, and whether it
+        /// takes the walkways.
+        engine: (f64, f64, f64, bool),
     }
     let mut asks: Vec<Ask> = Vec::new();
     let mut no_entry = [0usize; ARMS.len()];
@@ -570,11 +579,30 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             made.insert((entry, exit), got.clone());
             graph.push(got);
         }
+        // The engine's rule, as the world plans the walk.
+        let engine = (|| {
+            let r = map.route(&im.tree, a, b, HANDS).ok()?;
+            let shortest = map.walked(&r, a, b);
+            let by = map.by_walkways(&im.tree, ground, HANDS, (a, b), &r, shortest)?;
+            let stops: Vec<Spot> = [a]
+                .into_iter()
+                .chain(by.via.iter().copied())
+                .chain([b])
+                .collect();
+            let mut line: Vec<P> = Vec::new();
+            for w in stops.windows(2) {
+                line.extend(walk(&mut map, &im.tree, ground, w[0], w[1])?);
+            }
+            let (w, w_on) = on_ways(&line, &index);
+            Some((w, w_on, by.walked as f64 / shortest as f64, true))
+        })()
+        .unwrap_or((s, s_on, 1.0, false));
         asks.push(Ask {
             s,
             s_on,
             today,
             graph,
+            engine,
         });
     }
     eprintln!(
@@ -615,6 +643,50 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         starts[starts.len() / 4] / 1000.0,
         starts[starts.len() * 3 / 4] / 1000.0
     );
+    // The engine's rule (#6525).
+    {
+        let (mut w, mut w_on, mut half) = (0.0, 0.0, 0);
+        let (mut taken, mut ratios): (Vec<f64>, Vec<f64>) = (vec![], vec![]);
+        for a in &asks {
+            let (ew, eon, ratio, took) = a.engine;
+            w += ew;
+            w_on += eon;
+            half += usize::from(eon >= 0.5 * ew);
+            ratios.push(ratio);
+            if took {
+                taken.push(ratio);
+            }
+        }
+        ratios.sort_by(f64::total_cmp);
+        taken.sort_by(f64::total_cmp);
+        let q = |v: &[f64], p: usize| {
+            v.get((v.len() * p / 100).min(v.len().saturating_sub(1)))
+                .copied()
+                .unwrap_or(f64::NAN)
+        };
+        let share = 100.0 * w_on / w;
+        eprintln!(
+            "engine (Map::by_walkways): {share:.1} % of walked metres on walkways (today {:.1} %); {} of {} take the walkways; W/S of those p50 {:.3}, p99 {:.3}, max {:.3}; all p99 {:.3}; {:.1} km walked ({:+.1} %); walks at least half on walkways {half}",
+            100.0 * on / all,
+            taken.len(),
+            asks.len(),
+            q(&taken, 50),
+            q(&taken, 99),
+            taken.last().copied().unwrap_or(1.0),
+            q(&ratios, 99),
+            w / 1e6,
+            100.0 * (w / all - 1.0),
+        );
+        assert!(
+            share >= 2.0 * 100.0 * on / all,
+            "A1: at least twice today's share"
+        );
+        assert!(
+            ratios.last().copied().unwrap_or(1.0) <= 1.3,
+            "A2: none over 1.3"
+        );
+        assert!(q(&ratios, 99) <= 1.25, "A2: 99 in 100 within 1.25");
+    }
     // The walk each ask makes under an arm and a bound: the graph's when taken, else today's.
     let chosen = |arm: usize, bound: f64| -> Vec<(&[P], f64, f64, bool)> {
         asks.iter()
