@@ -1046,7 +1046,10 @@ fn i8000_the_judges_cost() {
         setup.push(c);
         if k % 2 == 1 {
             let p = Vec3::new(at.x, 0, at.z + 1_200 * MM);
-            setup.push(w.new_box(on(g, p, surface(g)), &[solid(0, 0, 500, 300, 1_500)]).1);
+            setup.push(
+                w.new_box(on(g, p, surface(g)), &[solid(0, 0, 500, 300, 1_500)])
+                    .1,
+            );
         }
         held.push(Who {
             pose: in_slot(thing, 1),
@@ -1069,9 +1072,21 @@ fn i8000_the_judges_cost() {
     // The first two beside the places (their ground's square changes: every rise searched), the third 40 m off (the
     // stamp pre-filter: none searched).
     let cases = [
-        ("a load set down", solid(0, 0, 450, 450, 1_500), Vec3::new(-6 * M, 0, -7 * M)),
-        ("a crew's landing", solid(0, 0, 1_400, 60, 400), Vec3::new(-3 * M, 0, -7 * M)),
-        ("a load set down 40 m off", solid(0, 0, 450, 450, 1_500), Vec3::new(-6 * M, 0, 30 * M)),
+        (
+            "a load set down",
+            solid(0, 0, 450, 450, 1_500),
+            Vec3::new(-6 * M, 0, -7 * M),
+        ),
+        (
+            "a crew's landing",
+            solid(0, 0, 1_400, 60, 400),
+            Vec3::new(-3 * M, 0, -7 * M),
+        ),
+        (
+            "a load set down 40 m off",
+            solid(0, 0, 450, 450, 1_500),
+            Vec3::new(-6 * M, 0, 30 * M),
+        ),
     ];
     for (what, row, p) in cases {
         let change = w.new_box(on(g, p, surface(g)), &[row]).1;
@@ -1080,7 +1095,8 @@ fn i8000_the_judges_cost() {
         // The guard on the town, as the world's own edits, set-downs and landings are judged (`guard_on`).
         let t = w.town();
         let part = w.part(creator(), vec![change]);
-        let (guard, _) = check_on(&w.tree, &w.header, &part, &held, &Known::of(&t)).expect("checked");
+        let (guard, _) =
+            check_on(&w.tree, &w.header, &part, &held, &Known::of(&t)).expect("checked");
         let sides = guard.sides.as_ref().expect("sides");
         let unchanged = held
             .iter()
