@@ -107,6 +107,13 @@ export function inFrame(pose: CameraPose, aspect: number, p: readonly number[]):
 /** #7924: `?empty=keep`: the shot with nothing to see is measured, not left (a capture's before arm); `?empty=off`: not
  *  measured at all (the check's cost, against the page without it). */
 const emptyMode = () => typeof location === 'undefined' ? 'on' : new URLSearchParams(location.search).get('empty') ?? 'on';
+/** #7926: how much of the frame's height a standing body at `p` spans from `pose`, cropped or not (0 behind the lens). */
+export function heightShare(pose: CameraPose, aspect: number, p: readonly number[], height: number): number {
+  projector.fov = pose.fov; projector.aspect = aspect; projector.near = .1; projector.far = 2000; projector.updateProjectionMatrix();
+  projector.position.fromArray(pose.position as number[]); projector.lookAt(pose.target[0], pose.target[1], pose.target[2]); projector.updateMatrixWorld();
+  const feet = projected.set(p[0], p[1], p[2]).project(projector).clone(), head = projected.set(p[0], p[1] + height, p[2]).project(projector);
+  return feet.z > 1 || head.z > 1 ? 0 : Math.abs(head.y - feet.y) / 2;
+}
 export function subjectFraction(pose: CameraPose, aspect: number, p: readonly number[], height: number): number {
   projector.fov = pose.fov; projector.aspect = aspect; projector.near = .1; projector.far = 2000; projector.updateProjectionMatrix();
   projector.position.fromArray(pose.position as number[]); projector.lookAt(pose.target[0], pose.target[1], pose.target[2]); projector.updateMatrixWorld();
@@ -257,6 +264,8 @@ export class WorldBroadcast {
   /** #7069: the choice the stage (or STAGE_WAIT) refused: held on screen, not filmed again, until the director leaves it
    *  (at once when nothing was cut on screen for it, else MIN_CUT after that cut). */
   private refused: string | null = null;
+  /** #7926: when the lead's share of the frame was last measured (wall seconds). */
+  private sharedAt = -Infinity;
   /** #7924: how long the shot on screen has had nothing to see (broadcast-empty.ts). */
   private readonly empty = new EmptyWatch();
   private emptyPrepared = -Infinity; private emptyRoots = 0;
@@ -378,6 +387,11 @@ export class WorldBroadcast {
     // (a planner pose is the planner's own composition, and a hold is the pose already shown: no lift)
     const out = shot?.pose && !('planned' in shot) && !held ? { ...shot, pose: { ...shot.pose, target: liftHorizon(shot.pose.position, shot.pose.target) } } : shot;
     this.onScreen = out?.pose ?? null;
+    // #7926: the share of the frame's height the shot's first Soul fills, twice a second (`__soulsBroadcastShare`, last 600)
+    const lead = this.framing?.souls[0], e = lead ? frame[lead] : undefined;
+    if (out?.pose && e && wallSeconds - this.sharedAt >= .5) { this.sharedAt = wallSeconds;
+      const l = ((globalThis as unknown as { __soulsBroadcastShare?: { t: number; key: string; beat: string; aspect: number; share: number }[] }).__soulsBroadcastShare ??= []);
+      l.push({ t: Date.now() / 1000, key: this.framing!.key, beat: this.framing!.beat ?? this.framing!.path, aspect: Math.round(aspect * 100) / 100, share: Math.round(heightShare(out.pose, aspect, e.p, e.activity === 'sit' ? 1.35 : 1.75) * 1000) / 1000 }); if (l.length > 600) l.shift(); }
     // (#7924: only while the page keeps time; its state in `__soulsBroadcastEmptyGate`)
     const paced = this.pace.frame(wallSeconds);
     (globalThis as unknown as { __soulsBroadcastEmptyGate?: unknown }).__soulsBroadcastEmptyGate = { paced, p95Ms: Math.round(this.pace.p95 * 1000) };
