@@ -1422,8 +1422,8 @@ fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
         "still kept as the world stops"
     );
     c.restart();
-    // The restart sets the load down where it is safe, beside the stranger and never on it (#7259), and the kept
-    // leave, asked again against the world as the restart left it, goes through: answered once, a receipt.
+    // The kept leave is asked again against the world as the restart left it, and goes through once its load can come
+    // down clear of the stranger (#7259): answered once, a receipt.
     let end = Instant::now() + Duration::from_secs(20);
     let got = loop {
         let got = final_answers(&c.w, intent);
@@ -1433,8 +1433,17 @@ fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
         assert!(Instant::now() < end, "the kept leave was never answered");
         std::thread::sleep(Duration::from_millis(250));
     };
-    let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
-    assert_eq!(parent, Some(c.w.ground), "the load rests on the ground");
+    // The clock lowers the load, clear of every body.
+    let end = Instant::now() + Duration::from_secs(20);
+    let at = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(Instant::now() < end, "the load never came down");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    c.settle();
     for hand in 0..3 {
         assert!(!under(c.at(hand), at), "never on body {hand}: {:?}, load {at:?}", c.at(hand));
     }
