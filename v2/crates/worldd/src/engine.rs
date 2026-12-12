@@ -3458,6 +3458,7 @@ impl Engine {
                     self.carry_commits
                         .insert(activity, (carry, Some((a.id, a.soul))));
                 } else {
+                    let waits = self.waits_for_break_off(activity);
                     let Some(carry) = self.carries.get_mut(&activity) else {
                         // #5373: a load the crew has set down already (asked again, or set down as its carry broke
                         // off), out of its hands and lying on the ground its carriers stand on, is already done.
@@ -3479,9 +3480,8 @@ impl Engine {
                         return Err(refusal("not-carried", show(activity)));
                     };
                     // #6501: a carry the world broke off and keeps while its landing is judged (#7408) comes down by
-                    // that break-off; a set-down asked meanwhile waits for it, then is already done. One whose landing
-                    // was refused stays held, so its set-down is judged as any other.
-                    if self.kept_judged.contains(&activity) && !self.refused.contains(&activity) {
+                    // that break-off; a set-down asked meanwhile waits for it, then is already done.
+                    if waits {
                         self.hold(activity, a);
                         return Ok(());
                     }
@@ -3673,8 +3673,28 @@ impl Engine {
         }
         self.carries.insert(activity, carry);
         self.kept.insert(activity, (why, here));
+        // #6501: bodies under the load: no landing is out to be judged, so a set-down waits for nothing; it is refused
+        // at once, naming them.
+        self.no_break_off(activity);
         self.say_waiting(tree, (activity, load), why, (None, None), in_way, by);
         None
+    }
+
+    /// Whether a set-down asked of crew `activity` waits for the world's break-off (#6501): its carry is kept while
+    /// that landing is judged (#7408) and was not refused (a refused one stays held, so its set-down is judged as any
+    /// other).
+    fn waits_for_break_off(&self, activity: Id) -> bool {
+        self.kept_judged.contains(&activity) && !self.refused.contains(&activity)
+    }
+
+    /// Crew `activity`'s carry is no longer kept for a landing being judged (#7408): a set-down that waited for its
+    /// break-off ([`Engine::waits_for_break_off`]) runs again now, never left to its deadline. Whether it was kept so.
+    fn no_break_off(&mut self, activity: Id) -> bool {
+        let was = self.kept_judged.remove(&activity);
+        if was {
+            self.unhold(activity);
+        }
+        was
     }
 
     /// Says on crew `activity` that its `load` is kept held, as its landing where breaking its carry off (`why`) would
@@ -8257,7 +8277,7 @@ impl Engine {
         if walk && let Some(a) = crew.or_else(|| self.front_of(body)) {
             // #7408: a carry kept as its landing was judged, or refused, goes on held with its crew's walk: nothing
             // rests where it would cut a Soul off, and the crew can always move on.
-            if self.kept_judged.remove(&a) {
+            if self.no_break_off(a) {
                 self.kept.remove(&a);
                 self.waiting_said.remove(&a);
             }
@@ -9944,5 +9964,59 @@ mod joint_tests {
             carry.staged.is_none() && carry.track.is_empty(),
             "no step taken"
         );
+    }
+
+    /// An engine with no kinds.
+    fn engine() -> Engine {
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+        };
+        Engine::new(
+            Header::read(&fixture).unwrap(),
+            rules,
+            Vec::new(),
+            Scope([8; 16]),
+        )
+    }
+
+    /// A `carry:set-down` of crew `activity`.
+    fn set_down(id: &mut impl FnMut() -> Id, activity: Id) -> Act {
+        Act {
+            id: id(),
+            soul: id(),
+            body: id(),
+            verb: Verb::of("carry:set-down").unwrap(),
+            target: Some(activity),
+            params: BTreeMap::new(),
+        }
+    }
+
+    /// #6501: a set-down asked while the world's break-off is kept for its landing waits for it; once the carry is no
+    /// longer kept so (its crew walked it on, or bodies came under the load), the set-down runs again at once, judged
+    /// as any other, never left to its deadline. One whose landing was refused never waits.
+    #[test]
+    fn a_set_down_waiting_for_a_break_off_runs_again_once_the_carry_is_no_longer_kept_for_it() {
+        let mut mint = Minter::new(Scope([9; 16]));
+        let mut id = || mint.mint().unwrap();
+        let mut e = engine();
+        let a = id();
+        e.kept_judged.insert(a);
+        assert!(e.waits_for_break_off(a), "kept while judged: waits");
+        let act = set_down(&mut id, a);
+        e.hold(a, &act);
+        assert!(e.reruns().is_empty(), "held meanwhile");
+        assert!(e.no_break_off(a), "it was kept for its landing");
+        let again = e.reruns();
+        assert_eq!(again.len(), 1, "the set-down runs again at once");
+        assert_eq!(again[0].id, act.id);
+        assert!(!e.waits_for_break_off(a), "and waits no more");
+        assert!(!e.no_break_off(a), "nothing else to release");
+        // A landing refused keeps the load held: a set-down then is judged, and refused, at once.
+        e.kept_judged.insert(a);
+        e.refused.insert(a);
+        assert!(!e.waits_for_break_off(a), "a refused landing: no wait");
     }
 }

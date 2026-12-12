@@ -772,9 +772,9 @@ fn released_grip_history_is_not_a_current_holder_of_retained_slotted_geometry() 
 }
 
 /// #6501 point 4: a part placed within a tick (after the controller's tick judged the crew's step on the geometry
-/// `Engine::joint` read, before the engine's tick) never has that step judged twice: the engine's tick writes the step
-/// the controller took. The controller's next tick reads the part (its ground's version moved on) and holds the crew
-/// at the step into it, so the load comes down where the crew last had it, clear of the part.
+/// `Engine::joint` read, before the engine's tick) never has that step judged twice: the part reaches into the step's
+/// swept band, yet the engine's tick writes the step the controller took (the same step, judged again with the part,
+/// is refused). The controller's next tick reads the part (its ground's version moved on) and holds the crew.
 #[test]
 fn a_part_placed_within_a_tick_is_judged_once_by_the_next_tick_of_the_controller() {
     use sim::controller::Joint;
@@ -804,8 +804,19 @@ fn a_part_placed_within_a_tick_is_judged_once_by_the_next_tick_of_the_controller
         assert_eq!(crews.len(), 1, "one crew");
         joint.admit(crews[0].0, at, &|b| moved.get(&b).copied())
     };
+    let crew_z = |w: &Commands| {
+        w.tree
+            .node(w.tree.handle(w.crew).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+            .position
+            .z
+    };
+    let before = crew_z(&w);
     assert!(step(&mut w, 10_050_000, 100_000), "nothing in its way yet");
-    // Within the same tick: a post 0.4 m wide, 2.4 m tall, across the way 0.15 m beyond the ramp's far side.
+    // Within the same tick: a post 0.4 m wide, 2.4 m tall, across the way 0.05 m beyond the ramp's far side: inside
+    // the band the step just admitted sweeps.
     let post = Change::Create {
         node: id(60),
         kind: full("test:post"),
@@ -814,7 +825,7 @@ fn a_part_placed_within_a_tick_is_judged_once_by_the_next_tick_of_the_controller
                 node: id(1),
                 slot: None,
             },
-            position: Vec3::new(0, 0, 675_000),
+            position: Vec3::new(0, 0, 575_000),
             orientation: Quat::IDENTITY,
             support: Support::Surface {
                 surface: id(1),
@@ -847,10 +858,15 @@ fn a_part_placed_within_a_tick_is_judged_once_by_the_next_tick_of_the_controller
     }]);
     w.town.versions.bump([&id(1)]);
     w.tick(10_050_000);
-    assert_eq!(
-        held_at(&w),
-        Some(w.crew),
-        "the step taken is written, not judged again"
+    assert_eq!(held_at(&w), Some(w.crew), "still held");
+    let after = crew_z(&w);
+    assert!(
+        after - before > 50_000,
+        "the step taken is written, not judged again: {before} -> {after}"
+    );
+    assert!(
+        !step(&mut w, 10_050_000, 100_000),
+        "the same step, judged again with the post, is refused"
     );
     assert!(
         !step(&mut w, 10_100_000, 200_000),
