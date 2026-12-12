@@ -7235,32 +7235,38 @@ const INDOOR: &[Visit] = &[
 /// `INDOOR <building> | <ask> | <verb> | <answer> | <wanted>`. Every ask wanted done ends done, every ask wanted
 /// refused is refused by its name; a known gap is printed only. `INDOOR_ONLY=<words>` runs the buildings whose name
 /// holds them. Needs facts exported with Eden's map (`export.ts --map content/worlds/eden/map.json`), as live Eden's
-/// things name their entries.
+/// things name their entries. Each building is a world of its own, so the buildings are visited side by side, as many
+/// at once as the machine has cores (#7648: one after another they took ten minutes of a CI leg's 45); each building's
+/// asks are still sent in order, and its rows printed together.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn indoor_things_do_what_a_person_asks() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
     let only = std::env::var("INDOOR_ONLY").ok();
-    let mut failed = Vec::new();
-    for (i, (building, at, asks)) in INDOOR.iter().enumerate() {
-        if only.as_deref().is_some_and(|o| !building.contains(o)) {
-            continue;
-        }
+    let visits: Vec<_> = INDOOR
+        .iter()
+        .enumerate()
+        .filter(|(_, (building, _, _))| only.as_deref().is_none_or(|o| building.contains(o)))
+        .collect();
+    let visit = |i: usize, (building, at, asks): &Visit| -> Vec<String> {
         let (served, mut soul, dir) = serve(&facts, at, &format!("indoor{i}"), lineage);
         soul.0
             .set_read_timeout(Some(Duration::from_secs(300)))
             .unwrap();
+        let (mut rows, mut failed) = (String::new(), Vec::new());
         for (ask, verb, thing, want) in asks.iter() {
             let target = thing.map(|t| im.nodes[t]);
             let answer = soul.act_within(verb, target, BTreeMap::new(), 240_000_000);
-            println!("INDOOR {building} | {ask} | {verb} | {answer:?} | {want:?}");
+            rows += &format!("INDOOR {building} | {ask} | {verb} | {answer:?} | {want:?}\n");
             let ok = match want {
                 Done => answer.is_ok(),
                 Refused(name) => answer.as_ref().is_err_and(|e| e == name),
                 Gap(why) => {
-                    println!("INDOOR gap: {ask}: {why}");
+                    rows += &format!("INDOOR gap: {ask}: {why}\n");
                     true
                 }
             };
@@ -7270,9 +7276,29 @@ fn indoor_things_do_what_a_person_asks() {
                 ));
             }
         }
+        print!("{rows}");
         drop(served);
         let _ = std::fs::remove_dir_all(&dir);
-    }
+        failed
+    };
+    let (next, found) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let at_once = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(visits.len());
+    std::thread::scope(|s| {
+        for _ in 0..at_once {
+            s.spawn(|| {
+                while let Some(&(i, v)) = visits.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let failed = visit(i, v);
+                    found.lock().unwrap().push((i, failed));
+                }
+            });
+        }
+    });
+    // In INDOOR's order, whichever building finished first.
+    let mut found = found.into_inner().unwrap();
+    found.sort_by_key(|(i, _)| *i);
+    let failed: Vec<String> = found.into_iter().flat_map(|(_, f)| f).collect();
     assert!(failed.is_empty(), "{failed:#?}");
 }
 

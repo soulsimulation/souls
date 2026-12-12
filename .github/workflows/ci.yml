@@ -270,10 +270,12 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --no-self-update
           cargo --version
       # Every v2 leg restores the one cache (about 7.6 GB of the repo's 10 GB, so no cache per leg); only the rust leg,
-      # which builds most of the workspace's dependencies, saves it, on a miss, after its checks (below).
+      # which builds most of the workspace's dependencies, saves it, on a miss, after its checks (below). Not the worldd
+      # and tools facts legs: they build only in release, which the cache (debug builds) holds none of, and its 9 GB took
+      # them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: matrix.kind == 'v2' || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
