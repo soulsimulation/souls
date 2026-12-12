@@ -451,6 +451,10 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
         let tx = tx.clone();
         std::thread::spawn(move || {
             for l in BufReader::new(pipe).lines().map_while(Result::ok) {
+                // #6502: each turn's farthest hand from its feet as it begins, measured.
+                if l.contains("farthest hand from its feet") {
+                    println!("served: {l}");
+                }
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
                 if l.starts_with("worldd: k18d-edit-stage ")
                     || std::env::var_os("SERVED_ECHO").is_some()
