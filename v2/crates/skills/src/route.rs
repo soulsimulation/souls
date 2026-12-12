@@ -337,10 +337,9 @@ fn name(t: &str) -> Name {
 }
 
 /// Whether a body is being carried across `link` toward its end `end` (#7664), still on its way there: it shows the
-/// link's id ([`F_CROSSING`], the world's fact on a carried body) and its velocity points at `end`, up to where it lands
-/// (#6719: a waiter that went back to the end while the carry's last two rooms were left was landed on, 88 mm off).
-/// A link's line is one track, so one about to cross toward it, or standing in its mouth, would meet it: it keeps out
-/// of the mouth until that one has landed, or stands held at its end.
+/// link's id ([`F_CROSSING`], the world's fact on a carried body), its velocity points at `end`, and it is more than
+/// two rooms from it. A link's line is one track, so one about to cross toward it, or standing in its mouth, would
+/// meet it: it keeps out of the mouth until that one has landed.
 fn coming(host: &dyn Host, link: Id, end: Vec3) -> bool {
     let Some(Answer::Near(near)) = host.ask(&Ask::Near { radius: RANGE }) else {
         return false;
@@ -350,41 +349,8 @@ fn coming(host: &dyn Host, link: Id, end: Vec3) -> bool {
             && i128::from(n.velocity.x) * i128::from(end.x - n.position.x)
                 + i128::from(n.velocity.z) * i128::from(end.z - n.position.z)
                 > 0
+            && len([end.x - n.position.x, end.z - n.position.z]) > 2 * ROOM
     })
-}
-
-/// Where a body carried across `link` toward its end `end` ([`coming`]) will land, as near as the walker can tell: the
-/// point of its line of travel nearest `end` (#6719). The nearest such body's, if any.
-fn landing(host: &dyn Host, link: Id, end: Vec3) -> Option<[i64; 2]> {
-    let Some(Answer::Near(near)) = host.ask(&Ask::Near { radius: RANGE }) else {
-        return None;
-    };
-    near.iter()
-        .filter(|n| host.field(n.id, F_CROSSING).and_then(|v| read_id(&v).ok()) == Some(link))
-        .filter_map(|n| {
-            let (v, to) = (
-                [i128::from(n.velocity.x), i128::from(n.velocity.z)],
-                [
-                    i128::from(end.x - n.position.x),
-                    i128::from(end.z - n.position.z),
-                ],
-            );
-            let vv = v[0] * v[0] + v[1] * v[1];
-            let along = v[0] * to[0] + v[1] * to[1];
-            (vv > 0 && along > 0).then(|| {
-                let at = [
-                    n.position.x + i64::try_from(v[0] * along / vv).unwrap_or(0),
-                    n.position.z + i64::try_from(v[1] * along / vv).unwrap_or(0),
-                ];
-                (
-                    len(to.map(|c| i64::try_from(c).unwrap_or(i64::MAX))),
-                    n.id,
-                    at,
-                )
-            })
-        })
-        .min()
-        .map(|(_, _, at)| at)
 }
 
 fn len(v: [i64; 2]) -> i64 {
@@ -901,16 +867,7 @@ impl Skill for Route {
                             .map(|(o, d, _)| (o, d))
                     })
             };
-            // Where one carried across its link toward it will land, when that is within the guard's room of it
-            // (#6719: one landed 293 mm from a waiter 412 mm from the end, a spot along the end, not the end's middle):
-            // it steps away from there as from the mouth.
-            let landing = leg
-                .link
-                .and_then(|l| landing(&*host, l, leg.to))
-                .map(|q| ([p.x - q[0], p.z - q[1]], len([p.x - q[0], p.z - q[1]])))
-                .filter(|(_, d)| *d < 2 * self.room + SLACK && *d > 0);
-            let out = landing.or(out);
-            if (gap < KEEP || landing.is_some())
+            if gap < KEEP
                 && let Some((o, norm)) = out
             {
                 // In the mouth without leave (a grant it lost, or a push): it steps back out of it, so the walker
