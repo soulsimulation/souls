@@ -1385,7 +1385,13 @@ fn way_shut(tag: &str, hall: bool) {
         (on, slot, place)
     );
     assert_eq!(held_at(&r, w1()), held, "the one that left keeps its place");
-    if on == Some(dance_floor()) && slot == held.1 {
+    assert!(matches!(joined, Some(Ok(_))), "the DJ joins: {joined:?}");
+    assert_eq!(
+        (on, slot),
+        (Some(dance_floor()), held.1),
+        "the DJ on the floor's dancer places"
+    );
+    {
         let (a, b) = (
             place.expect("a place").position,
             held.2.expect("a place").position,

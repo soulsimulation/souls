@@ -3103,16 +3103,16 @@ impl Forms {
                 // the body standing in its place. Only the step out waits, named once ([`WAY_OUT_BLOCKED`], with what
                 // blocks it and what follows), asked again each tick until a spot clears, for at most
                 // [`WAY_OUT_WAIT`] (never its intent's expiry, which a client may leave unbounded): then the leave
-                // ends `done`, the body in its place, the reason its words. A body whose hands or running claims hold
-                // anything (a load it carries, a thing in hand) has nothing written early: what it holds goes out with
-                // it, so its effects wait for its step out, and a wait that reaches the bound ends by
+                // ends `done`, the body in its place, the reason its words. A body a running skill holds by a hand (a
+                // load it carries with others) has nothing written early: what it holds goes out with it, so its
+                // effects wait for its step out, and a wait that reaches the bound ends by
                 // [`WAY_OUT_BLOCKED`], nothing written. Any other refusal is the rise's own, as before.
                 if let Err(r) = places.slots.way_out(w.controller, places.floors, body, now)
                     && r.name == "off-surface"
                 {
                     match self.blocked.get(&run).map(|(end, ..)| *end) {
                         None => {
-                            let early = !holds_anything(w.tree, w.controller, body);
+                            let early = !hand_held(w.controller, body);
                             // its act is due a tick after its wait ends, so the wait's end ends it, not the deadline
                             let end = now.saturating_add(WAY_OUT_WAIT);
                             fr.due = fr
@@ -4194,21 +4194,14 @@ mod tests;
 #[cfg(test)]
 mod who_tests;
 
-/// Whether `body` holds anything (#7973): a thing in one of its slots (a hand), or a running claim of one of its hands
-/// (a load carried with others). The legs a place holds it standing on are not a hold.
-fn holds_anything(tree: &Tree, controller: &Controller, body: Id) -> bool {
-    let in_hand = tree
-        .handle(body)
-        .and_then(|h| tree.children(h))
-        .is_some_and(|cs| {
-            cs.iter()
-                .any(|c| tree.node(*c).is_some_and(|n| n.slot().is_some()))
-        });
-    in_hand
-        || controller.claims(body).is_some_and(|cl| {
-            let hands: Vec<Name> = hands(cl.family()).into_iter().map(|h| h.resource).collect();
-            cl.running()
-                .values()
-                .any(|i| i.holds.iter().any(|r| hands.contains(r)))
-        })
+/// Whether a running skill of `body` holds one of its hands (#7973): a load it carries with others, a thing it is
+/// handing. A thing simply in its hand is not a hold here: it stays in hand as the body stays in its
+/// place. The legs a place holds it standing on are not a hold either.
+fn hand_held(controller: &Controller, body: Id) -> bool {
+    controller.claims(body).is_some_and(|cl| {
+        let hands: Vec<Name> = hands(cl.family()).into_iter().map(|h| h.resource).collect();
+        cl.running()
+            .values()
+            .any(|i| i.holds.iter().any(|r| hands.contains(r)))
+    })
 }
