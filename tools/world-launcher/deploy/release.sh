@@ -139,6 +139,10 @@ ssh "$HOST" "set -e; $INSTALL; chown -R simworlds:simworlds $REL; touch $RELROOT
   sudo -u simworlds -H bash -c 'set -euo pipefail; cd $REL; COREPACK_ENABLE_DOWNLOAD_PROMPT=0 nice -n 10 corepack pnpm install --frozen-lockfile --filter @souls/launcher... > $RELROOT/$BUILD.deps.log 2>&1' || { tail -20 $RELROOT/$BUILD.deps.log; exit 1; }"
 # The launcher's own install set (#6561): tools/world-launcher/package.json names what the host's launcher code imports
 # (install-set.test.mjs keeps it true), never the old server's.
+# #7931: the launcher draws the home page's world covers and Explore's place shots in a headless Chromium
+# (drawing-browser.mjs). Its pinned Playwright came with the install set above; deploy/drawing-step.sh installs that
+# version's Chromium on the host and checks the launcher can draw. A failure there is a loud warning, never a stop.
+[ "$STAGE" = legacy ] || bash "$ROOT/tools/world-launcher/deploy/drawing-step.sh" "$HOST" "$REL" "$RELROOT" "$BUILD"
 # The Eden Eyes browser step (#1340) left with the old server's Eyes worker (#2839).
 
 if [ "$ACTIVATE" = 0 ]; then echo "uploaded $BUILD (not activated)"; exit 0; fi
