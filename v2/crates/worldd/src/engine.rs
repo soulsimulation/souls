@@ -1536,7 +1536,17 @@ impl Engine {
             let mut by_slot: BTreeMap<u64, Vec<(Id, Pose)>> = BTreeMap::new();
             for c in tree.children(h).unwrap_or(&[]) {
                 let Some(n) = tree.node(*c) else { continue };
+                // Only a thing that holds nothing of its own, of a kind the world's rules know as a thing: never a
+                // body, nor anything a body or another thing is in. Those keep their pose, left to the judged paths
+                // (a put, a seating, a creator's place), which check support, reach and what they would cut off.
+                let plain_thing = self
+                    .rules
+                    .kinds
+                    .get(n.kind().as_str())
+                    .is_some_and(|k| k.owner == "thing")
+                    && tree.children(*c).is_none_or(<[_]>::is_empty);
                 if let (Some(k), Some(p)) = (n.slot(), n.place())
+                    && plain_thing
                     && slot_has_places(slots, k)
                 {
                     by_slot.entry(k).or_default().push((

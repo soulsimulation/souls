@@ -28,6 +28,9 @@
 //!   [`GRIP_CLEAR_MM`] of the line the feet take (the stand point, each hold, the place): the body passes through it;
 //! - `kind.grip-out-of-reach`: such a grip farther across than [`GRIP_REACH_MM`] from every point the feet take that
 //!   it is in a standard body's hand band above ([`GRIP_BAND_MM`]), or above none: no hand on the line reaches it;
+//! - `kind.slot-one-point`, `kind.slot-places`, `kind.slot-hang` (#7748): a thing slot of several at one point with no
+//!   `places_mm`; `places_mm` not one distinct place for each thing a thing slot of several admits; `hang` on a slot
+//!   that does not admit things, or without `fits_mm` ([`slot_places_within`]);
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -682,6 +685,8 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     // Each place a body takes (a slot that admits a body: a seat, a bed's side) lies within its bounds, and every
     // length the world reads for it is bounded ([`places_within`]), so a god's chair gets its seat as a boot chair does.
     places_within(&entry)?;
+    // #7748: a thing slot of several names a place for each; only a thing slot names places or hangs what it holds.
+    slot_places_within(&entry)?;
     Ok(Defined {
         full: full_name(name, &bytes),
         bytes,
@@ -741,6 +746,72 @@ fn bounds_of(entry: &Json) -> Option<[i64; 3]> {
 /// (`at_mm`, `fits_mm`, `apart_mm`, `board_mm` and its stand point's `at_mm`) is a whole number within
 /// [`BOUNDS_MOST_MM`] either way (`kind.too-large` past it, `kind.invalid` when not whole), so the world's µm
 /// arithmetic on it stays in `i64`.
+/// #7748: what a slot says of the places of the things it holds, as `tools/entry/format.mjs` checks it: `places_mm` and
+/// `hang` only on a slot that admits things (`kind.slot-places`, `kind.slot-hang`); a thing slot of several with a point
+/// names a place for each (`kind.slot-one-point`), `most` of them, each `[x, y, z]` whole mm, no two the same
+/// (`kind.slot-places`); `hang` is `true` with `fits_mm` (`kind.slot-hang`). So no row the world writes for a body's
+/// place carries places or a hang (`slots_of`), and none for a thing slot of several stands its things at one point.
+fn slot_places_within(entry: &Json) -> Result<(), Why> {
+    let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    for (name, d) in slots {
+        let things = d.get("admits").and_then(Json::str) == Some("thing");
+        let most = match d.get("most") {
+            Some(Json::Int(n)) => *n,
+            _ => 1,
+        };
+        let places = d.get("places_mm");
+        if let Some(h) = d.get("hang")
+            && !(things && matches!(h, Json::Bool(true)) && d.get("fits_mm").is_some())
+        {
+            return Err((
+                "kind.slot-hang",
+                format!(
+                    "slots.{name}.hang: a slot that admits things and states fits_mm only, true when what it holds hangs \
+                     from its place"
+                ),
+            ));
+        }
+        if things && most > 1 && d.get("at_mm").is_some() && places.is_none() {
+            return Err((
+                "kind.slot-one-point",
+                format!(
+                    "slots.{name} admits {most} things at one point; name a place for each in places_mm, [x, y, z] \
+                     in whole mm"
+                ),
+            ));
+        }
+        let Some(places) = places else { continue };
+        let point = |v: &Json| match v.arr() {
+            Some(a) if a.len() == 3 => a
+                .iter()
+                .map(|x| match x {
+                    Json::Int(n) => i64::try_from(*n).ok(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<i64>>>(),
+            _ => None,
+        };
+        let rows: Option<Vec<Vec<i64>>> = places.arr().and_then(|a| a.iter().map(point).collect());
+        let apart = rows.as_ref().is_some_and(|r| {
+            let mut seen = r.clone();
+            seen.sort();
+            seen.dedup();
+            seen.len() == r.len()
+        });
+        let count = rows.as_ref().map_or(0, |r| r.len() as i128);
+        if !(things && most > 1 && count == most && apart) {
+            return Err((
+                "kind.slot-places",
+                format!(
+                    "slots.{name}.places_mm: a slot that admits several things only, one place for each ({most}), \
+                     each [x, y, z] in whole mm, no two the same"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn places_within(entry: &Json) -> Result<(), Why> {
     let most = BOUNDS_MOST_MM.unsigned_abs();
     let mm = |v: &Json, what: &str| -> Result<i64, Why> {
@@ -1345,11 +1416,13 @@ pub fn slots_of(entry: &Json) -> Option<Value> {
             // #7748: what hangs in it hangs by its shorter side, the longer of the width and depth it fits hanging down:
             // how far below its place its middle is (half that side, 0 when nothing hangs), and 1 when that side is the
             // width (else 0); then its places, three by three, when it names them (`sim::ground::scene::slot_spot`).
-            let hangs = matches!(s.get("hang"), Some(Json::Bool(true)));
+            // Only a slot that admits things: a body's place never carries places or a hang.
+            let things = s.get("admits").and_then(Json::str) == Some("thing");
+            let hangs = things && matches!(s.get("hang"), Some(Json::Bool(true)));
             let fits = s.get("fits_mm").and_then(Json::arr);
             let side = |k: usize| fits.and_then(|f| whole(f.get(k))).unwrap_or(0);
             let (width, depth) = (side(0), side(2));
-            let places = s.get("places_mm").and_then(Json::arr);
+            let places = s.get("places_mm").and_then(Json::arr).filter(|_| things);
             if hangs || places.is_some() {
                 let down = if hangs { width.max(depth) } else { 0 };
                 r.push(int(down / 2));
@@ -1543,6 +1616,60 @@ mod tests {
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(solids_of(&entry), Some(rows));
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
+    }
+
+    /// #7748 (review): the engine's definition check refuses what the entry check does: a thing slot of several at one
+    /// point (`kind.slot-one-point`), places on a body's place or not one each (`kind.slot-places`), and a hang on a
+    /// body's place or with no size (`kind.slot-hang`); a body's place never gets places or a hang in its row.
+    #[test]
+    fn a_creators_slot_of_several_names_its_places_and_only_a_thing_slot_hangs() {
+        let kind = |slot: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:rail", "owner": "thing", "geometry": {{"bounds_mm": [1200, 1000, 600]}}, "slots": {{"s": {slot}}}}}"#
+            )
+        };
+        let named = |slot: &str| read(kind(slot).as_bytes(), &|_| false).err().map(|e| e.0);
+        let thing =
+            r#"{"admits": "thing", "most": 2, "at_mm": [0, 900, 0], "fits_mm": [400, 400, 300]"#;
+        assert_eq!(named(&format!(r#"{thing}}}"#)), Some("kind.slot-one-point"));
+        assert_eq!(
+            named(&format!(
+                r#"{thing}, "places_mm": [[-200, 900, 0], [-200, 900, 0]]}}"#
+            )),
+            Some("kind.slot-places")
+        );
+        assert_eq!(
+            named(&format!(r#"{thing}, "places_mm": [[-200, 900, 0]]}}"#)),
+            Some("kind.slot-places")
+        );
+        let good =
+            format!(r#"{thing}, "hang": true, "places_mm": [[-200, 900, 0], [200, 900, 0]]}}"#);
+        assert_eq!(named(&good), None);
+        let body_place =
+            r#"{"admits": "body", "most": 1, "at_mm": [0, 450, 0], "fits_mm": [500, 400, 500]"#;
+        assert_eq!(
+            named(&format!(r#"{body_place}, "hang": true}}"#)),
+            Some("kind.slot-hang")
+        );
+        assert_eq!(
+            named(&format!(r#"{body_place}, "places_mm": [[200, 450, 0]]}}"#)),
+            Some("kind.slot-places")
+        );
+        assert_eq!(
+            named(r#"{"admits": "thing", "most": 1, "at_mm": [0, 900, 0], "hang": true}"#),
+            Some("kind.slot-hang")
+        );
+        // A body's place written with either still gets a six-value row (the record read as it stands, not checked).
+        let raw = json::parse(&kind(&format!(
+            r#"{body_place}, "hang": true, "places_mm": [[200, 450, 0]]}}"#
+        )))
+        .unwrap();
+        let rows = slots_of(&raw).unwrap();
+        let Value::Array(rows) = rows else { panic!() };
+        assert!(
+            matches!(&rows[0], Value::Array(r) if r.len() == 6),
+            "{rows:?}"
+        );
     }
 
     /// #7748: a slot that admits n things gives n distinct places, on a line (a laundry line, which hangs what it holds)
