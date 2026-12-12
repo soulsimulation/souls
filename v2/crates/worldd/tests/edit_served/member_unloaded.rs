@@ -268,10 +268,11 @@ fn within<T>(seconds: u64, what: &str, mut read: impl FnMut() -> Option<T>) -> T
 #[test]
 fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
     // The places, as a first world lays them for these two members.
-    let (w, mut server, mut hands, activity) = wave(&scratch("ms-off-a"), 2, None);
-    let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
+    // Three Souls are seeded in both, as where each is born follows how many there are; here the third never acts.
+    let (w, mut server, mut hands, activity) = wave(&scratch("ms-off-a"), 3, None);
+    let bodies: Vec<_> = hands[..2].iter().map(|h| body_of(&w, h.soul)).collect();
     let before: Vec<_> = bodies.iter().map(|b| body_at(&w, *b)).collect();
-    join_all(&w, &mut hands, activity);
+    join_all(&w, &mut hands[..2], activity);
     let places = within(10, "both members' steps", || {
         let p: Vec<_> = bodies.iter().filter_map(|b| step_points(&w, *b).first().copied()).collect();
         (p.len() == 2).then_some(p)
