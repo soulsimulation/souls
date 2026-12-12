@@ -1,6 +1,7 @@
-# Shared execution within independent Soul action streams (PC02)
+# Shared execution within independent Soul action streams (historical design, PC02)
 
-**This is the contract for the first shared carry. It is not implemented API documentation.** Issue:
+This is the proposal for the first shared carry. The current engine's activity contract is in
+[Group builds V1](../architecture/group-builds-v1.md). Issue
 [#681](https://github.com/soulsimulation/souls/issues/681), part of [#560](https://github.com/soulsimulation/souls/issues/560)
 and [#623](https://github.com/soulsimulation/souls/issues/623) S4b. The programme design is
 [physical-coordination.md](physical-coordination.md), and the inventory is

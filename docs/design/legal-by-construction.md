@@ -1,14 +1,14 @@
-# Legal by construction
+# Legal by construction (historical design)
 
 **A design note for a yes or no. Nothing here is built.** Issue
 [#1983](https://github.com/soulsimulation/souls/issues/1983), under [#1959](https://github.com/soulsimulation/souls/issues/1959).
 Code read at `6e68020db`; the old server and its Mars adapter named below were deleted with #2839 (read them at that
 commit). The new engine refuses an edit that would cut a Soul off (`v2/crates/sim/src/edit/safety/mod.rs`).
 
-Today the engine moves, checks, then undoes poses only; anything else goes to the repair ladder (`recoverFault` in
-the old server's `world.ts`). The goal: a state that breaks a rule is never committed.
+At that revision the engine moved, checked, and undid poses. Other failures went to the repair ladder
+(`recoverFault` in the old server's `world.ts`). The proposal aimed to refuse invalid states before commit.
 
-## Today's invariants
+## Invariants at the recorded revision
 
 Rule | Prevented before | Detected after | File that decides
 ---|---|---|---
@@ -87,7 +87,7 @@ invariant ([#1411](https://github.com/soulsimulation/souls/issues/1411), from `r
   `carry/validate.ts`, `vehicles/carrier.ts`, `items/actions.ts`.
 - **Cost:** the body rules cost what they cost now. The object rule reads only objects moved this tick.
 - **Proof:** a property test that anything a placement accepts passes the invariants
-  (`tools/soul-actions/mover-fuzz-world.test.mjs`); the walk gate. Playtest: crowded arrivals and carries; bar 0
+  (the former mover fuzz test) and the walk gate. Playtest: crowded arrivals and carries; bar 0
   `collision.*` faults.
 - **Tasks:** 2a `legalAt` for bodies, read by the invariants and the step guard (3 h); 2b placements and arrival
   call it (4 h); 2c the object invariant (4 h).

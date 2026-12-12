@@ -44,7 +44,7 @@ serves the world's agents, pairing and stream at `/w/dev/`, **not the world page
 To see a local world in the page, as soul.game draws it, start it with the launcher in front:
 
 ```sh
-pnpm --filter web build && pnpm assets:pull && pnpm build:viewer   # the page, its media and the people's character set
+pnpm --filter @souls/web build && pnpm assets:pull && pnpm build:viewer   # the page, its media and the people's character set
 node tools/playtest/arena/new-engine/old-page.mjs --template worlds/templates/eden-2026.json --dir .local/<run>
 # prints `ready http://127.0.0.1:<port>/w/<slug>/`: open it (add `?as=Ada` to sign in as the creator)
 ```
@@ -54,8 +54,9 @@ the dev sign-in and the production front door, and binds the page to the new eng
 `tools/world-launcher/v2-switch.mjs`, as on soul.game. `--template` names any `worlds/templates/*.json` (Eden's map
 is applied for `eden-2026.json`); `--create` starts with no world and lets the home page's New world make one. A
 screenshot of one view: the page's `?shot=1&eye=x,y,z&at=x,y,z` mode (`tools/god-skill/lib/look.mjs`).
-`pnpm build:viewer` (`tools/assets/mars-web.mjs`) builds `mars/viewer/dist/client`, the people's character kit and
-animations the page draws with; it is skipped when nothing under `mars/viewer` changed since the last build.
+`pnpm build:viewer` (`tools/assets/mars-web.mjs`) generates the static site in `mars/viewer/dist/client`. The
+launcher serves its character kit and animation clips to the page. The builder reuses a complete output when its
+input stamp matches, including the lockfile.
 
 What `run.sh` reads from the environment (its header has the rest): `V2_BIN`, `V2_REPLICA_PKG` and `V2_WEB` name
 prebuilt programs, replica package and page; `V2_SEED_SOULS=<n>` seeds n test Souls; `V2_CREATOR=<name>` makes
