@@ -166,6 +166,10 @@ export class FollowPlanner {
   private behindSince: number | null = null;
   private unconfirmed = 0;
   private distrust: Distrust[] = [];
+  /** #7991: places the caller says this subject is not filmed from (Broadcast left a shot there), as distrust that
+   *  the planner's own reset keeps: set by `avoiding` each time the subject is filmed. */
+  private avoid: Distrust[] = [];
+  private get distrusted(): readonly Distrust[] { return this.avoid.length ? [...this.distrust, ...this.avoid] : this.distrust; }
   private pendingCut = false;
   private pending: { s: Subject; view: View; from: Vec3; shots: Shot[]; at: number; out: { shot: Shot; v: Verdict }[]; ctx: Scene } | null = null;
   /** C15: the running shot's type and the one before it; when the last close shot and big-sky wide were taken; and
@@ -355,7 +359,7 @@ export class FollowPlanner {
     if (!this.pending && t >= this.decideAt) { this.decideAt = t + TUNING.decide; const ctx = this.scene(t, s, view); this.pending = { s, view, from: [this.rig.eye[0], this.rig.eye[1], this.rig.eye[2]], shots: candidates(s, lens.fov, lens.aspect, ctx), at: 0, out: [], ctx }; }
     else if (this.pending) {
       const p = this.pending, end = Math.min(p.shots.length, p.at + TUNING.slice);
-      for (; p.at < end; p.at++) { const v = judge(this.space, p.s, p.shots[p.at], p.from, t, this.distrust, false, p.ctx); if (v.ok) p.out.push({ shot: p.shots[p.at], v }); }
+      for (; p.at < end; p.at++) { const v = judge(this.space, p.s, p.shots[p.at], p.from, t, this.distrusted, false, p.ctx); if (v.ok) p.out.push({ shot: p.shots[p.at], v }); }
       if (p.at >= p.shots.length) { this.pending = null; this.stats.scored = p.shots.length; this.decide(t, p.s, p.out.sort((a, b) => b.v.score - a.v.score), p.ctx); }
     }
     if (this.prefer?.move) this.preferMove(t, s, view);
@@ -426,7 +430,7 @@ export class FollowPlanner {
   }
 
   private scored(t: number, s: Subject, view: View, from: Vec3, opening = false): { shot: Shot; v: Verdict }[] {
-    const lens = visibleLens(view), ctx = this.scene(t, s, view, opening), list = candidates(s, lens.fov, lens.aspect, ctx).map((shot) => ({ shot, v: judge(this.space, s, shot, from, t, this.distrust, true, ctx) }));
+    const lens = visibleLens(view), ctx = this.scene(t, s, view, opening), list = candidates(s, lens.fov, lens.aspect, ctx).map((shot) => ({ shot, v: judge(this.space, s, shot, from, t, this.distrusted, true, ctx) }));
     this.stats.scored = list.length;
     // (a close shot and a big-sky wide are taken on purpose, at their moment, by a decision: never as a first shot, unless
     // the close is asked, #6939) (C19: and never from the far side of a scene's line)
@@ -509,6 +513,8 @@ export class FollowPlanner {
    *  place is distrusted, so the running shot fails there and the planner finds the subject another, as for a view the
    *  drawn scene does not confirm. */
   screened(t: number, eye: Vec3): void { this.doubt(t, eye); }
+  /** #7991: the places this subject is not filmed from now (each within the distrust radius), until set again. */
+  avoiding(places: readonly Vec3[]): void { this.avoid = places.map((p) => ({ x: p[0], y: p[1], z: p[2], r: TUNING.distrustRadius, until: Infinity })); }
 
   private count(reason: string): void { this.stats.changes[reason] = (this.stats.changes[reason] ?? 0) + 1; }
 
@@ -664,7 +670,7 @@ export class FollowPlanner {
     const place = (b: number, d: number, move: 'arc' | 'push'): Shot => ({ kind: 'hold', az: wrap(b - s.front), frame: s.front, dist: d, height: h0, fov: shot.fov, anchor: [c[0] + Math.cos(b) * d, c[1] + h0, c[2] + Math.sin(b) * d], over: move === 'arc' ? T.arc : T.push, move });
     const fits = (to: Shot) => {
       if (this.crosses(s, to)) return false;
-      const v = judge(this.space, s, to, from, t, this.distrust, true, ctx);
+      const v = judge(this.space, s, to, from, t, this.distrusted, true, ctx);
       if (!v.ok || v.lasts < NEVER || !this.whole(s, to, from, to.over!)) return false;
       if (this.real(s, to.anchor!)) return true;
       this.doubt(t, to.anchor!); return false;
@@ -699,7 +705,7 @@ export class FollowPlanner {
     // a close shot is only ever taken on purpose, at its moment (below): never as a successor or an answer to a cut view
     const list = all.filter((c) => c.shot.kind !== 'close');
     this.stats.decisions++;
-    const cur = this.current = judge(this.space, s, shot, eye, t, this.distrust, true, ctx);
+    const cur = this.current = judge(this.space, s, shot, eye, t, this.distrusted, true, ctx);
     // (C17: a camera that stands, or is on its way to where it will stand, is judged where it is too. The shot is judged
     // at its own place, and a camera still on a slow arc to it stood in the way of a crew that set off with its load:
     // a box and the back of a head filled the frame. Where the forecast brings the subject, or one of its company

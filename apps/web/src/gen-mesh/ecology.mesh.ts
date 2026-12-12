@@ -10,6 +10,7 @@ import { meshFor, registerMesh, type MeshCtx } from './registry.ts';
 import { blockTest, type BlockCells, type BlockShape } from './block-test.ts';
 import { speciesGeometry } from './species.ts';
 import { vertexMaterial } from './soup.ts';
+import { scatterSight } from './scatter-sight.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
@@ -146,7 +147,7 @@ function instance(group: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Mate
   const im = new THREE.InstancedMesh(geo, mat, pts.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
   pts.forEach((p, i) => { q.setFromAxisAngle(up, p.yaw); m.compose(new THREE.Vector3(p.x, p.y - (p.sink ?? 0) * p.s, p.z), q, new THREE.Vector3(p.s, p.s, p.s)); if (local) m.multiply(local); im.setMatrixAt(i, m); tint.setRGB(0.85 + p.tone * 0.3, 0.88 + p.tone * 0.24, 0.85 + p.tone * 0.25); im.setColorAt(i, tint); });
   im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
-  im.castShadow = true; im.receiveShadow = true; im.name = name; im.computeBoundingSphere(); im.userData.cameraTransparent = true;
+  im.castShadow = true; im.receiveShadow = true; im.name = name; im.computeBoundingSphere(); scatterSight(im);
   if (windMode) im.userData.edenWindMode = windMode;
   group.add(im);
 }
