@@ -358,29 +358,63 @@ fn position(rows: [&str; 8]) -> Vec<(u64, u64)> {
 fn i7974_a_legal_castle_fits_the_budget_and_an_illegal_one_is_refused_by_name() {
     let entry = chess_table();
     let module = |form| {
-        let hatch = bind_hatch(&entry, form).unwrap().expect("the move has a hatch");
+        let hatch = bind_hatch(&entry, form)
+            .unwrap()
+            .expect("the move has a hatch");
         let loaded = Loaded::load(CHESS, &hatch.module).expect("the check loads by its hash");
         (hatch, loaded)
     };
     let (white, black) = (module("move_white"), module("move_black"));
     let castle = |pieces: &[(u64, u64)], turn: u64, castling: u64, from: u64, to: u64| {
         let (hatch, loaded) = if turn == 0 { &white } else { &black };
-        run_hatch(hatch, loaded, &entry, &case(pieces, turn, 64, castling, (from, to, 0)))
+        run_hatch(
+            hatch,
+            loaded,
+            &entry,
+            &case(pieces, turn, 64, castling, (from, to, 0)),
+        )
     };
     let positions = [
-        ("opening", position(["r...k..r", "pppppppp", "........", "........", "........", "........", "PPPPPPPP", "R...K..R"])),
-        ("rehearsal", position(["r...k..r", "..ppbppp", "p.n..n..", ".p..p...", "....P...", ".BNP.N..", "PPP..PPP", "R...K..R"])),
-        ("crowded middlegame", position(["r...k..r", "ppqbbppp", "..nppn..", "........", "..BPP...", "..N..N..", "PPQB.PPP", "R...K..R"])),
+        (
+            "opening",
+            position([
+                "r...k..r", "pppppppp", "........", "........", "........", "........", "PPPPPPPP",
+                "R...K..R",
+            ]),
+        ),
+        (
+            "rehearsal",
+            position([
+                "r...k..r", "..ppbppp", "p.n..n..", ".p..p...", "....P...", ".BNP.N..", "PPP..PPP",
+                "R...K..R",
+            ]),
+        ),
+        (
+            "crowded middlegame",
+            position([
+                "r...k..r", "ppqbbppp", "..nppn..", "........", "..BPP...", "..N..N..", "PPQB.PPP",
+                "R...K..R",
+            ]),
+        ),
     ];
     // (turn, from, to, the rook's corner, where it lands, the castling bits left).
-    let ways = [(0, 4, 6, 7, 5, 12), (0, 4, 2, 0, 3, 12), (1, 60, 62, 63, 61, 3), (1, 60, 58, 56, 59, 3)];
+    let ways = [
+        (0, 4, 6, 7, 5, 12),
+        (0, 4, 2, 0, 3, 12),
+        (1, 60, 62, 63, 61, 3),
+        (1, 60, 58, 56, 59, 3),
+    ];
     let mut most = 0;
     for (name, pieces) in &positions {
         for (turn, from, to, corner, lands, left) in ways {
             let v = castle(pieces, turn, 15, from, to)
                 .unwrap_or_else(|r| panic!("{name} {from}-{to}: refused {}", r.name));
             assert!(v.yes, "{name} {from}-{to} is legal");
-            assert!(v.steps <= white.0.steps_most, "{name} {from}-{to}: {} steps", v.steps);
+            assert!(
+                v.steps <= white.0.steps_most,
+                "{name} {from}-{to}: {} steps",
+                v.steps
+            );
             most = most.max(v.steps);
             let at = |s: u64| match &v.sets[0].1 {
                 V::Array(ps) => ps.iter().find_map(|p| match p {
@@ -390,15 +424,30 @@ fn i7974_a_legal_castle_fits_the_budget_and_an_illegal_one_is_refused_by_name() 
                 other => panic!("pieces: {other:?}"),
             };
             let side = 8 * turn;
-            assert_eq!((at(to), at(lands), at(from), at(corner)), (Some(V::Uint(6 + side)), Some(V::Uint(4 + side)), None, None), "{name} {from}-{to}");
-            assert_eq!(v.sets[2].1, V::Uint(left), "{name} {from}-{to}: castling bits");
+            assert_eq!(
+                (at(to), at(lands), at(from), at(corner)),
+                (Some(V::Uint(6 + side)), Some(V::Uint(4 + side)), None, None),
+                "{name} {from}-{to}"
+            );
+            assert_eq!(
+                v.sets[2].1,
+                V::Uint(left),
+                "{name} {from}-{to}: castling bits"
+            );
         }
     }
 
-    let open = position(["r...k..r", "pppppppp", "........", "........", "........", "........", "PPPPPPPP", "R...K..R"]);
+    let open = position([
+        "r...k..r", "pppppppp", "........", "........", "........", "........", "PPPPPPPP",
+        "R...K..R",
+    ]);
     // The opening's castling position with squares emptied and pieces added.
     let edited = |empty: &[u64], add: &[(u64, u64)]| {
-        let mut p: Vec<(u64, u64)> = open.iter().copied().filter(|(s, _)| !empty.contains(s)).collect();
+        let mut p: Vec<(u64, u64)> = open
+            .iter()
+            .copied()
+            .filter(|(s, _)| !empty.contains(s))
+            .collect();
         p.extend_from_slice(add);
         p.sort();
         p
@@ -418,12 +467,20 @@ fn i7974_a_legal_castle_fits_the_budget_and_an_illegal_one_is_refused_by_name() 
         ("a bishop between", &between, 0, 15, 4, 6),
     ];
     for (why, pieces, turn, castling, from, to) in illegal {
-        let v = castle(pieces, turn, castling, from, to).unwrap_or_else(|r| panic!("{why}: refused {}", r.name));
+        let v = castle(pieces, turn, castling, from, to)
+            .unwrap_or_else(|r| panic!("{why}: refused {}", r.name));
         assert!(!v.yes && v.sets.is_empty(), "{why}: refused");
     }
     let refused = hatch_no(&white.0);
-    assert_eq!((refused.name, refused.detail.as_str()), ("hatch-said-no", "why_chess"));
-    println!("castles both ways, both colours, from {} positions: at most {most} of {} steps", positions.len(), white.0.steps_most);
+    assert_eq!(
+        (refused.name, refused.detail.as_str()),
+        ("hatch-said-no", "why_chess")
+    );
+    println!(
+        "castles both ways, both colours, from {} positions: at most {most} of {} steps",
+        positions.len(),
+        white.0.steps_most
+    );
 }
 
 /// A module of one section each of `sections`: `(id, contents)`, the size written here.
