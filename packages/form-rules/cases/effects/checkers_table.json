@@ -1,0 +1,311 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "Leaving eden:checkers_table: dark leaves on its own turn and the game is over; light leaves on dark's turn and the game is over; a player who leaves before the game begins frees the side, and the table still says game_over (a leave sets the phase whatever it was).",
+ "cases": [
+  {
+   "name": "dark_leaves_on_its_turn",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "c1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing",
+       "turn": "dark"
+      },
+      "links": {
+       "dark": [
+        "b1"
+       ],
+       "light": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "c1",
+      "form": "leave_dark"
+     },
+     "receipt": "rc1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "dark",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "phase",
+        "n": 28,
+        "to": "waiting"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:left_dark",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:game_over",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:checkers_table",
+     "links": {
+      "dark": [],
+      "light": [
+       "b2"
+      ]
+     },
+     "fields": {
+      "phase": "waiting",
+      "turn": "dark"
+     }
+    }
+   }
+  },
+  {
+   "name": "light_leaves_on_darks_turn",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "c1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing",
+       "turn": "dark"
+      },
+      "links": {
+       "dark": [
+        "b1"
+       ],
+       "light": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b2",
+     "act": {
+      "this": "c1",
+      "form": "leave_light"
+     },
+     "receipt": "rc1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "light",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "phase",
+        "n": 28,
+        "to": "waiting"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:left_light",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:game_over",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:checkers_table",
+     "links": {
+      "dark": [
+       "b1"
+      ],
+      "light": []
+     },
+     "fields": {
+      "phase": "waiting",
+      "turn": "dark"
+     }
+    }
+   }
+  },
+  {
+   "name": "light_leaves_before_the_game",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "c1"
+      ]
+     },
+     "c1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "waiting",
+       "turn": "dark"
+      },
+      "links": {
+       "dark": [
+        "b1"
+       ],
+       "light": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b2",
+     "act": {
+      "this": "c1",
+      "form": "leave_light"
+     },
+     "receipt": "rc1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "c1",
+        "link": "light",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "set",
+        "node": "c1",
+        "field": "phase",
+        "n": 28,
+        "to": "waiting"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:left_light",
+        "node": "c1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:game_over",
+        "node": "c1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "c1": {
+     "kind": "eden:checkers_table",
+     "links": {
+      "dark": [
+       "b1"
+      ],
+      "light": []
+     },
+     "fields": {
+      "phase": "waiting",
+      "turn": "dark"
+     }
+    }
+   }
+  }
+ ]
+}
