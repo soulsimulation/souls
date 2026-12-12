@@ -185,7 +185,9 @@ one table, a row per step with its seconds; a failed step fails the job by name,
 - **Issue checks, in the same sign-in** (#7741), each under its issue number in the table and on one line below the
   verdict: the Soul's look is set from words through the served client and the page draws it changed (#7548); the Soul
   climbs Eden's ladder and the page has it on the holds (#7454); a click on God in a world the test person owns is timed
-  from the click to a usable panel, as `tools/god-skill/e2e/god-open-time.mjs` times it, against #7516's bar. Each runs
+  from the click to a usable panel, as `tools/god-skill/e2e/god-open-time.mjs` times it, against #7516's bar: the
+  standing world `release-look` the test person keeps for it (`STANDING_WORLD` in `tools/release/made-worlds.mjs`, which
+  no clean-up archives), and `unproved` when the test person owns no world (#8017). Each runs
   whatever the walk and the others gave (skipped only with no sign-in or no Soul in the world); a failed one is a
   warning and fails nothing: these are open issues' checks, not the release's. Together they add about 2 minutes to
   the look (at most about 8). #6535's kept words (a whisper to a stopped Soul, read in `pending` ten minutes later) is

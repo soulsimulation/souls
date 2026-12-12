@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt, onTheHolds, LIMITS } from './look.mjs';
+import { movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt, onTheHolds, godWorld, LIMITS } from './look.mjs';
+import { STANDING_WORLD } from './made-worlds.mjs';
 
 test('a Soul moves: a step on the ground, or a walk begun; a turn on the spot or a new Soul is not one', () => {
   const a = [{ id: 's1', name: 'Ada', p: [0, 0, 0], doing: 'standing' }];
@@ -109,4 +110,13 @@ test('#7454: the climb is seen when the drawn feet reach the line\'s first hold,
   assert.equal(onTheHolds(null, 0.47), false, 'not drawn');
   assert.equal(onTheHolds(1, null), false, 'no line');
   assert.ok(LIMITS.climbDrawn > 0 && LIMITS.climbDrawn < LIMITS.climb, 'the drawing has its own time after the walk');
+});
+
+test('#8017: the God Mode row opens a world the test person owns, the standing one before others; owning none is unproved', () => {
+  const mine = (...names) => ({ status: 200, body: { worlds: names.map((name) => ({ name })) } });
+  assert.deepEqual(godWorld('eden', mine()), { unproved: 'the test person owns no world' }, 'a missing fixture, never a fail');
+  assert.deepEqual(godWorld('eden', mine('walk-0152', STANDING_WORLD)), { at: STANDING_WORLD, owned: true });
+  assert.deepEqual(godWorld('eden', mine('walk-0152')), { at: 'walk-0152', owned: true });
+  assert.deepEqual(godWorld('eden', mine(STANDING_WORLD, 'eden')), { at: 'eden', owned: true }, 'the look\'s world when it owns it');
+  assert.deepEqual(godWorld('eden', { status: 404, body: null }), { at: 'eden', owned: false }, 'a local world serves no list');
 });
