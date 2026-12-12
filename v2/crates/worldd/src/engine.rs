@@ -478,6 +478,9 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     leave_waits: BTreeMap<Id, Id>,
+    /// The leaves kept on an activity's node ([`steps::F_PARKED_LEAVES`]), by intent: however each one's request ends,
+    /// its row is cleared with its answer ([`Engine::kept_leave_ended`]).
+    kept_leaves: BTreeSet<Id>,
     /// The crews keeping their load held as breaking off would set it down on bodies outside them (#7250, #7259), and
     /// the bodies the world last said were in the way ([`Engine::say_waiting`]); forgotten when it breaks off or its
     /// carry goes on.
@@ -1681,6 +1684,7 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
+            kept_leaves: BTreeSet::new(),
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
             rerun: Vec::new(),
@@ -2463,9 +2467,22 @@ impl Engine {
                     let why = "souls:partner-left";
                     let load = self.carries.get(&activity).map_or(activity, |c| c.board);
                     let who = (Some(a.body), None);
+                    let (said, before) = (
+                        self.activities.stream.len(),
+                        self.waiting_said.get(&activity).cloned(),
+                    );
                     self.say_waiting(&mut tree, (activity, load), why, who, in_way, w);
+                    // Not kept, nothing of it is said.
+                    if let Err(r) = self.keep_parked_leave(&mut tree, activity, a, now) {
+                        self.activities.stream.truncate(said);
+                        match before {
+                            Some(b) => self.waiting_said.insert(activity, b),
+                            None => self.waiting_said.remove(&activity),
+                        };
+                        return Err(r);
+                    }
                     self.leave_waits.insert(a.id, activity);
-                    self.keep_parked_leave(&mut tree, activity, a, now)?;
+                    self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
                 self.leave_waits.remove(&a.id);
@@ -2495,7 +2512,7 @@ impl Engine {
                     self.activities.stream.truncate(said);
                     return Err(r);
                 }
-                self.clear_parked_leave(&mut tree, activity, a, now)?;
+                self.clear_parked_leave(&mut tree, activity, a, now);
                 // A carry ends with its activity: what it carried stays where the last sample put it.
                 if self.activities.members(activity).is_none() {
                     self.carries.remove(&activity);
