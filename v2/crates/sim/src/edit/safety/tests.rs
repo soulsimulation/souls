@@ -1066,9 +1066,12 @@ fn i8000_the_judges_cost() {
     }
     w.setup(setup);
     let from_tree: Vec<Who> = held.iter().map(|h| Who { rise: None, ..*h }).collect();
+    // The first two beside the places (their ground's square changes: every rise searched), the third 40 m off (the
+    // stamp pre-filter: none searched).
     let cases = [
         ("a load set down", solid(0, 0, 450, 450, 1_500), Vec3::new(-6 * M, 0, -7 * M)),
         ("a crew's landing", solid(0, 0, 1_400, 60, 400), Vec3::new(-3 * M, 0, -7 * M)),
+        ("a load set down 40 m off", solid(0, 0, 450, 450, 1_500), Vec3::new(-6 * M, 0, 30 * M)),
     ];
     for (what, row, p) in cases {
         let change = w.new_box(on(g, p, surface(g)), &[row]).1;

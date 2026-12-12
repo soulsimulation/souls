@@ -146,6 +146,22 @@ impl Sides {
         rise_search(&from, r.bound, &holds).is_ok_and(|f| f.is_some())
     }
 
+    /// Whether the ground round rise `r` is the same after the change as before: its floor's stamp ([`Map::stamp`])
+    /// over its place, its stand point and its bound round it, with a box's margin, is unchanged and on the map. Then
+    /// no exit of its search, and no box on its step, can have changed, and the rise is not searched: its ground's way
+    /// out is judged as one read off the tree is. A god's edit, a load set down or a crew's landing far off a held
+    /// place costs no search for it.
+    fn rise_unchanged(&self, r: &Rise) -> bool {
+        let Ok(stand) = r.place_at().stand() else {
+            return false;
+        };
+        let off = (stand.x - r.point.x).abs().max((stand.z - r.point.z).abs());
+        let within = (off + r.bound) / 1000 + crate::ground::MARGIN;
+        let c = [stand.x.div_euclid(1000), stand.z.div_euclid(1000)];
+        let before = self.before.map.stamp(r.floor, c, within);
+        before != 0 && before == self.after.map.stamp(r.floor, c, within)
+    }
+
     /// Whether the step from rise `r`'s place to `to` (its floor's frame) meets a box the change newly stands, by the
     /// body's clearance, sampled every [`CLIMB_SAMPLE`]: a box lower than a step is stepped over, one above
     /// [`RISE_HEADROOM`] passed under. A floor whose frame is unknown is judged by its points alone.
@@ -716,7 +732,9 @@ impl Guard {
         if let Some(slot) = frame.slot {
             // Held in a place the world's seats know: shut in when its rise had an exit before the change and has
             // none after it (#8000).
-            let rise = w.rise.filter(|r| s.rise_exit(&s.before, r, w.has, false));
+            let rise = w
+                .rise
+                .filter(|r| !s.rise_unchanged(r) && s.rise_exit(&s.before, r, w.has, false));
             if let Some(r) = rise {
                 if !s.rise_exit(&s.after, &r, w.has, true) {
                     return Some(Unsafe {
