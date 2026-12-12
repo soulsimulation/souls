@@ -704,8 +704,13 @@ fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) ->
 }
 
 /// A leave's rise that waits because every exit spot of its standing place is taken (#7472): the body stays standing
-/// in its place, and steps out once a spot clears.
+/// in its place, and steps out once a spot clears. The wait is bounded (#7973): a way still shut [`WAY_OUT_WAIT`] after
+/// it began, as one a solid shuts never clears, ends the leave by this name, the body standing in its place, never held
+/// open to its intent's expiry.
 pub const WAY_OUT_BLOCKED: &str = "way-out-blocked";
+/// The longest a leave waits on a way out of its standing place (#7973), µs: a minute, long enough for bodies standing
+/// at its exit spots to move off, short enough that a Soul whose way stays shut hears so and may ask again.
+pub const WAY_OUT_WAIT: Micros = 60_000_000;
 /// A round's legs (#7374) that the world's mover stopped (`skills::round`): its refusal names what is in the way.
 pub const ROUND_BLOCKED: &str = "round-blocked";
 
@@ -788,8 +793,9 @@ pub struct Forms {
     /// Runs whose rise a body moving across the stand point holds (P4e), or every exit spot of a standing place
     /// (#7472), asked again each tick.
     rise_way: BTreeSet<RunId>,
-    /// Runs whose rise waits on a way out of a standing place (#7472), named once in [`Forms::waits`].
-    blocked: BTreeSet<RunId>,
+    /// Runs whose rise waits on a way out of a standing place (#7472), named once in [`Forms::waits`], each with when its
+    /// wait ends (#7973, [`WAY_OUT_WAIT`]).
+    blocked: BTreeMap<RunId, Micros>,
     /// Runs that began to wait on a way out (#7472) since the caller last took them, each with its reason: the caller
     /// writes it to the act's receipt and gives the act its new deadline, its intent's expiry.
     pub waits: Vec<(RunId, Refusal)>,
@@ -3083,26 +3089,40 @@ impl Forms {
                 };
                 // A body held standing in a place whose every exit spot is taken, by bodies or solids (#7472), is never
                 // refused its leave: the rise waits, the body standing in its place, named once ([`WAY_OUT_BLOCKED`]),
-                // due by its intent's expiry, and is asked again each tick until a spot clears.
+                // due [`WAY_OUT_WAIT`] on (#7973: never its intent's expiry, which a client may leave unbounded), and is
+                // asked again each tick until a spot clears or that time passes.
                 // Any other refusal is the rise's own, as before.
                 if let Err(r) = places.slots.way_out(w.controller, places.floors, body, now)
                     && r.name == "off-surface"
                 {
-                    self.rise_way.insert(run);
-                    if self.blocked.insert(run) {
-                        fr.due = fr.intent.expiry;
-                        self.waits.push((
-                            run,
-                            Refusal {
-                                name: WAY_OUT_BLOCKED,
-                                detail: r.detail,
-                            },
-                        ));
+                    match self.blocked.get(&run).copied() {
+                        None => {
+                            // its act is due a tick after its wait ends, so the wait's end names it, not the deadline
+                            let end = now.saturating_add(WAY_OUT_WAIT);
+                            self.blocked.insert(run, end);
+                            fr.due = fr
+                                .intent
+                                .expiry
+                                .min(end.saturating_add(fr.runner.limits().tick));
+                            self.waits.push((
+                                run,
+                                Refusal {
+                                    name: WAY_OUT_BLOCKED,
+                                    detail: r.detail,
+                                },
+                            ));
+                        }
+                        Some(end) if now >= end => {
+                            self.finish(w, run, name(WAY_OUT_BLOCKED), now);
+                            return;
+                        }
+                        Some(_) => {}
                     }
+                    self.rise_way.insert(run);
                     return;
                 }
                 // A way out cleared (#7472): the rise is given its whole step from now.
-                if self.blocked.remove(&run)
+                if self.blocked.remove(&run).is_some()
                     && let Some((&id, _)) = self.by_timer.iter().find(|(_, r)| **r == run)
                     && w.due.clear(body, id).is_ok()
                 {
@@ -3761,12 +3781,20 @@ impl Forms {
             return false;
         };
         // A leave waiting on a way out (#7472) is not past its step's deadline: the step has not begun. Its timer is
-        // set again, a step's length on, until the rise starts ([`Forms::handle`] gives it a whole step then).
-        if self.blocked.contains(&run)
+        // set again, a step's length on, until the rise starts ([`Forms::handle`] gives it a whole step then), or its
+        // wait's bound passes (#7973): then it ends by name, the body standing in its place.
+        if self.blocked.contains_key(&run)
             && let Some(fr) = self.runs.get(&run)
         {
+            if t.due >= fr.due {
+                self.finish(w, run, name(WAY_OUT_BLOCKED), t.due);
+                return true;
+            }
             let again = crate::timers::Timer {
-                due: t.due.saturating_add(fr.runner.limits().step_move),
+                due: t
+                    .due
+                    .saturating_add(fr.runner.limits().step_move)
+                    .min(fr.due),
                 ..t.clone()
             };
             if w.due.set(again).is_ok() {

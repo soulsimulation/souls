@@ -4834,10 +4834,12 @@ fn i7472_a_leave_with_every_exit_spot_taken_waits_named_and_steps_out_once_one_c
         panic!("named once: {waits:?}")
     };
     assert_eq!((*r, why.name), (run, super::WAY_OUT_BLOCKED));
-    assert_eq!(
-        b.forms.due(run),
-        Some(intent(body, 1).expiry),
-        "due by its expiry"
+    // #7973: due a bounded wait after it began, well before its intent's expiry
+    let due = b.forms.due(run).expect("running");
+    let walk = super::WAY_OUT_WAIT;
+    assert!(
+        (asked + walk..=asked + walk + 1_000_000).contains(&due) && due < intent(body, 1).expiry,
+        "due its bounded wait on: {due}"
     );
     let slots = b.slots.as_ref().expect("slots");
     assert_eq!(
@@ -4872,6 +4874,140 @@ fn i7472_a_leave_with_every_exit_spot_taken_waits_named_and_steps_out_once_one_c
     assert_eq!((p.x, p.z), (stand.x, stand.z), "at the stand point");
     assert!(b.forms.waits.is_empty(), "named once");
     b.clean();
+}
+
+/// The floor `fixture(1)` cut back to a strip 10 to 30 m behind the benches (#7472): every stand point, every point
+/// out along an exit and any floor a body could climb out to are off it. The whole floor is given back.
+fn shut_the_way(b: &mut Bench) -> Surface {
+    let whole = b.surfaces.remove(&fixture(1)).expect("the floor");
+    let corners = vec![
+        [-30_000, 0, -30_000],
+        [30_000, 0, -30_000],
+        [30_000, 0, -10_000],
+        [-30_000, 0, -10_000],
+    ];
+    b.surfaces.insert(
+        fixture(1),
+        Surface::new(
+            fixture(1),
+            vec![Piece {
+                outline: vec![corners.clone()],
+                vertices: corners,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: crate::gaits::Ground::Dry,
+            }],
+        ),
+    );
+    whole
+}
+
+/// #7973: a leave whose way out never clears (as a solid set down across it never does) ends. A body standing in a
+/// place, in a seat of one place (a bench's) and in a seat of several (a dance floor's, where the world keeps its
+/// dancers moving), asks to leave with the intent expiry a client sends when it names none (2^53 - 1 µs, some 285
+/// years): the leave waits named, due `WAY_OUT_WAIT` on, not its expiry; once that passes it ends `way-out-blocked`,
+/// the body still standing held in its place, nothing moved, and the Soul may ask again.
+#[test]
+fn i7973_a_leave_whose_way_never_clears_ends_by_name_after_a_bounded_wait() {
+    use skills::form_runner::{Effect, Step};
+    const NO_EXPIRY: Micros = 9_007_199_254_740_991;
+    let (bench, b1, body1, chair1, slot1) = {
+        let (b, body, chair, slot, _) = seat_bench();
+        ("a bench's place", b, body, chair, slot)
+    };
+    let (several, b2, body2, chair2, slot2) = {
+        let (b, floor, [s1, _, _], [ada, _, _, _]) = three_spots();
+        ("a place of several", b, ada, floor, s1)
+    };
+    for (what, mut b, body, thing, slot) in [
+        (bench, b1, body1, chair1, slot1),
+        (several, b2, body2, chair2, slot2),
+    ] {
+        let into = Step::Sit {
+            slot,
+            lie: false,
+            stand: true,
+            on: None,
+        };
+        b.steps(body, thing, vec![into], intent(body, 0), Limits::default())
+            .expect("started");
+        b.run(b.now + 30_000_000);
+        assert!(
+            b.forms.ended.iter().all(|e| e.how.as_str() == "done"),
+            "{what}: {:?}",
+            b.forms.ended
+        );
+        b.forms.ended.clear();
+        let _whole = shut_the_way(&mut b);
+        let held = b.c.body(body).expect("a body").pose;
+        b.look();
+        let asked = b.now;
+        let left = {
+            let (mut w, forms) = b.world();
+            forms.start(
+                &mut w,
+                body,
+                thing,
+                Intent {
+                    expiry: NO_EXPIRY,
+                    ..intent(body, 1)
+                },
+                vec![Step::Rise],
+                vec![Effect::Here],
+                Limits::default(),
+                asked,
+            )
+        };
+        let Ok(Asked::Started(run)) = left else {
+            panic!("{what}: accepted: {left:?}")
+        };
+        b.run(asked + 5_000_000);
+        let waits = std::mem::take(&mut b.forms.waits);
+        assert!(
+            matches!(waits.as_slice(), [(r, why)] if *r == run && why.name == super::WAY_OUT_BLOCKED),
+            "{what}: waits named: {waits:?}"
+        );
+        let due = b.forms.due(run).expect("running");
+        let walk = super::WAY_OUT_WAIT;
+        println!("#7973 {what}: the leave waits, due {} µs on", due - asked);
+        assert!(
+            (asked + walk..=asked + walk + 1_000_000).contains(&due),
+            "{what}: due its bounded wait on, not its expiry: {due}"
+        );
+        b.run(asked + walk + 15_000_000);
+        let [e] = b.forms.ended.as_slice() else {
+            panic!("{what}: ended once: {:?}", b.forms.ended)
+        };
+        println!(
+            "#7973 {what}: the leave ended {} after {} µs",
+            e.how.as_str(),
+            e.at - asked
+        );
+        assert_eq!(
+            (e.run, e.how.as_str()),
+            (run, super::WAY_OUT_BLOCKED),
+            "{what}"
+        );
+        assert!(e.at <= due + 1_000_000, "{what}: at its bound");
+        let slots = b.slots.as_ref().expect("slots");
+        assert_eq!(
+            slots.holder_in(thing, slot),
+            Some(body),
+            "{what}: kept in its place"
+        );
+        assert_eq!(
+            slots.stance(body),
+            Some(crate::controller::Stance::Stand),
+            "{what}"
+        );
+        let now = b.c.body(body).expect("a body").pose;
+        assert_eq!(
+            (now.position, now.support),
+            (held.position, held.support),
+            "{what}: nothing moved"
+        );
+        assert!(b.forms.waits.is_empty(), "{what}: named once");
+        b.clean();
+    }
 }
 
 /// #7485: a leave of a place alone (a rise, the actor handed `here`, no link written) asked by a Soul that holds no
