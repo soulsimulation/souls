@@ -1,4 +1,4 @@
 ---
 type: perf
 ---
-Broadcast checks its shot on phones with less work: the camera keeps each object's place for its sightline checks and works it out again only for what moved.
+Each of Broadcast's sightline checks does a little less work: the camera keeps where each object stands from one check to the next and re-sorts only what moved.
