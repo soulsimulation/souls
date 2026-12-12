@@ -832,11 +832,11 @@ mod tests {
         names_both(r, "the edit's place 1", &show(table));
     }
 
-    /// A cup-sized thing on its top touches it; one wholly under it is clear of it.
+    /// A small thing on its top touches it; one wholly under it is clear of it.
     #[test]
-    fn a_cup_on_a_legs_only_top_and_a_box_under_it_are_placed() {
-        let cup = || fields(&[&[0, 0, 50, 50, 0, 0, 100]], &[]);
-        on_legs([-36_000, 750, -30_000], cup())
+    fn a_small_thing_on_a_legs_only_top_and_a_box_under_it_are_placed() {
+        let small = || fields(&[&[0, 0, 50, 50, 0, 0, 100]], &[]);
+        on_legs([-36_000, 750, -30_000], small())
             .0
             .unwrap_or_else(|r| panic!("on the top: {}: {}", r.name, r.detail));
         on_legs(
