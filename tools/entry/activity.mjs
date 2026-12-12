@@ -37,7 +37,7 @@ export const CASES_DIR = join(ROOT, 'packages/form-rules/cases');
 
 const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'points', 'geometry', 'roles', 'forms', 'motion', 'loose', 'looks', 'text'];
 /** A role's keys carried into the entry as written (format.mjs `roles` checks them). */
-const CARRIED = ['need', 'least', 'turns', 'open', 'part', 'move', 'on_beat', 'follows'];
+const CARRIED = ['need', 'least', 'turns', 'open', 'part', 'turn', 'leads', 'move', 'on_beat', 'follows'];
 const ROLE = [...CARRIED, 'most', 'places', 'join', 'leave', 'howto'];
 const EXTRA = ['events', 'needs', 'steps', 'effects'];
 const NAME = /^[a-z][a-z0-9_]*$/;

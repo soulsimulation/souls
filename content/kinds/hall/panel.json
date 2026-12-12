@@ -34,7 +34,7 @@
     ]
   },
   "roles": {
-    "speaker": { "need": "required", "places": { "in": "this", "slots": ["place_1", "place_2", "place_3", "place_4"] } },
+    "speaker": { "need": "required", "leads": ["listener"], "places": { "in": "this", "slots": ["place_1", "place_2", "place_3", "place_4"] } },
     "listener": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
     "moderator": { "need": "replaceable", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
     "now": { "floor": "floor", "stage": "phase" }

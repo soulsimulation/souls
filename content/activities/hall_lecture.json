@@ -18,6 +18,7 @@
   "roles": {
     "speaker": {
       "need": "required",
+      "leads": ["listener"],
       "most": 1,
       "places": {
         "in": "this",

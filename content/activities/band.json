@@ -10,7 +10,8 @@
   },
   "geometry": { "bounds_mm": [500, 1250, 900] },
   "roles": {
-    "leader": { "need": "replaceable", "most": 1, "places": { "in": "this", "slots": { "at_the_stand": { "at_mm": [0, 0, -500], "stand": "behind_the_stand", "yaw_mdeg": 0 } } },
+    "leader": { "need": "replaceable", "leads": ["player", "listener"], "most": 1,
+      "places": { "in": "this", "slots": { "at_the_stand": { "at_mm": [0, 0, -500], "stand": "behind_the_stand", "yaw_mdeg": 0 } } },
       "join": { "events": { "link": "took_the_lead", "place": "stood_at_the_stand" } }, "leave": { "events": { "link": "gave_up_the_lead", "place": "left_the_stand" } },
       "howto": { "lead": "Take the stand, call a tune, count in; end the tune or give up the lead to go." } },
     "player": { "need": "optional", "open": true, "most": 12, "places": { "in": "here", "within_mm": 12000 },
