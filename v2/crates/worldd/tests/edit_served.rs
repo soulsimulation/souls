@@ -6824,25 +6824,40 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
         assert_eq!(got.kind, 1, "a wall");
         walls.push(got.names[&1]);
     }
-    let got = leave(&mut hands, 3, crew_b);
-    refused(&got, "support.none", "Soul 4, alone, lets go of frame B");
-    // E16: the refusal names the step that frees it.
-    assert!(
-        got.detail.contains("next: lay it down first (part:unseat)"),
-        "the leave names its next step: {}",
-        got.detail
+    // The fifth order: Soul 4's leave is not refused. It is kept, Soul 4 holding on, and its lay-down of frame B, taken
+    // under it, waits while every way out passes through a wall: the world says why on the crew, once.
+    let from = logged(&w).len();
+    hands[3].send("activity:leave", crew_b, BTreeMap::new());
+    let waiting = |w: &Seeded| -> Vec<String> {
+        logged(w)[from..]
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:member-waiting"
+                    && ev.fields.get(&1) == Some(&crew_b.to_value())
+            })
+            .filter_map(|ev| match ev.fields.get(&2) {
+                Some(Value::Bytes(b)) => Some(String::from_utf8_lossy(b).into_owned()),
+                _ => None,
+            })
+            .collect()
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while waiting(&w).is_empty() {
+        assert!(
+            Instant::now() < end,
+            "the kept leave never said why it waits"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    pass(&w, Duration::from_millis(500));
+    assert_eq!(
+        waiting(&w),
+        vec!["laydown.no-room".to_owned()],
+        "every way out for frame B passes through a wall: said once"
     );
-    let got = hands[3].act("part:unseat", crew_b, part(fb));
-    refused(
-        &got,
-        "laydown.no-room",
-        "every way out for frame B passes through a wall",
-    );
-    assert!(
-        got.detail.contains("; next: "),
-        "the lay-down names its next step: {}",
-        got.detail
-    );
+    assert_eq!(where_is(&w, fb).0, Some(bay), "frame B still stands, held");
     for side in walls.drain(1..) {
         let got = creator_edit(Op::Remove {
             node: Ref::Node(side),
@@ -6850,9 +6865,9 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
         assert_eq!(got.kind, 1, "a side wall taken away: {got:?}");
     }
     let wall_id = walls[0];
-    let got = hands[3].act("part:unseat", crew_b, part(fb));
-    println!("Soul 4 lays frame B down beside the bay: {got:?}");
-    assert_eq!(got.kind, 1, "frame B laid down");
+    let got = socket_end(&mut hands[3].s);
+    println!("Soul 4's kept leave, frame B laid down beside the bay first: {got:?}");
+    assert_eq!(got.kind, 1, "Soul 4 leaves once frame B is down");
     let (parent, _, laid) = where_is(&w, fb);
     println!(
         "frame B lies at ({}, {}) mm, its slot at ({}, {})",
@@ -6867,7 +6882,6 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
         (laid.z - ub.z).abs() < 1_300_000 && (laid.x - ub.x).abs() > 1_500_000,
         "frame B on a side of its slot: not into the bay, not into the wall"
     );
-    assert_eq!(leave(&mut hands, 3, crew_b).kind, 1, "Soul 4 leaves");
     let got = creator_edit(Op::Remove {
         node: Ref::Node(wall_id),
     });
@@ -7242,12 +7256,8 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
     let got = hands[0].act("part:put", crew_i, into("upright_b"));
     assert_eq!(got.kind, 1, "frame B back in: {got:?}");
     assert_eq!(leave(&mut hands, 0, crew_i).kind, 1, "Soul 1 lets go");
-    let got = leave(&mut hands, 5, crew_i);
-    refused(
-        &got,
-        "support.none",
-        "Soul 6, frame B's last holder, lets go of it unbraced",
-    );
+    // Soul 6 holds frame B alone, unbraced. (Its leave would be kept and frame B laid down first: the fifth order,
+    // above.)
     // Crew J (Souls 1 and 7) puts beam 1 back, joined to both frames.
     let (p, q) = along(where_is(&w, b1).2);
     both(&mut hands, (0, 6), p, q, "Souls 1 and 7 to beam 1");
@@ -13167,25 +13177,11 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
             .act("part:put", c, in_slot(bay, slots[slot]))
             .await;
         assert_eq!(got.kind, 1, "frame seated in {slot}: {got:?}");
-        // #5067: seated, its crew still holds it, each carrier on its grip; neither may let go while it is unbraced.
+        // #5067: seated, its crew still holds it, each carrier on its grip.
         let (a, b) = (body_of(&w, w.souls[front]), body_of(&w, w.souls[other]));
         let held = grips_said(&w, c, |p, _| p == "souls:held");
         assert_eq!(held.1, [a, b], "frame in {slot}: both hold it");
-        let got = souls[front].act("activity:leave", c, BTreeMap::new()).await;
-        println!("one of frame {slot}'s two holders lets go: {got:?}");
-        assert_eq!(
-            (got.kind, got.reason.as_str()),
-            (2, "support.holders"),
-            "refused: {got:?}"
-        );
-        // A refused leave changes nothing: the crew's last word of who holds it still names both.
-        pass(&w, Duration::from_millis(500));
-        let last = grips_said(&w, c, |_, _| true);
-        assert_eq!(
-            last,
-            ("souls:held".to_owned(), vec![a, b]),
-            "frame in {slot}: both still hold it"
-        );
+        // (A holder's leave of it now would be kept and the frame taken down first: the fifth order.)
         // Each holder walks round to beside its end, its hands on that end (E209). The beams' puts wait for the world to
         // have ended those walks: a holder still on its way round stood where a beam is set in (`site.occupied`, a load
         // race on a busy runner).

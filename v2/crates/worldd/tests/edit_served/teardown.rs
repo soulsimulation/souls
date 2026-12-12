@@ -843,28 +843,24 @@ fn gap_a_frame_under_a_soul_on_the_deck_is_refused_support_none_not_part_stood_o
 }
 
 /// With every beam out, frame 1 stands only while held. `test_deck_frame`'s `hold_crew` is 1 (its card: one holds it
-/// up for its beams, as the build has it), so one of its two holders lets go and the other holds it up alone; the
-/// last holder letting go is refused `support.none`, with the step that frees it, and the frame stays in its slot. A
-/// frame two must hold refuses the first leave `support.holders` (the 12 ft upright, in the take-down below).
+/// up for its beams, as the build has it), so one of its two holders lets go and the other holds it up alone. The last
+/// holder's leave is not refused (the fifth order): it is kept, the holder holding on, frame 1 is laid down beside the
+/// bay under the leave first, and then the leave goes through. A frame two must hold keeps a holder's leave the same
+/// way (`closed_held_admission`'s synthetic post).
 #[test]
-fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
+fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_lays_it_down_first() {
     let (mut k, crews) = Bay::down_to("tdw4", 6);
     let c = crews.unwrap()[0];
     k.leave(2, c);
     let got = k.hands[3].act("activity:leave", c, BTreeMap::new());
-    refused_as(
-        &got,
-        "support.none",
-        "the last holder lets go of unbraced frame 1",
-    );
-    assert!(
-        got.detail.contains("part:unseat"),
-        "names the step that frees it: {got:?}"
-    );
     assert_eq!(
-        where_is(&k.w, k.frames[0]).0,
-        Some(k.bay),
-        "frame 1 still in its slot"
+        got.kind, 1,
+        "the last holder's leave goes through once frame 1 is down: {got:?}"
+    );
+    let (parent, _, _) = where_is(&k.w, k.frames[0]);
+    assert!(
+        parent.is_some() && parent != Some(k.bay),
+        "frame 1 laid down out of its slot, never left standing unheld: {parent:?}"
     );
 }
 
@@ -1564,18 +1560,8 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         k.leave(5, c);
     }
 
-    // Wrong: a holder lets go of frame 1, braced by nothing now.
-    let got = k.hands[2].act("activity:leave", crews[0], BTreeMap::new());
-    refused_as(
-        &got,
-        "support.holders",
-        "a holder lets go of unbraced frame 1",
-    );
-    assert_eq!(
-        where_is(&k.w, k.frames()[0]).0,
-        Some(bay),
-        "frame 1 still in its slot"
-    );
+    // (A holder's leave of frame 1, braced by nothing now, would be kept and frame 1 taken down first: the fifth order,
+    // `teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_lays_it_down_first`.)
 
     // (4) Each frame lowered out of its slot, away from the bay, by its holders (the asker its lifter).
     for (f, (a, b)) in [(1, 2), (3, 4)].into_iter().enumerate() {
