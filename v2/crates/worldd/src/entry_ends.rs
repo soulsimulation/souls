@@ -112,7 +112,9 @@ impl Ends {
             else {
                 continue;
             };
-            let Ok(field) = u64::try_from(*n) else { continue };
+            let Ok(field) = u64::try_from(*n) else {
+                continue;
+            };
             self.timed.insert(
                 plain(kind).to_owned(),
                 Timed {
@@ -257,7 +259,10 @@ fn within(tree: &Tree, node: Id, place: Id) -> bool {
         if id == place {
             return true;
         }
-        at = tree.handle(id).and_then(|h| tree.node(h)).and_then(|n| n.parent());
+        at = tree
+            .handle(id)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent());
         steps += 1;
     }
     false
@@ -297,7 +302,14 @@ pub fn told(tree: &Tree, d: &Due, h: &Holder, now: Micros) -> Option<Effect> {
         (4, Cbor::Array(vec![Cbor::Text(h.role.clone())])),
         (5, d.timed.to_value()),
     ]);
-    Some(world_entry(h.body, audience, now, Vec::new(), sim::forms::OVER, fields))
+    Some(world_entry(
+        h.body,
+        audience,
+        now,
+        Vec::new(),
+        sim::forms::OVER,
+        fields,
+    ))
 }
 
 /// The entry that writes `d`'s end as acted on at its timed thing ([`F_ENDED`], event [`ENDED`]: `{1: the timed thing,
@@ -311,7 +323,14 @@ pub fn ended(tree: &Tree, d: &Due, now: Micros) -> Option<Effect> {
         by: None,
     };
     let fields = BTreeMap::from([(1, d.timed.to_value()), (2, d.place.to_value())]);
-    Some(world_entry(d.timed, audience, now, vec![set], ENDED, fields))
+    Some(world_entry(
+        d.timed,
+        audience,
+        now,
+        vec![set],
+        ENDED,
+        fields,
+    ))
 }
 
 fn world_entry(

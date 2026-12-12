@@ -7275,10 +7275,7 @@ impl Clock {
             return;
         };
         let tree = self.replica.tree();
-        let due = self
-            .entry_ends
-            .0
-            .due(tree, b.runner.controller.ids(), now);
+        let due = self.entry_ends.0.due(tree, b.runner.controller.ids(), now);
         let kept = &mut self.entry_ends.1;
         let open: BTreeSet<(Id, Micros)> = due.iter().map(|d| (d.timed, d.end)).collect();
         kept.first.retain(|k, _| open.contains(k));
@@ -7347,8 +7344,8 @@ impl Clock {
             if let Err(r) = &started {
                 eprintln!(
                     "worldd: {}'s exit from {} at its entry's end was refused: {r}",
-                    show(h.body),
-                    show(h.thing)
+                    replica::world_model::show(h.body),
+                    replica::world_model::show(h.thing)
                 );
             }
             self.entry_ends.1.started.insert(h.body, (id, now));
