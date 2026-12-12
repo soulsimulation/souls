@@ -846,6 +846,190 @@ pub struct Rehearsal {
     pub dropped_probe: bool,
 }
 
+/// One recorded intent a rehearsal feeds: its bytes, who asked it and its sequence (how its answers are matched to it),
+/// what it is in a line (its Soul, verb and target by kind and id, never world text) and how the served world ended it.
+#[derive(Clone, Debug)]
+struct Fed {
+    bytes: Vec<u8>,
+    actor: Option<Value>,
+    sequence: Option<u64>,
+    what: String,
+    recorded: String,
+}
+
+impl Fed {
+    /// From an [`ANSWERED`] row `{..., 4: answer frame, 5: intent}`.
+    fn of(row: &BTreeMap<u64, Value>) -> Option<Fed> {
+        let intent = row.get(&5)?;
+        let bytes = encode(intent).ok()?;
+        let m = match intent {
+            Value::Map(m) => Some(m),
+            _ => None,
+        };
+        let field = |k: u64| m.and_then(|m| m.get(&k));
+        // An intent `{1: actor, 2: verb, 3: target, 5: sequence, ...}` (`replica::intents::Intent`).
+        let sequence = match field(5) {
+            Some(Value::Uint(n)) => Some(*n),
+            _ => None,
+        };
+        let verb = match field(2) {
+            Some(Value::Text(t)) => t.as_str().to_owned(),
+            _ => "?".to_owned(),
+        };
+        let who = field(1).map_or("?".to_owned(), show_actor);
+        let target = field(3).map_or("-".to_owned(), show_target);
+        let recorded = match row.get(&4) {
+            Some(Value::Bytes(b)) => read_reply(b).map_or("unread".to_owned(), |r| r.phase),
+            _ => "none".to_owned(),
+        };
+        let what = format!(
+            "{who} {verb} {target} (sequence {})",
+            sequence.map_or("?".to_owned(), |n| n.to_string())
+        );
+        Some(Fed {
+            bytes,
+            actor: field(1).cloned(),
+            sequence,
+            what,
+            recorded,
+        })
+    }
+}
+
+/// An id `[scope, counter]` as the world's faults show it, `<scope's first byte>:<counter>`.
+fn show_id(v: &Value) -> Option<String> {
+    let Value::Array(a) = v else { return None };
+    match a.as_slice() {
+        [Value::Bytes(scope), Value::Uint(n)] => {
+            Some(format!("{:02x}:{n}", scope.first().copied().unwrap_or(0)))
+        }
+        _ => None,
+    }
+}
+
+/// An actor `{1: 1 Soul | 2 creator | 3 world, 2: id}`.
+fn show_actor(v: &Value) -> String {
+    let Value::Map(m) = v else {
+        return "?".to_owned();
+    };
+    let id = m.get(&2).and_then(show_id).unwrap_or_default();
+    match m.get(&1) {
+        Some(Value::Uint(1)) => format!("soul {id}"),
+        Some(Value::Uint(2)) => format!("creator {id}"),
+        Some(Value::Uint(3)) => "world".to_owned(),
+        _ => "?".to_owned(),
+    }
+}
+
+/// A target: a node by its id, or a selector.
+fn show_target(v: &Value) -> String {
+    show_id(v).map_or_else(|| "on a selector".to_owned(), |id| format!("on {id}"))
+}
+
+/// One answer as a rehearsal reads it: who asked, the sequence, its end, and its phase in a word (`receipt`,
+/// `refused <name>`, `accepted`, `resolved <outcome>`, `answered`).
+struct Reply {
+    actor: Option<Value>,
+    sequence: u64,
+    end: End,
+    phase: String,
+}
+
+fn read_reply(frame: &[u8]) -> Option<Reply> {
+    let (sequence, end) = read_answer(frame)?;
+    let Value::Map(m) = decode(frame).ok()?.value else {
+        return None;
+    };
+    let Some(Value::Map(a)) = m.get(&2) else {
+        return None;
+    };
+    let phase = match (a.get(&3), &end) {
+        (Some(Value::Uint(1)), _) => "receipt".to_owned(),
+        (Some(Value::Uint(3)), _) => "accepted".to_owned(),
+        (Some(Value::Uint(4)), End::Refused(o)) => format!("resolved {o}"),
+        (_, End::Refused(r)) => format!("refused {r}"),
+        _ => "answered".to_owned(),
+    };
+    Some(Reply {
+        actor: a.get(&1).cloned(),
+        sequence,
+        end,
+        phase,
+    })
+}
+
+/// What a rehearsal has heard of the intents it fed, in feeding order.
+#[derive(Default)]
+struct Heard {
+    /// Per fed intent: its actor and sequence, its last answer's phase, and whether that was an end.
+    fed: Vec<(Option<Value>, Option<u64>, Option<String>, bool)>,
+}
+
+impl Heard {
+    fn sent(&mut self, f: &Fed) {
+        self.fed.push((f.actor.clone(), f.sequence, None, false));
+    }
+
+    /// Takes one frame: the open intent it answers (by actor and sequence, else the oldest open one of that
+    /// sequence), its phase, and its end when it is one.
+    fn answer(&mut self, frame: &[u8]) -> Option<End> {
+        let r = read_reply(frame)?;
+        let open = |f: &&mut (Option<Value>, Option<u64>, Option<String>, bool)| {
+            !f.3 && f.1 == Some(r.sequence)
+        };
+        let i = self
+            .fed
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, f)| open(f))
+            .find(|(_, f)| f.0 == r.actor)
+            .map(|(i, _)| i)
+            .or_else(|| {
+                self.fed
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(_, f)| open(f))
+                    .map(|(i, _)| i)
+            })?;
+        let f = &mut self.fed[i];
+        f.2 = Some(r.phase);
+        let end = matches!(r.end, End::Receipt | End::Refused(_));
+        f.3 = end;
+        end.then_some(r.end)
+    }
+
+    /// Whether the last `n` intents sent have each ended.
+    fn tick_ended(&self, n: usize) -> bool {
+        self.fed.iter().rev().take(n).all(|f| f.3)
+    }
+
+    fn all_ended(&self) -> bool {
+        self.fed.iter().all(|f| f.3)
+    }
+
+    fn ended(&self) -> usize {
+        self.fed.iter().filter(|f| f.3).count()
+    }
+
+    /// Each fed intent with no end, in a line: what it is, the copy's last answer and the served world's.
+    fn unanswered(&self, fed: &[Vec<Fed>]) -> String {
+        fed.iter()
+            .flatten()
+            .zip(&self.fed)
+            .filter(|(_, h)| !h.3)
+            .map(|(f, h)| {
+                format!(
+                    "{}: the copy's last answer {}, the world's {}",
+                    f.what,
+                    h.2.as_deref().unwrap_or("none"),
+                    f.recorded
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+}
+
 struct Killed(Child);
 
 impl Drop for Killed {
@@ -889,8 +1073,8 @@ pub fn rehearse(
     if let Some(&(oldest, _)) = forked.first() {
         keep = keep.max(usize::try_from(oldest).map_or(keep, |n| n.min(found.records.len())));
     }
-    // The recorded intents, one group per tick that took them, fed a tick at a time as they first arrived.
-    let mut fed: Vec<Vec<Vec<u8>>> = Vec::new();
+    // The recorded intents, one group per tick that answered them, fed a tick at a time in that order.
+    let mut fed: Vec<Vec<Fed>> = Vec::new();
     for r in &found.records[keep..] {
         let Ok(Value::Map(part)) = decode(r).map(|d| d.value) else {
             continue;
@@ -898,10 +1082,10 @@ pub fn rehearse(
         let Some(Value::Array(rows)) = part.get(&ANSWERED) else {
             continue;
         };
-        let tick: Vec<Vec<u8>> = rows
+        let tick: Vec<Fed> = rows
             .iter()
             .filter_map(|row| match row {
-                Value::Map(m) => encode(m.get(&5)?).ok(),
+                Value::Map(m) => Fed::of(m),
                 _ => None,
             })
             .collect();
@@ -981,12 +1165,15 @@ pub fn rehearse(
     let _child = Killed(child);
     let mut s = connect(&socket_path(scratch), c.start_within)
         .ok_or("rehearsal.no-start: the build did not serve the scratch copy")?;
-    let (mut ended, mut receipts, mut refused) = (0, 0, std::collections::BTreeMap::new());
+    let (mut receipts, mut refused) = (0, std::collections::BTreeMap::new());
+    // Each fed intent's state, in feeding order: sent, its last answer (`None` until one comes), ended.
+    let mut heard = Heard::default();
     for (n, tick) in fed.iter().enumerate() {
-        for b in tick {
-            if !send(&mut s, b) {
+        for f in tick {
+            if !send(&mut s, &f.bytes) {
                 return Err("rehearsal.no-start: the socket closed".into());
             }
+            heard.sent(f);
         }
         // The copy answers nothing until its clock has caught up, back to back, from the tick its copied log ends at
         // to now: on a quiet world the window's records can span hours, so the first answers have the world's start
@@ -1003,34 +1190,29 @@ pub fn rehearse(
         } else {
             c.answer_within * 4
         };
-        let goal = if n + 1 == fed.len() {
-            total
-        } else {
-            ended + tick.len()
-        };
+        // A tick's group is fed on once its own intents have ended: a late end of an earlier tick's intent counts, but
+        // never for this one (0.177's Eden: a dance's late `left` let the next two ticks be fed at once, so a light was
+        // cut short by a push-up, the put-out after it was refused on the unlit fire, and the push-up never ended).
+        let last = n + 1 == fed.len();
         let until = Instant::now() + wait;
-        while ended < goal {
+        while !(if last { heard.all_ended() } else { heard.tick_ended(tick.len()) }) {
             let Some(frame) = read_frame(&mut s, until.saturating_duration_since(Instant::now()))
             else {
                 break;
             };
-            match read_answer(&frame) {
-                Some((_, End::Receipt)) => {
-                    ended += 1;
-                    receipts += 1;
-                }
-                Some((_, End::Refused(r))) => {
-                    ended += 1;
-                    *refused.entry(r).or_default() += 1;
-                }
+            match heard.answer(&frame) {
+                Some(End::Receipt) => receipts += 1,
+                Some(End::Refused(r)) => *refused.entry(r).or_default() += 1,
                 _ => {}
             }
         }
     }
+    let ended = heard.ended();
     if ended < total {
         return Err(format!(
-            "rehearsal.unanswered: {} of {total} recorded intents reached no named end",
-            total - ended
+            "rehearsal.unanswered: {} of {total} recorded intents reached no named end: {}",
+            total - ended,
+            heard.unanswered(&fed)
         ));
     }
     // Rehearsal owns a different identity from the live window, and uses the same recoverable lifecycle contract.
@@ -1553,13 +1735,13 @@ mod tests {
                         (wire::IDS, Value::Array(vec![Value::Bytes(vec![1])])),
                     ])),
                     None => {
-                        if m[&2] == Value::Uint(3) {
+                        if m[&5] == Value::Uint(3) {
                             std::thread::sleep(Duration::from_millis(slow));
                         }
                         Value::Map(BTreeMap::from([(
                             2,
                             Value::Map(BTreeMap::from([
-                                (2, m[&2].clone()),
+                                (2, m[&5].clone()),
                                 (3, Value::Uint(2)),
                                 (4, Value::Text(Name::new("intent.expired").unwrap())),
                             ])),
@@ -1579,7 +1761,7 @@ mod tests {
         log.append(encode(&Value::Map(BTreeMap::new())).unwrap())
             .unwrap();
         for seq in 1..=3 {
-            let intent = Value::Map(BTreeMap::from([(2, Value::Uint(seq))]));
+            let intent = Value::Map(BTreeMap::from([(5, Value::Uint(seq))]));
             let row = Value::Map(BTreeMap::from([(5, intent)]));
             let part = Value::Map(BTreeMap::from([(ANSWERED, Value::Array(vec![row]))]));
             log.append(encode(&part).unwrap()).unwrap();
@@ -1614,9 +1796,9 @@ mod tests {
         assert_eq!((r.copied, r.fed, r.ended), (1, 3, 3));
         assert_eq!(r.refused.get("intent.expired"), Some(&3));
         let e = rehearse_with(&state, "never").unwrap_err();
-        assert_eq!(
-            e, "rehearsal.unanswered: 3 of 3 recorded intents reached no named end",
-            "a copy that never answers is still refused"
+        assert!(
+            e.starts_with("rehearsal.unanswered: 3 of 3 recorded intents reached no named end: "),
+            "a copy that never answers is still refused: {e}"
         );
         // 0.147.0's Eden: the window's last intent, a god's edit, took longer to check than a tick's wait (here 2 s
         // against 800 ms; live had taken 7 s against 8 s) and was refused `rehearsal.unanswered: 1 of 117`. The last
@@ -1626,10 +1808,11 @@ mod tests {
         assert_eq!((r.copied, r.fed, r.ended), (1, 3, 3));
         // One that never ends is still refused, at the start bound.
         let e = rehearse_with(&state, "0s60000").unwrap_err();
-        assert_eq!(
-            e, "rehearsal.unanswered: 1 of 3 recorded intents reached no named end",
-            "an intent that never ends is still refused"
+        assert!(
+            e.starts_with("rehearsal.unanswered: 1 of 3 recorded intents reached no named end: "),
+            "an intent that never ends is still refused: {e}"
         );
+        assert!(e.contains("(sequence 3): the copy's last answer none"), "{e}");
         // 0.136's Eden: a window of quiet records feeds no intent, so the probe was the copy's first ask and met its
         // catch-up with a tick's wait (`rehearsal.canary.unanswered`). The probe then has the start bound.
         let quiet = dir.join("q");
@@ -1652,6 +1835,171 @@ mod tests {
         let r =
             rehearse_with(&quiet, "1500x").expect("a probe expired in the catch-up is sent again");
         assert_eq!((r.copied, r.fed, r.ended), (1, 0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The fake build of the pacing test: this test binary, run as that test's child.
+    const PACED: &str = "SOULS_REHEARSAL_PACED_CHILD";
+    const PACED_NAME: &str =
+        "deploy::tests::a_tick_is_fed_once_its_own_intents_ended_and_an_unanswered_one_is_named";
+
+    /// #7893, 0.177's Eden: one Soul's window was a long act, a light, a second long act and a put-out, each answered
+    /// in its own tick. The first long act ended `left` only when the light came, late for its own tick's wait, and
+    /// that late end let the next tick be fed before the light had ended: the second long act cut the light short, the
+    /// put-out was refused on the unlit fire without touching the long act, and the long act never ended
+    /// (`rehearsal.unanswered: 1 of 5`, naming nothing). A tick is fed on once its own intents have ended or its wait
+    /// has passed; and an intent that still reaches no end is named, with the copy's last answer and the world's.
+    #[test]
+    fn a_tick_is_fed_once_its_own_intents_ended_and_an_unanswered_one_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let soul = || {
+            Value::Map(BTreeMap::from([
+                (1, Value::Uint(1)),
+                (
+                    2,
+                    Value::Array(vec![Value::Bytes(vec![0x05; 16]), Value::Uint(4)]),
+                ),
+            ]))
+        };
+        let thing = || Value::Array(vec![Value::Bytes(vec![0x9e; 16]), Value::Uint(1571)]);
+        if let Some(sock) = std::env::var_os(PACED) {
+            // The fake build, as a world's forms run one body's acts: a walk ends at once, a new act ends the one
+            // running `left`, a light lights its fire 300 ms in, and a put-out of an unlit fire is refused before
+            // anything else changes.
+            let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
+            let (mut s, _) = listener.accept().unwrap();
+            let (mut running, mut lighting, mut lit) = (None::<u64>, None::<(u64, Instant)>, false);
+            let answer = |s: &mut UnixStream, seq: u64, end: Result<(), &str>| {
+                let mut a = BTreeMap::from([(1, soul()), (2, Value::Uint(seq))]);
+                match end {
+                    Ok(()) => a.insert(3, Value::Uint(1)),
+                    Err(r) => {
+                        a.insert(3, Value::Uint(2));
+                        a.insert(4, Value::Text(Name::new(r).unwrap()))
+                    }
+                };
+                let f = Value::Map(BTreeMap::from([(2, Value::Map(a))]));
+                assert!(send(s, &encode(&f).unwrap()));
+            };
+            loop {
+                let frame = match read_or_closed(&mut s, Duration::from_millis(20)) {
+                    Ok(f) => Some(f),
+                    Err(true) => None,
+                    Err(false) => std::process::exit(0),
+                };
+                if let Some((seq, at)) = lighting
+                    && Instant::now() >= at
+                {
+                    lit = true;
+                    lighting = None;
+                    answer(&mut s, seq, Ok(()));
+                }
+                let Some(frame) = frame else { continue };
+                let Value::Map(m) = decode(&frame).unwrap().value else {
+                    panic!("a map")
+                };
+                if let Some(n) = m.get(&wire::ASK) {
+                    let a = Value::Map(BTreeMap::from([
+                        (1, Value::Uint(1)),
+                        (wire::ASK, n.clone()),
+                        (wire::IDS, Value::Array(vec![Value::Bytes(vec![1])])),
+                    ]));
+                    assert!(send(&mut s, &encode(&a).unwrap()));
+                    continue;
+                }
+                let (Some(Value::Text(verb)), Some(Value::Uint(seq))) = (m.get(&2), m.get(&5)) else {
+                    panic!("an intent")
+                };
+                if verb.as_str() == "put_out" && !lit {
+                    answer(&mut s, *seq, Err("field_differs"));
+                    continue;
+                }
+                for left in [running.take(), lighting.take().map(|l| l.0)].into_iter().flatten() {
+                    answer(&mut s, left, Err("left"));
+                }
+                match verb.as_str() {
+                    "walk" => answer(&mut s, *seq, Ok(())),
+                    "light" => lighting = Some((*seq, Instant::now() + Duration::from_millis(300))),
+                    "put_out" => answer(&mut s, *seq, Ok(())),
+                    _ => running = Some(*seq),
+                }
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("paced-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = dir.join("w");
+        std::fs::create_dir_all(&state).unwrap();
+        // The import's part, then the window: each intent answered in a tick of its own, as the world ended them.
+        let window = |state: &Path, verbs: &[(&str, &str)]| {
+            let (mut log, _) = Log::open(FileStore::open(&log_path(state)).unwrap(), 1).unwrap();
+            log.append(encode(&Value::Map(BTreeMap::new())).unwrap())
+                .unwrap();
+            for (seq, (verb, ended)) in (1..).zip(verbs) {
+                let intent = Value::Map(BTreeMap::from([
+                    (1, soul()),
+                    (2, Value::Text(Name::new(verb).unwrap())),
+                    (3, thing()),
+                    (5, Value::Uint(seq)),
+                ]));
+                let mut a = BTreeMap::from([(1, soul()), (2, Value::Uint(seq))]);
+                match *ended {
+                    "receipt" => a.insert(3, Value::Uint(1)),
+                    r => {
+                        a.insert(3, Value::Uint(2));
+                        a.insert(4, Value::Text(Name::new(r).unwrap()))
+                    }
+                };
+                let frame = encode(&Value::Map(BTreeMap::from([(2, Value::Map(a))]))).unwrap();
+                let row = Value::Map(BTreeMap::from([(4, Value::Bytes(frame)), (5, intent)]));
+                let part = Value::Map(BTreeMap::from([(ANSWERED, Value::Array(vec![row]))]));
+                log.append(encode(&part).unwrap()).unwrap();
+            }
+            log.wait_durable(verbs.len() as u64 + 1).unwrap();
+            drop(log.close());
+        };
+        window(
+            &state,
+            &[
+                ("walk", "receipt"),
+                ("dance", "left"),
+                ("light", "receipt"),
+                ("push_ups", "left"),
+                ("put_out", "receipt"),
+            ],
+        );
+        let exe = std::env::current_exe().unwrap();
+        let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
+        let build = dir.join("build");
+        std::fs::write(
+            &build,
+            format!(
+                "#!/bin/sh\nexport {PACED}=\"$5\"\nexec {quoted} --exact {PACED_NAME} --nocapture\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&build, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A tick's wait is 4 × 200 ms: longer than the light's 300 ms, shorter than a long act, which only a later
+        // intent ends.
+        let c = Canary {
+            window: Duration::from_secs(1),
+            start_within: Duration::from_secs(5),
+            answer_within: Duration::from_millis(200),
+            every: Duration::from_millis(100),
+        };
+        let r = rehearse(&build, &state, &dir.join("r"), 5, &c, &mut Probe::Ask(0))
+            .expect("fed in the world's order, every intent ends as it did");
+        assert_eq!((r.copied, r.fed, r.ended, r.receipts), (1, 5, 5, 3), "{r:?}");
+        assert_eq!(r.refused.get("left"), Some(&2), "{r:?}");
+        // A put-out with no light before it: the long act it would have ended never ends, and is named.
+        let state = dir.join("w2");
+        std::fs::create_dir_all(&state).unwrap();
+        window(&state, &[("push_ups", "left"), ("put_out", "receipt")]);
+        let e = rehearse(&build, &state, &dir.join("r2"), 2, &c, &mut Probe::Ask(0)).unwrap_err();
+        assert_eq!(
+            e,
+            "rehearsal.unanswered: 1 of 2 recorded intents reached no named end: soul 05:4 push_ups on 9e:1571 \
+             (sequence 1): the copy's last answer none, the world's refused left"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1686,7 +2034,7 @@ mod tests {
         log.append(encode(&Value::Map(BTreeMap::new())).unwrap())
             .unwrap();
         for seq in 1..=2 {
-            let intent = Value::Map(BTreeMap::from([(2, Value::Uint(seq))]));
+            let intent = Value::Map(BTreeMap::from([(5, Value::Uint(seq))]));
             let row = Value::Map(BTreeMap::from([(5, intent)]));
             let part = Value::Map(BTreeMap::from([(ANSWERED, Value::Array(vec![row]))]));
             log.append(encode(&part).unwrap()).unwrap();
