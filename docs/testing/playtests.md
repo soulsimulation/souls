@@ -58,7 +58,7 @@ each new one does the same job:
 
 - `tools/playtest/arena/new-engine/world.mjs`: a playtest world is a committed template (`worlds/templates/*.json`) exported
   with `v2/tools/import-eden/export/export.ts --template` and served by `v2/tools/dev/run.sh --facts`. Nothing starts
-  `apps/server`.
+  the old server.
 - `tools/playtest/arena/new-engine/seat.mjs`: a seat is paired as `v2/client/served/e2e` pairs one (the new client's
   `pair.mjs`, approved by a test person), joins with `life:join`, and acts only through `v2/client/src/cli/souls.mjs`.
 - `tools/playtest/observer/new-engine/`: the observer plays the public stream with the old page's own stream worker, and reads
@@ -211,12 +211,6 @@ persona's transcript (`personas/<id>/turns.jsonl`, the stand-in owner's messages
 packs, and the world's log and per-request record. **The bundles are private**: never attach one, or quotes from it, to
 an issue, a pull request or a proof. A proof is an analysing agent's written findings, checked with
 `tools/proof/publication.mjs`.
-
-The world's per-request record (`server/requests.jsonl`, `world-request/1`) is written by a dev world started with
-`SIM_REQUEST_RECORD=<file>` (`apps/server/src/load/request-record.ts`; off by default, and only on a `DEV_AUTH` world):
-one line per `/v1/edge`, `/v1/god` (the old engine's, retired) or `/v1/world` request with its arrival, status, world and queue ms (the same numbers
-as `Server-Timing`), the client's idempotency key, and the receipt and message ids in the answer. It joins the client's
-record by key and ids. A run against `--world <url>` has none; production's is #1750's.
 
 **Measures.** The run prints, and writes to `MEASURES.md`, #1752's per-instruction measures and report
 (`tools/playtest/eval/measure.mjs`, `report.mjs`): success, model turns and API calls, world calls by route, first
@@ -400,35 +394,6 @@ Callers launch test worlds exactly as `arena/provision.mjs` `startWorld` does: t
 (`arena/new-engine/world.mjs`) on four ports beginning at `<port>`, with the release defaults. Nothing under
 `tools/` starts the old server (`.github/scripts/old-server-gone.test.mjs`, #7780). See the current
 [scaling contract](../architecture/scaling.md) for the new engine's limits.
-
-### Old-server request ceilings (history)
-
-The rules and release-402 measurements below describe the old engine (`apps/server`), not the new-engine test
-worlds above. They are retained to interpret earlier playtest reports; they are not setup instructions for a current
-world.
-
-- **No per-address limit.** The world's flood guard (`apps/server/src/flood.ts`) and the launcher's address ceilings
-  (`tools/world-launcher/flood.mjs` `SOUL_CEILINGS.ipPer10s/ipConcurrent/ipListen`) both key on `x-forwarded-for`, which
-  only the reverse proxy sets. A caller on 127.0.0.1 is never limited by address.
-- **No listener caps.** `soulListen` / `accountListen` / `ipListen` are launcher ceilings. A world started directly has
-  none. Long-polls and streams (`/v1/edge/wait`, `/v1/edge/inbox/listen`, `/v1/edge/events`) are C0 in the world and are
-  never queued or refused.
-- **In-world admission stays on.** It allows one heavy (C1/C2) request in flight per Soul token. A second one at once
-  gets `429 soul.busy` with Retry-After 1. Twenty such overlaps in a minute, or the CPU budget overrun three times, give
-  that Soul 60 s of `soul.slow-down`, its acts included. A driver must therefore keep one heavy request in flight per
-  Soul. Harness observation goes through the owner's mailbox and the public stream (`arena/new-engine/director.mjs`),
-  which the admission does not count.
-- Measured (release 402) on a copy of the Eden 2026 world with 6 Souls: each Soul held an SSE events stream, a wait
-  long-poll and an inbox listen (18 held in all) and ran sequential here/observe/capabilities reads, about 1.5 a second
-  per Soul, for 60 s, alongside the public Soul reads. All 538 heavy reads and all held requests were answered 200. Two
-  concurrent `here` reads per Soul gave 5 `soul.busy` out of 12.
-- **Only when a test world runs behind the launcher**, with Souls that share one owner account, raise that world's
-  account ceilings, never the address ones: the registry `limits` in worlds.json, or
-  `op.mjs set-limits --port <launcher port> --slug <slug> --limits '{"accountListen":24,"accountHeavyPerMin":600,"worldBudgetRps":30}'`.
-  At 3 held per Soul plus a thin `listen`, five Souls on one account pass `accountListen` 12. The default 120 heavy a
-  minute per account is about 24 per Soul.
-- A `429 client.rate` / `soul.busy` / `account.rate` from our own driver means a ceiling is working, not a server bug.
-  Fix the driver.
 
 ## Tests
 

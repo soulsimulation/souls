@@ -8,8 +8,8 @@ the current tree from intended destinations.
 | Location | Responsibility and current exceptions |
 |---|---|
 | `v2/` | The engine every world runs: the Rust crates (`worldd`, `gatewayd`, `directoryd`, `sim`, `replica`, …), their tools, the served client's pin and the engine's docs ([development](../development.md#layout)). |
-| `apps/` | The page (`apps/web`) and the old engine's server (`apps/server`, leaving with #2839). An optional music studio can be a separate app without entering the game's bundle or production deployment. |
-| `packages/` | First-party reusable TypeScript with explicit interfaces. `engine-mars`, the old engine's adapter over `mars/viewer/engine`, leaves with the old server. |
+| `apps/` | The page (`apps/web`). An optional music studio can be a separate app without entering the game's bundle or production deployment. |
+| `packages/` | First-party reusable TypeScript with explicit interfaces. |
 | `worlds/` | Curated templates, content definitions, source manifests and examples. Named worlds are legitimate data. Historical patch scripts need a documented role and are not automatically part of world startup. |
 | `tools/` | Maintained development, asset, test, proof, authoring and release CLIs. Consult the relevant tool's README; this is where most repository scripts live. |
 | `scripts/` | Environment entrypoints. `bootstrap.sh` is the provider-neutral checkout bootstrap; `cloud-session-start.sh` is the thin Claude cloud hook around it. |

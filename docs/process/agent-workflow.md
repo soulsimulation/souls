@@ -99,9 +99,6 @@ The strict steps:
    - **T3** requires coordinator sign-off after the repo steward posts the bar at the current head, except for
      the maintainer-reserved decisions below.
    - **T4 and maintainer-reserved decisions** require Gene's approval.
-   - A change that touches only test files under `apps/server/src/edge*` (plus docs or a fragment) computes T1, not
-     T3 (PROOF-POLICY.yml `when: tests-only`), so it lands on green; its review checks that no assertion was dropped
-     or loosened and no `skip`/`todo` was added.
 
    Since 0.132 no check asks for a sign-off: `proof-ok` always passes (`.github/workflows/proof-check.yml`), and the
    approval matrix below is what the coordinator applies. Before 0.132 the maintainer gate lived in the required

@@ -66,9 +66,8 @@ execution is deterministic and needs no LLM calls.
 | Renderer and camera adapters | Map authoritative state to poses and detached camera observations; no authority over entities, claims or outcomes |
 
 Each selectable preset has a contract (group, start controls, terminal effects, limits, test references) in
-`mars/viewer/deploy/scenario-coverage.json`. `node deploy/scenario-contracts.mjs` generates
-`app/lab/scenario-contracts.ts` from it (do not edit that file by hand); `--check` and
-`engine/test/scenario-contracts.test.ts` verify parity. A catalog row is not proof that the preset completes.
+`app/lab/scenario-contracts.ts`; its source (`deploy/scenario-coverage.json`), generator and parity test were deleted
+in #6402. A catalog row is not proof that the preset completes.
 
 ### Example: prepare and use a room
 

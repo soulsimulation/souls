@@ -28,8 +28,8 @@ or export of another owner's private trace, prompts or media; cross-participant 
 ## Reuse the evidence we have
 
 Edge actions already have client references and [receipts/outcomes](../architecture/souls.md). The client has a
-durable queue and owner-result reporting. [Own-request diagnostics](../../apps/server/src/own-request-diagnostics.ts),
-[God trace](../../apps/server/src/god/trace.ts), load/heartbeat records and client-error reporting are additional
+durable queue and owner-result reporting. The old server's own-request diagnostics and god
+trace went with it (#2839); load/heartbeat records and client-error reporting are additional
 sources to qualify. Some diagnose a different request path or current state rather than failure-time state; verify
 coverage and retention before relying on them. The existing CLI `report` answers the owner and is not a remote
 experience-report upload service.

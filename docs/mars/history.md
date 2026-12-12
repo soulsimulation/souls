@@ -2,7 +2,7 @@
 
 The engine loads one procedural scene per campus year (2020–2025) plus the CAD-derived 2026 scene. Each year is engine
 data: `mars/viewer/public/engine/campus-<year>.json`, generated from the studio's kit scenes
-(`app/history/scenes.ts`, `app/studio-2020/scene.ts`) by `node deploy/history-scenes.mjs` and published as the protected
+(`app/history/scenes.ts`, `app/studio-2020/scene.ts`) by `deploy/history-scenes.mjs` (deleted in #6402) and published as the protected
 canonical checkpoint `mars-<year>` by every loader (`publishCampusYear`, also the simulation rooms). Extraction is described
 in [campus-scene.md](campus-scene.md).
 

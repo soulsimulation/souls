@@ -52,7 +52,7 @@ Two origin answers are the same for every caller without a token and change ofte
 | Path | Served by | Varies by |
 |---|---|---|
 | `/__sim/worlds.json` | the launcher | nothing per caller |
-| `/w/<slug>/v1/config` | the world (`apps/server/src/http.ts`) | the host the caller reached (part of the edge's key) |
+| `/w/<slug>/v1/config` | the launcher, for the world (`tools/world-launcher/cutover.mjs`) | the host the caller reached (part of the edge's key) |
 
 Requests without an `Authorization` header get `Cloudflare-CDN-Cache-Control: max-age=5, stale-while-revalidate=30`:
 the edge keeps the answer 5 s and serves it stale for up to 30 s while it asks again. A plain `s-maxage` would turn
@@ -460,7 +460,7 @@ http.host eq "soul.game" and ((http.request.uri.path strict wildcard "/w/*/v1/wo
 
 The rule only makes these paths eligible; the origin's `Cache-Control` decides. Bundles, stored objects, parts, art and
 photos are `immutable` for a year, release-stable files keep an hour or more, and the snapshot is
-`public, max-age=0, s-maxage=86400` only when `?v=` is the world's current key (`apps/server/src/edge-snapshot.ts`),
+`public, max-age=0, s-maxage=86400` only when `?v=` is the world's current key,
 `no-store` otherwise, so a stale or invented key never enters the cache. A `no-store`, `private` or header-less answer
 on an eligible path is never kept. No path that can answer per user is eligible: the static patterns never match under
 `/v1/` or `/__sim/`, and the three API reads are public by design (moderation-filtered, no auth read). The page,

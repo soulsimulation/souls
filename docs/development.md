@@ -74,8 +74,7 @@ instead of the test world (`v2/tools/import-eden/export/export.ts --template <fi
 | `apps/web` | The page: renderer, camera, sound, home, sign-in, panels |
 | `tools/world-launcher` | The launcher: serves the page and the home page, binds each world to the new engine |
 | `mars/viewer` | The people's character kit and renderer parts the page uses ([mars/AGENTS.md](../mars/AGENTS.md)) |
-| `packages/*` | Shared TypeScript: `protocol`, `client`, `kernel`, `library`, `generators`, `ground`, `world-compiler`, `conformance`, `camera`, `music`, `view-geometry`, `form-rules`, `engine-contract`, `engine-toy`, `engine-native` |
-| `apps/server`, `packages/engine-mars`, `packages/brain` | The old engine, leaving (#2839); no world runs on it |
+| `packages/*` | Shared TypeScript: `protocol`, `client`, `kernel`, `library`, `generators`, `ground`, `world-compiler`, `conformance`, `camera`, `music`, `view-geometry`, `form-rules`, `engine-contract`, `engine-native` |
 
 ## Conventions
 

@@ -39,8 +39,7 @@ through, so a release can override it.
 ## Content-Security-Policy
 
 Every page of soul.game gets `Content-Security-Policy: frame-ancestors 'self'` (with `X-Frame-Options: SAMEORIGIN`)
-from the front door (`v2/tools/ops/proxy/soul-game-moved.caddy`) unless it sends its own, as an old-engine world's
-server does (`frame-ancestors 'none'`, `apps/server/src/http.ts`) and `/ops` does. If a fetch or image directive
+from the front door (`v2/tools/ops/proxy/soul-game-moved.caddy`) unless it sends its own, as `/ops` does. If a fetch or image directive
 (`connect-src`, `img-src`, `default-src`) is ever added, it must allow the counter origin, or the counts stop silently.
 
 Tests: `apps/web/src/visitor-counts.test.ts`.
