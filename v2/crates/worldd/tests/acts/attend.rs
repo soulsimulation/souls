@@ -24,8 +24,12 @@ const AUDIENCE: &str = "eden:hall_audience_floor";
 const QUEUE: &str = "test:queue";
 /// #6485: the form-rules cases' story circle, a turn passed round its members (no seats, no steps).
 const CIRCLE_OF_TURNS: &str = "test:story_circle";
+/// #7911: a notice whose `end` ends what is held where it stands (`entry_end.rs`).
+const NOTICE: &str = "test:timed_notice";
+/// #7911: a post held by a keeper, whose letting go is refused while it is shut (`entry_end.rs`).
+const HELD_POST: &str = "test:held_post";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 13] = [
+const KINDS: [&str; 15] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -39,6 +43,8 @@ const KINDS: [&str; 13] = [
     AUDIENCE,
     QUEUE,
     CIRCLE_OF_TURNS,
+    NOTICE,
+    HELD_POST,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -229,6 +235,8 @@ fn pinned(kind: &str) -> String {
         QUEUE => 0x4a,
         CIRCLE_OF_TURNS => 0x4b,
         BED => 0x4c,
+        NOTICE => 0x4d,
+        HELD_POST => 0x4e,
         _ => 0x42,
     };
     full(kind, n)
@@ -256,6 +264,8 @@ fn entry(kind: &str) -> Json {
         PIANO => include_str!("../../../../../content/kinds/rest/piano.json"),
         AUDIENCE => include_str!("../../../../../content/kinds/hall/audience_floor.json"),
         QUEUE => QUEUE_ENTRY,
+        NOTICE => entry_end::NOTICE_ENTRY,
+        HELD_POST => entry_end::HELD_POST_ENTRY,
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -353,6 +363,30 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             circle_of_turns_at(),
             BTreeMap::new(),
         ),
+        (
+            entry_end::notice(),
+            NOTICE,
+            entry_end::notice_at(),
+            BTreeMap::new(),
+        ),
+        (
+            entry_end::held_post(),
+            HELD_POST,
+            entry_end::held_post_at(),
+            BTreeMap::new(),
+        ),
+        (
+            entry_end::post_notice(),
+            NOTICE,
+            entry_end::post_notice_at(),
+            BTreeMap::new(),
+        ),
+        (
+            entry_end::ground_notice(),
+            NOTICE,
+            entry_end::ground_notice_at(),
+            BTreeMap::new(),
+        ),
     ]
 }
 
@@ -373,6 +407,35 @@ fn hall_header(old: &Replica) -> Header {
 
 /// The furniture's creates, numbered from `next`, as one part under `header`.
 fn furniture_part(header: &Header, next: u64, zone: Id) -> Part {
+    let made = furniture().len() as u64;
+    let links = entry_end::links()
+        .into_iter()
+        .enumerate()
+        .map(|(k, (link, ty, ends))| {
+            Effect {
+                envelope: Envelope {
+                    sequence: next + made + k as u64,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: ends[0],
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Link {
+                        link,
+                        ty: name(ty),
+                        ends,
+                        owner: replica::world_model::End::First,
+                        audience: Audience::Everyone,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }
+            .to_value()
+        });
     let effects = furniture()
         .into_iter()
         .enumerate()
@@ -412,7 +475,8 @@ fn furniture_part(header: &Header, next: u64, zone: Id) -> Part {
             }
             .to_value()
         })
-        .collect();
+        .chain(links)
+        .collect::<Vec<_>>();
     Part::read(
         &encode(&Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
@@ -2716,3 +2780,6 @@ fn i6485_an_away_turn_holder_passes_the_turn_on_and_the_last_ends_the_round() {
 /// #6482: a role's part, kept running by the world on the dance floor.
 #[path = "role_part.rs"]
 mod role_part;
+
+#[path = "entry_end.rs"]
+mod entry_end;

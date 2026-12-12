@@ -74,6 +74,22 @@ export const party = {
   restToleranceM: 0.6,
 };
 
+/** souls#7911: the party's time ends. Six Souls (the host and five guests on four benches along the table) hold the
+ *  party; the world's creator then posts its time, tied to the table, ending `endsAfterMs` on. At its end the world
+ *  tells each member and lets it out by its role's own exit; nobody sends leave. */
+export const partyEnds = {
+  ...party, name: 'party-ends', title: 'Party, its time ends',
+  seats: [
+    { def: 'core/bench@1', name: 'bench-west-1', p: [-1.25, 0, 2.15], r: Math.PI / 2 },
+    { def: 'core/bench@1', name: 'bench-west-2', p: [-1.25, 0, 3.85], r: Math.PI / 2 },
+    { def: 'core/bench@1', name: 'bench-east-1', p: [1.25, 0, 2.15], r: -Math.PI / 2 },
+    { def: 'core/bench@1', name: 'bench-east-2', p: [1.25, 0, 3.85], r: -Math.PI / 2 },
+  ],
+  people: [...party.people, { name: 'Fir', away: [5, 5] }, { name: 'Oak', away: [0, 9] }],
+  holdMs: 10_000,
+  endsAfterMs: 20_000,
+};
+
 /** #5383: a card game. One dealer at the deck end of a card table, three players on two benches along it. */
 export const game = {
   name: 'game',
@@ -294,6 +310,6 @@ export const panel = {
   restToleranceM: 0.6,
 };
 
-export const CASES = { meal, party, game, dance, 'dance-over': danceOver, 'dance-leave': danceLeave, 'dance-dj-leaves': danceDjLeaves, 'dance-twelve': danceTwelve, conference,
+export const CASES = { meal, party, 'party-ends': partyEnds, game, dance, 'dance-over': danceOver, 'dance-leave': danceLeave, 'dance-dj-leaves': danceDjLeaves, 'dance-twelve': danceTwelve, conference,
   lecture: lectureBare, 'lecture-whiteboard': lectureWhiteboard, 'lecture-tv': lectureTv, 'lecture-projector': lectureProjector,
   'lecture-hearing': lectureHearing, panel };

@@ -1958,6 +1958,9 @@ struct Clock {
     /// #6482: the role parts the world's entries declare ([`crate::parts`]), the beats a part `on_beat` starts on,
     /// and what the clock keeps of the parts it started (a cache a restart loses).
     role_parts: (crate::parts::Parts, Timeline, crate::parts::Kept),
+    /// #7911: the timed places and role exits the world's entries declare ([`crate::entry_ends`]), and what the clock
+    /// keeps of the ends it acted on (a cache a restart loses).
+    entry_ends: (crate::entry_ends::Ends, crate::entry_ends::Kept),
 }
 
 /// The edit checker's queue (S10): each job goes with the tick whose bodies it is checked against, the newest tick
@@ -5871,6 +5874,9 @@ impl Clock {
         self.role_parts.0.extend(crate::parts::Parts::read(
             &replica::rules::json::Value::Obj(definitions.clone()),
         ));
+        // A kind defined or redefined may time things or stop timing them: the next tick reads them again.
+        let (ends, kept) = (&mut self.entry_ends.0, &mut self.entry_ends.1);
+        kept.redefined(ends, &replica::rules::json::Value::Obj(definitions.clone()));
         if !new.is_empty() {
             println!(
                 "activities defined in the world: {}",
@@ -7249,6 +7255,176 @@ impl Clock {
         self.forms.release_sight();
     }
 
+    /// #7911: what is held at a timed thing's place ends when its time does ([`crate::entry_ends`]). The timed things
+    /// are read from the tree once, at the first tick, and kept by each tick's changes ([`Clock::note_entry_ends`]);
+    /// an end over by more than [`crate::entry_ends::GRACE`] then is written without acting. Each tick only the ends
+    /// due are read: each holder of a role at the thing the end is tied to is told at its own node, once, and its
+    /// role's exit form is started as the body's own Soul under an intent minted from the timed thing and its role
+    /// link, through the forms' one start. A start refused is told at the body's node by its name, and asked again,
+    /// as a run that ended with the role still held is, no sooner than [`crate::entry_ends::AGAIN`]. Once nobody holds
+    /// a role there, or [`crate::entry_ends::GRACE`] after the world first acted on it, the end is written on the timed
+    /// thing, and each member still holding is told why.
+    fn end_entries(&mut self, now: Micros) {
+        use crate::entry_ends as ee;
+        if self.entry_ends.0.is_empty() {
+            return;
+        }
+        let tree = self.replica.tree();
+        let (ends, kept) = (&self.entry_ends.0, &mut self.entry_ends.1);
+        let mut out = Vec::new();
+        let mut index = match kept.index.take() {
+            Some(i) => i,
+            None => {
+                let mut index = ends.index(tree);
+                for (timed, end) in index.due(now.saturating_sub(ee::GRACE)) {
+                    let place = ends.place(tree, timed);
+                    if place.is_some()
+                        && let Some(e) = ee::ended(tree, timed, end, place, true, now)
+                    {
+                        out.push(e);
+                    }
+                    index.done(timed);
+                }
+                index
+            }
+        };
+        let mut starts = Vec::new();
+        for (timed, end) in index.due(now) {
+            let Some(place) = ends.place(tree, timed) else {
+                // Tied to nothing: it ends nothing.
+                index.done(timed);
+                continue;
+            };
+            let holders = ends.holders(tree, place);
+            let first = *kept.first.entry((timed, end)).or_insert(now);
+            if holders.is_empty() || now.saturating_sub(first) >= ee::GRACE {
+                for h in &holders {
+                    let (why, words) = kept
+                        .refused
+                        .get(&(timed, h.link))
+                        .cloned()
+                        .unwrap_or_else(|| (ee::STILL_HELD.to_owned(), String::new()));
+                    out.extend(ee::not_released(tree, timed, h, &why, &words, now));
+                }
+                out.extend(ee::ended(tree, timed, end, Some(place), false, now));
+                kept.first.remove(&(timed, end));
+                kept.keep(timed, &BTreeSet::new());
+                index.done(timed);
+                continue;
+            }
+            let held: BTreeSet<Id> = holders.iter().map(|h| h.link).collect();
+            kept.keep(timed, &held);
+            for h in holders {
+                if kept.told.insert((timed, h.link)) {
+                    out.extend(ee::told(tree, timed, &h, now));
+                }
+                starts.push((timed, h));
+            }
+        }
+        let open: BTreeSet<(Id, Micros)> = index.due(now).into_iter().collect();
+        kept.first.retain(|k, _| open.contains(k));
+        kept.index = Some(index);
+        if !out.is_empty() {
+            self.write_own(out, "an entry's end");
+        }
+        if starts.is_empty() {
+            return;
+        }
+        let tick = u64::try_from(self.tick).unwrap_or(0);
+        let mut refusals = Vec::new();
+        // One exit per body at a time: a body holding two roles there leaves one, then the other, never both at once
+        // (a body running an exit this clock started, or one started this tick, waits).
+        let ours: BTreeSet<Id> = self
+            .entry_ends
+            .1
+            .started
+            .values()
+            .map(|(i, _)| *i)
+            .collect();
+        let mut busy = BTreeSet::new();
+        self.forms.hold_sight();
+        for (timed, h) in starts {
+            let key = (timed, h.link);
+            let run = self.forms.forms.run_intent(h.body);
+            if let Some(i) = run.filter(|i| ours.contains(i)) {
+                // A run of this clock's is still going: a re-ask waits from its end, not its start.
+                if let Some(s) = self.entry_ends.1.started.get_mut(&key).filter(|s| s.0 == i) {
+                    s.1 = now;
+                }
+                continue;
+            }
+            if busy.contains(&h.body) {
+                continue;
+            }
+            if let Some((intent, at)) = self.entry_ends.1.started.get(&key) {
+                let running = self.forms.forms.run_intent(h.body) == Some(*intent);
+                if running || now.saturating_sub(*at) < ee::AGAIN {
+                    continue;
+                }
+            }
+            let Some(id) = ee::intent_id(timed, h.link, tick) else {
+                continue;
+            };
+            let bytes = encode(&Value::Array(vec![
+                timed.to_value(),
+                h.link.to_value(),
+                Value::Uint(tick),
+            ]))
+            .unwrap_or_default();
+            let intent = acts::intent(
+                id,
+                now.saturating_add(ee::LASTS),
+                Actor::Soul(h.soul),
+                &bytes,
+            );
+            let started = self.forms.start(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                h.body,
+                &[(h.thing, h.form.clone())],
+                &acts::Args::default(),
+                intent,
+                tick,
+                now,
+            );
+            let kept = &mut self.entry_ends.1;
+            kept.started.insert(key, (id, now));
+            busy.insert(h.body);
+            if let Err(r) = started {
+                let said = (r.name.to_owned(), r.detail);
+                // Told once for each reason: a refusal asked again for the same reason says nothing more.
+                if kept.refused.get(&key).is_none_or(|was| was.0 != said.0) {
+                    refusals.push((timed, h, said.clone()));
+                }
+                kept.refused.insert(key, said);
+            }
+        }
+        self.forms.release_sight();
+        let tree = self.replica.tree();
+        let out: Vec<Effect> = refusals
+            .iter()
+            .filter_map(|(timed, h, (why, words))| {
+                ee::not_released(tree, *timed, h, why, words, now)
+            })
+            .collect();
+        if !out.is_empty() {
+            self.write_own(out, "an exit's refusal at an entry's end");
+        }
+    }
+
+    /// #7911: the timed things indexed ([`crate::entry_ends::Index`]) kept by the changes of `parts`, as applied.
+    fn note_entry_ends(&mut self, parts: &[Arc<Part>]) {
+        let (ends, kept) = (&self.entry_ends.0, &mut self.entry_ends.1);
+        let Some(index) = kept.index.as_mut() else {
+            return;
+        };
+        ends.note(
+            index,
+            self.replica.tree(),
+            parts.iter().flat_map(|p| p.effects.iter()),
+        );
+    }
+
     /// 0.135 G2: each follow activity running keeps its follower's own `souls:follow` order on the leader
     /// (`v2/docs/intents.md` rule 5, `sim::orders`): started when the follow starts (or taken up as it is after a
     /// restart), cancelled when the follow ends. An order that ended by itself (displaced by the follower's own act,
@@ -8155,6 +8331,7 @@ impl Clock {
         self.start_moves(now);
         self.follow_orders(now);
         self.take_parts(now);
+        self.end_entries(now);
         self.write_forms(now);
         // 4d. Forms' things made where the body stands, asked this tick, to the edit checker's thread (#6520).
         self.makes_out(now);
@@ -8235,6 +8412,7 @@ impl Clock {
         // 6. The frozen copy, for the checkers and readers.
         let parts = std::mem::take(&mut self.parts);
         if !parts.is_empty() {
+            self.note_entry_ends(&parts);
             if self.roots.is_some() {
                 self.seal();
                 let root = self.replica.tree().node(self.replica.tree().root());
@@ -9585,6 +9763,11 @@ pub fn start<S: Storage + 'static>(
     ));
     let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
     let mut role_parts = crate::parts::Parts::read(&rules.kinds);
+    // #7911: the timed places and role exits of the world's entries, and of the roles a creator defined.
+    let mut entry_ends = crate::entry_ends::Ends::read(&rules.kinds);
+    entry_ends.extend(&replica::rules::json::Value::Obj(
+        crate::activity_kinds::definitions(world.tree()),
+    ));
     // #7320: the activity kinds the world's definitions make at the start, every revision's: one an undo takes away
     // is withdrawn.
     let defined_kinds: BTreeSet<Name> =
@@ -9960,6 +10143,7 @@ pub fn start<S: Storage + 'static>(
         presence: Vec::new(),
         scheduled_inputs: BTreeMap::new(),
         role_parts: (role_parts, part_beats, crate::parts::Kept::default()),
+        entry_ends: (entry_ends, crate::entry_ends::Kept::default()),
     };
     let lockstep = cfg.lockstep;
     let thread_beat = Arc::clone(&beat);

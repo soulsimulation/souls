@@ -4,7 +4,7 @@
   "owner": "thing",
   "state": {
     "start": { "n": 28, "type": "duration", "default": 0, "audience": { "rule": "everyone" } },
-    "end": { "n": 29, "type": "duration", "default": 0, "audience": { "rule": "everyone" } },
+    "end": { "n": 29, "type": "duration", "default": 0, "ends": "place", "audience": { "rule": "everyone" } },
     "words": { "n": 30, "type": "text", "default": null, "audience": { "rule": "everyone" } }
   },
   "links": {
@@ -18,7 +18,7 @@
       "who": "anyone",
       "starts": "act",
       "takes": { "words": { "type": "text" }, "start": { "type": "duration" }, "end": { "type": "duration" } },
-      "needs": [{ "need": "unlinked", "link": "poster" }],
+      "needs": [{ "need": "unlinked", "link": "poster" }, { "need": "unlinked", "link": "place", "says": "tied_notice" }],
       "steps": [],
       "effects": [
         { "change": "link", "link": "poster", "from": "actor", "event": "entry_posted" },
@@ -85,7 +85,8 @@
     "calendar": "calendar",
     "event": "event",
     "notice": "notice",
-    "not_your_notice": "Only whoever posted this notice takes it down."
+    "not_your_notice": "Only whoever posted this notice takes it down.",
+    "tied_notice": "This notice is tied to a thing by its creator: its time is theirs to set."
   },
   "card": { "text": "card", "category": "calendar", "synonyms": ["event", "notice"] }
 }

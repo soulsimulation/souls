@@ -982,7 +982,10 @@ function nowLine(entry, err) {
 
 function field(f, path, links, err, taken = false) {
   if (!isObj(f)) { err(path, 'a field is an object'); return; }
-  if (f.type !== 'list' && f.type !== 'schedule') only(f, ['n', 'type', 'default', 'audience', 'values', 'unit', 'min', 'max'], path, err);
+  if (f.type !== 'list' && f.type !== 'schedule') only(f, ['n', 'type', 'default', 'audience', 'values', 'unit', 'min', 'max', 'ends'], path, err);
+  // #7911: `ends` names the link that says this thing's place (else it is where it stands): what is held there ends
+  // when the world's time reaches this field.
+  if (f.ends !== undefined && !(f.type === 'duration' && typeof f.ends === 'string' && isObj(links?.[f.ends]))) err(`${path}.ends`, 'a duration field\'s ends names a link of this kind: the one that says its place');
   bounds(f, path, err);
   if (taken) { if (f.audience !== undefined) err(`${path}.audience`, 'this field takes the container\'s audience (closed); it declares none of its own'); }
   else audience(f, path, links, err);
