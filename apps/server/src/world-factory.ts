@@ -1,5 +1,4 @@
-// The engine factory a world process reads its history with, chosen from its config and environment. One place, so the
-// server (main.ts) and the boot rehearsal (tools/world-launcher/deploy/boot-rehearsal.mjs) read a world the same way.
+// The engine factory a world process reads its history with, chosen from its config and environment (main.ts).
 import type {EngineFactory} from '@souls/engine-contract';
 import {KNOWN_WORLD_KEYS, type Config} from './config.ts';
 import {edenCoreRequested, edenHistoryFactory} from './eden-bootstrap.ts';

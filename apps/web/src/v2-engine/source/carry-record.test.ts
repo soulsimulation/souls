@@ -36,3 +36,11 @@ test('an activity node reads its riders\' points from field 15; anything else le
  assert.deepEqual(read({4:member,15:[[1,9,9,9]]},[[1,5,0,0]]).slots,[[1,5,0,0]],'a node\'s own slot points (field 13) are never replaced');
  assert.equal(read({4:member}).carryField,'absent');assert.equal(read({4:member,6:grips}).carryField,'valid');assert.equal(read({4:member,6:'x'}).carryField,'invalid');assert.equal('carryField'in read({}),false);
 });
+
+
+test('changing grip Set and event samples retain envelope time separately from phase onset and endpoint order',()=>{
+ const changing=(y:number)=>new Map([...grips,[3,'souls:raise'],[4,100],[6,[m({1:id(1),2:'point:grip',3:[0,0,0],4:[[0,y,0],[0,y+200000,0]]})]]]);
+ const out=carryChanges([m({2:500,6:id(8),7:[m({1:4,2:id(8),3:6,4:changing(1000000)})],8:[m({1:'souls:carry-grips',2:changing(1200000)})]}),m({2:550,6:id(8),8:[m({1:'souls:carry-grips',2:changing(1400000)})]})]);
+ assert.deepEqual(out.map(c=>c.at),[500,500,550]);assert(out.every(c=>c.grips?.sinceUs===100));
+ assert.deepEqual(out.map(c=>c.grips?.holds[0].handsUm[0][1]),[1000000,1200000,1400000]);
+});

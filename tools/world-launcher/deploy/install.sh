@@ -114,7 +114,7 @@ install -d -o root -g simworlds -m 750 /etc/sim-worlds
 # registered (sleeping worlds cost only disk), and no world boots while the host has under 2.5 GB free.
 # --disk-min-free-mb 4096 (#2538): no new world while the data disk has under 4 GB free (above each world's own 1 GB
 # headroom, under host-health's 20 GB alert, so the alert comes first). Production only: a floor would refuse on dev boxes.
-# Staging: small, for the rehearsal party; stop it when production is live.
+# Staging: small, for the trial party; stop it when production is live.
 # Heap: --world-heap-mb is only the default (1536 MB); a world's registry entry `worldHeapMb` wins (op.mjs set-heap) and
 # Eden-2026-class worlds get 2048 MB (registry.mjs worldHeapMb; LOAD-CONTRACT §4). The old launcher-wide cap was too small for Eden 2026 (10-31).
 if [ ! -f /etc/sim-worlds/staging.conf ]; then

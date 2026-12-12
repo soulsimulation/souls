@@ -32,7 +32,6 @@ const TEST = /\.test\.(?:mjs|cjs|js|ts|mts)$/;
 /** Files that still start an old-server program, each with why and the task it goes with. Each must still match:
  *  a file that stops starting the old server comes off this list in the same change. */
 export const ALLOWED = {
-  'tools/world-launcher/children.mjs': 'defaultCommand: the release boot rehearsal (deploy/ship/host-rehearse.sh) boots each old world\'s database with it; it goes with that rehearsal (#6561)',
 };
 
 /** A quoted path to the old server's code, and a line that loads one. */
@@ -42,9 +41,6 @@ const LOADS = /\bimport\s*\(|\bimport\s+[\w*{$]|\bfrom\s+['"`]|\brequire\s*\(|\b
 /** Files that still import the old server's code in-process, each with why and the task it goes with. Each must still
  *  match: a file that stops importing it comes off this list in the same change. */
 export const ALLOWED_IMPORTS = {
-  'tools/world-launcher/deploy/boot-rehearsal.mjs': 'the release boot rehearsal (deploy/ship/host-rehearse.sh) opens each old world\'s database in-process; it goes with that rehearsal (#6561)',
-  'tools/world-launcher/deploy/boot-rehearsal.test.mjs': 'the boot rehearsal\'s test and its old-owner fixture; it goes with that rehearsal (#6561)',
-  'tools/world-launcher/deploy/eyes-browser.mjs': 'the post-deploy eyes take the old server\'s browser rule (browser-config.mjs); it goes with apps/server',
   'tools/meaning/materialize.mjs': 'writes a meaning\'s assets through the old server\'s asset store; it goes with apps/server',
 };
 
