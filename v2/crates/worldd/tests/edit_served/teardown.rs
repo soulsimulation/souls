@@ -876,6 +876,31 @@ fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_with_no_room_waits_ho
         Some(k.bay),
         "frame 1 still standing in its slot, held"
     );
+    // Its leaver is still a member, and its leave is unanswered.
+    let leaver = body_of(&k.w, k.hands[3].soul);
+    let (copy, _) = served_copy(&k.w);
+    let t = copy.tree();
+    let Some(Value::Array(members)) = t
+        .handle(c)
+        .and_then(|h| t.node(h))
+        .and_then(|n| n.fields().get(&replica::activity::F_MEMBERS).cloned())
+    else {
+        panic!("the crew's members")
+    };
+    assert!(
+        members.iter().any(|m| matches!(m, Value::Array(m)
+            if replica::effects::read_id(&m[1]).ok() == Some(leaver))),
+        "the leaver still holds frame 1"
+    );
+    let clock = clock_of(&k.w.dir).expect("a test clock");
+    let key = (
+        encode(&k.hands[3].soul.to_value()).unwrap(),
+        k.hands[3].sequence,
+    );
+    assert!(
+        !clock.lock().unwrap().answered.contains(&key),
+        "the leave is kept, not answered"
+    );
 }
 
 // --- Take-down by joined members (#5453). -----------------------------------------------------------------------------

@@ -1875,7 +1875,8 @@ impl Activities {
         )
     }
 
-    /// A started activity's current reason it cannot advance; public evidence, never a script cursor.
+    /// A started activity's current reason it cannot advance; public evidence, never a script cursor. An empty reason
+    /// says it waits no more.
     pub fn member_wait(
         &mut self,
         tree: &mut Tree,

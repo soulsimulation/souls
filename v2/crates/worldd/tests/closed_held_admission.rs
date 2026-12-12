@@ -262,6 +262,8 @@ struct Commands {
     header: Header,
     rules: Rules,
     engine: Engine,
+    /// The crew's kind, for an engine built again at a restart ([`Commands::restart`]).
+    kind: ActivityKind,
     controller: Controller,
     slots: Slots,
     town: Town,
@@ -270,6 +272,61 @@ struct Commands {
     /// The engine's takes and seatings, not yet written (the clock writes them with the walkers' maps).
     parts: Vec<worldd::assembly::Ready>,
 }
+/// The two walkers' bodies, standing either side of the bay, as a world starts or restarts with them.
+fn walkers() -> Controller {
+    let far = 10_000;
+    let corners = vec![
+        [-far, 0, -far],
+        [far, 0, -far],
+        [far, 0, far],
+        [-far, 0, far],
+    ];
+    let surface = sim::mover::Surface::new(
+        id(1),
+        vec![sim::ground::Piece {
+            outline: vec![corners.clone()],
+            vertices: corners,
+            triangles: vec![[0, 2, 1], [0, 3, 2]],
+            ground: sim::gaits::Ground::Dry,
+        }],
+    );
+    let family = Family {
+        name: full("test:walker"),
+        resources: vec![
+            Resource {
+                name: name("test:left"),
+                class: Class::Manipulator,
+                slot: Some(1),
+            },
+            Resource {
+                name: name("test:right"),
+                class: Class::Manipulator,
+                slot: Some(2),
+            },
+        ],
+    };
+    let mut controller = Controller::new();
+    for (body, x) in [(id(4), 1_350_000), (id(5), -1_350_000)] {
+        controller
+            .add(
+                family.clone(),
+                surface
+                    .place(
+                        body,
+                        Frame {
+                            node: id(1),
+                            slot: None,
+                        },
+                        Vec3::new(x, 0, 0),
+                        Quat::IDENTITY,
+                    )
+                    .unwrap(),
+            )
+            .unwrap();
+    }
+    controller
+}
+
 impl Commands {
     fn stored_held_box(&mut self, value: Value) {
         self.stored_geometry(152, value);
@@ -332,59 +389,15 @@ impl Commands {
             !Structure::from_entries(&entries).kinds().0.is_empty(),
             "the synthetic bay enables assembly commands"
         );
-        let engine = Engine::new(header.clone(), rules.clone(), vec![kind], Scope([0x53; 16]))
-            .with_loads(&entries)
-            .with_structure(&entries);
-        let far = 10_000;
-        let corners = vec![
-            [-far, 0, -far],
-            [far, 0, -far],
-            [far, 0, far],
-            [-far, 0, far],
-        ];
-        let surface = sim::mover::Surface::new(
-            id(1),
-            vec![sim::ground::Piece {
-                outline: vec![corners.clone()],
-                vertices: corners,
-                triangles: vec![[0, 2, 1], [0, 3, 2]],
-                ground: sim::gaits::Ground::Dry,
-            }],
-        );
-        let family = Family {
-            name: full("test:walker"),
-            resources: vec![
-                Resource {
-                    name: name("test:left"),
-                    class: Class::Manipulator,
-                    slot: Some(1),
-                },
-                Resource {
-                    name: name("test:right"),
-                    class: Class::Manipulator,
-                    slot: Some(2),
-                },
-            ],
-        };
-        let mut controller = Controller::new();
-        for (body, x) in [(id(4), 1_350_000), (id(5), -1_350_000)] {
-            controller
-                .add(
-                    family.clone(),
-                    surface
-                        .place(
-                            body,
-                            Frame {
-                                node: id(1),
-                                slot: None,
-                            },
-                            Vec3::new(x, 0, 0),
-                            Quat::IDENTITY,
-                        )
-                        .unwrap(),
-                )
-                .unwrap();
-        }
+        let engine = Engine::new(
+            header.clone(),
+            rules.clone(),
+            vec![kind.clone()],
+            Scope([0x53; 16]),
+        )
+        .with_loads(&entries)
+        .with_structure(&entries);
+        let controller = walkers();
         let doors = sim::links::Doors::new(header.clone(), rules.clone(), tree.next());
         let town = Town::new(tree.frozen(), id(1), doors).unwrap();
         let mut w = Self {
@@ -393,6 +406,7 @@ impl Commands {
             header,
             rules,
             engine,
+            kind,
             controller,
             slots: Slots::new(),
             town,
@@ -498,6 +512,25 @@ impl Commands {
                 self.parts.push(r);
             }
         }
+    }
+    /// The world restarted from its tree: the walkers' bodies where they stand, an engine built again and restored,
+    /// the steps prepared and not written lost.
+    fn restart(&mut self) {
+        self.controller = walkers();
+        self.slots = Slots::new();
+        self.engine = Engine::new(
+            self.header.clone(),
+            self.rules.clone(),
+            vec![self.kind.clone()],
+            Scope([0x54; 16]),
+        )
+        .with_loads(&self.entries)
+        .with_structure(&self.entries);
+        self.engine
+            .restore(&self.tree, &mut self.controller, &mut self.slots)
+            .unwrap();
+        self.parts.clear();
+        self.flush();
     }
     fn assembled(&mut self) -> Vec<worldd::assembly::Ready> {
         self.flush();
@@ -1221,6 +1254,152 @@ fn a_standing_holders_leave_is_kept_and_its_part_taken_down_first() {
     }
     w.tick(10_000_000);
     // Asked again: the post rides the crew, out of the bay; the leave goes through and the post comes down.
+    let again: Vec<_> = w.engine.reruns();
+    assert_eq!(again.iter().map(|a| a.id).collect::<Vec<_>>(), vec![leave]);
+    w.engine
+        .act(
+            &w.tree,
+            &mut w.controller,
+            &mut w.slots,
+            &w.town,
+            &again[0],
+            10_100_000,
+        )
+        .expect("the leave goes through");
+    w.flush();
+    w.tick(20_000_000);
+    assert!(!members(&w).contains(&id(4)), "the leaver has left");
+    assert!(kept_on(&w, w.crew).is_empty(), "its row is cleared");
+    assert!(!w.engine.waits(leave));
+    let part = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+    assert_eq!(part.parent(), Some(id(1)), "the post rests on the ground");
+}
+
+/// A holder's kept leave whose safe step is refused at its commit (B18 there, say): the commit is not the leave's
+/// answer. The world says why once on the crew, as for a refused preparation; asked again, its step is prepared and
+/// refused again at its commit, and nothing is said again. Once a step is written, what was said is taken back (an
+/// empty reason).
+#[test]
+fn a_holders_kept_leave_whose_step_is_refused_at_its_commit_says_so_once() {
+    let mut w = Commands::new_at(false, true);
+    let leave = id(w.serial + 1);
+    w.run(0, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
+    let why = replica::effects::Refusal {
+        name: "support.none",
+        detail: "the post would stand unheld".into(),
+    };
+    for round in 0..2 {
+        let ready = w.assembled();
+        assert_eq!(ready.len(), 1, "its step, round {round}");
+        assert_eq!(ready[0].answer_intent(), Some(leave));
+        // As the clock does it: the commit told, then the refusal said where the intent is a kept leave's.
+        w.engine.part_written(&ready[0], false, 150_000, &w.tree);
+        let said = w
+            .engine
+            .kept_step_done(&w.tree, leave, Some(&why), 150_000)
+            .expect("a kept leave's step");
+        let expected: Vec<String> = if round == 0 {
+            vec!["support.none".into()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(waiting_words(&said), expected, "said once, round {round}");
+        w.commit(said);
+        assert_eq!(kept_on(&w, w.crew), vec![leave], "still kept");
+        assert!(w.engine.waits(leave), "not answered");
+        assert_eq!(members(&w), vec![id(4), id(5)], "both still hold it");
+        // Asked again: its step is prepared again.
+        let again: Vec<_> = w.engine.reruns();
+        assert_eq!(again.iter().map(|a| a.id).collect::<Vec<_>>(), vec![leave]);
+        let at = (w.serial as i64 + round + 1) * 1000;
+        w.engine
+            .act(
+                &w.tree,
+                &mut w.controller,
+                &mut w.slots,
+                &w.town,
+                &again[0],
+                at,
+            )
+            .unwrap();
+        let out = w.engine.out();
+        assert!(waiting_words(&out).is_empty(), "prepared: nothing said");
+        w.commit(out);
+    }
+    // Written at last: what was said is taken back.
+    let ready = w.assembled();
+    assert_eq!(ready.len(), 1);
+    w.commit(ready[0].effects.clone());
+    let kept = w.engine.member_leave_pending(&w.tree, leave);
+    assert!(kept, "kept until its commit is told");
+    w.engine.part_written(&ready[0], true, 200_000, &w.tree);
+    let said = w
+        .engine
+        .kept_step_done(&w.tree, leave, None, 200_000)
+        .expect("a kept leave's step");
+    assert_eq!(
+        waiting_words(&said),
+        vec![String::new()],
+        "it waits no more"
+    );
+    w.commit(said);
+}
+
+/// A restart while a holder's leave waits on its step, prepared and not written: the leave is kept on the crew's node,
+/// so the world built again holds it and asks it again. Exactly one step goes out; once written, the leave goes
+/// through, the post comes down to rest and the row is cleared, both holding until then.
+#[test]
+fn a_holders_kept_leave_is_asked_again_after_a_restart_and_its_part_taken_down_once() {
+    let mut w = Commands::new_at(false, true);
+    let leave = id(w.serial + 1);
+    w.run(0, Verb::Leave, w.crew, BTreeMap::new()).unwrap();
+    let lost = w.assembled();
+    assert_eq!(lost.len(), 1, "its step prepared, then lost at the restart");
+    w.restart();
+    assert_eq!(kept_on(&w, w.crew), vec![leave], "kept across the restart");
+    assert!(w.engine.waits(leave), "held again, not answered");
+    assert_eq!(members(&w), vec![id(4), id(5)], "both still hold it");
+    let again: Vec<_> = w.engine.reruns();
+    assert_eq!(again.iter().map(|a| a.id).collect::<Vec<_>>(), vec![leave]);
+    let at = w.serial as i64 * 1000 + 50_000;
+    w.engine
+        .act(
+            &w.tree,
+            &mut w.controller,
+            &mut w.slots,
+            &w.town,
+            &again[0],
+            at,
+        )
+        .unwrap();
+    let ready = w.assembled();
+    assert_eq!(ready.len(), 1, "exactly one step");
+    assert_eq!(ready[0].answer_intent(), Some(leave), "under the leave");
+    // Asked again while it waits for its commit: no second step.
+    let again: Vec<_> = w.engine.reruns();
+    assert_eq!(again.iter().map(|a| a.id).collect::<Vec<_>>(), vec![leave]);
+    w.engine
+        .act(
+            &w.tree,
+            &mut w.controller,
+            &mut w.slots,
+            &w.town,
+            &again[0],
+            at + 1000,
+        )
+        .unwrap();
+    assert!(w.assembled().is_empty(), "no second step");
+    assert_eq!(
+        members(&w),
+        vec![id(4), id(5)],
+        "both hold it until it rests"
+    );
+    for r in ready {
+        w.commit(r.effects.clone());
+        w.engine.part_written(&r, true, at + 2000, &w.tree);
+        w.flush();
+    }
+    w.tick(10_000_000);
     let again: Vec<_> = w.engine.reruns();
     assert_eq!(again.iter().map(|a| a.id).collect::<Vec<_>>(), vec![leave]);
     w.engine

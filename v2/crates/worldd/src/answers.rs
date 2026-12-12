@@ -3776,15 +3776,18 @@ impl Clock {
     fn parts_out(
         &mut self,
         (ready, refused): (Vec<crate::assembly::Ready>, Vec<(Id, Id, Refusal)>),
+        now: Micros,
     ) {
         use crate::assembly::Step;
         for (id, _, r) in refused {
-            // A kept leave's own safe step refused is not the leave's answer: the leave waits and is asked again.
-            if self
+            // A kept leave's own safe step refused is not the leave's answer: the leave waits, says why once, and is
+            // asked again.
+            if let Some(said) = self
                 .engine
-                .as_ref()
-                .is_some_and(|e| e.member_leave_pending(self.replica.tree(), id))
+                .as_mut()
+                .and_then(|e| e.kept_step_done(self.replica.tree(), id, Some(&r), now))
             {
+                self.say_kept(said);
                 continue;
             }
             if let Some(o) = self.open.get(&id) {
@@ -3865,6 +3868,15 @@ impl Clock {
                 detail: "no checker for the walkers' maps".into(),
             };
             self.seated.push((j.0, Err(refused.into())));
+        }
+    }
+
+    /// What a kept leave's step said on its crew ([`engine::Engine::kept_step_done`]), written.
+    fn say_kept(&mut self, said: Vec<Effect>) {
+        if !said.is_empty()
+            && let Err(error) = self.commit_forms(said)
+        {
+            eprintln!("worldd: why a leave waits was not said: {error}");
         }
     }
 
@@ -4111,19 +4123,19 @@ impl Clock {
                     Err(error) => eprintln!("worldd: a landing's wait was not said: {error}"),
                 }
             }
+            // A kept leave's own safe step (its part laid down first, the fifth order) is not the leave's answer: the
+            // leave is answered when it goes through. Read before the commit is told, which lets the leave run again.
+            let kept = r.answer_intent().filter(|id| {
+                self.engine
+                    .as_ref()
+                    .is_some_and(|e| e.member_leave_pending(self.replica.tree(), *id))
+            });
             if let Some(e) = self.engine.as_mut() {
                 e.part_written(&r, written, now, self.replica.tree());
             }
-            // A kept leave's own safe step (its part laid down first, the fifth order) is not the leave's answer: the
-            // leave is answered when it goes through.
             let open = r
                 .answer_intent()
-                .filter(|id| {
-                    !self
-                        .engine
-                        .as_ref()
-                        .is_some_and(|e| e.member_leave_pending(self.replica.tree(), *id))
-                })
+                .filter(|_| kept.is_none())
                 .and_then(|id| self.open.get(&id).map(|o| (id, o.actor, o.sequence)));
             match done {
                 Ok(part) => {
@@ -4140,6 +4152,12 @@ impl Clock {
                     self.receipts.index(&part.effects);
                     self.effects.extend(part.effects.iter().cloned());
                     self.parts.push(part);
+                    if let Some(said) = kept.and_then(|id| {
+                        let e = self.engine.as_mut()?;
+                        e.kept_step_done(self.replica.tree(), id, None, now)
+                    }) {
+                        self.say_kept(said);
+                    }
                     if let Some((id, actor, sequence)) = open {
                         self.end(id, |k| Answer::Receipt {
                             actor,
@@ -4151,7 +4169,14 @@ impl Clock {
                     }
                 }
                 Err(e) => {
-                    eprintln!("worldd: a crew's part was not written: {e}");
+                    if let Some(said) = kept.and_then(|id| {
+                        let g = self.engine.as_mut()?;
+                        g.kept_step_done(self.replica.tree(), id, Some(&e), now)
+                    }) {
+                        self.say_kept(said);
+                    } else {
+                        eprintln!("worldd: a crew's part was not written: {e}");
+                    }
                     if let Some((id, actor, sequence)) = open {
                         self.end(id, |c| c.refused(actor, sequence, &e));
                     }
@@ -6824,7 +6849,7 @@ impl Clock {
                 });
             }
         }
-        self.parts_out(assembled);
+        self.parts_out(assembled, now);
         // The run's start/reservation must be published before its transfer is prepared.
         self.hold_solids(held, now);
         for (id, how, why) in self.forms.ended() {
