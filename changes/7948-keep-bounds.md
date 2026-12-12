@@ -1,4 +1,4 @@
 ---
 type: perf
 ---
-Each of Broadcast's sightline checks does a little less work: the camera keeps where each object stands from one check to the next and re-sorts only what moved.
+Broadcast's check for a shot with nothing to see costs about half as much, on laptops and phones: its sightlines skip parts that can never block them and test only the ground under their own path.
