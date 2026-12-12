@@ -2381,20 +2381,15 @@ fn a_walk_across_the_commons_by_the_footpath_arrives() {
             run_to(&s.run, t);
             tx.read(t);
         }
+        let answered: Vec<_> = tx.orders.drain(..).map(|o| (o.place, o.answered)).collect();
+        drop(tx);
         s.run.world.stop();
-        for o in &tx.orders {
-            println!(
-                "{} body {k}: {} answered {:?}",
-                class_of(k).name(),
-                o.place,
-                o.answered
-            );
+        for (place, answered) in answered {
+            let class = class_of(k).name();
+            println!("{class} body {k}: {place} answered {answered:?}");
             assert!(
-                matches!(o.answered, Some((_, Ok(())))),
-                "{} body to {}: {:?}",
-                class_of(k).name(),
-                o.place,
-                o.answered
+                matches!(answered, Some((_, Ok(())))),
+                "{class} body to {place}: {answered:?}"
             );
         }
     }
