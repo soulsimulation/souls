@@ -63,6 +63,9 @@ use sim::slots::Slots;
 use sim::timers::DueList;
 
 mod raise;
+/// The steps a joined activity's members are given, from its entry and the world (the fifth order).
+#[path = "steps.rs"]
+pub mod steps;
 mod turning;
 
 type R<T> = Result<T, Refusal>;
@@ -540,6 +543,9 @@ pub struct Engine {
     set_down: BTreeSet<Id>,
     /// #5665: the crew whose mark the act now running cleared, and its entries' place in the activities' stream.
     unmarked: Option<(Id, usize, usize)>,
+    /// The walks to their places of members of an activity whose entry gives its members their steps
+    /// ([`steps::Walk`]), by body, while each is under way.
+    pub(crate) member_walks: BTreeMap<Id, steps::Walk>,
 }
 
 /// A lifted carry's front walking (moving-group rule 3): its body, its walk, and where that walk turns the crew: the
@@ -1698,6 +1704,7 @@ impl Engine {
             kept_more: BTreeMap::new(),
             goals: BTreeMap::new(),
             marked: BTreeMap::new(),
+            member_walks: BTreeMap::new(),
             outs: BTreeMap::new(),
             ready: BTreeSet::new(),
             set_down: BTreeSet::new(),
@@ -4163,6 +4170,7 @@ impl Engine {
             self.out.extend(trip_end(live, thing, &ends, now));
         }
         let mut tree = None;
+        self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.activities.next = tr.next();

@@ -6263,8 +6263,14 @@ impl Clock {
             // a seated member.
             let moving = b.runner.running_bodies();
             let place_walks = b.place_walks();
-            let (acting, todo): (Vec<_>, Vec<_>) = e
-                .pending_places(&b.runner.controller, &moving, &place_walks, &mut b.town)
+            let mut places =
+                e.pending_places(&b.runner.controller, &moving, &place_walks, &mut b.town);
+            // The members of an activity whose entry gives them their steps walk under their joins (the fifth order).
+            let members = e.member_places(&mut places);
+            if !members.is_empty() || !e.member_walks.is_empty() {
+                crate::orders::member_steps(self.replica.tree(), b, e, members, now);
+            }
+            let (acting, todo): (Vec<_>, Vec<_>) = places
                 .into_iter()
                 .partition(|t| self.forms.acting(t.1));
             let mut taken = b.take_places(&todo);
