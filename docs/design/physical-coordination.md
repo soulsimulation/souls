@@ -1,6 +1,6 @@
-# Voluntary physical coordination and reusable construction
+# Voluntary physical coordination and reusable construction (historical design)
 
-**Design intent and planning baseline, not implemented API documentation.**
+For the current engine's joined construction and recovery contract, see [Group builds V1](../architecture/group-builds-v1.md).
 The outcome is tracked in [#560](https://github.com/soulsimulation/souls/issues/560), a workstream of the
 [controllability umbrella #623](https://github.com/soulsimulation/souls/issues/623) and its
 [agency-quality design](agency-quality.md). Mars College 2027 is the first

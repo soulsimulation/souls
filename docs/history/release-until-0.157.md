@@ -1,8 +1,7 @@
-# Releasing Soul, until 0.157
+# Historical release runbook through 0.157
 
-The text of `docs/release.md` as it stood at 0.157, kept unedited (only its relative links are rebased to this
-folder). The path a release takes now is [release](../release.md); where the two disagree, that page and the
-workflows win. Sections here describe the old server's release (`ship.sh`, `release.sh`, the handover, the gate
+This records `docs/release.md` at 0.157. Relative links are rebased and retired source references are named
+as former server modules. The [current release runbook](../release.md) describes the process in use. Sections here describe the old server's release (`ship.sh`, `release.sh`, the handover, the gate
 receipt, the freeze) in more detail than the current page carries.
 
 
@@ -639,7 +638,7 @@ The handover:
    launcher boots it on the same data. Requests and viewer sockets for that world wait; they do not fail. A world
    never has two writers.
    - **pre-warm**: before the stop, the new launcher starts the world's next process in standby (`SIM_STANDBY=1`,
-     `apps/server/src/standby.ts`): it loads its code and waits for SIGUSR2 without opening its database or port. The
+     the former server’s `src/standby.ts`): it loads its code and waits for SIGUSR2 without opening its database or port. The
      pause is then the stop plus opening the data. A world is pre-warmed only when the unit's cgroup and the host both
      have room (768 MB by default, `SIM_PREWARM_NEED_MB`); otherwise it boots cold. `SIM_PREWARM=0` turns it off.
    - **canary**: the first world (not an old-world fork) moves first and must answer `/v1/config`. If it cannot,
@@ -673,8 +672,8 @@ runs in slices then, as on a running world. Run whole, it held `/healthz` and ev
 (#2501). Its places pass (the door-safety index, a new day's places) runs in slices then too; whole, it held the
 viewer's upgrade about 0.3 s on Eden 2026 whenever it landed just after listen (R14). The standby also bakes the god
 world's terrain tiles from its stored ground, which the boot's first reconcile otherwise bakes inside the pause
-(about 0.23 s on Eden 2026). `tools/world-launcher/handover-reconnect.test.mjs` hands Eden 2026 over between two pools
-and holds the bar. `node tools/world-launcher/deploy/reload-local.mjs` runs a whole reload on this machine (keeper,
+(about 0.23 s on Eden 2026). The former handover reconnect test handed Eden 2026 over between two pools
+and held the bar. `node tools/world-launcher/deploy/reload-local.mjs` runs a whole reload on this machine (keeper,
 launcher, an Eden 2026 world, the release probe in headless Chrome, one SIGHUP) and prints the probe's bar.
 A page running the previous bundle reloads at once only if the protocol changed; otherwise it keeps running and never
 reloads by itself (#2368); its next page load takes the new bundle (`useSouls.ts`).
@@ -724,7 +723,7 @@ node tools/world-launcher/op.mjs god-approve --port <port> --base /worlds --slug
 ```
 
 Keep that folder as a secret of the release environment and point `SHIP_PROBE_CLI` at it; never print its session
-file. Operator Soul and god commands work only on loopback and on worlds flagged test (`apps/server/src/op-souls.ts`,
+file. Operator Soul and god commands work only on loopback and on worlds flagged test (the former server’s `src/op-souls.ts`,
 `tools/world-launcher/op-souls.mjs`); they approve only TEST names for a synthetic operator account, and `god-approve`
 is refused while any live Soul in the world belongs to anyone else.
 

@@ -1,8 +1,9 @@
-# Campus scenes → engine `SpatialScene`
+# Legacy Mars campus scenes and `SpatialScene`
 
-Code: `engine/campus/*`; its extractors (`deploy/engine-scene.mjs` for the CAD-derived scene,
-`deploy/history-scenes.mjs` for the procedural year scenes) were deleted in #6402; data `mars/viewer/public/engine/campus-<year>.json`;
-tests `engine/test/campus*.test.ts`. Spec: [spec.md](spec.md) §4, §5, §21.
+The retained loaders and tests live in [the Mars campus engine folder](../../mars/viewer/engine/campus) and
+the engine's campus test files. They read the checked-in [campus JSON scenes](../../mars/viewer/public/engine).
+The extraction steps below record the CAD and procedural pipelines retired in #6402. The live Souls world's
+placement comes from the [Mars world template](../../worlds/templates/mars-two.json).
 
 ## API
 
@@ -21,7 +22,8 @@ publishCampusYear(history, 2022, file);                             // protected
   (`{ flagshipInventory: false }` leaves it out). `publishCampus2026` publishes the canonical workspace without the
   inventory and commits it on the `mars-2026-flagship` fork as a `design-edit`. Commits to a canonical workspace are
   refused (`HistoryError 'protected'`).
-- `contentHash = hashOf(file minus contentHash)` equals `base.staticHash`. `--check` re-extracts and compares.
+- `contentHash = hashOf(file minus contentHash)` equals `base.staticHash`. The former extractor's check
+  compared that value after re-extraction.
 
 ## Extraction (offline, deterministic)
 

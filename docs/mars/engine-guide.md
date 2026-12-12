@@ -1,8 +1,8 @@
-# Engine contributor guide
+# Legacy Mars runtime contributor guide
 
-The engine (`mars/viewer/engine/`) is a bounded deterministic world and activity runtime in pure TypeScript. It
-runs unchanged in Node tests, the browser and the Durable Object host. Requirements: [spec.md](spec.md). The
-short list of invariants is in [`mars/AGENTS.md`](../../mars/AGENTS.md).
+The TypeScript runtime in `mars/viewer/engine/` powers the local Lab and its Node tests. Its invariants are in
+[`mars/AGENTS.md`](../../mars/AGENTS.md) and its original requirements are in [spec.md](spec.md). For world behavior
+in Souls, see the [v2 engine contracts](../../v2/docs/TRUNK.md).
 
 ## Hard rules
 
@@ -66,8 +66,8 @@ execution is deterministic and needs no LLM calls.
 | Renderer and camera adapters | Map authoritative state to poses and detached camera observations; no authority over entities, claims or outcomes |
 
 Each selectable preset has a contract (group, start controls, terminal effects, limits, test references) in
-`app/lab/scenario-contracts.ts`; its source (`deploy/scenario-coverage.json`), generator and parity test were deleted
-in #6402. A catalog row is not proof that the preset completes.
+`app/lab/scenario-contracts.ts`. The generator and parity test for this catalog were retired in #6402.
+Completion still needs a run that reaches the declared outcome.
 
 ### Example: prepare and use a room
 

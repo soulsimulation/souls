@@ -1,6 +1,7 @@
-# Stair traffic
+# Stair traffic (historical design)
 
-**A design note for a yes or no. Nothing here is built.** From
+This unimplemented proposal describes the former Mars world engine. For the current engine see
+[space and movement](../../v2/docs/tranche/N-space-and-movement.md). The proposal drew on
 [#1367's diagnosis](https://github.com/soulsimulation/souls/issues/1367#issuecomment-6812140110) and PRs
 [#2001](https://github.com/soulsimulation/souls/pull/2001), [#2152](https://github.com/soulsimulation/souls/pull/2152),
 [#2117](https://github.com/soulsimulation/souls/pull/2117), [#2171](https://github.com/soulsimulation/souls/pull/2171) and
