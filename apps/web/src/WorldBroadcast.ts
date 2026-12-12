@@ -19,6 +19,7 @@ import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
+import { EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, type EmptyWhy } from './broadcast-empty.ts';
 /** #6511: the found views' module (its own chunk). */
 type ViewsModule = typeof import('./camera/broadcast-views.ts');
 
@@ -96,6 +97,16 @@ export function openGroundScene(extent: readonly [number, number, number, number
 const broadcastLog = (ev: string, key: string) => { const l = ((globalThis as unknown as { __soulsBroadcastLog?: { t: number; ev: string; key: string }[] }).__soulsBroadcastLog ??= []); l.push({ t: Date.now() / 1000, ev, key }); if (l.length > 50) l.shift(); };
 const projector = new THREE.PerspectiveCamera(), projected = new THREE.Vector3();
 /** How much of the frame height a standing body at `p` fills from `pose` (0 when behind or outside the frame). */
+/** #7924: whether a point is inside the frame of `pose` (in front of the lens, within its edges). */
+export function inFrame(pose: CameraPose, aspect: number, p: readonly number[]): boolean {
+  projector.fov = pose.fov; projector.aspect = aspect; projector.near = .1; projector.far = 2000; projector.updateProjectionMatrix();
+  projector.position.fromArray(pose.position as number[]); projector.lookAt(pose.target[0], pose.target[1], pose.target[2]); projector.updateMatrixWorld();
+  const q = projected.set(p[0], p[1], p[2]).project(projector);
+  return q.z < 1 && Math.abs(q.x) <= 1 && Math.abs(q.y) <= 1;
+}
+/** #7924: `?empty=keep`: the shot with nothing to see is measured, not left (a capture's before arm); `?empty=off`: not
+ *  measured at all (the check's cost, against the page without it). */
+const emptyMode = () => typeof location === 'undefined' ? 'on' : new URLSearchParams(location.search).get('empty') ?? 'on';
 export function subjectFraction(pose: CameraPose, aspect: number, p: readonly number[], height: number): number {
   projector.fov = pose.fov; projector.aspect = aspect; projector.near = .1; projector.far = 2000; projector.updateProjectionMatrix();
   projector.position.fromArray(pose.position as number[]); projector.lookAt(pose.target[0], pose.target[1], pose.target[2]); projector.updateMatrixWorld();
@@ -246,6 +257,11 @@ export class WorldBroadcast {
   /** #7069: the choice the stage (or STAGE_WAIT) refused: held on screen, not filmed again, until the director leaves it
    *  (at once when nothing was cut on screen for it, else MIN_CUT after that cut). */
   private refused: string | null = null;
+  /** #7924: how long the shot on screen has had nothing to see (broadcast-empty.ts). */
+  private readonly empty = new EmptyWatch();
+  private emptyPrepared = -Infinity; private emptyRoots = 0;
+  /** #7924: the page's frame times: the check runs only while it keeps time. */
+  private readonly pace = new FramePace();
   /** P7f: the view the arrival camera already shows (arrival-shot.ts: the phone's poster, LiveWorld's first frames), or null.
    *  The first tour shot is then that view's opening push from k = 0 (WorldTour.openingMove), even when the arrival is
    *  already over (the phone holds the broadcast until its world is filled in), so it starts exactly where the camera is.
@@ -323,7 +339,7 @@ export class WorldBroadcast {
     this.lastTick = -Infinity;
     this.stage?.leave(); this.staged = null;
     this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null; this.refused = null;
-    this.tracker.reset(); this.round = null; this.trackPrepared = -Infinity;
+    this.tracker.reset(); this.empty.reset(); this.emptyPrepared = -Infinity; this.round = null; this.trackPrepared = -Infinity;
   }
 
   /** The shot for this frame, its aim lifted toward the horizon (C1, broadcast-horizon.ts). */
@@ -362,7 +378,39 @@ export class WorldBroadcast {
     // (a planner pose is the planner's own composition, and a hold is the pose already shown: no lift)
     const out = shot?.pose && !('planned' in shot) && !held ? { ...shot, pose: { ...shot.pose, target: liftHorizon(shot.pose.position, shot.pose.target) } } : shot;
     this.onScreen = out?.pose ?? null;
+    // (#7924: only while the page keeps time; its state in `__soulsBroadcastEmptyGate`)
+    const paced = this.pace.frame(wallSeconds);
+    (globalThis as unknown as { __soulsBroadcastEmptyGate?: unknown }).__soulsBroadcastEmptyGate = { paced, p95Ms: Math.round(this.pace.p95 * 1000) };
+    if (!paced) this.empty.reset();
+    else if (out?.pose && this.framing && emptyMode() !== 'off' && this.empty.due(wallSeconds)) {
+      const t = performance.now(); this.watchEmpty(out.pose, this.framing, frame, aspect, wallSeconds, renderRoots);
+      // (#7924: the check's own cost per frame it works on, ms, last 600)
+      const c = ((globalThis as unknown as { __soulsBroadcastEmptyCost?: number[] }).__soulsBroadcastEmptyCost ??= []); c.push(performance.now() - t); if (c.length > 600) c.shift();
+    }
     return out;
+  }
+  /** #7924: the shot on screen measured on the drawn scene (broadcast-empty.ts); one with nothing to see for EMPTY.hold
+   *  s is left at once: the director rejects its choice and draws the next, with no MIN_CUT hold on a blank frame. */
+  private watchEmpty(pose: CameraPose, framing: Framing, frame: Record<string, SampledEntity>, aspect: number, now: number, roots: readonly THREE.Object3D[]) {
+    if (!roots.length) return;
+    // (cost, #7924: the drawn meshes are gathered again at most once a second, on a frame of their own; a measure is
+    // then one query (one bounds pass, its dear part) for its 15 rays and the line to the lead's head, on the matrices of
+    // the frame last drawn, not a fresh walk of the whole scene. A shot of Souls asks only what is near the lens: its
+    // rays end at EMPTY.near; a view's reach for a facade.)
+    if (now - this.emptyPrepared >= 1 || now < this.emptyPrepared || roots.length !== this.emptyRoots) { this.rendered.prepare(roots); this.emptyPrepared = now; this.emptyRoots = roots.length; return; }
+    const id = framing.souls[0] ?? null, e = id ? frame[id] : undefined;
+    const head = e ? [e.p[0], e.p[1] + (e.activity === 'sit' ? 1.35 : 1.75) * .92, e.p[2]] as [number, number, number] : null;
+    const far = framing.souls.length ? EMPTY.near + .05 : EMPTY.wall + 1;
+    const [depths, lead] = this.rendered.drawn(() => [this.rendered.depths(pose, aspect, EMPTY_GRID, far),
+      !id ? null : !!e && !!head && inFrame(pose, aspect, head) && this.rendered.seen(pose, [id], { [id]: { p: [e.p[0], e.p[1], e.p[2]], yaw: 0, points: [head] } }) === 1] as const);
+    const look = Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
+    const why: EmptyWhy | null = emptyWhy(depths, look, lead);
+    const log = ((globalThis as unknown as { __soulsBroadcastEmpty?: { t: number; key: string; why: string }[] }).__soulsBroadcastEmpty ??= []);
+    log.push({ t: Date.now() / 1000, key: framing.key, why: why ?? '' }); if (log.length > 4000) log.shift();
+    if (!this.empty.update(now, framing.key, why) || emptyMode() === 'keep') return;
+    const key = this.choice?.key;
+    if (!key) return;
+    broadcastLog('empty', `${key} ${why}`); this.picker.reject(key, now, true); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
   }
   private direct(frame: Record<string, SampledEntity>, records: Record<string, Entity>, scene: SpatialScene | null,
     tick: number, dt: number, aspect: number, wallSeconds: number, movementDt: number,renderRoots:readonly THREE.Object3D[]=[] ) {
