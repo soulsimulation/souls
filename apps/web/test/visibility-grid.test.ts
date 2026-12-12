@@ -84,3 +84,47 @@ test('Broadcast makes the same choices with the grid, frame for frame', () => {
   assert.deepEqual(a, b, 'identical shots and poses');
   assert.ok(new Set(a.map(x => String((x as [string])[0]).split(':')[2])).size >= 2, 'the views change');
 });
+
+// #7948: the world bounds (and their grid) are kept from one query to the next and worked out again only where a
+// matrix or a sphere changed; the next query sees every mesh that moved, came or went.
+test('a moved, added or removed mesh is seen by the next query', () => {
+  const root = new THREE.Group(), wall = new THREE.Mesh(new THREE.BoxGeometry(.2, 4, 4), material);
+  wall.position.set(5, 2, 0); root.add(wall);
+  for (let k = 0; k < 200; k++) { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material); m.position.set(-80 + (k % 20) * 8, .5, 40 + Math.floor(k / 20) * 8); root.add(m); }
+  root.updateWorldMatrix(true, true);
+  const v = new WorldRenderedVisibility(); v.prepare([root]);
+  // Rays along +x at z = 0 and z = 30; `drawn` reads the matrices as they are (as the page does after a draw).
+  const reach = (z: number) => v.drawn(() => v.reach([0, 1, z], [12, 1, z]));
+  assert.ok(Math.abs(reach(0) - 4.9) < 1e-6, 'the wall stands across z = 0');
+  assert.equal(reach(30), Infinity, 'nothing across z = 30');
+  wall.position.z = 30; wall.updateMatrixWorld();
+  assert.equal(reach(0), Infinity, 'moved: gone from z = 0');
+  assert.ok(Math.abs(reach(30) - 4.9) < 1e-6, 'moved: met at z = 30, far from where the grid first listed it');
+  wall.scale.set(1, 1, 1); wall.position.x = 3; wall.updateMatrixWorld();
+  assert.ok(Math.abs(reach(30) - 2.9) < 1e-6, 'moved again');
+  const post = new THREE.Mesh(new THREE.BoxGeometry(.4, 3, .4), material); post.position.set(1.5, 1.5, 0); root.add(post); root.updateWorldMatrix(true, true);
+  v.prepare([root]);
+  assert.ok(Math.abs(reach(0) - 1.3) < 1e-6, 'added: the post is met');
+  post.removeFromParent(); v.prepare([root]);
+  assert.equal(reach(0), Infinity, 'removed: the post is no longer met');
+  // A replaced geometry (a new local sphere, the same matrix) is seen too.
+  wall.geometry = new THREE.BoxGeometry(.2, 4, 80); wall.geometry.computeBoundingSphere();
+  assert.ok(Math.abs(reach(0) - 2.9) < 1e-6, 'a longer wall reaches z = 0 again');
+});
+
+test('kept bounds answer as every object does while a few or many meshes move between queries', () => {
+  const root = town(5), meshes = root.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh) && o.geometry.boundingSphere !== null);
+  // The reference starts from nothing for each ray: every object, bounds worked out afresh.
+  const grid = new WorldRenderedVisibility(), fresh = () => { const v = new WorldRenderedVisibility(); everyObject(v); v.prepare([root]); return v; }; grid.prepare([root]);
+  const r = rng(13), pt = (): [number, number, number] => [-100 + r() * 200, r() * 6, -100 + r() * 200];
+  for (let round = 0; round < 24; round++) {
+    // Rounds alternate: a few meshes moved (kept grid), many moved (grid built again), and none.
+    const moving = round % 3 === 0 ? 3 : round % 3 === 1 ? 120 : 0;
+    for (let k = 0; k < moving; k++) { const m = meshes[Math.floor(r() * meshes.length)]; m.position.set(-90 + r() * 180, m.position.y, -90 + r() * 180); m.updateMatrixWorld(); }
+    for (let k = 0; k < 20; k++) {
+      const a = pt(), b = pt(), pose = { position: a, target: b, fov: 50 };
+      const ask = (v: WorldRenderedVisibility) => v.drawn(() => [v.reach(a, b), v.depths(pose, 16 / 9, [[-.5, 0], [0, 0], [.5, .3]], 60)]);
+      assert.deepEqual(ask(grid), ask(fresh()), `round ${round} ray ${k}`);
+    }
+  }
+});

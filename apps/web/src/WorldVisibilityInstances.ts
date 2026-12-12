@@ -32,11 +32,12 @@ export class WorldVisibilityInstances {
  private queryDepth=0;
  /** Bounds passes taken (one per outermost withQuery; tests and frame-cost readouts). */
  readonly stats={boundsPasses:0};
- // World bounding spheres per query object (x,y,z,r; NaN = never pre-rejected).
+ // World bounding spheres per query object (x,y,z,r; NaN = never pre-rejected): the current query's kept bounds.
  private bounds?:Float64Array;
  private boundsObjects?:readonly THREE.Object3D[];
- // #2617: the query objects' bounds in an XZ grid, so a ray visits only the objects whose spheres it can pass.
- private grid?:Grid;private built?:{bounds:Float64Array;grid:Grid};
+ // #7948: each query list's bounds and grid, kept from one query to the next (see Kept).
+ private kept=new WeakMap<readonly THREE.Object3D[],Kept>();
+ private keptNow?:Kept;
  private seen=new Uint32Array(0);private seenGen=0;
  private sphere=new THREE.Sphere();
  private local=new THREE.Matrix4();
@@ -50,7 +51,7 @@ export class WorldVisibilityInstances {
  private entry=new THREE.Vector3();
  private segment=new THREE.Box3();
  private stack=new Int32Array(256);
- reset(){this.generation++;this.bounds=undefined;this.boundsObjects=undefined;this.grid=undefined;this.built=undefined;this.cache.clear();this.meshCells.clear();this.cellProxy=undefined;this.proxy=undefined;this.query=undefined;this.members=undefined;this.queryObjects=undefined;this.hits.length=0;}
+ reset(){this.generation++;this.bounds=undefined;this.boundsObjects=undefined;this.kept=new WeakMap();this.keptNow=undefined;this.cache.clear();this.meshCells.clear();this.cellProxy=undefined;this.proxy=undefined;this.query=undefined;this.members=undefined;this.queryObjects=undefined;this.hits.length=0;}
  /** Keep validated caches for meshes still collected; every use still revalidates them. */
  retain(objects:readonly THREE.Object3D[]){const keep=new Set(objects);for(const mesh of [...this.cache.keys()])if(!keep.has(mesh))this.cache.delete(mesh);for(const mesh of [...this.meshCells.keys()])if(!keep.has(mesh))this.meshCells.delete(mesh);}
  private cellsOf(mesh:THREE.Mesh):Cells|null{
@@ -139,8 +140,10 @@ export class WorldVisibilityInstances {
   // instanced mesh back to revalidating its instances on each ray: a raycast is a read.
   const previousMembers=this.members;this.members=!previous?new Set(objects.filter((o):o is THREE.InstancedMesh=>o instanceof THREE.InstancedMesh)):undefined;
   this.query=this.members?new Map():undefined;
-  this.queryObjects=objects;const previousBounds=this.bounds,previousBoundsObjects=this.boundsObjects,previousGrid=this.grid;this.bounds=boundsOf(objects);this.boundsObjects=objects;this.grid=undefined;this.stats.boundsPasses++;this.queryDepth++;
-  try{return run();}finally{this.queryDepth--;if(this.generation===generation){this.query=previous;this.members=previousMembers;this.queryObjects=previousObjects;this.bounds=previousBounds;this.boundsObjects=previousBoundsObjects;this.grid=previousGrid;}}
+  // #7948: the bounds pass reads every object's matrix but works out only the spheres of those whose matrix or bounds changed.
+  let kept=this.kept.get(objects);if(!kept)this.kept.set(objects,kept=newKept());refresh(objects,kept);
+  this.queryObjects=objects;const previousBounds=this.bounds,previousBoundsObjects=this.boundsObjects,previousKept=this.keptNow;this.bounds=kept.bounds;this.boundsObjects=objects;this.keptNow=kept;this.stats.boundsPasses++;this.queryDepth++;
+  try{return run();}finally{this.queryDepth--;if(this.generation===generation){this.query=previous;this.members=previousMembers;this.queryObjects=previousObjects;this.bounds=previousBounds;this.boundsObjects=previousBoundsObjects;this.keptNow=previousKept;}}
  }
  // Exact stock Mesh near/far sphere rejection.
  private misses(sphere:THREE.Sphere,raycaster:THREE.Raycaster){
@@ -164,13 +167,17 @@ export class WorldVisibilityInstances {
  along(raycaster:THREE.Raycaster,out:number[]):number[]{
   out.length=0;const objects=this.queryObjects;if(!objects)return out;
   const far=raycaster.far,near=raycaster.near,o=raycaster.ray.origin,d=raycaster.ray.direction;
-  const b=this.boundsObjects===objects?this.bounds:undefined;
-  if(!b||!Number.isFinite(far)||!Number.isFinite(near)||!(o.x+o.z+d.x+d.z>-Infinity&&o.x+o.z+d.x+d.z<Infinity)){for(let i=0;i<objects.length;i++)out.push(i);return out;}
-  // Built once per outermost query, and kept while every object's bounds stay the same (scenery mostly stands still).
-  const g=this.grid??(this.grid=this.built&&this.built.bounds.length===b.length&&sameArray(this.built.bounds,b,b.length)?this.built.grid:(this.built={bounds:b,grid:gridOf(b,objects.length)}).grid);
+  const b=this.boundsObjects===objects?this.bounds:undefined,kept=this.keptNow;
+  if(!b||!kept||kept.bounds!==b||!Number.isFinite(far)||!Number.isFinite(near)||!(o.x+o.z+d.x+d.z>-Infinity&&o.x+o.z+d.x+d.z<Infinity)){for(let i=0;i<objects.length;i++)out.push(i);return out;}
+  // Built when first needed and kept while the scene stands still (#7948: across queries). An object whose bounds
+  // changed since is `moved`: still listed where it was, and visited too wherever its new sphere meets the segment
+  // (the same test intersect() pre-rejects by). Too many moved and the grid is built again.
+  if(!kept.grid||kept.moved.length>Math.max(MOVED_MIN,objects.length>>MOVED_SHIFT)){kept.grid=gridOf(b,objects.length);for(const i of kept.moved)kept.isMoved[i]=0;kept.moved.length=0;}
+  const g=kept.grid,moved=kept.moved;
   if(this.seen.length<objects.length)this.seen=new Uint32Array(objects.length);if(++this.seenGen>=0xffffffff){this.seen.fill(0);this.seenGen=1;}const gen=this.seenGen;
   const take=(cell:number)=>{for(let k=g.start[cell],e=g.start[cell+1];k<e;k++){const i=g.items[k];if(this.seen[i]!==gen){this.seen[i]=gen;out.push(i);}}};
   for(let k=0;k<g.always.length;k++){const i=g.always[k];this.seen[i]=gen;out.push(i);}
+  for(let k=0;k<moved.length;k++){const i=moved[k];if(this.seen[i]!==gen&&!segmentMisses(b,i,raycaster)){this.seen[i]=gen;out.push(i);}}
   // The segment's XZ path, column by column along its longer axis; each column's span on the other axis (padded).
   const ax=o.x+d.x*near,az=o.z+d.z*near,bx=o.x+d.x*far,bz=o.z+d.z*far,xMajor=Math.abs(bx-ax)>=Math.abs(bz-az);
   const u0=xMajor?ax:az,u1=xMajor?bx:bz,v0=xMajor?az:ax,v1=xMajor?bz:bx,uOrg=xMajor?g.x0:g.z0,vOrg=xMajor?g.z0:g.x0,nu=xMajor?g.nx:g.nz,nv=xMajor?g.nz:g.nx;
@@ -211,6 +218,45 @@ export class WorldVisibilityInstances {
     for(const hit of this.hits){hit.object=object;hit.instanceId=i;target.push(hit);}this.hits.length=0;
    }
   }
+ }
+}
+/** #7948: one query list's world bounds, the inputs each was worked out from (the 16 matrixWorld elements,
+ *  then the local sphere's centre and radius; NaN when it has none), its grid and the objects moved since the grid. */
+type Kept={n:number;inputs:Float64Array;bounds:Float64Array;grid?:Grid;moved:number[];isMoved:Uint8Array};
+const KEPT_INPUTS=20,MOVED_MIN=64,MOVED_SHIFT=5;
+const newKept=():Kept=>({n:-1,inputs:new Float64Array(0),bounds:new Float64Array(0),moved:[],isMoved:new Uint8Array(0)});
+/** Bring k's bounds up to objects' matrices, working out only the spheres whose inputs changed. A changed sphere marks
+ *  its object moved for the grid; a new length starts again.
+ *  Every Mesh/InstancedMesh hit is a point inside its (stock-used) world bounding sphere at a distance in [near,far];
+ *  other object kinds are never pre-rejected. */
+// PERF-PASSES: ~6,000 objects per pass on Eden 2026, once per query: no closures or arrays per object. A non-finite
+// matrix element gives a non-finite centre or radius here (NaN/Infinity propagate through the products), so the
+// finiteness test is on the result; a sphere that stays finite under such a matrix would bound the same points.
+function refresh(objects:readonly THREE.Object3D[],k:Kept){
+ const n=objects.length;
+ if(k.n!==n){k.n=n;k.inputs=new Float64Array(n*KEPT_INPUTS).fill(NaN);k.bounds=new Float64Array(n*4).fill(NaN);k.grid=undefined;k.moved=[];k.isMoved=new Uint8Array(n);}
+ const inputs=k.inputs,out=k.bounds,isMoved=k.isMoved,moved=k.moved,gridded=!!k.grid;
+ for(let i=0;i<n;i++){
+  const o=objects[i];let s:THREE.Sphere|null=null;const kind:unknown=o.constructor;
+  if(kind===THREE.InstancedMesh&&o.raycast===instanceRaycast)s=(o as THREE.InstancedMesh).boundingSphere;
+  else if(kind===THREE.Mesh&&o.raycast===meshRaycast)s=(o as THREE.Mesh).geometry.boundingSphere;
+  const j=i*KEPT_INPUTS,q=i*4;let cx=NaN,cy=NaN,cz=NaN,r=NaN;
+  if(!s||!Number.isFinite(s.radius))inputs[j+19]=NaN;// no sphere: never pre-rejected (and a later sphere is worked out)
+  else{
+   const e=o.matrixWorld.elements,c=s.center,x=c.x,y=c.y,z=c.z,R=s.radius;
+   // The same inputs give the same sphere (a NaN input never compares equal, so it is always worked out again).
+   if(inputs[j]===e[0]&&inputs[j+1]===e[1]&&inputs[j+2]===e[2]&&inputs[j+3]===e[3]&&inputs[j+4]===e[4]&&inputs[j+5]===e[5]&&inputs[j+6]===e[6]&&inputs[j+7]===e[7]&&
+    inputs[j+8]===e[8]&&inputs[j+9]===e[9]&&inputs[j+10]===e[10]&&inputs[j+11]===e[11]&&inputs[j+12]===e[12]&&inputs[j+13]===e[13]&&inputs[j+14]===e[14]&&inputs[j+15]===e[15]&&
+    inputs[j+16]===x&&inputs[j+17]===y&&inputs[j+18]===z&&inputs[j+19]===R)continue;
+   for(let m=0;m<16;m++)inputs[j+m]=e[m];inputs[j+16]=x;inputs[j+17]=y;inputs[j+18]=z;inputs[j+19]=R;
+   const w=1/(e[3]*x+e[7]*y+e[11]*z+e[15]),px=(e[0]*x+e[4]*y+e[8]*z+e[12])*w,py=(e[1]*x+e[5]*y+e[9]*z+e[13])*w,pz=(e[2]*x+e[6]*y+e[10]*z+e[14])*w;
+   const sx=e[0]*e[0]+e[1]*e[1]+e[2]*e[2],sy=e[4]*e[4]+e[5]*e[5]+e[6]*e[6],sz=e[8]*e[8]+e[9]*e[9]+e[10]*e[10],pr=R*Math.sqrt(Math.max(sx,sy,sz));
+   if(Number.isFinite(px+py+pz+pr)){cx=px;cy=py;cz=pz;r=pr*(1+1e-6)+1e-6;}
+  }
+  if(r!==r&&out[q+3]!==out[q+3])continue;// no sphere before or now
+  if(out[q]===cx&&out[q+1]===cy&&out[q+2]===cz&&out[q+3]===r)continue;
+  out[q]=cx;out[q+1]=cy;out[q+2]=cz;out[q+3]=r;
+  if(gridded&&!isMoved[i]){isMoved[i]=1;moved.push(i);}
  }
 }
 /** #2617: query objects by XZ cell (counting sort). An object whose sphere spans more than GRID_SPAN cells a side, or
@@ -262,27 +308,6 @@ function treeOf(spheres:readonly THREE.Sphere[]):Tree{
   return k;
  };
  build(0,n);return {nodes,left,right,start,count,order};
-}
-/** Every Mesh/InstancedMesh hit is a point inside its (stock-used) world bounding
- * sphere at a distance in [near,far]; other object kinds are never pre-rejected. */
-// PERF-PASSES: ~6,000 objects per pass on Eden 2026, once per speech batch: no closures or arrays per object. A non-finite
-// matrix element gives a non-finite centre or radius here (NaN/Infinity propagate through the products), so the
-// finiteness test is on the result; a sphere that stays finite under such a matrix would bound the same points.
-function boundsOf(objects:readonly THREE.Object3D[]):Float64Array{
- const out=new Float64Array(objects.length*4).fill(NaN);
- for(let i=0;i<objects.length;i++){
-  const o=objects[i];let s:THREE.Sphere|null=null;const kind:unknown=o.constructor;
-  if(kind===THREE.InstancedMesh&&o.raycast===instanceRaycast)s=(o as THREE.InstancedMesh).boundingSphere;
-  else if(kind===THREE.Mesh&&o.raycast===meshRaycast)s=(o as THREE.Mesh).geometry.boundingSphere;
-  if(!s||!Number.isFinite(s.radius))continue;
-  const e=o.matrixWorld.elements,c=s.center,x=c.x,y=c.y,z=c.z;
-  const w=1/(e[3]*x+e[7]*y+e[11]*z+e[15]),cx=(e[0]*x+e[4]*y+e[8]*z+e[12])*w,cy=(e[1]*x+e[5]*y+e[9]*z+e[13])*w,cz=(e[2]*x+e[6]*y+e[10]*z+e[14])*w;
-  // Sphere.applyMatrix4: the radius scales by the matrix's largest axis scale
-  const sx=e[0]*e[0]+e[1]*e[1]+e[2]*e[2],sy=e[4]*e[4]+e[5]*e[5]+e[6]*e[6],sz=e[8]*e[8]+e[9]*e[9]+e[10]*e[10],r=s.radius*Math.sqrt(Math.max(sx,sy,sz));
-  if(!Number.isFinite(cx+cy+cz+r))continue;
-  out[i*4]=cx;out[i*4+1]=cy;out[i*4+2]=cz;out[i*4+3]=r*(1+1e-6)+1e-6;
- }
- return out;
 }
 function segmentMisses(b:Float64Array,i:number,raycaster:THREE.Raycaster){
  const r=b[i*4+3];if(!(r>=0))return false;const o=raycaster.ray.origin,d=raycaster.ray.direction,cx=b[i*4]-o.x,cy=b[i*4+1]-o.y,cz=b[i*4+2]-o.z;
