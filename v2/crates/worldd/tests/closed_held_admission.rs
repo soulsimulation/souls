@@ -822,6 +822,7 @@ fn creator_edit(
                 pose: m.pose,
                 has: sim::routes::ALL,
                 crossing: None,
+                rise: None,
             }
         })
         .collect();

@@ -31,10 +31,15 @@
 //!   (`tests.rs`), and so would a long thin pen whose pieces each reach a square's line.
 //! - **Who is judged.** Every body handed in, in the order given, at most one failure each (in use first, then bury,
 //!   then cut off); nothing stops at a count.
-//! - **Seated or lying** (#3280): a body in a slot is judged for what it uses, and then for being shut in: it stands
-//!   up onto the ground nearest the thing it is in (within [`REACH`], at the thing's height on its floor or the open
-//!   ground), and is cut off when that ground had a way out before the change and has none after it, or there is no
-//!   ground left there to stand up onto.
+//! - **Seated, lying or held standing in a place** (#3280, #8000): a body in a slot is judged for what it uses, and
+//!   then for being shut in. One the world's seats hold ([`Who::rise`]) is judged by the exits its own rise uses: the
+//!   rise's search ([`crate::slots::rise_search`]: its stand point, out along the seat's exit, then round it) run on
+//!   each side's route map, a point counting as an exit where the map holds ground in the body's part with the most
+//!   open ground, and after the change only where the step from the place to it crosses no box the change newly
+//!   stands. It is cut off when its rise had an exit before the change and has none after it, named with the thing
+//!   whose place it holds. One read off the tree stands up onto the ground nearest the thing it is in (within
+//!   [`REACH`], at the thing's height on its floor or the open ground), and is cut off when that ground had a way out
+//!   before the change and has none after it, or there is no ground left there to stand up onto.
 //! - **What it sits or lies in, filled** (as today's game refuses it, `body.in-use`): a seated or lying body whose
 //!   ground to stand up onto keeps its way out is still refused `edit.in-use` when a box the change newly stands
 //!   (placed, moved or reshaped: a crate, a wall row) meets the body where it sits: within its radius of its slot's
@@ -57,9 +62,10 @@ mod tests;
 use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::Solid;
 use crate::ground::Versions;
-use crate::ground::scene::{slot_points, solids_under, within, xform_to};
+use crate::ground::scene::{Xform, slot_points, solids_under, within, xform_to};
 use crate::links::{Building, Link};
 use crate::routes::{ALL, Map, Mask, Spot};
+use crate::slots::{CLIMB_SAMPLE, Rise, rise_search};
 use crate::walk::town::{Basis, Fresh, Rebuilt, Town};
 use replica::edit::{BURIES, CUTS_OFF, IN_USE, Unsafe, Use};
 use replica::effects::{Actor, Body, Change, Header, Part, TransferRec};
@@ -88,6 +94,9 @@ pub struct Who {
     pub pose: Pose,
     pub has: Mask,
     pub crossing: Option<Id>,
+    /// Where it would rise from, for a body held in a place as the world's seats hold it (#8000): its place is judged
+    /// by the exits that rise uses. None for a body in no place, or one read off the tree, judged as before.
+    pub rise: Option<Rise>,
 }
 
 /// The ground on one side of the change: the route map, each ability mask's parts, each mask's part with the most
@@ -107,6 +116,63 @@ struct Sides {
     places: BTreeMap<Id, (Id, Vec3)>,
     /// Each slot (its thing and number) a box the change newly stands meets where a body sits or lies in it.
     filled: BTreeSet<(Id, u64)>,
+    /// The boxes the change newly stands, in the open ground's frame (#8000: a rise's line to its exit may not cross
+    /// one), and each floor's frame into the open ground's after it.
+    new: Vec<Solid>,
+    frames: BTreeMap<Id, Xform>,
+}
+
+/// How high a box stands for a rise's line to pass under it, above the floor, µm: a body's height with room.
+const RISE_HEADROOM: i64 = 2_200_000;
+
+impl Sides {
+    /// Whether the rise `r` of a body with abilities `has` finds an exit on `side` (#8000): the first point of its own
+    /// search ([`rise_search`], the stand point, out along the seat's exit, then round it) that lies on the ground of
+    /// the body's part with the most open ground. With `line` (after the change), the straight step from the place to
+    /// that point also crosses no box the change newly stands, as the world's step off a place keeps to a way out.
+    fn rise_exit(&self, side: &Side, r: &Rise, has: Mask, line: bool) -> bool {
+        let seat = r.seat();
+        let holds = |p: Vec3| {
+            side.map
+                .spot_near(r.floor, p, AT_EDGE)
+                .is_some_and(|q| side.out(q, has))
+                && !(line && self.crosses_new(r, p))
+        };
+        rise_search(&seat, r.bound, &holds).is_ok_and(|f| f.is_some())
+    }
+
+    /// Whether the step from rise `r`'s place to `to` (its floor's frame) meets a box the change newly stands, by the
+    /// body's clearance, sampled every [`CLIMB_SAMPLE`]: a box lower than a step is stepped over, one above
+    /// [`RISE_HEADROOM`] passed under. A floor whose frame is unknown is judged by its points alone.
+    fn crosses_new(&self, r: &Rise, to: Vec3) -> bool {
+        if self.new.is_empty() {
+            return false;
+        }
+        let Some(x) = self.frames.get(&r.floor) else {
+            return false;
+        };
+        let base = r.point.y - r.height;
+        let Ok(foot) = x.point(Vec3::new(r.point.x, base, r.point.z)) else {
+            return false;
+        };
+        let grow = r.bound + crate::ground::MARGIN * 1000;
+        let (low, high) = (foot.y + crate::ground::STEP * 1000, foot.y + RISE_HEADROOM);
+        let near: Vec<&Solid> = self.new.iter().filter(|s| s.y1 > low && s.y0 < high).collect();
+        if near.is_empty() {
+            return false;
+        }
+        let (dx, dz) = (i128::from(to.x - r.point.x), i128::from(to.z - r.point.z));
+        let n = ((dx * dx + dz * dz).isqrt() as i64) / CLIMB_SAMPLE + 1;
+        (0..=n).any(|k| {
+            let p = Vec3::new(
+                r.point.x + (dx * i128::from(k) / i128::from(n)) as i64,
+                base,
+                r.point.z + (dz * i128::from(k) / i128::from(n)) as i64,
+            );
+            x.point(p)
+                .is_ok_and(|g| near.iter().any(|s| within(&s.ring, [g.x, g.z], grow)))
+        })
+    }
 }
 
 /// Twice a piece's area, mm².
@@ -395,11 +461,24 @@ impl Sides {
     fn of(before: &Tree, after: &Tree, part: &Part, zone: Id, ground: Id, b: Map, a: Map) -> Sides {
         let b = Side::of(b);
         let places = places(before, zone, ground, &b.map);
+        let new = new_solids(before, after, part, ground);
+        let mut frames = BTreeMap::new();
+        if let Some(ga) = after.handle(ground) {
+            for &(floor, _) in places.values() {
+                if let std::collections::btree_map::Entry::Vacant(e) = frames.entry(floor)
+                    && let Some(x) = after.handle(floor).and_then(|h| xform_to(after, h, ga).ok())
+                {
+                    e.insert(x);
+                }
+            }
+        }
         Sides {
-            filled: filled(before, after, part, ground, &places),
+            filled: filled(before, &new, ground, &places),
             places,
             before: b,
             after: Side::of(a),
+            new,
+            frames,
         }
     }
 }
@@ -408,21 +487,13 @@ fn same(a: &Solid, b: &Solid) -> bool {
     (a.ring, a.y0, a.y1) == (b.ring, b.y0, b.y1)
 }
 
-/// The slots a box the change `part` newly stands meets where a body sits or lies (see the module's notes), each
-/// read in the open ground's frame: the boxes of what it places, moves or reshapes in `after` that `before` did not
-/// have, and the slots of the things in `places` near them. A node that cannot be read is passed over.
-fn filled(
-    before: &Tree,
-    after: &Tree,
-    part: &Part,
-    ground: Id,
-    places: &BTreeMap<Id, (Id, Vec3)>,
-) -> BTreeSet<(Id, u64)> {
-    let mut out = BTreeSet::new();
-    let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
-        return out;
-    };
+/// The boxes of what the change `part` places, moves or reshapes in `after` that `before` did not have, in the open
+/// ground's frame. A node that cannot be read is passed over.
+fn new_solids(before: &Tree, after: &Tree, part: &Part, ground: Id) -> Vec<Solid> {
     let mut new: Vec<Solid> = Vec::new();
+    let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
+        return new;
+    };
     for id in crate::ground::changed(before, part) {
         let Some(now) = after
             .handle(id)
@@ -436,6 +507,22 @@ fn filled(
             .unwrap_or_default();
         new.extend(now.into_iter().filter(|s| !was.iter().any(|w| same(w, s))));
     }
+    new
+}
+
+/// The slots a box the change newly stands (`new`, [`new_solids`]) meets where a body sits or lies (see the module's
+/// notes), each read in the open ground's frame, of the things in `places` near them. A node that cannot be read is
+/// passed over.
+fn filled(
+    before: &Tree,
+    new: &[Solid],
+    ground: Id,
+    places: &BTreeMap<Id, (Id, Vec3)>,
+) -> BTreeSet<(Id, u64)> {
+    let mut out = BTreeSet::new();
+    let Some(gb) = before.handle(ground) else {
+        return out;
+    };
     if new.is_empty() {
         return out;
     }
@@ -615,9 +702,22 @@ impl Guard {
         }
         let s = self.sides.as_ref()?;
         if let Some(slot) = frame.slot {
-            // Seated or lying: shut in when the ground it stands up onto loses its way out.
-            let &(patch, p) = s.places.get(&frame.node)?;
-            if let Some(b) = s.before.map.spot_near(patch, p, REACH) {
+            // Held in a place the world's seats know: shut in when its rise had an exit before the change and has
+            // none after it (#8000).
+            if let Some(r) = w.rise {
+                if s.rise_exit(&s.before, &r, w.has, false) && !s.rise_exit(&s.after, &r, w.has, true) {
+                    return Some(Unsafe {
+                        name: CUTS_OFF,
+                        soul: w.soul,
+                        node: r.floor,
+                        at: r.point,
+                        thing: Some((frame.node, Use::In)),
+                    });
+                }
+            } else if let Some(&(patch, p)) = s.places.get(&frame.node)
+                && let Some(b) = s.before.map.spot_near(patch, p, REACH)
+            {
+                // Else, read off the tree: shut in when the ground it stands up onto loses its way out.
                 let a = s.after.map.spot_near(patch, p, REACH);
                 if s.before.out(b, w.has) && !a.is_some_and(|a| s.after.out(a, w.has)) {
                     return Some(Unsafe {

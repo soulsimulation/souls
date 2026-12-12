@@ -291,6 +291,7 @@ fn edit_check_and_mover_agree_at_an_edge() {
                     pose: b.pose,
                     has: ALL,
                     crossing: None,
+                    rise: None,
                 };
                 let name = |v: Vec<replica::edit::Unsafe>| v.first().map(|u| u.name);
                 let basis = ctl.build_basis(b.id).unwrap();

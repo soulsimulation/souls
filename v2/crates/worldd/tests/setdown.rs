@@ -1571,6 +1571,7 @@ mod makes {
                 },
                 has: sim::routes::HANDS,
                 crossing: None,
+                rise: None,
             }
         }
 

@@ -128,6 +128,7 @@ fn standing(n: u64, node: Id, at: Vec3) -> Who {
         pose: on(node, at, surface(node)),
         has: HANDS | CLIMB,
         crossing: None,
+        rise: None,
     }
 }
 
@@ -782,6 +783,7 @@ fn a2_a_body_partway_through_a_doorway_or_on_a_stair_is_refused() {
     // Partway through the door to the south room above.
     let in_door = Who {
         crossing: Some(to_b),
+        rise: None,
         ..standing(1, f, Vec3::new(1_000 * MM, FLOOR_1, -550 * MM))
     };
     // A crate set in that doorway buries it there.
@@ -799,6 +801,7 @@ fn a2_a_body_partway_through_a_doorway_or_on_a_stair_is_refused() {
     // Halfway up the stair: taking the stair away buries it there.
     let on_stair = Who {
         crossing: Some(stair),
+        rise: None,
         ..standing(2, w.floor0, Vec3::new(-5_400 * MM, 1_500 * MM, 0))
     };
     let gone = Change::Set {
@@ -1023,4 +1026,53 @@ fn a_soul_near_the_ground_but_off_it_is_judged_near_after_an_edit_far_away() {
     );
     let (_, v) = w.check(creator(), vec![close], &[on_ground]);
     assert_eq!(v.iter().map(|u| u.name).collect::<Vec<_>>(), vec![BURIES]);
+}
+
+#[test]
+fn i8000_a_held_standing_place_is_judged_by_its_rises_exits() {
+    // A place to stand in on the open ground (a stall's stand, a dancer's place): slot 1 at the holder's origin, its
+    // stand point 0.9 m in front (+z), a Soul held standing in it. Its rise is the world's (`Slots::rise_of`).
+    let mut w = world();
+    let g = w.ground;
+    let at = Vec3::new(-5 * M, 0, -10 * M);
+    let (stall, c) = w.new_holder(on(g, at, surface(g)));
+    w.setup(vec![c]);
+    let rise = crate::slots::Rise {
+        thing: stall,
+        slot: 1,
+        height: 0,
+        stand: [0, 900 * MM],
+        point: at,
+        facing: Quat::IDENTITY,
+        floor: g,
+        bound: crate::slots::rise_bound(replica::kinds::sizes::Build::STANDARD),
+        stood: true,
+    };
+    let held = Who {
+        pose: in_slot(stall, 1),
+        rise: Some(rise),
+        ..standing(1, g, Vec3::ZERO)
+    };
+    let from_tree = Who { rise: None, ..held };
+    let crate_at = |w: &mut W, dx: i64, dz: i64, hx: i64, hz: i64| {
+        let p = Vec3::new(at.x + dx * MM, 0, at.z + dz * MM);
+        w.new_box(on(g, p, surface(g)), &[solid(0, 0, hx, hz, 1_500)]).1
+    };
+    // A crate over its stand point: the ground round the place's origin still goes on, so the old judge (ground within
+    // REACH of the thing) let it through; the rise has no exit left, and the place and the Soul are named.
+    let over = crate_at(&mut w, 0, 900, 450, 450);
+    let (_, v) = w.check(creator(), vec![over.clone()], &[held]);
+    print("#8000 a crate over a held place's stand point", &v);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!((v[0].name, v[0].soul, v[0].thing), (CUTS_OFF, held.soul, Some((stall, Use::In))));
+    assert!(v[0].text().contains("no way out of its place in"), "{}", v[0].text());
+    assert_eq!(w.check(creator(), vec![over], &[from_tree]).1, vec![], "the old judge's gap");
+    // A wall across the step from the place to its stand point, the stand point itself clear: the step crosses it.
+    let across = crate_at(&mut w, 0, 400, 1_000, 60);
+    let (_, v) = w.check(creator(), vec![across], &[held]);
+    print("#8000 a wall across a held place's step", &v);
+    assert_eq!(v.iter().map(|u| (u.name, u.soul)).collect::<Vec<_>>(), vec![(CUTS_OFF, held.soul)]);
+    // The same crate three metres to the side leaves the rise its exit.
+    let clear = crate_at(&mut w, 3_000, 900, 450, 450);
+    assert_eq!(w.check(creator(), vec![clear], &[held]).1, vec![]);
 }

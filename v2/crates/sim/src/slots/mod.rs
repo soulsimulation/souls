@@ -140,6 +140,18 @@ pub fn rise_point_by(
         node: at.floor,
         slot: None,
     };
+    let holds = |p: Vec3| !taken(p) && floor.place_built(body, frame, p, at.facing, build).is_ok();
+    rise_search(at, rise_bound(build), &holds)
+}
+
+/// [`rise_point_by`]'s search on its own (#8000): the first point, in the rise's order, that `holds`, within `bound` of
+/// the stand point of seat `at`, and whether it lies on the seat's exit. The world's rise asks whether a body stands
+/// there; BUILDSAFE asks the same of the route map after an edit (`crate::edit::safety`), so both judge one set of exits.
+pub fn rise_search(
+    at: &PlaceAt,
+    bound: i64,
+    holds: &dyn Fn(Vec3) -> bool,
+) -> R<Option<(Vec3, bool)>> {
     let stand = at.stand()?;
     let (dx, dz) = (stand.x - at.point.x, stand.z - at.point.z);
     let len = (i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt() as i64;
@@ -157,8 +169,6 @@ pub fn rise_point_by(
             .map_err(turned)?;
         [f.x, f.z]
     };
-    let bound = rise_bound(build);
-    let holds = |p: Vec3| !taken(p) && floor.place_built(body, frame, p, at.facing, build).is_ok();
     let out = |d: [i64; 2], k: i64| {
         Vec3::new(
             stand.x + d[0] * k * RISE_STEP / 1_000_000,
@@ -187,6 +197,42 @@ pub fn rise_point_by(
         }
     }
     Ok(None)
+}
+
+/// Where a body held in a place would rise from, as [`Slots::stand`] would raise it (#8000): its place's seat (the place
+/// moved by its own offset for one who stands in a place of several), its floor, how far round its stand point the rise
+/// looks ([`rise_bound`]) and whether it stands there. BUILDSAFE judges the exits of this rise on the ground after an
+/// edit ([`rise_search`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rise {
+    pub thing: Id,
+    pub slot: u64,
+    pub height: i64,
+    pub stand: [i64; 2],
+    pub point: Vec3,
+    pub facing: Quat,
+    pub floor: Id,
+    pub bound: i64,
+    pub stood: bool,
+}
+
+impl Rise {
+    /// The seat its rise is searched from.
+    pub fn seat(&self) -> PlaceAt {
+        PlaceAt {
+            thing: self.thing,
+            place: replica::moves::Place {
+                slot: self.slot,
+                height: self.height,
+                stand: self.stand,
+            },
+            point: self.point,
+            facing: self.facing,
+            floor: self.floor,
+            more: Vec::new(),
+            turns: Vec::new(),
+        }
+    }
 }
 
 /// Hands `body` into place `key.2` of seat `at` under driver `d` at `now`, held turned as its place faces (#6774), and
@@ -3351,6 +3397,35 @@ impl Slots {
         };
         self.stand_spaced(c, &at, floors, body, 0, now, true, true)
             .map(|_| ())
+    }
+
+    /// Where `body`, held in a place, would rise from (#8000): its [`Rise`], for a body of `build`. None for a body
+    /// held in no place.
+    pub fn rise_of(&self, body: Id, build: Build) -> Option<Rise> {
+        let key = *self.by_body.get(&body)?;
+        let hold = self.held.get(&key)?;
+        let at = self.places.get(&seat_of(key))?;
+        let stood = hold.stance == Stance::Stand;
+        // As the rise itself: one that stood in a place of several rises from its own place (#5883 review).
+        let mut point = at.point;
+        if stood
+            && at.most() > 1
+            && let Ok(d) = at.facing.rotate(at.spot(key.2))
+        {
+            point.x += d.x;
+            point.z += d.z;
+        }
+        Some(Rise {
+            thing: at.thing,
+            slot: at.place.slot,
+            height: at.place.height,
+            stand: at.place.stand,
+            point,
+            facing: at.facing,
+            floor: at.floor,
+            bound: rise_bound(build),
+            stood,
+        })
     }
 
     /// [`Slots::stand`]'s search as a crowd relaxes it (#7469): the classes' distance apart first, then at most two

@@ -12,8 +12,8 @@
 //!
 //! - **Moving bodies** (G1d, #3462). The world's bodies ([`crate::bodies`], I4b) are not written to the tree, so the
 //!   clock thread hands off, each tick, every body the controller holds as the controller has it ([`moving`]): where
-//!   it stands, sits or lies, the link it is being carried across, and for a walker, the next corner of its line of
-//!   corners as a second pose (`sim::walk::town`). The hand-off is a pointer swap ([`Moving`]), as the views take a
+//!   it stands, sits or lies, the link it is being carried across, for a body held in a place the rise its seat would
+//!   give it (#8000), and for a walker, the next corner of its line of corners as a second pose (`sim::walk::town`). The hand-off is a pointer swap ([`Moving`]), as the views take a
 //!   tick and go on; the edit checker reads the newest, which is never older than the copy at the planned version
 //!   (both are handed off at the end of a tick, the bodies first), and [`judged`] puts them in place of the tree's
 //!   older copy of the same bodies.
@@ -922,6 +922,7 @@ pub fn souls(copy: &Replica, kinds: &BTreeMap<String, Kind>) -> Vec<Who> {
             },
             has: sim::walk::water::WALKER,
             crossing: None,
+            rise: None,
         });
     }
     out
@@ -1457,6 +1458,11 @@ pub fn moving(bodies: &Bodies) -> Vec<Who> {
             pose: b.pose,
             has: sim::walk::water::WALKER,
             crossing: runner.controller.carrying(b.id),
+            // Held in a place: the rise its seat would give it, so BUILDSAFE judges that place's own exits (#8000).
+            rise: runner
+                .controller
+                .build(b.id)
+                .and_then(|build| bodies.slots.rise_of(b.id, build)),
         };
         out.push(who);
         let Some((node, [x, z])) = runner
@@ -1482,6 +1488,7 @@ pub fn moving(bodies: &Bodies) -> Vec<Who> {
                 },
             },
             crossing: None,
+            rise: None,
             ..who
         });
     }

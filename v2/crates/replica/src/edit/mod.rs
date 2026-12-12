@@ -1273,7 +1273,8 @@ pub enum Use {
 }
 
 /// One body the safety rule finds unsafe: which failure, the Soul, where its body is (the node its pose is in, and the
-/// point there, µm), and the thing it uses with how, when that is what the edit touches.
+/// point there, µm), and the thing it uses with how, when that is what the edit touches, or the thing whose place it
+/// is held in, when that place loses its way out (#8000).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsafe {
     pub name: &'static str,
@@ -1317,6 +1318,12 @@ impl Unsafe {
             (BURIES, _) => format!(
                 "would bury Soul {soul} where it stands, on {place}; fix: keep what the edit places or moves clear \
                  of that spot by the body's radius, or make the edit once the Soul has moved"
+            ),
+            // A body held in a place whose rise loses every exit (#8000): the place's thing is named.
+            (CUTS_OFF, Some((t, _))) => format!(
+                "would leave Soul {soul} no way out of its place in {}, at {place}; fix: keep the ground round that \
+                 place's stand point clear, and the step to it, or make the edit once the Soul has left",
+                show(t)
             ),
             _ => format!(
                 "would leave Soul {soul} no way out, on {place}; fix: keep a way from there to the open ground \
