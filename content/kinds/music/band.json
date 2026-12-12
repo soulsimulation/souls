@@ -65,6 +65,14 @@
         -500
       ],
       "yaw_mdeg": 0
+    },
+    "music": {
+      "role": "contact",
+      "at_mm": [
+        0,
+        1125,
+        -32
+      ]
     }
   },
   "slots": {
@@ -191,7 +199,13 @@
       "who": "anyone",
       "starts": "act",
       "needs": [],
-      "steps": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "look",
+          "at": "music"
+        }
+      ],
       "effects": [
         {
           "change": "link",
