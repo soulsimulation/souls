@@ -80,6 +80,9 @@ export type PlanFrame = Omit<FollowFrame, 'camera' | 'target'>;
 /** A partner counts fully within NEAR metres of the followed body and not at all past FAR. */
 const NEAR = 3, FAR = 6;
 const FUTURE_STEP = 0.1, FUTURE_MOST = 1.5;
+/** #7906: other bodies within this many metres of the followed one are told to the planner (the widest Follow shot
+ *  stands about 22 m off). */
+const OTHERS_NEAR = 25;
 /** Bodies within FUTURE_NEAR metres of the place a group finder is told of are given their future (`groupsIn`). */
 const FUTURE_NEAR = 12;
 
@@ -318,7 +321,15 @@ export class NewFollow {
       }
     }
     this.space.own = this.own;
-    return { kind, members, things, company, goal, doing, ...(carrier ? { carrier } : {}), ...(rider ? { rider } : {}) };
+    // #7906: the other bodies standing near, company included, so the camera frames the Soul with no one in front of
+    // it (a ride is framed whole, its riders aboard it)
+    const others: Vec3[] = [];
+    if (kind !== 'ride') for (const id in f.entities) {
+      const e = f.entities[id];
+      if (id === f.id || !e || !nodeFor(w, id) || Math.hypot(e.p[0] - me.p[0], e.p[2] - me.p[2]) > OTHERS_NEAR) continue;
+      others.push([e.p[0], e.p[1], e.p[2]]);
+    }
+    return { kind, members, things, company, others, goal, doing, ...(carrier ? { carrier } : {}), ...(rider ? { rider } : {}) };
   }
 
   /** For a check or a proof: the running shot, what changed it so far, and what the world says of the followed body. */

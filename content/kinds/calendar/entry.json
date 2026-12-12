@@ -53,10 +53,33 @@
       ]
     }
   },
-  "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } },
-  "geometry": { "bounds_mm": [210, 297, 4], "front": "none" },
+  "points": { "grip": { "role": "grip", "at_mm": [0, 1104, 0] } },
+  "geometry": { "bounds_mm": [700, 1120, 640], "front": "none" },
   "motion": { "how": "one_hand" },
   "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 8,
+      "shapes": [
+        { "kind": "box", "at": [0, 545, 160], "size": [700, 1100, 30], "pitch": -15000, "tint": "frame" },
+        { "kind": "box", "at": [0, 545, -160], "size": [700, 1100, 30], "pitch": 15000, "tint": "frame" },
+        { "kind": "box", "at": [0, 1032, 47], "size": [640, 60, 6], "pitch": -15000, "tint": "band" },
+        { "kind": "box", "at": [0, 1032, -47], "size": [640, 60, 6], "pitch": 15000, "tint": "band" },
+        { "kind": "cyl", "at": [0, 1080, 0], "r": 20, "h": 720, "roll": 90000, "tint": "metal" },
+        { "kind": "box", "at": [-100, 1088, 0], "size": [24, 40, 24], "tint": "metal" },
+        { "kind": "box", "at": [100, 1088, 0], "size": [24, 40, 24], "tint": "metal" },
+        { "kind": "box", "at": [0, 1104, 0], "size": [224, 26, 26], "tint": "metal" },
+        { "kind": "box", "at": [-320, 300, 0], "size": [16, 16, 440], "tint": "metal" },
+        { "kind": "box", "at": [320, 300, 0], "size": [16, 16, 440], "tint": "metal" }
+      ],
+      "faces": [
+        { "shows": "words", "at": [0, 580, 173], "width": 600, "height": 840, "pitch": -15000, "lit": false, "bg": "#f4efe2", "ink": "#1d2a3a", "off": "#f4efe2" },
+        { "shows": "words", "at": [0, 580, -173], "width": 600, "height": 840, "pitch": -15000, "yaw": 180000, "lit": false, "bg": "#f4efe2", "ink": "#1d2a3a", "off": "#f4efe2" }
+      ],
+      "palette": { "frame": "#7d5a3a", "band": "#f2d35b", "metal": "#3a3d40" },
+      "tags": ["signage", "notice", "calendar", "event"]
+    }
+  },
   "text": {
     "card": "A notice of something that happens: where, when, what it is part of, who comes.",
     "calendar": "calendar",

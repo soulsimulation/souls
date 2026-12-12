@@ -970,6 +970,9 @@ struct Hearing {
     ended: bool,
 }
 
+/// How many unanswered intents a rehearsal's refusal names before it counts the rest.
+const UNANSWERED_SHOWN: usize = 10;
+
 /// What a rehearsal has heard of the intents it fed, in feeding order.
 #[derive(Default)]
 struct Heard {
@@ -986,8 +989,9 @@ impl Heard {
         });
     }
 
-    /// Takes one frame: the open intent it answers (by actor and sequence, else the oldest open one of that
-    /// sequence), its phase, and its end when it is one.
+    /// Takes one frame: the open intent it answers (by actor and sequence; an answer that names no actor, the oldest
+    /// open one of that sequence), its phase, and its end when it is one. An answer naming an actor matches only that
+    /// actor's intents (#7898): a second end of one that ended, or an end of one never fed, ends nothing else.
     fn answer(&mut self, frame: &[u8]) -> Option<End> {
         let r = read_reply(frame)?;
         let open = |h: &Hearing| !h.ended && h.sequence == Some(r.sequence);
@@ -995,7 +999,12 @@ impl Heard {
             .fed
             .iter()
             .position(|h| open(h) && h.actor == r.actor)
-            .or_else(|| self.fed.iter().position(open))?;
+            .or_else(|| {
+                r.actor
+                    .is_none()
+                    .then(|| self.fed.iter().position(open))
+                    .flatten()
+            })?;
         let h = &mut self.fed[i];
         h.last = Some(r.phase);
         h.ended = matches!(r.end, End::Receipt | End::Refused(_));
@@ -1015,12 +1024,18 @@ impl Heard {
         self.fed.iter().filter(|h| h.ended).count()
     }
 
-    /// Each fed intent with no end, in a line: what it is, the copy's last answer and the served world's.
+    /// The first [`UNANSWERED_SHOWN`] fed intents with no end, in a line: what each is, the copy's last answer and the
+    /// served world's; then how many more (#7898: a build that answers nothing names a few, not the whole window).
     fn unanswered(&self, fed: &[Vec<Fed>]) -> String {
-        fed.iter()
+        let open: Vec<_> = fed
+            .iter()
             .flatten()
             .zip(&self.fed)
             .filter(|(_, h)| !h.ended)
+            .collect();
+        let mut line = open
+            .iter()
+            .take(UNANSWERED_SHOWN)
             .map(|(f, h)| {
                 format!(
                     "{}: the copy's last answer {}, the world's {}",
@@ -1030,7 +1045,11 @@ impl Heard {
                 )
             })
             .collect::<Vec<_>>()
-            .join("; ")
+            .join("; ");
+        if open.len() > UNANSWERED_SHOWN {
+            line.push_str(&format!("; and {} more", open.len() - UNANSWERED_SHOWN));
+        }
+        line
     }
 }
 
@@ -1847,6 +1866,100 @@ mod tests {
             rehearse_with(&quiet, "1500x").expect("a probe expired in the catch-up is sent again");
         assert_eq!((r.copied, r.fed, r.ended), (1, 0, 0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Soul actor `{1: 1, 2: [scope, n]}`, an intent of it fed with sequence `seq`, and an answer frame naming
+    /// `actor` (or none) for `seq`: a receipt, or refused `r`.
+    fn soul_actor(n: u64) -> Value {
+        Value::Map(BTreeMap::from([
+            (1, Value::Uint(1)),
+            (
+                2,
+                Value::Array(vec![Value::Bytes(vec![0x05; 16]), Value::Uint(n)]),
+            ),
+        ]))
+    }
+
+    fn fed_of(actor: Option<Value>, seq: u64) -> Fed {
+        Fed {
+            bytes: Vec::new(),
+            actor,
+            sequence: Some(seq),
+            what: format!("intent {seq}"),
+            recorded: "receipt".to_owned(),
+        }
+    }
+
+    fn answer_frame(actor: Option<Value>, seq: u64, refused: Option<&str>) -> Vec<u8> {
+        let mut a = BTreeMap::from([(2, Value::Uint(seq))]);
+        if let Some(actor) = actor {
+            a.insert(1, actor);
+        }
+        match refused {
+            None => a.insert(3, Value::Uint(1)),
+            Some(r) => {
+                a.insert(3, Value::Uint(2));
+                a.insert(4, Value::Text(Name::new(r).unwrap()))
+            }
+        };
+        encode(&Value::Map(BTreeMap::from([(2, Value::Map(a))]))).unwrap()
+    }
+
+    /// #7898: an answer that names its actor ends only that actor's open intent. A second end of Soul A's intent, or
+    /// an end for a Soul never fed, leaves Soul B's open intent of the same sequence open; an answer naming no actor
+    /// (the test fakes') still ends the oldest open one of its sequence.
+    #[test]
+    fn a_duplicate_end_from_one_soul_does_not_end_anothers_intent() {
+        let (a, b, c) = (soul_actor(1), soul_actor(2), soul_actor(3));
+        let mut heard = Heard::default();
+        heard.sent(&fed_of(Some(a.clone()), 7));
+        heard.sent(&fed_of(Some(b.clone()), 7));
+        assert_eq!(
+            heard.answer(&answer_frame(Some(a.clone()), 7, None)),
+            Some(End::Receipt)
+        );
+        assert_eq!(heard.answer(&answer_frame(Some(a), 7, Some("left"))), None);
+        assert_eq!(heard.answer(&answer_frame(Some(c), 7, None)), None);
+        assert_eq!(heard.ended(), 1, "Soul B's intent is still open");
+        assert!(!heard.all_ended());
+        assert_eq!(
+            heard.answer(&answer_frame(Some(b), 7, Some("left"))),
+            Some(End::Refused("left".to_owned()))
+        );
+        assert!(heard.all_ended());
+        // The fakes' answers name no actor: the oldest open intent of the sequence.
+        let mut heard = Heard::default();
+        heard.sent(&fed_of(Some(soul_actor(1)), 3));
+        assert_eq!(
+            heard.answer(&answer_frame(None, 3, None)),
+            Some(End::Receipt)
+        );
+        assert!(heard.all_ended());
+    }
+
+    /// #7898: a build that answers nothing names the first ten intents it never ended, then how many more.
+    #[test]
+    fn the_unanswered_list_names_ten_then_counts_the_rest() {
+        let fed: Vec<Vec<Fed>> = (1..=13).map(|n| vec![fed_of(None, n)]).collect();
+        let mut heard = Heard::default();
+        fed.iter().flatten().for_each(|f| heard.sent(f));
+        let line = heard.unanswered(&fed);
+        assert_eq!(
+            line.matches("the copy's last answer none").count(),
+            10,
+            "{line}"
+        );
+        assert!(line.starts_with("intent 1: "), "{line}");
+        assert!(
+            line.contains("intent 10: ") && !line.contains("intent 11"),
+            "{line}"
+        );
+        assert!(line.ends_with("; and 3 more"), "{line}");
+        // Ten or fewer: every one, and no count.
+        let few = &fed[..10];
+        let mut heard = Heard::default();
+        few.iter().flatten().for_each(|f| heard.sent(f));
+        assert!(!heard.unanswered(few).contains("more"));
     }
 
     /// The fake build of the pacing test: this test binary, run as that test's child.
