@@ -105,3 +105,50 @@ export function pairWords(scope: unknown, world?: string | null, label?: unknown
     approved: 'Approved. The device now holds your Soul.',
   };
 }
+
+// --- #7891: the one screen. A chat app's sign-in sends the browser that asked here with the way back (`return`) and
+// a cookie naming the request's code; that browser adds its Soul with one click. Any other browser shows the card above.
+
+/** The way back to the chat app's sign-in that a `/pair?return=` names, when it is this page's own origin and a
+ *  sign-in's waiting address (`/w/<world>/oauth/authorize?wait=<id>`); anything else is null and never followed. */
+export function returnOf(asked: string | null, here: string): { href: string; world: string } | null {
+  if (!asked) return null;
+  try {
+    const u = new URL(asked, here), m = /^\/w\/([a-z0-9][a-z0-9-]{0,62})\/oauth\/authorize$/.exec(u.pathname);
+    const keys = [...u.searchParams.keys()];
+    if (u.origin !== new URL(here).origin || !m || u.hash || keys.length !== 1 || !/^[A-Za-z0-9_-]{1,64}$/.test(u.searchParams.get('wait') ?? '')) return null;
+    return { href: u.href, world: m[1] };
+  } catch { return null; }
+}
+
+/** The way back once approved: the sign-in's page that goes on to the app at once (`done=1`). */
+export const doneHref = (back: string) => { const u = new URL(back); u.searchParams.set('done', '1'); return u.href; };
+
+/** Whether this browser is the one that asked for `code`: the sign-in's cookie, `__Host-souls-pair-<code>` (only a
+ *  Secure page on this host can set it), or on http loopback `souls-pair-<code>`. */
+export function askedHere(cookies: string, code: string, loopback: boolean): boolean {
+  if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) return false;
+  const names = cookies.split(';').map((c) => c.trim().split('=')[0]);
+  return names.includes(`__Host-souls-pair-${code}`) || (loopback && names.includes(`souls-pair-${code}`));
+}
+
+/** The chat app's address, as its request's device names it (`chat: <host>`), or null. */
+export const chatHost = (device: unknown) => typeof device === 'string' && device.startsWith('chat: ') ? device.slice(6) : null;
+
+/** One sentence on what a Soul is, for someone who has never seen one. */
+export const SOUL_IS = 'A Soul is your own person in this world. Your chat app speaks and acts for it when you ask; it waits there between your chats.';
+
+/** A new Soul's name, filled in for the person to keep or change. */
+const SOUL_NAMES = ['Ash', 'Wren', 'Rowan', 'Sage', 'Juniper', 'Hazel', 'Milo', 'Iris', 'Otto', 'Nova', 'Ember', 'Pip', 'Clover', 'Arlo',
+  'Luna', 'Fern', 'Jasper', 'Tess', 'Basil', 'Indigo', 'Marlow', 'Quill', 'Robin', 'Skye', 'Tobin', 'Vesper', 'Willa', 'Yara', 'Zephyr', 'Bram',
+  'Cleo', 'Dune', 'Elio', 'Faye', 'Gale', 'Huxley', 'Ines', 'Kit', 'Linden', 'Moss', 'Nell', 'Orrin', 'Pia', 'Reed', 'Sol', 'Teo', 'Umber', 'Vale'];
+export function suggestSoulName(random: () => number = Math.random): string {
+  return SOUL_NAMES[Math.min(SOUL_NAMES.length - 1, Math.floor(random() * SOUL_NAMES.length))];
+}
+
+/** The one screen's line for a refused choice or approval. */
+export function oneRefused(refused: unknown, world: string, name: string): string {
+  if (refused === 'name-taken') return `Another Soul in ${world} is called ${name}. Choose another name.`;
+  if (refused === 'name') return 'Give your Soul a name (up to 64 letters).';
+  return refusedLine(refused);
+}

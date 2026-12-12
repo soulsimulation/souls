@@ -23,7 +23,7 @@
 //!   ([`Pairing::note_look`]), and the Souls file says `look <grant> <params hex>` for each unretired Soul with one, so
 //!   the world births its body wearing it. Only the params travel: never a picture.
 
-use super::{Pairing, is_creator_grant, is_name, is_soul_grant};
+use super::{Choice, Pairing, is_creator_grant, is_name, is_soul_grant};
 use replica::encode::to_hex;
 use replica::ids::sha256;
 use rusqlite::{OptionalExtension, params};
@@ -451,6 +451,82 @@ impl Pairing {
                 )
                 .optional(),
         )
+    }
+
+    /// The name a new Soul took at its approval from its request (asked for, or chosen by its owner at the approval), by
+    /// the secret its daemon polls with: the poll says it back (#7891), so the agent's first session uses it. None for
+    /// a Soul the owner chose instead, or a name it did not take (another Soul of the world had it).
+    pub fn name_by_secret(&self, secret: &str) -> Option<String> {
+        let hash = to_hex(&sha256(secret.as_bytes()));
+        self.db
+            .lock()
+            .expect("the store")
+            .query_row(
+                "SELECT p.name FROM pair_requests_v1 r
+                   JOIN pair_request_names_v1 n ON n.code = r.code
+                   JOIN soul_profiles_v1 p ON p.grant_text = r.grant_text
+                  WHERE r.secret_hash = ?1 AND p.name = n.name",
+                params![hash],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// #7891, the one screen: what the signed-in owner chose in their approval of a pending request (by its code) is
+    /// one it may make. Only a request for a new Soul (`asked` none, no former) takes a choice: one of their Souls
+    /// (whose it is, whether it is retired and its world, the approval checks as for any request) or a new Soul's name,
+    /// which no other unretired Soul of the request's world has (`name-taken`). A refusal here leaves the request
+    /// pending. Nothing is kept: the choice is the approval's own, never a later one's.
+    pub(super) fn check_choice(
+        &self,
+        code: &str,
+        asked: Option<&str>,
+        scope: &str,
+        choice: Choice<'_>,
+    ) -> Result<(), &'static str> {
+        if choice.soul.is_none() && choice.name.is_none() {
+            return Ok(());
+        }
+        if scope != "soul" || asked.is_some() || self.former_of(code)?.is_some() {
+            return Err("not-a-new-soul");
+        }
+        match (choice.soul, choice.name.map(str::trim)) {
+            (Some(g), _) if !is_soul_grant(g) => Err("not-a-soul"),
+            (Some(_), _) => Ok(()),
+            (None, Some(n)) if !is_name(n) => Err("name"),
+            (None, Some(n)) => {
+                let db = self.db.lock().expect("the store");
+                let world = Self::request_world(&db, code)?;
+                let taken: bool = store(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM soul_profiles_v1 WHERE retired_at IS NULL
+                       AND name = ?1 COLLATE NOCASE AND world IS ?2)",
+                    params![n, world],
+                    |r| r.get(0),
+                ))?;
+                if taken { Err("name-taken") } else { Ok(()) }
+            }
+            (None, None) => Ok(()),
+        }
+    }
+
+    /// After an approval that carried a choice (#7891): a new Soul's chosen name replaces the one its request asked
+    /// for; one of the owner's Souls takes no name from the request, so the poll names none.
+    pub(super) fn keep_choice(&self, code: &str, choice: Choice<'_>) -> Result<(), &'static str> {
+        let db = self.db.lock().expect("the store");
+        match (choice.soul, choice.name.map(str::trim)) {
+            (Some(_), _) => store(db.execute(
+                "DELETE FROM pair_request_names_v1 WHERE code = ?1",
+                params![code],
+            )),
+            (None, Some(n)) => store(db.execute(
+                "INSERT OR REPLACE INTO pair_request_names_v1(code, name) VALUES (?1, ?2)",
+                params![code, n],
+            )),
+            (None, None) => Ok(0),
+        }
+        .map(|_| ())
     }
 
     /// The former id a request names, by the secret its daemon polls with: the poll says it back (R18).
