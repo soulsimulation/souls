@@ -1056,7 +1056,8 @@ fn i8000_a_held_standing_place_is_judged_by_its_rises_exits() {
     let from_tree = Who { rise: None, ..held };
     let crate_at = |w: &mut W, dx: i64, dz: i64, hx: i64, hz: i64| {
         let p = Vec3::new(at.x + dx * MM, 0, at.z + dz * MM);
-        w.new_box(on(g, p, surface(g)), &[solid(0, 0, hx, hz, 1_500)]).1
+        w.new_box(on(g, p, surface(g)), &[solid(0, 0, hx, hz, 1_500)])
+            .1
     };
     // A crate over its stand point: the ground round the place's origin still goes on, so the old judge (ground within
     // REACH of the thing) let it through; the rise has no exit left, and the place and the Soul are named.
@@ -1064,14 +1065,28 @@ fn i8000_a_held_standing_place_is_judged_by_its_rises_exits() {
     let (_, v) = w.check(creator(), vec![over.clone()], &[held]);
     print("#8000 a crate over a held place's stand point", &v);
     assert_eq!(v.len(), 1, "{v:?}");
-    assert_eq!((v[0].name, v[0].soul, v[0].thing), (CUTS_OFF, held.soul, Some((stall, Use::In))));
-    assert!(v[0].text().contains("no way out of its place in"), "{}", v[0].text());
-    assert_eq!(w.check(creator(), vec![over], &[from_tree]).1, vec![], "the old judge's gap");
+    assert_eq!(
+        (v[0].name, v[0].soul, v[0].thing),
+        (CUTS_OFF, held.soul, Some((stall, Use::In)))
+    );
+    assert!(
+        v[0].text().contains("no way out of its place in"),
+        "{}",
+        v[0].text()
+    );
+    assert_eq!(
+        w.check(creator(), vec![over], &[from_tree]).1,
+        vec![],
+        "the old judge's gap"
+    );
     // A wall across the step from the place to its stand point, the stand point itself clear: the step crosses it.
     let across = crate_at(&mut w, 0, 400, 1_000, 60);
     let (_, v) = w.check(creator(), vec![across], &[held]);
     print("#8000 a wall across a held place's step", &v);
-    assert_eq!(v.iter().map(|u| (u.name, u.soul)).collect::<Vec<_>>(), vec![(CUTS_OFF, held.soul)]);
+    assert_eq!(
+        v.iter().map(|u| (u.name, u.soul)).collect::<Vec<_>>(),
+        vec![(CUTS_OFF, held.soul)]
+    );
     // The same crate three metres to the side leaves the rise its exit.
     let clear = crate_at(&mut w, 3_000, 900, 450, 450);
     assert_eq!(w.check(creator(), vec![clear], &[held]).1, vec![]);

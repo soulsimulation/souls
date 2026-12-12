@@ -157,7 +157,11 @@ impl Sides {
         };
         let grow = r.bound + crate::ground::MARGIN * 1000;
         let (low, high) = (foot.y + crate::ground::STEP * 1000, foot.y + RISE_HEADROOM);
-        let near: Vec<&Solid> = self.new.iter().filter(|s| s.y1 > low && s.y0 < high).collect();
+        let near: Vec<&Solid> = self
+            .new
+            .iter()
+            .filter(|s| s.y1 > low && s.y0 < high)
+            .collect();
         if near.is_empty() {
             return false;
         }
@@ -466,7 +470,9 @@ impl Sides {
         if let Some(ga) = after.handle(ground) {
             for &(floor, _) in places.values() {
                 if let std::collections::btree_map::Entry::Vacant(e) = frames.entry(floor)
-                    && let Some(x) = after.handle(floor).and_then(|h| xform_to(after, h, ga).ok())
+                    && let Some(x) = after
+                        .handle(floor)
+                        .and_then(|h| xform_to(after, h, ga).ok())
                 {
                     e.insert(x);
                 }
@@ -705,7 +711,9 @@ impl Guard {
             // Held in a place the world's seats know: shut in when its rise had an exit before the change and has
             // none after it (#8000).
             if let Some(r) = w.rise {
-                if s.rise_exit(&s.before, &r, w.has, false) && !s.rise_exit(&s.after, &r, w.has, true) {
+                if s.rise_exit(&s.before, &r, w.has, false)
+                    && !s.rise_exit(&s.after, &r, w.has, true)
+                {
                     return Some(Unsafe {
                         name: CUTS_OFF,
                         soul: w.soul,
