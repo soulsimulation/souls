@@ -7334,7 +7334,13 @@ impl Clock {
         let mut refusals = Vec::new();
         // One exit per body at a time: a body holding two roles there leaves one, then the other, never both at once
         // (a body running an exit this clock started, or one started this tick, waits).
-        let ours: BTreeSet<Id> = self.entry_ends.1.started.values().map(|(i, _)| *i).collect();
+        let ours: BTreeSet<Id> = self
+            .entry_ends
+            .1
+            .started
+            .values()
+            .map(|(i, _)| *i)
+            .collect();
         let mut busy = BTreeSet::new();
         self.forms.hold_sight();
         for (timed, h) in starts {

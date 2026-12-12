@@ -501,7 +501,8 @@ fn i7911_a_refused_exit_is_told_by_name_and_the_end_is_written_after_a_minute_wi
 }
 
 #[test]
-fn i7911_one_body_leaves_its_two_roles_one_after_the_other_and_a_notice_tied_to_the_ground_ends_nothing() {
+fn i7911_one_body_leaves_its_two_roles_one_after_the_other_and_a_notice_tied_to_the_ground_ends_nothing()
+ {
     let (world, store, initial, _) = hall_world(
         "entry-end-two",
         true,
@@ -555,8 +556,14 @@ fn i7911_one_body_leaves_its_two_roles_one_after_the_other_and_a_notice_tied_to_
         Some(Value::Uint(end as u64))
     );
     // The ground is no thing: its notice ends nothing, and the dancer on it dances on.
-    assert!(told(&store, ground_notice()).is_empty(), "nobody is told by the ground's notice");
+    assert!(
+        told(&store, ground_notice()).is_empty(),
+        "nobody is told by the ground's notice"
+    );
     assert!(r.tree().link(dancing).is_some(), "the dancer dances on");
-    assert_eq!(field_of(&r, ground_notice(), worldd::entry_ends::F_ENDED), None);
+    assert_eq!(
+        field_of(&r, ground_notice(), worldd::entry_ends::F_ENDED),
+        None
+    );
     world.stop();
 }

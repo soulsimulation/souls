@@ -319,7 +319,11 @@ impl Ends {
         let Some(from) = &t.from else {
             return Some(other);
         };
-        let kind = tree.handle(other).and_then(|h| tree.node(h))?.kind().clone();
+        let kind = tree
+            .handle(other)
+            .and_then(|h| tree.node(h))?
+            .kind()
+            .clone();
         (self.owners.get(plain(kind.as_str())) == Some(from)).then_some(other)
     }
 
@@ -628,13 +632,19 @@ mod tests {
             index: Some(Index::default()),
             ..Kept::default()
         };
-        kept.told.insert((Id::new(Scope([3; 16]), 1).unwrap(), Id::new(Scope([3; 16]), 2).unwrap()));
+        kept.told.insert((
+            Id::new(Scope([3; 16]), 1).unwrap(),
+            Id::new(Scope([3; 16]), 2).unwrap(),
+        ));
         kept.redefined(
             &mut ends,
             &Json::Obj(vec![("x:notice".into(), parse(TIMED).unwrap())]),
         );
         assert!(!ends.is_empty(), "the revision times its notices");
-        assert!(kept.index.is_none(), "the timed things are read again at the next tick");
+        assert!(
+            kept.index.is_none(),
+            "the timed things are read again at the next tick"
+        );
         assert_eq!(kept.told.len(), 1, "what was told stays told");
         // And back: a revision that no longer times them takes the kind out.
         kept.index = Some(Index::default());
