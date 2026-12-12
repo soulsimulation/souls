@@ -873,6 +873,13 @@ not prove visible contact.
   when `while` turns false, and starts it again after any act of the member's own. The Soul client still sends the
   act once after a join (#6477). The world reads parts from the entries it starts with; a kind a creator defines in a running
   world does not have its parts run yet.
+- **turn** (souls#7921) says when it is the role's turn, in a game whose sides take turns: a state field of this entry
+  and a value of it, the shape of a part's `while` (`{"field": "turn", "is": "dark"}`), or, for an enum field one of
+  whose values is the role's own name, the field alone (`{"field": "turn"}`: white's turn while `turn` is `white`).
+  The world only checks its shape; it publishes the field as it does any other. A member's Soul client reads the turn
+  from its copy and wakes the role's holder when it comes (when it holds and one of the role's own acts can be sent),
+  as a word said to it does; the join answer and `look` say `your turn` beside the role's own acts. A turn that never
+  comes (the other side left) is told by the role's leave, never a timeout.
 - **places** say where a member of the role may be, in a fixed order. `in: "this"`: the activity's own `slots`, in
   the order listed, so a body becomes the activity's child. `in: "here"`: the slots of things in the same place as
   the activity whose origin is within `within_mm` of the activity's, nearest first, then by node id, then in the
