@@ -14,6 +14,7 @@ import {BASE} from '../base-path.ts';
 import {withRetry, type RetryOptions} from '../../../../mars/viewer/lib/retry.ts';
 import {hairPieces, isRecipeHair, trimKitHair, type HairRig} from './hair.ts';
 import {LONG_HAIR} from './hair-long.ts';
+import {openArms} from './arms.ts';
 import {toneHair} from './hair-tone.ts';
 import {hatPieces, glassesPieces, bagPieces, skinned, facialHairLayers, facialHairPieces, HAT_HIDES, maskLayer, scarfWrap, scarfEndPieces, gloveLayer, earringPieces, necklacePieces, type HeadFit} from './props.ts';
 
@@ -397,6 +398,7 @@ export class HumanoidKit {
     scene.userData.humanoid = {key, look};
     // fitArms rescales the arm position tracks per template: those (only) are copied, the rest is shared.
     const clips = rig.clips.map(c => c.tracks.some(t => ARM_TRACK.test(t.name)) ? new THREE.AnimationClip(c.name, c.duration, c.tracks.map(t => ARM_TRACK.test(t.name) ? t.clone() : t)) : c);
-    return templateFromPartsAsync(key, scene, clips);
+    // #7949: the rest and moving clips' arms open by this body's own width, so its hands rest beside it (arms.ts)
+    const template = await templateFromPartsAsync(key, scene, clips); openArms(template); return template;
   }
 }

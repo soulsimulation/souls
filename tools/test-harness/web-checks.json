@@ -5,6 +5,7 @@
     "drawing-layout.cpu.mjs",
     "eat-pose.cpu.mjs",
     "eden-expansion-slices.cpu.mjs",
+    "humanoid-arms.cpu.mjs",
     "humanoid-garments.cpu.mjs",
     "humanoid-hair-long.cpu.mjs",
     "humanoid-hair-tone.cpu.mjs",
