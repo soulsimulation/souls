@@ -55,8 +55,9 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-edit', '
  * Files outside v2/ and content/ that a few v2 tests import (tools/world-launcher/soul) select no leg, as before; the daily full run on main runs every leg. */
 const V2_EVERY = String.raw`v2/(?!(?:client|web|docs)/)|content/(?:kinds|moves|worlds)/`;
 const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})`);
-// The client pin (v2/client/release.json, K36b #6094) is read by no leg: it names a `soul` release, which the pick-up
-// job checks (PICKUP_PATHS), so a pin-only change runs that job alone, with no Rust build.
+// The client pin (v2/client/release.json, K36b #6094, with the kit it carries) names a `soul` release, which the pick-up
+// job checks (PICKUP_PATHS). The client leg walks the pinned release against this checkout's world (#6399), so a pin
+// runs it too (#7969: a pin once merged with its walk unrun); the other legs never read the pin.
 // rust and sim also read the Soul Actions cases (packages/form-rules/cases): replica's rules and who-may tests and
 // sim's who-may test check each case on the Rust rules (#6364).
 const FORM_CASES = String.raw`packages/form-rules/cases/`;
@@ -69,7 +70,7 @@ export const V2_PATHS = {
   'worldd-edit': v2Paths(''),
   wasm: v2Paths(String.raw`v2/client/test/compat/pinned/source\.mjs$`),
   // client also applies the Eden showcase plans to current Eden (ci.sh showcase-plans, #7058): Eden's template and the plans
-  client: v2Paths(String.raw`v2/(?:client/(?!release\.json$)|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
+  client: v2Paths(String.raw`v2/(?:client/|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)`),
 };
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
