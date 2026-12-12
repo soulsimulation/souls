@@ -35,10 +35,6 @@ pnpm test:client                             # the client-eval suite (the legacy
 pnpm test                                    # everything (slow; prefer the focused forms)
 ```
 
-In CI, every god-skill unit test (each `*.test.mjs` under `tools/god-skill/`, its `lib/`, `scripts/` and `e2e/`, the
-replay corpus among them; none needs a browser or a live server) runs on the `server-0` job (`godSkill` and
-`GOD_SKILL_TESTS` in `.github/scripts/ci-scope.mjs`), which any `apps/server/` or `tools/god-skill/` change selects.
-
 The Pip authoring example's renderer test is manual, not part of CI: it needs pulled media and loads renderer code
 with parameter properties, so run `node --experimental-transform-types --test tools/body-authoring/robot/robot.test.mjs`
 when you change `tools/body-authoring/robot/` or the humanoid renderer it fits.
@@ -165,33 +161,6 @@ points elsewhere; `SHIP_GPU=<label>` launches with that hardware GL renderer). I
 SwiftShader the page draws at about 2 fps and the walk never finished), after the activation and the engine move,
 and `publish` needs it: a failure publishes nothing and the summary gives the rollback. `eyes_only=true` runs it alone
 against the live site.
-
-## Replay corpus
-
-The old engine's replay corpus, which leaves with `apps/server` (#2839); a new-engine world's history is kept by its
-own log ([durability](../v2/docs/durability.md)). `apps/server/test/fixtures/replay-corpus/` holds frozen event logs from fake-mind
-worlds recorded in a temporary database (never production): a toy world, a green-field god world with world-edits that
-adopts the boot runtime-policy chain at its first boot, and a Mars campus world with decisions, a body assignment and a
-retire that adopts the chain mid-history, so it has pins before and after. Each entry is `<name>.log.json` (the world
-row, every event, one snapshot; never rewritten) and `<name>.pins.json` (its reader, the policies its log adopts, and
-the state and kernel hashes at a few ticks and at its head). `apps/server/src/replay-corpus.test.ts` refolds every log
-with the current engine from genesis at each pinned tick, and boots it as a restarting server does, from genesis and from
-its snapshot, to the head. It runs in the server CI shards, which engine, fold, kernel and protocol paths select.
-
-A runtime policy adopted at boot (`adoptBootRuntimePoliciesV1`) is prospective: a log recorded before its adoption has
-no rules event for it and must refold to the same pins. A pin that moves means a change reached history that never
-adopted it: ship it as a logged rules fact or a documented reader instead.
-
-```sh
-node apps/server/test/fixtures/replay-corpus/record.ts <name> --recipe <toy|god-greenfield|mars-campus>   # add a log
-node apps/server/test/fixtures/replay-corpus/record.ts --check            # compare every entry's pins with this tree
-node apps/server/test/fixtures/replay-corpus/record.ts --write <name|all> # re-pin a deliberate change from the frozen logs
-```
-
-When a new boot-adopted policy merges, add an entry recorded after it under a new name (for example
-`mars-campus-2 --recipe mars-campus`); the older entries, recorded before it, and their pins stay as they are. A
-`--write` re-pin is its own reviewed commit with its reason, like the walk and bundle baselines. Logs are never
-re-recorded: the recorder refuses an existing name.
 
 ## Conformance
 
@@ -344,7 +313,7 @@ removed with the old engine (#2839).
 
 **Soul runtime and trace tests.** `tools/soul-runtime/*.test.mjs` and `tools/soul-trace/*.test.mjs` run as the CI job
 `soul-tools`, about 17 s measured on a loaded laptop. It is picked by its own paths (`tools/soul-runtime`,
-`tools/soul-trace`, `tools/world-launcher/soul`, `apps/server`) and by every full-scope run, and a failure blocks through
+`tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`) and by every full-scope run, and a failure blocks through
 `ci-ok`. Like `soul-actions`, it is not a gate step.
 
 **Engine v2 (`v2/`).** Seven parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,

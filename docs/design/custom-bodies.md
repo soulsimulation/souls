@@ -65,9 +65,10 @@ Source inspected at `6134d3c8`:
 - [Body admission](../../tools/body-authoring/admit/admission.ts) validates self-contained GLB files, resource
   budgets, geometry, images and rig/clip structure. Humanoids require the canonical rig and Idle/Walk clips;
   rigid ceramic/floating uploads currently reject skeletons and animation clips.
-- [Body routes](../../apps/server/src/edge/body/routes.ts) expose limits and presets, accept moderated owner
-  uploads, enforce storage quotas and check authority and safe standing before assignment. Uploaded bytes are
-  stored in the world's database and served through body-asset routes; this is not a general CDN upload contract.
+- The old server's body routes (deleted with it, #2839) exposed limits and presets, accept moderated owner
+  uploads, enforced storage quotas and checked authority and safe standing before assignment; uploaded bytes were
+  stored in the world's database. On the new engine a creator's uploads go through the gateway
+  ([creator verbs](../../v2/docs/creator-verbs.md)) and a world's bodies are its catalogue ([bodies](../../v2/docs/bodies.md)).
 - [Body protocol](../../packages/protocol/src/body-v1.ts) and existing floaters/animals already distinguish some
   non-humanoid bodies. The current [client instructions](../../tools/edge-skill/SKILL.md) describe uploads and
   restricted capabilities. Their presence is not fresh end-to-end qualification.
@@ -82,7 +83,7 @@ Discovery is separate from authorship, secrecy and Soul control. An admitted def
 `body_<sha256>` content address and descriptor) is recorded with its creator Soul, owner, source world, licence and
 rights in a collection store beside the identity-only account registry (`BODY_COLLECTION_PATH`, else
 `body-collections.sqlite` next to `ACCOUNT_REGISTRY_PATH`; a standalone world keeps a local-only store in its own
-database). See [collections.ts](../../apps/server/src/edge/body/collections.ts).
+database). That store was the old server's (deleted with it, #2839).
 
 - `GET /v1/edge/body/library?scope=core|mine&q=&cursor=&limit=`: bounded pages (at most 20, search text at most 60
   characters) of the shared presets this world admits, or of the caller owner's saved references across worlds.

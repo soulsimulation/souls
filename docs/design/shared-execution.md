@@ -8,14 +8,14 @@ and [#623](https://github.com/soulsimulation/souls/issues/623) S4b. The programm
 
 It specifies the smallest contract one consensual two-Soul ground carry needs (PC06,
 [#685](https://github.com/soulsimulation/souls/issues/685)), and how PC04–PC11 grow it. Where it changes current behaviour,
-it says *Change:* and names the current rule. Everything else describes code on `main` at `df69a3ca`.
+it says *Change:* and names the current rule. Everything else describes code on `main` at `df69a3ca`; the old server and Mars adapter it names were deleted with #2839.
 
 ## Principles
 
 - **One identity system.** A shared session *is* a together invitation: `Invite` in
-  `apps/server/src/edge/ledger/together.ts`, persisted in `edge_invites_v1`. It is not a new session table, logger or
+  the old server's `edge/ledger/together.ts`, persisted in `edge_invites_v1`. It is not a new session table, logger or
   controller. Its operation runs as the native `carry` action (`mars/viewer/engine/carry/actions.ts`) with a crew of
-  several bodies. Each member keeps their own `EdgeReceipt` (`apps/server/src/edge/contract.ts`).
+  several bodies. Each member keeps their own `EdgeReceipt` (the old server's `edge/contract.ts`).
 - **Each stream stays its owner's.** A shared session claims named physical capabilities of a member's body for one
   bounded manoeuvre. It never claims the mind, the conversation, the owner's messages or later work.
 - **Accepted is not started, and stop requested is not released.** A receipt reports what the world did, measured on
@@ -60,7 +60,7 @@ The existing fields keep their meaning:
 ## 2. Operation, claims, per-member receipts and retries (A1)
 
 **Atomic commit.** The commit goes through the host's existing atomic decision path,
-`enqueueObjectDecision(author, payload, guard, journal)` in `apps/server/src/world.ts`:
+`enqueueObjectDecision(author, payload, guard, journal)` in the old server's `world.ts`:
 
 - **Guard.** It is checked under `BEGIN IMMEDIATE`. It refuses unless the invite is `pending` at this revision, every
   role is accepted and ready, and `op` is still `null`.
@@ -180,7 +180,7 @@ today's `withdraw:<invite>`, which withdraws an unanswered offer before commit.
 - **When no safe release is possible yet.** When the native cancel refuses (`carry.cancel-unsafe` on a flight, which
   the first template excludes, or a set-down spot that is not clear), the engine sets
   `p.stopping`, keeps the formation moving along its already validated route, and retries the cancel every tick
-  (`packages/engine-mars/src/engine.ts` `stop` and `advance`). The load is set down at the first clear pose, or at the
+  (the old Mars adapter's `engine.ts` `stop` and `advance`). The load is set down at the first clear pose, or at the
   destination. The ledger reads this from the program, which needs a reader that does not exist yet: `p.stopping` is
   private engine state. *Change (PC08):* `engine-contract` gains a read-only `programStoppingV1(id)`. The ledger reports
   it like this:
@@ -269,7 +269,7 @@ them. This contract builds on all of them. Its new boundary questions are the on
 |---|---|---|
 | loose beam and sheet defs, opt-in `shared-carry`, a new `core-rack-beam` revision, and a conformance supplement | `packages/world-compiler/src/core-kit/authoring/work.mjs`, `packages/conformance/conformance/` | PC03 [#682](https://github.com/soulsimulation/souls/issues/682) |
 | `kind: 'shared'` invites, revision, accept and decline against a revision, expiry; a test that a host body act closes the invite (`shared.left` for every member) | `edge/ledger/together.ts` | PC04 [#683](https://github.com/soulsimulation/souls/issues/683) |
-| readiness, atomic commit (`enqueueObjectDecision`), the `committed` state, claims, borrowed crew, `shared.busy` instead of `replaced`, `shared.left`, per-member receipts | `edge/ledger/ledger.ts` `insert`, `world.ts`, `god/engine-bridge.ts`, `packages/engine-mars/src/engine.ts` | PC05 [#684](https://github.com/soulsimulation/souls/issues/684) |
+| readiness, atomic commit (`enqueueObjectDecision`), the `committed` state, claims, borrowed crew, `shared.busy` instead of `replaced`, `shared.left`, per-member receipts | `edge/ledger/ledger.ts` `insert`, `world.ts`, `god/engine-bridge.ts`, the old Mars adapter's `engine.ts` | PC05 [#684](https://github.com/soulsimulation/souls/issues/684) |
 | the native crew `carry` through the bridge, `carry-with` offers, the solo refusal's alternative | `god/engine-bridge.ts`, `mars/viewer/engine/carry/` | PC06 [#685](https://github.com/soulsimulation/souls/issues/685) |
 | a brief obstruction wait, detour or lasting blockage for the formation | native `planner.ts` and `blockedWait` | PC07 [#686](https://github.com/soulsimulation/souls/issues/686) |
 | `stop-carry`, stopping a program by `op.programId`, `stopping`, `blocked`, release; old `edge-stop` events without `programId` keep replaying through `programOf(entityId)`, unchanged | the ledger, `fold.ts` `edge-stop`, engine `stop`/`advance`, the native `cancel` | PC08 [#687](https://github.com/soulsimulation/souls/issues/687) |
@@ -303,7 +303,7 @@ The PC06 proof is this journey on the real client at real speed. PC08 reuses it,
 `raise-hold` (PC13, [#692](https://github.com/soulsimulation/souls/issues/692)) uses this session, op and stop as they are, with
 no destination: its `destination` is a placeholder and its `cleanup` is `lower-here`. Its native programme doesn't end by
 itself. Holding is a phase, so the claims and receipts stay for as long as it is held, and the only way out is the stop.
-See [soul actions](../architecture/soul-actions.md).
+On the new engine a kind is an entry in `content/kinds` ([entry format](../soul-actions/entry-format.md)).
 
 `connect-beam` (PC14, [#693](https://github.com/soulsimulation/souls/issues/693)) keeps the same session and op, with exactly two
 members. Its `destination` names the two uprights, the column and the seat height. Its `beam` field holds the two uprights

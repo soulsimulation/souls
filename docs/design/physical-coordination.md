@@ -138,7 +138,7 @@ Maintain one authority for poses, reciprocal connections and support. Scene pare
 is supported by two uprights. Rendering and persistent entity adapters observe the same state; avoid overlaying
 a duplicate static campus mesh on dynamic materials. Project progress cannot independently declare completion.
 
-The first of these is built: `rack-bay@1`, `rack-bay-build@1` and persistent projects ([soul actions](../architecture/soul-actions.md)).
+The first of these is built: `rack-bay@1`, `rack-bay-build@1` and persistent projects (on the old engine, deleted with #2839; on the new engine a kind is an entry in `content/kinds`, [entry format](../soul-actions/entry-format.md)).
 
 Floors and stairs become navigable at actual installation and lose that affordance on safe removal. Temporary
 bracing/held support counts only while present; protect occupants during disassembly. Reverse dependencies recover
@@ -194,7 +194,7 @@ Each row names:
 - its in-tree evidence;
 - the PC issue that owns the remaining work.
 
-Per-scenario Lab proof grades stay in `mars/viewer/deploy/scenario-coverage.json`.
+Per-scenario Lab proof grades were kept in `mars/viewer/deploy/scenario-coverage.json`, deleted in #6402.
 
 The two historical failures are recorded in the tree with their exact causes. Their rows stay `unresolved`.
 - **Kitchen** stops at `carry.path-occupied`.
