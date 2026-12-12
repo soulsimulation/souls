@@ -618,7 +618,7 @@ mod tests {
 
     #[test]
     fn a_kind_redefined_to_time_its_things_is_read_again_from_the_tree() {
-        let untimed = TIMED.replace(r#", "ends": "place""#, "");
+        let untimed = TIMED.replace(r#""ends": "place""#, r#""unit": "us""#);
         let mut ends = Ends::read(&Json::Obj(vec![(
             "x:notice".into(),
             parse(&untimed).unwrap(),
