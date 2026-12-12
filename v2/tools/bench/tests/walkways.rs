@@ -471,6 +471,8 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         /// The engine's walk: its length and length on walkway as drawn here, the world's W over S, and whether it
         /// takes the walkways.
         engine: (f64, f64, f64, bool),
+        /// Why the engine kept today's route, if it did.
+        why: &'static str,
     }
     let mut asks: Vec<Ask> = Vec::new();
     let mut why_not: BTreeMap<&str, usize> = BTreeMap::new();
@@ -606,13 +608,15 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             graph.push(got);
         }
         // The engine's rule, as the world plans the walk.
+        let mut why: &'static str = "";
         let engine = (|| {
             let r = map.route(&im.tree, a, b, HANDS).ok()?;
             let shortest = map.walked(&r, a, b);
             let by = match map.by_walkways(&im.tree, ground, HANDS, (a, b), &r, shortest) {
                 Ok(by) => by,
-                Err(why) => {
-                    *why_not.entry(why).or_default() += 1;
+                Err(w) => {
+                    *why_not.entry(w).or_default() += 1;
+                    why = w;
                     return None;
                 }
             };
@@ -635,6 +639,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             today,
             graph,
             engine,
+            why,
         });
     }
     eprintln!(
@@ -708,6 +713,25 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             q(&ratios, 99),
             w / 1e6,
             100.0 * (w / all - 1.0),
+        );
+        eprintln!("engine: why a walk keeps today's route: {why_not:?}");
+        let mut missed: BTreeMap<&str, usize> = BTreeMap::new();
+        for a in &asks {
+            let b3 = a.graph[6]
+                .as_ref()
+                .is_some_and(|(w, w_on, _)| *w <= 1.25 * a.s && *w_on >= 0.5 * *w);
+            if b3 && !a.engine.3 {
+                *missed
+                    .entry(if a.why.is_empty() {
+                        "no-route-drawn"
+                    } else {
+                        a.why
+                    })
+                    .or_default() += 1;
+            }
+        }
+        eprintln!(
+            "engine: walks the measure's B3 takes and the engine does not, by why: {missed:?}"
         );
         assert!(
             share >= 2.0 * 100.0 * on / all,
