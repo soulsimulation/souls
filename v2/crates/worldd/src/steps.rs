@@ -2,18 +2,6 @@
 //! a member's join remains the cause of each world-authored move until that member leaves.
 use super::*;
 
-/// A current member's admitted destination, always bearing that member's original join.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Walk {
-    pub activity: Id,
-    pub body: Id,
-    pub soul: Id,
-    pub join: Id,
-    pub node: Id,
-    pub point: Vec3,
-    pub facing: replica::pose::Quat,
-}
-
 impl Engine {
     /// Read this tick's already written effects as well as the committed world, without a second world state.
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
@@ -27,22 +15,30 @@ impl Engine {
         Ok(tree)
     }
 
-    /// The member's walk to `w`, published as its step (`souls:member-step`) with its join as the cause.
-    pub(crate) fn member_walk_said(&mut self, live: &Tree, w: &Walk, now: Micros) -> R<()> {
+    /// The place walk `key` (activity, body) started, published as that member's step (`souls:member-step`) with
+    /// its join as the cause: published only once the walk is under way.
+    fn member_walk_said(
+        &mut self,
+        live: &Tree,
+        (activity, body): (Id, Id),
+        (soul, join): (Id, Id),
+        (node, point): (Id, Vec3),
+        now: Micros,
+    ) -> R<()> {
         let mut tree = self.member_tree(live)?;
         self.activities.next = tree.next();
         self.activities.member_step(
             &mut tree,
             Ask {
-                soul: w.soul,
-                intent: w.join,
+                soul,
+                intent: join,
                 at: now,
             },
-            w.activity,
-            w.body,
+            activity,
+            body,
             "souls:walk",
-            w.node,
-            Some(w.point),
+            node,
+            Some(point),
         )?;
         self.collect(None);
         Ok(())
@@ -57,39 +53,45 @@ impl Engine {
             .collect()
     }
 
-    /// Takes the places of [`Engine::member_activities`] out of `places` ([`Engine::pending_places`]), each a walk
-    /// bearing its member's join. The places left are taken as before (`Bodies::take_places`).
-    pub(crate) fn member_places(
+    /// The joins of the members of [`Engine::member_activities`] among `places` ([`Engine::pending_places`]), by
+    /// (activity, body): each such member walks to its place under its own join (`Bodies::take_places_by`), as every
+    /// member walks to its place: the same arrival, the same bounded walks again, the same members left off theirs.
+    pub(crate) fn member_joins(
         &self,
-        places: &mut Vec<(Id, Id, Id, Id, Vec3, replica::pose::Quat)>,
-    ) -> Vec<Walk> {
+        places: &[(Id, Id, Id, Id, Vec3, replica::pose::Quat)],
+    ) -> BTreeMap<(Id, Id), Id> {
         let owned = self.member_activities();
         if owned.is_empty() {
-            return Vec::new();
+            return BTreeMap::new();
         }
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(places)
-            .into_iter()
-            .partition(|p| owned.contains(&p.0));
-        *places = rest;
-        mine.into_iter()
-            .filter_map(|(activity, body, soul, node, point, facing)| {
-                let join = self
-                    .activities
-                    .members(activity)?
-                    .iter()
-                    .find(|m| m.body == body)?
-                    .intent;
-                Some(Walk {
-                    activity,
-                    body,
-                    soul,
-                    join,
-                    node,
-                    point,
-                    facing,
-                })
+        places
+            .iter()
+            .filter(|p| owned.contains(&p.0))
+            .filter_map(|&(activity, body, ..)| {
+                let m = self.activities.members(activity)?;
+                Some(((activity, body), m.iter().find(|m| m.body == body)?.intent))
             })
             .collect()
+    }
+
+    /// Each place walk of such a member that `walked` names as just started, published as its step.
+    pub(crate) fn member_steps_said(
+        &mut self,
+        live: &Tree,
+        places: &[(Id, Id, Id, Id, Vec3, replica::pose::Quat)],
+        walked: &[(Id, Id)],
+        joins: &BTreeMap<(Id, Id), Id>,
+        now: Micros,
+    ) {
+        for &(activity, body, soul, node, point, _) in places {
+            let key = (activity, body);
+            let Some(&join) = joins.get(&key).filter(|_| walked.contains(&key)) else {
+                continue;
+            };
+            if let Err(r) = self.member_walk_said(live, key, (soul, join), (node, point), now) {
+                eprintln!("worldd: a member's step was not written: {r}");
+            }
+        }
     }
 
     /// The opt-in belongs to the hashed entry's state, never to an engine kind or role name.

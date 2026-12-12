@@ -6263,18 +6263,19 @@ impl Clock {
             // a seated member.
             let moving = b.runner.running_bodies();
             let place_walks = b.place_walks();
-            let mut places =
-                e.pending_places(&b.runner.controller, &moving, &place_walks, &mut b.town);
-            // The members of an activity whose entry gives them their steps walk under their joins (the fifth order).
-            let members = e.member_places(&mut places);
-            if !members.is_empty() || !e.member_walks.is_empty() {
-                crate::orders::member_steps(self.replica.tree(), b, e, members, now);
-            }
-            let (acting, todo): (Vec<_>, Vec<_>) =
-                places.into_iter().partition(|t| self.forms.acting(t.1));
-            let mut taken = b.take_places(&todo);
+            let (acting, todo): (Vec<_>, Vec<_>) = e
+                .pending_places(&b.runner.controller, &moving, &place_walks, &mut b.town)
+                .into_iter()
+                .partition(|t| self.forms.acting(t.1));
+            // The members of an activity whose entry gives them their steps walk under their joins (the fifth order),
+            // each walk said as its step once it is under way.
+            let joins = e.member_joins(&todo);
+            let mut taken = b.take_places_by(&todo, &joins);
             taken.placed.extend(acting.iter().map(|t| (t.0, t.1)));
             e.placed(self.replica.tree(), &mut b.runner.controller, &taken, now);
+            if !joins.is_empty() {
+                e.member_steps_said(self.replica.tree(), &todo, &taken.walked, &joins, now);
+            }
         }
     }
 
