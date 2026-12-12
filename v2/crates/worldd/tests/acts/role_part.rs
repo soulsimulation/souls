@@ -1451,3 +1451,121 @@ fn way_shut(tag: &str, hall: bool) {
     assert!(link_of(&r, dance_floor(), "dj", w1()).is_some(), "its own");
     world.stop();
 }
+
+/// The places `body` holds at `thing` after each part of the log from the first that gave it one: per part, how many
+/// of the role links `roles` end at it.
+fn places_held(initial: &Replica, store: &Mem, body: Id, thing: Id, roles: &[&str]) -> Vec<usize> {
+    let mut r = initial.frozen();
+    let mut out = Vec::new();
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let p = Part::read(&rec).unwrap();
+        if p.effects.is_empty() {
+            continue;
+        }
+        r.apply(&p).expect("the log replays");
+        let n = roles
+            .iter()
+            .filter(|ty| link_of(&r, thing, ty, body).is_some())
+            .count();
+        if n > 0 || !out.is_empty() {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// #8012: one Soul alone at the dance floor, a dancer, takes the deck with the deck's own join (`play_the_deck`), with
+/// no leave first: one act, and the floor's `playing` turns true. Its `dancer` link is taken down in the part that
+/// writes its `dj` link, so after every part it holds exactly one place. A second dancer that then asks for the deck
+/// is refused while the first holds it, and is still a dancer.
+#[test]
+fn i8012_a_lone_dancer_takes_the_deck_in_one_act_and_the_music_plays() {
+    lone_dj("lone-dj-floor", false);
+}
+
+/// #8012: as [`i8012_a_lone_dancer_takes_the_deck_in_one_act_and_the_music_plays`], the floor loaded by Eden's dance
+/// hall's own entry (`content/kinds/together/dance_hall.json`).
+#[test]
+fn i8012_a_lone_dance_hall_dancer_takes_the_deck_in_one_act_and_the_music_plays() {
+    lone_dj("lone-dj-hall", true);
+}
+
+fn lone_dj(tag: &str, hall: bool) {
+    let (world, store, initial, _) = hall_world_with(
+        tag,
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+        None,
+        hall,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let (done, t, seated) = join_the_dance(&world, w1(), 1, 0);
+    assert!(matches!(done, Some(Ok(_))), "joined: {done:?}");
+    assert!(seated.contains(&(w1(), dance_floor())), "{seated:?}");
+    let r = replay(&initial, &store);
+    assert!(link_of(&r, dance_floor(), "dancer", w1()).is_some());
+    assert_eq!(linked(&r, dance_floor(), "dj"), 0, "nobody plays");
+    // One act: the deck's own join, sent by the dancer.
+    let play = intent_bytes(
+        w1(),
+        2,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, seated) = run_to(&world, t + 900, Some((t + 1, play)));
+    let r = replay(&initial, &store);
+    println!(
+        "#8012 {tag}: the dancer takes the deck: {done:?} by tick {t}, seated {seated:?}, w1 at {:?}, dj {}, \
+         dancers {}",
+        held_at(&r, w1()),
+        linked(&r, dance_floor(), "dj"),
+        linked(&r, dance_floor(), "dancer")
+    );
+    assert!(matches!(done, Some(Ok(_))), "at the deck: {done:?}");
+    assert!(link_of(&r, dance_floor(), "dj", w1()).is_some(), "the dj");
+    assert_eq!(
+        link_of(&r, dance_floor(), "dancer", w1()),
+        None,
+        "no longer a dancer"
+    );
+    assert!(
+        seated.contains(&(w1(), dance_floor())),
+        "at the deck: {seated:?}"
+    );
+    let on = music_at(&store, true);
+    println!("#8012 {tag}: the music on at {on}");
+    let held = places_held(&initial, &store, w1(), dance_floor(), &["dancer", "dj"]);
+    assert!(
+        held.iter().all(|n| *n == 1),
+        "one place after every part, never none and never two: {held:?}"
+    );
+    // A second dancer asks for the deck the first holds: refused, and it keeps its place on the floor.
+    let (done, t, _) = join_the_dance(&world, w2(), 1, t);
+    assert!(matches!(done, Some(Ok(_))), "the second joins: {done:?}");
+    let play = intent_bytes(
+        w2(),
+        2,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, _, seated) = run_to(&world, t + 300, Some((t + 1, play)));
+    let r = replay(&initial, &store);
+    println!("#8012 {tag}: the deck asked for while held: {done:?}, seated {seated:?}");
+    assert!(matches!(done, Some(Err(_))), "refused: {done:?}");
+    assert!(
+        link_of(&r, dance_floor(), "dancer", w2()).is_some(),
+        "still a dancer"
+    );
+    assert!(seated.contains(&(w2(), dance_floor())), "{seated:?}");
+    assert!(link_of(&r, dance_floor(), "dj", w1()).is_some());
+    assert_eq!(linked(&r, dance_floor(), "dj"), 1);
+    world.stop();
+}

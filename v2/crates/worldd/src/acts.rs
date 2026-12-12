@@ -4385,6 +4385,24 @@ impl Acts {
                             tree, &entry, form, &all, body, body_at, *node, more,
                         )
                     })
+                    // #8012: a member taking another place there leaves its own in the same act: its leave's needs
+                    // hold too (a holder whose leave needs the thing's state is refused by that need, as its leave is).
+                    .and_then(|()| {
+                        match sim::forms::place_held(tree, body, *node, &entry, form) {
+                            Some(leave) => crate::needs::check(
+                                tree,
+                                bodies.as_deref(),
+                                &self.kinds,
+                                body,
+                                *node,
+                                &entry,
+                                leave,
+                                &skills::form_runner::Args::new(),
+                                now,
+                            ),
+                            None => Ok(()),
+                        }
+                    })
                 {
                     first.get_or_insert(e);
                     continue;
@@ -4461,6 +4479,9 @@ impl Acts {
                 }
                 sim::forms::Forms::to_role_place(w, body, *node, &entry, form, &mut steps);
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
+                if let Some(leave) = sim::forms::place_held(w.tree, body, *node, &entry, form) {
+                    skills::form_runner::change_place(&entry, leave, &mut steps, &mut effects)?;
+                }
                 if let Some(sets) = hatched {
                     effects.retain(|e| {
                         !matches!(e, skills::form_runner::Effect::Set { field, .. }

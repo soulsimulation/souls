@@ -355,6 +355,39 @@ impl Bench {
         ended.how.as_str().to_owned()
     }
 
+    /// Soul `s` on body `body` asks form `form` at `node` the way the world binds an act ([`Forms::commit`]): its
+    /// run's start (`Ok`), or its refusal's name.
+    fn ask(&mut self, s: Id, body: Id, node: Id, form: &str) -> Result<(), &'static str> {
+        self.asked += 1;
+        let mut digest = [0; 32];
+        digest[..8].copy_from_slice(&self.asked.to_le_bytes());
+        let intent = Intent {
+            id: Id::new(Scope([0xf6; 16]), self.asked).expect("an id"),
+            expiry: Micros::MAX / 2,
+            actor: Actor::Soul(s),
+            digest,
+        };
+        let (now, entry) = (self.now, self.entry.clone());
+        let (mut w, forms) = self.world();
+        let started = forms
+            .commit(
+                &mut w,
+                &BTreeMap::new(),
+                &|_| None,
+                body,
+                node,
+                &entry,
+                form,
+                intent,
+                Limits::default(),
+                now,
+            )
+            .map(|_| ())
+            .map_err(|r| r.name);
+        self.flush();
+        started
+    }
+
     /// One form, run to its end: its ending's name.
     fn act(&mut self, s: Id, body: Id, node: Id, form: &str) -> String {
         self.start(s, body, node, form, None);
@@ -980,4 +1013,140 @@ fn i7028_an_away_holders_pass_that_cannot_be_written_takes_the_turn_down_and_nam
     assert_eq!(b.joined(circle, "test:member"), vec![soul(52), soul(53)]);
     assert_eq!(b.act(soul(52), id(3), circle, "begin"), "done");
     assert_eq!(b.joined(circle, "test:teller"), vec![soul(52)]);
+}
+
+/// #8012: a member takes another free place at the same thing with one act, the new place's own join: Eden's toast
+/// (a guest becomes its proposer), an activity that is not a dance. The guest's link is taken down in the same part
+/// that writes the proposer's, so after every tick the body holds exactly one of the two places. A place another holds
+/// is refused, nothing is written, and the asker keeps its own.
+#[test]
+fn i8012_a_member_takes_another_place_in_one_act_and_keeps_its_own_when_that_is_held() {
+    let entry = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("content/kinds/celebration/toast.json"),
+    )
+    .expect("the toast's entry");
+    let mut b = Bench::with(&entry, 2);
+    let (toast, guest, proposer) = (id(100), "eden:guest", "eden:proposer");
+    assert_eq!(b.ask(soul(51), id(2), toast, "join_guest"), Ok(()));
+    assert_eq!(b.run(), "done");
+    assert_eq!(b.joined(toast, guest), vec![id(2)]);
+    // The guest asks for the proposer's place: one act, and no leave of its own first.
+    let was = b
+        .tree
+        .links_at(toast)
+        .iter()
+        .find(|e| b.tree.ty(e).as_str() == guest)
+        .map(|e| e.link)
+        .expect("the guest's link");
+    let from = b.log.len();
+    assert_eq!(b.ask(soul(51), id(2), toast, "join_proposer"), Ok(()));
+    while !b.forms.is_empty() {
+        assert!(b.now < 60_000_000, "the run ends");
+        b.tick();
+        let held = b.joined(toast, guest).len() + b.joined(toast, proposer).len();
+        assert_eq!(held, 1, "one place at every tick, never none and never two");
+    }
+    assert_eq!(
+        b.forms
+            .ended
+            .pop()
+            .map(|e| e.how.as_str().to_owned())
+            .as_deref(),
+        Some("done")
+    );
+    assert_eq!(b.joined(toast, proposer), vec![id(2)]);
+    assert_eq!(b.joined(toast, guest), vec![]);
+    // The guest's link taken down and the proposer's written, in that order, by the one act.
+    let changes: Vec<&str> = b.log[from..]
+        .iter()
+        .flat_map(Effect::changes)
+        .filter_map(|c| match &c.change {
+            Change::Link { ty, .. } if ty.as_str() == proposer => Some("link proposer"),
+            Change::Unlink { link } if *link == was => Some("unlink guest"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changes, vec!["unlink guest", "link proposer"]);
+    // A second guest asks for the place the first now holds: refused, and still a guest.
+    assert_eq!(b.ask(soul(52), id(3), toast, "join_guest"), Ok(()));
+    assert_eq!(b.run(), "done");
+    let from = b.log.len();
+    let asked = b.ask(soul(52), id(3), toast, "join_proposer");
+    let ended = match asked {
+        Ok(()) => b.run(),
+        Err(name) => name.to_owned(),
+    };
+    assert_ne!(ended, "done", "the proposer's place is held");
+    assert!(!b.linked_since(from), "nothing written");
+    assert_eq!(
+        b.joined(toast, guest),
+        vec![id(3)],
+        "it keeps its own place"
+    );
+    assert_eq!(b.joined(toast, proposer), vec![id(2)]);
+}
+
+/// #8012: which form takes a place and which leaves one, read from the entry alone: the band's lead taken by a player
+/// binds as the player's leave and the lead's join, the leave's effects first; a form only a role's holders send
+/// (a turn begun in a story circle) takes no place, and nothing is changed.
+#[test]
+fn i8012_a_change_of_place_binds_as_the_held_places_leave_then_the_new_places_join() {
+    let read = |path: &str| {
+        parse(
+            &std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../..")
+                    .join(path),
+            )
+            .expect("an entry"),
+        )
+        .expect("JSON")
+    };
+    let band = read("content/kinds/music/band.json");
+    assert_eq!(
+        skills::form_runner::role_taken(&band, "join_leader"),
+        Some("leader")
+    );
+    assert_eq!(skills::form_runner::role_taken(&band, "leave_player"), None);
+    assert_eq!(skills::form_runner::role_taken(&band, "count_in"), None);
+    assert_eq!(
+        skills::form_runner::role_leave(&band, "player"),
+        Some("leave_player")
+    );
+    let place = skills::form_runner::Args::from([(
+        "place".to_owned(),
+        skills::form_runner::Arg::Name("at_the_stand".to_owned()),
+    )]);
+    let mut steps =
+        skills::form_runner::bind_with(&band, "join_leader", &place).expect("steps bind");
+    let walk = steps.len();
+    let mut effects =
+        skills::form_runner::bind_effects_args(&band, "join_leader", &place).expect("effects bind");
+    skills::form_runner::change_place(&band, "leave_player", &mut steps, &mut effects)
+        .expect("a change of place binds");
+    assert_eq!(
+        steps.len(),
+        walk,
+        "a player stands where it is: nothing to step out of"
+    );
+    let links: Vec<(&str, &str)> = effects
+        .iter()
+        .filter_map(|e| match e {
+            skills::form_runner::Effect::Unlink { ty, .. } => Some(("unlink", ty.as_str())),
+            skills::form_runner::Effect::Link { ty, .. } => Some(("link", ty.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        links,
+        vec![("unlink", "eden:player"), ("link", "eden:leader")]
+    );
+    let circle = read("packages/form-rules/cases/kinds/test/story_circle.json");
+    assert_eq!(skills::form_runner::role_taken(&circle, "begin"), None);
+    assert_eq!(
+        skills::form_runner::role_taken(&circle, "join"),
+        Some("member")
+    );
 }

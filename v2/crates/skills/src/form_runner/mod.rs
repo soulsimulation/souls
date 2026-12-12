@@ -441,6 +441,96 @@ pub fn check(entry: &Value) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Whether `role` is a role `entry` declares: named in its `roles` (a role's own object, not the `now` floor) and in
+/// its `links`, the link a holder of it holds on the thing.
+fn declared_role(entry: &Value, role: &str) -> bool {
+    entry
+        .get("roles")
+        .and_then(|r| r.get(role))
+        .is_some_and(|r| r.obj().is_some() && r.get("floor").is_none())
+        && entry.get("links").and_then(|l| l.get(role)).is_some()
+}
+
+/// The role of `entry` that form `form` makes its actor a member in (#8012): a link of a declared role written from
+/// the actor itself (never a turn's `next`), by a form any Soul may send (not one only a role's holders send, the
+/// world's or a timer's). None for any other form.
+pub fn role_taken<'a>(entry: &'a Value, form: &str) -> Option<&'a str> {
+    let f = entry.get("forms")?.get(form)?;
+    if f.get("who")
+        .is_some_and(|w| w.obj().is_some() || w.str() == Some("world"))
+        || f.get("starts").and_then(Value::str) == Some("timer")
+    {
+        return None;
+    }
+    f.get("effects")?.arr()?.iter().find_map(|e| {
+        let role = e.get("link")?.str()?;
+        (e.get("change")?.str()? == "link"
+            && e.get("from")?.str()? == "actor"
+            && declared_role(entry, role))
+        .then_some(role)
+    })
+}
+
+/// The form by which a holder of role `role` of `entry` leaves its place (#8012): one only that role's holders send
+/// (`who: {link: role}`) that takes down the actor's own link of it. None when the role has none.
+pub fn role_leave<'a>(entry: &'a Value, role: &str) -> Option<&'a str> {
+    let forms = entry.get("forms")?.obj()?;
+    forms.iter().find_map(|(name, f)| {
+        let holders = f
+            .get("who")
+            .and_then(|w| w.get("link"))
+            .and_then(Value::str)
+            == Some(role);
+        let unlinks = f
+            .get("effects")
+            .and_then(Value::arr)
+            .unwrap_or(&[])
+            .iter()
+            .any(|e| {
+                e.get("change").and_then(Value::str) == Some("unlink")
+                    && e.get("link").and_then(Value::str) == Some(role)
+                    && e.get("from").and_then(Value::str) == Some("actor")
+            });
+        (holders && unlinks).then_some(name.as_str())
+    })
+}
+
+/// The declared roles of `entry` other than `but` that have a leave form ([`role_leave`]): each as (role, its leave).
+pub fn roles_left_by<'a>(entry: &'a Value, but: &str) -> Vec<(&'a str, &'a str)> {
+    entry
+        .get("roles")
+        .and_then(Value::obj)
+        .unwrap_or(&[])
+        .iter()
+        .map(|(r, _)| r.as_str())
+        .filter(|r| *r != but && declared_role(entry, r))
+        .filter_map(|r| Some((r, role_leave(entry, r)?)))
+        .collect()
+}
+
+/// A member's change of place at one thing, as one act (#8012): `steps` and `effects` are the bound form that takes
+/// the new place ([`role_taken`]), and `leave` the leave form of the place the actor holds there now
+/// ([`role_leave`]). The leave's steps go first (a seated member rises) and its effects before the new place's, so
+/// all are written in the one part a form's effects are written in, at the form's end: the actor holds its old place
+/// until it holds the new one, and is a member of neither at no instant. A form that never ends (refused, no way
+/// there, stopped) changes nothing, and the old place is still its own. The leave's "stays where it is"
+/// ([`Effect::Here`]) is not kept: where the body ends is the new place's to say.
+pub fn change_place(
+    entry: &Value,
+    leave: &str,
+    steps: &mut Vec<Step>,
+    effects: &mut Vec<Effect>,
+) -> Result<(), Refusal> {
+    let mut first = bind(entry, leave)?;
+    let mut out = bind_effects_args(entry, leave, &Args::new())?;
+    out.retain(|e| !matches!(e, Effect::Here));
+    first.append(steps);
+    out.append(effects);
+    *steps = first;
+    *effects = out;
+    Ok(())
+}
+
 /// How near the thing a role's join is done from, µm (#7914): `form` links the actor by a role of `entry` whose places
 /// are near the thing and in no slot of its own (`places: {"in": "here", "within_mm"}`, a member who stays where it
 /// is), and has no walk, sit or lie of its own: the role's `within_mm`. None for any other form, whose own steps say

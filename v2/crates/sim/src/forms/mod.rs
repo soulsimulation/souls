@@ -2312,7 +2312,11 @@ impl Forms {
                     crate::reach::approach_argument(&mut steps, t);
                 }
                 Self::to_role_place(w, body, node, entry, form, &mut steps);
-                Ok((steps, form_runner::bind_effects_args(entry, form, args)?))
+                let mut effects = form_runner::bind_effects_args(entry, form, args)?;
+                if let Some(leave) = place_held(w.tree, body, node, entry, form) {
+                    form_runner::change_place(entry, leave, &mut steps, &mut effects)?;
+                }
+                Ok((steps, effects))
             }
         };
         let known =
@@ -3996,6 +4000,37 @@ pub fn may(
             refuse("not-permitted", format!("who may: {words}"))
         }
     }
+}
+
+/// The leave form of the place `body` (or its Soul) holds at `node` now, when form `form` of `entry` takes another
+/// place there (#8012, [`form_runner::role_taken`]): a member of one role at a thing that asks for another role
+/// there changes place in one act ([`form_runner::change_place`]), with no leave of its own first. None when the form
+/// takes no role, or the actor holds no other role there that has a leave form (it joins as before).
+pub fn place_held<'a>(
+    tree: &Tree,
+    body: Id,
+    node: Id,
+    entry: &'a replica::rules::json::Value,
+    form: &str,
+) -> Option<&'a str> {
+    let taken = form_runner::role_taken(entry, form)?;
+    let kind = entry
+        .get("kind")
+        .and_then(replica::rules::json::Value::str)?;
+    let soul = tree
+        .links_at(body)
+        .iter()
+        .find(|e| tree.ty(e).as_str() == BODY_OF)
+        .map(|e| e.other);
+    form_runner::roles_left_by(entry, taken)
+        .into_iter()
+        .find(|(role, _)| {
+            let ty = audience::link_type(kind, role);
+            tree.links_at(node)
+                .iter()
+                .any(|e| tree.ty(e).as_str() == ty && (e.other == body || Some(e.other) == soul))
+        })
+        .map(|(_, leave)| leave)
 }
 
 /// `body` sits in `node`'s drive seat (SA-F14, E10): its entry's `vehicle.drive` names one body slot, and a body held
