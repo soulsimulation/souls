@@ -217,8 +217,8 @@ pub struct Rise {
 }
 
 impl Rise {
-    /// The seat its rise is searched from.
-    pub fn seat(&self) -> PlaceAt {
+    /// The place its rise is searched from.
+    pub fn place_at(&self) -> PlaceAt {
         PlaceAt {
             thing: self.thing,
             place: replica::moves::Place {

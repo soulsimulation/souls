@@ -4547,7 +4547,7 @@ fn i8000_a_held_body_s_rise_is_the_seat_s_own() {
             )
             .remove(0)
             .1;
-        r.expect("into the seat");
+        r.expect("into the place");
         run_near_until(&mut w, i64::MAX);
         let build = w.c.build(b).expect("a build");
         let rise = w.slots.rise_of(b, build).expect("held in a place");
@@ -4568,7 +4568,7 @@ fn i8000_a_held_body_s_rise_is_the_seat_s_own() {
             node: at.floor,
             slot: None,
         };
-        let ours = super::rise_search(&rise.seat(), rise.bound, &|p| {
+        let ours = super::rise_search(&rise.place_at(), rise.bound, &|p| {
             floor.place_built(b, frame, p, at.facing, build).is_ok()
         })
         .expect("searched");

@@ -134,7 +134,7 @@ impl Sides {
     /// off a standing place keeps to a way out; a seated body is stood on its exit whatever lies between (#7647), so
     /// its exit is judged by the point alone. Each point is asked at its floor's height under the place.
     fn rise_exit(&self, side: &Side, r: &Rise, has: Mask, line: bool) -> bool {
-        let seat = r.seat();
+        let from = r.place_at();
         let base = r.point.y - r.height;
         let holds = |p: Vec3| {
             side.map
@@ -142,7 +142,7 @@ impl Sides {
                 .is_some_and(|q| side.out(q, has))
                 && !(line && r.stood && self.crosses_new(r, p))
         };
-        rise_search(&seat, r.bound, &holds).is_ok_and(|f| f.is_some())
+        rise_search(&from, r.bound, &holds).is_ok_and(|f| f.is_some())
     }
 
     /// Whether the step from rise `r`'s place to `to` (its floor's frame) meets a box the change newly stands, by the
