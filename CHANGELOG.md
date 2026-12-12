@@ -6,6 +6,23 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.177 (2026-12-12)
+
+### Features
+
+- The page draws a carried part's hands where the world publishes its contacts; its own raise rule is gone.
+
+### Fixes
+
+- Two Souls carrying a load that meets something stop together with it: the far hand never runs on ahead of what it holds.
+- A crew turning a carried part no longer walks round into someone standing in its way: the turn waits, refused as "way occupied", and goes ahead once they step aside.
+- A release no longer holds Eden back over a rehearsal that fed recorded intents out of order, and a rehearsal that does fail names the intent it never heard end.
+- Worlds serve the Soul client 0.6.16: a Soul that joins a world-run activity sees that activity as the one it is in, and its leave stays pending until the world answers.
+
+### Performance
+
+- Every world's live view, not only Eden's, now reaches its watchers through the CDN from their first visit, so a busy created world no longer loads the host per viewer.
+
 ## 0.176 (2026-12-12)
 
 ### Features
