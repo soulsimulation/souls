@@ -20,11 +20,29 @@ export function pageTextHits(text, hostname) {
   return hits;
 }
 
-/** Runs in the page: what is painted as text, including fields' values, which innerText leaves out. */
-export const readPageText = () => ({
-  hostname: location.hostname,
-  text: [document.body?.innerText ?? '', ...[...document.querySelectorAll('input,textarea')].filter(e => e.checkVisibility()).map(e => e.value)].join('\n'),
-});
+/** Runs in the page: the text a viewer can see, including fields' values, which innerText leaves out. A piece of text
+ *  counts when it is rendered (its element passes checkVisibility: not display:none, not visibility:hidden) and any of
+ *  its boxes lies in the viewport, which is what a take records. So the off-screen line for agents (index.html's
+ *  #for-agents, at x = -10000, which prints the world's address) is not read, and anything drawn is read as before:
+ *  text clipped inside the viewport (overflow, a 1px box) or at opacity 0 still counts, which errs towards a hit.
+ *  Self-contained: Playwright sends it to the page as source. */
+export const readPageText = () => {
+  const w = innerWidth, h = innerHeight;
+  const inView = (rects) => [...rects].some(r => r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < w && r.top < h);
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true });
+  const parts = [], range = document.createRange();
+  const walk = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const el = n.parentElement;
+    if (!el || !shown(el)) continue;
+    if (!n.data.trim()) { parts.push(' '); continue; }   // spacing between inline pieces; nothing to see in it
+    range.selectNodeContents(n);
+    if (inView(range.getClientRects())) parts.push(n.data);
+  }
+  const fields = [...document.querySelectorAll('input,textarea,select')].filter(e => shown(e) && inView(e.getClientRects()));
+  const value = (e) => (e.tagName === 'SELECT' ? [...e.selectedOptions].map(o => o.text).join(' ') : e.value);
+  return { hostname: location.hostname, text: [parts.join('').replace(/\s+/g, ' '), ...fields.map(value)].join('\n') };
+};
 
 /** Polls `read` from now until stop(), which reads once more and returns the sidecar's `privacy` record. `sinceSec()` is
  *  the take's clock. A take with no good read is a hit of kind `not-watched`: nobody looked, so nothing is known. */
