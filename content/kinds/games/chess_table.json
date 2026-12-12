@@ -176,8 +176,8 @@
     }
   },
   "roles": {
-    "white": {"need": "required", "open": true, "places": {"in": "this", "slots": ["white_seat"], "posture": "sit"}},
-    "black": {"need": "required", "open": true, "places": {"in": "this", "slots": ["black_seat"], "posture": "sit"}}
+    "white": {"need": "required", "open": true, "turn": {"field": "turn"}, "places": {"in": "this", "slots": ["white_seat"], "posture": "sit"}},
+    "black": {"need": "required", "open": true, "turn": {"field": "turn"}, "places": {"in": "this", "slots": ["black_seat"], "posture": "sit"}}
   },
   "motion": {"how": "pushed_by_one"},
   "loose": {"ever": true},
