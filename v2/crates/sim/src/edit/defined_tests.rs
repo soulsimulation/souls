@@ -979,3 +979,144 @@ fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
         "the fountain's level, full and running down from the make"
     );
 }
+
+/// #7748: a Soul puts two cloths on one line whose slot names three places and hangs what it holds: they stand at its
+/// first two places, apart, each turned a quarter about its width (its depth down) and hung below its place (the world's one choice,
+/// `ground::scene::slot_spot`); with every place taken the next put is refused `slot-occupied`.
+#[test]
+fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
+    use crate::forms::amounts::{Cx, View};
+    use replica::effects::{Body, Cause, Effect, Envelope, Rest, TransferRec};
+    use skills::form_runner::{Effect as Bound, Of};
+    let mut w = W::new();
+    let (_, cloth) = w
+        .define(
+            1,
+            r#"{"format":"souls-entry/1","kind":"gene:cloth","owner":"thing"}"#,
+        )
+        .expect("a cloth");
+    let room = w.room;
+    let mm = |v: i64| match u64::try_from(v) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(v.unsigned_abs() - 1),
+    };
+    // Slot 1 at 1.5 m holds two, hangs what it holds by its depth 150 mm below its places, which are 1794 mm up,
+    // 1200 mm apart.
+    let line = Value::Array(vec![Value::Array(
+        [1, 0, 1500, 0, 0, 2, 150, 0, -600, 1794, 0, 600, 1794, 0]
+            .map(mm)
+            .to_vec(),
+    )]);
+    let names = w
+        .edit(vec![
+            place(
+                1,
+                &full(&cloth),
+                Ref::Node(room),
+                BTreeMap::from([(13, line)]),
+            ),
+            place(2, &full(&cloth), Ref::Node(room), BTreeMap::new()),
+            place(3, &full(&cloth), Ref::Node(room), BTreeMap::new()),
+            place(4, &full(&cloth), Ref::Node(room), BTreeMap::new()),
+        ])
+        .expect("placed");
+    let rope = names[&1];
+    let limits = crate::forms::amounts::Limits::default();
+    let mut minter = Minter::new(Scope([0x3b; 16]));
+    // What is written this tick, as the world's view of it reads it (`View::out`).
+    let written = |out: &[crate::slots::Entry]| -> Vec<Effect> {
+        out.iter()
+            .map(|(node, audience, body)| Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: *audience,
+                    node: *node,
+                },
+                body: body.clone(),
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect()
+    };
+    let put = |thing: Id, out: &[Effect], minter: &mut Minter| {
+        let cx = Cx {
+            view: View {
+                tree: w.live.tree(),
+                out,
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&w.header),
+            body: room,
+            soul: room,
+            hands: &[],
+            controller: &crate::controller::Controller::new(),
+            node: rope,
+            reserved: &[],
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
+        };
+        cx.entries(
+            minter,
+            &Bound::Put {
+                what: Of::Node(thing),
+                slot: 1,
+                on: None,
+            },
+        )
+    };
+    let landed = |out: &[crate::slots::Entry]| {
+        out.iter()
+            .find_map(|e| match &e.2 {
+                Body::Transfer(TransferRec::Leave { pose, .. }) => Some(*pose),
+                _ => None,
+            })
+            .expect("a leave")
+    };
+    let mut out = put(names[&2], &[], &mut minter).expect("the first on the line");
+    let first = landed(&out);
+    out.extend(put(names[&3], &written(&out), &mut minter).expect("the second on the line"));
+    let second = landed(&out[2..]);
+    assert_eq!(first.position, Vec3::new(-600_000, 144_000, 0));
+    assert_eq!(second.position, Vec3::new(600_000, 144_000, 0));
+    let hung = first
+        .orientation
+        .rotate(Vec3::new(0, 0, 150_000))
+        .expect("turned");
+    assert!(hung.y.abs() > 149_000 && hung.z.abs() < 1_000, "{hung:?}");
+    let no = put(names[&4], &written(&out), &mut minter).expect_err("every place taken");
+    assert_eq!(no.name, "slot-occupied", "{}", no.detail);
+    // A holder a creator stood at a spot of its own counts too: with the first at a place and the second elsewhere in
+    // the slot, the line holds as many as it has places, and the next put is refused, never put at the free place.
+    let mut elsewhere = out[..2].to_vec();
+    elsewhere.extend(out[2..].iter().cloned().map(|(n, a, b)| match b {
+        Body::Transfer(TransferRec::Leave {
+            transfer,
+            node,
+            lineage,
+            zone,
+            pose,
+        }) => (
+            n,
+            a,
+            Body::Transfer(TransferRec::Leave {
+                transfer,
+                node,
+                lineage,
+                zone,
+                pose: replica::pose::Pose {
+                    position: Vec3::new(5_000, 0, 0),
+                    ..pose
+                },
+            }),
+        ),
+        other => (n, a, other),
+    }));
+    let full = put(names[&4], &written(&elsewhere), &mut minter).expect_err("as many as places");
+    assert_eq!(full.name, "slot-occupied", "{}", full.detail);
+}

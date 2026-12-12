@@ -711,6 +711,29 @@ pub fn standing_reach(build: Build) -> i64 {
         .unwrap_or(i64::MAX)
 }
 
+/// The standing-height admission shared by a slot take and template audits. `holds` contains only a line the
+/// caller may climb from its floor; an empty line judges the seat itself. Passing a possible line in an audit is a
+/// lower bound: refusal proves the seat unreachable even if that line were usable, but success does not prove it.
+pub fn check_place_reach(thing: Id, height: i64, holds: &[Vec3], reach: i64) -> R<()> {
+    let height = holds
+        .iter()
+        .map(|h| height.saturating_add(h.y))
+        .min()
+        .unwrap_or(height);
+    if height > reach {
+        return refuse(
+            "place-out-of-reach",
+            format!(
+                "{}: {} µm above the floor, standing reach {} µm",
+                show(thing),
+                height,
+                reach
+            ),
+        );
+    }
+    Ok(())
+}
+
 /// A seat where it is: its thing, its kind's data, its slot's point and facing in the floor's frame (µm), and the
 /// floor's node, whose surface a body stands on to sit and is set back on.
 #[derive(Clone, Debug)]
@@ -1736,23 +1759,12 @@ impl Slots {
         // from there. From anywhere else (another frame) it is handed in as any place is, and its own height counts.
         let held_line = self.holds_of(r.thing, slot).to_vec();
         let climb = Self::hold_climb(c, at, spot, r.body, &held_line)?;
-        let height = held_line
-            .iter()
-            .filter(|_| climb.is_some())
-            .map(|h| at.place.height.saturating_add(h.y))
-            .min()
-            .unwrap_or(at.place.height);
-        if height > reach {
-            return refuse(
-                "place-out-of-reach",
-                format!(
-                    "{}: {} µm above the floor, standing reach {} µm",
-                    show(r.thing),
-                    height,
-                    reach
-                ),
-            );
-        }
+        check_place_reach(
+            r.thing,
+            at.place.height,
+            if climb.is_some() { &held_line } else { &[] },
+            reach,
+        )?;
         // A body never sits where it cannot rise (#1960): somewhere within its reach out of the seat must hold it.
         let build = c.build(r.body).ok_or_else(|| Refusal {
             name: "body-missing",
@@ -3930,6 +3942,7 @@ pub mod hands;
 pub mod holds;
 pub use hands::{
     Cx, Entry, Hand, Holding, Log, free_hands, hands, in_slot, occupies, steer, transfer,
+    transfer_at,
 };
 
 #[cfg(test)]

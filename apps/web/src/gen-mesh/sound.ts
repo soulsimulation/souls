@@ -27,9 +27,9 @@ import { kettleHeat, type WorldModel } from '@souls/world-compiler';
 import { accompanistOf, crackle, drumHits, PIANO_FADE, PIECE_COUNT, pianoEndAt, pianoNotes, pianoReadyAt, pieceNotes, recordNotes, sungNotes, type Accompanist } from '../../../../mars/viewer/app/engine-view/piano-score.ts';
 import { RADIO_STATIONS, stationEvents, TUNE, type RadioEvent } from './radio-stations.ts';
 import { makeSinger, micChain, type Singer } from './voice.ts';
-import { looks as lookTable, pickTune, tuneNotes, type Tune } from '../../../../packages/form-rules/src/looks.ts';
+import { pickTune, tuneNotes, type Tune } from '../../../../packages/form-rules/src/looks.ts';
 import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' };
-import { ambienceAt, condition, danceAudible, danceHits, endsGain, givesWay, pieceOf, tableOf, tuneEnds, distanceTo, emittersOf, exposureAt, falloff, isDanceFloor, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
+import { ambienceAt, condition, danceAudible, danceHits, endsGain, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceFloor, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
@@ -119,35 +119,37 @@ let tuneNear = false;
 /** #6484: the tune rows heard this tick (thing, row, piece, how many link ends: null when it plays at the thing) and the notes scheduled, newest last. */
 let tuneRows: { id: string; row: number; piece: string; ends: number | null; gain: number }[] = [];
 const tuneLog: { key: string; onset_us: number; midi: number }[] = [];
-const tuneEmitter = (e: Emitter) => e.spec.kind === 'music' && (e.spec.tune !== undefined || e.spec.mood !== undefined);
+// #6832: a row whose piece is a state field's (`tune_from`) is a tune too; without it a band's row was never heard
+const tuneEmitter = (e: Emitter) => e.spec.kind === 'music' && (e.spec.tune !== undefined || e.spec.mood !== undefined || e.spec.tune_from !== undefined);
 function playTunes(host: Host, x: number, y: number, z: number) {
   tuneNear = false; tuneRows = [];
   const nowS = host.worldSeconds, model = host.layer.model; if (typeof nowS !== 'number' || !ctx || !master || !model) return;
-  const now = Math.round(nowS * 1e6), playing = new Set<string>(), seen = new Set<string>();
-  // #6484: a row that names a link is heard at that link's ends; a thing held by a body at such an end gives way to it
-  const E = linkEnds(), things = [...new Set(objects.filter(tuneEmitter).map((e) => e.id.split('#')[0]))];
-  const defOf = (id: string) => { const ent = model.entities.get(id); return ent ? model.resolvedDef(ent.def) : undefined; };
-  const ends = E ? tuneEnds(things, (id) => tableOf(defOf(id)), E) : new Set<string>();
-  for (const e of objects) {
-    const id = e.id.split('#')[0]; if (!tuneEmitter(e) || seen.has(id)) continue; seen.add(id);
-    const ent = model.entities.get(id), def = ent && model.resolvedDef(ent.def); if (!ent || !def) continue;
-    const state = { ...e.state, ...ent.state } as Record<string, boolean | number | string>, yields = !!E && givesWay(id, ends, E);
-    const values = (f: string) => (def.state as Record<string, { values?: string[] }> | undefined)?.[f]?.values;
-    for (const [i, h] of (Object.values(lookTable({ table: tableOf(def), state })).flatMap((p) => p.sounds ?? [])).entries()) {
-      if (h.sound !== 'tune' || (yields && h.link === undefined)) continue;
-      const piece = pieceOf(h, state, values, TUNES, (mood) => pickTune(TUNES, mood, id)); if (!piece) continue;
-      const at = h.link !== undefined && E ? E.ends(id, h.link) : null, radius = h.reach_mm / 1000, volume = h.volume_permille / 1000;
-      const key = `${id}:${i}`, g = endsGain(at, E!, x, y, z, radius, volume) ?? falloff(distanceTo(e, x, y, z), radius, volume); playing.add(key);
-      tuneRows.push({ id, row: i, piece: 'tune' in piece ? piece.tune.id : piece.record, ends: at?.length ?? null, gain: +g.toFixed(3) });
-      if (g <= 0.001) continue;
-      tuneNear = true;
-      const notes = 'tune' in piece ? tuneNotes(piece.tune, now - 50000, now + TUNE_AHEAD * 1e6)
-        : recordNotes(piece.list, piece.record, nowS - 0.05, nowS + TUNE_AHEAD).map((n) => ({ onset_us: Math.round(n.t * 1e6), midi: n.midi }));
-      for (const n of notes) {
-        const k = `${key}:${n.onset_us}:${n.midi}`; if (tuneDone.has(k)) continue; tuneDone.set(k, n.onset_us);
-        const at = audioNow + Math.max(0, (n.onset_us - now) / 1e6); tuneQueued.add(key, at, pianoKey(ctx, master, at, n.midi, g * 0.4));
-        tuneLog.push({ key, onset_us: n.onset_us, midi: n.midi }); if (tuneLog.length > 400) tuneLog.splice(0, tuneLog.length - 400);
-      }
+  const now = Math.round(nowS * 1e6), playing = new Set<string>();
+  // #6484: a row that names a link is heard at that link's ends; a thing held by a body at such an end gives way to it.
+  // #6832: a thing's rows and state are the world's (its kind's published entry, its node's fields) wherever the page
+  // knows them, whatever draws it (a library def or a model carries none); else its def's, as an old-engine world's are.
+  const E = linkEnds(), drawn = new Map<string, Emitter>(), published = new Map<string, Published | null>();
+  for (const e of objects) { const id = e.id.split('#')[0]; if (tuneEmitter(e) && !drawn.has(id)) drawn.set(id, e); }
+  const world = (id: string) => { if (!published.has(id)) published.set(id, E?.looks?.(id) ?? null); return published.get(id)!; };
+  const sounder = (id: string): Sounder | null => {
+    const w = world(id); if (w) return w;
+    const e = drawn.get(id), ent = model.entities.get(id), def = ent && model.resolvedDef(ent.def); if (!e || !ent || !def) return null;
+    return { table: tableOf(def), state: { ...e.state, ...ent.state } as Record<string, boolean | number | string>, values: (f) => (def.state as Record<string, { values?: string[] }> | undefined)?.[f]?.values };
+  };
+  for (const { id, row: i, heard: h, piece } of tunesNow([...drawn.keys(), ...(E?.sounders?.() ?? [])], sounder, E, TUNES, (mood, id) => pickTune(TUNES, mood, id))) {
+    const w = world(id), e = drawn.get(id);
+    const at = h.link !== undefined && E ? E.ends(id, h.link) : null, radius = h.reach_mm / 1000, volume = h.volume_permille / 1000;
+    const here = w?.at ? falloff(Math.hypot(w.at[0] - x, w.at[1] - y, w.at[2] - z), radius, volume) : e ? falloff(distanceTo(e, x, y, z), radius, volume) : 0;
+    const key = `${id}:${i}`, g = endsGain(at, E!, x, y, z, radius, volume) ?? here; playing.add(key);
+    tuneRows.push({ id, row: i, piece: 'tune' in piece ? piece.tune.id : piece.record, ends: at?.length ?? null, gain: +g.toFixed(3) });
+    if (g <= 0.001) continue;
+    tuneNear = true;
+    const notes = 'tune' in piece ? tuneNotes(piece.tune, now - 50000, now + TUNE_AHEAD * 1e6)
+      : recordNotes(piece.list, piece.record, nowS - 0.05, nowS + TUNE_AHEAD).map((n) => ({ onset_us: Math.round(n.t * 1e6), midi: n.midi }));
+    for (const n of notes) {
+      const k = `${key}:${n.onset_us}:${n.midi}`; if (tuneDone.has(k)) continue; tuneDone.set(k, n.onset_us);
+      const at = audioNow + Math.max(0, (n.onset_us - now) / 1e6); tuneQueued.add(key, at, pianoKey(ctx, master, at, n.midi, g * 0.4));
+      tuneLog.push({ key, onset_us: n.onset_us, midi: n.midi }); if (tuneLog.length > 400) tuneLog.splice(0, tuneLog.length - 400);
     }
   }
   for (const o of tuneQueued.settle(audioNow, playing)) o.disconnect();

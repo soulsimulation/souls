@@ -80,7 +80,7 @@ export const STARTS = Object.freeze(['act', 'timer']);
 export const ARG_TYPES = Object.freeze(['slot', 'part', 'thing', 'text', 'duration', 'count', 'field', 'value', 'placement']);
 export const CHOICE_TYPES = Object.freeze(['field', 'value']);
 /** A described target: one closed list with Engine v2 E2 (#2709): a candidate set, an anchor, an order and a rank. */
-export const SELECT = Object.freeze({of: ['things', 'free_slots'], in: ['this', 'here', 'parent'], anchor: ['me', 'this'], order: ['nearest', 'furthest']});
+export const SELECT = Object.freeze({of: ['things', 'free_slots'], in: ['this', 'here', 'parent', 'held'], anchor: ['me', 'this'], order: ['nearest', 'furthest']});
 /** The closed lists. Each grows only with the task that first needs a new member. */
 /** `sum`: the sum of two or more int fields of this kind, such as a well whose portions are kept in two fields. `any`: at
  *  least one of two or more fields of this kind is `not` a value, such as sand that is not yet smooth everywhere. `moves`: the
@@ -129,6 +129,13 @@ const ID_TYPES = new Set(['soul', 'body', 'id', 'node', 'ref', 'thing']);
 const TICK = /(?:^|[_\W])[Tt]icks?(?:$|[_\W])|[a-z]Ticks?\b/;
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isInt = v => Number.isSafeInteger(v);
+
+// Match the native point reader; authoring numbers also retain the format's safe-integer rule.
+function handOffsets(pair) {
+  if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(v => Array.isArray(v) && v.length === 3)) return false;
+  const coordinate = n => isInt(n) && BigInt(n) * 1000n >= -(1n << 63n) && BigInt(n) * 1000n < (1n << 63n);
+  return pair.every(v => v.every(coordinate)) && pair[0].every((n, axis) => n === -pair[1][axis]);
+}
 
 /** Parse an entry's text. JSON.parse would turn `1.0` into 1, so the source of every number is read too. */
 export function parseEntry(text) {
@@ -205,11 +212,12 @@ export function validateEntry(entry) {
   for (const [name, pt] of Object.entries(points)) {
     const p = `points.${name}`;
     if (!isObj(pt)) { err(p, 'a point is an object'); continue; }
-    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace'], p, err);
+    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace', 'hand_offsets_mm'], p, err);
     if (!POINT_ROLES.includes(pt.role)) err(`${p}.role`, `must be one of ${POINT_ROLES.join(', ')}`);
     for (const k of ['connector', 'mates']) if ((pt.role === 'joint') !== (typeof pt[k] === 'string' && IDENT.test(pt[k]))) err(`${p}.${k}`, 'a joint point, and only one, names its connector kind and the kind it mates with, lower_snake_case');
     vec(pt.at_mm, `${p}.at_mm`, err);
     if (pt.yaw_mdeg !== undefined && !isInt(pt.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
+    if (pt.hand_offsets_mm !== undefined && (pt.role !== 'grip' || !handOffsets(pt.hand_offsets_mm))) err(`${p}.hand_offsets_mm`, 'grip only: two centered three-integer vectors in millimetres convertible to signed 64-bit micrometres');
     // E101.1: the brace a join point counts toward, the kind's own name for it (a rack frame's two posts)
     if (pt.brace !== undefined && pt.role !== 'joint') err(`${p}.brace`, 'a brace is named on a joint point only: the brace a join there counts toward');
     else if (pt.brace !== undefined && !(typeof pt.brace === 'string' && IDENT.test(pt.brace))) err(`${p}.brace`, 'the brace\'s name, lower_snake_case');
@@ -220,7 +228,7 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
@@ -259,6 +267,17 @@ export function validateEntry(entry) {
       const reached = (q) => feet.some(f => q[1] - f[1] >= GRIP_BAND_MM[0] && q[1] - f[1] <= GRIP_BAND_MM[1] && Math.hypot(q[0] - f[0], q[2] - f[2]) <= GRIP_REACH_MM);
       if (ok && s.grips_mm.every(clear) && !s.grips_mm.every(reached)) err(`${p}.grips_mm`, `out of reach: each grip ${GRIP_BAND_MM[0]} to ${GRIP_BAND_MM[1]} mm above a point the feet take (the stand point, each hold, the slot's point) and within ${GRIP_REACH_MM} mm across of it`);
     }
+    // #7748: a thing slot of several names a place for each, so what it holds is drawn apart, never in one point
+    // (replica::kinds::defined::slot_places). A slot of one needs none; one of several with a point and none is refused.
+    if (s.admits === 'thing' && isInt(s.most) && s.most > 1 && Array.isArray(s.at_mm) && s.places_mm === undefined) err(`${p}.places_mm`, `kind.slot-one-point: it admits ${s.most} things at one point; name a place for each, [x, y, z] in whole millimetres, ${s.most} of them`);
+    if (s.places_mm !== undefined) {
+      const isPt = (h) => Array.isArray(h) && h.length === 3 && h.every(isInt);
+      const ok = s.admits === 'thing' && isInt(s.most) && s.most > 1 && Array.isArray(s.places_mm) && s.places_mm.length === s.most && s.places_mm.every(isPt);
+      const apart = ok && new Set(s.places_mm.map(q => q.join())).size === s.most;
+      if (!ok || !apart) err(`${p}.places_mm`, `kind.slot-places: a thing slot of several only: one place for each thing it admits (${s.most}), each [x, y, z] in whole millimetres, no two the same`);
+    }
+    // #7748: a thing held in it hangs from its place (a cloth on a line): its long side down, its top edge at the place
+    if (s.hang !== undefined && !(s.hang === true && s.admits === 'thing' && Array.isArray(s.fits_mm))) err(`${p}.hang`, 'kind.slot-hang: a thing slot with fits_mm only: true when what it holds hangs from its place, its top edge there, the longer of the width and depth it fits hanging down');
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
   rows(slots, err);
@@ -726,7 +745,8 @@ export function joinErrors(entry, kinds) {
 function places(entry, points, slots, err) {
   const b = entry.geometry?.bounds_mm;
   const named = [...Object.entries(points).map(([n, v]) => [`points.${n}`, v.at_mm, v.role === 'stand' ? STAND_MARGIN_MM : POINT_MARGIN_MM]),
-    ...Object.entries(slots).map(([n, v]) => [`slots.${n}`, v?.at_mm, POINT_MARGIN_MM])];
+    ...Object.entries(slots).map(([n, v]) => [`slots.${n}`, v?.at_mm, POINT_MARGIN_MM]),
+    ...Object.entries(slots).flatMap(([n, v]) => (Array.isArray(v?.places_mm) ? v.places_mm : []).map((q, k) => [`slots.${n}.places_mm.${k}`, q, POINT_MARGIN_MM]))];
   if (!Array.isArray(b) || b.length !== 3 || !b.every(isInt)) {
     if (Object.values(points).some(v => isObj(v) && v.role !== 'stand') || Object.keys(slots).length) err('geometry.bounds_mm', 'a point or a slot is declared; say the bounds it lies within');
     return;
@@ -735,7 +755,7 @@ function places(entry, points, slots, err) {
   for (const [path, at, margin] of named) {
     if (!Array.isArray(at) || at.length !== 3 || !at.every(isInt)) continue;
     const axis = at.findIndex((v, i) => v < lo[i] - margin || v > hi[i] + margin);
-    if (axis >= 0) err(`${path}.at_mm`, `${'xyz'[axis]} = ${at[axis]} mm is more than ${margin} mm outside the thing's bounds (${lo[axis]} to ${hi[axis]} mm on ${'xyz'[axis]}, in its own frame)`);
+    if (axis >= 0) err(path.includes('.places_mm.') ? path : `${path}.at_mm`, `${'xyz'[axis]} = ${at[axis]} mm is more than ${margin} mm outside the thing's bounds (${lo[axis]} to ${hi[axis]} mm on ${'xyz'[axis]}, in its own frame)`);
   }
 }
 
@@ -1423,7 +1443,8 @@ function select(s, path, err) {
   if (!isObj(s)) { err(path, 'a selector is an object'); return; }
   only(s, ['of', 'kind', 'in', 'anchor', 'order', 'rank'], path, err);
   for (const k of Object.keys(SELECT)) if (!SELECT[k].includes(s[k])) err(`${path}.${k}`, `one of ${SELECT[k].join(', ')}`);
-  if (s.kind !== undefined && !(typeof s.kind === 'string' && KIND.test(s.kind))) err(`${path}.kind`, 'a kind, "namespace:name"');
+  const kinds = Array.isArray(s.kind) ? s.kind : [s.kind];
+  if (s.kind !== undefined && !(kinds.length > 0 && kinds.every((k) => typeof k === 'string' && KIND.test(k)) && new Set(kinds).size === kinds.length)) err(`${path}.kind`, 'a kind, "namespace:name", or a list of different kinds');
   if (!(s.rank === 'last' || (isInt(s.rank) && s.rank > 0))) err(`${path}.rank`, 'a whole number from 1, or "last"');
 }
 

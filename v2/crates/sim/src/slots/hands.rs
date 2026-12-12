@@ -180,6 +180,18 @@ pub type Entry = (Id, Audience, Body);
 /// The transfer of `thing` (whose audience is `audience`) into `to`, any parent and slot: T1's leave, written by the
 /// thing's entry, and the arrive, written by the new parent's, under the one id `transfer`, inside this zone.
 pub fn transfer(header: &Header, thing: Id, audience: Audience, to: Frame, id: Id) -> [Entry; 2] {
+    transfer_at(header, thing, audience, arrival(to), id)
+}
+
+/// A transfer of `thing` to its own pose `pose` in the frame it names (#7748: a slot's free place, [`crate::ground::scene::slot_spot`]).
+pub fn transfer_at(
+    header: &Header,
+    thing: Id,
+    audience: Audience,
+    pose: Pose,
+    id: Id,
+) -> [Entry; 2] {
+    let to = pose.frame;
     [
         (
             thing,
@@ -189,7 +201,7 @@ pub fn transfer(header: &Header, thing: Id, audience: Audience, to: Frame, id: I
                 node: thing,
                 lineage: header.lineage,
                 zone: header.zone,
-                pose: arrival(to),
+                pose,
             }),
         ),
         (

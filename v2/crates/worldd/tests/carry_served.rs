@@ -1705,24 +1705,20 @@ fn six_grips(d: &Path) {
     let json::Value::Obj(top) = &mut e else {
         panic!("an entry")
     };
-    let num = |v: i64| json::Value::Int(i128::from(v));
     for (k, v) in top.iter_mut() {
         if k == "points" {
             let json::Value::Obj(points) = v else {
                 panic!("points")
             };
+            let grips: Vec<_> = points
+                .iter()
+                .filter(|(_, p)| p.get("role").and_then(json::Value::str) == Some("grip"))
+                .map(|(_, p)| p.clone())
+                .collect();
+            assert_eq!(grips.len(), 6, "six authored carrier grips");
             points.retain(|(_, p)| p.get("role").and_then(json::Value::str) != Some("grip"));
-            for (n, y) in [300, 1399, 2498, 3598, 4697, 5796].iter().enumerate() {
-                points.push((
-                    format!("grip_{n}"),
-                    json::Value::Obj(vec![
-                        ("role".into(), json::Value::s("grip")),
-                        (
-                            "at_mm".into(),
-                            json::Value::Arr([0, *y, 0].map(num).to_vec()),
-                        ),
-                    ]),
-                ));
+            for (n, grip) in grips.into_iter().enumerate() {
+                points.push((format!("grip_{n}"), grip));
             }
         }
     }

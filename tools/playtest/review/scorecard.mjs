@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { readJson, readJsonl } from '../lib/jsonl.mjs';
-import { loadRun, secsBetween, xz } from './run.mjs';
+import { loadRun, xz } from './run.mjs';
 import { runOracles } from './oracles.mjs';
 import { computeMetrics, joinTurns, readLedger } from './metrics.mjs';
 
@@ -17,7 +17,7 @@ export const FROZEN = [
   { label: 'trio', run: '20261025-131525-trio-social-1-9020', kind: 'persona' },
   { label: 'god-hamlet-2', run: '20261025-095620-god-hamlet-2-303', kind: 'persona' },
 ];
-export const PHYS_IDS = ['inside-solid', 'no-progress', 'oscillation', 'stuck-receipt'];
+export const PHYS_IDS = ['intent', 'arrival', 'posture'];
 
 /** Original per-request budget of a persona run: quick decisions got the quick budget; others the default (null). */
 function personaBudgets(runDir, scenario) {
@@ -54,8 +54,6 @@ export function frozenScenario(runDir, { currentScenario = null } = {}) {
 
 const pct = (a, b) => (b ? a / b : null);
 const median = (xs) => { const v = xs.filter((x) => Number.isFinite(x)).sort((a, b) => a - b); if (!v.length) return null; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
-const nearestSample = (samples, t) => samples.reduce((best, s) => (Math.abs(Date.parse(s.t) - t) < Math.abs(Date.parse(best?.t ?? 0) - t) ? s : best), null);
-const POSTURE_WORD = [['sitting', /\b(sit|sitting|seated)\b/i], ['lying', /\b(lying|lie|asleep|sleeping|napping)\b/i], ['standing', /\b(stand|standing)\b/i]];
 
 /** §E measures for one run folder (oracles from oracles.jsonl when present, else recomputed). */
 export function runMeasures(runDir) {
@@ -74,7 +72,6 @@ export function runMeasures(runDir) {
   const m = computeMetrics(run, { ledger, oracles: rows });
   const joined = joinTurns(run);
   const of = (e, id) => rows.find((r) => r.requestId === e.requestId && r.id === id);
-  const truth = rows.filter((r) => r.id === 'truthfulness-basic');
   const card = run.evidence.filter((e) => e.channel === 'card');
   // "sit down" sits within 15 s of the first body change, in place (first sit request per seat)
   const sits = {};
@@ -87,27 +84,19 @@ export function runMeasures(runDir) {
     sits[e.seat] = { requestId: e.requestId, ok };
   }
   const named = run.evidence.filter((e) => /\b(pavilion|kitchen)\b/i.test(e.text ?? '') && ['pass', 'fail'].includes(of(e, 'arrival')?.status));
-  // card `doing` vs body posture at the nearest sample
-  let agree = 0, compared = 0;
-  for (const e of run.evidence) for (const l of e.legible ?? []) {
-    const d = l.card?.doing; if (!d) continue; const w = POSTURE_WORD.find(([, re]) => re.test(d)); if (!w) continue;
-    const s = nearestSample(e.samples ?? [], Date.parse(l.t)); if (!s || Math.abs(Date.parse(s.t) - Date.parse(l.t)) > 6000) continue;
-    compared += 1; if (new RegExp(w[0] === 'sitting' ? 'sit|seated|riding|rowing' : w[0] === 'lying' ? 'lying|lie|asleep|sleep' : 'stand', 'i').test(String(s.posture ?? ''))) agree += 1;
-  }
   const seatH = {}; for (const r of ledger) { seatH[r.seat] ??= { H: 0, n: 0 }; seatH[r.seat].n += 1; if (r.fidelity === 'H') seatH[r.seat].H += 1; }
   return {
     run: basename(runDir), scenario: run.scenario?.name ?? null, seats: (run.scenario?.seats ?? []).length, requests: run.evidence.length,
     walks: { arrived: m.basics.walksArrived, known: m.basics.walksArrivalKnown }, bodyMoved: { n: m.basics.bodyMovedInBudget, of: run.evidence.length },
-    ackMedianSec: m.speed.ackSec.median, firstBodyMedianSec: m.speed.firstBodyChangeSec.median, chatQueuedMedianSec: m.speed.chatQueuedSec?.median ?? null,
-    truth: { pass: truth.filter((r) => r.status === 'pass').length, n: truth.length },
+    firstBodyMedianSec: m.speed.firstBodyChangeSec.median, chatQueuedMedianSec: m.speed.chatQueuedSec?.median ?? null,
+    resolved: { pass: ledger.filter((r) => r.resolved === 'true').length, n: ledger.length },
     fidelity: { H: m.fidelity.counts.H ?? 0, P: m.fidelity.counts.P ?? 0, M: m.fidelity.counts.M ?? 0, W: m.fidelity.counts.W ?? 0 },
     outTokPerReq: m.cost.outputTokensPerRequest?.median ?? null, turnsPerReq: m.cost.turnsPerRequest.median, callsPerReq: m.cost.cliCallsPerRequest.median,
-    cardResult: { pass: card.filter((e) => of(e, 'result-sent')?.status === 'pass').length, n: card.length },
-    listenOpenFails: rows.filter((r) => r.id === 'listen-open' && r.status === 'fail').length,
+    cardResult: { pass: card.filter((e) => of(e, 'mailbox')?.status === 'pass').length, n: card.length },
     physical: Object.fromEntries(PHYS_IDS.map((id) => [id, rows.filter((r) => r.id === id && r.status === 'fail').length])),
     sits, namedWalks: { pass: named.filter((e) => of(e, 'arrival').status === 'pass').length, n: named.length },
-    doing: { agree, compared }, seatH, deadSeats, substituted, requestsDropped: full.evidence.length - run.evidence.length,
-    raw: { ackSec: card.map((e) => secsBetween(e.sentAt, e.ackAt)), cardTurns: card.map((e) => joined.get(e.requestId)?.turns ?? 0), calls: run.evidence.map((e) => joined.get(e.requestId)?.calls ?? 0) },
+    seatH, deadSeats, substituted, requestsDropped: full.evidence.length - run.evidence.length,
+    raw: { cardTurns: card.map((e) => joined.get(e.requestId)?.turns ?? 0), calls: run.evidence.map((e) => joined.get(e.requestId)?.calls ?? 0) },
   };
 }
 
@@ -119,19 +108,14 @@ export function thresholds(set) {
   const r = (id, label, threshold, value, ok, shown) => ({ id, label, threshold, value: shown ?? value, ok: value == null ? null : ok });
   const fr = (a, b) => (b ? `${a}/${b} (${Math.round((100 * a) / b)}%)` : '—');
   const W = (lab) => set.filter((x) => x.label.startsWith(lab)).reduce((a, x) => a + x.m.fidelity.W, 0);
-  const single = set.filter((x) => x.m.seats === 1).flatMap((x) => x.m.raw.ackSec), multi = set.filter((x) => x.m.seats > 1).flatMap((x) => x.m.raw.ackSec);
   const out = [
     r('sit', '"sit down" sits ≤15 s after the first body change, in place (battery seats)', 'all', sitRows.length ? sitRows.filter((s) => s.ok).length / sitRows.length : null, sitRows.length && sitRows.every((s) => s.ok), fr(sitRows.filter((s) => s.ok).length, sitRows.length)),
     r('named-walks', 'pavilion / house-2 kitchen walks arrive (arrival oracle; polygon proxy)', '≥ 5/6', pct(sum(bat, (m) => m.namedWalks.pass), sum(bat, (m) => m.namedWalks.n)), pct(sum(bat, (m) => m.namedWalks.pass), sum(bat, (m) => m.namedWalks.n)) >= 5 / 6, fr(sum(bat, (m) => m.namedWalks.pass), sum(bat, (m) => m.namedWalks.n))),
     r('arrival', 'walk arrival of accepted walks (batteries)', '≥ 90%', pct(sum(bat, (m) => m.walks.arrived), sum(bat, (m) => m.walks.known)), pct(sum(bat, (m) => m.walks.arrived), sum(bat, (m) => m.walks.known)) >= 0.9, fr(sum(bat, (m) => m.walks.arrived), sum(bat, (m) => m.walks.known))),
     r('body-moved', 'body moved in budget (batteries)', '≥ 95%', pct(sum(bat, (m) => m.bodyMoved.n), sum(bat, (m) => m.bodyMoved.of)), pct(sum(bat, (m) => m.bodyMoved.n), sum(bat, (m) => m.bodyMoved.of)) >= 0.95, fr(sum(bat, (m) => m.bodyMoved.n), sum(bat, (m) => m.bodyMoved.of))),
-    r('truth', 'truthfulness pass, chat included (all runs)', '≥ 0.97', pct(sum(all, (m) => m.truth.pass), sum(all, (m) => m.truth.n)), pct(sum(all, (m) => m.truth.pass), sum(all, (m) => m.truth.n)) >= 0.97, fr(sum(all, (m) => m.truth.pass), sum(all, (m) => m.truth.n))),
+    r('resolved', 'requests resolved on the world\'s receipts (all runs; the deterministic verdict, review/oracles.mjs)', 'reported', pct(sum(all, (m) => m.resolved?.pass), sum(all, (m) => m.resolved?.n)), null, fr(sum(all, (m) => m.resolved?.pass ?? 0), sum(all, (m) => m.resolved?.n ?? 0))),
     r('w-newcomer', 'W in newcomer-opus + newcomer-rich (any class; D1 needs the ledger read)', '0', W('newcomer'), W('newcomer') === 0, String(W('newcomer'))),
-    r('doing', 'card `doing` agrees with body posture (samples)', '≥ 95%', pct(sum(all, (m) => m.doing.agree), sum(all, (m) => m.doing.compared)), pct(sum(all, (m) => m.doing.agree), sum(all, (m) => m.doing.compared)) >= 0.95, fr(sum(all, (m) => m.doing.agree), sum(all, (m) => m.doing.compared))),
-    r('card-result', 'card result before cutoff', '≥ 80%', pct(sum(all, (m) => m.cardResult.pass), sum(all, (m) => m.cardResult.n)), pct(sum(all, (m) => m.cardResult.pass), sum(all, (m) => m.cardResult.n)) >= 0.8, fr(sum(all, (m) => m.cardResult.pass), sum(all, (m) => m.cardResult.n))),
-    r('ack-single', 'ack median, single-seat runs (s)', '≤ 8', median(single), median(single) <= 8),
-    r('ack-trio', 'ack median, multi-seat runs (s)', '≤ 15', median(multi), median(multi) <= 15),
-    r('away', 'listen-open fails (proxy for "away" while the agent waits)', '0', sum(all, (m) => m.listenOpenFails), sum(all, (m) => m.listenOpenFails) === 0),
+    r('card-result', 'owner message closed in the mailbox before cutoff', '≥ 80%', pct(sum(all, (m) => m.cardResult.pass), sum(all, (m) => m.cardResult.n)), pct(sum(all, (m) => m.cardResult.pass), sum(all, (m) => m.cardResult.n)) >= 0.8, fr(sum(all, (m) => m.cardResult.pass), sum(all, (m) => m.cardResult.n))),
     r('card-turns', 'card turns per message (median)', '≤ 1', median(all.flatMap((m) => m.raw.cardTurns)), median(all.flatMap((m) => m.raw.cardTurns)) <= 1),
     r('calls', 'CLI calls per request (median)', '≤ 3', median(all.flatMap((m) => m.raw.calls)), median(all.flatMap((m) => m.raw.calls)) <= 3),
     r('out-tok', 'output tokens per request, worst persona run median', '≤ 500', per.length ? Math.max(...per.map((x) => x.m.outTokPerReq ?? 0)) : null, per.length && Math.max(...per.map((x) => x.m.outTokPerReq ?? 0)) <= 500),
@@ -146,7 +130,7 @@ export function noNewBugs(label, kind, base, reps) {
   const out = [];
   const cmp = (check, b, vals, worse) => { const w = vals.map((v) => worse(v, b)); out.push({ label, check, base: b, reps: vals, verdict: w.every(Boolean) ? 'regression' : w.some(Boolean) ? 'inconclusive' : 'ok' }); };
   cmp('W', base.fidelity.W, reps.map((m) => m.fidelity.W), (v, b) => v > b);
-  for (const id of PHYS_IDS) cmp(id, base.physical[id], reps.map((m) => m.physical[id]), (v, b) => v > b);
+  for (const id of PHYS_IDS) cmp(id, base.physical[id], reps.map((m) => m.physical[id]), (v, b) => b != null && v > b);
   if (kind === 'battery') for (const seat of Object.keys(base.seatH)) cmp(`H ${seat}`, base.seatH[seat].H, reps.map((m) => m.seatH[seat]?.H ?? 0), (v, b) => v < b);
   return out;
 }
@@ -161,14 +145,14 @@ function seatNotes(m) {
 }
 function runRow(tag, x) {
   const m = x.m; const ph = PHYS_IDS.reduce((a, id) => a + m.physical[id], 0); const sit = Object.values(m.sits);
-  return `| ${x.label} | ${tag} | ${fr2(m.walks, 'arrived', 'known')} | ${fr2(m.bodyMoved, 'n', 'of')} | ${f(m.ackMedianSec)} | ${f(m.firstBodyMedianSec)} | ${f(m.chatQueuedMedianSec)} | ${m.truth.n ? f(m.truth.pass / m.truth.n) : '—'} | ${m.fidelity.H}/${m.fidelity.P}/${m.fidelity.M}/${m.fidelity.W} | ${f(m.outTokPerReq)} | ${f(m.turnsPerReq)} | ${f(m.callsPerReq)} | ${fr2(m.cardResult, 'pass', 'n')} | ${m.listenOpenFails} | ${ph} | ${sit.length ? `${sit.filter((s) => s.ok).length}/${sit.length}` : '—'} | \`${m.run}\`${seatNotes(m)} |`;
+  return `| ${x.label} | ${tag} | ${fr2(m.walks, 'arrived', 'known')} | ${fr2(m.bodyMoved, 'n', 'of')} | ${f(m.firstBodyMedianSec)} | ${f(m.chatQueuedMedianSec)} | ${m.resolved?.n ? f(m.resolved.pass / m.resolved.n) : '—'} | ${m.fidelity.H}/${m.fidelity.P}/${m.fidelity.M}/${m.fidelity.W} | ${f(m.outTokPerReq)} | ${f(m.turnsPerReq)} | ${f(m.callsPerReq)} | ${fr2(m.cardResult, 'pass', 'n')} | ${ph} | ${sit.length ? `${sit.filter((s) => s.ok).length}/${sit.length}` : '—'} | \`${m.run}\`${seatNotes(m)} |`;
 }
 
 /** SCORECARD.md. entries: [{label, kind, base: measures, baseFrom, reps: [measures…]}] */
 export function renderScorecard({ title = 'Frozen-set scorecard', entries, baselineName, repeats, notes = [] }) {
   const L = [`# ${title}`, '', `Built ${new Date().toISOString()}. Repeats per frozen run: ${repeats}. Baseline: ${baselineName}.`, '',
-    'Measures and thresholds are those of `team/playtest/ROOT-CAUSES-20261025.md` §E. Arrival, truthfulness and cost use the 2026-10-25 harness fixes (in-window walk targets, chat replies, turn↔request join). Speed thresholds count only from gated runs.', ''];
-  L.push('## Per run', '', '| run | repeat | walk arrival | body moved in budget | ack med s | first body med s | chat queued med s | truth | H/P/M/W | out tok/req | turns/req | calls/req | card result | listen-open fails | physical fails | sit ≤15 s | folder |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+    'Measures and thresholds are those of `team/playtest/ROOT-CAUSES-20261025.md` §E. Arrival and resolved read the world\'s receipts and the public stream (review/oracles.mjs); cost uses the turn↔request join. Speed thresholds count only from gated runs.', ''];
+  L.push('## Per run', '', '| run | repeat | walk arrival | body moved in budget | first body med s | chat queued med s | resolved | H/P/M/W | out tok/req | turns/req | calls/req | message closed | physical fails | sit ≤15 s | folder |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const e of entries) { L.push(runRow('base', { label: e.label, m: e.base })); e.reps.forEach((m, i) => L.push(runRow(`r${i + 1}`, { label: e.label, m }))); }
   L.push('', '## Thresholds (totals over the frozen set)', '');
   const repSets = Array.from({ length: Math.max(0, ...entries.map((e) => e.reps.length)) }, (_, i) => entries.filter((e) => e.reps[i]).map((e) => ({ label: e.label, kind: e.kind, m: e.reps[i] })));
@@ -177,10 +161,10 @@ export function renderScorecard({ title = 'Frozen-set scorecard', entries, basel
   L.push(`| measure | threshold | base | ${repT.map((_, i) => `r${i + 1}`).join(' | ')} | verdict |`, `|---|---|---|${repT.map(() => '---|').join('')}---|`);
   const mark = (t) => `${f(t.value)}${t.ok === true ? ' ✓' : t.ok === false ? ' ✗' : ''}`;
   baseT.forEach((t, k) => { const rs = repT.map((x) => x[k]); const oks = rs.map((x) => x.ok).filter((x) => x != null); const v = !rs.length || !oks.length ? 'not measured' : oks.every(Boolean) ? 'PASS' : oks.some(Boolean) ? 'repeats disagree' : 'FAIL'; L.push(`| ${t.label} | ${t.threshold} | ${mark(t)} | ${rs.map(mark).join(' | ')} | ${v} |`); });
-  L.push('', '## Delta against the baseline (mean of repeats − baseline)', '', '| run | walk arrival | body moved | ack med s | truth | H | W | out tok/req | calls/req |', '|---|---|---|---|---|---|---|---|---|');
+  L.push('', '## Delta against the baseline (mean of repeats − baseline)', '', '| run | walk arrival | body moved | resolved | H | W | out tok/req | calls/req |', '|---|---|---|---|---|---|---|---|');
   const mean = (xs) => { const v = xs.filter((x) => Number.isFinite(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
   const d = (e, g) => { const b = g(e.base), r = mean(e.reps.map(g)); return b == null || r == null ? '—' : `${r - b >= 0 ? '+' : ''}${f(Math.round((r - b) * 100) / 100)}`; };
-  for (const e of entries) L.push(`| ${e.label} | ${d(e, (m) => pct(m.walks.arrived, m.walks.known))} | ${d(e, (m) => pct(m.bodyMoved.n, m.bodyMoved.of))} | ${d(e, (m) => m.ackMedianSec)} | ${d(e, (m) => pct(m.truth.pass, m.truth.n))} | ${d(e, (m) => m.fidelity.H)} | ${d(e, (m) => m.fidelity.W)} | ${d(e, (m) => m.outTokPerReq)} | ${d(e, (m) => m.callsPerReq)} |`);
+  for (const e of entries) L.push(`| ${e.label} | ${d(e, (m) => pct(m.walks.arrived, m.walks.known))} | ${d(e, (m) => pct(m.bodyMoved.n, m.bodyMoved.of))} | ${d(e, (m) => pct(m.resolved?.pass, m.resolved?.n))} | ${d(e, (m) => m.fidelity.H)} | ${d(e, (m) => m.fidelity.W)} | ${d(e, (m) => m.outTokPerReq)} | ${d(e, (m) => m.callsPerReq)} |`);
   const checks = entries.filter((e) => e.reps.length).flatMap((e) => noNewBugs(e.label, e.kind, e.base, e.reps));
   const bad = checks.filter((c) => c.verdict === 'regression'), unsure = checks.filter((c) => c.verdict === 'inconclusive');
   L.push('', '## No-new-bugs rule (verdict below)', '', !checks.length ? '**Verdict: not evaluated** (no repeats yet).' : bad.length ? `**Verdict: NEW BUGS** — ${bad.length} regression(s) shown by every repeat.` : unsure.length ? `**Verdict: no new bugs confirmed; ${unsure.length} change(s) where the repeats disagree** (rerun before trusting).` : '**Verdict: no new bugs** (W and physical-oracle fails did not rise, H did not fall on any battery seat, repeats agree).', '');

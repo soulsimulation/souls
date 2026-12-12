@@ -13,6 +13,8 @@
 // No diff, an unreadable one or an empty one runs every job. Writes `matrix`, `any`, `scope` and `smoke` to $GITHUB_OUTPUT.
 // `smoke` (the browser local smoke, e2e/local-smoke.mjs) runs when apps/web, e2e, v2/ (the world's programs and page) or
 // the start it uses (tools/playtest/arena/new-engine) change, or with no diff (#6564: no longer apps/server).
+// `bundle` (the release bundle check, v2/tools/ops/release/bundle-check.sh) runs when BUNDLE_PATHS change, or with no
+// diff; it is light, so the CI window does not defer it, and a head already green skips it.
 //
 // The CI window (docs/testing.md#ci-window): a pull request run does its heavy jobs (the qualify matrix and the smoke)
 // whenever the PR is not a draft (--draft from the event), with no label, or when CI was requested for it by hand (--event request: `gh workflow run ci.yml --ref <branch> -f pr=<n>`, scoped by the PR's paths
@@ -75,7 +77,7 @@ export const V2_PATHS = {
  * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
 /** What the ops-tools job tests (#6362): the release tools, the runner setup, v2's release and proxy tools, the world
  * kit's pack, and the release and kit workflows; the connector's install, its unit and the client pin (0.159). */
-export const OPS_PATHS = /^(?:tools\/release\/|tools\/ci\/|tools\/kit\/|v2\/tools\/ops\/(?:release|proxy)\/|v2\/tools\/ops\/(?:install\.sh|units\/souls-mcp\.service)$|v2\/client\/release\.json$|\.github\/workflows\/(?:release(?:-v2)?|kit)\.yml$)/;
+export const OPS_PATHS = /^(?:tools\/release\/|tools\/ci\/|tools\/kit\/|v2\/tools\/ops\/(?:release|proxy|tests)\/|v2\/tools\/ops\/(?:install\.sh|units\/souls-mcp\.service)$|v2\/client\/release\.json$|\.github\/workflows\/(?:release(?:-v2)?|kit)\.yml$)/;
 export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$|test\/compat\/|served\/(?:switch|serve)\.mjs$)/;
 
 export const JOBS = [
@@ -133,9 +135,9 @@ export const JOBS = [
   // no failure of it (REPORT_ONLY in nightly-report.mjs); each test's result is a line in the run's summary.
   { name: 'v2-worldd-rack', kind: 'v2', leg: 'worldd-rack', assets: false, steps: [], fullOnly: true, report: true },
   // The tests that read a world's exported facts file (#6365: `ci.sh facts-sim-<k>`, `facts-worldd-<k>`, sim's in two
-  // parts and worldd's in seven, so each leg keeps about 15 minutes under the 45-minute limit), each on its own runner. `pnpm`: the leg
+  // parts and worldd's in seven, and `facts-tools` for the tools' crates (#7648), so each leg keeps about 15 minutes under the 45-minute limit), each on its own runner. `pnpm`: the leg
   // exports the facts with the workspace's packages, so it runs the install the v2 legs skip.
-  ...['sim-0', 'sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `worldd-${k}`)].map(p => ({ name: `v2-facts-${p}`, kind: 'v2', leg: `facts-${p}`, pnpm: true, assets: false, steps: [], fullOnly: true })),
+  ...['sim-0', 'sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `worldd-${k}`), 'tools'].map(p => ({ name: `v2-facts-${p}`, kind: 'v2', leg: `facts-${p}`, pnpm: true, assets: false, steps: [], fullOnly: true })),
 ];
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a
@@ -206,6 +208,11 @@ export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empt
 export const SMOKE_PATHS = /^(apps\/web|e2e|v2|tools\/playtest\/arena\/new-engine)\//;
 export const smokeFor = files => !files?.length || files.some(f => SMOKE_PATHS.test(f));
 
+/** The release bundle check (#6367: release.sh bundle with the release's own install, no cargo): changes to what the
+ *  bundle reads or installs, the release scripts and workflows; no diff or an empty one runs it too. */
+export const BUNDLE_PATHS = /^(?:v2\/client\/|packages\/|v2\/tools\/ops\/|v2\/tools\/origin\/|v2\/tools\/import-body\/|v2\/web\/package(?:-lock)?\.json$|tools\/world-launcher\/(?:canonical-appearance|world-machines|owner-overview-data)\.mjs$|tools\/world-launcher\/deploy\/|tools\/lib\/|worlds\/templates\/|\.github\/workflows\/(?:release|release-v2|ci)\.yml$|package\.json$|pnpm-(?:lock|workspace)\.yaml$)/;
+export const bundleFor = files => !files?.length || files.some(f => BUNDLE_PATHS.test(f));
+
 /** Events whose runs check everything regardless of the changed paths. */
 export const FULL_EVENTS = ['schedule', 'workflow_dispatch'];
 
@@ -242,7 +249,7 @@ const repoChecks = f => REPO_TESTS.includes(f) || REPO_TESTS.includes(f.replace(
  * (`deleted`, from `deletedFiles`) has nothing left to check, so it is never unscoped. */
 export function unscopedFiles(files, event, deleted = []) {
   if (!files?.length) return [];
-  const checked = f => smokeFor([f]) || repoChecks(f) || lightOnly(fullOnly(jobsFor([f]).include, event), event).include.length > 0;
+  const checked = f => smokeFor([f]) || bundleFor([f]) || repoChecks(f) || lightOnly(fullOnly(jobsFor([f]).include, event), event).include.length > 0;
   return files.filter(f => !UNCHECKED.test(f) && !deleted.includes(f) && !checked(f));
 }
 
@@ -424,13 +431,13 @@ async function main(argv) {
   const unscoped = unscopedFiles(files, event, opt('--files') !== undefined ? [] : deletedFiles(opt('--base'), opt('--head')));
   const own = lightOnly(fullOnly(full.include, event), event);
   const plan = { ...full, ...windowed({ include: own.include, smoke: smokeFor(files) }, win, { greenAtHead: opt('--green-at-head') === 'true' }) };
-  const out = { matrix: JSON.stringify({ include: plan.include }), any: String(plan.include.length > 0), scope: plan.scope, smoke: String(plan.smoke), deferred: String(plan.deferred), green: String(plan.green === true), window: plan.why };
+  const out = { matrix: JSON.stringify({ include: plan.include }), any: String(plan.include.length > 0), scope: plan.scope, smoke: String(plan.smoke), deferred: String(plan.deferred), green: String(plan.green === true), window: plan.why, bundle: String(plan.green !== true && bundleFor(files)) };
   console.log(JSON.stringify({ ...out, matrix: plan.include.map(j => j.name), selected: own.include.map(j => j.name), daily: own.daily, diff: plan.diff }, null, 2));
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(out).map(([k, v]) => `${k}=${v}\n`).join(''));
   console.error(`unscoped: ${unscoped.join(' ') || 'none'}`);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `unscoped=${unscoped.join(' ')}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-    `### CI scope: ${plan.scope}\n\nJobs: ${plan.include.map(j => '`' + j.name + '`').join(', ') || 'none (docs/tools only)'}; local smoke: ${out.smoke}\n` +
+    `### CI scope: ${plan.scope}\n\nJobs: ${plan.include.map(j => '`' + j.name + '`').join(', ') || 'none (docs/tools only)'}; local smoke: ${out.smoke}; release bundle: ${out.bundle}\n` +
     (own.daily.length ? `\nLeft to the daily full run on main (06:23 UTC) and the release gate: ${own.daily.map(n => '`' + n + '`').join(', ')}\n` : '') +
     (plan.deferred ? `\n**Full CI deferred** (${plan.why}): ${own.include.length} job(s) selected, none run. Mark the PR ready for review to run them (docs/testing.md#ci-window).\n` : ''));
   if (process.env.GITHUB_STEP_SUMMARY && unscoped.length) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\nChanged and checked by nothing: ${unscoped.map(f => '`' + f + '`').join(', ')}\n`);

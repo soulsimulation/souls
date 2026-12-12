@@ -9,9 +9,17 @@
 //!   carry's own step puts the load between its front and its back each tick, so the load turns with them, one motion
 //!   sample a tick, and goes on at its new heading.
 //! - **Refused before anything moves** (`carry-turn-blocked`): when the load, as it is held, would meet fixed
-//!   geometry at any tick of the turn (naming where), or a carrier's arc would take its body into it (naming it).
+//!   geometry at any tick of the turn (naming where), or a carrier's arc would take its body into it (naming it), or
+//!   a carrier's way round, from where it stands, passes within [`LANDING_ROOM`] of a body outside the crew on the
+//!   crew's ground (#6502, naming both): still, walking or carried, a holder of a standing part included. The runner
+//!   asks again, and the turn goes ahead once that body has moved away.
 //! - **Measured, not refused** (#6502): the farthest any carrier's hand is from its feet on the plan as the turn
-//!   begins, in the turn's log line, to settle one reach rule for hands before a turn refuses on it.
+//!   begins, in the turn's log line, until one reach rule for hands is settled.
+//! - **Refused before anything moves, off support** (`carry-turn-blocked`, #7758): when a carrier's own walk round
+//!   the load, as its controller will step it tick by tick, would leave the surface it stands on, change its support,
+//!   cross a step between two supported places, or not land exactly where its arc ends. Checked on a copy of the
+//!   carrier, before any walk is installed. The world's step length must be known for that, or the turn is refused
+//!   (`carry-turn-duration`).
 //! - **Words.** `souls:carry-track` `souls:turn` with the turn's start and end.
 
 use replica::effects::{Actor, Cause};
@@ -21,7 +29,8 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
 use sim::activity::carry::{Fixed, HOIST_TICK, outline};
-use sim::controller::{Controller, Track};
+use sim::controller::{Controller, LANDING_ROOM, Track};
+use sim::walk::town::Town;
 
 use super::{Act, Engine, R, refusal, stands};
 
@@ -68,6 +77,68 @@ fn turned(p: Vec3, mid: Vec3, mdeg: i64) -> R<Vec3> {
     Ok(Vec3::new(mid.x + v.x, p.y, mid.z + v.z))
 }
 
+/// Whether the plan segment from `a` to `b` comes strictly within `room` of `p`, exactly in integers. A distance too
+/// large to square counts as near.
+fn near_chord(a: Vec3, b: Vec3, p: Vec3, room: i64) -> bool {
+    let d = |u: i64, v: i64| i128::from(u) - i128::from(v);
+    let (dx, dz, px, pz) = (d(b.x, a.x), d(b.z, a.z), d(p.x, a.x), d(p.z, a.z));
+    let room = i128::from(room);
+    let sq = |x: i128, z: i128| x.checked_mul(x)?.checked_add(z.checked_mul(z)?);
+    let near = || -> Option<bool> {
+        let r2 = room.checked_mul(room)?;
+        let len = sq(dx, dz)?;
+        let t = px.checked_mul(dx)?.checked_add(pz.checked_mul(dz)?)?;
+        Some(if len == 0 || t <= 0 {
+            sq(px, pz)? < r2
+        } else if t >= len {
+            sq(px.checked_sub(dx)?, pz.checked_sub(dz)?)? < r2
+        } else {
+            // Its distance from the segment's line, squared, is cross^2 / len.
+            let cross = px.checked_mul(dz)?.checked_sub(pz.checked_mul(dx)?)?;
+            cross.checked_mul(cross)? < r2.checked_mul(len)?
+        })
+    };
+    near().unwrap_or(true)
+}
+
+/// `carry-turn-blocked` when a carrier's way round the load, `paths` (each carrier's feet, then its arc a point a tick),
+/// passes within [`LANDING_ROOM`] of a body outside the crew on the crew's `ground` (#6502): the room the controller
+/// keeps between a body it lands and one that stands. Every such body counts where it is now, still, walking or carried;
+/// a holder of a standing part too, so the crew never swings into it.
+fn check_turn_room(c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<()> {
+    for other in c.ids() {
+        if paths.iter().any(|(b, _)| *b == other) {
+            continue;
+        }
+        let Ok((on, p)) = stands(c, other) else {
+            continue;
+        };
+        if on != ground {
+            continue;
+        }
+        for (body, path) in paths {
+            if let Some(w) = path
+                .windows(2)
+                .find(|w| near_chord(w[0], w[1], p, LANDING_ROOM))
+            {
+                return Err(refusal(
+                    "carry-turn-blocked",
+                    format!(
+                        "{}'s way round the load, at ({}, {}) mm, passes within {} mm of {}; next: turn it once the \
+                         way is clear, or carry it to open ground",
+                        show(*body),
+                        w[1].x / 1000,
+                        w[1].z / 1000,
+                        LANDING_ROOM / 1000,
+                        show(other)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The farthest any of `members`' hands is from its feet on the plan as the turn begins, µm (#6502): each hold kept on
 /// `activity`'s node ([`super::holds_on`]), its hands in the load's frame, the load where the crew's node holds it now.
 /// None for a load whose kind keeps no holds.
@@ -106,15 +177,129 @@ fn reach_at_start(
     most
 }
 
+/// Whether `body`'s walk on `track` stays supported the whole way (#7758), refused `carry-turn-blocked` naming why if
+/// not. A copy of the body walks the track in the controller's own steps of `dt` from `now`, so what is checked is
+/// the movement the world will make: at each step it keeps its surface and support, makes progress, and crosses no
+/// step between its two places (`check_level_chord`); at the end it stands exactly on the track's end, supported.
+/// Nothing is changed.
+fn check_track_support(
+    c: &Controller,
+    body: Id,
+    track: &Track,
+    town: &Town,
+    dt: Micros,
+    now: Micros,
+) -> R<()> {
+    let blocked = |why: &str| {
+        refusal(
+            "carry-turn-blocked",
+            format!(
+                "{}: its way round the load leaves where it stands ({why}); next: carry it to open level ground, then \
+                 turn it",
+                show(body)
+            ),
+        )
+    };
+    if dt <= 0 || track.speed <= 0 {
+        return Err(blocked("track needs a positive duration and speed"));
+    }
+    let moved = *c.body(body).ok_or_else(|| blocked("body is missing"))?;
+    let build = c
+        .build(body)
+        .ok_or_else(|| blocked("body build is missing"))?;
+    let surfaces = town
+        .surfaces_for(build.size)
+        .ok_or_else(|| blocked("the admitted body class has no prepared surfaces"))?;
+    let floor = surfaces
+        .get(&moved.pose.frame.node)
+        .ok_or_else(|| blocked("the body's surface is missing"))?;
+    let end = *track
+        .line
+        .last()
+        .ok_or_else(|| blocked("track has no endpoint"))?;
+    let family = c
+        .claims(body)
+        .ok_or_else(|| blocked("body claims are missing"))?
+        .family()
+        .clone();
+    let mut preview = Controller::new();
+    preview
+        .add_built(family, moved, build)
+        .map_err(|r| blocked(r.name))?;
+    preview
+        .carry_on(body, track.clone())
+        .map_err(|r| blocked(r.name))?;
+    let mut at = now;
+    while preview.carried(body) {
+        let before = *preview
+            .body(body)
+            .ok_or_else(|| blocked("preview body is missing"))?;
+        // Track motion retains its old triangle until landing. Placement re-establishes
+        // the current footing for the certificate, without changing the preview movement.
+        let footing = floor
+            .place_built(
+                body,
+                before.pose.frame,
+                before.pose.position,
+                before.pose.orientation,
+                build,
+            )
+            .map_err(|r| blocked(r.name))?;
+        if footing.pose != before.pose {
+            return Err(blocked("the exact starting footing is no longer supported"));
+        }
+        let step = preview.step(surfaces, dt, at);
+        if let Some((_, r)) = step.refused.first() {
+            return Err(blocked(r.name));
+        }
+        let after = preview
+            .body(body)
+            .ok_or_else(|| blocked("preview body is missing"))?;
+        if after.pose.frame != before.pose.frame || after.pose.support != before.pose.support {
+            return Err(blocked("track changed frame or support"));
+        }
+        floor
+            .check_level_chord(&footing, after.pose.position)
+            .map_err(|r| blocked(r.name))?;
+        if preview.carried(body) {
+            if after.pose.position == before.pose.position {
+                return Err(blocked("track makes no integer progress"));
+            }
+            at = at
+                .checked_add(dt)
+                .ok_or_else(|| blocked("preview time is out of range"))?;
+        }
+    }
+    let after = preview
+        .body(body)
+        .ok_or_else(|| blocked("preview body is missing"))?;
+    let landing = floor
+        .place_built(body, after.pose.frame, end, after.pose.orientation, build)
+        .map_err(|r| blocked(r.name))?;
+    if after.pose.position != end || after.pose != landing.pose {
+        return Err(blocked(
+            "track did not land at its exact supported endpoint",
+        ));
+    }
+    Ok(())
+}
+
 impl Engine {
     /// The act `carry:turn` on `tree`. See the module's notes.
     pub(super) fn turn_act(
         &mut self,
         tree: &mut Tree,
         c: &mut Controller,
+        town: &Town,
         a: &Act,
         now: Micros,
     ) -> R<()> {
+        let Some(dt) = self.controller_tick.filter(|tick| *tick > 0) else {
+            return Err(refusal(
+                "carry-turn-duration",
+                "the world's step length is not known; next: ask again",
+            ));
+        };
         let activity = a
             .target
             .ok_or_else(|| refusal("carry-needs-an-activity", "a target node"))?;
@@ -262,8 +447,31 @@ impl Engine {
             let speed = i64::try_from(far * 1_000_000 / i128::from(span))
                 .unwrap_or(1)
                 .max(1);
-            walks.push((*body, line, speed));
+            let track = Track {
+                link: None,
+                line,
+                speed,
+                to: ground,
+                arrive: None,
+                hold: false,
+            };
+            check_track_support(c, *body, &track, town, dt, now)?;
+            walks.push((*body, feet, track));
         }
+        // #6502: each carrier's way round, from where it stands, against the bodies outside the crew, before anything
+        // moves.
+        let paths: Vec<(Id, Vec<Vec3>)> = walks
+            .iter()
+            .map(|(b, feet, track)| {
+                (
+                    *b,
+                    std::iter::once(*feet)
+                        .chain(track.line.iter().copied())
+                        .collect(),
+                )
+            })
+            .collect();
+        check_turn_room(c, ground, &paths)?;
         // #6502, measured before any turn refuses on it: the farthest hand from its feet as the turn begins.
         let reach = carry
             .track
@@ -273,19 +481,14 @@ impl Engine {
             "worldd: {} turns {} degrees in {ticks} ticks; farthest hand from its feet at the start {}",
             show(activity),
             turn / 1000,
-            reach.map_or_else(|| "none (no holds)".to_owned(), |r| format!("{} mm", r / 1000))
+            reach.map_or_else(
+                || "none (no holds)".to_owned(),
+                |r| format!("{} mm", r / 1000)
+            )
         );
         // A walk the front led is over: the world walks every carrier now.
         self.led.remove(&activity);
-        for (body, line, speed) in walks {
-            let track = Track {
-                link: None,
-                line,
-                speed,
-                to: ground,
-                arrive: None,
-                hold: false,
-            };
+        for (body, _, track) in walks {
             if let Err(e) = c.carry_on(body, track) {
                 eprintln!("worldd: {} was not walked round its load: {e}", show(body));
             }
@@ -310,5 +513,754 @@ impl Engine {
         }
         self.collect(Some((a.id, a.soul)));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod support_tests {
+    use super::*;
+    use replica::activity::ActivityKind;
+    use replica::bodies::{Class, Family, Resource};
+    use replica::effects::{
+        Body, Change, ChangeRec, Effect, Envelope, Header, Part, Rest, schema_hash,
+    };
+    use replica::encode::{Name, Value, encode};
+    use replica::ids::{Hash, Minter, Purpose, Scope};
+    use replica::pose::{Frame, Pose, Support};
+    use replica::world_model::{Audience, Kind};
+    use sim::activity::{
+        Ask,
+        carry::{
+            Carry,
+            grips::{Hold, Holds},
+        },
+    };
+    use sim::ground::Piece;
+    use sim::mover::Surface;
+    use std::collections::BTreeMap;
+
+    const ACTIVITY: &str =
+        "souls:carry@12200000000000000000000000000000000000000000000000000000000000000b91";
+    const BOARD: &str =
+        "souls:board@12200000000000000000000000000000000000000000000000000000000000000b92";
+    const WALKER: &str =
+        "souls:walker@12200000000000000000000000000000000000000000000000000000000000000b93";
+
+    fn n(s: &str) -> Name {
+        Name::new(s).expect("a name")
+    }
+
+    fn humanoid() -> Family {
+        let r = |s: &str, class| Resource {
+            name: n(s),
+            class,
+            slot: None,
+        };
+        Family {
+            name: n("souls:humanoid"),
+            resources: vec![
+                r("souls:leg-left", Class::Locomotion),
+                r("souls:leg-right", Class::Locomotion),
+            ],
+        }
+    }
+
+    /// The carry: two roles, front and back, each holding its body's legs.
+    fn carry_kind() -> ActivityKind {
+        let role = |r: &str| {
+            Value::Map(BTreeMap::from([
+                (1, Value::Text(n(r))),
+                (2, Value::Text(n(&format!("{r}-place")))),
+                (
+                    3,
+                    Value::Array(vec![Value::Map(BTreeMap::from([
+                        (1, Value::Uint(1)),
+                        (2, Value::Uint(1)),
+                    ]))]),
+                ),
+            ]))
+        };
+        ActivityKind::from_value(&Value::Map(BTreeMap::from([
+            (1, Value::Text(n(ACTIVITY))),
+            (2, Value::Uint(1)),
+            (
+                3,
+                Value::Array(vec![role("souls:carry-front"), role("souls:carry-back")]),
+            ),
+            (4, Value::Uint(60_000_000)),
+            (5, Value::Uint(400_000)),
+        ])))
+        .expect("the carry kind")
+    }
+
+    fn header(root: Id) -> Header {
+        let kinds = [ACTIVITY, BOARD, WALKER]
+            .iter()
+            .map(|k| Value::Text(n(k)))
+            .collect();
+        let v = Value::Map(BTreeMap::from([
+            (
+                1,
+                Value::Bytes(Hash::of(Purpose::Fixture, b"souls/b9-carry/1").to_bytes()),
+            ),
+            (2, Value::Bytes(schema_hash().to_bytes())),
+            (3, Value::Bytes(root.scope().0.to_vec())),
+            (4, root.to_value()),
+            (5, Value::Uint(0)),
+            (6, Value::Array(kinds)),
+            (7, Value::Array(Vec::new())),
+        ]));
+        Header::read(&encode(&v).expect("bytes")).expect("a header")
+    }
+
+    fn part(header: &Header, effects: &[Effect]) -> Part {
+        let v = Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (
+                2,
+                Value::Array(effects.iter().map(Effect::to_value).collect()),
+            ),
+        ]));
+        Part::read(&encode(&v).expect("bytes")).expect("a part")
+    }
+
+    fn fixture(stranger: Option<Vec3>, reach: i64) -> (Engine, Tree, Controller, Act) {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let (mut tree, mut rules, ground, root) =
+            (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
+        let mut mint = Minter::new(Scope([0x71; 16]));
+        let bodies: Vec<_> = (0..3).map(|_| mint.mint().unwrap()).collect();
+        let souls: Vec<_> = (0..3).map(|_| mint.mint().unwrap()).collect();
+        let board = mint.mint().unwrap();
+        let gk = tree
+            .node(tree.handle(ground).unwrap())
+            .unwrap()
+            .kind()
+            .as_str()
+            .to_owned();
+        rules
+            .kinds
+            .get_mut(&gk)
+            .unwrap()
+            .children
+            .extend([ACTIVITY, BOARD, WALKER].map(|k| k.split('@').next().unwrap().to_owned()));
+        let kind = |owner: &str| Kind {
+            owner: owner.into(),
+            children: Default::default(),
+            slots: BTreeMap::new(),
+            hands: None,
+            fields: Default::default(),
+        };
+        let mut activity = kind("activity");
+        activity
+            .slots
+            .insert(sim::activity::carry::SLOT, ["thing".to_owned()].into());
+        rules.kinds.insert(ACTIVITY.into(), activity);
+        rules.kinds.insert(BOARD.into(), kind("thing"));
+        rules.kinds.insert(WALKER.into(), kind("family"));
+        rules.souls.extend(souls.iter().copied());
+        let header = header(root);
+        let feet = [
+            Vec3::new(1_500_000, 0, 0),
+            Vec3::new(-1_500_000, 0, 0),
+            stranger.unwrap_or(Vec3::new(8_000_000, 0, 0)),
+        ];
+        let pose = |at| Pose {
+            frame: Frame {
+                node: ground,
+                slot: None,
+            },
+            position: at,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: ground,
+                height: 0,
+            },
+        };
+        let creates = bodies
+            .iter()
+            .zip(feet)
+            .map(|(b, at)| (*b, WALKER, at))
+            .chain([(board, BOARD, Vec3::ZERO)])
+            .map(|(node, kind, at)| ChangeRec {
+                change: Change::Create {
+                    node,
+                    kind: n(kind),
+                    pose: pose(at),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                },
+                rest: Rest::new(),
+            })
+            .collect();
+        let e = Effect {
+            envelope: Envelope {
+                sequence: tree.next(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: ground,
+            },
+            body: Body::Changes(creates),
+            events: None,
+            rest: Rest::new(),
+        };
+        tree.commit(&header, &part(&header, &[e]), &rules).unwrap();
+        let corners = vec![
+            [-20_000, 0, -20_000],
+            [20_000, 0, -20_000],
+            [20_000, 0, 20_000],
+            [-20_000, 0, 20_000],
+        ];
+        let floor = Surface::new(
+            ground,
+            vec![Piece {
+                outline: vec![corners.clone()],
+                vertices: corners,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let mut c = Controller::new();
+        for (b, at) in bodies.iter().zip(feet) {
+            c.add(
+                humanoid(),
+                floor.place(*b, pose(at).frame, at, Quat::IDENTITY).unwrap(),
+            )
+            .unwrap();
+        }
+        let mut engine = Engine::new(
+            header.clone(),
+            rules.clone(),
+            vec![carry_kind()],
+            Scope([0x72; 16]),
+        );
+        let ask = |who: usize, intent| Ask {
+            soul: souls[who],
+            intent,
+            at: 0,
+        };
+        engine.activities.next = tree.next();
+        let a = engine
+            .activities
+            .propose(
+                &mut tree,
+                &mut mint,
+                ask(0, mint_id(100)),
+                &n(ACTIVITY),
+                ground,
+            )
+            .unwrap();
+        for (who, role) in ["souls:carry-front", "souls:carry-back"].iter().enumerate() {
+            engine
+                .activities
+                .join(
+                    &mut tree,
+                    &mut mint,
+                    &mut c,
+                    ask(who, mint_id(101 + who as u64)),
+                    bodies[who],
+                    a,
+                    &n(role),
+                    1,
+                )
+                .unwrap();
+        }
+        let mut carry = Carry::new(a, board, ground, Audience::Everyone, header, rules);
+        carry
+            .lift(
+                &mut tree,
+                0,
+                feet[0],
+                feet[1],
+                (Vec3::ZERO, Quat::IDENTITY),
+                mint.mint().unwrap(),
+            )
+            .unwrap();
+        carry
+            .step(&mut tree, 5_000_000, feet[0], feet[1], &Fixed::new(vec![]))
+            .unwrap();
+        let held = carry.load.held().unwrap();
+        let holds = Holds {
+            load: board,
+            phase: sim::activity::carry::grips::CARRY.into(),
+            since: 0,
+            until: None,
+            holds: bodies[..2]
+                .iter()
+                .zip([1, -1])
+                .map(|(b, side)| {
+                    let p = Vec3::new(side * (1_500_000 - reach), 0, 0);
+                    assert_eq!(held.1, Quat::IDENTITY);
+                    let p = p.minus(held.0).unwrap();
+                    Hold {
+                        body: *b,
+                        grip: "end".into(),
+                        at: p,
+                        hands: [p, p],
+                    }
+                })
+                .collect(),
+        };
+        engine.activities.next = tree.next();
+        engine
+            .activities
+            .carry_grips(
+                &mut tree,
+                a,
+                &holds,
+                (5_000_000, Actor::World, Cause::World),
+            )
+            .unwrap();
+        engine.carries.insert(a, carry);
+        engine.out.clear();
+        let act = Act {
+            id: mint.mint().unwrap(),
+            soul: souls[0],
+            body: bodies[0],
+            verb: super::super::Verb::Turn,
+            target: Some(a),
+            params: BTreeMap::from([(
+                3,
+                Value::Array(vec![Value::Uint(0), Value::Uint(0), Value::Uint(1_000_000)]),
+            )]),
+        };
+        (engine, tree, c, act)
+    }
+    fn mint_id(n: u64) -> Id {
+        Id::new(Scope([0x73; 16]), n).unwrap()
+    }
+
+    /// A turn with the world's step length unknown, zero or negative is refused by name before anything is changed.
+    #[test]
+    fn turn_without_a_positive_step_length_refuses_before_tracks() {
+        for duration in [None, Some(0), Some(-1)] {
+            refused_duration(duration);
+        }
+    }
+
+    fn refused_duration(duration: Option<Micros>) {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = duration;
+        let town = town(&e, &tree, &act);
+        let before = tree.to_state();
+        let bodies: Vec<_> = c.bodies().copied().collect();
+        let error = e
+            .turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
+            .expect_err("Turn needs the actual positive controller duration");
+        assert_eq!(error.name, "carry-turn-duration");
+        assert_eq!(tree.to_state(), before);
+        assert_eq!(c.bodies().copied().collect::<Vec<_>>(), bodies);
+        assert!(c.ids().all(|b| !c.carried(b)));
+        assert!(e.out.is_empty());
+    }
+
+    #[test]
+    fn turn_clear_with_explicit_controller_duration_installs_tracks() {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = Some(125_000);
+        let town = town(&e, &tree, &act);
+        e.turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
+            .expect("clear turn with actual duration");
+        assert!(c.carried(act.body));
+    }
+
+    fn rectangle(x0: i32, z0: i32, x1: i32, z1: i32) -> Piece {
+        let vertices = vec![[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
+        Piece {
+            outline: vec![vertices.clone()],
+            vertices,
+            triangles: vec![[0, 2, 1], [0, 3, 2]],
+            ground: sim::gaits::Ground::Dry,
+        }
+    }
+
+    fn town(e: &Engine, tree: &Tree, act: &Act) -> Town {
+        let ground = e.carries[&act.target.unwrap()].ground;
+        let mut town = Town::new(
+            tree.frozen(),
+            ground,
+            sim::links::Doors::new(e.header.clone(), e.rules.clone(), tree.next()),
+        )
+        .unwrap();
+        town.surfaces.insert(
+            ground,
+            Surface::new(ground, vec![rectangle(-20_000, -20_000, 20_000, 20_000)]),
+        );
+        town
+    }
+
+    fn ridge(ground: Id, later: bool) -> Surface {
+        // The preserved 009e witness: 10mm crest inside the first ~39mm Turn chord.
+        let strips = if later {
+            // Start strictly in the flat strip: the first carrier must complete its
+            // positive-z preview before the second crosses the negative-z crest.
+            vec![(-20_000, 0), (-39, 0), (-20, 10), (-1, 0), (20_000, 0)]
+        } else {
+            vec![(-20_000, 0), (0, 0), (20, 10), (39, 0), (20_000, 0)]
+        };
+        let vertices: Vec<_> = strips
+            .iter()
+            .flat_map(|&(z, y)| [[-20_000, y, z], [20_000, y, z]])
+            .collect();
+        let triangles = (0..strips.len() - 1)
+            .flat_map(|i| {
+                let a = (i * 2) as u32;
+                [[a, a + 2, a + 1], [a + 1, a + 2, a + 3]]
+            })
+            .collect();
+        Surface::new(
+            ground,
+            vec![Piece {
+                outline: vec![vec![vertices[0], vertices[1], vertices[9], vertices[8]]],
+                vertices,
+                triangles,
+                ground: sim::gaits::Ground::Dry,
+            }],
+        )
+    }
+
+    fn assert_atomic_support_refusal(later: bool) {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = Some(50_000);
+        let mut town = town(&e, &tree, &act);
+        let ground = e.carries[&act.target.unwrap()].ground;
+        town.surfaces.insert(ground, ridge(ground, later));
+        let floor = &town.surfaces[&ground];
+        let body = if later {
+            e.activities.members(act.target.unwrap()).unwrap()[1].body
+        } else {
+            act.body
+        };
+        let moved = *c.body(body).unwrap();
+        let z = if later { -20_000 } else { 20_000 };
+        assert_eq!(
+            floor
+                .place(
+                    body,
+                    moved.pose.frame,
+                    Vec3::new(moved.pose.position.x, 0, z),
+                    Quat::IDENTITY
+                )
+                .unwrap()
+                .pose
+                .position
+                .y,
+            10_000,
+            "actual Town has the preserved crest"
+        );
+        let end = turned(moved.pose.position, Vec3::ZERO, -RATE).unwrap();
+        let footing = floor
+            .place(body, moved.pose.frame, moved.pose.position, Quat::IDENTITY)
+            .unwrap();
+        let probe = Controller::probe(
+            floor,
+            &footing,
+            replica::pose::ControllerInput {
+                velocity: end.minus(moved.pose.position).unwrap(),
+                mode: replica::pose::Mode::Surface,
+            },
+            1_000_000,
+            5_000_000,
+        )
+        .unwrap();
+        assert_eq!(
+            probe.pose.position, end,
+            "endpoint probe misses the interior ridge"
+        );
+        e.led.insert(
+            act.target.unwrap(),
+            super::super::Led {
+                front: act.body,
+                walk: act.id,
+                turn: None,
+                from: 0,
+                goal: None,
+                out: 0,
+                out_from: 0,
+            },
+        );
+        let before = tree.to_state();
+        let bases: Vec<_> = c.ids().map(|b| c.build_basis(b).unwrap()).collect();
+        let stream = e.activities.stream.clone();
+        let out = e.out.clone();
+        let led = e.led.clone();
+        let carry_track = e.carries[&act.target.unwrap()].track.clone();
+        let error = e
+            .turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
+            .expect_err("actual carrier track crosses the ridge");
+        assert_eq!(error.name, "carry-turn-blocked");
+        assert!(
+            error.detail.starts_with(&format!("{}:", show(body))),
+            "{error:?}"
+        );
+        assert_eq!(tree.to_state(), before);
+        assert_eq!(
+            c.ids()
+                .map(|b| c.build_basis(b).unwrap())
+                .collect::<Vec<_>>(),
+            bases
+        );
+        assert_eq!(e.activities.stream, stream);
+        assert_eq!(e.out, out);
+        assert_eq!(e.led, led);
+        assert_eq!(e.carries[&act.target.unwrap()].track, carry_track);
+    }
+
+    #[test]
+    fn support_ridge_between_supported_chord_endpoints_refuses_before_tracks() {
+        assert_atomic_support_refusal(false);
+    }
+
+    #[test]
+    fn support_later_carrier_ridge_keeps_all_live_state() {
+        assert_atomic_support_refusal(true);
+    }
+
+    fn controller_on(c: &Controller, body: Id, floor: &Surface, at: Vec3) -> Controller {
+        let mut preview = Controller::new();
+        let old = c.body(body).unwrap();
+        preview
+            .add_built(
+                c.claims(body).unwrap().family().clone(),
+                floor
+                    .place_built(
+                        body,
+                        old.pose.frame,
+                        at,
+                        old.pose.orientation,
+                        c.build(body).unwrap(),
+                    )
+                    .unwrap(),
+                c.build(body).unwrap(),
+            )
+            .unwrap();
+        preview
+    }
+
+    fn track(line: Vec<Vec3>, ground: Id, speed: i64) -> Track {
+        Track {
+            link: None,
+            line,
+            speed,
+            to: ground,
+            arrive: None,
+            hold: false,
+        }
+    }
+
+    #[test]
+    fn support_rounded_partial_controller_endpoint_is_certified() {
+        let (e, tree, c, act) = fixture(None, 400_000);
+        let mut town = town(&e, &tree, &act);
+        let ground = c.body(act.body).unwrap().pose.frame.node;
+        let vertices = vec![[0, 0, 0], [10_000, 0, 20_000], [10_000, 0, -10_000]];
+        let floor = Surface::new(
+            ground,
+            vec![Piece {
+                outline: vec![vertices.clone()],
+                vertices,
+                triangles: vec![[0, 1, 2]],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let c = controller_on(&c, act.body, &floor, Vec3::ZERO);
+        let end = Vec3::new(1001, 0, 2002);
+        floor
+            .check_level_chord(c.body(act.body).unwrap(), end)
+            .expect("the authored segment follows the supported z=2x boundary");
+        town.surfaces.insert(ground, floor);
+        let track = track(vec![end], ground, 8008);
+        let mut actual = controller_on(&c, act.body, &town.surfaces[&ground], Vec3::ZERO);
+        actual.carry_on(act.body, track.clone()).unwrap();
+        assert!(actual.step(&town.surfaces, 125_000, 0).refused.is_empty());
+        assert!(actual.carried(act.body), "a partial step");
+        assert_eq!(
+            actual.body(act.body).unwrap().pose.position,
+            Vec3::new(447, 0, 895)
+        );
+        assert_eq!(
+            check_track_support(&c, act.body, &track, &town, 125_000, 0)
+                .expect_err("rounded endpoint lies 1um outside supported boundary")
+                .name,
+            "carry-turn-blocked"
+        );
+    }
+
+    #[test]
+    fn support_actual_tick_crossing_multiple_corners_checks_its_chord() {
+        let (e, tree, c, act) = fixture(None, 400_000);
+        let mut town = town(&e, &tree, &act);
+        let ground = c.body(act.body).unwrap().pose.frame.node;
+        // One connected, shared-edge mesh: each authored leg stays in its 2mm corridor.
+        let vertices = vec![
+            [-1, 0, -1],
+            [19, 0, -1],
+            [21, 0, -1],
+            [21, 0, 1],
+            [21, 0, 19],
+            [41, 0, 19],
+            [41, 0, 21],
+            [21, 0, 21],
+            [19, 0, 21],
+            [19, 0, 19],
+            [19, 0, 1],
+            [-1, 0, 1],
+        ];
+        let floor = Surface::new(
+            ground,
+            vec![Piece {
+                outline: vec![vertices.clone()],
+                vertices,
+                triangles: vec![
+                    [0, 10, 1],
+                    [0, 11, 10],
+                    [1, 3, 2],
+                    [1, 10, 3],
+                    [10, 4, 3],
+                    [10, 9, 4],
+                    [9, 7, 4],
+                    [9, 8, 7],
+                    [4, 6, 5],
+                    [4, 7, 6],
+                ],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let c = controller_on(&c, act.body, &floor, Vec3::ZERO);
+        let line = vec![
+            Vec3::new(20_000, 0, 0),
+            Vec3::new(20_000, 0, 20_000),
+            Vec3::new(40_000, 0, 20_000),
+        ];
+        let mut from = Vec3::ZERO;
+        for end in &line {
+            let footing = floor
+                .place(
+                    act.body,
+                    c.body(act.body).unwrap().pose.frame,
+                    from,
+                    Quat::IDENTITY,
+                )
+                .unwrap();
+            floor
+                .check_level_chord(&footing, *end)
+                .expect("each authored segment is continuously supported");
+            from = *end;
+        }
+        town.surfaces.insert(ground, floor);
+        let track = track(line, ground, 480_000);
+        let mut actual = controller_on(&c, act.body, &town.surfaces[&ground], Vec3::ZERO);
+        actual.carry_on(act.body, track.clone()).unwrap();
+        assert!(actual.step(&town.surfaces, 125_000, 0).refused.is_empty());
+        assert!(
+            !actual.carried(act.body),
+            "real tick crossed both corners and landed"
+        );
+        assert_eq!(
+            actual.body(act.body).unwrap().pose.position,
+            Vec3::new(40_000, 0, 20_000)
+        );
+        assert_eq!(
+            check_track_support(&c, act.body, &track, &town, 125_000, 0)
+                .expect_err("actual integer chord cuts across unsupported space")
+                .name,
+            "carry-turn-blocked"
+        );
+    }
+
+    #[test]
+    fn support_clear_turn_executes_to_exact_supported_final_placement() {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = Some(125_000);
+        let town = town(&e, &tree, &act);
+        let initial: Vec<_> = e
+            .activities
+            .members(act.target.unwrap())
+            .unwrap()
+            .iter()
+            .map(|m| *c.body(m.body).unwrap())
+            .collect();
+        e.turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
+            .unwrap();
+        let mut now = 5_000_000;
+        while initial.iter().any(|b| c.carried(b.id)) {
+            assert!(c.step(&town.surfaces, 125_000, now).refused.is_empty());
+            now += 125_000;
+            assert!(now < 15_000_000, "finite quarter turn");
+        }
+        for before in initial {
+            let after = c.body(before.id).unwrap();
+            assert_eq!(
+                after.pose.position,
+                turned(before.pose.position, Vec3::ZERO, -90_000).unwrap()
+            );
+            assert_eq!(after.pose.frame, before.pose.frame);
+            assert_eq!(after.pose.support, before.pose.support);
+        }
+    }
+    #[test]
+    fn support_zero_progress_refuses_finitely() {
+        let (e, tree, c, act) = fixture(None, 400_000);
+        let town = town(&e, &tree, &act);
+        let moved = c.body(act.body).unwrap();
+        let end = Vec3::new(moved.pose.position.x + 1_000, 0, moved.pose.position.z);
+        let track = track(vec![end], moved.pose.frame.node, 1);
+        assert_eq!(
+            check_track_support(&c, act.body, &track, &town, 125_000, 0)
+                .expect_err("rounded reach is zero and cannot complete this track")
+                .name,
+            "carry-turn-blocked"
+        );
+    }
+
+    #[test]
+    fn support_missing_admitted_size_bank_refuses() {
+        let (e, tree, original, act) = fixture(None, 400_000);
+        let town = town(&e, &tree, &act);
+        let moved = *original.body(act.body).unwrap();
+        let mut c = Controller::new();
+        c.add_built(
+            original.claims(act.body).unwrap().family().clone(),
+            moved,
+            replica::kinds::sizes::Build {
+                size: replica::kinds::sizes::Size::Large,
+                ..original.build(act.body).unwrap()
+            },
+        )
+        .unwrap();
+        let end = Vec3::new(moved.pose.position.x + 1_000, 0, moved.pose.position.z);
+        let track = track(vec![end], moved.pose.frame.node, 1_000);
+        assert_eq!(
+            check_track_support(&c, act.body, &track, &town, 125_000, 0)
+                .expect_err("a standard-class surface cannot certify the admitted large body")
+                .name,
+            "carry-turn-blocked"
+        );
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    /// #6502: `near_chord` measures a stranger against a segment of a carrier's way round, exactly: strictly within the
+    /// room is near, at the room or beyond is not; past an end it measures to that end.
+    #[test]
+    fn a_body_near_a_carriers_way_round_is_near_and_one_at_the_room_is_not() {
+        let (a, b) = (Vec3::new(0, 0, 0), Vec3::new(1_000_000, 0, 0));
+        let r = LANDING_ROOM;
+        assert!(near_chord(a, b, Vec3::new(500_000, 0, r - 1), r));
+        assert!(!near_chord(a, b, Vec3::new(500_000, 0, r), r));
+        assert!(near_chord(a, b, Vec3::new(-r + 1, 0, 0), r));
+        assert!(!near_chord(a, b, Vec3::new(-r, 0, 0), r));
+        assert!(near_chord(a, b, Vec3::new(1_000_000 + r - 1, 0, 0), r));
+        assert!(!near_chord(a, b, Vec3::new(1_000_000, 0, r + 1), r));
+        // A step of nothing measures to its point.
+        assert!(near_chord(a, a, Vec3::new(0, 0, r - 1), r));
+        assert!(!near_chord(a, a, Vec3::new(0, 0, r), r));
+        // Too far to square counts as near.
+        assert!(near_chord(a, b, Vec3::new(i64::MAX, 0, i64::MAX), r));
     }
 }

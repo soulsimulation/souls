@@ -25,7 +25,7 @@ data, never a relabelled header or a discarded accepted event.
 
 ## Launcher
 
-Native `openWorldServer` (`tools/core/multiworld/world-server.mjs`) installs the dual reader before boot and the
+Native `openWorldServer` (`tools/core/multiworld/world-server.mjs`, removed with #7806) installs the dual reader before boot and the
 lifecycle producer before listening only with explicit `nativeLifecycleV1:true`; otherwise it keeps the old factory and
 behaviour. `checkOnly` never accepts a policy.
 

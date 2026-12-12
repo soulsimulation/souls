@@ -12,7 +12,8 @@
 //! The socket's lines, one asked and one answered per connection: `alarm <world> <due µs|none>` (answered `ok` once
 //! written, or `no <reason>`), `wake <world>` (the gateway holding an intent; answered `ok`, or `no not-asleep` for a
 //! world the daemon holds no alarm for, which it does not start), `awake <world>` (the world is up: its alarm line is
-//! removed; a world whose sleep failed after its alarm was acknowledged says it again), `stopped <world>` (an operator
+//! removed; answered `alarm <due>` when the daemon's alarm made this start, else `asked` (#5487); a world whose sleep failed
+//! after its alarm was acknowledged says it again), `stopped <world>` (an operator
 //! stopping it: its line is removed, so no intent starts it; answered `ok`). #6377.
 
 use std::io::{BufRead, BufReader, Write};
@@ -22,6 +23,9 @@ use std::time::Duration;
 
 /// Still and nothing due for this long (µs): the world may sleep.
 pub const QUIET_US: i64 = 60_000_000;
+
+/// The quiet spell of a world its alarm started, once its due change is committed and no intent has come (#5487).
+pub const ALARM_QUIET_US: i64 = 2_000_000;
 
 /// The exit code of a world that went to sleep: its unit neither restarts it nor counts it a failure
 /// (`RestartPreventExitStatus` and `SuccessExitStatus` in `worldd@.service`).
@@ -56,10 +60,30 @@ pub fn awake(socket: &Path, world: &str) {
     let _ = ask(socket, &format!("awake {world}"));
 }
 
+/// What started a world, as the daemon answers its `awake` (#5487).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Started {
+    /// Anything but its alarm (an intent, its unit), or a daemon that did not say.
+    Asked,
+    /// Its alarm, for the due change at this world time (µs).
+    Alarm(i64),
+}
+
+impl Started {
+    /// The daemon's answer to `awake`: `alarm <due>`, else asked.
+    pub fn read(answer: &str) -> Started {
+        match answer.split_whitespace().collect::<Vec<_>>()[..] {
+            ["alarm", due] => due.parse().map_or(Started::Asked, Started::Alarm),
+            _ => Started::Asked,
+        }
+    }
+}
+
 /// As [`awake`], with how long its own start took (µs): the daemon learns a world's start even when it did not start
-/// it (the first start, by its unit), so its first alarm already wakes it early enough (0.133 S3b).
-pub fn awake_after(socket: &Path, world: &str, took_us: i64) {
-    let _ = ask(socket, &format!("awake {world} {took_us}"));
+/// it (the first start, by its unit), so its first alarm already wakes it early enough (0.133 S3b). What started it
+/// (#5487): only the answer `alarm <due>` says its alarm did; any other answer, or none, is asked.
+pub fn awake_after(socket: &Path, world: &str, took_us: i64) -> Started {
+    ask(socket, &format!("awake {world} {took_us}")).map_or(Started::Asked, |a| Started::read(&a))
 }
 
 /// Asks the daemon at `socket` to wake `world` now (the gateway, holding an intent for it).
@@ -102,6 +126,14 @@ mod tests {
         assert!(may_sleep(0, Some(QUIET_US), true));
         assert!(!may_sleep(0, Some(QUIET_US - 1), true));
         assert!(!may_sleep(0, None, false));
+    }
+
+    #[test]
+    fn only_alarm_and_its_due_time_is_an_alarm_start() {
+        assert_eq!(Started::read("alarm 5000000"), Started::Alarm(5_000_000));
+        for other in ["asked", "alarm", "ok", "alarm x", ""] {
+            assert_eq!(Started::read(other), Started::Asked, "{other}");
+        }
     }
 
     #[test]

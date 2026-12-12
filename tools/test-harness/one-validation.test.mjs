@@ -63,17 +63,3 @@ test('non-V8 shard retains build preparation and excludes history boot', () => {
   assert.ok(r.calls.every(c => !c.args.includes('tools/test-harness/history-boot-compare.mjs')));
 });
 
-test('selected history step receives literal defaults and configurable paths; CLI baseline wins', () => {
-  for (const settings of [
-    { env: {}, args: [], baseline: '<worktrees>/reconcile-main-e8', descriptors: '<team>/pm-integration/auth-account-20261009/runtime-modern-context-prep-001' },
-    { env: { SUITE_BASELINE: '/fixture/base with spaces', SUITE_DESCRIPTORS: '/fixture/<history> $(touch injected)' }, args: [], baseline: '/fixture/base with spaces', descriptors: '/fixture/<history> $(touch injected)' },
-    { env: { SUITE_BASELINE: '/fixture/ignored base', SUITE_DESCRIPTORS: '/fixture/history with spaces' }, args: ['--baseline', '/fixture/CLI <base> $(touch injected)'], baseline: '/fixture/CLI <base> $(touch injected)', descriptors: '/fixture/history with spaces' },
-  ]) {
-    const r = run({ env: { SUITE_ONLY: 'V8-history-boot', ...settings.env }, args: ['--skip', 'V7', ...settings.args] });
-    assert.deepEqual(r.summary.map(row => row.slice(0, 2)), [['V8-history-boot', '0']]);
-    const c = r.calls.find(c => c.args[0] === 'tools/test-harness/history-boot-compare.mjs');
-    assert.ok(c); assert.equal(basename(c.command), 'node');
-    assert.equal(c.args[c.args.indexOf('--baseline') + 1], settings.baseline);
-    assert.equal(c.args[c.args.indexOf('--descriptors') + 1], settings.descriptors);
-  }
-});

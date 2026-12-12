@@ -69,3 +69,14 @@ test('P5d D1b: with no record the seat clips are exactly today\'s', () => {
   const shift = (c: PostureChange, by: number): PostureChange => ({...c, age: c.age + by, ...(c.before ? {before: shift(c.before, by)} : {})});
   for (const c of cases) for (const age of [0, .2, .45, .79, .9, 1.5]) assert.deepEqual(seatTransition(shift(c, age), c.to), today(shift(c, age), c.to), JSON.stringify(shift(c, age)));
 });
+
+test('#7742: a rise leans out of its seat at the clip\'s own pace, however long the world\'s step off', () => {
+  // a 3 s step off (a boat's, at walking pace): the travel 0.8 .. 0 ends 0.8 x STAND_UP after contact, then stands
+  const rise = (age: number) => seatTransition({from: 'sit', to: 'idle', age, timing: {start: 0, contact: .5, land: 3.5}}, 'idle')!;
+  const done = .5 + .8 * STAND_UP;
+  assert(Math.abs(rise(.5).fraction - .8) < 1e-9 && Math.abs(rise(.5 + .4 * STAND_UP).fraction - .4) < 1e-9);
+  for (const age of [done, 1.5, 3, 3.5]) assert.equal(rise(age).fraction, 0, `stood at ${age} s`);
+  assert(Math.abs(rise(.5).end - done) < 1e-9, 'the clip ends when the travel does');
+  // the world's shortest step off (0.6 s, under the clip's own 0.64 s) is still played over the world's record
+  assert(Math.abs(seatTransition({from: 'sit', to: 'idle', age: .8, timing: {start: 0, contact: .5, land: 1.1}}, 'idle')!.fraction - .4) < 1e-9);
+});

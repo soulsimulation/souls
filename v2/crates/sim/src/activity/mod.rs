@@ -129,6 +129,85 @@ fn talk(kind: &Name) -> bool {
     plain(kind.as_str()) == CONVERSATION
 }
 
+/// #7728: the members of `activity` as the tree links them (`souls:member`, a body to its activity), when its node does
+/// not read: each body, its Soul by its `souls:body-of` link (a body with none is its own, as an act reads it), in the
+/// role whose link (B10) it holds on the thing the activity is under, else its kind's first role (one that binds
+/// nothing there), its membership link as its cause (no intent is kept but in the node).
+fn linked_members(tree: &Tree, activity: Id, kind: &ActivityKind) -> Vec<Member> {
+    let Some(first) = kind.roles.first().map(|r| r.name.clone()) else {
+        return Vec::new();
+    };
+    let place = parent(tree, activity);
+    let role_of = |body: Id, soul: Id| {
+        kind.roles
+            .iter()
+            .find(|r| {
+                r.link.as_ref().is_some_and(|rl| {
+                    let end = if rl.soul { soul } else { body };
+                    place.is_some_and(|p| {
+                        !Activities::role_links_at(tree, p, &rl.ty, end).is_empty()
+                    })
+                })
+            })
+            .map_or_else(|| first.clone(), |r| r.name.clone())
+    };
+    let soul_of = |body: Id| {
+        tree.links_at(body)
+            .iter()
+            .find(|e| plain(tree.ty(e).as_str()) == "souls:body-of")
+            .map_or(body, |e| e.other)
+    };
+    tree.links_at(activity)
+        .iter()
+        .filter_map(|e| {
+            let (ty, ends, ..) = tree.link(e.link)?;
+            if ty.as_str() != MEMBER || ends[1] != activity {
+                return None;
+            }
+            let soul = soul_of(ends[0]);
+            Some(Member {
+                role: role_of(ends[0], soul),
+                body: ends[0],
+                soul,
+                link: e.link,
+                intent: e.link,
+            })
+        })
+        .collect()
+}
+
+/// #7732: what the leave of an activity of `kind`, which has no definition at a restart, reads in its place: each of
+/// `roles` takes no claim, makes no move, has no place to stand and turns nobody; no follow (nobody's leave takes
+/// another's), no pairs, and a leave bound of zero (no move is restored to wait on). A role's link on the activity's
+/// thing (B10) is the definition's to name, so none is read: such a link stays. Whether a member's release would leave
+/// a part hanging is the structure's to say at its leave, not the definition's.
+fn stand_in(kind: &Name, roles: &BTreeSet<Name>) -> ActivityKind {
+    ActivityKind {
+        name: kind.clone(),
+        revision: 0,
+        roles: roles
+            .iter()
+            .map(|r| replica::activity::Role {
+                name: r.clone(),
+                place: r.clone(),
+                claims: Vec::new(),
+                mv: None,
+                stands: Vec::new(),
+                shape: None,
+                within: None,
+                link: None,
+                least: 0,
+                turns: false,
+            })
+            .collect(),
+        proposal_lasts: 0,
+        leave_within: 0,
+        most: usize::MAX,
+        beat: false,
+        follows: None,
+    }
+}
+
 /// The node `id` is under, if it is in the tree.
 fn parent(tree: &Tree, id: Id) -> Option<Id> {
     tree.handle(id)
@@ -296,6 +375,12 @@ pub const THING_GONE: &str = "souls:thing-gone";
 pub const EXPIRED: &str = "souls:activity-expired";
 /// Why (#7320): its kind was withdrawn: a creator undid the definition that made it.
 pub const KIND_WITHDRAWN: &str = "souls:kind-withdrawn";
+/// Why (#7728): its saved node did not read at a restart (a store written by another build, say), so its members were
+/// taken out of it as for a withdrawn kind, from the membership links the tree keeps.
+pub const ACTIVITY_UNREADABLE: &str = "souls:activity-unreadable";
+/// Why (#7732): its kind has no definition at a restart, so its members were taken out of it as for a withdrawn kind,
+/// by a stand-in definition ([`stand_in`]) that holds nobody to anybody, pairs nobody and waits on no move.
+pub const ACTIVITY_KIND_UNKNOWN: &str = "souls:activity-kind-unknown";
 /// A started parent whose live memberships authorize child work. It owns no body drivers; each working child
 /// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
 pub const F_MEMBER_SCOPE: u64 = 159;
@@ -375,6 +460,13 @@ pub struct Activities {
     /// offered or joined again, as a kind the world does not know; each live one ends ([`Activities::withdrawing`]).
     /// Kept in `kinds` while a live activity of it is let go.
     withdrawn: BTreeSet<Name>,
+    /// Activities whose saved node did not read at a restart but whose members the tree still links (#7728): each is
+    /// let go as one of a withdrawn kind is ([`Activities::withdrawing`]), told [`ACTIVITY_UNREADABLE`].
+    unreadable: BTreeSet<Id>,
+    /// Activities whose kind had no definition at a restart but whose members the tree still links (#7732): each is
+    /// let go by its kind's stand-in ([`stand_in`], kept in `kinds` and listed withdrawn), told
+    /// [`ACTIVITY_KIND_UNKNOWN`].
+    unknown: BTreeSet<Id>,
 }
 
 impl Activities {
@@ -399,11 +491,16 @@ impl Activities {
         }
     }
 
-    /// #7320: the live activities of a withdrawn kind, by id, with their members.
+    /// #7320: the live activities of a withdrawn kind, by id, with their members; #7728: and those whose saved node
+    /// did not read at a restart; #7732: and those whose kind had no definition there.
     pub fn withdrawing(&self) -> Vec<(Id, Vec<Member>)> {
         self.live
             .iter()
-            .filter(|(_, l)| self.withdrawn.contains(&l.kind))
+            .filter(|(a, l)| {
+                self.withdrawn.contains(&l.kind)
+                    || self.unreadable.contains(*a)
+                    || self.unknown.contains(*a)
+            })
             .map(|(a, l)| (*a, l.node.members.clone()))
             .collect()
     }
@@ -421,8 +518,14 @@ impl Activities {
         at: Micros,
     ) {
         let by = (at, Actor::World, Cause::World);
-        let why =
-            |a: Id| BTreeMap::from([(1, a.to_value()), (2, Value::Text(name(KIND_WITHDRAWN)))]);
+        let word = if self.unreadable.contains(&activity) {
+            ACTIVITY_UNREADABLE
+        } else if self.unknown.contains(&activity) {
+            ACTIVITY_KIND_UNKNOWN
+        } else {
+            KIND_WITHDRAWN
+        };
+        let why = |a: Id| BTreeMap::from([(1, a.to_value()), (2, Value::Text(name(word)))]);
         if let Some(l) = self
             .live
             .get(&activity)
@@ -498,6 +601,8 @@ impl Activities {
             unplaced: Vec::new(),
             unrestored: Vec::new(),
             withdrawn: BTreeSet::new(),
+            unreadable: BTreeSet::new(),
+            unknown: BTreeSet::new(),
         }
     }
 
@@ -1685,6 +1790,8 @@ impl Activities {
     /// Forgets `activity`, whose node is gone (0.135 A2: a kept hold removed with its part's set-down).
     pub fn forgotten(&mut self, activity: Id) {
         self.live.remove(&activity);
+        self.unreadable.remove(&activity);
+        self.unknown.remove(&activity);
         self.member_scopes.remove(&activity);
         self.offers.open.remove(&activity);
         if self.offers.pairs.remove(&activity).is_some() {
@@ -2935,6 +3042,67 @@ impl Activities {
         Ok(n)
     }
 
+    /// #7732: `id`, a node `n` of a kind with no definition at a restart, whose members are still linked to it: it is
+    /// let go from the first step as one of a withdrawn kind is ([`Activities::withdrawing`]), by its kind's stand-in
+    /// ([`stand_in`]), listed withdrawn so none of it is proposed, offered or joined again. Its members are the node's,
+    /// those whose membership link the tree still holds, in their roles; if the node does not read either, the
+    /// tree's member links, in the stand-in's one role ([`ANY`]). None takes a claim, and none is invented.
+    fn let_go_unknown(&mut self, tree: &Tree, id: Id, n: &replica::effects::NodeState) {
+        let links: BTreeSet<Id> = tree.links_at(id).iter().map(|e| e.link).collect();
+        let read = Node::from_fields(&n.fields).ok().map(|mut node| {
+            node.members.retain(|m| links.contains(&m.link));
+            node
+        });
+        let mut roles: BTreeSet<Name> = self
+            .kinds
+            .get(&n.kind)
+            .map(|k| k.roles.iter().map(|r| r.name.clone()).collect())
+            .unwrap_or_default();
+        match &read {
+            Some(node) => roles.extend(node.members.iter().map(|m| m.role.clone())),
+            None => {
+                roles.insert(name(ANY));
+            }
+        }
+        let kind = stand_in(&n.kind, &roles);
+        let members = match read.as_ref() {
+            Some(node) => node.members.clone(),
+            None => linked_members(tree, id, &kind),
+        };
+        if members.is_empty() {
+            return;
+        }
+        let (state, expires) = read
+            .as_ref()
+            .map_or((State::Started, 0), |node| (node.state, node.expires));
+        let revision = match n.fields.get(&replica::activity::F_REVISION) {
+            Some(Value::Uint(r)) => *r,
+            _ => 0,
+        };
+        self.kinds.insert(n.kind.clone(), kind);
+        self.withdrawn.insert(n.kind.clone());
+        self.unknown.insert(id);
+        let under = parent(tree, id).unwrap_or(id);
+        self.live.insert(
+            id,
+            Live {
+                kind: n.kind.clone(),
+                audience: n.audience,
+                node: Node {
+                    revision,
+                    state,
+                    expires,
+                    members,
+                    pairs: Vec::new(),
+                },
+                drivers: BTreeMap::new(),
+                moves: BTreeMap::new(),
+                bound: false,
+                under,
+            },
+        );
+    }
+
     /// The activities of `tree` after a restart, read from their nodes and membership links: each started one takes
     /// its members' role claims again through `c`, all or none for that activity. One whose claims cannot all be
     /// taken again holds none and ends alone at the first tick ([`Activities::finish`]), each member leaving by the
@@ -2952,7 +3120,8 @@ impl Activities {
         let state = tree.to_state();
         let mut a = Activities::new(header, rules, state.next, kinds);
         for (id, n) in &state.nodes {
-            if !a.kinds.contains_key(&n.kind) {
+            // A kind already given a stand-in here (#7732) is still one with no entry.
+            if !a.kinds.contains_key(&n.kind) || a.withdrawn.contains(&n.kind) {
                 // An activity (its rules say so, or members are linked to it) whose kind has no entry.
                 let activity = a
                     .rules
@@ -2969,6 +3138,9 @@ impl Activities {
                         detail: n.kind.as_str().to_owned(),
                     };
                     a.unrestored.push((*id, n.kind.clone(), why));
+                    // #7732: its members, as the node and the tree link them, are taken out of it at the first step
+                    // by its kind's stand-in, as from one of a withdrawn kind; none takes a claim, none is invented.
+                    a.let_go_unknown(tree, *id, n);
                 }
                 continue;
             }
@@ -2976,6 +3148,37 @@ impl Activities {
                 Ok(node) => node,
                 Err(r) => {
                     a.unrestored.push((*id, n.kind.clone(), r));
+                    // #7728: its members, as the tree links them, are taken out of it at the first step, as from one
+                    // of a withdrawn kind; none takes its role's claims, and none is invented.
+                    let members = linked_members(tree, *id, &a.kinds[&n.kind]);
+                    if members.is_empty() {
+                        continue;
+                    }
+                    let under = parent(tree, *id).unwrap_or(*id);
+                    let bound = a.binds(tree, &n.kind, under);
+                    let revision = match n.fields.get(&replica::activity::F_REVISION) {
+                        Some(Value::Uint(r)) => *r,
+                        _ => 0,
+                    };
+                    a.unreadable.insert(*id);
+                    a.live.insert(
+                        *id,
+                        Live {
+                            kind: n.kind.clone(),
+                            audience: n.audience,
+                            node: Node {
+                                revision,
+                                state: State::Started,
+                                expires: 0,
+                                members,
+                                pairs: Vec::new(),
+                            },
+                            drivers: BTreeMap::new(),
+                            moves: BTreeMap::new(),
+                            bound,
+                            under,
+                        },
+                    );
                     continue;
                 }
             };

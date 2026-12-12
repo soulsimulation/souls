@@ -1,4 +1,4 @@
-//! #5735 B2–B7: parts' live walk maps, safe landings, and unchanged restart positions (#7128: a crew's lift and
+//! #5735 B2–B7, and B8 (#5911: a set-down cut off by a restart): parts' live walk maps, safe landings, and unchanged restart positions (#7128: a crew's lift and
 //! landing are written with the walkers' maps). These tests use fresh synthetic worlds and read every body row,
 //! including parts with no effects. B1 is `creator_geometry`'s start-up walk (#7101); the own-member landing pause
 //! comes with the member leave (rack cut 2l).
@@ -152,17 +152,100 @@ fn facts(d: &Path, recorded_solids: bool) -> String {
 struct Case {
     w: Seeded,
     process: Option<Served>,
+    /// On the test clock (#6999): what runs its ticks while the test waits as on the wall clock ([`Ticking`]).
+    ticking: Option<Ticking>,
+    clocked: bool,
     socket: PathBuf,
     hands: Vec<Hand>,
     nodes: BTreeMap<String, Id>,
 }
 
+/// Asks a world on the test clock (`<socket>.clock`, #6999) to run to tick `to` once it has been handed `sent` intents
+/// (`to` = `i64::MIN` runs none): the tick it stands at, and the intents it has been handed.
+fn clock_ask(clock: &mut UnixStream, to: i64, sent: u64) -> (i64, u64) {
+    let mut ask = to.to_be_bytes().to_vec();
+    ask.extend(sent.to_be_bytes());
+    clock.write_all(&ask).unwrap();
+    let (mut b8, mut state, mut b4) = ([0u8; 8], [0u8; 32], [0u8; 4]);
+    clock.read_exact(&mut b8).unwrap();
+    let tick = i64::from_be_bytes(b8);
+    clock.read_exact(&mut state).unwrap();
+    clock.read_exact(&mut b8).unwrap();
+    let handed = u64::from_be_bytes(b8);
+    clock.read_exact(&mut b4).unwrap();
+    for _ in 0..u32::from_be_bytes(b4) {
+        clock.read_exact(&mut b4).unwrap();
+        let mut frame = vec![0u8; u32::from_be_bytes(b4) as usize];
+        clock.read_exact(&mut frame).unwrap();
+    }
+    (tick, handed)
+}
+
+/// Runs a world on the test clock one tick at a time, on its own thread, until stopped: the case's walks and waits
+/// go on as on the wall clock, and a test stops it to run the ticks it names itself.
+struct Ticking {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<UnixStream>>,
+}
+
+impl Ticking {
+    fn start(socket: &Path) -> Self {
+        let mut clock = connect_socket(&socket.with_extension("clock"));
+        clock
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = std::sync::Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            let (mut tick, _) = clock_ask(&mut clock, i64::MIN, 0);
+            while !stopped.load(std::sync::atomic::Ordering::Acquire) {
+                tick = clock_ask(&mut clock, tick + 1, 0).0;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            clock
+        });
+        Self {
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    /// Stops the ticks: none runs after this returns, until the test asks on the clock it gets back.
+    fn stop(mut self) -> UnixStream {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        self.thread.take().unwrap().join().unwrap()
+    }
+}
+
+/// A world served on the test clock when `clocked`, else on the wall clock.
+fn serve_clocked(w: &Seeded, socket: &Path, clocked: bool) -> Served {
+    if clocked {
+        serve_env(w, socket, None, &[("WORLDD_TEST_CLOCK", "1")])
+    } else {
+        serve_with(w, socket, None)
+    }
+}
+
 impl Case {
+    /// On the test clock: stops its [`Ticking`] and hands back the clock, for the test to name the ticks that run.
+    fn stop_ticking(&mut self) -> Option<UnixStream> {
+        self.ticking.take().map(Ticking::stop)
+    }
+
     fn new(tag: &str) -> Self {
         Self::with_solids(tag, true)
     }
 
     fn with_solids(tag: &str, recorded_solids: bool) -> Self {
+        Self::served(tag, recorded_solids, false)
+    }
+
+    /// A case served on the test clock, its ticks run by a [`Ticking`] until a test stops it ([`Case::stop_ticking`]).
+    fn clocked(tag: &str) -> Self {
+        Self::served(tag, true, true)
+    }
+
+    fn served(tag: &str, recorded_solids: bool, clocked: bool) -> Self {
         let d = scratch(tag);
         let text = facts(&d, recorded_solids);
         let nodes = import_eden::load(&text)
@@ -173,12 +256,15 @@ impl Case {
         let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
         // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
-        let process = serve_with(&w, &socket, None);
+        let process = serve_clocked(&w, &socket, clocked);
         process.line("listening ", 120);
+        let ticking = clocked.then(|| Ticking::start(&socket));
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut c = Self {
             w,
             process: Some(process),
+            ticking,
+            clocked,
             socket,
             hands,
             nodes,
@@ -279,10 +365,13 @@ impl Case {
 
     fn restart(&mut self) {
         self.hands.clear();
+        self.stop_ticking();
+        let clocked = self.clocked;
         self.process.take();
-        let process = serve_with(&self.w, &self.socket, None);
+        let process = serve_clocked(&self.w, &self.socket, clocked);
         process.line("listening ", 120);
         self.process = Some(process);
+        self.ticking = clocked.then(|| Ticking::start(&self.socket));
         self.hands = self
             .w
             .souls
@@ -514,4 +603,168 @@ fn b7_a_crate_uses_the_same_obstacle_and_landing_rules() {
     landing(false, false);
     landing(false, true);
     landing(true, true);
+}
+
+/// The set-down rows of the log's tick parts (field 7, #5911): each `[intent id, actor key, actor, sequence]`.
+fn accepted_setdowns(w: &Seeded) -> Vec<(Id, Vec<u8>, u64)> {
+    logged_all(w)
+        .iter()
+        .filter_map(|p| match p.rest.get(&7) {
+            Some(Value::Array(rows)) => Some(rows.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|row| match row {
+            Value::Array(r) => match r.as_slice() {
+                [id, Value::Bytes(key), _, Value::Uint(seq)] => {
+                    Some((replica::effects::read_id(id).ok()?, key.clone(), *seq))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every tick part of the log, with no effects too (an acceptance part may have none).
+fn logged_all(w: &Seeded) -> Vec<replica::effects::Part> {
+    sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| replica::effects::Part::read(&r).unwrap())
+        .collect()
+}
+
+/// The answer frames the log holds for intent `id` (field 3 of its ANSWERED rows), decoded.
+fn answers_for(w: &Seeded, id: Id) -> Vec<Vec<u8>> {
+    logged_all(w)
+        .iter()
+        .filter_map(|p| match p.rest.get(&answers::ANSWERED) {
+            Some(Value::Array(rows)) => Some(rows.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|row| match row {
+            Value::Map(m) if m.get(&3) == Some(&id.to_value()) => match m.get(&4) {
+                Some(Value::Bytes(f)) => Some(f.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// A Soul as an intent's actor (field 1), as intake keys it.
+fn soul_actor(soul: Id) -> Value {
+    Value::Map(BTreeMap::from([(1, Value::Uint(1)), (2, soul.to_value())]))
+}
+
+#[test]
+fn b8_a_set_down_cut_off_by_a_restart_is_answered_interrupted_once_by_its_own_identity() {
+    // #5911 through intake, on the test clock: both carriers ask to set the crate down, and the world is stopped on
+    // the tick whose record holds the follower's acceptance (field 7), long before the lowering ends: no tick runs
+    // after it, so the stop always comes before the final answer.
+    let mut c = Case::clocked("b8");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let sequences: Vec<u64> = c.hands.iter().map(|h| h.sequence).collect();
+    let mut clock = c.stop_ticking().expect("served on the test clock");
+    let (mut tick, handed) = clock_ask(&mut clock, i64::MIN, 0);
+    c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
+    c.hands[0].send_to("carry:set-down", Some(crew), BTreeMap::new());
+    let key = encode(&soul_actor(c.w.souls[1])).unwrap();
+    let taken = |c: &Case| {
+        accepted_setdowns(&c.w)
+            .into_iter()
+            .any(|(_, k, seq)| k == key && seq == sequences[1] + 1)
+    };
+    // Each run waits until the world has both intents and its tick is on the disk.
+    for _ in 0..3 {
+        if taken(&c) {
+            break;
+        }
+        tick = clock_ask(&mut clock, tick + 1, handed + 2).0;
+    }
+    assert!(
+        taken(&c),
+        "the tick that took the set-down recorded it in field 7"
+    );
+    drop(clock);
+    c.process.take();
+    c.hands.clear();
+    // Only the stop needs the test clock. A restart on it does not reach "listening" today, so the restarts run on
+    // the wall clock.
+    c.clocked = false;
+    let keys: Vec<Vec<u8>> = (0..2)
+        .map(|i| encode(&soul_actor(c.w.souls[i])).unwrap())
+        .collect();
+    let accepted = accepted_setdowns(&c.w);
+    let mine = |hand: usize| {
+        accepted
+            .iter()
+            .find(|(_, k, seq)| *k == keys[hand] && *seq == sequences[hand] + 1)
+            .map(|(id, ..)| *id)
+    };
+    let first = mine(1).expect("the tick that took the set-down recorded its intent id in field 7");
+    let open: Vec<Id> = accepted
+        .iter()
+        .map(|(id, ..)| *id)
+        .filter(|id| answers_for(&c.w, *id).is_empty())
+        .collect();
+    assert!(open.contains(&first), "stopped before its final answer");
+    let second = mine(0).expect("the leader's set-down is recorded by its own identity too");
+    assert_ne!(second, first, "the second Soul keeps its own intent id");
+    // After each restart, a retry of the follower's request is answered through a tick, and a reply leaves only once its
+    // tick's record (with the first tick's `act.interrupted` rows before it) is on the disk: the log is read after it.
+    let retry = |c: &mut Case| {
+        c.hands[1].sequence = sequences[1];
+        c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
+        socket_end(&mut c.hands[1].s)
+    };
+    c.restart();
+    let after_first = retry(&mut c);
+    assert_eq!(
+        answers_for(&c.w, first).len(),
+        1,
+        "the first restart answered it, on the disk before the world stops"
+    );
+    c.restart();
+    let after_second = retry(&mut c);
+    for id in &open {
+        let frames = answers_for(&c.w, *id);
+        assert_eq!(frames.len(), 1, "answered exactly once over two restarts");
+        let got = read_answer(&decode(&frames[0]).unwrap().value);
+        assert_eq!(got.kind, 2, "never answered done: {got:?}");
+        assert!(got.why.contains("act.interrupted"), "{got:?}");
+    }
+    for (hand, id) in [(1, first), (0, second)] {
+        let frames = answers_for(&c.w, id);
+        let Value::Map(f) = decode(&frames[0]).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = f.get(&2) else {
+            panic!("an answer")
+        };
+        assert_eq!(
+            a.get(&1),
+            Some(&soul_actor(c.w.souls[hand])),
+            "its own actor"
+        );
+        assert_eq!(
+            a.get(&2),
+            Some(&Value::Uint(sequences[hand] + 1)),
+            "its own sequence"
+        );
+    }
+    // A retry gets the same answer after each restart, and the second restart and the retries write no second answer.
+    let kept = read_answer(&decode(&answers_for(&c.w, first)[0]).unwrap().value);
+    for again in [after_first, after_second] {
+        assert_eq!(
+            (again.kind, &again.why),
+            (kept.kind, &kept.why),
+            "a retry gets the same answer"
+        );
+    }
 }

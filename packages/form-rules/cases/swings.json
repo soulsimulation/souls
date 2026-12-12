@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:swings. Two swings: anyone sits on a free one (linked as a swinger) and gets off again; pushing someone needs them here and a hand free.",
+  "about": "eden:swings. Two swings: anyone sits on a free one (linked as a swinger) and gets off again; pushing a swing needs someone swinging and a hand free.",
   "cases": [
     {
       "name": "swing_on_a_free_swing",
@@ -119,12 +119,12 @@
       }
     },
     {
-      "name": "push_someone_here",
+      "name": "push_someone_swinging",
       "act": {
         "this": "t1",
         "form": "push",
         "args": {
-          "who": "b2"
+          "swing": "swing_1"
         }
       },
       "state": {
@@ -133,12 +133,21 @@
           "room": {
             "loose": [
               "t1",
-              "b1",
-              "b2"
+              "b1"
             ]
           },
           "t1": {
-            "kind": "eden:swings"
+            "kind": "eden:swings",
+            "slots": {
+              "swing_1": [
+                "b2"
+              ]
+            },
+            "links": {
+              "swinger": [
+                "b2"
+              ]
+            }
           },
           "b2": {
             "hands": {
@@ -164,12 +173,12 @@
       }
     },
     {
-      "name": "push_someone_elsewhere",
+      "name": "push_with_nobody_swinging",
       "act": {
         "this": "t1",
         "form": "push",
         "args": {
-          "who": "b2"
+          "swing": "swing_1"
         }
       },
       "state": {
@@ -183,11 +192,6 @@
           },
           "t1": {
             "kind": "eden:swings"
-          },
-          "away": {
-            "loose": [
-              "b2"
-            ]
           },
           "b2": {
             "hands": {
@@ -210,7 +214,7 @@
       },
       "expect": {
         "verdict": "no",
-        "reason": "out_of_reach",
+        "reason": "not_linked",
         "need": 0
       }
     },
@@ -220,7 +224,7 @@
         "this": "t1",
         "form": "push",
         "args": {
-          "who": "b2"
+          "swing": "swing_1"
         }
       },
       "state": {
@@ -230,13 +234,22 @@
             "loose": [
               "t1",
               "b1",
-              "b2",
               "x1",
               "x2"
             ]
           },
           "t1": {
-            "kind": "eden:swings"
+            "kind": "eden:swings",
+            "slots": {
+              "swing_1": [
+                "b2"
+              ]
+            },
+            "links": {
+              "swinger": [
+                "b2"
+              ]
+            }
           },
           "b2": {
             "hands": {

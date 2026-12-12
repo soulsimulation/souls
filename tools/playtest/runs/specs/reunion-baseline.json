@@ -6,6 +6,5 @@
   "observer": { "check": true, "required": false, "mode": "passive", "timeoutMs": 60000 },
   "limits": { "maxWallSec": 1500, "maxControllers": 2, "cleanupWaitMs": 15000 },
   "controllers": { "allowLiveModels": true },
-  "retention": { "worldData": "keep", "controllerState": "keep" },
-  "evaluation": { "questions": ["../questions/reunion-recall.mjs"] }
+  "retention": { "worldData": "keep", "controllerState": "keep" }
 }

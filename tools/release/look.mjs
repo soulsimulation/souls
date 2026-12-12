@@ -7,6 +7,11 @@
 //   first day  signed in as the marked test person: a fake agent (the served client, `BRAIN_MODE=fake`, no model)
 //              pairs a new Soul, the page's own Approve button approves it, the Soul is seen on the page, it is told to
 //              walk and the page sees it move, and it is retired at the end (also when a step failed).
+//   issue checks  in the same signed-in first day, each under its issue number (#7741): the Soul's look is set from
+//              words through the served client and the page draws it changed (#7548); the Soul climbs Eden's ladder and
+//              the page has it on the holds (#7454); a click on God in a world the test person owns is timed as
+//              god-open-time.mjs times it, against #7516's bar. Each runs whatever the others and the walk gave; a
+//              failed one is named in the table and the verdict's issue line, and does not fail the look.
 //
 //   node tools/release/look.mjs [--origin https://soul.game] [--world eden] [--out <dir>] [--md <file>]
 //        [--first-day ticket | --first-day test-person:<name>]
@@ -19,24 +24,33 @@
 // can answer this look's card first (#7446).
 //
 // A step that fails fails the run (exit 1) and is named in the table; `unproved` (nothing to see, such as no Soul
-// walking on its own) and `not set up` do not fail it, and say so. Steps after a failed first-day step are `skipped`.
+// walking on its own) and `not set up` do not fail it, and say so. Steps after a failed first-day step are `skipped`;
+// an issue check is skipped only when what it needs is missing (no sign-in, or no Soul standing in the world).
 // Every row is a public line: no address beyond the origin, no id, no token. Run tools/proof/publication.mjs anyway.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isMain } from '../lib/is-main.mjs';
+import { godOpenOk, godOpenTakes } from '../god-skill/e2e/god-open-time.mjs';
 import { chromium, launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (t0) => Math.round((Date.now() - t0) / 100) / 10;
 
 /** How long each step may take, in seconds. */
-export const LIMITS = { home: 30, world: 120, soulMoves: 30, signIn: 20, pair: 60, approve: 60, see: 120, instruct: 90, remove: 30 };
+export const LIMITS = { home: 30, world: 120, soulMoves: 30, signIn: 20, pair: 60, approve: 60, see: 120, instruct: 90, remove: 30, look: 60, climb: 150, god: 60 };
 /** The test Soul's name: one word, so a page or an agent never reads it as two. */
 export const SOUL_NAME = 'Lookout';
 /** Where the test Soul is told to walk, in order; a refusal's own `try` is followed once, as an agent would. */
 export const WALK_TO = ['walk:fountain', 'walk:windmill'];
+
+/** #7548: an owner's words for a look, and the settings an agent takes from them (the client's `help looks`). */
+export const LOOK_WORDS = 'tall, auburn hair in a bob, a beard, round glasses and a jacket';
+export const LOOK_FROM_WORDS = { height: 1.9, hair: 'bob', hair1: 'auburn', facialHair: 'beard', glasses: 'round', top: 'jacket' };
+
+/** #7454: Eden's ladder, climbed to its top (its entry's form `climb`). */
+export const CLIMB = 'climb:barn-ladder';
 
 /** The environment names a ticket sign-in needs that are not set. */
 export function setupMissing(env = process.env) {
@@ -70,19 +84,29 @@ export function movedSoul(a, b, metres = 0.3) {
 /** Rows → the summary's table (Markdown). */
 export function table(origin, rows) {
   const word = { pass: 'pass', fail: '**FAIL**', unproved: 'unproved', 'not set up': 'not set up', skipped: 'skipped' };
-  return [`The look at ${origin}: ${verdictLine(rows)}`, '',
+  const issues = issueLine(rows);
+  return [`The look at ${origin}: ${verdictLine(rows)}`, ...(issues ? ['', issues] : []), '',
     '| part | step | result | s | note |', '|---|---|---|---|---|',
-    ...rows.map((r) => `| ${r.part} | ${r.step} | ${word[r.result] ?? r.result} | ${r.s ?? ''} | ${String(r.note ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ').slice(0, 200)} |`)].join('\n') + '\n';
+    ...rows.map((r) => `| ${r.issue === undefined ? r.part : `#${r.issue}`} | ${r.step} | ${word[r.result] ?? r.result} | ${r.s ?? ''} | ${String(r.note ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ').slice(0, 200)} |`)].join('\n') + '\n';
 }
 
-/** One line: passed, or which steps failed. */
+/** Whether a row decides the look: an issue check (#7741) is reported under its issue and never fails the run. */
+const gates = (r) => r.issue === undefined;
+
+/** One line: passed, or which steps failed (the issue checks are on their own line, issueLine). */
 export function verdictLine(rows) {
-  const failed = rows.filter((r) => r.result === 'fail' || r.result === 'skipped');
+  const failed = rows.filter(gates).filter((r) => r.result === 'fail' || r.result === 'skipped');
   return failed.length ? `FAILED at ${failed.filter((r) => r.result === 'fail').map((r) => `${r.part}: ${r.step}`).join(', ')}` : 'passed';
 }
 
 /** The run's exit code: 1 when any step failed. */
-export const exitCode = (rows) => (rows.some((r) => r.result === 'fail') ? 1 : 0);
+export const exitCode = (rows) => (rows.filter(gates).some((r) => r.result === 'fail') ? 1 : 0);
+
+/** The issue checks' line: each issue's result, or null when none ran. */
+export function issueLine(rows) {
+  const checks = rows.filter((r) => !gates(r));
+  return checks.length ? `Issue checks (they do not fail the look): ${checks.map((r) => `#${r.issue} ${r.result}`).join(', ')}` : null;
+}
 
 /** The page's Souls as it draws them: [{id, name, doing, p}]. */
 function souls(page) {
@@ -92,6 +116,32 @@ function souls(page) {
     const ents = f?.entities ?? {};
     return v?.souls ? [...v.souls.values()].map((s) => ({ id: s.id, name: s.name ?? null, doing: s.doing ?? null, p: ents[s.entityId]?.p ?? null })) : [];
   }).catch(() => []);
+}
+
+/** What the page draws of the Soul named `name`, from the takes it plays: its look (the body the newest chunk draws,
+ *  JSON) and the most contacts of a line of holds it is on in the chunks held (#7453: each hand and foot on the hold the
+ *  world names), or null when the page has no such Soul. */
+function drawnSoul(page, name) {
+  return page.evaluate((name) => {
+    const v = window.__soulsV2, s = v?.souls ? [...v.souls.values()].find((x) => x.name === name) : null;
+    if (!s) return null;
+    const takes = (v.takes?.chunks ?? []).map((c) => c.take).filter(Boolean);
+    const body = takes.at(-1)?.finalState?.entities?.[s.entityId]?.body;
+    let holds = 0;
+    for (const t of takes) for (const c of t.changes ?? []) if (c[1] === s.entityId && c[2] === 'holdLine' && Array.isArray(c[3]?.contacts)) holds = Math.max(holds, c[3].contacts.length);
+    return { look: body ? JSON.stringify(body) : null, holds, doing: s.doing ?? null };
+  }, name).catch(() => null);
+}
+
+/** An act sent by the client; a refusal that names the act to send (`try`) is followed once, as an agent would.
+ *  → the act sent and accepted, or null with the refusal's code. */
+async function actFollowing(home, act) {
+  const w = await home.cli('act', act);
+  if (w.ok === true) return { sent: act, sequence: w.sequence };
+  const tried = [w.try?.act, ...(w.try?.acts ?? [])].find((x) => typeof x === 'string');
+  const t = tried ? await home.cli('act', tried) : null;
+  if (t?.ok === true) return { sent: tried, sequence: t.sequence };
+  return { sent: null, why: w.code ?? w.refused ?? JSON.stringify(w).slice(0, 80) };
 }
 
 /** The pill's text and the newest tick the page has. */
@@ -111,11 +161,11 @@ async function until(fn, ms, every = 500) {
 
 /** A step runner: each step returns [result, note] or throws (a fail with the error's first line). */
 function stepper(rows, log) {
-  return async (part, step, fn) => {
+  return async (part, step, fn, issue) => {
     const t0 = Date.now();
     let result = 'fail', note = '';
     try { [result, note] = await fn(); } catch (e) { note = String(e?.message ?? e).split('\n')[0].slice(0, 200); }
-    const row = { part, step, result, s: secs(t0), note };
+    const row = { part, step, result, s: secs(t0), note, ...(issue === undefined ? {} : { issue }) };
     rows.push(row);
     log(`${part} / ${step}: ${result} (${row.s} s) ${note}`);
     return result === 'pass';
@@ -214,7 +264,7 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
   const shot = (name) => (out ? page.screenshot({ path: join(out, `${name}.png`) }).catch(() => {}) : null);
   const site = `${origin}/w/${world}/`;
   const folder = mkdtempSync(join(tmpdir(), 'look-home-'));
-  let home = null, code = null, failed = false;
+  let home = null, code = null, failed = false, signedIn = false, stood = false;
   const run = async (name, fn) => {
     if (failed) { rows.push({ part: 'first day', step: name, result: 'skipped', s: null, note: 'an earlier step failed' }); return false; }
     const ok = await step('first day', name, fn);
@@ -229,6 +279,12 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       body: JSON.stringify(name ? { ...body, test_person: name } : body) });
     return { status: r.status, body: await r.json().catch(() => null) };
   }, { path, body, name: signIn.kind === 'test-person' ? signIn.name : null });
+  // #7741: the issue checks, each whatever the others and the walk gave; skipped only when what it needs is missing
+  const check = async (issue, name, needs, fn) => {
+    if (needs) return step('first day', name, fn, issue);
+    rows.push({ part: 'first day', step: name, result: 'skipped', s: null, note: signedIn ? 'no Soul stood in the world' : 'not signed in', issue });
+    return false;
+  };
   try {
     await run('sign in as the test person', async () => {
       await page.goto(site, { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -249,6 +305,7 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
         await page.reload({ waitUntil: 'domcontentloaded' });
       }
       const ok = await page.waitForSelector('summary.account-avatar', { timeout: 30_000 }).then(() => true, () => false);
+      signedIn = ok;
       await shot('first-day-signed-in');
       return ok ? ['pass', 'the account menu shows'] : ['fail', 'still signed out after 30 s'];
     });
@@ -264,7 +321,15 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       await shot('first-day-card');
       if (!at) return ['fail', `no approval card on the page in ${LIMITS.approve} s`];
       const button = page.locator(`[data-pair-approve="${code}"]`).nth(at.i);
-      const err = await button.click({ timeout: 10_000 }).then(() => null, (e) => String(e?.message ?? e).split('\n')[0].slice(0, 100));
+      // a test person who owns the world (a local dry run) has God Mode open by itself on a first visit, over the card,
+      // whenever the world has loaded: it is closed, and the click tried once more
+      const godOver = async () => (await page.locator('dialog[data-god-modal][open]').count()) > 0;
+      let err = null;
+      for (let k = 0; k < 2; k++) {
+        if (await godOver()) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
+        err = await button.click({ timeout: 10_000 }).then(() => null, (e) => String(e?.message ?? e).split('\n')[0].slice(0, 100));
+        if (!err || !await godOver()) break;
+      }
       if (err) return ['fail', `Approve (${at.i + 1} of ${at.of}) did not take the click: ${err}`];
       return ['pass', 'the card\'s Approve clicked'];
     });
@@ -272,9 +337,26 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       await home.cli('start');
       const s = await until(async () => { const x = await home.cli('status'); return x.connected && !x.syncing && x.body ? x : null; }, 90_000, 1000);
       if (!s) return ['fail', 'the client never stood in the world'];
+      stood = true;
       const seen = await until(async () => (await souls(page)).find((x) => x.name === SOUL_NAME) ?? null, 30_000, 1000);
       await shot('first-day-seen');
       return seen ? ['pass', `${SOUL_NAME} on the page`] : ['fail', `${SOUL_NAME} stood in the world, not on the page`];
+    });
+    // #7548 while the Soul stands: a look is not changed while its body is in use (a walk)
+    await check(7548, 'a look from words, drawn on the page', stood, async () => {
+      const before = (await drawnSoul(page, SOUL_NAME))?.look ?? null;
+      const file = join(folder, 'look.json');
+      writeFileSync(file, JSON.stringify(LOOK_FROM_WORDS));
+      // a look is not changed while the body is in use (the walk may still go on): set again until it is free, as an agent would
+      const refusal = (r) => (r.ok === true ? null : r.code ?? r.refused ?? JSON.stringify(r).slice(0, 80));
+      const set = await until(async () => { const r = await home.cli('look', 'set', file); return refusal(r) === 'body-change-in-use' ? null : r; }, LIMITS.look * 1000, 2000);
+      if (!set || refusal(set)) return ['fail', `look set refused: ${set ? refusal(set) : 'body-change-in-use'}`];
+      const now = await until(async () => { const d = await drawnSoul(page, SOUL_NAME); return d?.look && d.look !== before ? d : null; }, LIMITS.look * 1000, 1000);
+      // the new body's parts load after the look changes: the picture a few seconds on, for an eye to judge
+      if (now) await page.waitForTimeout(4000);
+      await shot('first-day-look');
+      return now ? ['pass', `"${LOOK_WORDS}": set by the client; the page draws ${SOUL_NAME} in the new look`]
+        : ['fail', `"${LOOK_WORDS}": set by the client; the page's look of ${SOUL_NAME} did not change in ${LIMITS.look} s`];
     });
     await run('instruct it: a walk, seen on the page (a Soul moves)', async () => {
       const before = (await souls(page)).filter((x) => x.name === SOUL_NAME);
@@ -292,6 +374,50 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
     });
   } catch (e) {
     rows.push({ part: 'first day', step: 'run', result: 'fail', s: null, note: String(e?.message ?? e).split('\n')[0].slice(0, 200) });
+  }
+  try {
+    if (!rows.some((r) => r.issue === 7548)) rows.push({ part: 'first day', step: 'a look from words, drawn on the page', result: 'skipped', s: null, note: 'the first day stopped before it', issue: 7548 });
+    await check(7454, 'climb Eden\'s ladder, seen on the holds', stood, async () => {
+      const drawnY = async () => (await souls(page)).find((x) => x.name === SOUL_NAME)?.p?.[1] ?? null;
+      const y0 = await drawnY();
+      const a = await actFollowing(home, CLIMB);
+      if (!a.sent) return ['fail', `the climb was refused: ${a.why}`];
+      const t0 = Date.now(), left = () => Math.max(1000, LIMITS.climb * 1000 - (Date.now() - t0));
+      const on = await until(async () => { const d = await drawnSoul(page, SOUL_NAME); return d?.holds ? d : null; }, left(), 1000);
+      // the takes the page holds can run ahead of what it draws: seen means the drawn Soul is half a metre above where
+      // it stood when told to climb, on the ladder
+      const up = on && y0 !== null ? await until(async () => { const y = await drawnY(); return y !== null && y >= y0 + 0.5 ? y : null; }, left(), 500) : null;
+      await shot('first-day-ladder');
+      if (on && up === null) return ['fail', `${a.sent.split(':')[0]} sent; the takes have ${SOUL_NAME} on the ladder's holds (${on.holds} contacts), the page never drew it off the ground in ${LIMITS.climb} s`];
+      // not on the holds: how the world ended the climb, from its receipt (its last answer and reason)
+      const end = on || a.sequence === undefined ? null : await home.cli('receipt', String(a.sequence)).catch(() => null);
+      const last = end?.receipt?.answers?.at(-1) ?? end?.answers?.at(-1) ?? null;
+      const why = last ? `; its receipt: ${[last.answer, last.reason ?? last.code ?? last.refused].filter(Boolean).join(' ')}` : '';
+      return on ? ['pass', `${a.sent.split(':')[0]} sent; the page draws ${SOUL_NAME} on the ladder's holds (${on.holds} contacts), ${Math.round((up - y0) * 10) / 10} m up`]
+        : ['fail', `${a.sent.split(':')[0]} sent; the page never had ${SOUL_NAME} on the holds in ${LIMITS.climb} s${why}`];
+    });
+    await check(7516, 'God Mode opens: click to usable, timed', signedIn, async () => {
+      // a world the test person owns (the directory's list of its own worlds), the look's world when it owns that one or
+      // the list is not served (a local world, whose creator the test person is)
+      const mine = await account('/v1/worlds/mine', {});
+      const own = Array.isArray(mine.body?.worlds) ? mine.body.worlds.map((w) => w?.name).filter((n) => typeof n === 'string') : [];
+      const at = own.includes(world) || !own.length ? world : own[0];
+      let takes;
+      const ms = (v) => (v === null ? 'never' : `${v} ms`);
+      const said = (t) => `${t.kind} shown ${ms(t.shownMs)}, usable ${ms(t.usableMs)}`;
+      try { takes = await godOpenTakes(ctx, `${origin}/w/${at}/`, { repeats: 2, waitMs: LIMITS.god * 1000 }); } catch (e) {
+        const before = e?.takes?.length ? `${e.takes.map(said).join('; ')}; then ` : '';
+        if (!String(e?.message).startsWith('god-open.no-button')) return ['fail', `/w/${at}/: ${before}${String(e?.message ?? e).split('\n')[0].slice(0, 120)}`];
+        return ['fail', `/w/${at}/: no God button in ${LIMITS.god} s (${own.length ? 'a world the test person owns' : `the directory lists no world of the test person's (${mine.status}), so its own world was not tried`})`];
+      }
+      const slowest = takes.flatMap((t) => t.requests).sort((a, b) => b.endMs - b.startMs - (a.endMs - a.startMs))[0];
+      const note = `/w/${at}/: ${takes.map(said).join('; ')}`
+        + (slowest ? `; slowest request ${slowest.path} ${slowest.endMs - slowest.startMs} ms` : '') + ' (bar: shown within 100 ms, warm usable within 2 s)';
+      log(`god open: ${JSON.stringify(takes.map(({ kind, shownMs, usableMs, usable, requests }) => ({ kind, shownMs, usableMs, usable, requests })))}`);
+      return [godOpenOk(takes) ? 'pass' : 'fail', note];
+    });
+  } catch (e) {
+    rows.push({ part: 'first day', step: 'issue checks', result: 'fail', s: null, note: String(e?.message ?? e).split('\n')[0].slice(0, 200) });
   } finally {
     // the test Soul is retired, also when a step failed: by the owner, as the page's Retire sends it. Every Soul of the
     // test person's named so goes, so one an interrupted run left behind goes with it.

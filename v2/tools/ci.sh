@@ -5,7 +5,7 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-edit,
-# worldd-nightly, worldd-slots, worldd-rack, wasm, client, facts-sim-0 to -1 or facts-worldd-0 to -6 (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, worldd-rack and the facts legs only in
+# worldd-nightly, worldd-slots, worldd-rack, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6 or facts-tools (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, worldd-rack and the facts legs only in
 # the daily and manual full runs). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
@@ -14,7 +14,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -185,7 +185,7 @@ tests_worldd_slots() {
 
 # The tests that read a world's exported facts file (#6365): every test ignored with a reason starting `needs ... facts`,
 # chosen by that reason, never by a list, so a new one runs here with no edit. Daily full run only: two legs for sim and
-# seven for worldd (facts-<crate>-<k>; the last also runs the tools' crates'), each every second or seventh chosen test, so each leg keeps about 15 minutes
+# seven for worldd (facts-<crate>-<k>), each every second or seventh chosen test, and one for the tools' crates (facts-tools), so each leg keeps about 15 minutes
 # under the 45-minute limit on a hosted runner (8 Dec: worldd's 84 tests took 24 to 31 minutes a leg in six, about 13 of
 # them the cache and the release build). A measure or a timing over the same files starts its reason "a measure:" and is left out;
 # a test that fails on its first run is set aside as `fails: #<issue>, <why>` until that issue is fixed.
@@ -583,9 +583,16 @@ if on facts-sim-0 && [[ -n $full ]]; then
     cargo build -p worldd -p templates --locked --quiet && node --test --test-reporter=tap tools/templates/publish.test.mjs |
     tee /dev/stderr | { ! grep -E "# SKIP( |$)|^# skipped [1-9]"; }'
 fi
+# The walk gate (#7805): every committed template's world, walked by the engine's own rules, against its baseline
+# (tools/walk-gate/baseline), and the faults it plants; each template exported here, so a skip fails the step.
+if on facts-sim-1 && [[ -n $full ]]; then
+  step walk-gate bash -c 'set -o pipefail; cd .. && node --test --test-reporter=tap --test-concurrency=1 \
+    v2/tools/walk-gate/walk-gate.test.mjs | tee /dev/stderr | { ! grep -E "# SKIP( |$)|^# skipped [1-9]"; }'
+fi
 for k in 0 1 2 3 4 5 6; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests_facts worldd "$k/7" --release; fi; done
-# The tools' crates' facts tests (#7684), each crate's all, after worldd's part on its last leg, on that leg's export.
-if on facts-worldd-6 && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done; fi
+# The tools' crates' facts tests (#7684), each crate's all, on a leg of their own: after worldd's part on its last leg
+# their builds took that leg past its 45-minute limit (#7648).
+if on facts-tools && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

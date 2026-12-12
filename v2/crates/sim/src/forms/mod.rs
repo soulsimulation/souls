@@ -728,6 +728,11 @@ pub struct Forms {
     /// What the walks did to their bodies' marks since the caller last took them (#7273, [`Forms::take_marks`]).
     marks: Vec<WalkMarks>,
     planning: BTreeSet<RunId>,
+    /// The host prepares maps off-clock before committing effects that move walk geometry.
+    pub defer_solids: bool,
+    committing: BTreeMap<RunId, Committing>,
+    /// Whole effect groups for the host to commit with prepared maps. Run starts/ends stay in `out`.
+    pub map_effects: Vec<(Id, Vec<Effect>)>,
     last: RunId,
     /// Runs that ended, in order; the caller drains it.
     pub ended: Vec<Ended>,
@@ -803,6 +808,14 @@ pub struct Forms {
     /// Things whose activity a form said is over (#6929, [`OVER`]), as the log has it: why, the role link types it
     /// named, and the bodies told. A state change at the thing begins it anew ([`Forms::logged`]).
     over: BTreeMap<Id, Over>,
+}
+
+/// A hand boundary awaiting the host's atomic effect/map commit. Move endings can arrive while it waits.
+struct Committing {
+    /// Every existing node moved by this effect group, including arguments of a body-owned form.
+    moved: BTreeSet<Id>,
+    next: Next,
+    wakes: Vec<Woke>,
 }
 
 /// An activity a form said is over (#6929), until a state change at its thing begins it anew.
@@ -1024,6 +1037,7 @@ impl Forms {
         let run = self
             .reserved
             .get(&thing)
+            .or_else(|| self.pending_holder(thing))
             .or_else(|| self.sharing.get(&thing).and_then(|runs| runs.first()))
             .or_else(|| {
                 self.slot_runs
@@ -1031,6 +1045,13 @@ impl Forms {
                     .find_map(|(_, runs)| runs.first())
             })?;
         self.runs.get(run).map(|fr| fr.body)
+    }
+
+    /// A map boundary reserves every moved argument, even when the form belongs to the body itself.
+    fn pending_holder(&self, thing: Id) -> Option<&RunId> {
+        self.committing
+            .iter()
+            .find_map(|(run, held)| held.moved.contains(&thing).then_some(run))
     }
 
     /// The bodies whose runs hold the seat of `thing` in `slot` (#4575), by run.
@@ -1268,6 +1289,11 @@ impl Forms {
         })
     }
 
+    /// The run `body`'s form is on, if any: with [`Forms::at`], which walk of it is under way.
+    pub fn run_of(&self, body: Id) -> Option<RunId> {
+        self.by_body.get(&body).copied()
+    }
+
     /// The number of the step in progress of `body`'s run.
     pub fn at(&self, body: Id) -> Option<usize> {
         let run = self.by_body.get(&body)?;
@@ -1338,7 +1364,10 @@ impl Forms {
             });
         };
         // A sit held while a body crosses its way (P4e) has no move to finish: it ends `left` now, never seated later.
-        if self.seat_way.contains_key(&run) || self.rise_way.contains(&run) {
+        if self.seat_way.contains_key(&run)
+            || self.rise_way.contains(&run)
+            || self.committing.contains_key(&run)
+        {
             self.finish(w, run, name("left"), now);
             return Ok(());
         }
@@ -2048,6 +2077,7 @@ impl Forms {
             forms
                 .reserved
                 .get(&thing)
+                .or_else(|| forms.pending_holder(thing))
                 .and_then(|r| forms.runs.get(r))
                 .map(|fr| fr.body)
                 .filter(|h| *h != body)
@@ -2468,6 +2498,12 @@ impl Forms {
                     .filter(|(_, rs)| rs.iter().any(|r| *r != run))
                     .map(|(t, _)| *t),
             )
+            .chain(
+                self.committing
+                    .iter()
+                    .filter(|(r, _)| **r != run)
+                    .flat_map(|(_, held)| held.moved.iter().copied()),
+            )
             .collect();
         let (len, mut keys) = (self.out.len(), Vec::new());
         // The places the world planned for the things made where the body stands (#6520), in the effects' order.
@@ -2651,6 +2687,37 @@ impl Forms {
         Ok(())
     }
 
+    /// Whether this intent still waits at its effect boundary; a leave or replacement cancels that wait.
+    pub fn committing(&self, intent: Id) -> bool {
+        self.by_intent
+            .get(&intent)
+            .is_some_and(|r| self.committing.contains_key(r))
+    }
+
+    /// Resume only after the host committed all effects and their prepared maps, or end by its refusal.
+    pub fn committed<G: Geometry, R: Reach>(
+        &mut self,
+        w: &mut World<'_, G, R>,
+        intent: Id,
+        result: Result<(), Refusal>,
+        now: Micros,
+    ) {
+        let Some(&run) = self.by_intent.get(&intent) else {
+            return;
+        };
+        let Some(held) = self.committing.remove(&run) else {
+            return;
+        };
+        if let Err(r) = result {
+            self.end_refused(w, run, r, now);
+            return;
+        }
+        self.handle(w, run, held.next, now);
+        for why in held.wakes {
+            self.wake(w, run, why, now);
+        }
+    }
+
     fn wake<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
@@ -2658,6 +2725,11 @@ impl Forms {
         why: Woke,
         now: Micros,
     ) {
+        if let Some(held) = self.committing.get_mut(&run) {
+            held.wakes.push(why);
+            return;
+        }
+        let emitted = self.out.len();
         let Some(fr) = self.runs.get_mut(&run) else {
             return;
         };
@@ -2692,6 +2764,36 @@ impl Forms {
         }
         if let Err(r) = effect {
             return self.end_refused(w, run, r, now);
+        }
+        if self.defer_solids && crate::ground::moves_solid(w.tree, &self.out[emitted..]) {
+            let intent = self.runs[&run].intent.id;
+            let effects = self.out.split_off(emitted);
+            let moved = effects
+                .iter()
+                .flat_map(|e| match &e.body {
+                    Body::Changes(changes) => changes
+                        .iter()
+                        .filter_map(|c| match c.change {
+                            Change::Remove { node } | Change::Reparent { node, .. } => Some(node),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    Body::Transfer(replica::effects::TransferRec::Leave { node, .. }) => {
+                        vec![*node]
+                    }
+                    _ => Vec::new(),
+                })
+                .collect();
+            self.map_effects.push((intent, effects));
+            self.committing.insert(
+                run,
+                Committing {
+                    moved,
+                    next,
+                    wakes: Vec::new(),
+                },
+            );
+            return;
         }
         // A run a new act waits on is left once its posture step is done (#4187).
         if !matches!(next, Next::End(_))
@@ -3240,6 +3342,7 @@ impl Forms {
         now: Micros,
     ) {
         self.planning.remove(&run);
+        self.committing.remove(&run);
         self.landing.remove(&run);
         self.seat_way.remove(&run);
         self.rise_way.remove(&run);

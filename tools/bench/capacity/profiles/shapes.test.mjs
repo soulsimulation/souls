@@ -38,28 +38,10 @@ test('A2: event at 100 agents over 10 minutes: the busiest tenth make 40 to 60 %
   }
 });
 
-// today's schedule is the paced loop itself (tools/playtest/eval/load.mjs, --act-sec), run here on a mocked clock with a
-// world that answers at once, so its act times are the schedule's alone
-async function pacedActsPerSecond(n, seconds, actSec) {
-  const { pacedLoop } = await import('../../../playtest/eval/load.mjs');
-  const { rng } = await import('../../../playtest/lib/hash.mjs');
-  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
-  try {
-    const counts = { cmds: 0, acts: 0, refused: 0, closed: 0 }, acts = [];
-    const cli = async (_f, args) => ({ code: 0, data: args[0] === 'find' ? { found: [{ act: 'walk:x', verb: 'walk' }] } : {} });
-    let done = false;
-    const all = Promise.all(Array.from({ length: n }, (_, k) => pacedLoop({ folder: `s${k}`, until: seconds * 1000, r: rng(1000 + k), counts, acts, actSec, cli }))).then(() => { done = true; });
-    while (!done) { mock.timers.tick(100); await new Promise((r) => setImmediate(r)); }
-    await all;
-    return acts.length / seconds;
-  } finally { mock.timers.reset(); }
-}
-
-test('A3: uniform is today\'s --act-sec schedule within 5 % on acts a second', async () => {
+test('A3: uniform is one act per --act-sec per Soul, 10 s by default (the eval\'s paced loop went with #7806)', () => {
   for (const [n, seconds, actSec] of [[100, 600, 10], [24, 300, 5]]) {
-    const today = await pacedActsPerSecond(n, seconds, actSec), shape = schedule('uniform', n, seconds, 1, { actSec }).summary.meanPerS;
-    console.log(`${n} Souls, ${seconds} s, --act-sec ${actSec}: paced loop ${today.toFixed(3)}/s, uniform ${shape}/s`);
-    assert.ok(Math.abs(shape - today) / today <= 0.05, `${shape} against ${today}`);
+    const shape = schedule('uniform', n, seconds, 1, { actSec }).summary.meanPerS;
+    assert.ok(Math.abs(shape - n / actSec) / (n / actSec) <= 0.05, `${shape} against ${n / actSec}`);
   }
   const s = schedule('uniform', 100, 600, 1).summary;
   assert.equal(s.present.ever, 100); assert.equal(s.arrivals.n, 0);

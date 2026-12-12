@@ -1,7 +1,7 @@
 // Engine v2 O21 (#3325): the site owner's health page, the daily usage table and the history of measures. Each
 // `aN` test is one acceptance box. A2 runs the real supervisor (`cargo build -p supervisor`; $SUPERVISOR overrides).
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -126,17 +126,19 @@ test('a1: a cost column O11 fills when it is given', async () => {
   } finally { p.close(); dir.close(); }
 });
 
-test('a2: a planted restart loop under the real supervisor shows on the page as restart-loop', async () => {
+test('a2: a planted restart loop under the real supervisor shows on the page as restart-loop; a world refused for good shows held', async () => {
   const sup = process.env.SUPERVISOR ?? [join(V2, 'target', 'debug', 'supervisor'), join(V2, 'target', 'release', 'supervisor')].find(existsSync);
   assert.ok(sup, 'build the supervisor first: cargo build -p supervisor (in v2/)');
   const root = scratch(), dir = await directory(), p = await page(root, dir);
   const env = { ...process.env, WORLDS_ROOT: root, SERVICE_RESULT: 'exit-code', EXIT_CODE: 'exited', EXIT_STATUS: '77' };
   for (const k of Object.keys(env)) if (k.startsWith('DIRECTORY_STORE')) delete env[k];
   const state = async () => JSON.parse((await p.get('?json=1', { authorization: 'Bearer owner-token' })).text).worlds.find((w) => w.world === W1);
+  // The directory's folder is out of reach (a file where it should be) and there is no cached copy: pin.missing, retried.
+  writeFileSync(join(root, 'directory'), '');
   try {
     let shown = null;
     for (let i = 0; i < 5; i++) {
-      // The unit's ExecStart with no pin in the directory fails at once (pin.missing); its ExecStopPost records the exit.
+      // The unit's ExecStart with the store out of reach fails at once (pin.missing); its ExecStopPost records the exit.
       try { execFileSync(sup, ['launch', W1], { env, stdio: 'pipe' }); } catch (e) { assert.equal(e.status, 77); }
       execFileSync(sup, ['exited', W1], { env, stdio: 'pipe' });
       shown = await state();
@@ -150,6 +152,16 @@ test('a2: a planted restart loop under the real supervisor shows on the page as 
     // The page asks every 30 s and each answer reads the record afresh: the loop shows within one period.
     assert.match(readFileSync(join(V2, 'web', 'health.html'), 'utf8'), /setInterval\(load, 30_000\)/);
     console.log(`a2: restart-loop on the page ${Date.now() - planted} ms after the fifth failed start (page period 30 s)`);
+    // #7783: a store that answers it holds no record of the world is refused for good: held with its reason, not retried.
+    rmSync(join(root, 'directory'));
+    let status = 0;
+    try { execFileSync(sup, ['launch', W1], { env, stdio: 'pipe' }); } catch (e) { status = e.status; }
+    assert.equal(status, 76);
+    execFileSync(sup, ['exited', W1], { env: { ...env, EXIT_STATUS: '76' }, stdio: 'pipe' });
+    shown = await state();
+    assert.equal(shown.state, 'held');
+    assert.match(shown.restarts.last_exit, /^held: pin\.missing: record-missing/);
+    assert.equal(shown.restarts.next_try, null);
   } finally { p.close(); dir.close(); }
 });
 

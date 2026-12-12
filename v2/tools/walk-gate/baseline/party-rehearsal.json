@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "name": "party-rehearsal",
+  "totals": {"things": 0, "roots": 0, "seats": 0, "unreachable": 0, "oneWay": 0, "noRoom": 0, "goalless": 0, "float": 0, "unusable": 0},
+  "places": {},
+  "unreachable": [],
+  "oneWay": [],
+  "noRoom": [],
+  "goalless": [],
+  "float": [],
+  "unusable": []
+}

@@ -1,5 +1,9 @@
 # Adding a Soul action
 
+On the new engine, which every world runs, a thing a Soul can use is a kind written as data: its entry in
+`content/kinds` ([entry format](../soul-actions/entry-format.md)), proved with the `entry` skill (`pnpm entry prove
+<family>`). The rest of this page describes the old engine's server (`apps/server`), which leaves with #2839.
+
 How to add something a Soul can do, in the form a Soul's agent can use. Read [Soul Actions](soul-actions.md) for what
 exists. Since strict offers (#1093), layered perception (#1094), same-intent alternatives (#1095) and the schema-first
 skill (#1099), an action is usable only if it ships an offer id, a parameter schema, its refusal codes and its

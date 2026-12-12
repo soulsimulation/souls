@@ -92,16 +92,11 @@ function film(d: WorldDirector, scene: Scene, from: number, to: number) {
 }
 const L3: Landmark[] = [{ id: 'commons', label: 'Commons', p: [35, 20, 35], target: [8, 1, 0] }, { id: 'market', label: 'Market', p: [83, 12, 42], target: [70, 1, 29] }, { id: 'farm', label: 'Farm', p: [-40, 15, 10], target: [-30, 1, 0] }];
 
-test('#6511: with a story live, a view every 60 to 90 s, at most 15% of the air time, the one nearest the story', () => {
+test('#6513 (the owner\'s pick): with a story live, no town view after the opening while Souls act, a walker or not', () => {
   const scene: Scene = t => ({ input: { bodies: [body('a', 70, 30, 'sit'), body('b', 71, 30, 'sit'), body('c', 70, 31, 'sit'), body('w', -30 + (t % 20), 0, 'walk')], speaking: new Map(), now: t, landmarks: L3 },
     activities: [{ id: 'table', started: true, members: [{ body: 'a' }, { body: 'b' }, { body: 'c' }] }] });
   const shot = film(new WorldDirector(5, { cast: true, stories: true }), scene, 0, 400).filter(x => x.t >= 30);
-  const views = shot.filter(x => x.c?.kind === 'landmark');
-  assert.ok(views.length / shot.length <= .15, 'views ' + (100 * views.length / shot.length).toFixed(1) + '% of air time');
-  const starts = views.filter((x, i, a) => i === 0 || a[i - 1].t !== x.t - .25);
-  assert.ok(starts.length >= 3, 'a view now and then: ' + starts.map(x => x.t).join());
-  for (let i = 1; i < starts.length; i++) assert.ok(starts[i].t - starts[i - 1].t >= 60 - 1e-9, 'never two within 60 s: ' + starts.map(x => x.t).join());
-  for (const x of starts) assert.ok(x.c?.kind === 'landmark' && x.c.landmark.id === 'market' && x.c.bridge, 'the view nearest the story (the market): ' + (x.c?.kind === 'landmark' && x.c.landmark.id));
+  assert.deepEqual(shot.filter(x => x.c?.kind === 'landmark').map(x => x.t), [], 'no view while the table is on');
 });
 
 test('#6511 A4 the quiet world: each view once in the five minutes, run on, walkers in turn between; nobody standing idle while a view exists', () => {
@@ -115,7 +110,7 @@ test('#6511 A4 the quiet world: each view once in the five minutes, run on, walk
   assert.ok(shot.some(x => x.c?.kind === 'subjects' && x.c.focus === 'w') && shot.some(x => x.c?.kind === 'subjects' && x.c.focus === 'v'), 'walkers in turn');
 });
 
-test('#6511 while Souls act, a wide shot of the planner\'s is the establishing beat: no view within 45 s of one', () => {
+test('#6513: while Souls act, no view at all after the opening, wides of the planner\'s or not', () => {
   const scene: Scene = t => ({ input: { bodies: [body('a', 70, 30, 'sit'), body('b', 71, 30, 'sit'), body('c', 70, 31, 'sit')], speaking: new Map(), now: t, landmarks: L3 },
     activities: [{ id: 'table', started: true, members: [{ body: 'a' }, { body: 'b' }, { body: 'c' }] }] });
   // a W shot every 40 s (as the planner frames an activity starting), remembered as the rundown closes it
@@ -126,8 +121,7 @@ test('#6511 while Souls act, a wide shot of the planner\'s is the establishing b
     const { input, activities } = scene(t); before = stories({ activities, bodies: input.bodies, speaking: input.speaking, now: t, before });
     const c = d.choose({ ...input, stories: before }); if (c?.kind === 'landmark' && t >= 30 && !views.includes(c.since)) views.push(c.since);
   }
-  assert.ok(views.every(v => !wides.some(w => v >= w && v - w < 45)), 'views at ' + views.join() + ', wides end at ' + wides.join());
-  assert.ok(views.some(v => v > 215), 'once the wides stop, a view again: ' + views.join());
+  assert.deepEqual(views, [], 'views at ' + views.join());
 });
 
 test('#6511 the quiet world with every view shown and nobody walking: a view again, never a Soul standing idle', () => {
@@ -164,12 +158,10 @@ test('#6511 built places from the space map: 8 m blocks of hard cover standing 1
   assert.deepEqual(things, [{ p: [36, 0, 4], top: 3 }]);
 });
 
-test('#6511 with a story live and nobody else to turn to, views still keep 60 s apart (the floor\'s turn away waits for one)', () => {
+test('#6513: with a story live and nobody else to turn to, the floor\'s turn away is never a view', () => {
   const scene: Scene = t => ({ input: { bodies: [body('a', 70, 30, 'sit'), body('b', 71, 30, 'sit'), body('c', 70, 31, 'sit')], speaking: new Map(), now: t, landmarks: L3 },
     activities: [{ id: 'table', started: true, members: [{ body: 'a' }, { body: 'b' }, { body: 'c' }] }] });
   const shot = film(new WorldDirector(9, { cast: true, stories: true }), scene, 0, 400);
-  const starts = shot.filter((x, i, a) => x.c?.kind === 'landmark' && a[i - 1]?.c?.kind !== 'landmark').map(x => x.t);
-  assert.ok(starts.length >= 3, 'views: ' + starts.join());
-  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 60 - 1e-9, 'views at ' + starts.join());
-  assert.ok(shot.filter(x => x.t >= 30 && x.c?.kind === 'landmark').length / shot.filter(x => x.t >= 30).length <= .15);
+  assert.deepEqual(shot.filter(x => x.t >= 30 && x.c?.kind === 'landmark').map(x => x.t), []);
+  assert.ok(shot.filter(x => x.t >= 30).every(x => x.c?.kind === 'subjects'), 'the Souls, throughout');
 });

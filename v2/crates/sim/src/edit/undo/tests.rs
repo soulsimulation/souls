@@ -610,6 +610,34 @@ fn a4_another_writers_change_after_an_unset_is_still_a_conflict() {
     }
 }
 
+/// #5453: a part laid back where it lay has its origin `[]`, which reads as none: the undo of its placing is not
+/// refused for it. An origin that names a place (the part taken up and not laid back) is still a change.
+#[test]
+fn a4_a_part_laid_back_at_its_origin_does_not_block_an_undo() {
+    use crate::activity::carry::F_ORIGIN;
+    for (to, conflict) in [
+        (Value::Array(Vec::new()), false),
+        (Value::Array(vec![Value::Uint(1)]), true),
+    ] {
+        let mut w = W::new(KEPT_MOST);
+        let (_, cr, _, _) = w.furnish(None);
+        w.foreign(
+            cr,
+            Change::Set {
+                node: cr,
+                field: F_ORIGIN,
+                to: to.clone(),
+                by: None,
+            },
+        );
+        let r = w.undo(&mut ok());
+        match conflict {
+            false => assert_eq!(r.err().map(|e| e.name), None, "origin {to:?}"),
+            true => assert_eq!(r.expect_err("refused").name, "undo.conflict"),
+        }
+    }
+}
+
 fn root_claim(root: Id) -> Op {
     Op::Set {
         node: Ref::Node(root),
