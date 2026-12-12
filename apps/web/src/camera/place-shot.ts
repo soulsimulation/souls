@@ -36,6 +36,9 @@ export const PLACE_SHOT = {
   lintel: 0.3,
   /** A front shot: as far out as the thing is wide (at least `frontNear`), at its middle's height or eye height. */
   frontNear: 2.4,
+  /** The frame checked for a solid filling it: rays this far off the line of sight (the tangent: 0.6 of a lens's
+   *  half-width at 54 degrees across). */
+  frame: 0.3,
 } as const;
 
 const add = (a: V3, b: V3, k = 1): Mut3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
@@ -93,36 +96,71 @@ function underCover(view: PlaceView, probe: SolidProbe, front: V3 | null): Place
     if (y - d + PLACE_SHOT.over < eyeY) { look = Math.max(look, y - d + PLACE_SHOT.over); break; }
     y -= d + 0.02;
   }
-  const target: Mut3 = [c[0], look, c[2]], overMiddle = coverOver(probe, c[0], eyeY, c[2], roof - eyeY + 1.5) ?? roof;
-  // walk out from the middle at eye height, each way round, while the roof is still overhead (from what is over the
-  // middle: a market stall's awning, then the hall's roof) and no solid is near
+  const target: Mut3 = [c[0], look, c[2]];
   const away = [view.p[0] - c[0], view.p[2] - c[2]], awayLen = Math.hypot(away[0], away[1]) || 1;
+  // #7962: at eye height, else as high as the cover leaves room, else lower: the first height with an eye whose frame
+  // no solid fills (a block standing through the middle's table may hide it from every eye under the roof: then the
+  // place keeps its view from outside, which shows more than a wall)
+  for (const y of [eyeY, roof - PLACE_SHOT.headroom, floor + PLACE_SHOT.contents + 0.3]) {
+    if (y < floor + PLACE_SHOT.contents || y > roof - PLACE_SHOT.headroom || (y !== eyeY && Math.abs(y - eyeY) < 0.2)) continue;
+    const p = eyeUnder(probe, c, r, o, y, floor, roof, target, front ? 2 : 0.3, front ?? [away[0] / awayLen, 0, away[1] / awayLen]);
+    if (p) return { p, target, how: 'under' };
+  }
+  return null;
+}
+
+/** The farthest eye at height `y` walked out from the middle under the cover with a clear line to the place and a frame
+ *  no solid fills, turned toward `toward` (weighted by `pull`), or null. */
+function eyeUnder(probe: SolidProbe, c: V3, r: number, o: number, y: number, floor: number, roof: number, target: V3, pull: number, toward: V3): Mut3 | null {
+  const overMiddle = coverOver(probe, c[0], y, c[2], roof - y + 1.5) ?? roof;
+  // walk out from the middle, each way round, while the roof is still overhead (from what is over the middle: a market
+  // stall's awning, then the hall's roof) and no solid is near
   let best: { p: Mut3; score: number } | null = null;
   for (let i = 0; i < PLACE_SHOT.turns; i++) {
     const a = (i / PLACE_SHOT.turns) * Math.PI * 2, dir: V3 = [Math.sin(a), 0, Math.cos(a)], reach = r * 1.25;
-    const start: V3 = [c[0], eyeY, c[2]], wall = probe(start, dir, reach) ?? reach;
+    const start: V3 = [c[0], y, c[2]], wall = probe(start, dir, reach) ?? reach;
     let out = 0;
     let over = overMiddle;
     for (let s = PLACE_SHOT.step; s <= wall - PLACE_SHOT.clearance; s += PLACE_SHOT.step) {
-      const at = add(start, dir, s), down = probe(at, DOWN, eyeY - floor + 0.5), up = coverOver(probe, at[0], eyeY, at[2], roof - eyeY + 1.5);
+      const at = add(start, dir, s), down = probe(at, DOWN, y - floor + 0.5), up = coverOver(probe, at[0], y, at[2], roof - y + 1.5);
       // still under the cover, under no lintel (the head of a doorway or a window: the overhead drops at once), not off
       // the place's floor, and not in a gap between two solids: an opening leads out of the place, not to a view of it
       if (up === null || up < over - PLACE_SHOT.lintel) break;
       over = up;
-      if (down === null || eyeY - down < floor - PLACE_SHOT.step) break;  // off its edge (furniture on it is fine)
+      if (down === null || y - down < floor - PLACE_SHOT.step) break;  // off its edge (furniture on it is fine)
       if (SIDES.some((u) => probe(at, u, PLACE_SHOT.gap) !== null && probe(at, [-u[0], 0, -u[2]], PLACE_SHOT.gap) !== null)) break;
       out = s;
     }
+    // back from a solid beside the eye too (a room's side wall: a lens against it shows only that wall on a narrow
+    // screen), or round it: a solid's faces seen from outside, each way in, say the eye is in it (a drawn face is one-sided)
+    const k = PLACE_SHOT.clearance, beside = (q: V3) => SIDES.some((u) => [u, [-u[0], 0, -u[2]] as V3].some((w) => probe(q, w, k) !== null || probe(add(q, w, k), [-w[0], 0, -w[2]], k) !== null));
+    while (out >= PLACE_SHOT.near && beside(add(start, dir, out))) out -= PLACE_SHOT.step;
     if (out < PLACE_SHOT.near) continue;
     const p = add(start, dir, out), line: V3 = [target[0] - p[0], target[1] - p[1], target[2] - p[2]], l = len(line);
     // a clear line until the middle's own ring: what stands there (a table's dishes and chairs) is what it holds
     if (probe(p, [line[0] / l, line[1] / l, line[2] / l], l - o) !== null) continue;
+    if (frameFilled(probe, p, target)) continue;
     // the farthest eye frames the most; the thing's front first when it has one, else the side the view was from
-    const facing = front ? 2 * (dir[0] * front[0] + dir[2] * front[2]) : 0.3 * (dir[0] * away[0] + dir[2] * away[1]) / awayLen;
-    const score = out + facing;
+    const score = out + pull * (dir[0] * toward[0] + dir[2] * toward[2]);
     if (!best || score > best.score) best = { p, score };
   }
-  return best ? { p: best.p, target, how: 'under' } : null;
+  return best ? best.p : null;
+}
+
+/** Whether a solid fills the frame from `p` looking at `target`: of a 3 by 3 grid of rays across the middle 60% of the
+ *  frame, two (about a quarter) meet a solid short of the place. Only the rows at and over the line of sight count:
+ *  the look is over what the place holds, so what the lower row meets is its floor and furniture, not a wall. */
+function frameFilled(probe: SolidProbe, p: V3, target: V3): boolean {
+  const f: V3 = [target[0] - p[0], target[1] - p[1], target[2] - p[2]], l = len(f), fw: V3 = [f[0] / l, f[1] / l, f[2] / l];
+  const sl = Math.hypot(fw[0], fw[2]) || 1, side: V3 = [-fw[2] / sl, 0, fw[0] / sl];
+  const up: V3 = [side[1] * fw[2] - side[2] * fw[1], side[2] * fw[0] - side[0] * fw[2], side[0] * fw[1] - side[1] * fw[0]];
+  let filled = 0;
+  for (const h of [-1, 0, 1]) for (const v of [0, 1]) {
+    const k = PLACE_SHOT.frame, d: V3 = [fw[0] + (side[0] * h + up[0] * v) * k, fw[1] + (side[1] * h + up[1] * v) * k, fw[2] + (side[2] * h + up[2] * v) * k], dl = len(d);
+    const u: V3 = [d[0] / dl, d[1] / dl, d[2] / dl];
+    if (probe(p, u, (l - 0.3) * dl) !== null) filled++;  // short of the place's depth along the line of sight
+  }
+  return filled >= 2;
 }
 
 /** The given view turned round the place (same height and distance) to the first eye with a clear line; the given

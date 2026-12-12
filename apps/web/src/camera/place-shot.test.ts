@@ -114,6 +114,15 @@ test('#7962: the live listing\'s covered places (points at roof height, not encl
     const line: V3 = [shot.target[0] - shot.p[0], shot.target[1] - shot.p[1], shot.target[2] - shot.p[2]], l = Math.hypot(...line);
     assert.equal(probe(shot.p, [line[0] / l, line[1] / l, line[2] / l], l - 1.5), null, `${say}: sees the place`);
   });
+  // a block standing through the pergola's table, taller than a body (as on live Eden): no eye under the roof sees past
+  // it, so the place keeps its view from outside rather than a frame filled by the block's face
+  const block = at(pergola, [-0.45, 0.1, -1.7], [0.45, 2.2, 1.7]), blocked = boxes(...pergolaWorld, block);
+  const kept = placeShot(contextLocation(listed[0] as never, 1), blocked);
+  assert.notEqual(kept.how, 'under', JSON.stringify(kept));
+  assert.ok(kept.p[1] > 2.84, 'over the roof, as the listing gave it');
+  // and a smaller block (to the eye's knee) leaves an eye under the roof whose frame it does not fill
+  const low = placeShot(contextLocation(listed[0] as never, 1), boxes(...pergolaWorld, at(pergola, [-0.45, 0.1, -1.7], [0.45, 0.6, 1.7])));
+  assert.equal(low.how, 'under', JSON.stringify(low));
   // the pergola's table is looked at from over its top, never from inside it
   assert.ok(placeShot(contextLocation(listed[0] as never, 1), boxes(...pergolaWorld)).target[1] > 1.22, 'over the table');
 });
