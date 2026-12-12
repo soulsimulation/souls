@@ -19,7 +19,7 @@ import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
-import { EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, bodyPoints, type EmptyWhy } from './broadcast-empty.ts';
+import { EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, bodyPoints, coverShare, type EmptyWhy } from './broadcast-empty.ts';
 /** #6511: the found views' module (its own chunk). */
 type ViewsModule = typeof import('./camera/broadcast-views.ts');
 
@@ -434,13 +434,19 @@ export class WorldBroadcast {
     const framed = this.people.flatMap(x => { const b = frame[x], s = b ? spanInFrame(pose, aspect, b.p, tall(b)) : 0; return b && s >= EMPTY.least ? [{ x, b, s }] : []; }).sort((a, b) => b.s - a.s);
     const id = framing.souls[0] ?? null, e = id ? frame[id] : undefined;
     const head = e ? [e.p[0], e.p[1] + tall(e) * .92, e.p[2]] as [number, number, number] : null;
-    const far = framing.souls.length ? EMPTY.near + .05 : EMPTY.wall + 1;
+    // (#7980: what stands between the lens and the subject is measured against the subject's own distance; a shot of
+    // Souls casts its rays that far, no further than EMPTY.near short of it)
+    const subject = e ? Math.hypot(e.p[0] - pose.position[0], e.p[1] + tall(e) * .6 - pose.position[1], e.p[2] - pose.position[2]) : Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
+    const far = framing.souls.length ? Math.max(EMPTY.near, EMPTY.short * subject) + .05 : EMPTY.wall + 1;
     const [depths, lead, souls] = !rays ? [[], null, framed.length > 0] as const : this.rendered.drawn(() => [this.rendered.depths(pose, aspect, EMPTY_GRID, far),
       !id ? null : !!e && !!head && inFrame(pose, aspect, head) && sighted(id, e), framed.slice(0, EMPTY.look).some(f => sighted(f.x, f.b))] as const);
     const look = Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
-    const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls);
-    const log = ((globalThis as unknown as { __soulsBroadcastEmpty?: { t: number; key: string; why: string }[] }).__soulsBroadcastEmpty ??= []);
-    log.push({ t: Date.now() / 1000, key: framing.key, why: why ?? '' }); if (log.length > 4000) log.shift();
+    const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls, subject);
+    // #7980: a shot of the planner's covered near the lens: the planner is asked for another place for the same subject
+    // at once (the shot is left below if it is still covered EMPTY.hold s on)
+    if (why === 'cover' && framing.path === 'planner' && emptyMode() !== 'keep') this.stage?.screened?.([pose.position[0], pose.position[1], pose.position[2]]);
+    const log = ((globalThis as unknown as { __soulsBroadcastEmpty?: { t: number; key: string; why: string; cover: number }[] }).__soulsBroadcastEmpty ??= []);
+    log.push({ t: Date.now() / 1000, key: framing.key, why: why ?? '', cover: Math.round(coverShare(depths, subject) * 100) / 100 }); if (log.length > 4000) log.shift();
     if (!this.empty.update(now, framing.key, why) || emptyMode() === 'keep') return;
     const key = this.choice?.key;
     if (!key) return;
