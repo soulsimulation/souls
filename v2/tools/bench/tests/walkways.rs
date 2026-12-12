@@ -138,12 +138,17 @@ struct Way {
     in_graph: bool,
 }
 
+/// A piece of a walkway's line and its half-width.
+type Piece = (P, P, f64);
+/// The way by the graph: W, W on walkway, the line.
+type GraphWay = Option<(f64, f64, Vec<P>)>;
+
 /// The walkways' pieces by 10 m square, for asking whether a point is on one.
-struct Ways(std::collections::HashMap<(i64, i64), Vec<(P, P, f64)>>);
+struct Ways(BTreeMap<(i64, i64), Vec<Piece>>);
 const GRID: f64 = 10_000.0;
 impl Ways {
     fn new(ways: &[Way]) -> Self {
-        let mut g: std::collections::HashMap<(i64, i64), Vec<(P, P, f64)>> = Default::default();
+        let mut g: BTreeMap<(i64, i64), Vec<Piece>> = BTreeMap::new();
         for y in ways {
             for s in y.line.windows(2) {
                 let lo = [s[0][0].min(s[1][0]) - y.half, s[0][1].min(s[1][1]) - y.half];
@@ -431,7 +436,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         s_on: f64,
         today: Vec<P>,
         /// The way by the graph for each arm ([`ARMS`]): W, W on walkway, the line.
-        graph: Vec<Option<(f64, f64, Vec<P>)>>,
+        graph: Vec<GraphWay>,
     }
     let mut asks: Vec<Ask> = Vec::new();
     let mut no_entry = [0usize; ARMS.len()];
@@ -458,7 +463,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             |p: P| (0..nodes.len()).min_by(|&i, &j| d(nodes[i], p).total_cmp(&d(nodes[j], p)));
         let (from, to) = (xz(&a), xz(&b));
         starts.push(near(from).map_or(f64::INFINITY, |i| d(nodes[i], from)));
-        let mut made: BTreeMap<(usize, usize), Option<(f64, f64, Vec<P>)>> = BTreeMap::new();
+        let mut made: BTreeMap<(usize, usize), GraphWay> = BTreeMap::new();
         let mut graph = Vec::new();
         for (arm, (reach, k)) in ARMS.into_iter().enumerate() {
             let first = arm == 0;
