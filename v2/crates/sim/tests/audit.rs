@@ -464,3 +464,48 @@ fn k21_a_slice_out_of_time_still_audits_every_node_within_the_stated_slices() {
         assert_eq!(sorted, want, "{arm}: every node audited");
     }
 }
+
+/// souls#7956: a fault that stands is said once a pass, counted: Eden's 28 orphan timers were 28 lines every pass.
+/// A pass's faults, over its slices, come out as one line a name, the first found shown and the rest counted; a name
+/// found once prints as it always did; the next pass counts afresh.
+#[test]
+fn a_repeated_fault_is_one_counted_line_a_pass() {
+    use sim::audit::Tally;
+    let fault = |name, n| Fault {
+        name,
+        node: gone(n),
+        detail: format!("the fault on {}", show(gone(n))),
+    };
+    let mut tally = Tally::default();
+    // Two slices of one pass: 28 orphans, one other fault.
+    tally.add(
+        &(0..20)
+            .map(|n| fault("timer-orphan", n))
+            .collect::<Vec<_>>(),
+    );
+    tally.add(&[fault("support-missing", 90)]);
+    tally.add(
+        &(20..28)
+            .map(|n| fault("timer-orphan", n))
+            .collect::<Vec<_>>(),
+    );
+    let lines: Vec<String> = tally.end().iter().map(ToString::to_string).collect();
+    println!("{lines:#?}");
+    assert_eq!(lines.len(), 2, "one line a name");
+    assert!(lines[0].starts_with("Fault { name: \"support-missing\""));
+    assert!(
+        !lines[0].contains("this pass"),
+        "found once: as it always printed"
+    );
+    assert!(
+        lines[1].starts_with("Fault { name: \"timer-orphan\""),
+        "the first found shown"
+    );
+    assert!(lines[1].contains(&show(gone(0))));
+    assert!(
+        lines[1].ends_with(" (28 timer-orphan this pass)"),
+        "{}",
+        lines[1]
+    );
+    assert!(tally.end().is_empty(), "the next pass counts afresh");
+}

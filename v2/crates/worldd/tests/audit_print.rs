@@ -1,8 +1,8 @@
 //! The auditor's faults and the clock (K21, #3422): a world whose every pass names standing faults runs on
 //! the real clock for ten seconds while its stderr drains slowly, as a loaded log reader does, so a write to stderr
-//! blocks. The clock never waits on a print: the auditor's phase stays far under one blocked write (250 ms here), and
-//! the lines its printer could not keep up with are dropped, counted (`health.json`'s `audit`) and said on
-//! stderr. `cargo test -p worldd --release --test audit_print -- --nocapture` prints the numbers.
+//! blocks. The clock never waits on a print: the auditor's phase stays far under one blocked write (250 ms here). A
+//! fault that stands is said once a pass as one counted line (souls#7956), so 80 standing faults are one line a pass,
+//! not 80; lines a printer could not keep up with would be dropped, counted (`health.json`'s `audit`) and said. `cargo test -p worldd --release --test audit_print -- --nocapture` prints the numbers.
 //!
 //! The slow stderr is real: the test runs itself again as a child process whose stderr is a pipe this process reads
 //! a little at a time, then all at once when the child's run is measured.
@@ -19,7 +19,7 @@ use replica::ids::Scope;
 use sim::log::Mem;
 use worldd::answers::{self, Config};
 use worldd::checkers::toggles;
-use worldd::measures::{AUDIT, PHASES};
+use worldd::measures::PHASES;
 
 const LINEAGE: Scope = Scope([0x21; 16]);
 const CHILD: &str = "WORLDD_AUDIT_CHILD";
@@ -81,10 +81,6 @@ fn child() {
         "the clock never waited on a print"
     );
     assert!(gauge.is_some(), "health.json carries the printer's gauge");
-    assert!(
-        AUDIT.drops() > 0,
-        "the printer fell behind, and the clock dropped lines rather than wait"
-    );
 }
 
 #[test]
@@ -146,8 +142,12 @@ fn the_clock_never_waits_on_the_auditors_prints() {
     assert!(status.success(), "the child passed: {status}");
     assert!(numbers.is_some(), "the child measured its run");
     assert!(faults > 0, "the faults were printed");
+    // souls#7956: every pass's standing faults on one counted line, the first shown.
+    let counted = format!("({} slot-over-full this pass)", 2 * BODIES);
     assert!(
-        said.iter().any(|l| l.contains("fault lines dropped")),
-        "the printer said it dropped lines"
+        err.lines()
+            .filter(|l| l.starts_with("worldd: audit: Fault"))
+            .all(|l| l.ends_with(&counted)),
+        "each pass's faults are one counted line"
     );
 }

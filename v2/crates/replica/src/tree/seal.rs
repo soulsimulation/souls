@@ -1004,7 +1004,11 @@ impl Tree {
             let rec = t.link_rec(l);
             t.link_put(id, rec);
         }
-        t.timers = timers;
+        // souls#7956: each timer by its node too, as a timer set in a part is, so a remove after a restart drops it
+        // (the index was left empty here, and every node removed after a restart left its timers behind).
+        for (id, timer) in timers {
+            t.timer_put(id, timer);
+        }
         t.next = next;
         t.arrived = arrived;
         t.time = time;

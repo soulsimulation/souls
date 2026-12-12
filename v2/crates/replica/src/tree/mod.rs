@@ -24,6 +24,8 @@
 #![allow(clippy::disallowed_types)]
 
 mod check;
+#[cfg(test)]
+mod orphan_tests;
 mod seal;
 
 pub use check::Rules;
@@ -558,6 +560,26 @@ impl Tree {
         &self.timers
     }
 
+    /// souls#7956: drops every pending timer whose node this zone no longer holds (neither here nor in flight), and
+    /// says which, `(timer, node)` in timer order. A world calls it once as it starts, for the timers a checkpoint
+    /// written before the fix held on nodes since gone; then the audit finds none. Not an effect: no entry can clear
+    /// a timer on a node that is not here. Deterministic: the same state drops the same timers.
+    pub fn clear_orphan_timers(&mut self) -> Vec<(Id, Id)> {
+        let gone: Vec<(Id, Id)> = self
+            .timers
+            .iter()
+            .filter(|(_, t)| !self.by_id.contains_key(&t.node))
+            .map(|(i, t)| (*i, t.node))
+            .collect();
+        if !gone.is_empty() {
+            self.changes += 1;
+            for (t, _) in &gone {
+                self.timer_take(*t);
+            }
+        }
+        gone
+    }
+
     /// The time effects applied, in order (T5).
     pub fn time(&self) -> &[TimeEffect] {
         &self.time
@@ -607,7 +629,7 @@ impl Tree {
             .map(|(i, _)| *i)
             .collect();
         for t in orphan {
-            self.timers.remove(&t);
+            self.timer_take(t);
         }
         self.undo.clear();
         for slot in std::mem::take(&mut self.dead) {
@@ -1572,6 +1594,13 @@ impl Tree {
                     let slot = self.nodes[f.root as usize].slot;
                     self.land(&f, from, slot, None, None)?;
                 } else {
+                    // souls#7956: a subtree settled elsewhere ends its timers here, as a remove does
+                    for s in &f.nodes {
+                        let id = self.nodes[*s as usize].id;
+                        for timer in self.timers_of.get(&id).cloned().unwrap_or_default() {
+                            self.timer_drop(timer);
+                        }
+                    }
                     for s in f.nodes {
                         self.kill(s);
                     }
