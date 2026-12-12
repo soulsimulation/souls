@@ -364,7 +364,7 @@ fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
 /// Every footprint in the world the thing could meet: each box of a node, or a node's kind outline where it has no
 /// boxes, in the root's frame. What `skip` names is left out with its subtree, and so is what is carried (in a slot with
 /// no point, a hand's: it moves with its body); a thing seated in a slot that has a point (an assembly's part in its
-/// place, a cup on a shelf) stands there and is met (#8001). What `own` names is left out but its children are not.
+/// place, a thing on a shelf) stands there and is met (#8001). What `own` names is left out but its children are not.
 fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
     let tree = w.tree;
     let mut out = Vec::new();
