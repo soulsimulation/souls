@@ -6,7 +6,7 @@ import type { MapNode } from '../space-map/inputs.ts';
 import { FollowPlanner, type Pose, type View } from './planner.ts';
 import { ViewRoses } from '../space-map/rose.ts';
 import { OwnSpace } from '../rides.ts';
-import { BAND, candidates, CLOSE, DEG, faceOf, judge, kindOf, sideAlong, sideOf, wrap, type Space } from './shots.ts';
+import { BAND, candidates, CLOSE, DEG, faceOf, inFront, judge, kindOf, sideAlong, sideOf, wrap, type Space } from './shots.ts';
 import { SubjectModel, type MemberIn, type SubjectIn, type Vec3 } from './subject.ts';
 import { GroupFinder, type Group, type GroupActivity } from './subject-group.ts';
 import { trajectory, Trajectories } from '../broadcast-programme.ts';
@@ -953,3 +953,62 @@ test('#5389: two drags in one frame both count', () => {
   const pose = planner.update(8, dt, input(walk, 8), view);
   assert.ok(Math.abs(wrap(bearingOf({ ...pose, p: [3, 0, 3] } as never) - b0 - 40 * DEG)) < 3 * DEG, 'both turns');
 });
+
+// #7906: Follow frames its Soul with no other body standing in front of it, by the bodies' places.
+{
+  const at: Vec3 = [0, 0, 0];
+  /** The planner on a still Soul at the origin: `settle` seconds alone, then `seconds` more with `others` standing
+   *  near. → the frames of the second part, and the bearing (from the Soul to the camera) it had settled on. */
+  const follow = (others: (bearing: number) => Vec3[], settle = 14, seconds = 30) => {
+    const planner = new FollowPlanner(mapOf()), dt = 1 / 60, frames: Frame[] = [];
+    let view = VIEW, placed: Vec3[] = [], settled = 0;
+    for (let i = 0; i < (settle + seconds) * 60; i++) {
+      const t = i * dt;
+      if (i === settle * 60) { settled = Math.atan2(view.eye[2], view.eye[0]); placed = others(settled); }
+      const pose = planner.update(t, dt, { kind: 'soul', members: [{ id: 'a', p: at, future: [], facing: 0 }], others: placed }, view);
+      if (i >= settle * 60) frames.push({ ...pose, t, p: at });
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    return { frames, settled };
+  };
+  const bearing = (f: Frame) => Math.atan2(f.eye[2] - at[2], f.eye[0] - at[0]);
+  const blocked = (f: Frame, others: Vec3[]) => inFront({ others: others.flat() }, f.eye[0], f.eye[1], f.eye[2], 0, 0.87, 0) || inFront({ others: others.flat() }, f.eye[0], f.eye[1], f.eye[2], 0, 1.55, 0);
+  const ring = (r: number, n: number, from = 0): Vec3[] => Array.from({ length: n }, (_, k) => [Math.cos(from + (2 * Math.PI * k) / n) * r, 0, Math.sin(from + (2 * Math.PI * k) / n) * r]);
+
+  test('#7906: a body in the line to the Soul is in front; one beside the line, behind the Soul or under the line is not', () => {
+    const s = (...o: Vec3[]) => ({ others: o.flat() });
+    assert.equal(inFront(s([2, 0, 0]), 5, 2, 0, 0, 1, 0), true, 'between, on the line');
+    assert.equal(inFront(s([2, 0, 0.5]), 5, 2, 0, 0, 1, 0), false, 'half a metre beside it');
+    assert.equal(inFront(s([-1, 0, 0]), 5, 2, 0, 0, 1, 0), false, 'behind the Soul');
+    assert.equal(inFront(s([3, 0, 0]), 9, 12, 0, 0, 1, 0), false, 'the line passes over its head');
+    assert.equal(inFront(s(), 5, 2, 0, 0, 1, 0), false, 'nobody near');
+  });
+
+  test('#7906: a clear bearing is kept: bodies standing near but not in front do not move the camera', () => {
+    // two bodies 1 m from the Soul, a quarter turn either side of the camera
+    const { frames, settled } = follow((b) => [[Math.cos(b + Math.PI / 2), 0, Math.sin(b + Math.PI / 2)], [Math.cos(b - Math.PI / 2), 0, Math.sin(b - Math.PI / 2)]]);
+    const most = Math.max(...frames.map((f) => Math.abs(wrap(bearing(f) - settled))));
+    assert.ok(most < 2 * DEG, `the camera turned ${(most / DEG).toFixed(1)}° round the Soul`);
+    assert.ok(!frames.some((f) => blocked(f, [[Math.cos(settled + Math.PI / 2), 0, Math.sin(settled + Math.PI / 2)]])), 'nobody in front');
+  });
+
+  test('#7906: a blocked bearing is moved from, to one with nobody in front, and stays there', () => {
+    let placed: Vec3[] = [];
+    // a body 1 m from the Soul, straight between it and the camera
+    const { frames, settled } = follow((b) => (placed = [[Math.cos(b), 0, Math.sin(b)]]));
+    assert.ok(blocked(frames[0], placed), 'in front at first');
+    const last = frames.at(-1)!, cleared = frames.findIndex((f) => !blocked(f, placed));
+    assert.ok(cleared >= 0 && frames[cleared].t - frames[0].t < 12, `cleared after ${cleared < 0 ? 'never' : (frames[cleared].t - frames[0].t).toFixed(1) + ' s'}`);
+    assert.ok(!frames.slice(cleared).some((f) => blocked(f, placed)), 'and nobody in front again');
+    assert.ok(Math.abs(wrap(bearing(last) - settled)) > 10 * DEG, 'it went round the Soul');
+    assert.equal(frames.filter((f) => f.cut).length, 0, 'by a move, not a cut');
+  });
+
+  test('#7906: with a body in front from every bearing, the camera stays nearest to where it was', () => {
+    let placed: Vec3[] = [];
+    const { frames, settled } = follow((b) => (placed = ring(0.8, 12, b)));
+    assert.ok(frames.every((f) => blocked(f, placed)), 'nobody can be seen past');
+    const most = Math.max(...frames.map((f) => Math.abs(wrap(bearing(f) - settled))));
+    assert.ok(most < 2 * DEG, `the camera turned ${(most / DEG).toFixed(1)}° round the Soul`);
+  });
+}

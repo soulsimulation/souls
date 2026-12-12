@@ -35,7 +35,7 @@ import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.
 import { HORIZON, SAMPLES, STEP, SubjectModel, type Prefer, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
 import { INTERIOR, lensFor, type Interior } from '../interior.ts';
 import { BLOCKED } from '../space-map/space-map.ts';
-import { arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, judge, kindOf, nearHand, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
+import { aimHeight, arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, inFront, judge, kindOf, nearHand, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
 
 /** The camera as the page has it. `safe`: the part of the frame no panel covers (-1 to 1 across and up; the whole
  *  frame without), which the subject is sized for and composed in. */
@@ -161,6 +161,8 @@ export class FollowPlanner {
   private decideAt = -Infinity; private since = 0; private failAt = Infinity;
   private threatened: number | null = null; private waiting = false; private blindSince: number | null = null;
   private betterSince: number | null = null;
+  /** #7906: since when the running shot has had another body in front of its subject; null while it has none. */
+  private blockedSince: number | null = null;
   private behindSince: number | null = null;
   private unconfirmed = 0;
   private distrust: Distrust[] = [];
@@ -220,7 +222,7 @@ export class FollowPlanner {
   reset(): void {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
     this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.blindSince = null;
-    this.types = []; this.lastClose = this.lastVista = this.lastRecover = -Infinity; this.resort = false; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = null;
+    this.types = []; this.lastClose = this.lastVista = this.lastRecover = -Infinity; this.resort = false; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = this.blockedSince = null;
     this.sceneIn = null; this.sceneId = null; this.sceneSide = 0; this.release();
   }
 
@@ -428,7 +430,8 @@ export class FollowPlanner {
     this.stats.scored = list.length;
     // (a close shot and a big-sky wide are taken on purpose, at their moment, by a decision: never as a first shot, unless
     // the close is asked, #6939) (C19: and never from the far side of a scene's line)
-    return list.filter((c) => c.v.ok && (c.shot.kind !== 'close' || this.near) && !c.shot.drop && !this.crosses(s, c.shot)).sort((a, b) => b.v.score - a.v.score);
+    // (#7906: a shot with no other body in front of the subject comes before any with one)
+    return list.filter((c) => c.v.ok && (c.shot.kind !== 'close' || this.near) && !c.shot.drop && !this.crosses(s, c.shot)).sort((a, b) => Number(a.v.blocked) - Number(b.v.blocked) || b.v.score - a.v.score);
   }
 
   /** The first shot: the best from where the page's camera already is, eased into; a cut when that is far off. */
@@ -553,6 +556,24 @@ export class FollowPlanner {
       if (++tried >= 3) return null;
     }
     return null;
+  }
+
+  /** #7906: whether the way round the subject from `from` to `to` (bearing, distance and height eased together, as a
+   *  move goes) never comes to a place with another body in front of the subject once it has left such places behind:
+   *  a move from a view with someone in front goes out of it and stays out; a move from a clear view stays clear. */
+  private passesClear(s: Subject, to: Shot, from: Vec3): boolean {
+    if (!s.others.length) return true;
+    const c = s.centre, head = c[1] + Math.min(s.height, 2.6) * 0.9, body = c[1] + aimHeight(s) * 0.8, end = eyeOf(to, c[0], c[1], c[2], [0, 0, 0]);
+    const b0 = Math.atan2(from[2] - c[2], from[0] - c[0]), d0 = Math.hypot(from[0] - c[0], from[2] - c[2]), h0 = from[1];
+    const db = wrap(Math.atan2(end[2] - c[2], end[0] - c[0]) - b0), d1 = Math.hypot(end[0] - c[0], end[2] - c[2]);
+    let clear = false;
+    for (let k = 0; k <= 8; k++) {
+      const u = k / 8, b = b0 + db * u, d = d0 + (d1 - d0) * u, x = c[0] + Math.cos(b) * d, y = h0 + (end[1] - h0) * u, z = c[2] + Math.sin(b) * d;
+      const covered = inFront(s, x, y, z, c[0], head, c[2]) || inFront(s, x, y, z, c[0], body, c[2]);
+      if (!covered) clear = true;
+      else if (clear) return false;
+    }
+    return true;
   }
 
   /** Whether the camera can go from where it is to `to` without passing through something (the map's word). */
@@ -809,7 +830,10 @@ export class FollowPlanner {
     // it, a counter, a neighbour. The camera looks for a shot that shows it, in its own time.)
     // (asked of the drawn scene once a second: a ray there is the dearest thing a decision does)
     if (this.probe && this.stats.decisions % 3 === 0) this.coveredSince = !this.real(s, eye, true, false) ? this.coveredSince ?? t : null;
-    const covered = this.coveredSince !== null && t - this.coveredSince >= T.covered;
+    // (#7906: and so is one with another body standing in front of the subject, by the bodies' places: it is moved
+    // from to a shot with no one in front, and where there is none the camera stays where it is)
+    this.blockedSince = cur.blocked ? this.blockedSince ?? t : null;
+    const covered = (this.coveredSince !== null && t - this.coveredSince >= T.covered) || (this.blockedSince !== null && t - this.blockedSince >= T.covered);
     const behindTired = behind && t - (this.behindSince ?? t) >= (t - s.moment < 2 * T.turned ? T.turned : T.behind);
     const tired = covered || behindTired;
     // C15: a change of shot is for a natural moment (a turn, a start, a stop, a beat) or for a shot that has had a long
@@ -843,7 +867,8 @@ export class FollowPlanner {
     // hand: from behind its subject, or with a destination coming near, the nearest are all on the wrong side)
     const reachable = (c: { shot: Shot; v: Verdict }) => turnTo(c.shot) <= T.replan && this.wayClear(eyeOf(c.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !c.shot.anchor) && (!!c.shot.anchor || !s.moving || this.roundClear(s, c.shot, T.blend));
     const within = tired || moment || old || settling ? [...reach, ...[...list].sort((a, b) => b.v.quality - a.v.quality).slice(0, 48).filter((c) => !reach.includes(c) && reachable(c))] : reach;
-    for (const c of [...within, ...closes]) if (fit(c) && (!held || this.meets(c.shot, ask!)) && c.v.quality > cur.quality + (c.shot.drop && !covered && !tired ? Math.min(margin, calm) : margin) && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
+    // (#7906: never to a shot with another body in front of the subject, nor by a way round it that passes behind one)
+    for (const c of [...within, ...closes]) if (fit(c) && !c.v.blocked && this.passesClear(s, c.shot, eye) && (!held || this.meets(c.shot, ask!)) && c.v.quality > cur.quality + (c.shot.drop && !covered && !tired ? Math.min(margin, calm) : margin) && (!behindTired || off(c.shot) <= T.back) && (!better || c.v.quality + 0.05 * c.v.parts.near > better.v.quality + 0.05 * better.v.parts.near)) better = c;
     // (#5771: in Broadcast a new angle on the same subject is a move or nothing, so where no move leads to the face the
     // camera stays behind. Follow keeps this cut: without it the move it makes later on a slope climbs, C17)
     if (!better && behindTired && !this.direct && this.mayCut(t)) {

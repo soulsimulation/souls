@@ -53,6 +53,9 @@ export type SubjectIn = {
    *  activity. They are never the subject: not in its centre, its size or its forecast. A shot that keeps them in
    *  frame is preferred where it costs the followed Soul nothing. `weight` fades a far one out. */
   company?: readonly MemberIn[];
+  /** #7906: the other bodies standing near, by where each stands (its ground point): anyone who is not the subject,
+   *  company included. The camera frames the subject from where none of them stands between (shots.ts `inFront`). */
+  others?: readonly Vec3[];
   /** C19: the scene this subject belongs to (planner/subject-group.ts `Group.scene`): its id (the group's), its line
    *  of action (radians, undirected; null for a circle) and centre (x, z), and whether to open on a high wide. A group,
    *  or one of its members filmed closer, carries it; the planner keeps to one side of the line across the scene's
@@ -130,6 +133,8 @@ export type Subject = {
   props: number[];
   /** Its company (`SubjectIn.company`), flat `x, z, front, weight` each (front NaN when not known). */
   company: number[];
+  /** The other bodies standing near (`SubjectIn.others`), flat `x, y, z` each. */
+  others: number[];
   /** The line of action (§3, the 180° rule), radians: the line of travel when moving, the line to its partners or
    *  its company when still with any; null when there is none. A cut keeps to its side of it. */
   line: number | null;
@@ -291,6 +296,8 @@ export class SubjectModel {
     let radius = 0.45, height = 0, shell = 0.35;
     const cx = path[0], cz = path[2];
     input.members.forEach((m, k) => { radius = Math.max(radius, (Math.hypot(m.p[0] - cx, m.p[2] - cz) + 0.45) * (k ? Math.max(0, Math.min(1, m.weight ?? 1)) : 1)); height = Math.max(height, m.height ?? 1.75); });
+    const others: number[] = [];
+    for (const o of input.others ?? []) others.push(o[0], o[1], o[2]);
     for (const th of input.things ?? []) {
       const reach = Math.hypot(th.p[0] - cx, th.p[2] - cz) + th.radius;
       radius = Math.max(radius, reach); shell = Math.max(shell, reach + 0.3); height = Math.max(height, Math.min(th.height, ride ? RIDE_MOST : 6));
@@ -350,7 +357,7 @@ export class SubjectModel {
     const line = ride ? null : this.moving ? this.front : input.scene ? input.scene.line : lw > 0.5 && Math.hypot(lx, lz) > 0.3 * lw ? Math.atan2(lz, lx) : null;
     const goal = input.goal && !ride ? input.goal : null, goalDist = goal ? Math.hypot(goal[0] - cx, goal[2] - cz) : Infinity;
     return {
-      faces, props, company, line, goal, goalDist, roam, beat: this.beat, beatKind: this.beatKind, moment: this.moment, walked: this.moving ? t - this.since : 0, stood: this.moving ? 0 : t - this.since,
+      faces, props, company, others, line, goal, goalDist, roam, beat: this.beat, beatKind: this.beatKind, moment: this.moment, walked: this.moving ? t - this.since : 0, stood: this.moving ? 0 : t - this.since,
       kind: input.kind, id: lead.id, centre: [cx, this.ground, cz], radius, height, ...(this.aim !== null ? { aim: this.aim } : {}), shell, front: this.front,
       speed, vel: [vx, vz], moving: this.moving, known, path, jumped, ...(input.rider ? { rider: input.rider } : {}),
     };
