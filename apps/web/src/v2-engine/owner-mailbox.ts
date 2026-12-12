@@ -598,8 +598,13 @@ export function useV2AccountState(world: string | null = v2WorldName()): V2Accou
 }
 /** Cached rows are navbar display only; account controls use useV2AccountState directly. */
 export function useV2AccountSouls(world: string | null = v2WorldName()): readonly V2AccountSoul[] {
+  return useV2AccountList(world).souls;
+}
+/** #7892: the navbar's rows, and whether they are the directory's answer for this sign-in (`ready`) rather than this
+ *  browser's kept copy or a list still loading: only an answer says which Souls are newly the person's. */
+export function useV2AccountList(world: string | null = v2WorldName()): { souls: readonly V2AccountSoul[]; ready: boolean } {
   const s = useSession(), state = useV2AccountState(world);
-  return state.status === 'ready' ? state.souls : keptAccountSouls(world, s);
+  return state.status === 'ready' ? { souls: state.souls, ready: true } : { souls: keptAccountSouls(world, s), ready: false };
 }
 /** First day (28 Nov): this page approved `soulId`. The owned lists are asked again, and its box starts now: its body
  *  arrives some seconds later (about 28 s on soul.game), by when the gateway has said whether its agent is connected,

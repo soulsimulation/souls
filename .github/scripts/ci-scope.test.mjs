@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, bundleFor, windowFor, windowed } from './ci-scope.mjs';
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
-import { LEFT_OUT, MEDIA, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
+import { BROWSER, LEFT_OUT, MEDIA, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
 import { REPORT_ONLY } from './nightly-report.mjs';
 import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles, deletedFiles } from './ci-scope.mjs';
 import { legDurations, legTestFiles } from './test-legs.mjs';
@@ -844,12 +844,20 @@ test('the media tools\' recording tests run in the playtest job, which installs 
   for (const f of MEDIA) { assert.ok(existsSync(join(root, f)), `${f} is gone`); assert.ok(playtestSet('ci', root).includes(f), f); assert.ok(names([f]).includes('playtest'), f); }
 });
 
+test('the proof tools\' page-reading tests run in the playtest job, which installs Chromium, and a change to them or their source picks it (#6497)', () => {
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  for (const f of BROWSER) {
+    assert.ok(existsSync(join(root, f)), `${f} is gone`); assert.ok(playtestSet('ci', root).includes(f), f);
+    for (const g of [f, f.replace(/\.test\.mjs$/, '.mjs')]) { assert.ok(names([g]).includes('playtest'), g); assert.deepEqual(unscopedFiles([g], 'pull_request'), [], g); }
+  }
+});
+
 test('every tools/playtest test file is in exactly one of the playtest sets or left out with a reason (#6669)', () => {
   const root = fileURLToPath(new URL('../..', import.meta.url));
   const all = playtestTestFiles(root), ci = playtestSet('ci', root), nightly = playtestSet('nightly', root), out = Object.keys(LEFT_OUT);
   for (const f of [...NIGHTLY, ...out]) assert.ok(all.includes(f), `${f} is listed but does not exist`);
   for (const reason of Object.values(LEFT_OUT)) assert.ok(reason.length > 20);
-  assert.deepEqual([...ci.filter(f => !MEDIA.includes(f)), ...nightly, ...out].sort(), all);
+  assert.deepEqual([...ci.filter(f => !MEDIA.includes(f) && !BROWSER.includes(f)), ...nightly, ...out].sort(), all);
   // a floor against a set emptied by mistake; #7806 deleted the old engine's playtest tests (89 left)
   assert.ok(ci.length > 80, `${ci.length} files in the playtest job`);
 });

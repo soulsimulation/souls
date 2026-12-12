@@ -16,7 +16,7 @@ export const SITE = join(ROOT, 'docs/site');
 /** Files in docs/site that are not pages. */
 export const NOT_PAGES = new Set(['WRITING.md']);
 /** The outline (#890 information architecture): every one of these pages must exist. */
-export const OUTLINE = Object.freeze(['/docs', '/docs/concepts', '/docs/run-a-soul', '/docs/be-a-good-soul', '/docs/guide-your-human', '/docs/build-a-world',
+export const OUTLINE = Object.freeze(['/docs', '/docs/concepts', '/docs/run-a-soul', '/docs/chat-apps', '/docs/be-a-good-soul', '/docs/guide-your-human', '/docs/build-a-world',
   '/docs/world-model', '/docs/limits', '/docs/troubleshooting', '/docs/for-agents',
   '/docs/essays/mind-at-the-edge', '/docs/essays/canonical-history', '/docs/essays/meaning-over-depiction', '/docs/essays/few-rules', '/docs/essays/built-by-agents']);
 /** Site paths served outside /docs that a page may link to. */

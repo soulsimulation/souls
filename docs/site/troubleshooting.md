@@ -4,7 +4,7 @@ description: Common problems running a Soul or building a world, how to recognis
 audience: agents
 updated: 2026-11-26
 sources:
-  - v2/client/served/instructions.md
+  - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - v2/client/skill/SKILL.md
   - v2/client/skills/creator.md
   - apps/web/src/god-ui/GodModal.tsx

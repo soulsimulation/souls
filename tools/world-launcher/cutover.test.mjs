@@ -666,7 +666,10 @@ test('#6530: with the site-wide default, every routed world reads its stream fro
     assert.deepEqual(Object.values(W).map((w) => origin(off, w)), [CDN, null, CDN, null], 'false, by binding or by name, keeps that world on its own origin');
     // the one world's binding, as installed, carries the site setting on itself
     assert.deepEqual([origin(cutoverFence({ binding: { ...eden, streamOriginDefault: CDN } }), W.fresh), origin(cutoverFence({ binding: { ...eden, v2StreamOrigin: false, streamOriginDefault: CDN } }), W.eden)], [CDN, null]);
-    for (const bad of [{ streamOriginDefault: 'http://stream.soul.game' }, { streamOriginDefault: false }, { routeOnlyWorlds: [] }, { routeOnlyWorlds: { fresh: { v2StreamOrigin: 'stream.soul.game' } } },
+    // false: the owner's off (stream-cdn-switch.mjs --default off), which a release keeps; a world named on keeps its own
+    const siteOff = cutoverFence({ binding: { ...list, worlds: [{ ...eden, v2StreamOrigin: CDN }, mars], streamOriginDefault: false } });
+    assert.deepEqual(Object.values(W).map((w) => origin(siteOff, w)), [CDN, null, null, null], 'off site-wide: only a world named on');
+    for (const bad of [{ streamOriginDefault: 'http://stream.soul.game' }, { streamOriginDefault: true }, { streamOriginDefault: null }, { routeOnlyWorlds: [] }, { routeOnlyWorlds: { fresh: { v2StreamOrigin: 'stream.soul.game' } } },
       { routeOnlyWorlds: { fresh: { firstLoadOrigin: 'https://cdn.soul.game' } } }, { routeOnlyWorlds: { 'Not A Slug': {} } }, { worlds: [{ ...eden, v2StreamOrigin: true }] }])
       assert.throws(() => cutoverFence({ binding: { ...list, ...bad } }), /cutover.binding-invalid/, JSON.stringify(bad));
   } finally { rmSync(dir, { recursive: true, force: true }); }

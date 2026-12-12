@@ -63,6 +63,9 @@ use sim::slots::Slots;
 use sim::timers::DueList;
 
 mod raise;
+/// The steps a joined activity's members are given, from its entry and the world (the fifth order).
+#[path = "steps.rs"]
+pub mod steps;
 mod turning;
 
 type R<T> = Result<T, Refusal>;
@@ -360,6 +363,133 @@ fn fixed_seated(
     Ok((with_seated(&fixed, &s), s))
 }
 
+/// Why a crew stood through a tick of the controller with its load (#6300): its load's step was refused, what the
+/// refusal says, and the way refused (where its outline's ends were, where the step would have them, and its
+/// carriers' floor) when the refusal is the ground's.
+struct Held {
+    said: String,
+    way: Option<(Ends, Ends, i64)>,
+}
+
+/// One step of a carry's load with its carriers at `front` and `back` at `at` (#6300), taken ([`Carry::stage`]) or
+/// refused. Every refusal holds the crew where it stood: one into its ground's fixed geometry with the way refused,
+/// any other (a pose that cannot be made, `carry-pose`) with its name, so no step of the bodies is ever kept without
+/// the load's.
+fn joint_step(
+    carry: &mut Carry,
+    at: Micros,
+    (front, back): (Vec3, Vec3),
+    fixed: &Fixed,
+) -> Option<Held> {
+    let r = carry.stage(at, front, back, fixed).err()?;
+    if r.name == "carry-load-blocked" || r.name == "carry-geometry" {
+        let to = ([front.x, front.z], [back.x, back.z]);
+        let to = carry.held_ends(to).unwrap_or(to);
+        let way = carry.ends().ok().flatten().map(|from| (from, to, front.y));
+        return Some(Held {
+            said: r.detail,
+            way,
+        });
+    }
+    Some(Held {
+        said: format!("its step could not be taken ({}: {})", r.name, r.detail),
+        way: None,
+    })
+}
+
+/// Writes the sample of a step `carry`'s crew took with it at a tick of the controller before it broke off (#6300):
+/// it is set down from where they had it. A lift whose last sample that was is still a lift broken off: it goes back
+/// along its track.
+fn write_before_break(carry: &mut Carry, tree: &mut Tree, now: Micros) {
+    let Some(s) = carry.staged else {
+        return;
+    };
+    if let Err(r) = carry.write_staged(tree, now) {
+        eprintln!("worldd: a carry's sample was not written: {r}");
+    }
+    if let (None, Some(h)) = (carry.hoist, s.lift) {
+        carry.hoist = Some(sim::activity::carry::Hoist {
+            to: s.node,
+            at: s.sample,
+            ..h
+        });
+    }
+}
+
+/// The carries in the controller's tick (#6300, [`Engine::joint`]): a crew's bodies' steps and its load's step are
+/// taken together or not at all, at every tick the bodies catch up, so a load its ground's fixed geometry stops never
+/// leaves its carriers a step ahead of it. Each crew is its carry's two carriers and its sides. A crew held stands
+/// until the engine's tick, which stops its carry by the same name as ever (`souls:carry-blocked`) from where the
+/// load is. A carry on its way down, or kept from a break-off, is no crew: it never steps.
+pub struct CarryJoint<'a> {
+    e: &'a mut Engine,
+}
+
+impl sim::controller::Joint for CarryJoint<'_> {
+    fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
+        let e = &*self.e;
+        e.carries
+            .iter()
+            .filter(|(a, carry)| !carry.lowering() && !e.kept.contains_key(a))
+            .map(|(a, carry)| {
+                let members = e.activities.members(*a).unwrap_or(&[]);
+                let mut bodies: Vec<Id> = members.iter().take(2).map(|m| m.body).collect();
+                bodies.extend(carry.sides.iter().map(|s| s.0));
+                (*a, bodies)
+            })
+            .collect()
+    }
+
+    fn admit(
+        &mut self,
+        key: Id,
+        at: Micros,
+        after: &dyn Fn(Id) -> Option<sim::mover::Body>,
+    ) -> bool {
+        let e = &mut *self.e;
+        e.joint_asked.insert(key);
+        // Held at an earlier tick of this step: it stands until the engine's tick stops its carry.
+        if e.joint_held.contains_key(&key) {
+            return false;
+        }
+        let Some(carry) = e.carries.get_mut(&key) else {
+            return true;
+        };
+        let stands = |b: Id| after(b).map(|m| m.pose.position);
+        // A carrier or a side with no body, or carriers drifted apart: the engine's tick this same tick breaks the
+        // carry off by its own rules (`souls:partner-left`, `souls:carriers-apart`), its load set down from its last
+        // sample, written; no step of the load is taken here, and none is checked there.
+        let (f, k) = match e.activities.members(key) {
+            Some([f, k, ..]) => match (stands(f.body), stands(k.body)) {
+                (Some(f), Some(k)) => (f, k),
+                _ => return true,
+            },
+            _ => return true,
+        };
+        let mut sides = BTreeMap::new();
+        for (b, _) in &carry.sides {
+            match stands(*b) {
+                Some(at) => sides.insert(*b, at),
+                None => return true,
+            };
+        }
+        if carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some() {
+            return true;
+        }
+        // Its ground's geometry is not read: nobody steps into what is not known. The engine's tick stops the carry.
+        let Some((_, _, fixed, _)) = e.fixed.get(&carry.ground) else {
+            return false;
+        };
+        match joint_step(carry, at, (f, k), fixed) {
+            None => true,
+            Some(held) => {
+                e.joint_held.insert(key, held);
+                false
+            }
+        }
+    }
+}
+
 /// The engine's systems, with their own due list, moves and minter.
 pub struct Engine {
     /// The world's step length, µs, as its bodies are stepped, given at each tick and act: a turn's walks are checked
@@ -483,6 +613,12 @@ pub struct Engine {
     /// down (#7259, [`Engine::kept_over`]): the break-off's name, and [`Carry::release`]'s `here` for one found after a
     /// restart. Each is judged again every tick and never steps.
     kept: BTreeMap<Id, (&'static str, Option<Here>)>,
+    /// The carries whose crews a tick of the controller held where they stood, and why (#6300, [`CarryJoint`]): from
+    /// the bodies' step to the engine's tick that stops each by that name.
+    joint_held: BTreeMap<Id, Held>,
+    /// The carries a tick of the controller asked about since the bodies' step began (#6300): each has stepped with
+    /// its crew, been held, or is broken off by the engine's tick; none is checked again after its bodies moved.
+    joint_asked: BTreeSet<Id>,
     /// The crews whose load came to rest this tick (#5533): its move out of the crew's slot is not yet in the tree the
     /// tick's acts read. Cleared as each tick begins.
     landed: BTreeSet<Id>,
@@ -1680,6 +1816,8 @@ impl Engine {
             leave_waits: BTreeMap::new(),
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
+            joint_held: BTreeMap::new(),
+            joint_asked: BTreeSet::new(),
             rerun: Vec::new(),
             landed: BTreeSet::new(),
             answering: BTreeMap::new(),
@@ -3323,6 +3461,7 @@ impl Engine {
                     self.carry_commits
                         .insert(activity, (carry, Some((a.id, a.soul))));
                 } else {
+                    let waits = self.waits_for_break_off(activity);
                     let Some(carry) = self.carries.get_mut(&activity) else {
                         // #5373: a load the crew has set down already (asked again, or set down as its carry broke
                         // off), out of its hands and lying on the ground its carriers stand on, is already done.
@@ -3343,6 +3482,12 @@ impl Engine {
                         }
                         return Err(refusal("not-carried", show(activity)));
                     };
+                    // #6501: a carry the world broke off and keeps while its landing is judged (#7408) comes down by
+                    // that break-off; a set-down asked meanwhile waits for it, then is already done.
+                    if waits {
+                        self.hold(activity, a);
+                        return Ok(());
+                    }
                     // #7129: a load never lands on a body that does not hold it. Refused by the safety rule's name
                     // before the load moves, naming who stands there and the next step; the crew keeps holding.
                     let in_way = under(c, ground, &carry.landing(f, k)?, &holders);
@@ -3531,8 +3676,28 @@ impl Engine {
         }
         self.carries.insert(activity, carry);
         self.kept.insert(activity, (why, here));
+        // #6501: bodies under the load: no landing is out to be judged, so a set-down waits for nothing; it is refused
+        // at once, naming them.
+        self.no_break_off(activity);
         self.say_waiting(tree, (activity, load), why, (None, None), in_way, by);
         None
+    }
+
+    /// Whether a set-down asked of crew `activity` waits for the world's break-off (#6501): its carry is kept while
+    /// that landing is judged (#7408) and was not refused (a refused one stays held, so its set-down is judged as any
+    /// other).
+    fn waits_for_break_off(&self, activity: Id) -> bool {
+        self.kept_judged.contains(&activity) && !self.refused.contains(&activity)
+    }
+
+    /// Crew `activity`'s carry is no longer kept for a landing being judged (#7408): a set-down that waited for its
+    /// break-off ([`Engine::waits_for_break_off`]) runs again now, never left to its deadline. Whether it was kept so.
+    fn no_break_off(&mut self, activity: Id) -> bool {
+        let was = self.kept_judged.remove(&activity);
+        if was {
+            self.unhold(activity);
+        }
+        was
     }
 
     /// Says on crew `activity` that its `load` is kept held, as its landing where breaking its carry off (`why`) would
@@ -4063,6 +4228,19 @@ impl Engine {
         unread
     }
 
+    /// The carries' say in the bodies' step that follows (#6300, [`CarryJoint`]): each crew's bodies and its load
+    /// take every tick of the controller together, or the crew stands. The fixed geometry of the carries' grounds is
+    /// read here, before the bodies step ([`Engine::read_fixed`]), into the cache the engine's tick reads: the tick
+    /// checks no step its controller has judged, so the two never judge one step twice.
+    pub fn joint(&mut self, live: &Tree, versions: &sim::ground::Versions) -> CarryJoint<'_> {
+        self.joint_held.clear();
+        self.joint_asked.clear();
+        if !self.carries.is_empty() {
+            self.read_fixed(live, versions);
+        }
+        CarryJoint { e: self }
+    }
+
     fn take(&mut self, carry: &mut Carry, by: Option<(Id, Id)>) {
         let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
         self.push(effects, by);
@@ -4163,6 +4341,7 @@ impl Engine {
             self.out.extend(trip_end(live, thing, &ends, now));
         }
         let mut tree = None;
+        self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.activities.next = tr.next();
@@ -4368,9 +4547,12 @@ impl Engine {
                 (apart, "souls:carriers-apart", true),
             ] {
                 for a in list {
-                    let Some(carry) = self.carries.remove(&a) else {
+                    let Some(mut carry) = self.carries.remove(&a) else {
                         continue;
                     };
+                    // #6300: a step its crew took with it at an earlier tick of the controller is its last sample.
+                    self.joint_held.remove(&a);
+                    write_before_break(&mut carry, tr, now);
                     // #7259: never onto a body outside the crew: kept held while one stands there. A carrier gone from
                     // the world leaves nobody holding its end: that carry is not kept.
                     let world = (now, Actor::World, Cause::World);
@@ -4494,24 +4676,49 @@ impl Engine {
             let unread = self.read_fixed(tr, versions);
             let mut blocked = Vec::new();
             for (activity, f, k) in step {
+                // #6300: why a tick of the controller held its crew where it stood, if one did: it stops from there.
+                let held = self.joint_held.remove(&activity);
+                // A carry no tick of the controller asked about (none ran, or it began since) is checked here, as
+                // ever: its bodies took no step with it. One it asked about is never checked again after they moved.
+                let fresh = !self.joint_asked.contains(&activity);
                 let Some(carry) = self.carries.get_mut(&activity) else {
                     continue;
                 };
-                if let Some(e) = unread.get(&carry.ground) {
-                    eprintln!("worldd: the carry {} stopped: {e}", show(activity));
+                // The lift's track it was on before this tick's steps, taken already or not: its end is said once.
+                let lifting = match carry.staged {
+                    Some(s) => s.lift,
+                    None => carry.hoist.filter(|_| carry.lifting()),
+                };
+                // The sample of the steps its crew took with it is written first, whatever stopped it after.
+                let wrote = carry.write_staged(tr, now);
+                let (stop, done) = if let Some(e) = unread.get(&carry.ground) {
                     let said = format!("its ground's geometry could not be read ({e})");
-                    blocked.push((activity, said, None));
-                    continue;
-                }
-                // #5533: where its carriers had it, and where this step would take it.
-                let from = carry.ends().ok().flatten();
-                // #6152: the held outline's ends there, about the node its carriers hold off their middle.
-                let to = ([f.x, f.z], [k.x, k.z]);
-                let to = carry.held_ends(to).unwrap_or(to);
-                let lifting = carry.hoist.filter(|_| carry.lifting());
-                let done = match self.fixed.get(&carry.ground) {
-                    Some((_, _, g, _)) => carry.step(tr, now, f, k, g),
-                    None => Err(refusal("carry-geometry", show(carry.ground))),
+                    (Some(Held { said, way: None }), wrote)
+                } else if !fresh {
+                    (held, wrote)
+                } else {
+                    // #5533: where its carriers had it, and where this step would take it; #6152: the held outline's
+                    // ends there, about the node its carriers hold off their middle.
+                    let from = carry.ends().ok().flatten();
+                    let to = ([f.x, f.z], [k.x, k.z]);
+                    let to = carry.held_ends(to).unwrap_or(to);
+                    let done = match self.fixed.get(&carry.ground) {
+                        Some((_, _, g, _)) => carry.step(tr, now, f, k, g),
+                        None => Err(refusal("carry-geometry", show(carry.ground))),
+                    };
+                    match done {
+                        Err(r) if r.name == "carry-load-blocked" || r.name == "carry-geometry" => {
+                            let way = from.map(|from| (from, to, f.y));
+                            (
+                                Some(Held {
+                                    said: r.detail,
+                                    way,
+                                }),
+                                Ok(()),
+                            )
+                        }
+                        done => (None, done),
+                    }
                 };
                 // Every entry leaves in the order it was written: the carries' samples with the words between them.
                 let (board, ended) = (carry.board, lifting.is_some() && !carry.lifting());
@@ -4542,14 +4749,12 @@ impl Engine {
                     }
                     self.unhold(activity);
                 }
-                match done {
-                    Ok(()) => {}
-                    Err(r) if r.name == "carry-load-blocked" || r.name == "carry-geometry" => {
-                        eprintln!("worldd: the carry {} stopped: {r}", show(activity));
-                        let way = from.map(|from| (from, to, f.y));
-                        blocked.push((activity, r.detail, way));
-                    }
-                    Err(r) => eprintln!("worldd: a carry's sample was not written: {r}"),
+                if let Err(r) = done {
+                    eprintln!("worldd: a carry's sample was not written: {r}");
+                }
+                if let Some(Held { said, way }) = stop {
+                    eprintln!("worldd: the carry {} stopped: {said}", show(activity));
+                    blocked.push((activity, said, way));
                 }
             }
             for (a, said, way) in blocked {
@@ -8076,7 +8281,7 @@ impl Engine {
         if walk && let Some(a) = crew.or_else(|| self.front_of(body)) {
             // #7408: a carry kept as its landing was judged, or refused, goes on held with its crew's walk: nothing
             // rests where it would cut a Soul off, and the crew can always move on.
-            if self.kept_judged.remove(&a) {
+            if self.no_break_off(a) {
                 self.kept.remove(&a);
                 self.waiting_said.remove(&a);
             }
@@ -9727,5 +9932,95 @@ mod out_from_tests {
         // The walk in that took it beyond: from its places out, as before.
         assert_eq!(span_kept(SPAN, &led(0, from), SPAN), SPAN);
         assert_eq!(span_kept(SPAN, &led(0, from), beyond + 100_000), beyond);
+    }
+}
+
+#[cfg(test)]
+mod joint_tests {
+    use super::*;
+
+    /// #6501 point 1: a step of the load refused for a reason that is not its ground's (a pose that cannot be made,
+    /// `carry-pose`) holds the crew, named, and takes no step: the bodies never step on without the load.
+    #[test]
+    fn a_step_refused_for_a_pose_that_cannot_be_made_holds_the_crew() {
+        let mut mint = Minter::new(Scope([7; 16]));
+        let mut id = || mint.mint().unwrap();
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let header = Header::read(&fixture).unwrap();
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+        };
+        let everyone = replica::world_model::Audience::Everyone;
+        let mut carry = Carry::new(id(), id(), id(), everyone, header, rules);
+        // Held off its carriers by more than a turned offset can be: turning it is refused.
+        carry.held = Some((
+            Vec3::new(i64::MAX, 0, i64::MAX),
+            replica::pose::Quat::IDENTITY,
+        ));
+        let (front, back) = (Vec3::new(1_000_000, 0, 1_000_000), Vec3::ZERO);
+        let held = joint_step(&mut carry, 50_000, (front, back), &Fixed::new(Vec::new()));
+        let held = held.expect("the crew is held");
+        assert!(held.said.contains("carry-pose"), "{}", held.said);
+        assert!(held.way.is_none());
+        assert!(
+            carry.staged.is_none() && carry.track.is_empty(),
+            "no step taken"
+        );
+    }
+
+    /// An engine with no kinds.
+    fn engine() -> Engine {
+        let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: BTreeSet::new(),
+            audiences: BTreeMap::new(),
+        };
+        Engine::new(
+            Header::read(&fixture).unwrap(),
+            rules,
+            Vec::new(),
+            Scope([8; 16]),
+        )
+    }
+
+    /// A `carry:set-down` of crew `activity`.
+    fn set_down(id: &mut impl FnMut() -> Id, activity: Id) -> Act {
+        Act {
+            id: id(),
+            soul: id(),
+            body: id(),
+            verb: Verb::of("carry:set-down").unwrap(),
+            target: Some(activity),
+            params: BTreeMap::new(),
+        }
+    }
+
+    /// #6501: a set-down asked while the world's break-off is kept for its landing waits for it; once the carry is no
+    /// longer kept so (its crew walked it on, or bodies came under the load), the set-down runs again at once, judged
+    /// as any other, never left to its deadline. One whose landing was refused never waits.
+    #[test]
+    fn a_set_down_waiting_for_a_break_off_runs_again_once_the_carry_is_no_longer_kept_for_it() {
+        let mut mint = Minter::new(Scope([9; 16]));
+        let mut id = || mint.mint().unwrap();
+        let mut e = engine();
+        let a = id();
+        e.kept_judged.insert(a);
+        assert!(e.waits_for_break_off(a), "kept while judged: waits");
+        let act = set_down(&mut id, a);
+        e.hold(a, &act);
+        assert!(e.reruns().is_empty(), "held meanwhile");
+        assert!(e.no_break_off(a), "it was kept for its landing");
+        let again = e.reruns();
+        assert_eq!(again.len(), 1, "the set-down runs again at once");
+        assert_eq!(again[0].id, act.id);
+        assert!(!e.waits_for_break_off(a), "and waits no more");
+        assert!(!e.no_break_off(a), "nothing else to release");
+        // A landing refused keeps the load held: a set-down then is judged, and refused, at once.
+        e.kept_judged.insert(a);
+        e.refused.insert(a);
+        assert!(!e.waits_for_break_off(a), "a refused landing: no wait");
     }
 }

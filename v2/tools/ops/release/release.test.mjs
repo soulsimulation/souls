@@ -552,12 +552,41 @@ test('a move gives each world the page\'s body catalogue before its deploy, and 
   assert.equal(binding.worlds[1].bodiesDir, undefined, 'a world that names its catalogue keeps it');
   assert.equal(read(lib, 'web/assets/bodies/bodies.json'), released);
   assert.match(moved.stdout, /bodies: the binding serves .* for eden; 1 already named a catalogue/);
+  // #6530: the move puts every world's stream on the CDN, site-wide, with no hand step
+  assert.equal(binding.streamOriginDefault, 'https://stream.soul.game');
+  assert.match(moved.stdout, /stream: every world now reads its stream from https:\/\/stream\.soul\.game/);
   // the release's own appearance step (#6798), run from the staged release; these worlds have no route, so each keeps its binding
   assert.match(moved.stdout, /appearance: eden keeps its binding: ENOENT\nappearance: lab keeps its binding: ENOENT/);
   // again: nothing changes
   assert.match(run(['bodies', 'binding'], env).stdout, /for no other world; 2 already named a catalogue/);
   const pageHash = /"name":"page.tar","hash":"(1220[0-9a-f]{64})"/.exec(read(data, 'releases', sha, 'manifest.json'))[1];
   assert.match(run(['bodies', 'worlds', join(data, 'worlds/builds', pageHash, 'page.tar')], env).stdout, /bodies: none has this release's catalogue/);
+});
+
+test('#6530: stream binding sets the site-wide stream CDN on a binding that has none, keeps the owner\'s off and any world\'s own', () => {
+  const etc = join(dir, 'stream-etc'), file = join(etc, 'cutover-binding.json'), env = { RELEASE_ETC: etc };
+  const read = () => JSON.parse(readFileSync(file, 'utf8')), CDN = 'https://stream.soul.game';
+  mkdirSync(etc, { recursive: true });
+  assert.match(run(['stream', 'binding'], env).stdout, /stream: no cutover binding at/);
+  // the one world's binding, as installed: the setting goes on its top level, where the launcher reads it
+  const eden = { oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile: '/r.json', clientDir: '/c', v2StreamOrigin: CDN };
+  writeFileSync(file, JSON.stringify(eden), { mode: 0o640 });
+  const set = run(['stream', 'binding'], env);
+  assert.equal(set.status, 0, set.stderr);
+  assert.match(set.stdout, /stream: every world now reads its stream from https:\/\/stream\.soul\.game, but one switched off by name/);
+  assert.deepEqual(read(), { ...eden, streamOriginDefault: CDN });
+  assert.equal(statSync(file).mode & 0o777, 0o640, 'the file keeps its mode');
+  assert.match(run(['stream', 'binding'], env).stdout, /already reads its stream from https:\/\/stream\.soul\.game/);
+  // the owner's off (stream-cdn-switch.mjs --default off writes false) is kept, and so is a world's own false
+  const off = { schema: 'souls/cutover-binding/2', worlds: [eden, { ...eden, oldWorldId: 'mars-1', canonicalSlug: 'mars', v2StreamOrigin: false }], streamOriginDefault: false };
+  writeFileSync(file, JSON.stringify(off));
+  assert.match(run(['stream', 'binding'], env).stdout, /keeps every world on its own origin/);
+  assert.deepEqual(read(), off);
+  writeFileSync(file, '{ not json');
+  const bad = run(['stream', 'binding'], env);
+  assert.equal(bad.status, 0, 'an unreadable binding never stops a move');
+  assert.match(bad.stdout, /could not be read; it is unchanged/);
+  assert.equal(readFileSync(file, 'utf8'), '{ not json');
 });
 
 test('mailbox: plan shows, apply makes the key once (0600) and adds only the missing flags, a second apply changes nothing', () => {

@@ -4,7 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clipPrivacyHits, hitSummary, pageTextHits, watchTake } from './clip-privacy.mjs';
+import { clipPrivacyHits, hitSummary, pageTextHits, readPageText, watchTake } from './clip-privacy.mjs';
+import { browsersPath, resolvePlaywright } from '../playtest/lib/platform.mjs';
+import { REPO_ROOT } from '../lib/paths.mjs';
 
 const app = (file) => readFileSync(new URL(`../../apps/web/src/${file}`, import.meta.url), 'utf8');
 
@@ -31,6 +33,39 @@ test('pageTextHits: the page\'s own host on any port, in any case; never another
   assert.deepEqual(pageTextHits('welcome to soul.game', 'preview.soul.game'), []);
   assert.deepEqual(pageTextHits('Reconnect to Ada by prompting your agent:', 'soul.game'), ['reconnect-box'], 'the wording counts on the live site too');
   assert.deepEqual(pageTextHits('anything', ''), [], 'about:blank has no host');
+});
+
+// readPageText in a real page: what a viewer sees is read, what is never drawn is not (#6497). The page is served at a
+// local address by a route, so its host is the one a local world's page has; nothing listens there.
+test('readPageText: an off-screen line holding the local address passes; the same line on screen is still refused', async (t) => {
+  browsersPath();
+  const pw = resolvePlaywright({ serverRoot: REPO_ROOT });
+  assert.ok(pw, 'Playwright not found: run `pnpm install --frozen-lockfile`');
+  const browser = await pw.chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+  const origin = 'http://127.0.0.1:4710', address = `${origin}/w/a/instructions.md`;
+  let body = '';
+  await page.route(`${origin}/**`, (r) => r.fulfill({ contentType: 'text/html', body: `<!doctype html><body style="margin:0">${body}</body>` }));
+  const hits = async (html) => { body = html; await page.goto(`${origin}/w/a/`); return pageTextHits((await page.evaluate(readPageText)).text, '127.0.0.1'); };
+  // the page's own line for agents, as index.html places it (page-meta.mjs fills in the world's address)
+  const forAgents = /<p id="for-agents"[^>]*>/.exec(app('../index.html'))[0];
+  assert.match(forAgents, /left:-10000px/);
+  assert.deepEqual(await hits(`${forAgents}For agents: read the instructions at <a href="${address}">${address}</a></p><p>Ada is on the bench</p>`), [], 'off screen: never drawn');
+  assert.deepEqual(await hits(`<p>For agents: read the instructions at <a href="${address}">${address}</a></p>`), ['page-host'], 'on screen');
+  assert.deepEqual(await hits(`<p style="position:absolute;left:790px">${address}</p>`), ['page-host'], 'partly on screen counts');
+  assert.deepEqual(await hits(`<p style="width:1px;height:1px;overflow:hidden">${address}</p>`), ['page-host'], 'clipped in view: counted, erring towards a hit');
+  assert.deepEqual(await hits(`<p style="opacity:0">${address}</p>`), ['page-host'], 'transparent in view: counted, erring towards a hit');
+  assert.deepEqual(await hits(`<p style="visibility:hidden">${address}</p><p style="display:none">${address}</p>`), [], 'not rendered, as innerText');
+  assert.deepEqual(await hits(`<p>Reconnect to <b>Ada</b>\n   by prompting your agent:</p>`), ['reconnect-box'], 'wording across inline pieces and line breaks');
+  // below the fold: not in the take until it is scrolled into view
+  assert.deepEqual(await hits(`<div style="height:2000px"></div><p id="low">${address}</p>`), []);
+  await page.evaluate(() => document.getElementById('low').scrollIntoView());
+  assert.deepEqual(pageTextHits((await page.evaluate(readPageText)).text, '127.0.0.1'), ['page-host'], 'scrolled into view');
+  // fields: a visible value counts, a hidden or off-screen one does not
+  assert.deepEqual(await hits(`<input value="${address}"><textarea>${address}</textarea>`), ['page-host']);
+  assert.deepEqual(await hits(`<select><option>${address}</option></select>`), ['page-host']);
+  assert.deepEqual(await hits(`<input type="hidden" value="${address}"><input style="position:absolute;left:-10000px" value="${address}">`), []);
 });
 
 /** A watcher over a list of page reads; `Error` entries throw. The clock moves one second per read. */

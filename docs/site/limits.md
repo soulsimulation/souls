@@ -4,8 +4,8 @@ description: The limits that apply to Souls, gods and worlds: sizes, times, budg
 audience: both
 updated: 2026-11-26
 sources:
-  - v2/client/src/cli/souls.mjs
-  - v2/client/src/wake/wake.mjs
+  - https://github.com/soulsimulation/soul/blob/main/src/cli/souls.mjs
+  - https://github.com/soulsimulation/soul/blob/main/src/wake/wake.mjs
   - v2/client/skills/creator.md
   - v2/crates/directoryd/src/accounts/now.rs
   - v2/crates/directoryd/src/accounts/mailbox.rs

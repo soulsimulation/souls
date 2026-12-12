@@ -6181,7 +6181,14 @@ impl Clock {
         } else {
             b.runner.holders(BTreeSet::new());
         }
-        let mut ended = b.step(now);
+        // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
+        let mut ended = match self.engine.as_mut() {
+            Some(e) => {
+                let mut joint = e.joint(self.replica.tree(), &b.town.versions);
+                b.step_jointly(now, &mut joint)
+            }
+            None => b.step(now),
+        };
         self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
         let wind = std::mem::take(&mut b.wind_log);
@@ -6267,9 +6274,15 @@ impl Clock {
                 .pending_places(&b.runner.controller, &moving, &place_walks, &mut b.town)
                 .into_iter()
                 .partition(|t| self.forms.acting(t.1));
-            let mut taken = b.take_places(&todo);
+            // The members of an activity whose entry gives them their steps walk under their joins (the fifth order),
+            // each walk said as its step once it is under way.
+            let joins = e.member_joins(&todo);
+            let (mut taken, walked) = b.take_places_by(&todo, &joins);
             taken.placed.extend(acting.iter().map(|t| (t.0, t.1)));
             e.placed(self.replica.tree(), &mut b.runner.controller, &taken, now);
+            if !joins.is_empty() {
+                e.member_steps_said(self.replica.tree(), &todo, &walked, &joins, now);
+            }
         }
     }
 
@@ -8295,12 +8308,23 @@ impl Clock {
         self.since += bytes as u64;
         at[7] = mark();
         // 8. A slice of the auditor: faults named, nothing repaired, the clock never stopped.
-        // A seat of several places (E16) holds its `most` bodies; every other slot one.
+        // A seat of several places (E16) holds its `most` bodies; a thing slot its entry's `most` things, as its slots
+        // field says (#7748: a line's linens, a shelf's books; #7893); every other slot one.
         let slots = self.bodies.as_ref().map(|b| &b.slots);
+        let tree = self.replica.tree();
         let most = |thing: Id, slot: u64| {
-            slots
+            let of_places = slots
                 .and_then(|s| s.place_in(thing, slot))
-                .map_or(1, |p| usize::try_from(p.most()).unwrap_or(usize::MAX))
+                .map(|p| usize::try_from(p.most()).unwrap_or(usize::MAX));
+            let things = || {
+                let node = tree.node(tree.handle(thing)?)?;
+                let m = sim::ground::scene::slot_most(
+                    node.fields().get(&sim::ground::scene::F_SLOTS)?,
+                    slot,
+                )?;
+                Some(usize::try_from(m).unwrap_or(usize::MAX))
+            };
+            of_places.or_else(things).unwrap_or(1)
         };
         // The slice stops at AUDIT_TIME, and its faults are printed on the auditor's own thread (#3422): one write to
         // a loaded stderr blocked for 300 ms. The clock only queues a line, and drops and counts one with no room.

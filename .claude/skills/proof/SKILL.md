@@ -159,8 +159,8 @@ them; a hit fails the take (exit 4, privacy kind `panel-text`) before anything i
   dirty flag. Sidecars hold local paths: they stay unpublished, and `upload.mjs` refuses one. A Playwright without `page.screencast` records from page creation
   even without `--from-load`; the sidecar says so in `startFallback`. Beside it, `<clip>.meta.json` is the shared,
   publishable description every recording tool writes (`docs/testing/recording-metadata.md`).
-- **Exit 4: the take showed something private.** Every 500 ms the recorder reads the page's visible text, fields
-  included, for the page's own host (any port; `soul.game` is exempt) and the wording of the Reconnect box and the start
+- **Exit 4: the take showed something private.** Every 500 ms the recorder reads the text a viewer can see
+  (rendered and in the viewport, fields included; the page's off-screen line for agents is not drawn, so not read) for the page's own host (any port; `soul.game` is exempt) and the wording of the Reconnect box and the start
   prompt. The sidecar's `privacy` lists each hit by kind and second, never the text: `page-host`, `reconnect-box`,
   `start-prompt`, or `not-watched` when no read succeeded. `upload.mjs` refuses the clip. Fix the cause (usually a listen
   that wasn't held) and record a new take; never delete or edit the sidecar to get past this. It reads text, not
