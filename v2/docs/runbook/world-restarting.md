@@ -179,12 +179,18 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   this world still running beside a newer one (on this machine or another). The fenced one never writes over it
   and stops backing up for good; its viewers are unaffected. Stop the instance that should not be running. If the
   fenced one is the one that should run (the other is gone for good), unfence it: stop it, remove its confirmed and
-  tried heads, and start it; its backup learns the store's head again and writes over it.
+  tried heads, and start it; its backup learns the store's head again and writes over it. Use the planned-stop
+  wrapper so the gateway cannot wake the world while the spool is being repaired.
 
   ```sh
-  sudo systemctl stop worldd@<world>
-  sudo find /var/lib/souls/worlds/worlds/<world>/stream-backup \( -name head.confirmed -o -name head.tried \) -delete
-  sudo systemctl start worldd@<world>
+  bash v2/tools/ops/world-stop.sh <world>
+  ```
+
+  With the world stopped, remove the files named `head.confirmed` and `head.tried` from that world's
+  `stream-backup/` folder. Then start it again.
+
+  ```sh
+  bash v2/tools/ops/world-start.sh <world>
   ```
 
   A spool with no confirmed head, or one written for another store (the stream's store moved to another bucket), is
