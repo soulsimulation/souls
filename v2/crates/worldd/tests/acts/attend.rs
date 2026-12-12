@@ -24,8 +24,10 @@ const AUDIENCE: &str = "eden:hall_audience_floor";
 const QUEUE: &str = "test:queue";
 /// #6485: the form-rules cases' story circle, a turn passed round its members (no seats, no steps).
 const CIRCLE_OF_TURNS: &str = "test:story_circle";
+/// #7911: a notice whose `end` ends what is held where it stands (`entry_end.rs`).
+const NOTICE: &str = "test:timed_notice";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 13] = [
+const KINDS: [&str; 14] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -39,6 +41,7 @@ const KINDS: [&str; 13] = [
     AUDIENCE,
     QUEUE,
     CIRCLE_OF_TURNS,
+    NOTICE,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -229,6 +232,7 @@ fn pinned(kind: &str) -> String {
         QUEUE => 0x4a,
         CIRCLE_OF_TURNS => 0x4b,
         BED => 0x4c,
+        NOTICE => 0x4d,
         _ => 0x42,
     };
     full(kind, n)
@@ -256,6 +260,7 @@ fn entry(kind: &str) -> Json {
         PIANO => include_str!("../../../../../content/kinds/rest/piano.json"),
         AUDIENCE => include_str!("../../../../../content/kinds/hall/audience_floor.json"),
         QUEUE => QUEUE_ENTRY,
+        NOTICE => entry_end::NOTICE_ENTRY,
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -351,6 +356,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             circle_of_turns(),
             CIRCLE_OF_TURNS,
             circle_of_turns_at(),
+            BTreeMap::new(),
+        ),
+        (
+            entry_end::notice(),
+            NOTICE,
+            entry_end::notice_at(),
             BTreeMap::new(),
         ),
     ]
@@ -2715,3 +2726,6 @@ fn i6485_an_away_turn_holder_passes_the_turn_on_and_the_last_ends_the_round() {
 /// #6482: a role's part, kept running by the world on the dance floor.
 #[path = "role_part.rs"]
 mod role_part;
+
+#[path = "entry_end.rs"]
+mod entry_end;

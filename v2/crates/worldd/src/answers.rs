@@ -1958,6 +1958,9 @@ struct Clock {
     /// #6482: the role parts the world's entries declare ([`crate::parts`]), the beats a part `on_beat` starts on,
     /// and what the clock keeps of the parts it started (a cache a restart loses).
     role_parts: (crate::parts::Parts, Timeline, crate::parts::Kept),
+    /// #7911: the timed places and role exits the world's entries declare ([`crate::entry_ends`]), and what the clock
+    /// keeps of the ends it acted on (a cache a restart loses).
+    entry_ends: (crate::entry_ends::Ends, crate::entry_ends::Kept),
 }
 
 /// The edit checker's queue (S10): each job goes with the tick whose bodies it is checked against, the newest tick
@@ -5871,6 +5874,9 @@ impl Clock {
         self.role_parts.0.extend(crate::parts::Parts::read(
             &replica::rules::json::Value::Obj(definitions.clone()),
         ));
+        self.entry_ends
+            .0
+            .extend(&replica::rules::json::Value::Obj(definitions.clone()));
         if !new.is_empty() {
             println!(
                 "activities defined in the world: {}",
@@ -7249,6 +7255,107 @@ impl Clock {
         self.forms.release_sight();
     }
 
+    /// #7911: what is held at a timed thing's place ends when its time does ([`crate::entry_ends`]). Once a second of
+    /// world time, and every tick while an end is being acted on: each holder of a role there is told at its own node,
+    /// once, and its role's exit form is started as the body's own Soul under an intent minted from the timed thing
+    /// and its role link, through the forms' one start; a start refused, or a run that ended with the role still
+    /// held, is asked again no sooner than [`crate::entry_ends::AGAIN`]. Once nobody holds a role there, or
+    /// [`crate::entry_ends::GRACE`] after the world first acted on it, the end is written on the timed thing.
+    fn end_entries(&mut self, now: Micros) {
+        if self.entry_ends.0.is_empty() {
+            return;
+        }
+        let second = |t: Micros| t.div_euclid(1_000_000);
+        if self.entry_ends.1.first.is_empty()
+            && second(now.saturating_sub(self.tick_us)) == second(now)
+        {
+            return;
+        }
+        let Some(b) = self.bodies.as_ref() else {
+            return;
+        };
+        let tree = self.replica.tree();
+        let due = self
+            .entry_ends
+            .0
+            .due(tree, b.runner.controller.ids(), now);
+        let kept = &mut self.entry_ends.1;
+        let open: BTreeSet<(Id, Micros)> = due.iter().map(|d| (d.timed, d.end)).collect();
+        kept.first.retain(|k, _| open.contains(k));
+        let mut out = Vec::new();
+        let mut starts = Vec::new();
+        for d in &due {
+            let first = *kept.first.entry((d.timed, d.end)).or_insert(now);
+            if d.holders.is_empty() || now.saturating_sub(first) >= crate::entry_ends::GRACE {
+                if let Some(e) = crate::entry_ends::ended(tree, d, now) {
+                    out.push(e);
+                }
+                kept.first.remove(&(d.timed, d.end));
+                continue;
+            }
+            for h in &d.holders {
+                if kept.told.insert((d.timed, h.link))
+                    && let Some(e) = crate::entry_ends::told(tree, d, h, now)
+                {
+                    out.push(e);
+                }
+                starts.push((d.timed, h.clone()));
+            }
+        }
+        kept.told.retain(|(t, _)| open.iter().any(|(o, _)| o == t));
+        if !out.is_empty() {
+            self.write_own(out, "an entry's end");
+        }
+        if starts.is_empty() {
+            return;
+        }
+        let tick = u64::try_from(self.tick).unwrap_or(0);
+        self.forms.hold_sight();
+        for (timed, h) in starts {
+            let kept = &self.entry_ends.1;
+            if let Some((intent, at)) = kept.started.get(&h.body) {
+                let running = self.forms.forms.run_intent(h.body) == Some(*intent);
+                if running || now.saturating_sub(*at) < crate::entry_ends::AGAIN {
+                    continue;
+                }
+            }
+            let Some(id) = crate::entry_ends::intent_id(timed, h.link, tick) else {
+                continue;
+            };
+            let bytes = encode(&Value::Array(vec![
+                timed.to_value(),
+                h.link.to_value(),
+                Value::Uint(tick),
+            ]))
+            .unwrap_or_default();
+            let intent = acts::intent(
+                id,
+                now.saturating_add(crate::entry_ends::LASTS),
+                Actor::Soul(h.soul),
+                &bytes,
+            );
+            let started = self.forms.start(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                h.body,
+                &[(h.thing, h.form.clone())],
+                &acts::Args::default(),
+                intent,
+                tick,
+                now,
+            );
+            if let Err(r) = &started {
+                eprintln!(
+                    "worldd: {}'s exit from {} at its entry's end was refused: {r}",
+                    show(h.body),
+                    show(h.thing)
+                );
+            }
+            self.entry_ends.1.started.insert(h.body, (id, now));
+        }
+        self.forms.release_sight();
+    }
+
     /// 0.135 G2: each follow activity running keeps its follower's own `souls:follow` order on the leader
     /// (`v2/docs/intents.md` rule 5, `sim::orders`): started when the follow starts (or taken up as it is after a
     /// restart), cancelled when the follow ends. An order that ended by itself (displaced by the follower's own act,
@@ -8155,6 +8262,7 @@ impl Clock {
         self.start_moves(now);
         self.follow_orders(now);
         self.take_parts(now);
+        self.end_entries(now);
         self.write_forms(now);
         // 4d. Forms' things made where the body stands, asked this tick, to the edit checker's thread (#6520).
         self.makes_out(now);
@@ -9585,6 +9693,11 @@ pub fn start<S: Storage + 'static>(
     ));
     let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
     let mut role_parts = crate::parts::Parts::read(&rules.kinds);
+    // #7911: the timed places and role exits of the world's entries, and of the roles a creator defined.
+    let mut entry_ends = crate::entry_ends::Ends::read(&rules.kinds);
+    entry_ends.extend(&replica::rules::json::Value::Obj(
+        crate::activity_kinds::definitions(world.tree()),
+    ));
     // #7320: the activity kinds the world's definitions make at the start, every revision's: one an undo takes away
     // is withdrawn.
     let defined_kinds: BTreeSet<Name> =
@@ -9960,6 +10073,7 @@ pub fn start<S: Storage + 'static>(
         presence: Vec::new(),
         scheduled_inputs: BTreeMap::new(),
         role_parts: (role_parts, part_beats, crate::parts::Kept::default()),
+        entry_ends: (entry_ends, crate::entry_ends::Kept::default()),
     };
     let lockstep = cfg.lockstep;
     let thread_beat = Arc::clone(&beat);

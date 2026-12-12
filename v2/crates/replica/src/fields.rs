@@ -100,6 +100,7 @@ const RESERVED: &[Reserved] = &[
         On::Thing,
     ),
     r(crate::schedule::F_STEER, "schedule::F_STEER", On::Thing),
+    r(crate::schedule::F_ENDED, "schedule::F_ENDED", On::Thing),
     r(crate::edit::DOOR_GEOMETRY, "edit::DOOR_GEOMETRY", On::Thing),
     // Kept for fields in review (21 Nov): a place's aliases (#3904), district plans, build claims and land-use zones
     // on the zone's root (#3879, #3913), and the owner and access marks any node may carry (#3913).
