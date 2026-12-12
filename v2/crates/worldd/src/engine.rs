@@ -3478,6 +3478,12 @@ impl Engine {
                         }
                         return Err(refusal("not-carried", show(activity)));
                     };
+                    // #6501: a carry the world broke off and keeps while its landing is judged (#7408) comes down by
+                    // that break-off; a set-down asked meanwhile waits for it, then is already done.
+                    if self.kept_judged.contains(&activity) {
+                        self.hold(activity, a);
+                        return Ok(());
+                    }
                     // #7129: a load never lands on a body that does not hold it. Refused by the safety rule's name
                     // before the load moves, naming who stands there and the next step; the crew keeps holding.
                     let in_way = under(c, ground, &carry.landing(f, k)?, &holders);
