@@ -98,8 +98,12 @@ fn town() -> (Town, Rules, replica::effects::Header, Name) {
         .map(|n| n.kind().clone())
         .expect("a thing with solids on the open ground");
     let next = tree.to_state().next;
-    let town = Town::new(tree, ground, Doors::new(header.clone(), rules.clone(), next))
-        .expect("the town");
+    let town = Town::new(
+        tree,
+        ground,
+        Doors::new(header.clone(), rules.clone(), next),
+    )
+    .expect("the town");
     (town, rules, header, solid)
 }
 
@@ -207,7 +211,8 @@ fn creator_edit(
     now: i64,
     ops: Vec<Op>,
 ) -> Result<(), replica::edit::Refused> {
-    let mut live = Replica::restored(header.clone(), b.town.tree.frozen(), 1);
+    let tree = &b.town.tree;
+    let mut live = Replica::restored(header.clone(), tree.frozen(), tree.next());
     let creator = id(99);
     let checked = replica::edit::check(
         Edit {
