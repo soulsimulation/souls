@@ -1710,6 +1710,27 @@ impl Tree {
                 },
             ));
         }
+        // souls#7987: the flight's timers, filed by their nodes as its leave left them, so they land with it.
+        for (timer, state) in &f.timers {
+            if !f.nodes.contains_key(&state.node) {
+                return refuse(
+                    "carried-timer",
+                    format!(
+                        "timer {} is on {}, not in the flight",
+                        show(*timer),
+                        show(state.node)
+                    ),
+                );
+            }
+            if self.timers.contains_key(timer) {
+                return refuse("id-duplicate", show(*timer));
+            }
+            let (timer, state) = (*timer, state.clone());
+            self.timer_put(timer, state);
+            self.log(move |t| {
+                t.timer_take(timer);
+            });
+        }
         let from = f.nodes[&f.root]
             .parent
             .unwrap_or(self.nodes[self.root as usize].id);
@@ -1865,6 +1886,14 @@ impl Tree {
                 .links
                 .iter()
                 .map(|(id, l)| (*id, self.link_state(l)))
+                .collect(),
+            // souls#7987: its nodes' timers, which stay filed here, by node, while it is in flight
+            timers: f
+                .nodes
+                .iter()
+                .flat_map(|s| self.timers_of.get(&self.nodes[*s as usize].id))
+                .flatten()
+                .filter_map(|t| self.timers.get(t).map(|state| (*t, state.clone())))
                 .collect(),
         }
     }

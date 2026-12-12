@@ -1225,6 +1225,37 @@ pub struct Flight {
     pub pose: Pose,
     pub nodes: BTreeMap<Id, NodeState>,
     pub links: BTreeMap<Id, LinkState>,
+    /// souls#7987: the pending timers of its nodes (rule 15), as they stood when it left, each with its due time on
+    /// the world's clock. They travel with it: the zone it left holds them until it lands back or settles, and an
+    /// arrive in another zone files them again there ([`Flight::timers_again`]), due when they were due.
+    pub timers: BTreeMap<Id, TimerState>,
+}
+
+impl Flight {
+    /// souls#7987: the timer entries the zone a subtree arrives in from another zone writes right after its arrive:
+    /// one `Body::Timers` per node of the flight that holds timers, `(node, its audience, the sets)`, in node order
+    /// and each node's timers in id order, with the same ids, due times and names. Deterministic: the same flight
+    /// gives the same entries.
+    pub fn timers_again(&self) -> Vec<(Id, Audience, Body)> {
+        let mut by_node: BTreeMap<Id, Vec<TimerRec>> = BTreeMap::new();
+        for (timer, t) in &self.timers {
+            by_node.entry(t.node).or_default().push(TimerRec::Set {
+                timer: *timer,
+                due: t.due,
+                name: t.name.clone(),
+            });
+        }
+        by_node
+            .into_iter()
+            .map(|(node, sets)| {
+                let audience = self
+                    .nodes
+                    .get(&node)
+                    .map_or(Audience::Everyone, |n| n.audience);
+                (node, audience, Body::Timers(sets))
+            })
+            .collect()
+    }
 }
 
 /// A pending timer (rule 15): the node that set it, when it is due and what it is for.
@@ -1315,6 +1346,18 @@ impl TimerState {
             (2, int(self.due)),
             (3, Value::Text(self.name.clone())),
         ]))
+    }
+
+    /// A timer in the state layout, as [`TimerState::to_value`] writes it.
+    pub fn read(v: &Value) -> R<TimerState> {
+        let mut r = Rec::of(v.clone(), "a timer")?;
+        let t = TimerState {
+            node: read_id(&r.take(1, "a timer")?)?,
+            due: read_int(&r.take(2, "a timer")?, "a timer's due time")?,
+            name: read_name(r.take(3, "a timer")?, "a timer's name")?,
+        };
+        r.closed("a timer")?;
+        Ok(t)
     }
 }
 
@@ -1567,6 +1610,13 @@ impl State {
                     .iter()
                     .filter_map(|k| self.links.remove(k).map(|l| (*k, l)))
                     .collect();
+                // souls#7987: the subtree's timers go with it, and stay here until it lands back or settles.
+                let timers = self
+                    .timers
+                    .iter()
+                    .filter(|(_, t)| gone.contains(&t.node))
+                    .map(|(k, t)| (*k, t.clone()))
+                    .collect();
                 self.in_flight.insert(
                     id,
                     Flight {
@@ -1576,6 +1626,7 @@ impl State {
                         pose: *pose,
                         nodes,
                         links,
+                        timers,
                     },
                 );
             }
