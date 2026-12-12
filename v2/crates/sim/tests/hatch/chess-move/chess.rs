@@ -165,8 +165,39 @@ fn reaches(board: &[u8; 64], p: u8, from: usize, to: usize) -> bool {
     }
 }
 
+/// The eight directions: the first four a rook's, the last four a bishop's; a king and a queen take all eight.
+const LINES: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+const JUMPS: [(i32, i32); 8] = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)];
+
+/// Whether a piece of colour `by` attacks square `s`. Looked for outward from `s` (#7974): the squares a knight, a pawn
+/// or a king would strike from, and along each line the first piece on it. A whole-board scan that asked every piece
+/// whether it reaches `s` cost a castle, which asks three squares, more than the table's step budget.
 fn attacked(board: &[u8; 64], s: usize, by: u8) -> bool {
-    (0..64).any(|f| board[f] != 0 && board[f] & BLACK == by && reaches(board, board[f], f, s))
+    let (f, r) = (file(s), rank(s));
+    let holds = |df: i32, dr: i32, kind: u8| at(f + df, r + dr).is_some_and(|t| board[t] == kind | by);
+    // A white pawn strikes up the board, so it stands one rank below the square it attacks.
+    let pawn = if by == 0 { -1 } else { 1 };
+    if holds(-1, pawn, P) || holds(1, pawn, P) {
+        return true;
+    }
+    if JUMPS.iter().any(|&(df, dr)| holds(df, dr, N)) {
+        return true;
+    }
+    for (i, &(df, dr)) in LINES.iter().enumerate() {
+        let slider = if i < 4 { R } else { B };
+        let (mut tf, mut tr, mut first) = (f + df, r + dr, true);
+        while let Some(t) = at(tf, tr) {
+            let p = board[t];
+            if p != 0 {
+                if p & BLACK == by && (p & 7 == slider || p & 7 == Q || (first && p & 7 == K)) {
+                    return true;
+                }
+                break;
+            }
+            (tf, tr, first) = (tf + df, tr + dr, false);
+        }
+    }
+    false
 }
 
 /// The castling bit a rook on corner `s` stands for: 1 h1, 2 a1, 4 h8, 8 a8; 0 off the corners.
@@ -249,7 +280,8 @@ fn legal(board: &[u8; 64], side: u8, ep: i64, castling: i64, from: usize, to: us
             }
         }
     }
-    if let Some(king) = (0..64).find(|s| after[*s] == (K | side))
+    let king = if p & 7 == K { Some(to) } else { (0..64).find(|s| after[*s] == (K | side)) };
+    if let Some(king) = king
         && attacked(&after, king, enemy)
     {
         return None;
