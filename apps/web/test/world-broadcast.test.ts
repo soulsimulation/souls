@@ -57,6 +57,8 @@ test('#7069: a town view\'s own cut to its next move is on the one cut clock: th
   // (nobody doing anything: the director shows town views, and the tour cuts to a new move every 14 s or so)
   const idle = { a: { ...frame.a, activity: 'idle' } }, camera = new WorldBroadcast(fakeStage()); camera.hints = eden;
   await loaded();
+  // (the town views here show no Soul: #7964 would leave each after its establishing beat; this is the cut clock's test)
+  (camera as unknown as { watchEmpty(): void }).watchEmpty = () => {};
   const inner = camera as unknown as { picker: { noteCut(now: number): void }; framing: { path: string; cut: boolean } | null; choice: { key: string } | null };
   const notes: number[] = [], noteCut = inner.picker.noteCut.bind(inner.picker); inner.picker.noteCut = now => { notes.push(now); noteCut(now); };
   const own: number[] = [], changes: number[] = [];
