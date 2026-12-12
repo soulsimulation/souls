@@ -4,8 +4,8 @@ use replica::effects::Cause;
 
 /// A served world whose copy of `wave_together` gives its members their steps (`member_steps` is `moves`), with
 /// `souls` Souls: the first two each propose once (their bodies born where they stand, neither walking), and the
-/// first one's activity is returned for them to join.
-fn wave(d: &Path, souls: u64) -> (Seeded, Served, Vec<Hand>, Id) {
+/// first one's activity is returned for them to join. A third Soul, when `stand` gives a point, walks there first.
+fn wave(d: &Path, souls: u64, stand: Option<Vec3>) -> (Seeded, Served, Vec<Hand>, Id) {
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -58,6 +58,10 @@ fn wave(d: &Path, souls: u64) -> (Seeded, Served, Vec<Hand>, Id) {
     let server = serve_with(&w, &socket, None);
     server.line("listening ", 120);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    if let Some(to) = stand {
+        hands[2].walk_to(w.ground, to);
+        assert_eq!(socket_end(&mut hands[2].s).kind, 1, "the bystander walks");
+    }
     let got = hands[0].act(
         "activity:propose",
         w.ground,
@@ -134,7 +138,7 @@ fn flat(a: Vec3, b: Vec3) -> i64 {
 
 #[test]
 fn a7_members_take_their_places_and_wave_after_join() {
-    let (w, _server, mut hands, activity) = wave(&scratch("ms-wave"), 2);
+    let (w, _server, mut hands, activity) = wave(&scratch("ms-wave"), 2, None);
     let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     let before: Vec<_> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     let joins = join_all(&w, &mut hands, activity);
@@ -171,11 +175,11 @@ fn a7_members_take_their_places_and_wave_after_join() {
                     .all(|(a, b)| (a.x - b.x).abs() + (a.z - b.z).abs() > 300_000),
                 "each member stood off its place: before {before:?}, places {wanted:?}"
             );
-            // The places themselves, apart from the walks: two distinct points the entry's 2.4 m apart, round
-            // where the members stood (the shape's frame is their middle).
+            // The places themselves, apart from the walks: a ring of two spaced 2.4 m round (`apart_mm`), so two
+            // points 2 × 2400 / π mm apart, round where the members stood (the shape's frame is their middle).
             let apart = flat(wanted[0], wanted[1]);
             assert!(
-                (1_600_000..=3_200_000).contains(&apart),
+                (1_478_000..=1_578_000).contains(&apart),
                 "the places lie about apart_mm apart: {apart} µm, {wanted:?}"
             );
             let middle = v3((before[0].x + before[1].x) / 2, 0, (before[0].z + before[1].z) / 2);
@@ -264,7 +268,7 @@ fn within<T>(seconds: u64, what: &str, mut read: impl FnMut() -> Option<T>) -> T
 #[test]
 fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
     // The places, as a first world lays them for these two members.
-    let (w, mut server, mut hands, activity) = wave(&scratch("ms-off-a"), 2);
+    let (w, mut server, mut hands, activity) = wave(&scratch("ms-off-a"), 2, None);
     let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     let before: Vec<_> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     join_all(&w, &mut hands, activity);
@@ -276,16 +280,13 @@ fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
     server.child.kill().unwrap();
     server.child.wait().unwrap();
     // The same two members in a second world, and a third Soul standing on the second member's place.
-    let (w, _server, mut hands, activity) = wave(&scratch("ms-off-b"), 3);
-    let mut bodies: Vec<_> = hands[..2].iter().map(|h| body_of(&w, h.soul)).collect();
+    let (w, _server, mut hands, activity) = wave(&scratch("ms-off-b"), 3, Some(places[1]));
+    let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     assert_eq!(
-        bodies.iter().map(|b| body_at(&w, *b)).collect::<Vec<_>>(),
+        bodies[..2].iter().map(|b| body_at(&w, *b)).collect::<Vec<_>>(),
         before,
         "the members are born where they were in the first world"
     );
-    hands[2].walk_to(w.ground, places[1]);
-    assert_eq!(socket_end(&mut hands[2].s).kind, 1, "the bystander reaches the place");
-    bodies.push(body_of(&w, hands[2].soul));
     let stands = body_at(&w, bodies[2]);
     assert!(flat(stands, places[1]) <= worldd::bodies::ON_PLACE, "bystander on the place: {stands:?}");
     let joins = join_all(&w, &mut hands[..2], activity);
@@ -311,7 +312,7 @@ fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
 /// names it after, and the activity does not wait on it.
 #[test]
 fn a_member_leaving_while_it_walks_to_its_place_is_let_go() {
-    let (w, _server, mut hands, activity) = wave(&scratch("ms-leave"), 2);
+    let (w, _server, mut hands, activity) = wave(&scratch("ms-leave"), 2, None);
     let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     join_all(&w, &mut hands, activity);
     let (leaver, place) = within(10, "a member's step", || {
@@ -326,7 +327,8 @@ fn a_member_leaving_while_it_walks_to_its_place_is_let_go() {
         std::thread::sleep(Duration::from_millis(500));
         (body_at(&w, bodies[leaver]) == a).then_some(a)
     });
-    assert!(flat(stood, place) > worldd::bodies::ON_PLACE, "stopped short of the place: {stood:?} {place:?}");
+    // A place walk ends on its place (`skills::route::ON_SPOT`); this one ended where the leave found it.
+    assert!(flat(stood, place) > skills::route::ON_SPOT, "stopped short of the place: {stood:?} {place:?}");
     // The other member is not left waiting: it is given its move, or its activity ends with it.
     let other = 1 - leaver;
     within(15, "the other member is not hung", || {
