@@ -4,7 +4,7 @@
 // people.ts templateFromParts. Identical looks share one template; parts and merged geometry are shared.
 import * as THREE from 'three';
 import {calfMissing,calfSkin} from './calves.ts';
-import {dressTop, dressBottom, dressShoes, topGarments, bottomGarments} from './garments.ts';
+import {dressTop, dressBottom, dressShoes, topGarments, bottomGarments, withHems, hasHem} from './garments.ts';
 import type {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone as cloneSkinned} from 'three/addons/utils/SkeletonUtils.js';
 import {templateFromPartsAsync, type Template} from '../../../../mars/viewer/app/engine-view/people.ts';
@@ -358,16 +358,21 @@ export class HumanoidKit {
   /** Looks T4 (garments.ts): the shoes with their feet option, the top and the bottom cut, layered and fitted. */
   private shoes(look: Look) { return look.feet === 'shoes' ? this.part('shoes', look.shoes, look.frame) : this.cache(this.merged, `feet:${look.frame}:${look.shoes}:${look.feet}`, async () => dressShoes(await this.part('shoes', look.shoes, look.frame), look.feet, await this.rig(look.frame))); }
   private dressed(look: Look, slot: 'top' | 'bottom', geo: Promise<THREE.BufferGeometry>) {
-    if (slot === 'top' ? look.sleeves === 'auto' && look.hem !== 'crop' && look.overshirt === 'none' : look.legs === 'auto' && look.legFit === 'regular' && look.skirt === 'none' && look.hem !== 'tunic') return geo;
+    if (slot === 'top' ? look.sleeves === 'auto' && look.hem !== 'crop' && look.overshirt === 'none' : look.legs === 'auto' && look.legFit === 'regular') return geo;
     const key = slot === 'top' ? topKey(look) : ['bottom', look.frame, look.bottom, look.shoes, ...bottomGarments(look)];
     return this.cache(this.merged, ['dressed', ...key].join(':'), async () => { const [g, rig, m] = await Promise.all([geo, this.rig(look.frame), this.manifest()]), j = m.frames[look.frame].joints;
-      return slot === 'top' ? dressTop(g, look, rig, j.chest[1]) : dressBottom(g, look, rig, j.hips[1]); });
+      return slot === 'top' ? dressTop(g, look, rig, j.chest[1]) : dressBottom(g, look, rig); });
   }
   private async geometries(look: Look) {
     const base = await Promise.all([this.head(look), this.dressed(look, 'top', this.top(look)), this.dressed(look, 'bottom', this.calfBottom(look)), this.shoes(look)]);
     // every look is shaped: weight 1 already fills the kit's limbs (limbFill)
     const rig = await this.rig(look.frame), keys = [headKey(look), topKey(look), ['bottom', look.frame, look.bottom, look.shoes, ...bottomGarments(look)], ['shoes', look.frame, look.shoes, look.feet]];
-    return Promise.all(base.map((g, i) => { const key = [...keys[i], 'build', look.build, ...SHAPE_KEYS.map(k => look[k])].join(':'); let p = this.merged.get(key); if (!p) this.merged.set(key, p = Promise.resolve(withShape(withGirth(g, look.build, rig), look, rig))); return p; }));
+    const shaped = base.map((g, i) => { const key = [...keys[i], 'build', look.build, ...SHAPE_KEYS.map(k => look[k])].join(':'); let p = this.merged.get(key); if (!p) this.merged.set(key, p = Promise.resolve(withShape(withGirth(g, look.build, rig), look, rig))); return p; });
+    // a skirt or a tunic's hem hangs over the body as shaped, so it meets the waist and follows the hips for every body
+    if (hasHem(look)) { const key = ['hems', ...keys[2], look.top, ...topGarments(look), 'build', look.build, ...SHAPE_KEYS.map(k => look[k])].join(':'); let p = this.merged.get(key);
+      if (!p) this.merged.set(key, p = Promise.all([shaped[2], shaped[1], this.manifest()]).then(([b, t, m]) => withHems(b, t, look, rig, m.frames[look.frame].joints.hips[1])));
+      shaped[2] = p; }
+    return Promise.all(shaped);
   }
   private async compose(look: Look, key: string): Promise<Template> {
     const m = await this.manifest(), [rig, geos] = await Promise.all([this.rig(look.frame), this.geometries(look)]);
