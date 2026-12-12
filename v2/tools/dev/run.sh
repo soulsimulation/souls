@@ -4,7 +4,7 @@
 # (`tools/origin/origin.mjs`) and the page (`v2/web`, built from this checkout), behind the front door's own routing
 # (`tools/ops/proxy/soul-game.caddy`, its addresses replaced), all on loopback. No model runs: the engine has no mind.
 #
-#   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>]
+#   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>] [--stock <file>]
 #
 # It prints `ready <url>` and runs until it is stopped (Ctrl-C or SIGTERM), which stops everything it started.
 # SIGUSR1, once it is ready, restarts the world server alone on the same folder and socket (the gateway reconnects; a
@@ -19,6 +19,9 @@
 #           world, with every entry in content/kinds. Read only when the folder holds no world yet.
 #   --bodies the world's body catalogue (`souls/bodies/1`, a placed world's bodies.json) to seed it with. Read only when
 #           the folder holds no world yet.
+#   --stock the world's stock (`content/worlds/<world>/stock.json`, #4837) to seed it with, as a release seeds Eden:
+#           what its containers hold and the title and first page each book carries. Read only when the folder holds no
+#           world yet.
 #
 # The world is at <url>/w/dev/: its agents' paths, its pairing and its stream, as soul.game's front door routes them.
 # The world page (apps/web, what soul.game draws) is not here: on soul.game the launcher serves it, and locally
@@ -39,7 +42,7 @@
 # Local only: loopback ports, its own folder, never a production world or its data.
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
-PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES=
+PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK=
 CREATOR_NAME=${V2_CREATOR:-Ada}
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -48,7 +51,8 @@ while [ $# -gt 0 ]; do
     --host) HOST=$2; shift 2 ;;
     --facts) FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,31p' "$0" >&2; exit 2 ;;
+    --stock) STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
+    *) sed -n '2,34p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
@@ -147,7 +151,7 @@ if [ ! -f world/world.json ]; then
     cp "$V2/../content/kinds/body/humanoid.json" seed/entries/
   fi
   "$BIN/worldd" seed --facts seed/world.facts.json --dir world --souls "${V2_SEED_SOULS:-0}" --at 0,0 --entries seed/entries \
-    --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} >> logs/seed.log 2>&1 || die "worldd seed failed: $(tail -n 3 logs/seed.log)"
+    --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} ${STOCK:+--stock "$STOCK"} >> logs/seed.log 2>&1 || die "worldd seed failed: $(tail -n 3 logs/seed.log)"
 fi
 [ -f creator ] || die "$DIR holds a world seeded before its creator was Ada's principal: use a new --dir"
 CREATOR=$(cat creator)

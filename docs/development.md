@@ -60,7 +60,9 @@ animations the page draws with; it is skipped when nothing under `mars/viewer` c
 What `run.sh` reads from the environment (its header has the rest): `V2_BIN`, `V2_REPLICA_PKG` and `V2_WEB` name
 prebuilt programs, replica package and page; `V2_SEED_SOULS=<n>` seeds n test Souls; `V2_CREATOR=<name>` makes
 another test person the creator in Ada's place; `CADDY` names a caddy. `--facts <file>` seeds a template's world
-instead of the test world (`v2/tools/import-eden/export/export.ts --template <file>`), `--bodies <file>` its bodies.
+instead of the test world (`v2/tools/import-eden/export/export.ts --template <file>`), `--bodies <file>` its bodies,
+`--stock <file>` its stock (`content/worlds/<world>/stock.json`: what its containers hold, the title and first page each
+book carries). `tools/playtest/arena/new-engine/world.mjs` seeds a local Eden with Eden's stock, as a release does.
 
 ## Layout
 
