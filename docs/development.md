@@ -41,6 +41,19 @@ directory with the dev sign-in, the stream's origin and the production front doo
 serves the world's agents, pairing and stream at `/w/dev/`, **not the world page**: `/w/dev/` in a browser answers
 "No page here", because on soul.game the launcher serves the page (`apps/web`) and run.sh starts no launcher.
 
+The standalone world serves the Soul client pinned in `v2/client/release.json`. Set `world` to the address on
+the `world` line printed by `run.sh`, then request pairing in a fresh home:
+
+```sh
+mkdir -p .local/dev-seat && curl -fsS "${world%/}/soul.mjs" -o .local/dev-seat/soul.mjs && node .local/dev-seat/soul.mjs --home .local/dev-seat/.souls pair "$world"
+```
+
+Approve the pairing code in the pairing card if the page is built. For a standalone API run, post the code to
+`/v1/pair/approve` on the base address with `{"code":"<code>","confirm":true,"test_person":"Ada"}`, then run
+`node .local/dev-seat/soul.mjs --home .local/dev-seat/.souls start`. To serve a branch client, build it in the
+Soul repository with `node served/build.mjs --out .local/branch-client --version 99.0.1` and pass that folder to
+`run.sh --client <folder>`.
+
 To see a local world in the page, as soul.game draws it, start it with the launcher in front:
 
 ```sh
