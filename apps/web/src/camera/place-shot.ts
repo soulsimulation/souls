@@ -41,19 +41,21 @@ const len = (a: V3) => Math.hypot(a[0], a[1], a[2]);
 const DOWN: V3 = [0, -1, 0], UP: V3 = [0, 1, 0];
 const SIDES: readonly V3[] = [[1, 0, 0], [0, 0, 1], [Math.SQRT1_2, 0, Math.SQRT1_2], [Math.SQRT1_2, 0, -Math.SQRT1_2]];
 
-/** The floor under `at`: the highest surface within `below` with standing room over it (the deck, not the ground it
- *  stands on). A table top under a high roof may pass for one: the caller takes the lowest of several. Null: none. */
-function floorUnder(probe: SolidProbe, at: V3): number | null {
-  let from: Mut3 = [at[0], at[1], at[2]], best: number | null = null;
+/** The floors under `at`, highest first: each surface within `below` with standing room over it (a table top under a
+ *  high roof may pass for one; the caller takes the lowest of several columns). */
+function floorsUnder(probe: SolidProbe, at: V3): number[] {
+  const out: number[] = [];
+  let from: Mut3 = [at[0], at[1], at[2]];
   for (let i = 0; i < 8; i++) {
     const d = probe(from, DOWN, at[1] - from[1] + PLACE_SHOT.below);
     if (d === null) break;
     const y = from[1] - d;
-    if (probe([at[0], y + 0.05, at[2]], UP, PLACE_SHOT.standing) === null) { best = y; break; }
+    if (probe([at[0], y + 0.05, at[2]], UP, PLACE_SHOT.standing) === null) out.push(y);
     from = [at[0], y - 0.02, at[2]];
   }
-  return best;
+  return out;
 }
+const floorUnder = (probe: SolidProbe, at: V3): number | null => floorsUnder(probe, at)[0] ?? null;
 
 /** The height of the cover over (x, y, z), or null under the open sky. */
 function coverOver(probe: SolidProbe, x: number, y: number, z: number, far: number = PLACE_SHOT.cover): number | null {
@@ -65,12 +67,14 @@ function coverOver(probe: SolidProbe, x: number, y: number, z: number, far: numb
 function underCover(view: PlaceView, probe: SolidProbe, front: V3 | null): PlaceShot | null {
   const c = view.target, r = Math.max(1, view.radius), o = Math.min(PLACE_SHOT.ringFar, Math.max(PLACE_SHOT.ringNear, r * PLACE_SHOT.ring));
   const ring = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => [c[0] + x * o, c[2] + z * o] as const);
-  // the floor: the lowest of the middle's and the ring's floors (a table or a bench in the middle is not the floor)
-  const floors = [floorUnder(probe, c), ...ring.map(([x, z]) => floorUnder(probe, [x, c[1], z]))].filter((y): y is number => y !== null);
-  if (!floors.length) return null;
-  const floor = Math.min(...floors), look = floor + PLACE_SHOT.contents;
-  const roof = coverOver(probe, c[0], look, c[2]);
-  if (roof === null || ring.filter(([x, z]) => coverOver(probe, x, look, z) !== null).length < 3) return null;
+  // each column's highest floor with cover over it (a flat roof's own top is open to the sky, so it is passed): one at
+  // three of the four round the middle, the floor the lowest of them and the middle's (under a table, the middle may
+  // have none), and the middle covered over it
+  const covered = (x: number, z: number) => floorsUnder(probe, [x, c[1], z]).find((f) => coverOver(probe, x, f + PLACE_SHOT.contents, z) !== null) ?? null;
+  const around = ring.map(([x, z]) => covered(x, z)).filter((y): y is number => y !== null), middle = covered(c[0], c[2]);
+  if (around.length < 3) return null;
+  const floor = Math.min(...around, ...(middle === null ? [] : [middle])), look = floor + PLACE_SHOT.contents, roof = coverOver(probe, c[0], look, c[2]);
+  if (roof === null) return null;
   const eyeY = Math.max(look, Math.min(floor + PLACE_SHOT.eye, roof - PLACE_SHOT.headroom)), target: Mut3 = [c[0], look, c[2]];
   // walk out from the middle at eye height, each way round, while the roof is still overhead and no solid is near
   const away = [view.p[0] - c[0], view.p[2] - c[2]], awayLen = Math.hypot(away[0], away[1]) || 1;

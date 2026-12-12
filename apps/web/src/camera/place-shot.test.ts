@@ -36,6 +36,10 @@ test('a roofed place is shot from under its roof, at eye height, outside every s
   assert.ok(Math.hypot(shot.p[0], shot.p[2]) >= 1.2, 'away from the middle');
   for (const b of all) assert.ok(!inside(shot.p, b), 'outside every solid');
   assert.deepEqual(shot.target, [0, 1.3, 0], 'looking at the table');
+  // a double-click on the roof: the middle of the picked thing is over its flat roof, whose top is no floor
+  const fromRoof = placeShot({ p: [12, 10, 12], target: [0, 3.2, 0], radius: 5 }, boxes(...all));
+  assert.equal(fromRoof.how, 'under');
+  assert.ok(fromRoof.p[1] < roof.min[1] && Math.abs(fromRoof.target[1] - 1.3) < 1e-9, JSON.stringify(fromRoof));
 });
 
 test('a room is shot from inside it, never from inside its walls', () => {

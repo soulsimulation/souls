@@ -29,6 +29,8 @@ export type RtsOptions = {
   /** #7925: `shot`, where to stand for it when that is not the usual approach: under its roof (a cut, never through a
    *  wall or roof), or on its front side (a glide). */
   focusAt?:(x:number,y:number)=>{center:THREE.Vector3;radius:number;shot?:{p:readonly number[];target:readonly number[];how:string}}|null;
+  /** #7925: where to stand for a picked point that is under cover (a roof, a ceiling), or null to fly to it as usual. */
+  shotAt?:(point:THREE.Vector3)=>{p:readonly number[];target:readonly number[]}|null;
   /** C1: the world's ground rectangle [x0, z0, x1, z1] (far zoom limit, pivot bounds); null when unknown. */
   extent?: () => readonly [number, number, number, number] | null;
   /** C1: Home or H: back to the overview ("see everything"). */
@@ -392,7 +394,8 @@ export class WorldRtsCamera {
     const point = this.pickPoint(e.clientX, e.clientY);
     if (!point) return;
     this.o.takeOver();
-    this.flyTo(point);
+    const shot=this.o.shotAt?.(point);
+    if(shot)this.flyToShot(new THREE.Vector3(...shot.p),new THREE.Vector3(...shot.target),true);else this.flyTo(point);
   }
   /** #892: a touch tap on the ground while following: take the camera (Free) and glide the pivot to the tapped point. */
   flyToGround(e: { clientX: number; clientY: number }): boolean {
