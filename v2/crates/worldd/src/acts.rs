@@ -48,7 +48,8 @@
 //!   goal, which on a route with crossings lies past the leg's end): one that gains less than a quarter metre on
 //!   them over 3 s of world time, or whose least way left to the leg's end has not shrunk by a quarter metre in 30 s
 //!   (it circles or goes to and fro), ends `walk.blocked` in that tick, its body's driver released, and the act's
-//!   ending entry names the nearest thing or edge in its way ([`sim::walk::stall::blocker`]).
+//!   ending entry names the nearest thing or edge in its way ([`sim::walk::stall::blocker`]). A leg it leaves and
+//!   comes back to (out of a still body's room and back toward its goal) resumes its watch (#7686).
 //!
 //! - **Needs at commit** (#3888). After who may, every need of the form is decided by R2's one evaluator on the
 //!   world's own state, links, seats and hands included ([`crate::needs`]): an unmet need is refused by its reason's
@@ -4431,18 +4432,22 @@ impl Acts {
             }
             forms.tick(w, now);
             let asked = std::mem::take(&mut *w.geometry.asked.borrow_mut());
-            watch.keep(&asked.keys().copied().collect());
+            watch.keep(&asked.keys().copied().collect(), now);
             for (body, (node, here, aim, to)) in asked {
+                // Its walk, by run and step: legs set aside resume only within it (#7686).
+                let step = forms.at(body).unwrap_or(0);
+                watch.walk(body, [forms.run_of(body).unwrap_or(0), step as u64]);
                 if !watch.seen(body, here, aim, to, now) {
                     continue;
                 }
                 // The only way blocked (A2-3's rule): a form's walk that stalls has the still bodies on its line
                 // stepped aside once, below, before it ends `walk.blocked`.
-                let step = forms.at(body).unwrap_or(0);
                 if !made_way.contains(&(body, step)) {
                     stalled.push((body, step, node, here, to));
                 } else if forms.stall(w, body, BLOCKED, now) {
                     blocked.push((body, blocker(w.tree, node, here)));
+                    // Its walk is over: a later one starts a watch of its own, none of this one's legs set aside.
+                    watch.forget(body);
                     stopped.push((body, to));
                 }
             }
@@ -4479,6 +4484,8 @@ impl Acts {
                     .then(|| blocker(w.tree, node, here))
             });
             if let Some(why) = ended {
+                // Its walk is over: none of its legs set aside resume.
+                watch.forget(body);
                 blocked.push((body, why));
                 stopped.push((body, to));
             }

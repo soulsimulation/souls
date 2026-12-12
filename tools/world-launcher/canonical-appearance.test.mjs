@@ -61,6 +61,31 @@ test('every potentially matching definition still refuses corrupted identity, bo
   assert.throws(()=>canonicalAppearance({...f.input,facts:JSON.stringify(facts)}),/canonical-appearance\.stored-def \(eden:soup_bowl: /,name);
  }
 });
+// #6798: production Eden pins core-sack@1 at the revision it was imported with; its facts (exported before #5575) do not
+// carry those bytes, and the core library holds another revision under that ref. A world beside its soup bowl, as stored.
+const SACK='eden:sack@1220'+'b'.repeat(64);
+function sackWorld(pinned){
+ const f=appearanceFixture(),facts=JSON.parse(f.input.facts),sackEntry=readFileSync(new URL('../../content/kinds/storage/sack.json',import.meta.url),'utf8');
+ const sackLine=`{1: "eden:sack", 2: "thing", 6: {}, 11: ["thing"], 19: "${pinned}"}`;
+ facts.kinds.push({ref:'core-sack@1',hash:pinned});facts.things.push({id:'e_sack0001',ref:'core-sack@1',def:'core-sack@1'});
+ const world=`${f.line}\n${sackLine}`,answer={[f.line]:{[KIND]:{admits:['thing'],slots:{}}},[sackLine]:{[SACK]:{admits:['thing'],slots:{}}},[world]:{[KIND]:{admits:['thing'],slots:{}},[SACK]:{admits:['thing'],slots:{}}}};
+ return {...f.input,facts:JSON.stringify(facts),kinds:world,entries:[...f.input.entries,sackEntry],editKinds:text=>JSON.stringify(answer[text]??{})};
+}
+const olderRevision=ref=>{const {hash,ref:r,by,born,budget,...rest}=coreLibrary().get(ref),{budget:b,...body}=defSchema.parse({...rest,description:`${rest.description} (an older revision)`});return hashOf(body);};
+test('a pinned older revision of a core ref, whose bytes no one holds, binds the world without it: its kind keeps its stand-in (#6798)',()=>{
+ const older=olderRevision('core-sack@1');assert.notEqual(older,coreLibrary().get('core-sack@1').hash);
+ const input=sackWorld(older),unheld=[],p=canonicalAppearance({...input,unheld});
+ assert.deepEqual(p.rows.map(r=>r.kind),[KIND],'the bowl is drawn from its entry; the sack is not drawn from bytes of another revision');
+ assert.deepEqual(unheld,[{kind:SACK,ref:'core-sack@1',sha256:older}]);
+});
+test('a pinned current core revision is found by its hash and checked; a damaged recorded hash still refuses (#6798)',()=>{
+ const current=coreLibrary().get('core-sack@1'),unheld=[],p=canonicalAppearance({...sackWorld(current.hash),unheld});
+ const sack=p.rows.find(r=>r.kind===SACK);
+ assert.deepEqual(sack.sourceDef,{ref:'core-sack@1',sha256:current.hash});assert.deepEqual(sack.origins,['e_sack0001']);assert.deepEqual(unheld,[]);
+ // the world pins the library's current revision, but its facts record another hash: damaged, refused as before
+ const input=sackWorld(current.hash),facts=JSON.parse(input.facts);facts.kinds.at(-1).hash=olderRevision('core-sack@1');
+ assert.throws(()=>canonicalAppearance({...input,facts:JSON.stringify(facts)}),/canonical-appearance\.stored-def \(eden:sack: source hash\)/);
+});
 // #7092: the revisions worldd pins for Eden's apple and carry weight, which no template thing uses (its made kinds).
 const MADE={'eden:apple':'eden:apple@1220719d3cb2cac5d634863941cd4a248f3e3d448a33ca336c3cd4aad399467dad6a','eden:carry_weight':'eden:carry_weight@1220bc4d04e1c706fb94bf9ae83b3c9c81caaf232e4206ba35a490ed965722f6a829'};
 const madeLine=name=>`{1: ${JSON.stringify(name)}, 2: "thing", 6: {}, 11: ["thing"], 19: "${sha(`souls/made/${name}`)}"}`;

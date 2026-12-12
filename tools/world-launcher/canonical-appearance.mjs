@@ -14,8 +14,9 @@ export const readSource=(file,max=WORLD_SOURCE_MAX)=>{const s=lstatSync(file);if
 const read=readSource;
 const plain=full=>full.split('@')[0];
 const native=/^[a-z][a-z0-9-]*:[a-z][a-z0-9_]*@1220[a-f0-9]{64}$/;
-/** Pure projection used by ordinary boot and source controls. editKinds is the existing pinned replica export. */
-export function canonicalAppearance({world,stream,facts,kinds,entries,editKinds}) {
+/** Pure projection used by ordinary boot and source controls. editKinds is the existing pinned replica export. `unheld`,
+ *  when given, collects the kinds the world pins at a revision whose definition no one here holds (no row, a stand-in). */
+export function canonicalAppearance({world,stream,facts,kinds,entries,editKinds,unheld}) {
   if(!/^[a-z0-9][a-z0-9-]{0,62}$/.test(world)||!/^\/s\/[A-Za-z0-9._/-]+\/$/.test(stream)||stream.split('/').some(p=>p==='.'||p==='..'))fail('world');
   const f=JSON.parse(facts),named=JSON.parse(editKinds(kinds)),rows=[];
   const definitions=new Map((f.ground?.defs??[]).map(row=>[row.ref,JSON.parse(row.body)]));
@@ -34,11 +35,20 @@ export function canonicalAppearance({world,stream,facts,kinds,entries,editKinds}
     const names=hash=>Object.hasOwn(JSON.parse(editKinds(`{1: ${JSON.stringify(name)}, 2: "thing", 6: {${slots}}, 11: ${JSON.stringify(rules.admits)}, 19: ${JSON.stringify(hash)}}`)),kind);
     const projection={format:'souls-entry/1',kind:name,owner:'thing',state:entry.state??{},points:entry.points,geometry:entry.geometry??{},looks:{shape:entry.looks.shape,...(entry.looks.table?{table:entry.looks.table}:{})}};
     const entryText=JSON.stringify(projection);
+    const relevant=hash=>typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash)&&names(hash);
     for(const source of f.kinds??[]){
-      const stored=definitions.get(source.ref)??coreLibrary().get(source.ref);if(!stored)continue;
+      // A definition is its revision: the one this world pins is its own (ground.defs), else the core library's revision
+      // of that exact hash. The library's current revision under the same ref is another definition (#6798: Eden pins an
+      // older core-sack@1 whose bytes its facts, exported before #5575, do not carry). It speaks only when the world
+      // pins it, and then the recorded hash is damaged. A pinned revision no one holds the bytes of supplies no row.
+      let stored=definitions.get(source.ref)??coreLibrary().get(`sha:${source.hash}`);
+      if(!stored){
+        const current=coreLibrary().get(source.ref);
+        if(!current||!relevant(current.hash)){if(current&&relevant(source.hash))unheld?.push({kind,ref:source.ref,sha256:source.hash});continue;}
+        stored=current;
+      }
       // An old world's unrelated core ref may now resolve to another revision. It cannot supply this row.
       // Check both recorded hashes: a damaged source hash must not hide a matching stored definition (or vice versa).
-      const relevant=hash=>typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash)&&names(hash);
       if(!relevant(source.hash)&&!relevant(stored.hash))continue;
       const checked=defSchema.safeParse(stored);
       const invalid=why=>fail(`stored-def (${name}: ${why})`);
@@ -67,11 +77,11 @@ export async function publishCanonicalAppearance({world,stream,directory,pkg,out
   const wire=await import(pathToFileURL(join(pkg,'replica.js')).href);
   wire.initSync({module:readFileSync(join(pkg,'replica_bg.wasm'))});
   const files=[];const walk=dir=>{for(const name of readdirSync(dir).sort()){const p=join(dir,name),s=lstatSync(p);if(s.isSymbolicLink())fail('source');if(s.isDirectory())walk(p);else if(name.endsWith('.json')){if(files.length>=2048)fail('limit');files.push(read(p,ENTRY_MAX));}}};walk(join(worldDir,'entries'));
-  const data=canonicalAppearance({world,stream,facts:read(factsFile).toString(),kinds:read(join(worldDir,'world.kinds')).toString(),entries:files,editKinds:wire.editKinds});
+  const unheld=[],data=canonicalAppearance({world,stream,facts:read(factsFile).toString(),kinds:read(join(worldDir,'world.kinds')).toString(),entries:files,editKinds:wire.editKinds,unheld});
   const bytes=Buffer.from(JSON.stringify(data)),sha256=sha(bytes);if(bytes.length>8*1024*1024)fail('limit');mkdirSync(out,{recursive:true});const file=resolve(out,`${sha256}.json`);
   // Named by its hash: the same projection published again (a release run twice) keeps the file it already wrote.
   if(!existsSync(file)||sha(read(file,8*1024*1024))!==sha256)writeFileSync(file,bytes,{flag:existsSync(file)?'w':'wx'});
-  return {file,sha256,world,stream,rows:data.rows.length};
+  return {file,sha256,world,stream,rows:data.rows.length,unheld};
 }
 /** The release's step (release.sh `appearance binding`): each world of the launcher's cutover binding (one world's, or
  *  `souls/cutover-binding/2`) gets the canonical appearance of the world its route's stream names (`/s/w/<name>/…`, the
@@ -86,9 +96,11 @@ export async function bindServedAppearance({binding:file,worlds,out,log=()=>{}})
     try{
       const stream=JSON.parse(read(row.routesFile,32*1024*1024)).worlds?.[slug]?.stream,name=/^\/s\/w\/([A-Za-z0-9._-]+)\//.exec(stream??'')?.[1];
       if(!name||name==='.'||name==='..')fail('stream');
-      const dir=join(worlds,name),{rows:count,...a}=await publishCanonicalAppearance({world:slug,stream,worldDir:dir,factsFile:join(dir,'facts.json'),pkg:row.clientDir,out});
-      if(row.appearance?.sha256===a.sha256&&row.appearance.file===a.file&&row.appearance.stream===a.stream){log(`appearance: ${slug} already has ${a.sha256.slice(0,12)}… (${count} kinds)`);continue;}
-      row.appearance=a;changed++;log(`appearance: ${slug} bound to ${a.sha256.slice(0,12)}… (${count} kinds drawn from their entries)`);
+      const dir=join(worlds,name),{rows:count,unheld,...a}=await publishCanonicalAppearance({world:slug,stream,worldDir:dir,factsFile:join(dir,'facts.json'),pkg:row.clientDir,out});
+      // A kind pinned at a revision whose definition no one holds keeps its stand-in; the log names it.
+      const kept=unheld.length?`; stand-ins for ${unheld.map(u=>`${u.ref} ${u.sha256.slice(0,12)}…`).join(', ')}: their pinned revision's definition is not held`:'';
+      if(row.appearance?.sha256===a.sha256&&row.appearance.file===a.file&&row.appearance.stream===a.stream){log(`appearance: ${slug} already has ${a.sha256.slice(0,12)}… (${count} kinds${kept})`);continue;}
+      row.appearance=a;changed++;log(`appearance: ${slug} bound to ${a.sha256.slice(0,12)}… (${count} kinds drawn from their entries${kept})`);
     }catch(e){log(`appearance: ${slug} keeps its binding: ${e.code??e.message}`);}
   }
   if(changed){const st=statSync(file),tmp=`${file}.appearance.new`;writeFileSync(tmp,JSON.stringify(binding,null,2)+'\n',{mode:st.mode&0o777});if(process.getuid?.()===0)chownSync(tmp,st.uid,st.gid);renameSync(tmp,file);}

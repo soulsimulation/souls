@@ -1902,6 +1902,8 @@ mod form_walk_marks;
 mod held_by_another;
 #[path = "acts/held_select.rs"]
 mod held_select;
+#[path = "acts/hemmed_in_swing.rs"]
+mod hemmed_in_swing;
 #[path = "acts/kept_timers.rs"]
 mod kept_timers;
 #[path = "acts/make_way_one.rs"]
