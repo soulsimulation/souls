@@ -251,6 +251,12 @@ fn read(ty: &str, v: &Cbor) -> Option<Json> {
     }
 }
 
+/// #7943: whether `body` stands near `thing` in its place, within `within` µm ([`placed`]'s `here`): the one
+/// definition of a near role's place, read by a role's part and by a member who left its seat (`acts`' ties).
+pub(crate) fn placed_near(tree: &Tree, body: Id, thing: Id, within: i64) -> bool {
+    placed(tree, body, thing, &Place::Here(Some(within)))
+}
+
 /// Whether `body` stands in the role's place on `thing`: in one of its slots, or near it in its place (the place the
 /// thing stands in, or the one what it stands on stands in).
 fn placed(tree: &Tree, body: Id, thing: Id, place: &Place) -> bool {

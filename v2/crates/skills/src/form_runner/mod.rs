@@ -463,22 +463,23 @@ pub fn role_reach(entry: &Value, form: &str) -> Option<i64> {
             e.get("change").and_then(Value::str) == Some("link")
                 && e.get("from").and_then(Value::str) == Some("actor")
         })
-        .filter_map(|e| {
-            let places = entry
-                .get("roles")?
-                .get(e.get("link")?.str()?)?
-                .get("places")?;
-            if places.get("in").and_then(Value::str) != Some("here")
-                || places.get("slots").is_some()
-            {
-                return None;
-            }
-            match places.get("within_mm") {
-                Some(Value::Int(n)) => i64::try_from(*n).ok()?.checked_mul(1000),
-                _ => None,
-            }
-        })
+        .filter_map(|e| role_within(entry, e.get("link")?.str()?))
         .min()
+}
+
+/// How near the thing a member of `role` of `entry` belongs, µm: the role's `within_mm` when its places are near the
+/// thing and in no slot of its own (`places: {"in": "here", "within_mm"}`: a guest about the table, a diner by the
+/// meal). None for a role whose places are slots (a player's seat at the chess table, a dancer on the floor's spots)
+/// or that names no distance.
+pub fn role_within(entry: &Value, role: &str) -> Option<i64> {
+    let places = entry.get("roles")?.get(role)?.get("places")?;
+    if places.get("in").and_then(Value::str) != Some("here") || places.get("slots").is_some() {
+        return None;
+    }
+    match places.get("within_mm") {
+        Some(Value::Int(n)) => i64::try_from(*n).ok()?.checked_mul(1000),
+        _ => None,
+    }
 }
 
 /// The walk of a role's join to the role's place (#7914, [`role_reach`]), put before the form's steps: an approach to
