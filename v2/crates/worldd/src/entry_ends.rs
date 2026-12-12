@@ -131,7 +131,8 @@ impl Index {
     /// The pending ends at or before `at`, by time.
     pub fn due(&self, at: Micros) -> Vec<(Id, Micros)> {
         self.due
-            .range(..=(at, Id::new(Scope([0xff; 16]), replica::ids::COUNTER_LIMIT - 1).expect("an id")))
+            .iter()
+            .take_while(|(e, _)| *e <= at)
             .map(|(e, id)| (*id, *e))
             .collect()
     }
