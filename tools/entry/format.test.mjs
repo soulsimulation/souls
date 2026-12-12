@@ -279,6 +279,26 @@ test('#6929: a form may say it ends its activity (`ends`, the words of why, by k
   refused(lone, `forms.${form}.ends`, 'roles are its links');
 });
 
+test('souls#7921: a role may say its `turn`, a field and its value or an enum field whose values name the role; a wrong shape is refused by name', () => {
+  const chess = load('content/kinds/games/chess_table.json'), checkers = load('content/kinds/games/checkers_table.json');
+  assert.deepEqual(chess.roles.white.turn, {field: 'turn'});
+  assert.deepEqual(checkers.roles.light.turn, {field: 'turn', is: 'light'});
+  for (const e of [chess, checkers]) assert.deepEqual(F.validateEntry(e), [], e.kind);
+  const bool = copy(checkers); bool.state.lit = {n: 40, type: 'bool', default: false, audience: {rule: 'everyone'}}; bool.roles.dark.turn = {field: 'lit', is: true};
+  assert.deepEqual(F.validateEntry(bool), []);
+
+  const word = copy(chess); word.roles.white.turn = 'turn';
+  refused(word, 'roles.white.turn', 'an object');
+  const lacks = copy(chess); lacks.roles.white.turn = {field: 'side'};
+  refused(lacks, 'roles.white.turn.field', 'a state field of this kind');
+  const notValue = copy(checkers); notValue.roles.dark.turn.is = 'red';
+  refused(notValue, 'roles.dark.turn.is', 'a value of field "turn"');
+  const unnamed = copy(chess); unnamed.roles.white.turn = {field: 'phase'};
+  refused(unnamed, 'roles.white.turn.is', 'one of whose values is "white"');
+  const extra = copy(checkers); extra.roles.dark.turn.when = 'now';
+  refused(extra, 'roles.dark.turn.when', 'unknown key');
+});
+
 test('#6592: a role may say `open` and `part`; a wrong shape of either is refused by name', () => {
   const floor = load('content/kinds/together/dance_floor.json'), chess = load('content/kinds/games/chess_table.json');
   assert.deepEqual(floor.roles.dancer.part, {act: 'dance', while: {field: 'playing', is: true}, on_beat: true});
