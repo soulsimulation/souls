@@ -1376,7 +1376,7 @@ fn final_answers(w: &Seeded, intent: Id) -> Vec<Got> {
 /// The fifth order: a leave is always accepted, and while what its member holds still needs it, it waits for the next
 /// safe moment. Here a two-member hold of a plain load (no rack, no assembly) that a leave would set down on a stranger:
 /// the leave is kept on the crew's node with its accepted request in the same commit, is not timed out by the act's
-/// deadline, outlives a restart, and is answered once, a receipt, when the stranger steps clear.
+/// deadline, outlives a restart, and is answered once, a receipt, at the safe moment after it.
 #[test]
 fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
     let mut c = Case::new("kept-leave");
@@ -1415,24 +1415,15 @@ fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
         final_answers(&c.w, intent).is_empty(),
         "not answered while it waits"
     );
+    let kept = logged(&c.w);
+    assert_eq!(
+        kept_leaves(&kept, crew).map(|rows| rows.len()),
+        Some(1),
+        "still kept as the world stops"
+    );
     c.restart();
-    let (copy, _) = served_copy(&c.w);
-    let node = copy.tree().node(copy.tree().handle(crew).unwrap()).unwrap();
-    assert!(
-        node.fields()
-            .contains_key(&worldd::engine::steps::F_PARKED_LEAVES),
-        "the kept leave is on the crew's node after the restart"
-    );
-    std::thread::sleep(Duration::from_secs(2));
-    let early = final_answers(&c.w, intent);
-    assert!(
-        early.is_empty(),
-        "the restart answers nothing: {early:?}; stranger {:?}, center {center:?}, load {:?}",
-        c.at(2),
-        where_is(&c.w, c.nodes["crate"])
-    );
-    // The stranger steps clear: the kept leave goes through on its own and is answered once, a receipt.
-    c.walk(2, Vec3::new(center.x + 3 * M, 0, center.z));
+    // The restart sets the load down where it is safe, beside the stranger and never on it (#7259), and the kept
+    // leave, asked again against the world as the restart left it, goes through: answered once, a receipt.
     let end = Instant::now() + Duration::from_secs(20);
     let got = loop {
         let got = final_answers(&c.w, intent);
@@ -1442,11 +1433,21 @@ fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
         assert!(Instant::now() < end, "the kept leave was never answered");
         std::thread::sleep(Duration::from_millis(250));
     };
+    let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(c.w.ground), "the load rests on the ground");
+    for hand in 0..3 {
+        assert!(!under(c.at(hand), at), "never on body {hand}: {:?}, load {at:?}", c.at(hand));
+    }
     std::thread::sleep(Duration::from_secs(1));
     let got_again = final_answers(&c.w, intent);
     assert_eq!(got_again.len(), 1, "answered once: {got_again:?}");
-    assert_eq!(got[0].kind, 1, "the leave is done: {:?}", got[0]);
     let parts = logged(&c.w);
+    assert!(
+        parts[kept.len()..].iter().any(|p| matches!(p.rest.get(&answers::ANSWERED),
+            Some(Value::Array(rows)) if rows.iter().any(|r| matches!(r, Value::Map(m) if m.get(&3) == Some(&intent.to_value()))))),
+        "answered by the restarted world"
+    );
+    assert_eq!(got[0].kind, 1, "the leave is done: {:?}", got[0]);
     assert!(
         kept_leaves(&parts, crew).is_none_or(|rows| rows.is_empty()) || copy_lacks(&c.w, crew),
         "the kept row is cleared once the leave goes through"
