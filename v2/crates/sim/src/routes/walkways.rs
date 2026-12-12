@@ -152,6 +152,27 @@ impl Walkways {
         &self.points
     }
 
+    /// Each point's joined part (the least point number in it).
+    pub fn parts(&self) -> Vec<u32> {
+        let mut part = vec![u32::MAX; self.points.len()];
+        for s in 0..self.points.len() {
+            if part[s] != u32::MAX {
+                continue;
+            }
+            part[s] = s as u32;
+            let mut stack = vec![s as u32];
+            while let Some(a) = stack.pop() {
+                for &(b, _) in &self.next[a as usize] {
+                    if part[b as usize] == u32::MAX {
+                        part[b as usize] = s as u32;
+                        stack.push(b);
+                    }
+                }
+            }
+        }
+        part
+    }
+
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
     }

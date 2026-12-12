@@ -454,6 +454,18 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         })
         .count();
     let (points, joins) = engine_ways.counts();
+    let parts = engine_ways.parts();
+    let mut sizes: BTreeMap<u32, usize> = BTreeMap::new();
+    for p in &parts {
+        *sizes.entry(*p).or_default() += 1;
+    }
+    let mut sizes: Vec<usize> = sizes.into_values().collect();
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    eprintln!(
+        "engine walkways: {} joined parts, the largest {:?}",
+        sizes.len(),
+        &sizes[..sizes.len().min(12)]
+    );
     eprintln!(
         "engine walkways: {points} points, {joins} joins, built in {} ms; points on a pier's or a bridge's deck {decks}",
         built.as_millis()
