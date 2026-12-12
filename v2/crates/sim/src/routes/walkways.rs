@@ -6,8 +6,9 @@
 //!   a footpath is one because of what it is, and a thing with a line but no floor (a hedge) is not.
 //! - **The graph**: each line cut every [`CUT`] into points, in the things' id order and each line's own order, so the
 //!   same tree gives the same graph however the map got there (a start, a restart, after edits). A point is kept only
-//!   where the map's dry open ground holds it ([`Map::spot`]), so a pier's or a bridge's deck over water, a link away
-//!   from the ground, is never in it. Neighbouring kept points of one line are joined, and points of two lines that lie
+//!   where the map's dry open ground holds it ([`Map::spot`]), and two kept points of a line are joined across at most
+//!   [`GAP`] of it off that ground (a thing standing on the path is walked round), so a bridge's deck over water, a link
+//!   away from the ground, is never in it. Neighbouring kept points of one line are joined, and points of two lines that lie
 //!   within the sum of their half-widths (where two paths meet).
 //! - **The best points** ([`Walkways::best`]): one search over the graph from every point within [`REACH`] of the
 //!   start, a metre off the graph weighed [`OFF`] over [`ON`] a metre on it; the walk leaves the graph where its
@@ -28,6 +29,9 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 /// How far apart a line's points are cut, mm.
 pub const CUT: i64 = 1_000;
+/// The longest stretch of a line off the dry ground that the graph still joins across, mm: a thing standing on a
+/// path (a lamp, a bench) is walked round; a deck over water is a link, and the line stops at its ends.
+pub const GAP: i64 = 4_000;
 /// How far from the start a walk may join the graph, mm (#6525's B3).
 pub const REACH: i64 = 20_000;
 /// How long an open-ground walk must be, by today's line, before it may follow the walkways, mm (#6525).
@@ -92,8 +96,12 @@ impl Walkways {
                 for i in (if s == 0 { 0 } else { 1 })..=n {
                     let p = [a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n];
                     if !keep(p) {
-                        last = None;
                         continue;
+                    }
+                    // Across a short gap (a thing standing on the path, where the walk goes round it) the line goes
+                    // on; across a longer one (a deck over water) it stops.
+                    if last.is_some_and(|l| dist(w.points[l as usize], p) > GAP as u64) {
+                        last = None;
                     }
                     let at = w.points.len() as u32;
                     w.points.push(p);
