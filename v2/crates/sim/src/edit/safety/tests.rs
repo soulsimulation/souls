@@ -1075,8 +1075,12 @@ fn i8000_the_judges_cost() {
     ];
     for (what, row, p) in cases {
         let change = w.new_box(on(g, p, surface(g)), &[row]).1;
-        let (guard, v) = w.check(creator(), vec![change], &held);
+        let (_, v) = w.check(creator(), vec![change.clone()], &held);
         assert_eq!(v, vec![], "{what}: clear of every place");
+        // The guard on the town, as the world's own edits, set-downs and landings are judged (`guard_on`).
+        let t = w.town();
+        let part = w.part(creator(), vec![change]);
+        let (guard, _) = check_on(&w.tree, &w.header, &part, &held, &Known::of(&t)).expect("checked");
         for (how, bodies) in [("with rises", &held), ("old rule", &from_tree)] {
             let mut us: Vec<u128> = (0..400)
                 .map(|_| {
