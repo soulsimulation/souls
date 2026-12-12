@@ -39,7 +39,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (t0) => Math.round((Date.now() - t0) / 100) / 10;
 
 /** How long each step may take, in seconds. */
-export const LIMITS = { home: 30, world: 120, soulMoves: 30, signIn: 20, pair: 60, approve: 60, see: 120, instruct: 90, remove: 30, look: 60, climb: 150, god: 60 };
+export const LIMITS = { home: 30, world: 120, soulMoves: 30, signIn: 20, pair: 60, approve: 60, see: 120, instruct: 90, remove: 30, look: 60, climb: 150, climbDrawn: 30, god: 60 };
 /** The test Soul's name: one word, so a page or an agent never reads it as two. */
 export const SOUL_NAME = 'Lookout';
 /** Where the test Soul is told to walk, in order; a refusal's own `try` is followed once, as an agent would. */
@@ -119,19 +119,32 @@ function souls(page) {
 }
 
 /** What the page draws of the Soul named `name`, from the takes it plays: its look (the body the newest chunk draws,
- *  JSON) and the most contacts of a line of holds it is on in the chunks held (#7453: each hand and foot on the hold the
- *  world names), or null when the page has no such Soul. */
+ *  JSON), the most contacts of a line of holds it is on in the chunks held (#7453: each hand and foot on the hold the
+ *  world names) and the height of that line's first hold (world m; null without one), or null when the page has no
+ *  such Soul. */
 function drawnSoul(page, name) {
   return page.evaluate((name) => {
     const v = window.__soulsV2, s = v?.souls ? [...v.souls.values()].find((x) => x.name === name) : null;
     if (!s) return null;
     const takes = (v.takes?.chunks ?? []).map((c) => c.take).filter(Boolean);
     const body = takes.at(-1)?.finalState?.entities?.[s.entityId]?.body;
-    let holds = 0;
-    for (const t of takes) for (const c of t.changes ?? []) if (c[1] === s.entityId && c[2] === 'holdLine' && Array.isArray(c[3]?.contacts)) holds = Math.max(holds, c[3].contacts.length);
-    return { look: body ? JSON.stringify(body) : null, holds, doing: s.doing ?? null };
+    let holds = 0, firstHold = null;
+    for (const t of takes) for (const c of t.changes ?? []) if (c[1] === s.entityId && c[2] === 'holdLine' && Array.isArray(c[3]?.contacts) && c[3].contacts.length >= holds) {
+      holds = c[3].contacts.length;
+      const y = c[3].line?.[0]?.[1];
+      if (typeof y === 'number') firstHold = y;
+    }
+    return { look: body ? JSON.stringify(body) : null, holds, firstHold, doing: s.doing ?? null };
   }, name).catch(() => null);
 }
+
+/** #7454: whether the drawn Soul is seen on a line of holds: its feet (the drawn body's point) at least as high as the
+ *  line's first hold. Measured against the line itself, not against where the Soul stood when told to climb, which can
+ *  be other ground than the ladder's. */
+export const onTheHolds = (y, firstHold) => typeof y === 'number' && typeof firstHold === 'number' && y >= firstHold - HOLD_SLACK;
+/** How far below the first hold's point (m) the drawn feet may be and still be on it: the drawing blends between the
+ *  world's samples, a tick at a time. */
+export const HOLD_SLACK = 0.05;
 
 /** An act sent by the client; a refusal that names the act to send (`try`) is followed once, as an agent would.
  *  → the act sent and accepted, or null with the refusal's code. */
@@ -379,21 +392,28 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
     if (!rows.some((r) => r.issue === 7548)) rows.push({ part: 'first day', step: 'a look from words, drawn on the page', result: 'skipped', s: null, note: 'the first day stopped before it', issue: 7548 });
     await check(7454, 'climb Eden\'s ladder, seen on the holds', stood, async () => {
       const drawnY = async () => (await souls(page)).find((x) => x.name === SOUL_NAME)?.p?.[1] ?? null;
-      const y0 = await drawnY();
       const a = await actFollowing(home, CLIMB);
       if (!a.sent) return ['fail', `the climb was refused: ${a.why}`];
-      const t0 = Date.now(), left = () => Math.max(1000, LIMITS.climb * 1000 - (Date.now() - t0));
-      const on = await until(async () => { const d = await drawnSoul(page, SOUL_NAME); return d?.holds ? d : null; }, left(), 1000);
-      // the takes the page holds can run ahead of what it draws: seen means the drawn Soul is half a metre above where
-      // it stood when told to climb, on the ladder
-      const up = on && y0 !== null ? await until(async () => { const y = await drawnY(); return y !== null && y >= y0 + 0.5 ? y : null; }, left(), 500) : null;
+      // the walk to the ladder has its own time (LIMITS.climb); once the takes have the Soul on the holds, the drawing
+      // has its own (LIMITS.climbDrawn): with one clock for both, a long walk left the drawing a second or none
+      const t0 = Date.now();
+      const on = await until(async () => { const d = await drawnSoul(page, SOUL_NAME); return d?.holds ? d : null; }, LIMITS.climb * 1000, 1000);
+      const walked = secs(t0);
+      // the takes the page holds can run ahead of what it draws: seen means the drawn Soul's feet are at a hold's height
+      let best = null;
+      const up = on ? await until(async () => {
+        const y = await drawnY();
+        if (typeof y === 'number') best = best === null ? y : Math.max(best, y);
+        return onTheHolds(y, on.firstHold) ? y : null;
+      }, LIMITS.climbDrawn * 1000, 250) : null;
       await shot('first-day-ladder');
-      if (on && up === null) return ['fail', `${a.sent.split(':')[0]} sent; the takes have ${SOUL_NAME} on the ladder's holds (${on.holds} contacts), the page never drew it off the ground in ${LIMITS.climb} s`];
+      const cm = (y) => `${Math.round((y - on.firstHold) * 100)} cm`;
+      if (on && up === null) return ['fail', `${a.sent.split(':')[0]} sent; the takes have ${SOUL_NAME} on the ladder's holds (${on.holds} contacts) after ${walked} s, the page never drew it at a hold's height in ${LIMITS.climbDrawn} s${best === null || on.firstHold === null ? ' (no drawn height)' : ` (highest drawn: ${cm(best)} from the first hold)`}`];
       // not on the holds: how the world ended the climb, from its receipt (its last answer and reason)
       const end = on || a.sequence === undefined ? null : await home.cli('receipt', String(a.sequence)).catch(() => null);
       const last = end?.receipt?.answers?.at(-1) ?? end?.answers?.at(-1) ?? null;
       const why = last ? `; its receipt: ${[last.answer, last.reason ?? last.code ?? last.refused].filter(Boolean).join(' ')}` : '';
-      return on ? ['pass', `${a.sent.split(':')[0]} sent; the page draws ${SOUL_NAME} on the ladder's holds (${on.holds} contacts), ${Math.round((up - y0) * 10) / 10} m up`]
+      return on ? ['pass', `${a.sent.split(':')[0]} sent; the page draws ${SOUL_NAME} on the ladder's holds (${on.holds} contacts) after ${walked} s, its feet at a hold's height`]
         : ['fail', `${a.sent.split(':')[0]} sent; the page never had ${SOUL_NAME} on the holds in ${LIMITS.climb} s${why}`];
     });
     await check(7516, 'God Mode opens: click to usable, timed', signedIn, async () => {
