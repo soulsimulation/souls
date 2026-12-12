@@ -3481,7 +3481,7 @@ impl Engine {
                     // #6501: a carry the world broke off and keeps while its landing is judged (#7408) comes down by
                     // that break-off; a set-down asked meanwhile waits for it, then is already done. One whose landing
                     // was refused stays held, so its set-down is judged as any other.
-                    if self.kept_judged.contains(&activity) && !self.landing_refused(activity) {
+                    if self.kept_judged.contains(&activity) && !self.refused.contains(&activity) {
                         self.hold(activity, a);
                         return Ok(());
                     }
