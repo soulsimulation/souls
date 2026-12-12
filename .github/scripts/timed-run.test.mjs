@@ -1,19 +1,18 @@
 // timed-run.mjs (#1943, #1970): the per-command allowlist, the argument check, the start-load gate, the scrubbed staging
-// and the world/load core split; the counted scenario cells.
+// and the world/load core split.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
-import { parseInputs, checkArgs, commandLine, parseCpuList, parseProcStat, loadFacts, stage, snapshot, newEntries, sortStrays, globTest, splitCores, descendants, isWorld, isLauncher, parseCorePlan, groupBusy, SPLIT, WIDE, LOAD_GATE, WIDE_MAX_GATE, COUNTED, target, countedSteps, checkBenchArgs, benchBins, benchLines, allowlist, V2_PREPS } from './timed-run.mjs';
+import { parseInputs, checkArgs, commandLine, parseCpuList, parseProcStat, loadFacts, stage, snapshot, newEntries, sortStrays, globTest, splitCores, descendants, isWorld, isLauncher, parseCorePlan, groupBusy, SPLIT, WIDE, LOAD_GATE, WIDE_MAX_GATE, target, checkBenchArgs, benchBins, benchLines, allowlist, V2_PREPS } from './timed-run.mjs';
 
 const ENV = { INPUT_REF: 'main', INPUT_COMMAND: 'walk', INPUT_REPEATS: '1', INPUT_ARGS: '' };
 
 test('inputs: ref, command and repeats are checked before anything runs', () => {
   assert.deepEqual(parseInputs(ENV), { ref: 'main', command: 'walk', repeats: 1, args: [], runner: 'souls-timed' });
   assert.equal(parseInputs({ ...ENV, INPUT_REF: 'agent/1943-timed-run', INPUT_COMMAND: 'eval-scripted', INPUT_REPEATS: '3' }).repeats, 3);
-  for (const [k, v] of [['INPUT_REF', 'feature/x'], ['INPUT_REF', 'agent/../main'], ['INPUT_REF', '$(id)'], ['INPUT_COMMAND', 'gate'], ['INPUT_COMMAND', 'walk;id'],
+  for (const [k, v] of [['INPUT_REF', 'feature/x'], ['INPUT_REF', 'agent/../main'], ['INPUT_REF', '$(id)'], ['INPUT_COMMAND', 'gate'], ['INPUT_COMMAND', 'walk;id'], ['INPUT_COMMAND', 'counted'],
     ['INPUT_COMMAND', ''], ['INPUT_REPEATS', '0'], ['INPUT_REPEATS', '4'], ['INPUT_REPEATS', '2 x']])
     assert.throws(() => parseInputs({ ...ENV, [k]: v }), new RegExp(`input ${k.slice(6).toLowerCase()}=`), `${k}=${v}`);
 });
@@ -143,7 +142,7 @@ test('core plan (#2507): cores is accepted for the split commands, validated, re
   assert.throws(() => splitCores(three, smt, { world: 3, launcher: 0 }), /world=3 needs 4/);
   assert.deepEqual(splitCores(three, smt, null), splitCores(three, smt), 'no plan: the split of today');
   assert.ok(isLauncher(['/usr/bin/node', '/w/src/tools/world-launcher/launcher.mjs', '--port', '1'].join('\0')));
-  for (const c of ['node\0apps/server/src/main.ts', 'node\0tools/world-launcher/launcher.test.mjs', 'node\0tools/bench/capacity/viewers/viewers.mjs']) assert.ok(!isLauncher(c), c);
+  for (const c of ['node\0tools/bench/capacity/viewers/stub.mjs', 'node\0tools/world-launcher/launcher.test.mjs', 'node\0tools/bench/capacity/viewers/viewers.mjs']) assert.ok(!isLauncher(c), c);
   const a = parseProcStat('cpu0 10 0 0 90 0 0 0 0\ncpu1 0 0 0 100 0 0 0 0\ncpu2 50 0 0 50 0 0 0 0\n'), b = parseProcStat('cpu0 60 0 0 140 0 0 0 0\ncpu1 10 0 0 190 0 0 0 0\ncpu2 150 0 0 50 0 0 0 0\n');
   assert.deepEqual(groupBusy(a, b, { world: '0,1', load: '2' }), { world: 0.3, load: 1 });
 });
@@ -185,11 +184,17 @@ test('wide runner (D5): the start gate also refuses while any one of its CPUs is
 test('world pinning: only world servers under the run\'s own process tree', () => {
   assert.deepEqual(descendants([[10, 1], [11, 10], [12, 11], [13, 1], [14, 12]], 10).sort(), [11, 12, 14]);
   assert.deepEqual(descendants([[10, 1]], 99), []);
-  assert.ok(isWorld(['/usr/bin/node', '--max-old-space-size=2048', '/w/src/apps/server/src/main.ts', ''].join('\0')));
-  assert.ok(isWorld(['node', 'apps/server/src/main.ts'].join('\0')));
   assert.ok(isWorld(['node', '/w/src/tools/bench/capacity/viewers/stub.mjs', '--port', '1'].join('\0')));   // #2512
-  for (const c of ['node\0tools/world-launcher/launcher.mjs', 'node\0tools/bench/capacity/bench.mjs', 'grep\0apps/server/src/main.ts.bak'])
+  for (const c of ['node\0tools/world-launcher/launcher.mjs', 'node\0tools/bench/capacity/bench.mjs', 'grep\0tools/bench/capacity/viewers/stub.mjs.bak'])
     assert.ok(!isWorld(c), c);
+});
+
+test('runners: souls-timed by default; the GitHub-hosted runners are not one (they ran only the counted kits, gone with the old engine)', () => {
+  assert.equal(parseInputs({ ...ENV, INPUT_RUNNER: '' }).runner, 'souls-timed');
+  for (const command of ['walk', 'eval-scripted', 'viewers'])
+    assert.throws(() => parseInputs({ ...ENV, INPUT_COMMAND: command, INPUT_RUNNER: 'hosted' }), /input runner="hosted": souls-timed or souls-wide/, command);
+  assert.equal(target(parseInputs(ENV)), 'refs/heads/main');
+  assert.equal(target(parseInputs({ ...ENV, INPUT_REF: 'agent/1367-x' })), 'refs/heads/agent/1367-x');
 });
 
 test('v2-bench: --bin and plain tokens after --; the bin must be a [[bin]] of the ref\'s bench manifest; build, then cargo run per repeat', () => {
@@ -222,7 +227,7 @@ test('v2-bench --prep: an allowlisted prep; @<output> only of that prep, filled 
 test('stage, v2-bench: the record, the build log and each repeat\'s log; the target dir and the bench\'s own files stay', () => {
   const d = mkdtempSync(join(tmpdir(), 'timed-')), out = join(d, 'out'), put = (f, t) => { mkdirSync(join(out, f, '..'), { recursive: true }); writeFileSync(join(out, f), t); };
   try {
-    for (const f of ['timed-run.json', 'v2-bench-prep.log', 'v2-bench-build.log', 'v2-bench-r1.log', 'v2-bench-r2.log', 'target/release/view-tier', 'view-tier/log.bin', 'prep/labels.json']) put(f, 'x');
+    for (const f of ['timed-run.json', 'v2-bench-prep.log', 'v2-bench-build.log', 'v2-bench-r1.log', 'v2-bench-r2.log', 'target/release/view-tier', 'view-tier/log.bin', 'prep/eden-2026.facts.json']) put(f, 'x');
     assert.deepEqual(allowlist(out, 'v2-bench'), ['timed-run.json', 'v2-bench-prep.log', 'v2-bench-build.log', 'v2-bench-r1.log', 'v2-bench-r2.log']);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });

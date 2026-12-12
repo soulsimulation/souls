@@ -3,15 +3,11 @@
   "worldId": "hello-hamlet",
   "source": {
     "template": "worlds/templates/hello-hamlet.json",
-    "sha": "aae83c55011afb035388376f6ab35c5b6014201d86b28cb708d0553fda67099c",
+    "sha": "d369e773282884690b9592e9a4a1da34c8a7378630855155cca93ef5d1310f52",
     "provenance": [
       {
         "path": "worlds/templates/hello-hamlet.json",
-        "sha": "347259a99b0949a6ecf91c13561d3161c912be0959c03ac03f3becfd032f99e1"
-      },
-      {
-        "path": "worlds/patches/unified-affordances-20261027/hello-hamlet.json",
-        "sha": "381df940708f7f45a83e0c044cbcc048e6be060e026ff6ece16529c6a9493928"
+        "sha": "d369e773282884690b9592e9a4a1da34c8a7378630855155cca93ef5d1310f52"
       }
     ]
   },

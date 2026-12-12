@@ -117,12 +117,7 @@
   "scopeExclusions": [
     {
       "step": "V7",
-      "reason": "Real Chrome GPU walks and V6 browser-only S8 flag-drop/screenshots require the separate local hardware gate. This receipt qualifies CPU/API paths only.",
-      "owner": "release-owner (L1)"
-    },
-    {
-      "step": "V8",
-      "reason": "Production-history preservation checks require separately authorized local sealed inputs; no production databases leave the laptop.",
+      "reason": "Real Chrome GPU walks require the separate local hardware gate. This receipt qualifies CPU/API paths only.",
       "owner": "release-owner (L1)"
     }
   ],

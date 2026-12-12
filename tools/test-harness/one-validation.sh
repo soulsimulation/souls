@@ -3,7 +3,7 @@
 # before it goes to main and production. The plan, durations and how to read the results are at the top of
 # team/lanes/rec.md and in docs/god/MERGE-GUIDE.md §8.
 #
-#   tools/test-harness/one-validation.sh <outDir> [--baseline <tree at the previous production source>] [--skip V7,V8,…]
+#   tools/test-harness/one-validation.sh <outDir> [--baseline <tree at the previous production source>] [--skip V7,…]
 #
 # Optional default: SUITE_BASELINE; --baseline overrides it.
 # Ports: 5400–5449 only (port-remap moves Codex-era 4930–4969 test ports to 5400–5439, one step at a time).
@@ -32,10 +32,6 @@ step() {  # step <id> <seconds> <command…>
   case ",$SKIP," in *",${id%%-*},"*|*",$id,"*) echo -e "$id\tSKIP\t0\t-" >> "$SUM"; return;; esac
   local s=$(date +%s); echo "== $id: $*"
   perl -e 'alarm shift; exec @ARGV' "$t" "$@" > "$OUT/$id.log" 2>&1; local rc=$?
-  if [[ "$id" == V6-* ]]; then
-    node "$ROOT/tools/test-harness/e2e-receipt.mjs" "$id" "$ROOT" "$OUT" "$s" >> "$OUT/$id.log" 2>&1
-    local report_rc=$?; [ "$rc" -ne 0 ] || rc=$report_rc
-  fi
   echo -e "$id\t$rc\t$(( $(date +%s) - s ))\t$OUT/$id.log" >> "$SUM"; tail -n 3 "$OUT/$id.log" | cut -c1-240
 }
 skipped() { case ",$SKIP," in *",$1,"*) return 0;; esac; return 1; }
@@ -87,10 +83,7 @@ if [ "$BASELINE" != none ]; then
   step V4-web-baseline 900 bash "$BASELINE/tools/test-harness/web-suite.sh"
 fi
 # V5 (the old server's suite) left with apps/server (#2839).
-# V6 new worlds: the join e2es (fake minds, $0), Clerk via synthetic issuer, under /worlds; the old server's god and
-# Soul e2es went with it (#7780)
-step V6-join-clerk 900 node tools/god-skill/e2e/join.mjs --mode clerk --base /worlds --port 5425 --range 5426-5429
-step V6-join-dev 900 node tools/god-skill/e2e/join.mjs --mode dev --no-shots --port 5430 --range 5431-5434
+# V6 (the god-skill e2es on the old server or the launcher's old-engine mode) left with apps/server (#7135).
 # V7 real input in real Chrome (lease, GPU), dpr 1 and 2
 #   new world:  launcher under /worlds (5441, children 5442-5444): home → New world → arrival, camera, Join line
 #   God modal:  its own launcher under /worlds (5445, children 5446-5447): tools/god-skill/e2e/launcher.mjs
@@ -103,8 +96,6 @@ kill $P3 2>/dev/null; sleep 3
 # the God modal (B8, the rewritten launcher e2e): Connect, pairing, a command acked, undo/redo, weather, Forsake; own launcher
 step V7-god-modal 900 node tools/god-skill/e2e/launcher.mjs --port 5445 --range 5446-5447 --web "$ROOT/.lane/web-worlds" --mars-web "$ROOT/.lane/mars-web" --out "$OUT/V7-god-modal"
 fi
-# V8 old-world data safety booted production histories on the old world servers (tools/core), which went with #7806:
-# the step is recorded as skipped (release-gate.mjs reads V8 as SKIP).
-if want V8-history-boot; then echo -e "V8-history-boot\tSKIP\t0\t-" >> "$SUM"; fi
+# V7-old-worlds and V8 (old worlds and their histories on the old server) left with apps/server (#7135, #7806).
 
 echo; echo "== SUMMARY ($SUM)"; column -t -s $'\t' "$SUM"; echo "leftover listeners in 5400-5449:"; busy

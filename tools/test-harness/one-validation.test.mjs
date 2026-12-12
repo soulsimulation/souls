@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const script = readFileSync(join(root, 'tools/test-harness/one-validation.sh'), 'utf8');
-const all = 'V1,V2,V3,V4,V5,V6,V7,V8';
+const all = 'V1,V2,V3,V4,V7';
 const quote = s => `'${s.replaceAll("'", "'\\''")}'`;
 function run({ env = {}, args = [] } = {}) {
   mkdirSync(join(root, '.local'), { recursive: true });
@@ -47,19 +47,30 @@ else if (command === 'column') process.stdout.write(fs.readFileSync(args.at(-1))
 test('all-skipped shell reaches summary with unset optional paths, including baseline=none', () => {
   for (const args of [['--skip', all], ['--baseline', 'none', '--skip', all]]) {
     const r = run({ args });
-    assert.ok(r.summary.length > 10);
+    assert.ok(r.summary.length >= 10);
     assert.ok(r.summary.every(([, status]) => status === 'SKIP'));
-    assert.deepEqual(r.summary.find(([id]) => id === 'V8-history-boot')?.slice(0, 3), ['V8-history-boot', 'SKIP', '0']);
+    assert.equal(r.summary.some(([id]) => /^(V6-|V7-old-worlds|V8-)/.test(id)), false, 'the old-engine steps left with apps/server (#7135)');
     assert.equal(r.calls.length, 0);
     assert.equal(r.summary.some(([id]) => id === 'V4-web-baseline'), !args.includes('none'));
   }
 });
 
-test('non-V8 shard retains build preparation and excludes history boot', () => {
-  const r = run({ env: { SUITE_ONLY: 'V3-harness' }, args: ['--baseline', 'none', '--skip', 'V7,V8'] });
+test('a one-step shard retains build preparation and runs only its step', () => {
+  const r = run({ env: { SUITE_ONLY: 'V3-harness' }, args: ['--baseline', 'none', '--skip', 'V7'] });
   assert.deepEqual(r.summary.map(row => row.slice(0, 2)), [['V3-harness', '0']]);
   assert.equal(r.calls.length, 3, 'two preparation builds and the selected step');
   assert.ok(r.calls.some(c => c.args.some(a => a.includes('*.test.mjs'))));
-  assert.ok(r.calls.every(c => !c.args.includes('tools/test-harness/history-boot-compare.mjs')));
 });
 
+test('the baseline step receives the literal default and configurable paths; CLI baseline wins', () => {
+  for (const settings of [
+    { env: {}, args: [], baseline: '<worktrees>/reconcile-main-e8' },
+    { env: { SUITE_BASELINE: '/fixture/base with spaces' }, args: [], baseline: '/fixture/base with spaces' },
+    { env: { SUITE_BASELINE: '/fixture/ignored base' }, args: ['--baseline', '/fixture/CLI <base> $(touch injected)'], baseline: '/fixture/CLI <base> $(touch injected)' },
+  ]) {
+    const r = run({ env: { SUITE_ONLY: 'V4-web-baseline', ...settings.env }, args: ['--skip', 'V7', ...settings.args] });
+    assert.deepEqual(r.summary.map(row => row.slice(0, 2)), [['V4-web-baseline', '0']]);
+    const c = r.calls.find(c => c.command === 'bash' && c.args[0] === `${settings.baseline}/tools/test-harness/web-suite.sh`);
+    assert.ok(c, JSON.stringify(r.calls));
+  }
+});

@@ -9,7 +9,7 @@
 // The CPU gate (release-gate.sh, Modal) excludes V7; the V7 walk (v7-walks.sh, real Chrome on 5870-5879) covers it.
 // They combine only when both judged the SAME candidate commit: the V7 source sha must equal the gate's candidate sha,
 // the V7 checkout must have been clean, the V7 walk must pass and the gate must not be blocked. Anything else is blocked.
-// Status = the gate's status (pass | quarantined) when they combine; remaining exclusions are the gate's minus V7 (V8).
+// Status = the gate's status (pass | quarantined) when they combine; remaining exclusions are the gate's minus V7.
 import { isMain } from '../lib/is-main.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';

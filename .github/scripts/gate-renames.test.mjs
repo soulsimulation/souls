@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkRenames, fileStep, main, tapTitle, testTitles } from './gate-renames.mjs';
 
-const Q = { schemaVersion: 1, entries: [], scopeExclusions: [{ step: 'V7', owner: 'o', reason: 'r' }, { step: 'V8', owner: 'o', reason: 'r' }] };
+const Q = { schemaVersion: 1, entries: [], scopeExclusions: [{ step: 'V7', owner: 'o', reason: 'r' }] };
 const R = (...entries) => ({ schemaVersion: 1, entries });
 const ren = (step, from, to, pr = '#9') => ({ step, from, to, reason: 'fixture rename', pr });
 const src = body => `import test, { describe, it } from 'node:test';\n${body}\n`;
