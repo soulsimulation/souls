@@ -50,7 +50,7 @@ fn wave(d: &Path, souls: u64, apart: i64, stand: Option<Vec3>) -> (Seeded, Serve
 
     std::fs::write(entries.join("wave_together.json"), entry.to_json()).unwrap();
     let w = seed_entries(
-        &d,
+        d,
         &testworld::generate(1, 0).unwrap().text,
         souls,
         (-40, 25),
