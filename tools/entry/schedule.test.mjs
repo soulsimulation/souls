@@ -62,7 +62,7 @@ test('A3: a form with a start time or a condition is refused, naming the field',
   const c = entry(); c.forms.post.steps = [{step: 'wait_until', us: H}];
   refused(c, 'forms.post.steps.0.step', 'waits for no condition');
   const d = entry(); d.forms.post.needs.push({need: 'time'});
-  refused(d, 'forms.post.needs.1.need', 'no start time');
+  refused(d, `forms.post.needs.${d.forms.post.needs.length - 1}.need`, 'no start time');
   const e = entry(); e.forms.post.steps = [{step: 'wait', until: 9 * H}];
   refused(e, 'forms.post.steps.0.until', 'no start time');
   const f = entry(); f.forms.post.effects.push({change: 'set', field: 'start', to: 1, event: 'x', after: H});
