@@ -540,9 +540,14 @@ impl Engine {
         let mut tree = live.frozen();
         let mut out = Vec::new();
         for activity in self.activities.ids() {
-            let Some(a) = parked_leaves(&tree, activity)
-                .ok()
-                .and_then(|ls| ls.into_iter().find(|l| l.id == intent))
+            // Read by shape only: a row whose answer does not read is cleared too.
+            let row = tree
+                .handle(activity)
+                .and_then(|h| tree.node(h))
+                .and_then(|n| n.fields().get(&F_PARKED_LEAVES))
+                .and_then(|v| read_parked_shape(v).ok());
+            let Some(a) =
+                row.and_then(|rows| rows.into_iter().map(|(a, _)| a).find(|l| l.id == intent))
             else {
                 continue;
             };
