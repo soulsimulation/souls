@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldBroadcast, spanInFrame } from '../src/WorldBroadcast.ts';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
-import { EMPTY, EMPTY_GRID, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
+import { COVER_AREA, COVER_GRID, EMPTY, EMPTY_GRID, coverShare, emptyWhy, EmptyWatch, FramePace, PACE, bodyPoints } from '../src/broadcast-empty.ts';
 import { MIN_CUT } from '../src/WorldDirector.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -205,4 +205,53 @@ test('#7980: a shot that stays covered near the lens is left', async () => {
   assert.ok(r.on !== null && r.left !== null, 'filmed, then left');
   assert.ok(r.left! - r.on! >= EMPTY.screen && r.left! - r.on! < EMPTY.screen + 1, `left ${(r.left! - r.on!).toFixed(2)} s after it began`);
   assert.deepEqual([...new Set(r.whys.filter(Boolean))], ['cover']);
+});
+
+/** #7991: a leaf on a hinge 1.6 m from the lens, beside the line to the Soul, 0.5 m wide and 2 m tall, drawn as the
+ *  page draws a thing's moving part: a pivot turned under its thing, the thing's matrices brought up to date. Shut, it
+ *  lies along the line of sight, away from the lens; open, it faces the lens, about a fifth of the frame wide and two thirds of it high. */
+function hinged() {
+  const forward = LOOK.clone().sub(EYE).setY(0).normalize(), left = new THREE.Vector3(forward.z, 0, -forward.x).negate();
+  const thing = new THREE.Group(), pivot = new THREE.Group(), leaf = new THREE.Mesh(new THREE.BoxGeometry(.5, 2, .04), material);
+  const hinge = EYE.clone().addScaledVector(forward, 1.6).addScaledVector(left, .75);
+  pivot.position.set(hinge.x, 0, hinge.z); leaf.position.set(.25, 1, 0); pivot.add(leaf); thing.add(pivot);
+  const open = Math.atan2(forward.x, forward.z);
+  const turn = (angle: number) => { pivot.rotation.y = angle; thing.updateMatrixWorld(true); };
+  turn(open - Math.PI / 2);
+  return { thing, shut: () => turn(open - Math.PI / 2), open: () => turn(open) };
+}
+test('#7991: the probe sees a hinged leaf where it is drawn, turned open after the meshes were gathered', () => {
+  const v = new WorldRenderedVisibility(), pose = { position: EYE.toArray(), target: LOOK.toArray(), fov: 45 }, look = EYE.distanceTo(LOOK);
+  const leaf = hinged();
+  v.prepare([leaf.thing]);   // gathered shut, as WorldBroadcast gathers once a second
+  const cover = () => coverShare(v.drawn(() => v.depths(pose, 16 / 9, COVER_GRID, look)), look, COVER_AREA);
+  assert.equal(cover(), 0, 'shut, along the line of sight: no cover');
+  leaf.open();
+  const open = cover();
+  assert.ok(open >= EMPTY.cover && open <= .18, `open: ${open.toFixed(3)} of the frame's area`);
+  assert.equal(emptyWhy(v.drawn(() => v.depths(pose, 16 / 9, EMPTY_GRID, look)), look, true, true, look, open), 'cover');
+  leaf.shut();
+  assert.equal(cover(), 0, 'shut again');
+});
+test('#7991: cover is a share of the frame\'s area: a post a twentieth of the frame wide is not one, a leaf a fifth wide is', () => {
+  const v = new WorldRenderedVisibility(), pose = { position: EYE.toArray(), target: LOOK.toArray(), fov: 45 }, look = EYE.distanceTo(LOOK);
+  const share = (o: THREE.Object3D) => { v.prepare([o]); return coverShare(v.evaluate(() => v.depths(pose, 16 / 9, COVER_GRID, look)), look, COVER_AREA); };
+  const post = new THREE.Group(); post.add(slab(1.6, .1, 0, 3, .1)); post.updateMatrixWorld(true);
+  assert.ok(share(post) < EMPTY.cover, `post: ${share(post).toFixed(3)}`);
+  const leaf = hinged(); leaf.open();
+  const covered = share(leaf.thing);
+  // the leaf spans about 0.21 of the width and 0.64 of the height: 0.135 of the area
+  assert.ok(Math.abs(covered - .135) < .03, `leaf: ${covered.toFixed(3)}`);
+  // the depth grid alone reads it under a sixth (#7980's bound) and on its columns' spacing
+  assert.ok(coverShare(v.evaluate(() => v.depths(pose, 16 / 9, EMPTY_GRID, look)), look) < .15);
+});
+test('#7991: a near wall at the frame\'s edge (the jamb a room is seen past) is framing, not cover', () => {
+  const v = new WorldRenderedVisibility(), pose = { position: EYE.toArray(), target: LOOK.toArray(), fov: 45 }, look = EYE.distanceTo(LOOK);
+  const forward = LOOK.clone().sub(EYE).setY(0).normalize(), side = new THREE.Vector3(forward.z, 0, -forward.x);
+  // a wall facing the lens 1.6 m off, over the outer eighth of the frame's width on one side, full height
+  const c = EYE.clone().addScaledVector(forward, 1.65).addScaledVector(side, 1.05), m = new THREE.Mesh(new THREE.BoxGeometry(.3, 4, .1), material);
+  m.position.set(c.x, 2, c.z); m.rotation.y = Math.atan2(forward.x, forward.z); m.updateMatrixWorld(true);
+  const g = new THREE.Group(); g.add(m); g.updateMatrixWorld(true); v.prepare([g]);
+  assert.ok(coverShare(v.evaluate(() => v.depths(pose, 16 / 9, EMPTY_GRID, look)), look) > 0, 'the depth grid meets it');
+  assert.equal(coverShare(v.evaluate(() => v.depths(pose, 16 / 9, COVER_GRID, look)), look, COVER_AREA), 0);
 });
