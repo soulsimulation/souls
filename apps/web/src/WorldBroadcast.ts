@@ -456,6 +456,9 @@ export class WorldBroadcast {
     const key = this.choice?.key;
     if (!key) return;
     // (#7964: a frame with no Soul in view was left: the next shots go to Souls, not to another view)
+    // (#7991: a leave for the camera's place gives that place up for the subject for a while: chosen again, it is filmed
+    // from elsewhere)
+    if (why !== 'none' && framing.path === 'planner' && id) this.stage?.screen?.(id, [pose.position[0], pose.position[1], pose.position[2]], now + EMPTY.rest);
     broadcastLog('empty', `${key} ${why}`); this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
   }
   private direct(frame: Record<string, SampledEntity>, records: Record<string, Entity>, scene: SpatialScene | null,

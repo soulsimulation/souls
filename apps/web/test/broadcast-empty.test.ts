@@ -255,3 +255,26 @@ test('#7991: a near wall at the frame\'s edge (the jamb a room is seen past) is 
   assert.ok(coverShare(v.evaluate(() => v.depths(pose, 16 / 9, EMPTY_GRID, look)), look) > 0, 'the depth grid meets it');
   assert.equal(coverShare(v.evaluate(() => v.depths(pose, 16 / 9, COVER_GRID, look)), look, COVER_AREA), 0);
 });
+/** #7991: films the Soul behind the stair near the lens for `seconds`: the places given up (BroadcastStage.screen) and
+ *  the sides the Soul's shots begun after the first was given up were filmed from. */
+async function filmGiven(places: boolean, seconds = 60, fps = 60) {
+  const loader = fakeStage({ answer: 'shot', calls: 0, places }), camera = new WorldBroadcast(loader); camera.hints = eden;
+  await loaded();
+  const roots = [stair()], after = new Set<number>();
+  for (let i = 0; i < seconds * fps; i++) {
+    const t = i / fps, s = camera.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / fps, roots);
+    if (s && 'planned' in s && s.planned.cut && loader.stage.given?.length) after.add(Math.sign(s.pose.position[0]));
+  }
+  return { given: loader.stage.given ?? [], after };
+}
+test('#7991: a shot left on near twice is not re-picked from the same place: the place is given up for its subject', async () => {
+  // a stage that kept no places: the same Soul, from the same place, left again and again (the loop of the showcase)
+  const loop = await filmGiven(false);
+  assert.ok(loop.given.length >= 2, `left ${loop.given.length} times`);
+  assert.ok(loop.given.every((g) => g.subject === 'a' && Math.hypot(g.eye[0] - 6, g.eye[2] - 6) < .1), 'each time from the same place');
+  assert.ok(loop.given.every((g, i) => i === 0 || g.until - loop.given[i - 1].until >= 2), 'each a fresh leave');
+  // the stage keeps them: chosen again, the Soul is filmed from elsewhere, and is not left again
+  const kept = await filmGiven(true);
+  assert.equal(kept.given.length, 1, `left ${kept.given.length} times`);
+  assert.deepEqual([...kept.after], [-1], 'filmed again from the other side only');
+});

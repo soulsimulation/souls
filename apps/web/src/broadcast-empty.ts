@@ -20,6 +20,8 @@
 // the choice; the cut limiter does not hold it); one with no Soul in view is an establishing beat, left after
 // EMPTY.establish s, and the director's next shots go to Souls (WorldDirector.restViews). Nothing here names a place or
 // a kind: it reads depths, lines and where the Souls are.
+// #7991: a shot of Souls left for a reason about the camera's place gives that place up for its subject for EMPTY.rest s
+// (BroadcastStage.screen): chosen again, the subject is filmed from elsewhere, or another is.
 // `?empty=keep` measures without leaving (the before arm of a capture).
 
 /** The depth grid (NDC across and up), 9 by 7 over the frame (#7980: fine enough to tell a sixth of it). */
@@ -57,6 +59,10 @@ export const EMPTY = {
   cover: .12, facing: .6,
   /** #7980: how long a covered shot may stay covered (the planner's time to take another place) before it is left. */
   screen: 3,
+  /** #7991: a shot of Souls left for a reason about the camera's place (`cover`, `near`, `hidden`, `wall`; not `none`,
+   *  which is about the subject) is not filmed from that place again for this long (s): the planner takes another, or
+   *  the director another subject (BroadcastStage.screen). */
+  rest: 60,
 };
 export type EmptyWhy = 'near' | 'hidden' | 'wall' | 'none' | 'cover';
 
