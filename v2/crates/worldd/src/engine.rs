@@ -1731,10 +1731,15 @@ impl Engine {
         // held (answered, or its crew gone) waits no more.
         let held = &mut self.held;
         let rerun = &mut self.rerun;
+        let riding = &self.riding;
         self.leave_waits.retain(|intent, activity| {
             let Some(acts) = held.get_mut(activity) else {
                 return false;
             };
+            // A leave kept across a restart waits while the restart still sets its crew's load down.
+            if riding.iter().any(|(r, _)| r == activity) {
+                return true;
+            }
             let Some(i) = acts.iter().position(|a| a.id == *intent) else {
                 return false;
             };
@@ -2016,6 +2021,7 @@ impl Engine {
             }
         }
         self.restore_finishing(live);
+        self.restore_member_leaves(live);
         Ok(())
     }
 
@@ -2412,7 +2418,7 @@ impl Engine {
                 // #7128: a member's leave cancels its crew's lift waiting for its commit (nothing of it is written);
                 // a leave while the crew's landing waits for its commit runs again once it is written or refused.
                 if self.carry_landings.contains_key(&activity) {
-                    self.hold(activity, a);
+                    self.keep_parked_leave(&mut tree, activity, a, now)?;
                     return Ok(());
                 }
                 if self.carry_commits.contains_key(&activity)
@@ -2440,7 +2446,7 @@ impl Engine {
                         .members(activity)
                         .is_some_and(|m| m.len() == 1 && m[0].body == a.body)
                 {
-                    self.hold(activity, a);
+                    self.keep_parked_leave(&mut tree, activity, a, now)?;
                     return Ok(());
                 }
                 // 0.135 C3: a carrier's leave breaks the carry off; its load is set down where it is (a lift's track
@@ -2459,8 +2465,7 @@ impl Engine {
                     let who = (Some(a.body), None);
                     self.say_waiting(&mut tree, (activity, load), why, who, in_way, w);
                     self.leave_waits.insert(a.id, activity);
-                    self.hold(activity, a);
-                    self.collect(Some((a.id, a.soul)));
+                    self.keep_parked_leave(&mut tree, activity, a, now)?;
                     return Ok(());
                 }
                 self.leave_waits.remove(&a.id);
@@ -2490,6 +2495,7 @@ impl Engine {
                     self.activities.stream.truncate(said);
                     return Err(r);
                 }
+                self.clear_parked_leave(&mut tree, activity, a, now)?;
                 // A carry ends with its activity: what it carried stays where the last sample put it.
                 if self.activities.members(activity).is_none() {
                     self.carries.remove(&activity);

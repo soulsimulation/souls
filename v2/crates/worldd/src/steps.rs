@@ -141,3 +141,304 @@ impl Engine {
         }
     }
 }
+
+/// The leaves kept waiting for a safe moment (the fifth order: a leave is always accepted, and while what its member
+/// holds still needs it, it waits for the next safe checkpoint), on the activity's node: `[1, [[[intent, Soul, body,
+/// activity], answer], ...]]`, ordered by intent, each answer the accepted request's identity ([`PendingLeaveAnswer`]).
+/// The engine writes a new one with an empty answer; its commit fills it ([`append_member_leave_answers`]). So the
+/// leave outlives a restart, and its request is answered once.
+pub const F_PARKED_LEAVES: u64 = 157;
+
+/// What answers an accepted leave across a restart: its intent, its body, its actor's key and its request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingLeaveAnswer {
+    pub intent: Id,
+    pub body: Id,
+    pub key: Vec<u8>,
+    pub request: replica::intents::Intent,
+}
+
+fn leave_answer_refusal() -> Refusal {
+    refusal(
+        "member.leave-answer-context",
+        "a pending leave lacks its matching accepted answer context",
+    )
+}
+
+/// Whether `answer` is the accepted request of the leave `ids` names: the same intent, Soul, body and activity.
+fn leave_answer_matches(answer: &PendingLeaveAnswer, ids: &[Value]) -> bool {
+    let [intent, soul, body, target] = ids else {
+        return false;
+    };
+    let id = |v: &Value| read_id(v).ok();
+    id(intent) == Some(answer.intent)
+        && id(body) == Some(answer.body)
+        && id(soul).is_some_and(|soul| answer.request.actor == Actor::Soul(soul))
+        && id(target).is_some_and(|t| answer.request.target == Some(replica::intents::Target::Node(t)))
+        && answer.request.verb.as_str() == "activity:leave"
+        && answer.request.body.is_none()
+        && answer.request.parameters.is_empty()
+        && !answer.key.is_empty()
+}
+
+impl PendingLeaveAnswer {
+    fn value(&self) -> Value {
+        Value::Array(vec![
+            self.intent.to_value(),
+            self.body.to_value(),
+            Value::Bytes(self.key.clone()),
+            self.request.to_value(),
+        ])
+    }
+
+    fn read(value: &Value) -> R<Self> {
+        let Value::Array(values) = value else {
+            return Err(leave_answer_refusal());
+        };
+        let [intent, body, Value::Bytes(key), request] = values.as_slice() else {
+            return Err(leave_answer_refusal());
+        };
+        let bytes = replica::encode::encode(request).map_err(|_| leave_answer_refusal())?;
+        Ok(Self {
+            intent: read_id(intent)?,
+            body: read_id(body)?,
+            key: key.clone(),
+            request: replica::intents::Intent::read(&bytes)?,
+        })
+    }
+}
+
+fn leave_ids(act: &Act) -> Vec<Value> {
+    vec![
+        act.id.to_value(),
+        act.soul.to_value(),
+        act.body.to_value(),
+        act.target.unwrap_or(act.body).to_value(),
+    ]
+}
+
+fn leave_from_ids(ids: &[Value]) -> R<Act> {
+    let [intent, soul, body, target] = ids else {
+        return Err(leave_answer_refusal());
+    };
+    Ok(Act {
+        id: read_id(intent)?,
+        soul: read_id(soul)?,
+        body: read_id(body)?,
+        target: Some(read_id(target)?),
+        verb: Verb::Leave,
+        params: BTreeMap::new(),
+    })
+}
+
+fn parked_value(records: &[(Act, Value)]) -> Value {
+    let rows = records
+        .iter()
+        .map(|(act, answer)| Value::Array(vec![Value::Array(leave_ids(act)), answer.clone()]))
+        .collect();
+    Value::Array(vec![Value::Uint(1), Value::Array(rows)])
+}
+
+/// The rows of [`F_PARKED_LEAVES`], their answers unchecked: only the commit fills an empty one.
+fn read_parked_shape(value: &Value) -> R<Vec<(Act, Value)>> {
+    let Value::Array(top) = value else {
+        return Err(leave_answer_refusal());
+    };
+    let [Value::Uint(1), Value::Array(records)] = top.as_slice() else {
+        return Err(leave_answer_refusal());
+    };
+    let mut out: Vec<(Act, Value)> = Vec::new();
+    for record in records {
+        let Value::Array(pair) = record else {
+            return Err(leave_answer_refusal());
+        };
+        let [Value::Array(ids), answer] = pair.as_slice() else {
+            return Err(leave_answer_refusal());
+        };
+        let act = leave_from_ids(ids)?;
+        if out.last().is_some_and(|(last, _)| last.id >= act.id) {
+            return Err(leave_answer_refusal());
+        }
+        out.push((act, answer.clone()));
+    }
+    Ok(out)
+}
+
+/// The rows of [`F_PARKED_LEAVES`], each answer checked against its leave: a restart trusts nothing else.
+fn read_parked(value: &Value) -> R<Vec<(Act, PendingLeaveAnswer)>> {
+    read_parked_shape(value)?
+        .into_iter()
+        .map(|(act, context)| {
+            let answer = PendingLeaveAnswer::read(&context)?;
+            if !leave_answer_matches(&answer, &leave_ids(&act)) {
+                return Err(leave_answer_refusal());
+            }
+            Ok((act, answer))
+        })
+        .collect()
+}
+
+/// The leaves kept waiting on `activity`'s node, in intent order.
+pub(super) fn parked_leaves(tree: &Tree, activity: Id) -> R<Vec<Act>> {
+    let Some(value) = tree
+        .handle(activity)
+        .and_then(|h| tree.node(h))
+        .and_then(|n| n.fields().get(&F_PARKED_LEAVES))
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(read_parked(value)?.into_iter().map(|(act, _)| act).collect())
+}
+
+/// Fills each new leave's answer in `effects` from `lookup` (the open request of that intent), as part of the same
+/// commit that keeps it: a whole batch is checked before any of it changes.
+pub fn append_member_leave_answers(
+    effects: &mut [Effect],
+    mut lookup: impl FnMut(Id) -> Option<PendingLeaveAnswer>,
+) -> R<()> {
+    let mut filled = Vec::new();
+    for (index, effect) in effects.iter().enumerate() {
+        let replica::effects::Body::Changes(changes) = &effect.body else {
+            continue;
+        };
+        for (at, change) in changes.iter().enumerate() {
+            let replica::effects::Change::Set {
+                field: F_PARKED_LEAVES,
+                to,
+                ..
+            } = &change.change
+            else {
+                continue;
+            };
+            let mut records = read_parked_shape(to)?;
+            for (act, context) in &mut records {
+                let answer = if *context == Value::Array(Vec::new()) {
+                    lookup(act.id).ok_or_else(leave_answer_refusal)?
+                } else {
+                    PendingLeaveAnswer::read(context)?
+                };
+                if !leave_answer_matches(&answer, &leave_ids(act)) {
+                    return Err(leave_answer_refusal());
+                }
+                *context = answer.value();
+            }
+            filled.push((index, at, parked_value(&records)));
+        }
+    }
+    for (index, at, value) in filled {
+        if let replica::effects::Body::Changes(changes) = &mut effects[index].body
+            && let replica::effects::Change::Set { to, .. } = &mut changes[at].change
+        {
+            *to = value;
+        }
+    }
+    Ok(())
+}
+
+/// The answers of every leave kept waiting in `tree` (a restart's), each checked against its leave. A row that does
+/// not read is named and set aside: its activity keeps what it holds, and the world starts.
+pub fn pending_member_leave_answers(tree: &Tree) -> Vec<PendingLeaveAnswer> {
+    let mut answers = Vec::new();
+    let mut todo = vec![tree.root()];
+    while let Some(handle) = todo.pop() {
+        if let Some(children) = tree.children(handle) {
+            todo.extend_from_slice(children);
+        }
+        let Some(value) = tree.node(handle).and_then(|n| n.fields().get(&F_PARKED_LEAVES)) else {
+            continue;
+        };
+        match read_parked(value) {
+            Ok(found) => answers.extend(found.into_iter().map(|(_, answer)| answer)),
+            Err(error) => eprintln!("worldd: {}: {}", error.name, error.detail),
+        }
+    }
+    answers
+}
+
+impl Engine {
+    /// Keeps member `a`'s leave of `activity` waiting for its safe moment: written on the activity's node under the
+    /// leave's own cause (once), and held until what it waits for ends ([`Engine::hold`]).
+    pub(super) fn keep_parked_leave(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        a: &Act,
+        now: Micros,
+    ) -> R<()> {
+        let mut records = match tree
+            .handle(activity)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.fields().get(&F_PARKED_LEAVES))
+        {
+            Some(value) => read_parked_shape(value)?,
+            None => Vec::new(),
+        };
+        // Written once: the rows already there keep their answers; the new row's is filled at its commit.
+        if !records.iter().any(|(old, _)| old.id == a.id) {
+            records.push((a.clone(), Value::Array(Vec::new())));
+            records.sort_by_key(|(act, _)| act.id);
+            self.set_goal(tree, now, activity, vec![(F_PARKED_LEAVES, parked_value(&records))])?;
+        }
+        if !self.held.get(&activity).is_some_and(|acts| acts.iter().any(|h| h.id == a.id)) {
+            self.hold(activity, a);
+        }
+        self.collect(Some((a.id, a.soul)));
+        Ok(())
+    }
+
+    /// Member `a`'s leave of `activity` has gone through: its waiting row, if any, is cleared from the node.
+    pub(super) fn clear_parked_leave(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        a: &Act,
+        now: Micros,
+    ) -> R<()> {
+        let Some(value) = tree
+            .handle(activity)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.fields().get(&F_PARKED_LEAVES))
+        else {
+            return Ok(());
+        };
+        let mut records = read_parked_shape(value)?;
+        let count = records.len();
+        records.retain(|(act, _)| act.id != a.id);
+        if records.len() != count {
+            self.set_goal(tree, now, activity, vec![(F_PARKED_LEAVES, parked_value(&records))])?;
+        }
+        Ok(())
+    }
+
+    /// Whether leave `intent` is kept waiting on some activity: its request stays open past the act's deadline.
+    pub fn member_leave_pending(&self, tree: &Tree, intent: Id) -> bool {
+        self.held.iter().any(|(activity, acts)| {
+            acts.iter().any(|a| a.id == intent && a.verb == Verb::Leave)
+                && parked_leaves(tree, *activity).is_ok_and(|ls| ls.iter().any(|l| l.id == intent))
+        })
+    }
+
+    /// After a restart, each leave kept waiting is held again and asked again each tick ([`Engine::reruns`]) against
+    /// the world as it is now, once any load its crew still carried has been set down by the restart.
+    pub(super) fn restore_member_leaves(&mut self, tree: &Tree) {
+        for activity in self.activities.ids() {
+            let leaves = match parked_leaves(tree, activity) {
+                Ok(leaves) => leaves,
+                Err(error) => {
+                    eprintln!("worldd: {}: {}", error.name, error.detail);
+                    continue;
+                }
+            };
+            for a in leaves {
+                let member = self
+                    .activities
+                    .members(activity)
+                    .is_some_and(|m| m.iter().any(|m| m.body == a.body && m.soul == a.soul));
+                if member {
+                    self.hold(activity, &a);
+                    self.leave_waits.insert(a.id, activity);
+                }
+            }
+        }
+    }
+}
