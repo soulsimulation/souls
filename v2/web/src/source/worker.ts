@@ -27,8 +27,11 @@ type IdValue = [Uint8Array, number];
 const key = (id: IdValue) => `${hex(id[0])}.${num(id[1])}`;
 const rows = (v: unknown) => (v as unknown[][] | undefined)?.map((r) => r.map(num));
 
+/** Reads that were refused or did not answer (a 404 is not one: the file is not there), by address. */
+const lostReads = new Set<string>();
 async function get(url: URL): Promise<Uint8Array | null> {
-  const res = await fetch(url, { cache: 'no-store' });
+  const res = await fetch(url, { cache: 'no-store' }).catch((e) => { lostReads.add(url.href); throw e; });
+  if (!res.ok && res.status !== 404) lostReads.add(url.href);
   return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
 }
 
@@ -42,7 +45,7 @@ const WORDS_RETRY_MS = 250;
 async function getWords(url: URL, first?: Promise<Uint8Array | null>): Promise<Uint8Array | null | false> {
   for (let k = 1; k <= WORDS_TRIES; k++) {
     const res = k === 1 && first
-      ? await first.then((b) => (b ? { ok: true as const, b } : null), () => null)
+      ? await first.then((b) => (b ? { ok: true as const, b } : lostReads.delete(url.href) ? null : { ok: false as const }), () => (lostReads.delete(url.href), null))
       : await fetch(url, { cache: 'no-store' }).then(async (r) => (r.ok ? { ok: true as const, b: new Uint8Array(await r.arrayBuffer()) } : r.status === 404 ? { ok: false as const } : null), () => null);
     if (res?.ok) return res.b;
     if (res && !res.ok) return null;

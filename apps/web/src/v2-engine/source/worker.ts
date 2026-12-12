@@ -254,6 +254,7 @@ async function run(stream: URL) {
   // used to leave one part a poll after an outage). A file that is not there (404: a part with no words) is kept, as
   // before, so it is asked for once, not again with every later part's read ahead.
   let partRead = false;
+  const lostReads = new Set<string>();
   const partFile = (p: StreamPointer, n: number, suffix: string, upTo = p.newest ?? n): Promise<Uint8Array | null> => {
     const ahead = refused || (fails > 0 && !partRead) ? 1 : AHEAD;
     for (let k = n; k < n + ahead && k <= upTo; k++) {
@@ -262,10 +263,10 @@ async function run(stream: URL) {
       let lost = false;
       const read = get(new URL(file, stream), READ_MS, () => { lost = true; }).catch(() => null);
       fetching.set(file, read);
-      void read.then((b) => { if (b) partRead = true; else if (lost && fetching.get(file) === read) fetching.delete(file); });
+      void read.then((b) => { if (b) partRead = true; else if (lost) { lostReads.add(file); if (fetching.get(file) === read) fetching.delete(file); } });
     }
     const file = path(p, `${n}${suffix}`);
-    const bytes = fetching.get(file) ?? get(new URL(file, stream), READ_MS);
+    const bytes = fetching.get(file) ?? get(new URL(file, stream), READ_MS, () => lostReads.add(file));
     fetching.delete(file);
     return bytes.then((b) => (b === undefined ? partFile(p, n, suffix, upTo) : b));
   };
@@ -273,11 +274,14 @@ async function run(stream: URL) {
   // later part no longer repeats the whole table). A words read that is refused or does not answer is read again,
   // WORDS_TRIES in all, before its part is shown; `false`: still not had. A 404 is a part with no words: null.
   const wordsFile = async (p: StreamPointer, n: number, upTo?: number): Promise<Uint8Array | null | false> => {
-    const first = await partFile(p, n, '.text', upTo);
+    const file = path(p, `${n}.text`);
+    lostReads.delete(file);
+    const first = await partFile(p, n, '.text', upTo).catch(() => (lostReads.add(file), null));
     if (first) return first;
+    if (!lostReads.delete(file)) return null;
     for (let k = 1; k <= WORDS_TRIES; k++) {
       let lost = false;
-      const b = await get(new URL(path(p, `${n}.text`), stream), READ_MS, () => { lost = true; }).catch(() => { lost = true; return null; });
+      const b = await get(new URL(file, stream), READ_MS, () => { lost = true; }).catch(() => { lost = true; return null; });
       if (b) return b;
       if (!lost) return null;
       if (k < WORDS_TRIES) await new Promise((resolve) => (setTimeout(resolve, WORDS_RETRY_MS * k) as unknown as { unref?: () => void }).unref?.());
