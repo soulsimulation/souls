@@ -345,11 +345,12 @@ fn conjured_parts_rest_as_their_kind_says() {
         (2, "edit.would-bury"),
         "{got:?}"
     );
-    // The judge sees the lying pose: a frame whose point is 1 m beside the Soul would stand clear of it (0.61 m either
-    // side of the point), but lies over it (1.22 m either side); so too turned 90 degrees, lying along z.
+    // The judge sees the lying pose: a frame whose point is 1.1 m beside the Soul would stand clear of it (0.61 m either
+    // side of the point), but lies over it (1.22 m either side); so too, 1 m off, turned 90 degrees, lying along z.
+    // Along x it lies 1.1 m off, not 1 m: at 1 m it also lay through the end of the row's first frame (#8001).
     for (at, turn, what) in [
         (
-            Vec3::new(stood.x + 1_000_000, 0, stood.z),
+            Vec3::new(stood.x + 1_100_000, 0, stood.z),
             Quat::IDENTITY,
             "no turn",
         ),

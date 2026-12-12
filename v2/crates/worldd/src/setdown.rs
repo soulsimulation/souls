@@ -8,7 +8,8 @@
 //!   stood where the controller has it (Souls' bodies are not written to the tree as they walk), E4's
 //!   `sim::setdown::plan` chooses the place on the checker's own town's ground, `sim::setdown::part` makes its one
 //!   part, and G2's rule judges it on the town (`sim::edit::safety::check_on`, the call `sim::setdown::judge_on`
-//!   makes, its guard kept for the commit). Refused by name: E4's (`not-held`, `setdown.no-room`, ...) and G2's.
+//!   makes, its guard kept for the commit), then for resting inside another thing's solid (`edit.overlaps-thing`,
+//!   #8001). Refused by name: E4's (`not-held`, `setdown.no-room`, ...) and G2's.
 //! - **At the tick** ([`still_held`] and the guard's judge): the thing is still in the same hand of the same body
 //!   and its new parent still stands; the bodies as they stand now are judged by the kept guard (lookups only).
 //!   Then the entries are written as one part under the intent: one receipt.
@@ -409,6 +410,12 @@ pub fn check(
     let (guard, v) = safety::check_on(&tree, header, &part, bodies, &Known::of(town))
         .map_err(|e| refusal("setdown.unsafe-check", e))?;
     verdict(&v)?;
+    // Then a thing that would rest inside another thing's solid (#8001), as `sim::setdown::judge_on` refuses it.
+    if let Some(o) = safety::overlaps(&tree, header, town.ground, &part)
+        .map_err(|e| refusal("setdown.unsafe-check", e))?
+    {
+        return Err(refusal(safety::OVERLAPS, o.text()));
+    }
     Ok(Checked {
         thing: a.thing,
         body: a.body,
