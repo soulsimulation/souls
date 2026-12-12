@@ -646,14 +646,8 @@ fn public_preexisting_level_carry_offers_set_down_and_finishes_on_the_ground() {
 
 #[test]
 fn public_standing_holder_keeps_its_existing_release_when_entry_gains_a_held_box() {
+    // (A standing holder's leave is kept and lays the part down first: `a_standing_holders_leave_is_kept_...`.)
     let mut w = Commands::new_at(false, true);
-    let before = w.tree.to_state();
-    let why = w.run(0, Verb::Leave, w.crew, BTreeMap::new()).unwrap_err();
-    assert!(
-        matches!(why.name, "support.holders" | "support.none"),
-        "{why:?}"
-    );
-    assert_eq!(w.tree.to_state(), before);
     let entries = post_entry_with_held_box(&w.entries);
     w.engine = w.engine.with_loads(&entries).with_structure(&entries);
     let why = w
@@ -672,7 +666,7 @@ fn public_standing_holder_keeps_its_existing_release_when_entry_gains_a_held_box
         w.crew,
         BTreeMap::from([(1, id(3).to_value())]),
     )
-    .expect("a standing holder retains its existing escape, since Leave is refused");
+    .expect("a standing holder retains its existing release");
     let ready = w.assembled();
     assert_eq!(ready.len(), 1);
     for r in ready {
@@ -849,9 +843,6 @@ fn creator_cannot_add_stored_geometry_that_blocks_a_standing_holders_release() {
     use replica::edit::{Op, Ref};
     let mut w = Commands::new_at(false, true);
     let before = w.tree.to_state();
-    let leave = w.run(0, Verb::Leave, w.crew, BTreeMap::new()).unwrap_err();
-    assert!(matches!(leave.name, "support.holders" | "support.none"));
-    assert_eq!(w.tree.to_state(), before);
     let value = Value::Array(
         [0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]
             .map(Value::Uint)
@@ -887,12 +878,7 @@ fn creator_cannot_add_stored_geometry_that_blocks_a_standing_holders_release() {
         assert_eq!(unseat.name, "part.way-unproven");
         assert!(!unseat.detail.contains("next: activity:leave"));
         assert_eq!(w.tree.to_state(), edited);
-        let leave = w.run(0, Verb::Leave, w.crew, BTreeMap::new()).unwrap_err();
-        assert!(matches!(leave.name, "support.holders" | "support.none"));
-        assert_eq!(w.tree.to_state(), edited);
-        panic!(
-            "creator Set152 committed on a standing held part; Unseat={unseat:?}; Leave={leave:?}"
-        );
+        panic!("creator Set152 committed on a standing held part; Unseat={unseat:?}");
     }
     let why = result.unwrap_err();
     assert_eq!(why.name, "edit.in-use", "{why:?}");
@@ -1140,4 +1126,194 @@ fn a_load_whose_grips_do_not_read_is_refused_by_name_not_carried() {
         }
         assert_eq!(w.tree.to_state(), before);
     }
+}
+
+/// The kept leaves `crew`'s node names, by intent (`worldd::engine::steps::F_PARKED_LEAVES`).
+fn kept_on(w: &Commands, crew: Id) -> Vec<Id> {
+    let Some(Value::Array(top)) = w
+        .tree
+        .handle(crew)
+        .and_then(|h| w.tree.node(h))
+        .and_then(|n| {
+            n.fields()
+                .get(&worldd::engine::steps::F_PARKED_LEAVES)
+                .cloned()
+        })
+    else {
+        return Vec::new();
+    };
+    let Value::Array(rows) = &top[1] else {
+        panic!("kept rows")
+    };
+    rows.iter()
+        .map(|r| match r {
+            Value::Array(pair) => match &pair[0] {
+                Value::Array(ids) => replica::effects::read_id(&ids[0]).unwrap(),
+                _ => panic!("kept ids"),
+            },
+            _ => panic!("kept row"),
+        })
+        .collect()
+}
+
+/// The bodies the crew's node names as its members.
+fn members(w: &Commands) -> Vec<Id> {
+    let Some(Value::Array(ms)) = w
+        .tree
+        .handle(w.crew)
+        .and_then(|h| w.tree.node(h))
+        .and_then(|n| n.fields().get(&replica::activity::F_MEMBERS).cloned())
+    else {
+        return Vec::new();
+    };
+    ms.iter()
+        .filter_map(|m| match m {
+            Value::Array(m) => replica::effects::read_id(&m[1]).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The fifth order on a holder, on a synthetic post in a synthetic bay (no rack): one of the two Souls holding the
+/// post up asks to leave. B18 would leave it held by too few, so the leave is not refused: it is kept on the crew's
+/// node, the leaver still holding (no holder invented), and its safe step is taken under it: the crew takes the post
+/// out of the bay, as its unseat would. That step's commit is not the leave's answer. Asked again once the crew holds
+/// the post off the ground's slot, the leave goes through: the post is set down on the ground and the row cleared.
+#[test]
+fn a_standing_holders_leave_is_kept_and_its_part_taken_down_first() {
+    let mut w = Commands::new_at(false, true);
+    let leave = id(w.serial + 1);
+    w.run(0, Verb::Leave, w.crew, BTreeMap::new())
+        .expect("a holder's leave is accepted");
+    assert_eq!(kept_on(&w, w.crew), vec![leave], "kept on the crew's node");
+    assert!(w.engine.waits(leave), "held, not answered");
+    assert_eq!(members(&w), vec![id(4), id(5)], "the leaver still holds");
+    let ready = w.assembled();
+    assert_eq!(ready.len(), 1, "one safe step: the crew's unseat");
+    assert_eq!(ready[0].answer_intent(), Some(leave), "under the leave");
+    // Asked again while its step waits for its commit: it waits.
+    let again: Vec<_> = w.engine.reruns();
+    assert_eq!(again.iter().map(|a| a.id).collect::<Vec<_>>(), vec![leave]);
+    let at = w.serial as i64 * 1000;
+    w.engine
+        .act(
+            &w.tree,
+            &mut w.controller,
+            &mut w.slots,
+            &w.town,
+            &again[0],
+            at,
+        )
+        .unwrap();
+    w.flush();
+    assert!(
+        w.assembled().is_empty(),
+        "no second step while the first waits"
+    );
+    for r in ready {
+        w.commit(r.effects.clone());
+        w.engine.part_written(&r, true, 200_000, &w.tree);
+        w.flush();
+    }
+    w.tick(10_000_000);
+    // Asked again: the post rides the crew, out of the bay; the leave goes through and the post comes down.
+    let again: Vec<_> = w.engine.reruns();
+    assert_eq!(again.iter().map(|a| a.id).collect::<Vec<_>>(), vec![leave]);
+    w.engine
+        .act(
+            &w.tree,
+            &mut w.controller,
+            &mut w.slots,
+            &w.town,
+            &again[0],
+            10_100_000,
+        )
+        .expect("the leave goes through");
+    w.flush();
+    w.tick(20_000_000);
+    assert!(!members(&w).contains(&id(4)), "the leaver has left");
+    assert!(kept_on(&w, w.crew).is_empty(), "its row is cleared");
+    assert!(!w.engine.waits(leave));
+    let part = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+    assert_eq!(part.parent(), Some(id(1)), "the post rests on the ground");
+}
+
+/// A holder's kept leave whose safe step is refused (here the post's held geometry is unproven, `part.way-unproven`)
+/// waits, the world saying why once; the post stays where it stands, both still holding it. Its Soul's cancel ends it
+/// (`Engine::kept_leave_ended`): the row is cleared and it stays a member.
+#[test]
+fn a_holders_kept_leave_whose_step_is_refused_waits_and_its_cancel_keeps_it_holding() {
+    let mut w = Commands::new_at(false, true);
+    let entries = post_entry_with_held_box(&w.entries);
+    w.engine = w.engine.with_loads(&entries).with_structure(&entries);
+    w.stored_held_box(Value::Array(
+        [0, 0, 0, 1000, 0, 0, 0, 300, 0, 0, 0, 500]
+            .map(Value::Uint)
+            .to_vec(),
+    ));
+    w.serial += 1;
+    let leave = id(w.serial);
+    let act = Act {
+        id: leave,
+        soul: id(10),
+        body: id(4),
+        verb: Verb::Leave,
+        target: Some(w.crew),
+        params: BTreeMap::new(),
+    };
+    let at = w.serial as i64 * 1000;
+    w.engine
+        .act(&w.tree, &mut w.controller, &mut w.slots, &w.town, &act, at)
+        .expect("a holder's leave is accepted");
+    let out = w.engine.out();
+    assert_eq!(
+        waiting_words(&out),
+        vec!["part.way-unproven".to_owned()],
+        "said why, once"
+    );
+    w.commit(out);
+    assert_eq!(kept_on(&w, w.crew), vec![leave]);
+    assert!(w.assembled().is_empty(), "its step is refused: nothing out");
+    for t in 1..=3 {
+        let again: Vec<_> = w.engine.reruns();
+        assert_eq!(again.len(), 1, "asked again each tick");
+        let at = (w.serial as i64 + t) * 1000;
+        w.engine
+            .act(
+                &w.tree,
+                &mut w.controller,
+                &mut w.slots,
+                &w.town,
+                &again[0],
+                at,
+            )
+            .unwrap();
+        let out = w.engine.out();
+        assert!(waiting_words(&out).is_empty(), "not said again");
+        w.commit(out);
+        w.flush();
+    }
+    let part = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+    assert_eq!(part.parent(), Some(id(6)), "the post stands in its bay");
+    assert_eq!(members(&w), vec![id(4), id(5)], "both still hold it");
+    // Its Soul cancels it: the row goes with the answer, and it stays, holding.
+    let cleared = w.engine.kept_leave_ended(&w.tree, leave, 30_000_000);
+    w.commit(cleared);
+    assert!(kept_on(&w, w.crew).is_empty());
+    assert!(!w.engine.waits(leave));
+    assert!(w.engine.reruns().is_empty(), "never asked again");
+    assert_eq!(members(&w), vec![id(4), id(5)]);
+}
+
+/// The reasons of the `souls:member-waiting` words in `effects`.
+fn waiting_words(effects: &[Effect]) -> Vec<String> {
+    effects
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+        .filter_map(|ev| match ev.fields.get(&2) {
+            Some(Value::Bytes(b)) => Some(String::from_utf8_lossy(b).into_owned()),
+            _ => None,
+        })
+        .collect()
 }

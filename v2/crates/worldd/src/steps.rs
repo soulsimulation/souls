@@ -453,6 +453,73 @@ impl Engine {
         }
     }
 
+    /// Whether crew `activity`'s part is on its way (taken, set in, turning) or a step of it waits for its commit.
+    pub(super) fn crew_busy(&self, activity: Id) -> bool {
+        self.taking.contains_key(&activity)
+            || (self.raising.contains_key(&activity) && !self.raise_parked(activity))
+            || self
+                .asm
+                .as_ref()
+                .is_some_and(|s| s.busy(activity) || s.ready.iter().any(|r| r.activity == activity))
+    }
+
+    /// The fifth order for a holder: member `a`'s leave of crew `activity`, whose part would stand held by too few
+    /// (B18) or is turning, is accepted and kept ([`Engine::keep_parked_leave`]), the member holding on meanwhile
+    /// (no holder is invented), and asked again each tick. Its safe step, if any, is taken under the leave: `step` on
+    /// the crew's part, as its holder would ask it (an unseat: a lone holder lays the part down beside its bay, a crew
+    /// takes it out; a lower: a part stopped held standing turns down). Its commit is not the leave's answer: the
+    /// leave goes through once the part rests, and is answered then. A step refused is said once by the world on the
+    /// crew (`souls:member-waiting`) and tried again at the next ask, so a leave stalled by what is in the way goes
+    /// through once it clears; its Soul may cancel it, and then it stays a member, holding.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn holder_leave_step(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        activity: Id,
+        a: &Act,
+        step: Option<Verb>,
+        now: Micros,
+    ) -> R<()> {
+        let mut tree = live.frozen();
+        self.keep_parked_leave(&mut tree, activity, a, now)?;
+        self.leave_waits.insert(a.id, activity);
+        let Some(verb) = step else {
+            return Ok(());
+        };
+        // The part it holds: what its crew's grips name (a turning part), else the part its node is under.
+        let part = holds_on(live, activity).map(|h| h.load).or_else(|| {
+            live.handle(activity)
+                .and_then(|h| live.node(h))
+                .and_then(|n| n.parent())
+        });
+        let Some(part) = part else {
+            return Ok(());
+        };
+        let act = Act {
+            id: a.id,
+            soul: a.soul,
+            body: a.body,
+            verb,
+            target: Some(activity),
+            params: BTreeMap::from([(1, part.to_value())]),
+        };
+        let Err(why) = self.act(live, c, slots, town, &act, now) else {
+            self.leave_said.remove(&a.id);
+            return Ok(());
+        };
+        if self.leave_said.insert(a.id, why.name) != Some(why.name) {
+            self.activities.next = tree.next();
+            match self.activities.member_wait(&mut tree, activity, now, &why) {
+                Ok(()) => self.collect(None),
+                Err(r) => eprintln!("worldd: why a leave waits was not said: {r}"),
+            }
+        }
+        Ok(())
+    }
+
     /// Whether leave `intent` was kept on an activity's node: however its request ends, its row goes with its answer.
     pub fn leave_kept(&self, intent: Id) -> bool {
         self.kept_leaves.contains(&intent)
@@ -463,6 +530,7 @@ impl Engine {
     /// the same part as its answer.
     pub fn kept_leave_ended(&mut self, live: &Tree, intent: Id, now: Micros) -> Vec<Effect> {
         self.kept_leaves.remove(&intent);
+        self.leave_said.remove(&intent);
         for acts in self.held.values_mut() {
             acts.retain(|a| a.id != intent);
         }

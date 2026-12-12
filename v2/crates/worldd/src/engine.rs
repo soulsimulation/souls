@@ -481,6 +481,8 @@ pub struct Engine {
     /// The leaves kept on an activity's node ([`steps::F_PARKED_LEAVES`]), by intent: however each one's request ends,
     /// its row is cleared with its answer ([`Engine::kept_leave_ended`]).
     kept_leaves: BTreeSet<Id>,
+    /// Why each kept holder's leave last waited, as the world said it ([`Engine::holder_leave_step`]), by intent.
+    leave_said: BTreeMap<Id, &'static str>,
     /// The crews keeping their load held as breaking off would set it down on bodies outside them (#7250, #7259), and
     /// the bodies the world last said were in the way ([`Engine::say_waiting`]); forgotten when it breaks off or its
     /// carry goes on.
@@ -1685,6 +1687,7 @@ impl Engine {
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
+            leave_said: BTreeMap::new(),
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
             rerun: Vec::new(),
@@ -2434,6 +2437,24 @@ impl Engine {
                     self.carry_commits.remove(&activity);
                     self.unhold(activity);
                 }
+                // The fifth order: a holder's kept leave waits while its crew's part is on its way, or its own safe step
+                // waits for its commit; it is asked again each tick ([`Engine::holder_leave_step`]).
+                if self.kept_leaves.contains(&a.id) && self.crew_busy(activity) {
+                    self.keep_parked_leave(&mut tree, activity, a, now)?;
+                    self.leave_waits.insert(a.id, activity);
+                    return Ok(());
+                }
+                // A member's leave while its crew's part turns is kept, and taken once it stands or lies, or (stopped
+                // held) once the leave's own lowering has laid it down.
+                if self.raising.contains_key(&activity)
+                    && self
+                        .activities
+                        .members(activity)
+                        .is_some_and(|m| m.iter().any(|m| m.body == a.body))
+                {
+                    let step = self.raise_parked(activity).then_some(Verb::Lower);
+                    return self.holder_leave_step(live, c, slots, town, activity, a, step, now);
+                }
                 // 0.135 A2: while a crew's part is on its way in or back, or its take or seating waits for its commit,
                 // the crew is not left; at any other time a leave breaks its carry off, as any carry's.
                 if self.taking.contains_key(&activity)
@@ -2510,6 +2531,13 @@ impl Engine {
                     .map_err(|r| held_up(r, lone));
                 if let Err(r) = left {
                     self.activities.stream.truncate(said);
+                    // The fifth order: a holder whose part would stand held by too few (B18) is not refused. Its leave
+                    // is kept and the part is laid down first, under the leave, as its holder would lay it.
+                    if matches!(r.name, "support.none" | "support.holders") {
+                        let step = Some(Verb::Unseat);
+                        return self
+                            .holder_leave_step(live, c, slots, town, activity, a, step, now);
+                    }
                     return Err(r);
                 }
                 self.clear_parked_leave(&mut tree, activity, a, now);

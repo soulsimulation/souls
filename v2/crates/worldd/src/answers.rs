@@ -3779,6 +3779,14 @@ impl Clock {
     ) {
         use crate::assembly::Step;
         for (id, _, r) in refused {
+            // A kept leave's own safe step refused is not the leave's answer: the leave waits and is asked again.
+            if self
+                .engine
+                .as_ref()
+                .is_some_and(|e| e.member_leave_pending(self.replica.tree(), id))
+            {
+                continue;
+            }
             if let Some(o) = self.open.get(&id) {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refused(actor, sequence, &r));
@@ -4106,8 +4114,16 @@ impl Clock {
             if let Some(e) = self.engine.as_mut() {
                 e.part_written(&r, written, now, self.replica.tree());
             }
+            // A kept leave's own safe step (its part laid down first, the fifth order) is not the leave's answer: the
+            // leave is answered when it goes through.
             let open = r
                 .answer_intent()
+                .filter(|id| {
+                    !self
+                        .engine
+                        .as_ref()
+                        .is_some_and(|e| e.member_leave_pending(self.replica.tree(), *id))
+                })
                 .and_then(|id| self.open.get(&id).map(|o| (id, o.actor, o.sequence)));
             match done {
                 Ok(part) => {
