@@ -45,7 +45,8 @@ fn wave(d: &Path, souls: u64, apart: i64, stand: Option<Vec3>) -> (Seeded, Serve
     else {
         panic!("places")
     };
-    places.iter_mut().find(|(k, _)| k == "apart_mm").unwrap().1 = json::Value::Int(i128::from(apart));
+    places.iter_mut().find(|(k, _)| k == "apart_mm").unwrap().1 =
+        json::Value::Int(i128::from(apart));
 
     std::fs::write(entries.join("wave_together.json"), entry.to_json()).unwrap();
     let w = seed_entries(
@@ -86,7 +87,9 @@ fn step_points(w: &Seeded, body: Id) -> Vec<Vec3> {
         .iter()
         .flat_map(|p| &p.effects)
         .flat_map(|e| e.events.iter().flatten())
-        .filter(|v| v.name.as_str() == "souls:member-step" && v.fields.get(&2) == Some(&body.to_value()))
+        .filter(|v| {
+            v.name.as_str() == "souls:member-step" && v.fields.get(&2) == Some(&body.to_value())
+        })
         .filter_map(|v| match v.fields.get(&5)? {
             Value::Array(p) => {
                 let n = |v: &Value| match v {
@@ -111,7 +114,12 @@ fn form_moves(w: &Seeded) -> BTreeMap<Id, Cause> {
                 .iter()
                 .flatten()
                 .filter(|v| v.name.as_str() == "souls:form-move")
-                .filter_map(|v| Some((replica::effects::read_id(v.fields.get(&2)?).ok()?, e.envelope.cause)))
+                .filter_map(|v| {
+                    Some((
+                        replica::effects::read_id(v.fields.get(&2)?).ok()?,
+                        e.envelope.cause,
+                    ))
+                })
         })
         .collect()
 }
@@ -125,7 +133,11 @@ fn join_all(w: &Seeded, hands: &mut [Hand], activity: Id) -> BTreeMap<Id, Cause>
         let cause = logged(w)
             .iter()
             .flat_map(|p| &p.effects)
-            .find_map(|e| got.entries.contains(&e.envelope.sequence).then_some(e.envelope.cause))
+            .find_map(|e| {
+                got.entries
+                    .contains(&e.envelope.sequence)
+                    .then_some(e.envelope.cause)
+            })
             .unwrap();
         assert!(matches!(cause, Cause::Intent(_)), "a join's cause");
         joins.insert(body_of(w, hand.soul), cause);
@@ -167,7 +179,11 @@ fn a7_members_take_their_places_and_wave_after_join() {
             assert_eq!(moved, joins, "each move names that member's join");
             let wanted: Vec<Vec3> = bodies
                 .iter()
-                .map(|b| *step_points(&w, *b).last().expect("each member's step names its place"))
+                .map(|b| {
+                    *step_points(&w, *b)
+                        .last()
+                        .expect("each member's step names its place")
+                })
                 .collect();
             assert!(
                 before
@@ -183,7 +199,11 @@ fn a7_members_take_their_places_and_wave_after_join() {
                 (1_478_000..=1_578_000).contains(&apart),
                 "the places lie about apart_mm apart: {apart} µm, {wanted:?}"
             );
-            let middle = v3((before[0].x + before[1].x) / 2, 0, (before[0].z + before[1].z) / 2);
+            let middle = v3(
+                (before[0].x + before[1].x) / 2,
+                0,
+                (before[0].z + before[1].z) / 2,
+            );
             assert!(
                 wanted.iter().all(|p| flat(*p, middle) <= 3_000_000),
                 "the places lie round where the members stood: {wanted:?}, middle {middle:?}"
@@ -276,7 +296,10 @@ fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
     let before: Vec<_> = bodies.iter().map(|b| body_at(&w, *b)).collect();
     join_all(&w, &mut hands[..2], activity);
     let places = within(10, "both members' steps", || {
-        let p: Vec<_> = bodies.iter().filter_map(|b| step_points(&w, *b).first().copied()).collect();
+        let p: Vec<_> = bodies
+            .iter()
+            .filter_map(|b| step_points(&w, *b).first().copied())
+            .collect();
         (p.len() == 2).then_some(p)
     });
     drop(hands);
@@ -286,12 +309,18 @@ fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
     let (w, _server, mut hands, activity) = wave(&scratch("ms-off-b"), 3, 9000, Some(places[1]));
     let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     assert_eq!(
-        bodies[..2].iter().map(|b| body_at(&w, *b)).collect::<Vec<_>>(),
+        bodies[..2]
+            .iter()
+            .map(|b| body_at(&w, *b))
+            .collect::<Vec<_>>(),
         before,
         "the members are born where they were in the first world"
     );
     let stands = body_at(&w, bodies[2]);
-    assert!(flat(stands, places[1]) <= worldd::bodies::ON_PLACE, "bystander on the place: {stands:?}");
+    assert!(
+        flat(stands, places[1]) <= worldd::bodies::ON_PLACE,
+        "bystander on the place: {stands:?}"
+    );
     let joins = join_all(&w, &mut hands[..2], activity);
     let moved = within(30, "the moves begin with one member off its place", || {
         let m = form_moves(&w);
@@ -303,12 +332,26 @@ fn a_member_kept_off_its_place_is_left_off_after_bounded_steps() {
         (2..=usize::from(worldd::bodies::PLACES_AGAIN) + 2).contains(&kept_off.len()),
         "a bounded number of steps, at least one walk again: {kept_off:?}"
     );
-    assert!(kept_off.iter().all(|p| flat(*p, places[1]) <= 10_000), "every step names the same place");
-    assert!(flat(body_at(&w, bodies[1]), places[1]) > worldd::bodies::ON_PLACE, "left off its place");
-    assert_eq!(body_at(&w, bodies[2]), stands, "the bystander is never moved");
+    assert!(
+        kept_off.iter().all(|p| flat(*p, places[1]) <= 10_000),
+        "every step names the same place"
+    );
+    assert!(
+        flat(body_at(&w, bodies[1]), places[1]) > worldd::bodies::ON_PLACE,
+        "left off its place"
+    );
+    assert_eq!(
+        body_at(&w, bodies[2]),
+        stands,
+        "the bystander is never moved"
+    );
     // No step after the moves began.
     std::thread::sleep(Duration::from_secs(2));
-    assert_eq!(step_points(&w, bodies[1]).len(), kept_off.len(), "no step once it is left off");
+    assert_eq!(
+        step_points(&w, bodies[1]).len(),
+        kept_off.len(),
+        "no step once it is left off"
+    );
 }
 
 /// A member who leaves while it walks to its place: the leave is accepted, its walk ends where it is, no step or move
@@ -331,7 +374,10 @@ fn a_member_leaving_while_it_walks_to_its_place_is_let_go() {
         (body_at(&w, bodies[leaver]) == a).then_some(a)
     });
     // A place walk ends on its place (`skills::route::ON_SPOT`); this one ended where the leave found it.
-    assert!(flat(stood, place) > skills::route::ON_SPOT, "stopped short of the place: {stood:?} {place:?}");
+    assert!(
+        flat(stood, place) > skills::route::ON_SPOT,
+        "stopped short of the place: {stood:?} {place:?}"
+    );
     // The other member is not left waiting: it is given its move, or its activity ends with it.
     let other = 1 - leaver;
     within(15, "the other member is not hung", || {
@@ -339,6 +385,13 @@ fn a_member_leaving_while_it_walks_to_its_place_is_let_go() {
         let (copy, _) = served_copy(&w);
         (moved.contains_key(&bodies[other]) || copy.tree().handle(activity).is_none()).then_some(())
     });
-    assert!(!form_moves(&w).contains_key(&bodies[leaver]), "no move for the leaver");
-    assert_eq!(step_points(&w, bodies[leaver]).len(), steps, "no step for the leaver after its leave");
+    assert!(
+        !form_moves(&w).contains_key(&bodies[leaver]),
+        "no move for the leaver"
+    );
+    assert_eq!(
+        step_points(&w, bodies[leaver]).len(),
+        steps,
+        "no step for the leaver after its leave"
+    );
 }
