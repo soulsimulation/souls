@@ -148,6 +148,46 @@ fn timed_checked(entry: &Json) -> Result<(), Why> {
     Ok(())
 }
 
+/// A state field of the record and one of its values, `{"field", "is"}`: a role part's `while` and a role's `turn`
+/// (souls#7921). `is` names a value of a bool, enum or int field; left out only where `own` is given (a role's name)
+/// and the field is an enum one of whose values is that name.
+fn field_is(w: &Json, state: Option<&Json>, own: Option<&str>, p: &str) -> Result<(), Why> {
+    let at = |path: String, why: &str| invalid(format!("{path}: {why}"));
+    let Some(o) = w.obj() else {
+        return at(p.to_owned(), "an object: {\"field\", \"is\"}");
+    };
+    if let Some((k, _)) = o.iter().find(|(k, _)| k != "field" && k != "is") {
+        return at(format!("{p}.{k}"), "not a key it holds");
+    }
+    let Some(fd) = w
+        .get("field")
+        .and_then(Json::str)
+        .and_then(|f| state?.get(f))
+    else {
+        return at(format!("{p}.field"), "names a state field of this kind");
+    };
+    let values = fd.get("values").and_then(Json::arr);
+    let ok = match (fd.get("type").and_then(Json::str), w.get("is")) {
+        (Some("enum"), None) => {
+            own.is_some_and(|r| values.is_some_and(|vs| vs.iter().any(|x| x.str() == Some(r))))
+        }
+        (_, None) => false,
+        (Some("bool"), Some(is)) => matches!(is, Json::Bool(_)),
+        (Some("enum"), Some(is)) => values.is_some_and(|vs| vs.contains(is)),
+        (Some("int"), Some(is)) => matches!(is, Json::Int(_)),
+        _ => false,
+    };
+    if !ok {
+        let why = if own.is_some() {
+            "a value of its field (a bool, enum or int field), or left out for an enum field one of whose values is the role's name"
+        } else {
+            "a value of its field (a bool, enum or int field)"
+        };
+        return at(format!("{p}.is"), why);
+    }
+    Ok(())
+}
+
 /// The sections an activity is written with, checked by the format's rules (`tools/entry/format.mjs`: `from`, `roles`
 /// with its `now` line and `lasts_s`, `howtos`), each failure refused `kind.invalid` naming its path (#7307). A role is
 /// a link of the kind to a body or a Soul, needed `required`, `replaceable` or `optional`, its members at the kind's
@@ -263,7 +303,7 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                 o,
                 &[
                     "need", "least", "turns", "places", "move", "on_beat", "follows", "open",
-                    "part",
+                    "part", "turn",
                 ],
                 &p,
             )?;
@@ -326,38 +366,14 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                     return at(format!("{pp}.on_beat"), "true, or left out");
                 }
                 if let Some(w) = part.get("while") {
-                    let Some(o) = w.obj() else {
-                        return at(format!("{pp}.while"), "an object: {\"field\", \"is\"}");
-                    };
-                    only(o, &["field", "is"], &format!("{pp}.while"))?;
-                    let Some(fd) = w
-                        .get("field")
-                        .and_then(Json::str)
-                        .and_then(|f| state?.get(f))
-                    else {
-                        return at(
-                            format!("{pp}.while.field"),
-                            "names a state field of this kind",
-                        );
-                    };
-                    let is = w.get("is");
-                    let ok = match fd.get("type").and_then(Json::str) {
-                        Some("bool") => matches!(is, Some(Json::Bool(_))),
-                        Some("enum") => is.is_some_and(|x| {
-                            fd.get("values")
-                                .and_then(Json::arr)
-                                .is_some_and(|vs| vs.contains(x))
-                        }),
-                        Some("int") => matches!(is, Some(Json::Int(_))),
-                        _ => false,
-                    };
-                    if !ok {
-                        return at(
-                            format!("{pp}.while.is"),
-                            "a value of its field (a bool, enum or int field)",
-                        );
-                    }
+                    field_is(w, state, None, &format!("{pp}.while"))?;
                 }
+            }
+            // souls#7921: when it is this role's turn: a state field and its value, the shape a part's `while` has;
+            // `is` left out, an enum field one of whose values is the role's own name. Only its shape is checked here:
+            // the world publishes the field, and a member's client reads the turn from it.
+            if let Some(t) = v.get("turn") {
+                field_is(t, state, Some(role), &format!("{p}.turn"))?;
             }
             let pp = format!("{p}.places");
             let Some(pl) = v.get("places").filter(|p| p.obj().is_some()) else {
@@ -1757,6 +1773,50 @@ mod tests {
             Some("kind.invalid"),
             "a section a creator's kind cannot hold is still refused"
         );
+    }
+
+    /// souls#7921: a role's `turn` is a state field and its value, as a part's `while`, or an enum field one of whose
+    /// values is the role's name; anything else is refused by its path.
+    #[test]
+    fn a_roles_turn_is_a_field_and_a_value() {
+        let board = |turn: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:board", "owner": "thing",
+                    "state": {{"side": {{"n": 28, "type": "enum", "values": ["north", "south"], "default": "north", "audience": {{"rule": "everyone"}}}},
+                               "lit": {{"n": 29, "type": "bool", "default": false, "audience": {{"rule": "everyone"}}}}}},
+                    "links": {{"north": {{"n": 1, "from": "soul", "most": 1}}, "south": {{"n": 2, "from": "soul", "most": 1}}}},
+                    "geometry": {{"bounds_mm": [1000, 800, 1000]}},
+                    "forms": {{"wave": {{"who": "anyone", "starts": "act", "needs": [], "steps": [], "effects": []}}}},
+                    "roles": {{"north": {{"need": "required", "turn": {turn}, "places": {{"in": "here", "within_mm": 1500}}}},
+                              "south": {{"need": "required", "places": {{"in": "here", "within_mm": 1500}}}}}}}}"#
+            )
+        };
+        for good in [
+            r#"{"field": "side", "is": "north"}"#,
+            r#"{"field": "side"}"#,
+            r#"{"field": "lit", "is": true}"#,
+        ] {
+            let r = read(board(good).as_bytes(), &|_| false);
+            assert!(r.is_ok(), "{good}: {:?}", r.err());
+        }
+        for (turn, path) in [
+            (r#""side""#, "roles.north.turn"),
+            (r#"{"field": "side", "is": "east"}"#, "roles.north.turn.is"),
+            (r#"{"field": "lit"}"#, "roles.north.turn.is"),
+            (
+                r#"{"field": "colour", "is": "north"}"#,
+                "roles.north.turn.field",
+            ),
+            (
+                r#"{"field": "side", "is": "north", "when": 1}"#,
+                "roles.north.turn.when",
+            ),
+        ] {
+            let why = read(board(turn).as_bytes(), &|_| false)
+                .err()
+                .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()));
+            assert_eq!(why, Some(("kind.invalid", path.to_owned())), "{turn}");
+        }
     }
 
     /// #7307: a record's `from`, `roles` and `howtos` are checked by the format's rules, each fault named by its path.

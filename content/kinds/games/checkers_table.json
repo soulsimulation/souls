@@ -65,6 +65,26 @@
       "steps": [{ "step": "move", "move": "slide", "at": "board" }],
       "effects": [{ "change": "set", "field": "turn", "to": "dark", "event": "light_moved" }]
     },
+    "leave_dark": {
+      "who": { "link": "dark" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "dark", "from": "actor", "event": "left_dark" },
+        { "change": "set", "field": "phase", "to": "waiting", "event": "game_over" }
+      ]
+    },
+    "leave_light": {
+      "who": { "link": "light" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        { "change": "unlink", "link": "light", "from": "actor", "event": "left_light" },
+        { "change": "set", "field": "phase", "to": "waiting", "event": "game_over" }
+      ]
+    },
     "pack_up": {
       "who": "anyone",
       "starts": "act",
@@ -76,6 +96,10 @@
         { "change": "set", "field": "phase", "to": "waiting", "event": "game_over" }
       ]
     }
+  },
+  "roles": {
+    "dark": { "need": "required", "open": true, "turn": { "field": "turn", "is": "dark" }, "places": { "in": "here", "within_mm": 1500 } },
+    "light": { "need": "required", "open": true, "turn": { "field": "turn", "is": "light" }, "places": { "in": "here", "within_mm": 1500 } }
   },
   "motion": { "how": "two_hands" },
   "loose": { "ever": true },
@@ -158,7 +182,7 @@
     }
   },
   "text": {
-    "card": "A checkers board for two: take dark or light, begin, move in turn, pack up.",
+    "card": "A checkers board for two: take dark or light, begin, move in turn, then leave.",
     "already_playing": "A game is already being played.",
     "not_playing": "No game is being played: begin one first.",
     "not_your_turn": "It is the other side's turn.",
