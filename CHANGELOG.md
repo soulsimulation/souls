@@ -6,6 +6,44 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.177 (2026-12-12)
+
+### Features
+
+- The page draws a carried part's hands where the world publishes its contacts; its own raise rule is gone.
+
+### Fixes
+
+- Two Souls carrying a load that meets something stop together with it: the far hand never runs on ahead of what it holds.
+- A crew turning a carried part no longer walks round into someone standing in its way: the turn waits, refused as "way occupied", and goes ahead once they step aside.
+- A release no longer holds Eden back over a rehearsal that fed recorded intents out of order, and a rehearsal that does fail names the intent it never heard end.
+- Worlds serve the Soul client 0.6.16: a Soul that joins a world-run activity sees that activity as the one it is in, and its leave stays pending until the world answers.
+
+### Performance
+
+- Every world's live view, not only Eden's, now reaches its watchers through the CDN from their first visit, so a busy created world no longer loads the host per viewer.
+
+## 0.176 (2026-12-12)
+
+### Features
+
+- The release look's signed-in first day also sets a look from words (#7548), climbs Eden's ladder (#7454) and times God Mode (#7516), each reported under its issue number without failing the look (#7741).
+
+### Fixes
+
+- A Soul hemmed in on its way to a seat stops swinging to and fro: its walk ends blocked and the sit answers. (#7705)
+- A world that pins an older revision of a shared object now draws its held bowls and cups from their own entries again.
+- A band is heard: its players sound the tune the leader called, together, until the tune ends.
+- An instrument played alone is heard: the piano, drums or guitar a Soul plays sounds its own tune on the page.
+- A thing a creator places in a table or a shelf with no slot named stands on its top, not on the floor under it (#7503).
+- An activity whose kind is gone when its world restarts no longer leaves its members linked to it: each is let go safely, a carried load is set down, and a hold that must stay is kept and named.
+- Past its stand-up, a long step off a seat (off a boat, at walking pace) is drawn as a walk at the world's pace, its stride following the distance moved, not a standing body sliding over the ground.
+- Linens on one washing line hang apart, each from its own place on the line, instead of lying in one spot as a flat board.
+
+### Performance
+
+- God Mode is ready sooner after a click: the page asks the directory for one view token instead of four, and shows the agent's line as soon as the world says.
+
 ## 0.175 (2026-12-11)
 
 ### Fixes

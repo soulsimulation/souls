@@ -770,3 +770,117 @@ fn released_grip_history_is_not_a_current_holder_of_retained_slotted_geometry() 
     }
     assert_eq!(outcomes, [(12, None), (152, None)]);
 }
+
+/// #6501 point 4: a part placed within a tick (after the controller's tick judged the crew's step on the geometry
+/// `Engine::joint` read, before the engine's tick) never has that step judged twice: the part reaches into the step's
+/// swept band, yet the engine's tick writes the step the controller took (the same step, judged again with the part,
+/// is refused). The controller's next tick reads the part (its ground's version moved on) and holds the crew.
+#[test]
+fn a_part_placed_within_a_tick_is_judged_once_by_the_next_tick_of_the_controller() {
+    use sim::controller::Joint;
+    let mut w = Commands::new(false);
+    w.run(
+        0,
+        Verb::Lift,
+        w.crew,
+        BTreeMap::from([(1, id(3).to_value())]),
+    )
+    .unwrap();
+    w.tick(10_000_000);
+    let held_at = |w: &Commands| w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent();
+    assert_eq!(held_at(&w), Some(w.crew), "lifted");
+    // The controller's tick at `at`: the crew's bodies `dz` south of where they stand, judged together with the load.
+    let step = |w: &mut Commands, at: i64, dz: i64| -> bool {
+        let moved: BTreeMap<Id, sim::mover::Body> = [id(4), id(5)]
+            .into_iter()
+            .map(|b| {
+                let mut m = *w.controller.body(b).unwrap();
+                m.pose.position.z += dz;
+                (b, m)
+            })
+            .collect();
+        let mut joint = w.engine.joint(&w.tree, &w.town.versions);
+        let crews = joint.crews(at);
+        assert_eq!(crews.len(), 1, "one crew");
+        joint.admit(crews[0].0, at, &|b| moved.get(&b).copied())
+    };
+    let crew_z = |w: &Commands| {
+        w.tree
+            .node(w.tree.handle(w.crew).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+            .position
+            .z
+    };
+    let before = crew_z(&w);
+    assert!(step(&mut w, 10_050_000, 100_000), "nothing in its way yet");
+    // Within the same tick: a post 0.4 m wide, 2.4 m tall, across the way 0.05 m beyond the ramp's far side: inside
+    // the band the step just admitted sweeps.
+    let post = Change::Create {
+        node: id(60),
+        kind: full("test:post"),
+        pose: Pose {
+            frame: Frame {
+                node: id(1),
+                slot: None,
+            },
+            position: Vec3::new(0, 0, 575_000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: id(1),
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(
+            sim::ground::scene::F_SOLIDS,
+            Value::Array(vec![Value::Array(
+                [0, 0, 200, 25, 0, 0, 2400].map(Value::Uint).to_vec(),
+            )]),
+        )]),
+    };
+    w.commit(vec![Effect {
+        envelope: Envelope {
+            sequence: w.tree.next(),
+            at: 10_050_000,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: id(1),
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: post,
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    }]);
+    w.town.versions.bump([&id(1)]);
+    w.tick(10_050_000);
+    assert_eq!(held_at(&w), Some(w.crew), "still held");
+    let after = crew_z(&w);
+    assert!(
+        after - before > 50_000,
+        "the step taken is written, not judged again: {before} -> {after}"
+    );
+    assert!(
+        !step(&mut w, 10_050_000, 100_000),
+        "the same step, judged again with the post, is refused"
+    );
+    assert!(
+        !step(&mut w, 10_100_000, 200_000),
+        "the post is read: the crew is held"
+    );
+    w.tick(10_100_000);
+    for k in 1..=60 {
+        w.tick(10_100_000 + k * 50_000);
+    }
+    let ramp = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+    let rest = ramp.place().unwrap().position;
+    assert_eq!(ramp.parent(), Some(id(1)), "set down on the ground");
+    assert!(
+        rest.z < 150_000,
+        "where the crew last had it, short of the post: {rest:?}"
+    );
+}

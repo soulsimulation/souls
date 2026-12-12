@@ -104,8 +104,9 @@ export const JOBS = [
   { name: 'kinds', kind: 'kinds', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/kinds|content\/activities|packages\/form-rules|tools\/entry)\// },
   // tools/playtest's own unit tests (#6669; .github/scripts/playtest-tests.mjs): `pathsOnly`, so only a change under
   // tools/playtest (or the list itself) and the daily full run add it. The slow ones run in playtest-nightly below. It
-  // also runs the media tools' recording tests (MEDIA), which need its ffmpeg, so a change to their folders adds it (#7684).
-  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|tools\/(camera-reel|launch-video|recording-meta|stream)\/|tools\/proof\/clip-meta|\.github\/scripts\/playtest-tests\.mjs$)/ },
+  // also runs the media tools' recording tests (MEDIA), which need its ffmpeg, so a change to their folders adds it (#7684),
+  // and the proof tools' page-reading tests (BROWSER), which need the Chromium it installs (#6497).
+  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|tools\/(camera-reel|launch-video|recording-meta|stream)\/|tools\/proof\/clip-(meta|privacy)|\.github\/scripts\/playtest-tests\.mjs$)/ },
   // The playtest tests over a minute each (NIGHTLY in playtest-tests.mjs): only the daily and manual full runs.
   { name: 'playtest-nightly', kind: 'playtest-nightly', light: true, assets: true, steps: [], fullOnly: true },
   // Engine v2 (#2635, K15 #2637): no gate step (v2/ is scope `none`), picked by its own paths. It builds and tests the

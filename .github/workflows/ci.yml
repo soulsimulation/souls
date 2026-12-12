@@ -429,6 +429,8 @@ jobs:
                 sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
               fi
               ffmpeg -version | head -1 && ffprobe -version | head -1
+              # Playwright's Chromium for the proof tools' tests that read a real page (playtest-tests.mjs BROWSER, #6497).
+              pnpm --filter @souls/web exec playwright install --only-shell chromium
               mapfile -t files < <(node .github/scripts/playtest-tests.mjs ci)
               BRAIN_MODE=fake node --test --test-concurrency=2 "${files[@]}"
               ;;

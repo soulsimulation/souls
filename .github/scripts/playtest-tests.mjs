@@ -21,6 +21,10 @@ export const MEDIA = ['tools/camera-reel/recording-meta.test.mjs', 'tools/launch
   'tools/launch-video/recording-meta.test.mjs', 'tools/proof/clip-meta.test.mjs', 'tools/recording-meta/meta.test.mjs',
   'tools/stream/stream.test.mjs'];
 
+/** The proof tools' tests that read text in a real page (#6497): the playtest job installs Playwright's Chromium, so
+ *  they run there too, and a change to them picks the job (ci-scope.mjs). */
+export const BROWSER = ['tools/proof/clip-privacy.test.mjs'];
+
 /** Every tools/playtest test file, sorted, skipping node_modules. */
 export function playtestTestFiles(root = '.') {
   const out = [];
@@ -36,11 +40,11 @@ export function playtestTestFiles(root = '.') {
   return out.sort();
 }
 
-/** The files one set runs: `ci` (all but NIGHTLY and LEFT_OUT, then MEDIA) or `nightly`. */
+/** The files one set runs: `ci` (all but NIGHTLY and LEFT_OUT, then MEDIA and BROWSER) or `nightly`. */
 export function playtestSet(set, root = '.') {
   const all = playtestTestFiles(root);
   if (set === 'nightly') return all.filter(f => NIGHTLY.includes(f));
-  if (set === 'ci') return [...all.filter(f => !NIGHTLY.includes(f) && !(f in LEFT_OUT)), ...MEDIA];
+  if (set === 'ci') return [...all.filter(f => !NIGHTLY.includes(f) && !(f in LEFT_OUT)), ...MEDIA, ...BROWSER];
   throw Error(`unknown playtest set: ${set}`);
 }
 

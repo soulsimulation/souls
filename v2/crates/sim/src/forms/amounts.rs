@@ -306,6 +306,43 @@ impl View<'_> {
         seen.into_iter().find(|t| self.at(*t) == Some(here))
     }
 
+    /// Every thing slot `slot` of `parent` holds, or is given this tick (#7898: what a slot of several counts).
+    fn holders(&self, parent: Id, slot: u64) -> Vec<Id> {
+        let here = Frame {
+            node: parent,
+            slot: Some(slot),
+        };
+        let mut seen: Vec<Id> = self
+            .tree
+            .handle(parent)
+            .and_then(|h| self.tree.children(h))
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|c| self.tree.node(*c))
+            .filter(|n| n.slot() == Some(slot))
+            .map(|n| n.id())
+            .collect();
+        for e in self.out {
+            match &e.body {
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) if pose.frame == here => {
+                    seen.push(*node);
+                }
+                Body::Changes(cs) => seen.extend(cs.iter().filter_map(|c| match &c.change {
+                    Change::Create { node, pose, .. } if pose.frame == here => Some(*node),
+                    _ => None,
+                })),
+                _ => {}
+            }
+        }
+        let mut out: Vec<Id> = Vec::new();
+        for t in seen {
+            if !out.contains(&t) && self.at(t) == Some(here) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
     /// A node's kind (a thing made this tick has the kind its create names).
     fn kind(&self, node: Id) -> Option<Name> {
         let made = self.changes().find_map(|c| match c {
@@ -417,6 +454,9 @@ pub(crate) struct Cx<'a> {
     /// Whether the body, where it stands now, is within a form's reach of a thing (the world's geometry,
     /// [`crate::host::Geometry::within_reach`]); `None` where it is not measured.
     pub within_reach: &'a dyn Fn(Id) -> Option<bool>,
+    /// Whether the world holds slot `slot` of a thing as a seat (#7898: a body's place, [`crate::slots::Slots`]): no
+    /// thing is put or made into one.
+    pub body_place: &'a dyn Fn(Id, u64) -> bool,
 }
 
 fn set(node: Id, field: u64, to: i64, by: Option<i64>) -> Entry {
@@ -606,18 +646,70 @@ impl Cx<'_> {
     }
 
     /// Slot `slot` of `node` (the form's node, or another thing a slot argument names, E14), refused `slot-occupied`
-    /// when something is in it.
+    /// when it holds as many as its slots row's `most` (else one), the rule the auditor's `slot-over-full` reads
+    /// (`ground::scene::slot_most`, #7898).
     fn free_slot(&self, node: Id, slot: u64) -> R<Frame> {
-        match self.view.occupant(node, slot) {
-            Some(t) => refuse(
+        // #7898: a slot the world holds as a seat is a body's place, never a thing's, whatever its `most`
+        if (self.body_place)(node, slot) {
+            return refuse(
                 "slot-occupied",
-                format!("slot {slot} of {} holds {}", show(node), show(t)),
-            ),
-            None => Ok(Frame {
-                node,
-                slot: Some(slot),
-            }),
+                format!(
+                    "slot {slot} of {} is a body's place: it holds bodies, not things",
+                    show(node)
+                ),
+            );
         }
+        let most = self
+            .view
+            .field(node, crate::ground::scene::F_SLOTS)
+            .and_then(|v| crate::ground::scene::slot_most(&v, slot))
+            .map_or(1, |m| usize::try_from(m).unwrap_or(usize::MAX))
+            .max(1);
+        let held = self.view.holders(node, slot);
+        if held.len() >= most {
+            let names: Vec<String> = held.iter().map(|t| show(*t)).collect();
+            return refuse(
+                "slot-occupied",
+                format!(
+                    "slot {slot} of {} holds {} (most {most})",
+                    show(node),
+                    names.join(" and ")
+                ),
+            );
+        }
+        Ok(Frame {
+            node,
+            slot: Some(slot),
+        })
+    }
+
+    /// Where a thing goes in slot `slot` of `into`, for a put and a make alike (#7748, #7898): a slot whose row names
+    /// places or hangs what it holds takes it at its first free place (`slot_spot`), with its pose there; every place
+    /// taken is `slot-occupied`. Any other slot takes it at its point while it holds fewer than its `most`
+    /// ([`Cx::free_slot`]), with no pose of its own (`None`).
+    fn slot_place(&self, into: Id, slot: u64) -> R<(Frame, Option<(Vec3, Quat)>)> {
+        let slots = self.view.field(into, crate::ground::scene::F_SLOTS);
+        let Some(v) = slots.filter(|v| crate::ground::scene::slot_has_places(v, slot)) else {
+            return Ok((self.free_slot(into, slot)?, None));
+        };
+        let taken = self.view.taken_in(into, slot);
+        let room = crate::ground::scene::slot_spots(&v, slot).map_or(0, |(spots, _)| spots.len());
+        let spot = (taken.len() < room)
+            .then(|| crate::ground::scene::slot_spot(&v, slot, &taken))
+            .flatten();
+        let Some(spot) = spot else {
+            return refuse(
+                "slot-occupied",
+                format!("every place of slot {slot} of {} is taken", show(into)),
+            );
+        };
+        Ok((
+            Frame {
+                node: into,
+                slot: Some(slot),
+            },
+            Some(spot),
+        ))
     }
 
     fn transfer(&self, m: &mut Minter, thing: Id, to: Frame) -> R<Vec<Entry>> {
@@ -821,12 +913,15 @@ impl Cx<'_> {
                 into,
                 set: inits,
             } => {
-                let frame = match into {
-                    Place::Hand => self.free_hand()?,
-                    Place::Slot(s) => self.free_slot(self.node, *s)?,
+                // #7898: made into a slot, it goes where a put would put it (`slot_place`): a place of a slot that
+                // names places, else the slot's point.
+                let (frame, spot) = match into {
+                    Place::Hand => (self.free_hand()?, None),
+                    Place::Slot(s) => self.slot_place(self.node, *s)?,
                     // Placed by the world off the clock ([`Cx::made_here`]): never worked out here.
                     Place::Here => return refuse("effect-not-built", "create here with no place"),
                 };
+                let (position, orientation) = spot.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
                 // The fields its `create` sets (#4104), each read against the made kind's own before any id is
                 // minted: one refused, nothing is made.
                 let inits = inits
@@ -859,8 +954,8 @@ impl Cx<'_> {
                             kind: kind.clone(),
                             pose: Pose {
                                 frame,
-                                position: Vec3::ZERO,
-                                orientation: Quat::IDENTITY,
+                                position,
+                                orientation,
                                 support: Support::Slot,
                             },
                             audience: Audience::Everyone,
@@ -963,32 +1058,15 @@ impl Cx<'_> {
                 }
                 self.not_in_use(thing)?;
                 self.not_fixed_unjudged(thing, into, *slot)?;
-                // #7748: a slot whose row names places or hangs what it holds takes the thing at its first free
-                // place, as a creator's place and a seeded holder do (`slot_spot`); as many holders as places, or
-                // none free, is `slot-occupied`. Any other slot keeps its one occupant (`free_slot`).
-                let slots = self.view.field(into, crate::ground::scene::F_SLOTS);
-                match slots.filter(|v| crate::ground::scene::slot_has_places(v, *slot)) {
-                    Some(v) => {
-                        let taken = self.view.taken_in(into, *slot);
-                        let room = crate::ground::scene::slot_spots(&v, *slot)
-                            .map_or(0, |(spots, _)| spots.len());
-                        let spot = (taken.len() < room)
-                            .then(|| crate::ground::scene::slot_spot(&v, *slot, &taken))
-                            .flatten();
-                        let Some((position, orientation)) = spot else {
-                            return refuse(
-                                "slot-occupied",
-                                format!("every place of slot {slot} of {} is taken", show(into)),
-                            );
-                        };
+                // #7748: at the slot's first free place when its row names places or hangs what it holds, else at
+                // its point while it holds fewer than its `most` (`slot_place`).
+                match self.slot_place(into, *slot)? {
+                    (frame, Some((position, orientation))) => {
                         let Some(header) = self.header else {
                             return refuse("zone-unknown", "a transfer needs the zone's header");
                         };
                         let pose = Pose {
-                            frame: Frame {
-                                node: into,
-                                slot: Some(*slot),
-                            },
+                            frame,
                             position,
                             orientation,
                             support: Support::Slot,
@@ -998,10 +1076,7 @@ impl Cx<'_> {
                                 .to_vec(),
                         )
                     }
-                    None => {
-                        let to = self.free_slot(into, *slot)?;
-                        self.transfer(m, thing, to)
-                    }
+                    (to, None) => self.transfer(m, thing, to),
                 }
             }
             Bound::Link {

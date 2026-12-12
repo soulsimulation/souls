@@ -322,16 +322,17 @@ function withRouteOnly(fence, bindings, edge, site) {
 export const SITE_FIELDS = ['streamOriginDefault', 'routeOnlyWorlds'];
 /** #6530: the binding file's site-wide settings, at its top level (beside `worlds`, or on the one world's binding):
  *  `streamOriginDefault`, the stream CDN every routed world's page reads from unless its own binding says otherwise
- *  (`v2StreamOrigin`: another origin, or `false` for its own); and `routeOnlyWorlds`, `{ <slug>: { v2StreamOrigin } }`,
+ *  (`v2StreamOrigin`: another origin, or `false` for its own), or `false`: none, the owner's off, which a release keeps
+ *  (release.sh `stream binding` sets the CDN only on a file with no `streamOriginDefault`); and `routeOnlyWorlds`, `{ <slug>: { v2StreamOrigin } }`,
  *  the same per-world switch for a world no binding binds (a created world). */
 function siteOf(binding) {
   const { streamOriginDefault, routeOnlyWorlds } = binding ?? {};
   const switchOk = (v) => v === undefined || v === false || httpsOrigin(v);
-  if (streamOriginDefault !== undefined && !httpsOrigin(streamOriginDefault)) throw Error('cutover.binding-invalid');
+  if (streamOriginDefault !== undefined && streamOriginDefault !== false && !httpsOrigin(streamOriginDefault)) throw Error('cutover.binding-invalid');
   if (routeOnlyWorlds !== undefined && (!routeOnlyWorlds || typeof routeOnlyWorlds !== 'object' || Array.isArray(routeOnlyWorlds)
       || Object.entries(routeOnlyWorlds).some(([slug, w]) => !/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) || !w || typeof w !== 'object' || Array.isArray(w)
         || Object.keys(w).some((k) => k !== 'v2StreamOrigin') || !switchOk(w.v2StreamOrigin)))) throw Error('cutover.binding-invalid');
-  return { streamOriginDefault: streamOriginDefault ?? null, routeOnlyWorlds: routeOnlyWorlds ?? {} };
+  return { streamOriginDefault: streamOriginDefault || null, routeOnlyWorlds: routeOnlyWorlds ?? {} };
 }
 
 function fenceOf(binding, edge) {

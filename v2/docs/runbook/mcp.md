@@ -11,7 +11,11 @@ but `eden_stop`'s says what waits for the Soul (`{"waiting": {"messages": n}}`).
 
 It is also the limited mode for plain chat apps (recipe G of [the automation contract](../automation-contract.md)):
 a chat app given only the address signs in by OAuth (`v2/client/src/mcp/oauth.mjs`), and the owner approves the Soul
-once on the directory's pairing page. Nothing runs between the owner's turns.
+once on the directory's pairing page. Nothing runs between the owner's turns. One screen (#7891): the sign-in's GET
+asks the directory at once and sends the browser to `/pair?code=…&return=…` with a cookie naming the code
+(`__Host-souls-pair-<code>`); on that browser `/pair` shows the world, the Soul's name (or one of the owner's Souls
+there) and one button, and goes back to the sign-in, which hands the app its code. So the connector and `/pair` must
+share one origin, as on soul.game; anywhere else (another browser, device or origin) `/pair` shows the code to match.
 
 ## Running it
 
