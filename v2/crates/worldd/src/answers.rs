@@ -1061,6 +1061,8 @@ pub struct Config {
     pub views: bool,
     /// Nodes the auditor checks a tick (K11).
     pub audit: usize,
+    /// The auditor's lines queued for its printer at most ([`AUDIT_LINES`]; a test shortens it to see lines dropped).
+    pub audit_lines: usize,
     /// #5378: how long a Soul's client is away before it is gone ([`crate::away::GONE_AFTER`]; a test world shortens
     /// it).
     pub gone_after: Micros,
@@ -1403,6 +1405,7 @@ impl Config {
             restoring: None,
             views: false,
             audit: 64,
+            audit_lines: AUDIT_LINES,
             gone_after: crate::away::GONE_AFTER,
             roots: None,
             measures: true,
@@ -8877,8 +8880,9 @@ fn print_audit(faults: Receiver<Counted>) {
         if dropped > said {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "worldd: audit: {} fault lines dropped while the printer was behind ({dropped} in all, {AUDIT_LINES} queued at most)",
-                dropped - said
+                "worldd: audit: {} fault lines dropped while the printer was behind ({dropped} in all, {} queued at most)",
+                dropped - said,
+                AUDIT.limit_now()
             );
             said = dropped;
         }
@@ -9556,10 +9560,9 @@ pub fn start<S: Storage + 'static>(
     // souls#7956: timers a checkpoint carried on nodes since gone (a restart once left their index empty, so a later
     // remove left them behind) are cleared once, named, as the world starts; the audit then finds none.
     let orphans = world.clear_orphan_timers();
-    if let Some((timer, node)) = orphans.first() {
+    for (timer, node) in &orphans {
         eprintln!(
-            "worldd: timer-orphan-cleared: {} timers on nodes not in the zone, cleared as the world starts (first: timer {} on {})",
-            orphans.len(),
+            "worldd: timer-orphan-cleared: timer {} on {}, a node not in the zone, cleared as the world starts",
             replica::world_model::show(*timer),
             replica::world_model::show(*node)
         );
@@ -9971,7 +9974,8 @@ pub fn start<S: Storage + 'static>(
             }
         })
         .map_err(io)?;
-    let (audit_out, audit_in) = sync_channel(AUDIT_LINES);
+    let (audit_out, audit_in) = sync_channel(cfg.audit_lines);
+    AUDIT.limit(cfg.audit_lines);
     thread::Builder::new()
         .name("audit".into())
         .spawn(move || print_audit(audit_in))

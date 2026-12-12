@@ -30,20 +30,33 @@ pub struct Fault {
     pub detail: String,
 }
 
-/// souls#7956: one fault name's faults in one pass: how many, and the first found. A fault that stands (Eden's
-/// orphan timers) is said once a pass as one counted line, never one line per node per pass.
+/// The nodes a [`Counted`] line names besides its first: a new fault under a name that stands shows among them.
+pub const SAMPLES: usize = 2;
+
+/// souls#7956: one fault name's faults in one pass: how many, the first found, and the nodes of the next
+/// [`SAMPLES`]. A fault that stands (Eden's orphan timers) is said once a pass as one counted line, never one line per
+/// node per pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Counted {
     pub count: u64,
     pub first: Fault,
+    pub also: Vec<Id>,
 }
 
 impl std::fmt::Display for Counted {
-    /// The first fault as it always printed (`Fault { … }`), and with more than one, how many this pass.
+    /// The first fault as it always printed (`Fault { … }`), and with more than one, how many this pass and the
+    /// sampled nodes after the first.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:?}", self.first)?;
         if self.count > 1 {
-            write!(f, " ({} {} this pass)", self.count, self.first.name)?;
+            let also: Vec<String> = self.also.iter().map(|n| show(*n)).collect();
+            write!(
+                f,
+                " ({} {} this pass; also on {})",
+                self.count,
+                self.first.name,
+                also.join(", ")
+            )?;
         }
         Ok(())
     }
@@ -62,10 +75,16 @@ impl Tally {
         for f in faults {
             self.by_name
                 .entry(f.name)
-                .and_modify(|c| c.count += 1)
+                .and_modify(|c| {
+                    c.count += 1;
+                    if c.also.len() < SAMPLES {
+                        c.also.push(f.node);
+                    }
+                })
                 .or_insert_with(|| Counted {
                     count: 1,
                     first: f.clone(),
+                    also: Vec::new(),
                 });
         }
     }
