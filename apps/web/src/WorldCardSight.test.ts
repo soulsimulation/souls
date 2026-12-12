@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CARD_SIGHT, cardLook, fadeCard, type CardSight } from './WorldCardSight.ts';
+import { CARD_SIGHT, cardLook, cardRevealed, fadeCard, type CardSight } from './WorldCardSight.ts';
 
 // #2195: name cards show selectively. A ground camera ~1.7 m up, focused ~10 m ahead.
 const ground = (o: Partial<CardSight> = {}): CardSight => ({ mine: false, revealed: false, state: 'awake', distance: 8, height: 1.7, depth: 8, focusDepth: 10, occluded: false, ...o });
@@ -73,4 +73,20 @@ test('fadeCard eases toward its target and settles', () => {
   assert.equal(o, 1, 'settles within half a second');
   assert.equal(fadeCard(Number.NaN, 0.4, 1 / 60), 0.4);
   assert.equal(fadeCard(0.5, 1, 0), 0.5);
+});
+
+test('#7966: after Follow is left for Broadcast, the still-selected Soul\'s card shows only where its body is in view', () => {
+  const followed = { selected: true, grouped: false, hovered: false };
+  assert.equal(cardRevealed({ ...followed, broadcast: false }), true, 'while it is followed (or the camera is free) the selection reveals it');
+  const back = cardRevealed({ ...followed, broadcast: true });
+  assert.equal(back, false, 'in Broadcast the selection no longer reveals it');
+  // behind a roof terrace or another body, or far below an aerial shot: hidden, as any Soul's
+  assert.equal(cardLook(ground({ revealed: back, occluded: true })).opacity, 0);
+  assert.equal(cardLook(sky({ revealed: back, occluded: true })).opacity, 0);
+  assert.equal(cardLook(ground({ revealed: back, distance: 60, depth: 60, focusDepth: 20 })).opacity, 0);
+  // in view and near: shown at its own place, as another owner's Soul is
+  assert.equal(cardLook(ground({ revealed: back })).opacity, CARD_SIGHT.other);
+  // a hover and the group selection still reveal it in Broadcast
+  assert.equal(cardRevealed({ ...followed, hovered: true, broadcast: true }), true);
+  assert.equal(cardRevealed({ selected: false, grouped: true, hovered: false, broadcast: true }), true);
 });

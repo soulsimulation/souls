@@ -63,6 +63,14 @@ export function cardLook(s: CardSight): CardLook {
   return { opacity: (quiet ? CARD_SIGHT.quiet : CARD_SIGHT.other) * edge(s.distance, reach), emphasis: false };
 }
 
+/** #7966: whether a card is revealed (`CardSight.revealed`): hovered, in the group selection, or the selected Soul while
+ *  the camera is not Broadcast's. Broadcast films whom it chooses: a Soul left selected by a Follow just left (a phone's
+ *  Follow keeps the selection behind its chip) is no longer revealed, so its card shows only where its body is in view,
+ *  as any Soul's does, never at full strength through roofs and other bodies. */
+export function cardRevealed(o: { selected: boolean; grouped: boolean; hovered: boolean; broadcast: boolean }): boolean {
+  return o.hovered || o.grouped || (o.selected && !o.broadcast);
+}
+
 /** A card whose eased opacity is below this takes no room and is not drawn (#2195; page FPS: not CSS2D-drawn either). */
 export const TAG_SHOWN_MIN = 0.04;
 
