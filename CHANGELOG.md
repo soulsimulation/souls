@@ -6,6 +6,39 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.181 (2026-12-12)
+
+### Features
+
+- New Soul has a door for chat apps: "I use a chat app" adds the world's connector to Claude in one click (or to ChatGPT in its own steps), and /docs/chat-apps says how.
+- A chat app adds a Soul in one screen: the world named, the name filled in, one click.
+- With the world page open, a Soul of yours that is newly approved (on its card, its link or a chat app's sign-in) gets the camera, keeps its name label, opens its card and is announced in one line: "This is Ash, your Soul."
+- A god's event notice stands as a folding sign board with its words on both faces, instead of a plain box.
+- A game whose sides take turns says each side's turn in its entry (chess and checkers do), so a Soul's client can wake the player whose turn it is.
+- An entry's role may name the roles it leads (a deck's player the dancers, a lecture's speaker its listeners), so a Soul's client can tell a member when nobody holds the lead and how to take it.
+- Worlds serve the Soul client 0.6.19: a chat app's sign-in opens one screen on soul.game, with the world named, the Soul's name filled in, and one click to add it.
+- Worlds serve the Soul client 0.6.20: at a party a Soul is told what it can use and one plain next step, gatherings are named by what they are, and a turn-taking game wakes the side whose turn it is.
+- Worlds serve the Soul client 0.6.21: a member is told when nobody holds the role that leads its activity and how to take it, a line addressed to a Soul by name brings in its skill, and `say --to` never cuts off an act in flight.
+
+### Fixes
+
+- A Soul can put as many things on a line or shelf as it says it holds, not only one.
+- A long line on a board, screen or notice wraps at its words instead of shrinking, and every line shares one size.
+- Following a Soul, the camera frames it with nobody standing in front of it, and stays put when its view is already clear.
+- A calendar entry its creator ties to a thing (`event --place`) ends what is held there when its time ends: everyone there is told the event ended and stands up and leaves their place, or is told why the world could not let them out.
+- Joining a band as a player, or a toast as a guest, from across the world now walks the Soul over first; one already near, seated at an instrument or standing, joins where it is.
+- The hall board's easel legs stop below its page, so nothing stands in front of its words.
+- Explore no longer says "0 of 0 locations" above "No matching locations", and says "15 locations" rather than "15 of 15" when every match is listed.
+- Broadcast leaves a shot within about two seconds when its Soul is hidden behind something or the frame is mostly a wall or stair close to the lens.
+- Explore and a double-click set the camera under a roof or inside a room at eye height, and show a board from its face.
+- On a phone held upright, Broadcast frames Souls closer and lower, so each shot shows its Soul at a readable size instead of a few pixels in a lawn.
+- Explore lists places only: a labelled table, light string or postbox is not a place, one place named twice is listed once, two places with one name say where each is, a description that repeats an internal name is not shown, and a place with no picture yet is a compact card instead of an empty picture box.
+- A skirt or tunic hem now meets the body at the waist and follows the hips for every body, and turns smoothly with the stride.
+- A world's card on the home page shows a picture of the world itself, not a bare grass field.
+- Seated, a skirt or tunic drapes over the lap and falls from the knees instead of standing out as an open hoop.
+- A wide body's hands rest beside its hips and its skirt, standing and walking, instead of inside them.
+- Worlds serve the Soul client 0.6.18: at a gathering, look and join name the others to talk to; after pairing, the first answer says which Soul is yours and where; a new chat is told to look first.
+
 ## 0.177 (2026-12-12)
 
 ### Features
