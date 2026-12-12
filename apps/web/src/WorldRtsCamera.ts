@@ -26,7 +26,9 @@ export type RtsOptions = {
   /** #893: a flyTo glide (double-click, double-tap, ground tap) reached its point. */
   arrived?: () => void;
   /** Subject centre and enclosing world-space radius, never a requested camera distance. */
-  focusAt?:(x:number,y:number)=>{center:THREE.Vector3;radius:number}|null;
+  /** #7925: `shot`, where to stand for it when that is not the usual approach: under its roof (a cut, never through a
+   *  wall or roof), or on its front side (a glide). */
+  focusAt?:(x:number,y:number)=>{center:THREE.Vector3;radius:number;shot?:{p:readonly number[];target:readonly number[];how:string}}|null;
   /** C1: the world's ground rectangle [x0, z0, x1, z1] (far zoom limit, pivot bounds); null when unknown. */
   extent?: () => readonly [number, number, number, number] | null;
   /** C1: Home or H: back to the overview ("see everything"). */
@@ -386,7 +388,7 @@ export class WorldRtsCamera {
   /** Double-click: fly to what is under the pointer and make it the pivot. */
   flyToPointer(e: { clientX: number; clientY: number }) {
     if (this.enabledNow() === false) return;
-    const focus=this.o.focusAt?.(e.clientX,e.clientY);if(focus){this.o.takeOver();this.frameSubject(focus.center,focus.radius);return;}
+    const focus=this.o.focusAt?.(e.clientX,e.clientY);if(focus){this.o.takeOver();if(focus.shot)this.flyToShot(new THREE.Vector3(...focus.shot.p),new THREE.Vector3(...focus.shot.target),focus.shot.how==='under');else this.frameSubject(focus.center,focus.radius);return;}
     const point = this.pickPoint(e.clientX, e.clientY);
     if (!point) return;
     this.o.takeOver();
@@ -406,6 +408,12 @@ export class WorldRtsCamera {
     const vfov=this.camera.fov*Math.PI/180,hfov=2*Math.atan(Math.tan(vfov/2)*this.camera.aspect);
     const half=Math.max(.05,Math.min(vfov,hfov)/2),radius=Number.isFinite(boundingRadius)?Math.max(.1,boundingRadius):1;
     this.flyTo(center,Math.max(6,radius/Math.sin(half)*1.15));
+  }
+  /** #7925: to this eye, looking at `target` (place-shot.ts); `cut`: there at once (an eye under a roof or in a room is
+   *  never glided to through it). */
+  flyToShot(eye:THREE.Vector3,target:THREE.Vector3,cut=false){
+    this.adopt();this.look={yaw:0,pitch:0};this.lookBlend=null;
+    this.flight={fromT:cut?target.clone():this.pivot.clone(),toT:target.clone(),fromP:cut?eye.clone():this.camera.position.clone(),toP:eye.clone(),t:0};this.markerAge=0;
   }
   flyTo(point: THREE.Vector3,cameraDistance?:number) {
     this.adopt();const offset = this.camera.position.clone().sub(this.pivot);this.look={yaw:0,pitch:0};this.lookBlend=null;
