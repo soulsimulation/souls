@@ -8,7 +8,7 @@
 //   no depth: a facade filling the frame);
 // - `none` (#7964): no Soul is in view: none spans EMPTY.least of the frame's height inside it and in clear sight (a
 //   high wide over empty ground, a view of a place nobody is in);
-// - `cover` (#7980): the shot is of Souls and a quarter or more of the frame is solid between the lens and its lead, in
+// - `cover` (#7980): the shot is of Souls and a sixth or more of the frame is solid between the lens and its lead, in
 //   the nearer part of the way and facing the lens (an open door, a post, a cabinet beside the Soul): the planner is
 //   asked for another place for the same subject (BroadcastStage.screened), and the shot is left if it is still
 //   covered EMPTY.screen s on.
@@ -21,8 +21,8 @@
 // a kind: it reads depths, lines and where the Souls are.
 // `?empty=keep` measures without leaving (the before arm of a capture).
 
-/** The depth grid (NDC across and up), 7 by 5 over the frame (#7980: fine enough to tell a quarter of it). */
-export const EMPTY_GRID: readonly (readonly [number, number])[] = [-.8, -.4, 0, .4, .8].flatMap(y => [-.86, -.57, -.29, 0, .29, .57, .86].map(x => [x, y] as const));
+/** The depth grid (NDC across and up), 9 by 7 over the frame (#7980: fine enough to tell a sixth of it). */
+export const EMPTY_GRID: readonly (readonly [number, number])[] = [-.86, -.57, -.29, 0, .29, .57, .86].flatMap(y => [-.89, -.67, -.44, -.22, 0, .22, .44, .67, .89].map(x => [x, y] as const));
 export const EMPTY = {
   /** A surface nearer than this (m), and nearer than `short` of the distance to the look point, is in the lens's way. */
   near: 3, short: .75,
@@ -42,8 +42,8 @@ export const EMPTY = {
   clear: .6, look: 4,
   /** #7980: a solid in the nearer `short` of the way to the subject, facing the lens (the cosine of its face to the line
    *  of sight at least `facing`: a side wall met edge on is none), over `cover` of the frame, stands between the lens and
-   *  the subject. */
-  cover: .25, facing: .6,
+   *  the subject (a sixth: an open door beside the Soul, a third of the frame's width, read as one in the showcase). */
+  cover: .15, facing: .6,
   /** #7980: how long a covered shot may stay covered (the planner's time to take another place) before it is left. */
   screen: 3,
 };
