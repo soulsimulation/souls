@@ -271,7 +271,7 @@ pub fn end(b: &mut Bodies, body: Id, reason: &str, now: Micros) {
 /// Walks authorized by joined memberships ([`crate::engine::steps::Walk`]) use the same route and body admission as
 /// sent walks. A refused or short walk remains visibly unfinished; it never pretends the member reached the entry's
 /// place. A member on its place turns to its facing and is placed; its activity's moves begin once all are.
-pub fn member_steps(
+pub(crate) fn member_steps(
     live: &replica::tree::Tree,
     b: &mut Bodies,
     e: &mut crate::engine::Engine,

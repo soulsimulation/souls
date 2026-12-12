@@ -30,6 +30,20 @@ fn a7_members_take_their_places_and_wave_after_join() {
         panic!("other")
     };
     other.iter_mut().find(|(k, _)| k == "most").unwrap().1 = json::Value::Int(1);
+    // The shape's places lie well off where the two members are born (1 m apart), so each walks to its place.
+    let json::Value::Obj(roles) = &mut root.iter_mut().find(|(k, _)| k == "roles").unwrap().1
+    else {
+        panic!("roles")
+    };
+    let json::Value::Obj(role) = &mut roles.iter_mut().find(|(k, _)| k == "other").unwrap().1
+    else {
+        panic!("other role")
+    };
+    let json::Value::Obj(places) = &mut role.iter_mut().find(|(k, _)| k == "places").unwrap().1
+    else {
+        panic!("places")
+    };
+    places.iter_mut().find(|(k, _)| k == "apart_mm").unwrap().1 = json::Value::Int(2400);
 
     std::fs::write(entries.join("wave_together.json"), entry.to_json()).unwrap();
     let w = seed_entries(
