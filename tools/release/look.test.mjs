@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt } from './look.mjs';
+import { movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt, onTheHolds, LIMITS } from './look.mjs';
 
 test('a Soul moves: a step on the ground, or a walk begun; a turn on the spot or a new Soul is not one', () => {
   const a = [{ id: 's1', name: 'Ada', p: [0, 0, 0], doing: 'standing' }];
@@ -98,4 +98,15 @@ test('#7741: an issue check is reported under its issue number, a failed one hid
   assert.match(md, /\| #7516 \| God Mode opens: click to usable, timed \| \*\*FAIL\*\* \| 20 \| warm usable 6990 ms \|/);
   assert.equal(issueLine(rows.slice(0, 1)), null, 'no issue line without issue checks');
   assert.equal(exitCode([...rows, { part: 'first day', step: 'see the Soul', result: 'fail' }]), 1, 'a first-day step still fails the look');
+});
+
+test('#7454: the climb is seen when the drawn feet reach the line\'s first hold, wherever the Soul set out from', () => {
+  // Eden's ladder's first hold is 0.37 m above its floor; a barn floor at 0.1 m puts it at 0.47 m
+  assert.equal(onTheHolds(0.1, 0.47), false, 'at the ladder\'s foot');
+  assert.equal(onTheHolds(0.43, 0.47), true, 'within a tick\'s blend of the first hold');
+  assert.equal(onTheHolds(2.08, 0.47), true, 'at the top');
+  assert.equal(onTheHolds(0.89, 0.47), true, 'seated on the top: drawn from a raised point');
+  assert.equal(onTheHolds(null, 0.47), false, 'not drawn');
+  assert.equal(onTheHolds(1, null), false, 'no line');
+  assert.ok(LIMITS.climbDrawn > 0 && LIMITS.climbDrawn < LIMITS.climb, 'the drawing has its own time after the walk');
 });
