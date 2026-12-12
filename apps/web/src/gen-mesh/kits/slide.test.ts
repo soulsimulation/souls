@@ -86,8 +86,22 @@ test('one sentence alone is a title wrapped over rows, never shrunk to the small
   const sentence = "There's a party tonight in the court: music, a shared meal and dancing";
   const laid = laySlide(slideOf(sentence)!, W, H, measure);
   assert.equal(laid.title.rows.join(' '), sentence, 'the whole sentence, not cut');
-  assert.ok(laid.title.rows.length > 1 && laid.title.rows.length <= SLIDE_LIMITS.titleRows);
+  assert.ok(laid.title.rows.length > 1 && laid.title.rows.length <= SLIDE_LIMITS.rows);
   assert.ok(laid.title.size > 40, `readable: ${laid.title.size}`);
+});
+
+test('a title alone fills a tall face: more rows than over lines, larger, and within the face', () => {
+  const sentence = "There's a party tonight in the court: music, a shared meal and dancing";
+  const tall = { w: 366, h: 512 }; // a standing notice's portrait face
+  const alone = laySlide(slideOf(sentence)!, tall.w, tall.h, measure);
+  const over = laySlide({ title: sentence, lines: ['x'] }, tall.w, tall.h, measure);
+  assert.equal(alone.title.rows.join(' '), sentence);
+  assert.ok(alone.title.rows.length > SLIDE_LIMITS.titleRows, `rows: ${alone.title.rows.length}`);
+  assert.ok(alone.title.rows.length <= SLIDE_LIMITS.rows);
+  assert.ok(alone.title.size > over.title.size, `${alone.title.size} > ${over.title.size}`);
+  assert.ok(alone.title.size >= 40, `reads from afar: ${alone.title.size}`);
+  assert.ok(alone.title.rows.length * alone.title.size * 1.15 <= tall.h - 2 * alone.pad, 'within the face');
+  assert.ok(fits(alone.title.rows, alone.title.size, tall.w - 2 * alone.pad));
 });
 
 test('a mix of short and long lines shares one body size, each line starting its own bullet', () => {

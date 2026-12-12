@@ -78,13 +78,14 @@ function fitLines(lines: string[], o: { largest: number; height: number; rowsMos
 }
 
 /** Where a slide's words go on a canvas `w` × `h` px (#7902): the title wraps, as large as fits (96 px alone, 76 px over
- *  lines), in at most SLIDE_LIMITS.titleRows rows; the body's lines share one size (at most 48 px), each wrapped at
+ *  lines), in at most SLIDE_LIMITS.titleRows rows over lines, or SLIDE_LIMITS.rows and the whole face alone; the body's lines share one size (at most 48 px), each wrapped at
  *  its words under its bullet, in at most SLIDE_LIMITS.rows rows; what does not fit at the smallest size ends in an
  *  ellipsis. */
 export function laySlide(slide: Slide, w: number, h: number, measure: Measure): Laid {
   const pad = Math.round(w * 0.06), room = w - 2 * pad, many = slide.lines.length > 0;
   const titleLead = 1.15, bodyLead = 1 / 0.72;
-  const title = fitLines([slide.title], { largest: many ? 76 : 96, height: many ? h * 0.34 : h - 2 * pad, rowsMost: SLIDE_LIMITS.titleRows,
+  // alone, the title has the whole face: as many rows as the body would (#7902: a one-sentence event reads from afar)
+  const title = fitLines([slide.title], { largest: many ? 76 : 96, height: many ? h * 0.34 : h - 2 * pad, rowsMost: many ? SLIDE_LIMITS.titleRows : SLIDE_LIMITS.rows,
     lead: titleLead, weight: '700', width: () => room, measure });
   const titleRows = title.rows.map((r) => r.text);
   const top = many ? pad + titleRows.length * title.size * titleLead + 36 : h;
