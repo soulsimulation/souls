@@ -105,6 +105,9 @@ export class BroadcastStage {
    *  establish is the planner's wide, from the next frame). */
   begun(now: number): void { if ('begun' in this.programme) this.programme.begun(now); }
   refuse(): void { if ('refuse' in this.programme) this.programme.refuse(); }
+  /** #7980: the shot on screen, seen from `eye`, is covered near the lens (broadcast-empty.ts `cover`): its place, and the
+   *  planner's own place for it, are given up; the planner films the same subject from another. */
+  screened(eye: Vec3): void { if (this.away) return; this.follow.screened(eye); if (this.planned) this.follow.screened(this.planned.eye); }
 
   /** Whether the planner filmed the last frame (false after `leave`). */
   get filming(): boolean { return !this.away; }

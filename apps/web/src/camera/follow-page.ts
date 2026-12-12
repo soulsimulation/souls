@@ -351,6 +351,8 @@ export class NewFollow {
   /** C21 fix round: a cut Broadcast showed `ago` seconds before this frame (its one cut clock): the planner's own cuts
    *  keep their spacing from it (planner.ts `noteCut`). */
   noteCut(ago: number): void { this.planner.noteCut(this.t - Math.max(0, ago)); }
+  /** #7980: the view from `eye` is covered near the lens: the planner takes the subject from elsewhere. */
+  screened(eye: Vec3): void { this.planner.screened(this.t, eye); }
 
   /** C21: a scene's turn (Broadcast) has no ride bounds and no room goal (`subject` sets both as a side effect). */
   asScene(): void { this.space.own = []; this.interior.goal = null; }

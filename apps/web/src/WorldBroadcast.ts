@@ -438,7 +438,12 @@ export class WorldBroadcast {
     const [depths, lead, souls] = !rays ? [[], null, framed.length > 0] as const : this.rendered.drawn(() => [this.rendered.depths(pose, aspect, EMPTY_GRID, far),
       !id ? null : !!e && !!head && inFrame(pose, aspect, head) && sighted(id, e), framed.slice(0, EMPTY.look).some(f => sighted(f.x, f.b))] as const);
     const look = Math.hypot(pose.target[0] - pose.position[0], pose.target[1] - pose.position[1], pose.target[2] - pose.position[2]);
-    const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls);
+    // (#7980: what stands between the lens and the subject is measured against the subject's own distance)
+    const subject = e ? Math.hypot(e.p[0] - pose.position[0], e.p[1] + tall(e) * .6 - pose.position[1], e.p[2] - pose.position[2]) : look;
+    const why: EmptyWhy | null = emptyWhy(depths, look, lead, souls, subject);
+    // #7980: a shot of the planner's covered near the lens: the planner is asked for another place for the same subject
+    // at once (the shot is left below if it is still covered EMPTY.hold s on)
+    if (why === 'cover' && framing.path === 'planner' && emptyMode() !== 'keep') this.stage?.screened?.([pose.position[0], pose.position[1], pose.position[2]]);
     const log = ((globalThis as unknown as { __soulsBroadcastEmpty?: { t: number; key: string; why: string }[] }).__soulsBroadcastEmpty ??= []);
     log.push({ t: Date.now() / 1000, key: framing.key, why: why ?? '' }); if (log.length > 4000) log.shift();
     if (!this.empty.update(now, framing.key, why) || emptyMode() === 'keep') return;
