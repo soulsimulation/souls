@@ -503,7 +503,11 @@ impl Commands {
         self.flush();
         std::mem::take(&mut self.parts)
     }
-    fn commit(&mut self, out: Vec<Effect>) {
+    fn commit(&mut self, mut out: Vec<Effect>) {
+        // Numbered from the tree's next, as the clock numbers a tick's entries (several acts' entries in one part).
+        for (k, e) in out.iter_mut().enumerate() {
+            e.envelope.sequence = self.tree.next() + k as u64;
+        }
         if !out.is_empty() {
             let p = Part::read(
                 &encode(&Value::Map(BTreeMap::from([
