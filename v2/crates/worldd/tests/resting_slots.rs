@@ -19,12 +19,12 @@ use worldd::engine::{Engine, thing_slot_rows};
 
 /// A line between two posts: a slot for things 1.5 m up, and a seat (a body slot) at its foot.
 fn line() -> Json {
-    json::parse(r#"{"format":"souls-entry/1","kind":"test:line","owner":"thing","geometry":{"bounds_mm":[3600,1900,50]},"slots":{"bench":{"admits":"body","at_mm":[0,450,0]},"line":{"admits":"thing","kinds":["test:cloth"],"most":3,"at_mm":[0,1500,0],"places_mm":[[-600,1500,0],[0,1500,0],[600,1500,0]]}},"motion":{"how":"fixed"}}"#).unwrap()
+    json::parse(r#"{"format":"souls-entry/1","kind":"test:line","owner":"thing","geometry":{"bounds_mm":[3600,1900,50]},"slots":{"bench":{"admits":"body","at_mm":[0,450,0]},"line":{"admits":"thing","kinds":["test:cloth"],"most":3,"at_mm":[0,1500,0]}},"motion":{"how":"fixed"}}"#).unwrap()
 }
 
 /// A shelf on a wall: two places for things, 1.2 m and 1.6 m up (not a line: the rule is any raised slot's).
 fn shelf() -> Json {
-    json::parse(r#"{"format":"souls-entry/1","kind":"test:shelf","owner":"thing","geometry":{"bounds_mm":[900,1800,300]},"slots":{"lower":{"admits":"thing","at_mm":[0,1200,0]},"upper":{"admits":"thing","at_mm":[0,1600,0],"yaw_mdeg":90000,"most":2,"places_mm":[[-200,1600,0],[200,1600,0]]}},"motion":{"how":"fixed"}}"#).unwrap()
+    json::parse(r#"{"format":"souls-entry/1","kind":"test:shelf","owner":"thing","geometry":{"bounds_mm":[900,1800,300]},"slots":{"lower":{"admits":"thing","at_mm":[0,1200,0]},"upper":{"admits":"thing","at_mm":[0,1600,0],"yaw_mdeg":90000,"most":2}},"motion":{"how":"fixed"}}"#).unwrap()
 }
 
 fn cloth() -> Json {
@@ -221,23 +221,13 @@ fn a_line_seeded_without_points_holds_its_linen_on_the_line_after_the_start() {
             _ => Vec::new(),
         })
         .collect();
-    // Every slot's row, as a creator's place writes them: the bench (a body slot, numbered 1) and the line (2), with
-    // the line's three places (#7748: no hang, then each place, mm).
-    let n = |v: i64| match u64::try_from(v) {
-        Ok(u) => Value::Uint(u),
-        Err(_) => Value::Nint(v.unsigned_abs() - 1),
-    };
-    let line_row = [
-        2, 0, 1500, 0, 0, 3, 0, 0, -600, 1500, 0, 0, 1500, 0, 600, 1500, 0,
-    ];
+    // Every slot's row, as a creator's place writes them: the bench (a body slot, numbered 1) and the line (2).
+    let row = |v: [u64; 6]| Value::Array(v.map(Value::Uint).to_vec());
     assert_eq!(
         set,
         vec![(
             line_id,
-            Value::Array(vec![
-                Value::Array([1, 0, 450, 0, 0, 1].map(n).to_vec()),
-                Value::Array(line_row.map(n).to_vec())
-            ])
+            Value::Array(vec![row([1, 0, 450, 0, 0, 1]), row([2, 0, 1500, 0, 0, 3])])
         )]
     );
     let mut after = tree.frozen();
@@ -263,14 +253,7 @@ fn a_shelf_gives_each_raised_place_its_point_and_turn() {
         thing_slot_rows(&shelf()),
         Some(Value::Array(vec![
             Value::Array([1, 0, 1200, 0, 0, 1].map(Value::Uint).to_vec()),
-            Value::Array(
-                [2, 0, 1600, 0, 90_000, 2, 0, 0]
-                    .into_iter()
-                    .map(Value::Uint)
-                    .chain([Value::Nint(199), Value::Uint(1600), Value::Uint(0)])
-                    .chain([200, 1600, 0].map(Value::Uint))
-                    .collect()
-            ),
+            Value::Array([2, 0, 1600, 0, 90_000, 2].map(Value::Uint).to_vec()),
         ]))
     );
     let (tree, header, engine, shelf_id, book) = world(shelf(), 2, None);
@@ -426,5 +409,30 @@ fn a_body_seated_in_a_long_row_is_not_moved_at_start() {
             .iter()
             .all(|e| e.envelope.node != sitter),
         "the seated body keeps its place"
+    );
+}
+
+/// #7748 (review): the new place rules bind a new definition only. A record stored before them (a thing slot of
+/// several at one point, as the line here) keeps its bytes and is still found by the loader and the form runner, while
+/// the same record sent as a new definition is refused by name.
+#[test]
+fn a_kind_stored_before_the_place_rules_is_still_found_and_only_a_new_one_is_refused() {
+    let (tree, ..) = world(line(), 2, None);
+    let full = defined::read(line().to_json().as_bytes(), &|_| false)
+        .unwrap()
+        .full;
+    assert!(
+        defined::kinds_in(&tree).contains_key(&full),
+        "the loader finds it"
+    );
+    assert!(
+        defined::entry_named(&tree, &full).is_some(),
+        "the form runner reads it"
+    );
+    assert_eq!(
+        defined::read_new(line().to_json().as_bytes(), &|_| false)
+            .err()
+            .map(|e| e.0),
+        Some("kind.slot-one-point")
     );
 }

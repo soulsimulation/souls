@@ -10354,7 +10354,7 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
             name: "kind.invalid",
             detail,
         };
-        let d = defined::read(b, &|_| false).map_err(|(_, why)| no(why))?;
+        let d = defined::read_new(b, &|_| false).map_err(|(_, why)| no(why))?;
         // #7309: its roles make its activity as a start's entry's do, or it is refused by why they do not.
         crate::activity_kinds::activity_kinds(&[(
             replica::world_model::plain(&d.full).to_owned(),

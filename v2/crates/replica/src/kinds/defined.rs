@@ -30,7 +30,7 @@
 //!   it is in a standard body's hand band above ([`GRIP_BAND_MM`]), or above none: no hand on the line reaches it;
 //! - `kind.slot-one-point`, `kind.slot-places`, `kind.slot-hang` (#7748): a thing slot of several at one point with no
 //!   `places_mm`; `places_mm` not one distinct place for each thing a thing slot of several admits; `hang` on a slot
-//!   that does not admit things, or without `fits_mm` ([`slot_places_within`]);
+//!   that does not admit things, or without `fits_mm` ([`slot_places_within`], a new definition only: [`read_new`]);
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -685,14 +685,22 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     // Each place a body takes (a slot that admits a body: a seat, a bed's side) lies within its bounds, and every
     // length the world reads for it is bounded ([`places_within`]), so a god's chair gets its seat as a boot chair does.
     places_within(&entry)?;
-    // #7748: a thing slot of several names a place for each; only a thing slot names places or hangs what it holds.
-    slot_places_within(&entry)?;
     Ok(Defined {
         full: full_name(name, &bytes),
         bytes,
         kind,
         entry,
     })
+}
+
+/// A new definition as a creator sends it (an edit's define, a form's make of one): [`read`], then the rules that came
+/// after records were first stored, which only a new definition meets (#7748, [`slot_places_within`]: a thing slot of
+/// several names a place for each). A stored record is read by [`read`] alone, so a revision kept before keeps its bytes
+/// and is still found (`stored`, [`kinds_in`], [`entry_named`]).
+pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
+    let d = read(sent, boot)?;
+    slot_places_within(&d.entry)?;
+    Ok(d)
 }
 
 /// `kind.floor-outside` (#6859): a record that declares ways states its `geometry.bounds_mm` `[x, y, z]`, and each of
@@ -746,72 +754,6 @@ fn bounds_of(entry: &Json) -> Option<[i64; 3]> {
 /// (`at_mm`, `fits_mm`, `apart_mm`, `board_mm` and its stand point's `at_mm`) is a whole number within
 /// [`BOUNDS_MOST_MM`] either way (`kind.too-large` past it, `kind.invalid` when not whole), so the world's µm
 /// arithmetic on it stays in `i64`.
-/// #7748: what a slot says of the places of the things it holds, as `tools/entry/format.mjs` checks it: `places_mm` and
-/// `hang` only on a slot that admits things (`kind.slot-places`, `kind.slot-hang`); a thing slot of several with a point
-/// names a place for each (`kind.slot-one-point`), `most` of them, each `[x, y, z]` whole mm, no two the same
-/// (`kind.slot-places`); `hang` is `true` with `fits_mm` (`kind.slot-hang`). So no row the world writes for a body's
-/// place carries places or a hang (`slots_of`), and none for a thing slot of several stands its things at one point.
-fn slot_places_within(entry: &Json) -> Result<(), Why> {
-    let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
-    for (name, d) in slots {
-        let things = d.get("admits").and_then(Json::str) == Some("thing");
-        let most = match d.get("most") {
-            Some(Json::Int(n)) => *n,
-            _ => 1,
-        };
-        let places = d.get("places_mm");
-        if let Some(h) = d.get("hang")
-            && !(things && matches!(h, Json::Bool(true)) && d.get("fits_mm").is_some())
-        {
-            return Err((
-                "kind.slot-hang",
-                format!(
-                    "slots.{name}.hang: a slot that admits things and states fits_mm only, true when what it holds hangs \
-                     from its place"
-                ),
-            ));
-        }
-        if things && most > 1 && d.get("at_mm").is_some() && places.is_none() {
-            return Err((
-                "kind.slot-one-point",
-                format!(
-                    "slots.{name} admits {most} things at one point; name a place for each in places_mm, [x, y, z] \
-                     in whole mm"
-                ),
-            ));
-        }
-        let Some(places) = places else { continue };
-        let point = |v: &Json| match v.arr() {
-            Some(a) if a.len() == 3 => a
-                .iter()
-                .map(|x| match x {
-                    Json::Int(n) => i64::try_from(*n).ok(),
-                    _ => None,
-                })
-                .collect::<Option<Vec<i64>>>(),
-            _ => None,
-        };
-        let rows: Option<Vec<Vec<i64>>> = places.arr().and_then(|a| a.iter().map(point).collect());
-        let apart = rows.as_ref().is_some_and(|r| {
-            let mut seen = r.clone();
-            seen.sort();
-            seen.dedup();
-            seen.len() == r.len()
-        });
-        let count = rows.as_ref().map_or(0, |r| r.len() as i128);
-        if !(things && most > 1 && count == most && apart) {
-            return Err((
-                "kind.slot-places",
-                format!(
-                    "slots.{name}.places_mm: a slot that admits several things only, one place for each ({most}), \
-                     each [x, y, z] in whole mm, no two the same"
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn places_within(entry: &Json) -> Result<(), Why> {
     let most = BOUNDS_MOST_MM.unsigned_abs();
     let mm = |v: &Json, what: &str| -> Result<i64, Why> {
@@ -999,6 +941,72 @@ fn places_within(entry: &Json) -> Result<(), Why> {
                     ));
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// #7748: what a slot says of the places of the things it holds, as `tools/entry/format.mjs` checks it: `places_mm` and
+/// `hang` only on a slot that admits things (`kind.slot-places`, `kind.slot-hang`); a thing slot of several with a point
+/// names a place for each (`kind.slot-one-point`), `most` of them, each `[x, y, z]` whole mm, no two the same
+/// (`kind.slot-places`); `hang` is `true` with `fits_mm` (`kind.slot-hang`). So no row the world writes for a body's
+/// place carries places or a hang (`slots_of`), and none for a thing slot of several stands its things at one point.
+fn slot_places_within(entry: &Json) -> Result<(), Why> {
+    let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    for (name, d) in slots {
+        let things = d.get("admits").and_then(Json::str) == Some("thing");
+        let most = match d.get("most") {
+            Some(Json::Int(n)) => *n,
+            _ => 1,
+        };
+        let places = d.get("places_mm");
+        if let Some(h) = d.get("hang")
+            && !(things && matches!(h, Json::Bool(true)) && d.get("fits_mm").is_some())
+        {
+            return Err((
+                "kind.slot-hang",
+                format!(
+                    "slots.{name}.hang: a slot that admits things and states fits_mm only, true when what it holds hangs \
+                     from its place"
+                ),
+            ));
+        }
+        if things && most > 1 && d.get("at_mm").is_some() && places.is_none() {
+            return Err((
+                "kind.slot-one-point",
+                format!(
+                    "slots.{name} admits {most} things at one point; name a place for each in places_mm, [x, y, z] \
+                     in whole mm"
+                ),
+            ));
+        }
+        let Some(places) = places else { continue };
+        let point = |v: &Json| match v.arr() {
+            Some(a) if a.len() == 3 => a
+                .iter()
+                .map(|x| match x {
+                    Json::Int(n) => i64::try_from(*n).ok(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<i64>>>(),
+            _ => None,
+        };
+        let rows: Option<Vec<Vec<i64>>> = places.arr().and_then(|a| a.iter().map(point).collect());
+        let apart = rows.as_ref().is_some_and(|r| {
+            let mut seen = r.clone();
+            seen.sort();
+            seen.dedup();
+            seen.len() == r.len()
+        });
+        let count = rows.as_ref().map_or(0, |r| r.len() as i128);
+        if !(things && most > 1 && count == most && apart) {
+            return Err((
+                "kind.slot-places",
+                format!(
+                    "slots.{name}.places_mm: a slot that admits several things only, one place for each ({most}), \
+                     each [x, y, z] in whole mm, no two the same"
+                ),
+            ));
         }
     }
     Ok(())
@@ -1628,10 +1636,16 @@ mod tests {
                 r#"{{"format": "souls-entry/1", "kind": "yard:rail", "owner": "thing", "geometry": {{"bounds_mm": [1200, 1000, 600]}}, "slots": {{"s": {slot}}}}}"#
             )
         };
-        let named = |slot: &str| read(kind(slot).as_bytes(), &|_| false).err().map(|e| e.0);
+        let named = |slot: &str| {
+            read_new(kind(slot).as_bytes(), &|_| false)
+                .err()
+                .map(|e| e.0)
+        };
         let thing =
             r#"{"admits": "thing", "most": 2, "at_mm": [0, 900, 0], "fits_mm": [400, 400, 300]"#;
         assert_eq!(named(&format!(r#"{thing}}}"#)), Some("kind.slot-one-point"));
+        // A stored record is read as it stands: the rules bind a new definition only.
+        assert!(read(kind(&format!(r#"{thing}}}"#)).as_bytes(), &|_| false).is_ok());
         assert_eq!(
             named(&format!(
                 r#"{thing}, "places_mm": [[-200, 900, 0], [-200, 900, 0]]}}"#
