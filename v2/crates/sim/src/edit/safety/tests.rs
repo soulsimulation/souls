@@ -1028,6 +1028,126 @@ fn a_soul_near_the_ground_but_off_it_is_judged_near_after_an_edit_far_away() {
     assert_eq!(v.iter().map(|u| u.name).collect::<Vec<_>>(), vec![BURIES]);
 }
 
+/// #8000's cost, measured, not checked (run by hand: `cargo test --release -p sim --lib i8000_the_judges_cost --
+/// --ignored --nocapture`): the judge of one change (a load set down, a crew's landing: a box placed beside held
+/// places) with eight Souls held in places, four whose rises have an exit and four whose rises have none (the whole
+/// search runs, then the old rule), timed per judgement with the rises and without (the old rule alone).
+#[test]
+#[ignore = "a measurement, run by hand"]
+#[allow(clippy::disallowed_methods)] // it times the judge on the wall clock
+fn i8000_the_judges_cost() {
+    let mut w = world();
+    let g = w.ground;
+    let mut setup = Vec::new();
+    let mut held = Vec::new();
+    for k in 0..8i64 {
+        let at = Vec3::new((-12 + 3 * k) * M, 0, -10 * M);
+        let (thing, c) = w.new_holder(on(g, at, surface(g)));
+        setup.push(c);
+        if k % 2 == 1 {
+            let p = Vec3::new(at.x, 0, at.z + 1_200 * MM);
+            setup.push(w.new_box(on(g, p, surface(g)), &[solid(0, 0, 500, 300, 1_500)]).1);
+        }
+        held.push(Who {
+            pose: in_slot(thing, 1),
+            rise: Some(crate::slots::Rise {
+                thing,
+                slot: 1,
+                height: 0,
+                stand: [0, 900 * MM],
+                point: at,
+                facing: Quat::IDENTITY,
+                floor: g,
+                bound: crate::slots::rise_bound(replica::kinds::sizes::Build::STANDARD),
+                stood: true,
+            }),
+            ..standing(10 + k as u64, g, Vec3::ZERO)
+        });
+    }
+    w.setup(setup);
+    let from_tree: Vec<Who> = held.iter().map(|h| Who { rise: None, ..*h }).collect();
+    let cases = [
+        ("a load set down", solid(0, 0, 450, 450, 1_500), Vec3::new(-6 * M, 0, -7 * M)),
+        ("a crew's landing", solid(0, 0, 1_400, 60, 400), Vec3::new(-3 * M, 0, -7 * M)),
+    ];
+    for (what, row, p) in cases {
+        let change = w.new_box(on(g, p, surface(g)), &[row]).1;
+        let (guard, v) = w.check(creator(), vec![change], &held);
+        assert_eq!(v, vec![], "{what}: clear of every place");
+        for (how, bodies) in [("with rises", &held), ("old rule", &from_tree)] {
+            let mut us: Vec<u128> = (0..400)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    std::hint::black_box(guard.judge(bodies));
+                    t.elapsed().as_micros()
+                })
+                .collect();
+            us.sort_unstable();
+            println!(
+                "#8000 cost, {what}, 8 held, {how}: p50 {} us, p95 {} us, most {} us",
+                us[us.len() / 2],
+                us[us.len() * 95 / 100],
+                us[us.len() - 1]
+            );
+        }
+    }
+}
+
+#[test]
+fn i8000_a_rise_with_no_exit_before_is_judged_by_the_ground_by_its_thing() {
+    // A place whose rise already has no exit (a crate stands over its stand point, as at a seat climbed out of): the
+    // edit is judged as one read off the tree is, by the ground within REACH of the thing. A ring of walls round the
+    // place shuts that ground in: refused, the rise notwithstanding.
+    let mut w = world();
+    let g = w.ground;
+    let at = Vec3::new(-5 * M, 0, -10 * M);
+    let (stall, c) = w.new_holder(on(g, at, surface(g)));
+    let over = w
+        .new_box(
+            on(g, Vec3::new(at.x, 0, at.z + 1_200 * MM), surface(g)),
+            &[solid(0, 0, 500, 300, 1_500)],
+        )
+        .1;
+    w.setup(vec![c, over]);
+    let rise = crate::slots::Rise {
+        thing: stall,
+        slot: 1,
+        height: 0,
+        stand: [0, 900 * MM],
+        point: at,
+        facing: Quat::IDENTITY,
+        floor: g,
+        bound: crate::slots::rise_bound(replica::kinds::sizes::Build::STANDARD),
+        stood: true,
+    };
+    let held = Who {
+        pose: in_slot(stall, 1),
+        rise: Some(rise),
+        ..standing(1, g, Vec3::ZERO)
+    };
+    let from_tree = Who { rise: None, ..held };
+    let ring = w
+        .new_box(
+            on(g, at, surface(g)),
+            &[
+                solid(0, 3_000, 3_100, 100, 2_500),
+                solid(0, -3_000, 3_100, 100, 2_500),
+                solid(3_000, 0, 100, 3_100, 2_500),
+                solid(-3_000, 0, 100, 3_100, 2_500),
+            ],
+        )
+        .1;
+    let (_, tree) = w.check(creator(), vec![ring.clone()], &[from_tree]);
+    assert_eq!(
+        tree.iter().map(|u| u.name).collect::<Vec<_>>(),
+        vec![CUTS_OFF],
+        "the ground by the thing is shut in"
+    );
+    let (_, v) = w.check(creator(), vec![ring], &[held]);
+    print("#8000 a ring round a place whose rise had no exit", &v);
+    assert_eq!(v, tree, "judged as one read off the tree");
+}
+
 #[test]
 fn i8000_a_held_standing_place_is_judged_by_its_rises_exits() {
     // A place to stand in on the open ground (a stall's stand, a dancer's place): slot 1 at the holder's origin, its

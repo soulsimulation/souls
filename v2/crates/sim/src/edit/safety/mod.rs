@@ -38,7 +38,8 @@
 //!   open ground, and after the change only where the step from the place to it crosses no box the change newly
 //!   stands (for a body that stood there: a seated one is stood on its exit whatever lies between, #7647). It is cut
 //!   off when its rise had an exit before the change and has none after it, named with the thing whose place it
-//!   holds. A rise with no exit before the change (a boat's seat, climbed out of) is not judged for being shut in. One read off the tree stands up onto the ground nearest the thing it is in (within
+//!   holds. A rise with no exit before the change (a boat's seat, climbed out of) is judged as one read off the tree
+//!   is. One read off the tree stands up onto the ground nearest the thing it is in (within
 //!   [`REACH`], at the thing's height on its floor or the open ground), and is cut off when that ground had a way out
 //!   before the change and has none after it, or there is no ground left there to stand up onto.
 //! - **What it sits or lies in, filled** (as today's game refuses it, `body.in-use`): a seated or lying body whose
@@ -715,10 +716,9 @@ impl Guard {
         if let Some(slot) = frame.slot {
             // Held in a place the world's seats know: shut in when its rise had an exit before the change and has
             // none after it (#8000).
-            if let Some(r) = w.rise {
-                if s.rise_exit(&s.before, &r, w.has, false)
-                    && !s.rise_exit(&s.after, &r, w.has, true)
-                {
+            let rise = w.rise.filter(|r| s.rise_exit(&s.before, r, w.has, false));
+            if let Some(r) = rise {
+                if !s.rise_exit(&s.after, &r, w.has, true) {
                     return Some(Unsafe {
                         name: CUTS_OFF,
                         soul: w.soul,
@@ -731,7 +731,8 @@ impl Guard {
             } else if let Some(&(patch, p)) = s.places.get(&frame.node)
                 && let Some(b) = s.before.map.spot_near(patch, p, REACH)
             {
-                // Else, read off the tree: shut in when the ground it stands up onto loses its way out.
+                // Else (read off the tree, or a rise with no exit even before the change: a seat climbed out of),
+                // shut in when the ground it stands up onto loses its way out.
                 let a = s.after.map.spot_near(patch, p, REACH);
                 if s.before.out(b, w.has) && !a.is_some_and(|a| s.after.out(a, w.has)) {
                     return Some(Unsafe {
