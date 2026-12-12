@@ -333,14 +333,13 @@ screenshots or transcripts. Machines without the original run folders can then r
 
 ## Timed runs
 
-Timed runs without a model (the scripted Soul eval, the eval's load mode, the viewers bench, the page with many Souls,
-a proof clip, an Engine v2 bench) go to the `souls-timed` self-hosted runners through the manual `timed-run` workflow
-(`.github/workflows/timed-run.yml`): `ref`, `command` (`eval-scripted`, `eval-load`, `viewers`, `clip`, `page`,
-`v2-bench`, `check-0132` or `away-scale`), `repeats` (1 to 3) and allowlisted `args`. The walk gate and the counted
-scenario kits went with the old engine (#7135). Each runner has cores of its
-own and takes one job; a run records its starting load and does not start while its own cores are busy. The split commands (`eval-load`, `viewers`, `page`)
-put the world on two of the runner's physical cores and the load generator on the rest (one on a three-core runner, two
-on a four-core one), the split recorded in `timed-run.json`. For those, `cores` sets a core plan instead:
+Timed runs without a model (the walk gate, the scripted Soul eval, the viewers bench, a proof clip, an Engine v2 bench)
+go to the `souls-timed` self-hosted runners through the manual `timed-run` workflow (`.github/workflows/timed-run.yml`):
+`ref`, `command` (`walk`, `eval-scripted`, `viewers`, `clip`, `v2-bench`, `check-0132` or `away-scale`), `repeats`
+(1 to 3) and allowlisted `args`. The counted scenario kits went with the old engine (#7135). Each runner has cores of
+its own and takes one job; a run records its starting load and does not start while its own cores are busy. The split
+command (`viewers`) puts the world on two of the runner's physical cores and the load generator on the rest (one on a
+three-core runner, two on a four-core one), the split recorded in `timed-run.json`. For it, `cores` sets a core plan instead:
 `world=N` or `world=N,launcher=M` physical cores, with the load drivers on the rest. The launcher processes are then
 pinned apart, as the world's are. A plan that does not fit the runner's own cores is refused before the run starts.
 Each run's `cpuSplit` records the plan and each group's busy share of its own CPUs (`busy.<group>.mean` over the run,
@@ -366,7 +365,7 @@ on a timed runner rather than a loaded workstation. `args` is `--bin <name>`, a 
 `v2/tools/bench/Cargo.toml`, then optionally `--` and the bench's own arguments, plain tokens of letters, digits and
 `. _ = / -` only (at most 20). The job installs the toolchain `v2/rust-toolchain.toml` pins with rustup in its per-run
 directory, builds the bench in release (untimed), then runs `cargo run -p bench --release --locked --bin <name> -- <args>`
-from `v2/` once per repeat, on the runner's own cores. Each repeat's stdout (the bench's table) is in the
+from `v2/` once per repeat, on the runner's own cores as `walk` does. Each repeat's stdout (the bench's table) is in the
 job summary, and the artifact `timed-run-v2-bench-<run>` holds `v2-bench-build.log`, `v2-bench-r<k>.log` and
 `timed-run.json` (each repeat's exit code, wall time, CPU count and the 1- and 5-minute load at its start and end).
 A bench that reads generated inputs names a prep after the bin: `--prep eden-facts` (#3185) installs the ref's
