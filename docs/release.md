@@ -170,7 +170,7 @@ recorded and the rest still run. `ship-result.json` says `live`, `live-with-fail
 ## The look
 
 The release looks at the real address itself, after every deploy and in every dry run: the job `look`
-([`tools/release/look.mjs`](../tools/release/look.mjs), #7383), on a hosted runner in headless Chromium. Its summary is
+([`tools/release/look.mjs`](../tools/release/look.mjs), #7383), in headless Chromium on a `souls-timed` runner's GPU (#7960: the hosted runner's software drawing spent most of its time to Live linking shaders). Its summary is
 one table, a row per step with its seconds; a failed step fails the job by name, and publish waits for it.
 
 - **Signed out:** the home page draws (its hero and the listed worlds), a world draws (`/w/eden/` says Live and its
