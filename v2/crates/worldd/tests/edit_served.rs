@@ -254,6 +254,17 @@ fn pass(w: &Seeded, d: Duration) {
     }
 }
 
+/// The world's own time since tick `from` ([`world_tick`]) on the test clock: what a wait on a world served on it is
+/// bounded by, never the wall clock, which a busy machine stretches (#8007).
+fn world_since(w: &Seeded, from: i64) -> Duration {
+    Duration::from_micros(u64::try_from((world_tick(w) - from) * TICK_US).unwrap_or(0))
+}
+
+/// The tick the world on the test clock stands at (0 for a world on the wall clock).
+fn world_tick(w: &Seeded) -> i64 {
+    clock_of(&w.dir).map_or(0, |c| c.lock().unwrap().tick)
+}
+
 /// [`pass`] in an async test.
 async fn pass_async(w: &Seeded, d: Duration) {
     match clock_of(&w.dir) {
