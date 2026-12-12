@@ -485,7 +485,8 @@ fn rows_of_conjured_parts_lie_side_by_side() {
             &mut all,
         );
     }
-    // The help's 2x2 grids: (kind, x gap, z gap mm), and the grid's middle (m).
+    // The help's 2x2 grids: (kind, x gap, z gap mm), and the grid's middle (m). North of the ring's solid middle (x 64
+    // to 86 m, z -11 to 11 m), which a grid at z -10 m stood through (#8001).
     let grids: [(&'static str, i64, i64, i64); 5] = [
         (PARTS[0], 2_800, 1_600, 45),
         (PARTS[1], 4_000, 1_600, 53),
@@ -497,7 +498,7 @@ fn rows_of_conjured_parts_lie_side_by_side() {
         lay(
             &mut c,
             plain,
-            &spots(x * M, -10 * M, 2, 2, gx, gz),
+            &spots(x * M, 14 * M, 2, 2, gx, gz),
             Quat::IDENTITY,
             &format!("a 2x2 grid of {plain}"),
             &mut all,

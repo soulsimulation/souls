@@ -102,6 +102,8 @@ pub struct Planned {
     classes: BTreeMap<Size, Guard>,
     terrain: Option<terrain::Guard>,
     map: Option<PlannedMap>,
+    /// The thing the edit would stand through another, found off the clock (#8001).
+    overlap: Option<safety::Overlap>,
 }
 
 /// The ground the guard built for a planned part on the checker's town (#3743), kept for the map preparation: it
@@ -274,13 +276,14 @@ fn plan_with(
     let part = Part::read(&bytes).map_err(|r| refused(r.name, r.detail))?;
     if let Some(g) = ground {
         on_ground(copy, g, &part)?;
-        // A solid through another thing's solid (#8001).
-        match safety::overlaps(copy.tree(), copy.header(), g, &part) {
-            Ok(None) => {}
-            Ok(Some(o)) => return Err(refused(safety::OVERLAPS, o.text())),
-            Err(e) => return Err(refused("edit.unchecked", e)),
-        }
     }
+    // A solid through another thing's solid (#8001): refused on the commit tick after the bodies are judged, so a Soul
+    // the edit would bury is named first.
+    let overlap = match ground {
+        Some(g) => safety::overlaps(copy.tree(), copy.header(), g, &part)
+            .map_err(|e| refused("edit.unchecked", e))?,
+        None => None,
+    };
     let terrain = terrain::guard(copy.tree(), copy.header(), ground, &checked, &part)?;
     let (guard, map) = guard(&part).map_err(|e| refused("edit.unchecked", e))?;
     Ok(Planned {
@@ -289,6 +292,7 @@ fn plan_with(
         classes: BTreeMap::new(),
         terrain,
         map,
+        overlap,
     })
 }
 
@@ -438,6 +442,9 @@ pub fn commit_guarded_classes(
     if let Some(first) = unsafe_.first() {
         let detail = unsafe_.iter().map(|u| u.text()).collect::<Vec<_>>();
         return Err(refused(first.name, detail.join("\n")));
+    }
+    if let Some(o) = &planned.overlap {
+        return Err(refused(safety::OVERLAPS, o.text()));
     }
     let names = names(checked, minter)?;
     let effects = effects(live.tree(), live.version(), checked, &names, at, timed);

@@ -1173,10 +1173,11 @@ pub fn judge(
 ) -> R<Vec<Unsafe>> {
     // G2's guard cuts the ground on both sides of the change: never on the clock thread (G3b, #3449).
     crate::commit::off_clock();
+    let v = verdict(safety::check(tree, header, ground, part, bodies))?;
     if let Some(g) = ground {
         through(tree, header, g, part)?;
     }
-    verdict(safety::check(tree, header, ground, part, bodies))
+    Ok(v)
 }
 
 /// [`judge`] in a zone with a town (G2b, #3488): the guard cuts only what the set-down can affect
@@ -1189,11 +1190,13 @@ pub fn judge_on(
     known: &safety::Known,
 ) -> R<Vec<Unsafe>> {
     crate::commit::off_clock();
+    let v = verdict(safety::check_on(tree, header, part, bodies, known))?;
     through(tree, header, known.ground, part)?;
-    verdict(safety::check_on(tree, header, part, bodies, known))
+    Ok(v)
 }
 
 /// Refused [`safety::OVERLAPS`] where the thing would rest inside another thing's solid (#8001): on a top it touches.
+/// Judged after the bodies, so a Soul the set-down would bury is named first.
 fn through(tree: &Tree, header: &Header, ground: Id, part: &Part) -> R<()> {
     match safety::overlaps(tree, header, ground, part) {
         Ok(None) => Ok(()),

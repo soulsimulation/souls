@@ -292,12 +292,13 @@ fn set_aside(tree: &Tree, thing: Id, other: Id) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::plan;
+    use crate::edit::{commit, plan};
     use crate::ground::scene::F_SLOTS;
     use replica::apply::Replica;
     use replica::edit::{Checked, Edit, Op, Ref, Refused, Spot};
     use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
     use replica::encode::{Name, Value, encode};
+    use replica::ids::Minter;
     use replica::ids::Scope;
     use replica::pose::{Frame, Pose, Quat, Support, Vec3};
     use replica::world_model::{Audience, End};
@@ -467,8 +468,9 @@ mod tests {
         }
     }
 
-    /// The edit of `ops` by the world's creator, planned on `copy` as a creator's edit is (`crate::edit::plan`).
-    fn planned(copy: &Replica, ground: Id, ops: Vec<Op>) -> Result<(), Refused> {
+    /// The edit of `ops` by the world's creator, planned on `copy` and committed there as a creator's edit is
+    /// (`crate::edit::plan`, `crate::edit::commit`), with no Soul in the world.
+    fn planned(copy: &mut Replica, ground: Id, ops: Vec<Op>) -> Result<(), Refused> {
         let checked = Checked {
             edit: Edit {
                 claim: None,
@@ -481,17 +483,21 @@ mod tests {
             parents: Vec::new(),
             geometry: BTreeMap::new(),
         };
-        plan(checked, copy, Some(ground)).map(|_| ())
+        let p = plan(checked, copy, Some(ground))?;
+        // Each commit mints in a scope of its own.
+        static SCOPE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0x80);
+        let scope = SCOPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        commit(copy, &mut Minter::new(Scope([scope; 16])), &p, &[], 0).map(|_| ())
     }
 
     /// #8001's edits: a notice placed through the table is refused `edit.overlaps-thing`, naming both, and placed
     /// beside it is not; a thing in the crate's slot is not, though it stands inside the crate's box.
     #[test]
     fn a_notice_through_a_table_is_refused_and_a_thing_in_a_slot_is_not() {
-        let (copy, ground, table, crate_, kind) = world();
+        let (mut copy, ground, table, crate_, kind) = world();
         let notice = || fields(&[&[0, 0, 300, 25, 0, 0, 1800]], &[]);
         let through = planned(
-            &copy,
+            &mut copy,
             ground,
             vec![place(
                 1,
@@ -506,7 +512,7 @@ mod tests {
         assert_eq!(through.name, OVERLAPS, "{}", through.detail);
         assert!(through.detail.contains(&show(table)), "{}", through.detail);
         planned(
-            &copy,
+            &mut copy,
             ground,
             vec![place(
                 1,
@@ -520,7 +526,7 @@ mod tests {
         .unwrap_or_else(|r| panic!("beside the table: {}: {}", r.name, r.detail));
         let small = fields(&[&[0, 0, 100, 100, 0, 0, 300]], &[]);
         planned(
-            &copy,
+            &mut copy,
             ground,
             vec![place(
                 1,
@@ -534,7 +540,7 @@ mod tests {
         .unwrap_or_else(|r| panic!("in the crate's slot: {}: {}", r.name, r.detail));
         // The same box stood on the ground where the crate's slot is: through the crate.
         let r = planned(
-            &copy,
+            &mut copy,
             ground,
             vec![place(
                 1,
@@ -554,7 +560,7 @@ mod tests {
     /// them are refused, naming both.
     #[test]
     fn joined_parts_of_one_assembly_are_set_aside() {
-        let (copy, ground, _, _, kind) = world();
+        let (mut copy, ground, _, _, kind) = world();
         let frame = fields(&[], &[&[1, -500, 0, 0], &[2, 500, 0, 0]]);
         let board = || fields(&[&[0, 0, 600, 50, 0, 0, 40]], &[]);
         let ops = |joined: bool| {
@@ -584,10 +590,10 @@ mod tests {
             }
             ops
         };
-        planned(&copy, ground, ops(true))
+        planned(&mut copy, ground, ops(true))
             .unwrap_or_else(|r| panic!("joined boards: {}: {}", r.name, r.detail));
-        let r =
-            planned(&copy, ground, ops(false)).expect_err("boards through each other, not joined");
+        let r = planned(&mut copy, ground, ops(false))
+            .expect_err("boards through each other, not joined");
         assert_eq!(r.name, OVERLAPS, "{}", r.detail);
     }
 }
