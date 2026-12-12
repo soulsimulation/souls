@@ -1032,15 +1032,6 @@ pub fn slot_point(tree: &Tree, h: Handle, n: u64) -> Option<Vec3> {
     })
 }
 
-/// Slot `n`'s point in a slots field (`F_SLOTS`) as it is, µm: `None` when the field has no row for it.
-pub fn slot_point_of(slots: &Value, n: u64) -> Option<Vec3> {
-    row(slots).iter().map(row).find_map(|r| {
-        (r.first().and_then(int)? == i64::try_from(n).ok()?).then_some(())?;
-        let at = |k: usize| r.get(k).and_then(um);
-        Some(Vec3::new(at(1)?, at(2)?, at(3)?))
-    })
-}
-
 /// #7748: where a thing goes in slot `n` of a thing whose slots field (`F_SLOTS`) is `slots`, as its own pose in the
 /// slot: its offset from the slot's point, µm, and its turn. The world's one choice of a place, for a creator's place, a
 /// Soul's put and a seeded holder alike: the first of the slot's places (its row's places, from its ninth value on, mm

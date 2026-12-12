@@ -9642,7 +9642,7 @@ pub fn start<S: Storage + 'static>(
                 engine_scope,
             )
             .with_loads(&engine_entries);
-            let mut effects = engine.resting_geometry(world.tree(), body_start)?;
+            let mut effects = engine.starting_geometry(world.tree(), body_start)?;
             for (k, effect) in effects.iter_mut().enumerate() {
                 effect.envelope.sequence = world.version() + k as u64;
             }

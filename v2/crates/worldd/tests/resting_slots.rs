@@ -308,7 +308,7 @@ fn seeded_things_at_one_point_stand_apart_at_the_slots_places() {
     apply(
         &mut after,
         &header,
-        engine.resting_geometry(&tree, 0).unwrap(),
+        engine.starting_geometry(&tree, 0).unwrap(),
     );
     let mut at = [first, second].map(|c| standing(&after, c, line_id).unwrap());
     at.sort_by_key(|p| p.x);
@@ -329,10 +329,19 @@ fn seeded_things_at_one_point_stand_apart_at_the_slots_places() {
     assert_ne!(turned, Quat::IDENTITY, "hung, turned about its width");
     assert!(
         engine
-            .resting_geometry(&after, 0)
+            .starting_geometry(&after, 0)
             .unwrap()
             .iter()
             .all(|e| e.envelope.node != first && e.envelope.node != second),
         "once apart, nothing moves"
+    );
+    // While the world runs (a take, a seating, a lift), the geometry alone: nothing is stood apart then.
+    assert!(
+        engine
+            .resting_geometry(&tree, 0)
+            .unwrap()
+            .iter()
+            .all(|e| e.envelope.node != first && e.envelope.node != second),
+        "only at start"
     );
 }

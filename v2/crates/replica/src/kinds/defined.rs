@@ -1389,21 +1389,6 @@ pub fn slot_places(entry: &Json, n: u64) -> Option<Vec<[i64; 3]>> {
     }
 }
 
-/// The point of slot `n` of an entry (its `at_mm`, mm in the thing's frame), as [`slots_of`] writes it: `None` when the
-/// slot names none.
-pub fn slot_at(entry: &Json, n: u64) -> Option<[i64; 3]> {
-    let (_, s) = entry
-        .get("slots")?
-        .obj()?
-        .get(usize::try_from(n.checked_sub(1)?).ok()?)?;
-    let a = s.get("at_mm")?.arr()?;
-    let whole = |k: usize| match a.get(k) {
-        Some(Json::Int(v)) => i64::try_from(*v).ok(),
-        _ => None,
-    };
-    (a.len() == 3).then_some([whole(0)?, whole(1)?, whole(2)?])
-}
-
 /// Whether what slot `n` of an entry holds hangs from its place (#7748, `hang`): a cloth on a line, its top edge there.
 pub fn slot_hangs(entry: &Json, n: u64) -> bool {
     entry

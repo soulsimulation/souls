@@ -1091,4 +1091,32 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
     assert!(hung.y.abs() > 149_000 && hung.z.abs() < 1_000, "{hung:?}");
     let no = put(names[&4], &written(&out), &mut minter).expect_err("every place taken");
     assert_eq!(no.name, "slot-occupied", "{}", no.detail);
+    // A holder a creator stood at a spot of its own counts too: with the first at a place and the second elsewhere in
+    // the slot, the line holds as many as it has places, and the next put is refused, never put at the free place.
+    let mut elsewhere = out[..2].to_vec();
+    elsewhere.extend(out[2..].iter().cloned().map(|(n, a, b)| match b {
+        Body::Transfer(TransferRec::Leave {
+            transfer,
+            node,
+            lineage,
+            zone,
+            pose,
+        }) => (
+            n,
+            a,
+            Body::Transfer(TransferRec::Leave {
+                transfer,
+                node,
+                lineage,
+                zone,
+                pose: replica::pose::Pose {
+                    position: Vec3::new(5_000, 0, 0),
+                    ..pose
+                },
+            }),
+        ),
+        other => (n, a, other),
+    }));
+    let full = put(names[&4], &written(&elsewhere), &mut minter).expect_err("as many as places");
+    assert_eq!(full.name, "slot-occupied", "{}", full.detail);
 }

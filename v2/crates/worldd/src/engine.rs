@@ -1426,6 +1426,17 @@ impl Engine {
     /// where its entry says, as one a creator places does (`crate::buildsafe`). Like the solids, they are given at
     /// start and again at every take, seating and lift (`Clock::parts_out`), to any node in the world still without.
     pub fn resting_geometry(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
+        self.resting(tree, now, false)
+    }
+
+    /// The resting geometry a world records at start-up ([`Engine::resting_geometry`]), and, at start-up only, what
+    /// a slot of several holds at its one point stood at the slot's places ([`Engine::seated_apart`], #7748). A take,
+    /// a seating or a lift while the world runs gives the geometry alone: what it seats chose its place already.
+    pub fn starting_geometry(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
+        self.resting(tree, now, true)
+    }
+
+    fn resting(&self, tree: &Tree, now: Micros, start: bool) -> R<Vec<Effect>> {
         let mut effects = Vec::new();
         let structure = sim::structure::Structure::from_entries(&self.entries);
         // The kinds the world's history defines: a start-written definition admits its kind whether or not these
@@ -1497,7 +1508,9 @@ impl Engine {
                 Actor::World,
             )?);
         }
-        effects.extend(self.seated_apart(tree, &given, now)?);
+        if start {
+            effects.extend(self.seated_apart(tree, &given, now)?);
+        }
         Ok(effects)
     }
 

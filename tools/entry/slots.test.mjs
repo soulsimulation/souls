@@ -159,4 +159,6 @@ test('#7748: a thing slot of several names a place for each; one point for sever
   refused(same, 'slots.shelf_2.places_mm', 'kind.slot-places');
   const bodies = copy(line); bodies.slots.line.hang = 'yes';
   refused(bodies, 'slots.line.hang');
+  const unsized = copy(line); delete unsized.slots.line.fits_mm;
+  refused(unsized, 'slots.line.hang');
 });

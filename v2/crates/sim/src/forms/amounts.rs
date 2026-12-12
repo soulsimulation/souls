@@ -963,15 +963,19 @@ impl Cx<'_> {
                 }
                 self.not_in_use(thing)?;
                 self.not_fixed_unjudged(thing, into, *slot)?;
-                // #7748: a slot its holder gives a point takes the thing at its first free place, as a creator's
-                // place and a seeded holder do (`slot_spot`); every place taken is `slot-occupied`.
+                // #7748: a slot whose row names places or hangs what it holds takes the thing at its first free
+                // place, as a creator's place and a seeded holder do (`slot_spot`); as many holders as places, or
+                // none free, is `slot-occupied`. Any other slot keeps its one occupant (`free_slot`).
                 let slots = self.view.field(into, crate::ground::scene::F_SLOTS);
-                match slots.filter(|v| crate::ground::scene::slot_point_of(v, *slot).is_some()) {
+                match slots.filter(|v| crate::ground::scene::slot_has_places(v, *slot)) {
                     Some(v) => {
                         let taken = self.view.taken_in(into, *slot);
-                        let Some((position, orientation)) =
-                            crate::ground::scene::slot_spot(&v, *slot, &taken)
-                        else {
+                        let room = crate::ground::scene::slot_spots(&v, *slot)
+                            .map_or(0, |(spots, _)| spots.len());
+                        let spot = (taken.len() < room)
+                            .then(|| crate::ground::scene::slot_spot(&v, *slot, &taken))
+                            .flatten();
+                        let Some((position, orientation)) = spot else {
                             return refuse(
                                 "slot-occupied",
                                 format!("every place of slot {slot} of {} is taken", show(into)),
