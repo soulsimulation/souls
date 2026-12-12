@@ -274,6 +274,12 @@ fn plan_with(
     let part = Part::read(&bytes).map_err(|r| refused(r.name, r.detail))?;
     if let Some(g) = ground {
         on_ground(copy, g, &part)?;
+        // A solid through another thing's solid (#8001).
+        match safety::overlaps(copy.tree(), copy.header(), g, &part) {
+            Ok(None) => {}
+            Ok(Some(o)) => return Err(refused(safety::OVERLAPS, o.text())),
+            Err(e) => return Err(refused("edit.unchecked", e)),
+        }
     }
     let terrain = terrain::guard(copy.tree(), copy.header(), ground, &checked, &part)?;
     let (guard, map) = guard(&part).map_err(|e| refused("edit.unchecked", e))?;

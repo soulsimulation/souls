@@ -31,6 +31,9 @@
 //!   with the bodies as they stand: a set-down that would bury a body or leave it no way out is refused by the rule's
 //!   name (`edit.would-bury`, `edit.would-cut-off`), naming the Soul, before it commits; it is judged again on the
 //!   commit tick against the bodies as they are then.
+//! - **Through another thing** (#8001): a thing that would rest inside another thing's box is refused
+//!   `edit.overlaps-thing`, naming both, by the rule creator edits use (`crate::edit::safety::overlaps`); on a top it
+//!   touches the top and is set down.
 //!
 //! Not here: digging, hanging on walls, throwing (N14), how long a loose thing lasts (F10), the world-side routing of
 //! a Soul's act to this effect (C2), walking to the spot (the act's walk, N9).
@@ -1170,6 +1173,9 @@ pub fn judge(
 ) -> R<Vec<Unsafe>> {
     // G2's guard cuts the ground on both sides of the change: never on the clock thread (G3b, #3449).
     crate::commit::off_clock();
+    if let Some(g) = ground {
+        through(tree, header, g, part)?;
+    }
     verdict(safety::check(tree, header, ground, part, bodies))
 }
 
@@ -1183,7 +1189,17 @@ pub fn judge_on(
     known: &safety::Known,
 ) -> R<Vec<Unsafe>> {
     crate::commit::off_clock();
+    through(tree, header, known.ground, part)?;
     verdict(safety::check_on(tree, header, part, bodies, known))
+}
+
+/// Refused [`safety::OVERLAPS`] where the thing would rest inside another thing's solid (#8001): on a top it touches.
+fn through(tree: &Tree, header: &Header, ground: Id, part: &Part) -> R<()> {
+    match safety::overlaps(tree, header, ground, part) {
+        Ok(None) => Ok(()),
+        Ok(Some(o)) => refuse(safety::OVERLAPS, o.text()),
+        Err(e) => refuse("setdown.unsafe-check", e),
+    }
 }
 
 fn verdict(r: Result<(safety::Guard, Vec<Unsafe>), String>) -> R<Vec<Unsafe>> {
