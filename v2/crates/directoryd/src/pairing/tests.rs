@@ -1764,11 +1764,19 @@ fn t7891_the_owner_names_the_new_soul_or_picks_one_of_theirs_at_the_approval() {
         p.ask_world(&code, "mars").expect("a world");
         (secret, code)
     };
-    // A new one, named on the screen: the Soul takes the name, and the poll says it.
+    let named = |n| Choice {
+        soul: None,
+        name: Some(n),
+    };
+    let theirs = |g| Choice {
+        soul: Some(g),
+        name: None,
+    };
+    // A new one, named in the approval: the Soul takes the name, and the poll says it.
     let (secret, code) = asked(None);
-    p.choose("acct_owner", &code, T0, None, Some("  Wren "))
-        .expect("named");
-    let wren = p.approve("acct_owner", &code, T0).expect("approved");
+    let wren = p
+        .approve_choosing("acct_owner", &code, T0, named("  Wren "))
+        .expect("approved");
     assert_eq!(
         p.mine("acct_owner").expect("souls")[0].name.as_deref(),
         Some("Wren")
@@ -1776,58 +1784,57 @@ fn t7891_the_owner_names_the_new_soul_or_picks_one_of_theirs_at_the_approval() {
     assert_eq!(p.name_by_secret(&secret).as_deref(), Some("Wren"));
     // Another Soul of the world is called that: refused, and the request still waits for a name that is free.
     let (_, code) = asked(None);
-    assert_eq!(
-        p.choose("acct_other", &code, T0, None, Some("wren")),
-        Err("name-taken")
-    );
-    assert_eq!(
-        p.choose("acct_other", &code, T0, None, Some(" ")),
-        Err("name")
-    );
-    p.choose("acct_other", &code, T0, None, Some("Moss"))
-        .expect("free");
-    assert!(p.approve("acct_other", &code, T0).is_ok());
+    let refused = |who, choice| p.approve_choosing(who, &code, T0, choice).map_err(|e| e.0);
+    assert_eq!(refused("acct_other", named("wren")), Err("name-taken"));
+    assert_eq!(refused("acct_other", named(" ")), Err("name"));
+    assert!(refused("acct_other", named("Moss")).is_ok());
     // One of theirs: the request pairs it, with no new Soul; it keeps its own name, and the poll names none.
     let (secret, code) = asked(None);
     p.ask_name(&code, "Asked").expect("kept");
-    p.choose("acct_owner", &code, T0, Some(&wren), None)
-        .expect("chosen");
-    assert_eq!(p.approve("acct_owner", &code, T0), Ok(wren.clone()));
+    assert_eq!(
+        p.approve_choosing("acct_owner", &code, T0, theirs(&wren)),
+        Ok(wren.clone())
+    );
     assert_eq!(p.mine("acct_owner").expect("souls").len(), 1);
     assert_eq!(
         p.mine("acct_owner").expect("souls")[0].name.as_deref(),
         Some("Wren")
     );
     assert_eq!(p.name_by_secret(&secret), None);
-    // An answered code says how it was answered, as an approval does, and costs no guess.
+    // An answered code says how it was answered, choice or not.
     assert_eq!(
-        p.choose("acct_owner", &code, T0, None, Some("Fern")),
+        p.approve_choosing("acct_owner", &code, T0, named("Fern"))
+            .map_err(|e| e.0),
         Err("already-approved")
     );
-    // A choice is kept beside the request, so a later one replaces it: a Soul, then a new one after all.
+    // A choice is the approval's own: another account's refused one leaves nothing behind, and the owner's plain
+    // approval of the same request (the card, another device) pairs a new Soul.
     let (_, code) = asked(None);
-    p.choose("acct_owner", &code, T0, Some(&wren), None)
-        .expect("chosen");
-    p.choose("acct_owner", &code, T0, None, Some("Fern"))
-        .expect("a new one after all");
-    let fern = p.approve("acct_owner", &code, T0).expect("approved");
-    assert_ne!(fern, wren);
-    // Someone else's Soul: the approval refuses it.
-    let (_, code) = asked(None);
-    p.choose("acct_other", &code, T0, Some(&wren), None)
-        .expect("chosen");
     assert_eq!(
-        p.approve("acct_other", &code, T0).map_err(|e| e.0),
+        p.approve_choosing("acct_other", &code, T0, theirs(&wren))
+            .map_err(|e| e.0),
         Err("not-yours")
     );
-    // A request that named its Soul is not changed; a code that names nothing is a wrong guess.
+    let (_, code) = asked(None);
+    assert_eq!(
+        p.approve_choosing("acct_other", &code, T0, named("wren"))
+            .map_err(|e| e.0),
+        Err("name-taken"),
+        "refused, the request still pending"
+    );
+    let fresh = p.approve("acct_owner", &code, T0).expect("approved");
+    assert_ne!(fresh, wren);
+    assert_eq!(p.mine("acct_owner").expect("souls").len(), 2);
+    // A request that named its Soul takes no choice; a code that names nothing is a wrong guess.
     let (_, code) = asked(Some(&wren));
     assert_eq!(
-        p.choose("acct_owner", &code, T0, None, Some("Fern")),
+        p.approve_choosing("acct_owner", &code, T0, named("Fern"))
+            .map_err(|e| e.0),
         Err("not-a-new-soul")
     );
     assert_eq!(
-        p.choose("acct_owner", "BBBB-BBBB", T0, None, Some("Fern")),
+        p.approve_choosing("acct_owner", "BBBB-BBBB", T0, named("Fern"))
+            .map_err(|e| e.0),
         Err("unknown-code")
     );
 }

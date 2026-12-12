@@ -39,6 +39,7 @@
     background: #3d6fb6; color: #fff; border: 0; border-radius: 8px; cursor: pointer; }
   #one-add:disabled { opacity: .6; cursor: default; }
   #one-app { margin: 1rem 0 0; font-weight: 600; }
+  #one-warn { margin: .5rem 0 0; color: var(--warn); }
   #one small { color: var(--muted); display: block; margin-top: 1rem; }
   #one small button { font: inherit; background: none; border: 0; padding: 0; margin: 0; color: inherit; text-decoration: underline; cursor: pointer; min-height: 0; }
   /* Phones and touch screens (W14): every control at least 44 px, as today's pages (apps/web world-chrome.css). */
@@ -58,6 +59,7 @@
     <form id="one-form" hidden>
       <fieldset id="one-choices"></fieldset>
       <p id="one-app"></p>
+      <p id="one-warn">Only continue if you just added soul.game in your chat app.</p>
       <button id="one-add" type="submit">Add my Soul</button>
     </form>
     <small id="one-small"><button id="one-decline" type="button" hidden>Not now</button>

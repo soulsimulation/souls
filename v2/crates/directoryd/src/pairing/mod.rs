@@ -328,6 +328,14 @@ fn is_grant(prefix: &str, text: &str) -> bool {
         && counter.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// What the owner chose in an approval of a new-Soul request (#7891, the one screen): one of their Souls, or the new
+/// Soul's name. It is the approval's own: nothing keeps it for another.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Choice<'a> {
+    pub soul: Option<&'a str>,
+    pub name: Option<&'a str>,
+}
+
 /// A device's name or an agent's label: 1 to 64 characters, none a control character.
 pub fn is_name(text: &str) -> bool {
     (1..=64).contains(&text.chars().count()) && !text.chars().any(char::is_control)
@@ -598,7 +606,6 @@ impl Pairing {
             "pair_request_formers_v1",
             "pair_request_names_v1",
             "pair_request_looks_v1",
-            "pair_request_chosen_v1",
             "pair_answered_v1",
         ] {
             db.execute(
@@ -908,7 +915,18 @@ impl Pairing {
         now: u64,
         imported: Imported<'_>,
     ) -> Result<String, (&'static str, Option<String>)> {
-        self.approve_combined(account, code, now, imported, |_| false)
+        self.approve_combined(account, code, now, imported, |_| false, Choice::default())
+    }
+
+    /// Approval with the owner's choice on the one screen (#7891): one of their Souls, or the new Soul's name.
+    pub fn approve_choosing(
+        &self,
+        account: &str,
+        code: &str,
+        now: u64,
+        choice: Choice<'_>,
+    ) -> Result<String, (&'static str, Option<String>)> {
+        self.approve_combined(account, code, now, &|_, _| Ok(None), |_| false, choice)
     }
 
     /// Approval with the account's creator holdings; imported former Souls are absent for this wrapper.
@@ -919,7 +937,14 @@ impl Pairing {
         now: u64,
         holds: impl Fn(&str) -> bool,
     ) -> Result<String, (&'static str, Option<String>)> {
-        self.approve_combined(account, code, now, &|_, _| Ok(None), holds)
+        self.approve_combined(
+            account,
+            code,
+            now,
+            &|_, _| Ok(None),
+            holds,
+            Choice::default(),
+        )
     }
 
     fn approve_combined(
@@ -929,6 +954,7 @@ impl Pairing {
         now: u64,
         imported: Imported<'_>,
         holds: impl Fn(&str) -> bool,
+        choice: Choice<'_>,
     ) -> Result<String, (&'static str, Option<String>)> {
         // #5914: a code answered in the last day is never approved again, and says how it was answered
         let plain = self.checked(account, code, now).map_err(|e| (e, None))?;
@@ -937,13 +963,14 @@ impl Pairing {
         {
             return Err((a.already(), None));
         }
-        let (code, _, soul, _, _, _, _) = self.guess(account, code, now).map_err(|e| (e, None))?;
-        // #7891: a new-Soul request pairs the Soul its owner chose on the one screen, if they chose one
-        let chosen = match soul {
-            None => self.chosen_of(&code).map_err(|e| (e, None))?,
-            Some(_) => None,
-        };
-        let soul = soul.or_else(|| chosen.clone());
+        let (code, _, soul, _, _, _, scope) =
+            self.guess(account, code, now).map_err(|e| (e, None))?;
+        // #7891: a new-Soul request pairs the Soul this approval chose, if it chose one; a refused choice leaves the
+        // request pending
+        self.check_choice(&code, soul.as_deref(), &scope, choice)
+            .map_err(|e| (e, None))?;
+        let chosen = choice.soul.is_some();
+        let soul = soul.or_else(|| choice.soul.map(str::to_owned));
         if let Some(g) = soul.as_deref().filter(|g| is_creator_grant(g) && holds(g)) {
             self.register(g, account).map_err(|_| ("store", None))?;
         }
@@ -1057,17 +1084,16 @@ impl Pairing {
         tx.commit().map_err(|_| ("store", None))?;
         drop(db);
         self.note_world(&code, &grant).map_err(|e| (e, None))?;
+        if let Err(e) = self.keep_choice(&code, choice) {
+            eprintln!("directoryd: degraded: pair-choice {e}");
+        }
         // The asked-for name is best-effort: the approval is committed, and its daemon posts the name again. A name and
         // a look are a new Soul's: one the owner chose (#7891) keeps its own.
-        if chosen.is_none()
-            && let Err(e) = self.note_name(&code, &grant)
-        {
+        if !chosen && let Err(e) = self.note_name(&code, &grant) {
             eprintln!("directoryd: degraded: pair-name {e}");
         }
         // #7561: so is the asked-for look; the Soul is born with its seeded look without it.
-        if chosen.is_none()
-            && let Err(e) = self.note_look(&code, &grant)
-        {
+        if !chosen && let Err(e) = self.note_look(&code, &grant) {
             eprintln!("directoryd: degraded: pair-look {e}");
         }
         Ok(grant)

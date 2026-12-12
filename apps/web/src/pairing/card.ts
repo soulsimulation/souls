@@ -148,7 +148,7 @@ async function one(body: { world?: unknown; device?: unknown }) {
   } catch { /* a new Soul only */ }
   const box = $('one-choices'), name = document.createElement('input');
   box.textContent = '';
-  name.id = 'one-name'; name.maxLength = 40; name.autocomplete = 'off'; name.value = suggestSoulName();
+  name.id = 'one-name'; name.maxLength = 64; name.autocomplete = 'off'; name.value = suggestSoulName();
   name.dataset.suggested = '1';
   name.addEventListener('input', () => { delete name.dataset.suggested; });
   // never one of their own Souls' names

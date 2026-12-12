@@ -23,7 +23,7 @@
 //!   ([`Pairing::note_look`]), and the Souls file says `look <grant> <params hex>` for each unretired Soul with one, so
 //!   the world births its body wearing it. Only the params travel: never a picture.
 
-use super::{Pairing, is_creator_grant, is_name, is_soul_grant};
+use super::{Choice, Pairing, is_creator_grant, is_name, is_soul_grant};
 use replica::encode::to_hex;
 use replica::ids::sha256;
 use rusqlite::{OptionalExtension, params};
@@ -64,7 +64,6 @@ pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS pair_request_formers_v1(code TEXT PRIMARY KEY, former TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pair_request_names_v1(code TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS pair_request_looks_v1(code TEXT PRIMARY KEY, look TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS pair_request_chosen_v1(code TEXT PRIMARY KEY, soul TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS soul_looks_v1(grant_text TEXT PRIMARY KEY, look TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS soul_profiles_v1(grant_text TEXT PRIMARY KEY, world TEXT, name TEXT, description TEXT,
       retire_asked INTEGER NOT NULL DEFAULT 0, retired_at INTEGER);
@@ -466,8 +465,7 @@ impl Pairing {
                 "SELECT p.name FROM pair_requests_v1 r
                    JOIN pair_request_names_v1 n ON n.code = r.code
                    JOIN soul_profiles_v1 p ON p.grant_text = r.grant_text
-                  WHERE r.secret_hash = ?1 AND p.name = n.name
-                    AND NOT EXISTS(SELECT 1 FROM pair_request_chosen_v1 c WHERE c.code = r.code)",
+                  WHERE r.secret_hash = ?1 AND p.name = n.name",
                 params![hash],
                 |r| r.get(0),
             )
@@ -476,78 +474,59 @@ impl Pairing {
             .flatten()
     }
 
-    /// #7891, the one screen: the signed-in owner chooses what a pending new-Soul request (by its code) pairs, before
-    /// approving it: one of their Souls (`soul`), which the approval then moves as G2 does, or a new one called `name`.
-    /// The request itself is not changed: the choice is kept beside it, and a later choice replaces it, so an approval
-    /// refused without ending the request (a world not answering) can be chosen again. The code is checked as an
-    /// approval checks it (an answered code says how it was answered; an unknown one is a counted guess). Whose Soul
-    /// it is, whether it is retired and its world, the approval checks as for any request. A name another unretired
-    /// Soul of the request's world has is refused `name-taken`, and the request stays pending.
-    pub fn choose(
+    /// #7891, the one screen: what the signed-in owner chose in their approval of a pending request (by its code) is
+    /// one it may make. Only a request for a new Soul (`asked` none, no former) takes a choice: one of their Souls
+    /// (whose it is, whether it is retired and its world, the approval checks as for any request) or a new Soul's name,
+    /// which no other unretired Soul of the request's world has (`name-taken`). A refusal here leaves the request
+    /// pending. Nothing is kept: the choice is the approval's own, never a later one's.
+    pub(super) fn check_choice(
         &self,
-        account: &str,
         code: &str,
-        now: u64,
-        soul: Option<&str>,
-        name: Option<&str>,
+        asked: Option<&str>,
+        scope: &str,
+        choice: Choice<'_>,
     ) -> Result<(), &'static str> {
-        let plain = self.checked(account, code, now)?;
-        if self.pending(&plain)?.is_none()
-            && let Some(a) = self.answered(&plain, now)?
-        {
-            return Err(a.already());
+        if choice.soul.is_none() && choice.name.is_none() {
+            return Ok(());
         }
-        let (code, _, asked, _, _, _, scope) = self.guess(account, &plain, now)?;
-        if scope != "soul" || asked.is_some() || self.former_of(&code)?.is_some() {
+        if scope != "soul" || asked.is_some() || self.former_of(code)?.is_some() {
             return Err("not-a-new-soul");
         }
-        let db = self.db.lock().expect("the store");
-        match (soul, name.map(str::trim)) {
+        match (choice.soul, choice.name.map(str::trim)) {
             (Some(g), _) if !is_soul_grant(g) => Err("not-a-soul"),
-            (Some(g), _) => store(db.execute(
-                "INSERT OR REPLACE INTO pair_request_chosen_v1(code, soul) VALUES (?1, ?2)",
-                params![code, g],
-            ))
-            .map(|_| ()),
+            (Some(_), _) => Ok(()),
             (None, Some(n)) if !is_name(n) => Err("name"),
             (None, Some(n)) => {
-                let world = Self::request_world(&db, &code)?;
+                let db = self.db.lock().expect("the store");
+                let world = Self::request_world(&db, code)?;
                 let taken: bool = store(db.query_row(
                     "SELECT EXISTS(SELECT 1 FROM soul_profiles_v1 WHERE retired_at IS NULL
                        AND name = ?1 COLLATE NOCASE AND world IS ?2)",
                     params![n, world],
                     |r| r.get(0),
                 ))?;
-                if taken {
-                    return Err("name-taken");
-                }
-                store(db.execute(
-                    "DELETE FROM pair_request_chosen_v1 WHERE code = ?1",
-                    params![code],
-                ))?;
-                store(db.execute(
-                    "INSERT OR REPLACE INTO pair_request_names_v1(code, name) VALUES (?1, ?2)",
-                    params![code, n],
-                ))
-                .map(|_| ())
+                if taken { Err("name-taken") } else { Ok(()) }
             }
             (None, None) => Ok(()),
         }
     }
 
-    /// The Soul the owner chose for a new-Soul request (by its code) on the one screen (#7891), if they chose one.
-    pub(super) fn chosen_of(&self, code: &str) -> Result<Option<String>, &'static str> {
-        store(
-            self.db
-                .lock()
-                .expect("the store")
-                .query_row(
-                    "SELECT soul FROM pair_request_chosen_v1 WHERE code = ?1",
-                    params![code],
-                    |r| r.get(0),
-                )
-                .optional(),
-        )
+    /// After an approval that carried a choice (#7891): a new Soul's chosen name replaces the one its request asked
+    /// for; one of the owner's Souls takes no name from the request, so the poll names none.
+    pub(super) fn keep_choice(&self, code: &str, choice: Choice<'_>) -> Result<(), &'static str> {
+        let db = self.db.lock().expect("the store");
+        match (choice.soul, choice.name.map(str::trim)) {
+            (Some(_), _) => store(db.execute(
+                "DELETE FROM pair_request_names_v1 WHERE code = ?1",
+                params![code],
+            )),
+            (None, Some(n)) => store(db.execute(
+                "INSERT OR REPLACE INTO pair_request_names_v1(code, name) VALUES (?1, ?2)",
+                params![code, n],
+            )),
+            (None, None) => Ok(0),
+        }
+        .map(|_| ())
     }
 
     /// The former id a request names, by the secret its daemon polls with: the poll says it back (R18).

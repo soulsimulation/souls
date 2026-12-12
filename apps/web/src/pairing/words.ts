@@ -149,6 +149,6 @@ export function suggestSoulName(random: () => number = Math.random): string {
 /** The one screen's line for a refused choice or approval. */
 export function oneRefused(refused: unknown, world: string, name: string): string {
   if (refused === 'name-taken') return `Another Soul in ${world} is called ${name}. Choose another name.`;
-  if (refused === 'name') return 'Give your Soul a name (up to 40 letters).';
+  if (refused === 'name') return 'Give your Soul a name (up to 64 letters).';
   return refusedLine(refused);
 }

@@ -18,7 +18,7 @@
 //! - `GET /pair` → the approval card. It shows and changes nothing until the signed-in owner acts in it.
 //! - `POST /v1/pair/show` (the card: its device, label, soul, scope, world, name, …) and `POST /v1/pair/approve`
 //!   `{code, confirm: true}` (#7891: with `soul`, one of the owner's Souls, or `name`, a new Soul's, for a new-Soul
-//!   request: [`super::Pairing::choose`]; the poll's `{token, grant}` then carries `name`), signed in: W1's session token as
+//!   request, this approval's own: [`super::Choice`]; the poll's `{token, grant}` then carries `name`), signed in: W1's session token as
 //!   `Authorization: Bearer`, or on a test world W1's test person as `test_person`. An approval records the Soul, and
 //!   its own body for the page to follow, under the approving account (V13c), for the session exchange. A code answered
 //!   in the last day (#5914) shows 410 `{refused: "already-approved" | "already-declined" | "already-refused",
@@ -322,18 +322,13 @@ pub fn route(
                 }
             } else if b.get("confirm").and_then(Value::as_bool) != Some(true) {
                 refuse(400, "confirm")
-            } else if let Err(e) = match (text(&b, "soul"), text(&b, "name")) {
-                // #7891: the one screen's choice, one of the owner's Souls or a new one's name, made first
-                (None, None) => Ok(()),
-                (soul, name) => p.choose(&account, &code, now(), soul.as_deref(), name.as_deref()),
-            } {
-                match e {
-                    "code-guesses" => refuse(429, e),
-                    "unknown-code" => refuse(404, e),
-                    "store" => refuse(500, e),
-                    _ => refuse(409, e),
-                }
             } else {
+                // #7891: the one screen's choice, one of the owner's Souls or a new one's name: this approval's own
+                let (soul, name) = (text(&b, "soul"), text(&b, "name"));
+                let choice = super::Choice {
+                    soul: soul.as_deref(),
+                    name: name.as_deref(),
+                };
                 let imported = |world: &str, former: &str| {
                     if super::is_soul_grant(former) {
                         let rows = app.store.imported_souls(&account).map_err(|_| "store")?;
@@ -363,7 +358,7 @@ pub fn route(
                         .grants(&account)
                         .is_ok_and(|gs| gs.iter().any(|(h, _)| h == g))
                 };
-                match p.approve_combined(&account, &code, now(), &imported, holds) {
+                match p.approve_combined(&account, &code, now(), &imported, holds, choice) {
                     // V13c: the approving account owns the Soul, and its page follows the Soul's own body.
                     Ok(grant) => match app
                         .store
