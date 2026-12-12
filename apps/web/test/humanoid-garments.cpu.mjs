@@ -61,3 +61,15 @@ ok('pattern ids: existing kept, bottom ×16',L.paletteOf(L.resolveLook({pattern:
   if(ca.t1>50){assert.ok(cb.t2>ca.t2&&cb.t1>0,`${frame}/${top}: an open front stays top1 (${cb.t1} of ${ca.t1})`);n++;}}
  ok('overshirt: every top repainted, same triangles, front strip kept',n>10,`${n} tops with top1 cloth`);
  ok('overshirt none keeps old keys',L.lookKey({overshirt:'none',top:'tank'})===L.lookKey({top:'tank'}));}
+// #7929: a skirt or tunic hem meets the body at the waist for every body (slim to heavy, both frames): in each of its 16
+// directions the top ring stands at most 2 cm (past a tunic's 1.2 cm layer) off the body's outline (top and bottom as shaped, before the hem drops what it covers, cut by planes within 2 cm
+// of the ring's: a top's hem hanging over the waistband counts as the body)
+{const BODIES=[{shoulders:0.95,chest:0.93,hips:0.94,weight:0.86,build:0.94},{},{shoulders:1.06,chest:1.15,hips:1.2,weight:1.6,build:1.1}];let worst=0,where='';
+ for(const frame of P('frame'))for(const body of BODIES)for(const [skirt,hem] of [['midi','auto'],['mini','auto'],['none','tunic']]){
+  const look={frame,top:'tank',bottom:'slacks',legs:'shorts',...body},[,top,b]=await geos({...look,skirt,hem}),plain=(await geos(look))[2],start=plain.attributes.position.count;
+  const B=b.attributes.position,ring=Array.from({length:16},(_,k)=>start+k),y=B.getY(start),R=await kit.rig(frame),cz=R.joints[R.names.indexOf('Hips')].z,pts=[];
+  for(const g of [top,plain]){const Q=g.attributes.position,I=g.index;for(let t=0;t<I.count;t+=3){const v=[0,1,2].map(k=>I.getX(t+k));
+   for(const h of [-0.02,-0.01,0,0.01,0.02])for(let e=0;e<3;e++){const i=v[e],j=v[(e+1)%3],yi=Q.getY(i)-y-h,yj=Q.getY(j)-y-h;if(yi*yj>0||yi===yj)continue;const u=yi/(yi-yj);pts.push([Q.getX(i)+(Q.getX(j)-Q.getX(i))*u,Q.getZ(i)+(Q.getZ(j)-Q.getZ(i))*u-cz]);}}}
+  for(const i of ring){const a=Math.atan2(B.getX(i),B.getZ(i)-cz),r=Math.hypot(B.getX(i),B.getZ(i)-cz);let br=0;for(const [x,z] of pts){let d=Math.abs(Math.atan2(x,z)-a);d=Math.min(d,2*Math.PI-d);if(d<Math.PI/16)br=Math.max(br,Math.hypot(x,z));}
+   const gap=r-br-(hem==='tunic'?0.012:0);if(gap>worst){worst=gap;where=`${frame}/${JSON.stringify(body)}/${skirt}/${hem}`;}}}
+ ok('a hem meets the waist on every body (no gap)',worst<=0.02,`worst ${(worst*100).toFixed(1)} cm (${where})`);}

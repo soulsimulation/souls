@@ -52,8 +52,8 @@
     "shape": {
       "round": 6,
       "shapes": [
-        { "kind": "box", "at": [-650, 700, -150], "size": [60, 1400, 60], "round": 10, "pitch": 6000, "tint": "wood" },
-        { "kind": "box", "at": [650, 700, -150], "size": [60, 1400, 60], "round": 10, "pitch": 6000, "tint": "wood" },
+        { "kind": "box", "at": [-650, 430, -178], "size": [60, 860, 60], "round": 10, "pitch": 6000, "tint": "wood" },
+        { "kind": "box", "at": [650, 430, -178], "size": [60, 860, 60], "round": 10, "pitch": 6000, "tint": "wood" },
         { "kind": "box", "at": [0, 650, -300], "size": [50, 1300, 50], "round": 10, "pitch": -14000, "tint": "wood" },
         { "kind": "box", "at": [0, 780, -110], "size": [1500, 50, 120], "round": 8, "tint": "wood" },
         { "kind": "box", "at": [0, 1400, -170], "size": [1700, 1200, 40], "round": 10, "pitch": 6000, "tint": "frame" },
