@@ -727,6 +727,57 @@ fn a_carried_things_timers_travel_with_it_and_fall_due_as_at_home() {
     assert_eq!(t.timers().keys().copied().collect::<Vec<_>>(), [ee(52)]);
 }
 
+/// souls#7987: a view that did not hold a thing's leave (nor its timer's set) is handed the subtree as it was in
+/// flight; it lands with its pending timer, and the view holds what the world holds.
+#[test]
+fn a_subtree_a_view_carries_in_lands_with_its_timers() {
+    let (h, mut world) = base();
+    let (_, mut view) = base();
+    let mut s = State::start(h.zone, kind(&h, "souls:place"));
+    s.apply(&h, &part("0-base")).unwrap();
+    let (room, cup) = (ee(1), ee(4));
+    let next = world.to_state().next;
+    let mut set = effect(next, cup, vec![]);
+    set.body = Body::Timers(vec![TimerRec::Set {
+        timer: ee(51),
+        due: 9_000_000,
+        name: Name::new("souls:ring").unwrap(),
+    }]);
+    let mut leave = effect(next + 1, cup, vec![]);
+    leave.body = Body::Transfer(TransferRec::Leave {
+        transfer: ee(60),
+        node: cup,
+        lineage: h.lineage,
+        zone: h.zone,
+        pose: pose(room, None),
+    });
+    let mut arrive = effect(next + 2, room, vec![]);
+    arrive.body = Body::Transfer(TransferRec::Arrive {
+        transfer: ee(60),
+        carried: Vec::new(),
+    });
+    s.apply(&h, &part_of(&h, vec![set.clone(), leave.clone()]))
+        .unwrap();
+    let flight = s.in_flight[&ee(60)].clone();
+    assert_eq!(flight.timers.len(), 1, "the flight holds the cup's timer");
+    world
+        .commit(&h, &part_of(&h, vec![set, leave, arrive.clone()]), &rules())
+        .unwrap();
+    view.apply_view(
+        &h,
+        &part_of(&h, vec![arrive]),
+        &[(next, 2)],
+        &[(next + 2, flight)],
+    )
+    .unwrap();
+    assert_eq!(
+        view.timers(),
+        world.timers(),
+        "the view holds the timer the world holds"
+    );
+    assert_eq!(view.to_state(), world.to_state());
+}
+
 #[test]
 fn k18d_paired_transaction_refusals_keep_both_writers_and_prior_fields_unchanged() {
     use std::cell::Cell;
