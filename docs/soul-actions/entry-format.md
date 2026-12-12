@@ -952,7 +952,9 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
 (`open`, `part`, `least`, `turns`, `move`, `on_beat`, `follows`), and:
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
-  points (`stand` left out is `by_<slot>`); `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity;
+  points (`stand` left out is `by_<slot>`); `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity: a member who stands up off it keeps
+  its link while it stays within `within_mm` of the activity in its place (to use a thing there, then sit back down),
+  and loses it beyond that, told why (`souls:out-of-reach`, #7943);
   `{"in": "here", "within_mm", "slots": {...}}` are standing places on open ground, written as the slots and stands
   are, with no form: a member joins through the activity's offer and accept, so such a role takes no `join`, `leave`
   or `howto`, and has no case file. `{"in": "here", "within_mm"}` (no posture, no slots) is a member who stays where
