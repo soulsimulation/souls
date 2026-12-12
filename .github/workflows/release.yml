@@ -895,50 +895,89 @@ jobs:
   # same sign-in, three checks for open issues (#7741: a look from words #7548, Eden's ladder #7454, God Mode's time
   # #7516) land in the summary under their issue numbers; a failed one is a warning and fails nothing.
   # look_origin (with eyes_only) looks at another address, signed out only: a ticket is never sent anywhere but
-  # SIM_ORIGIN. A hosted runner: the look reads the page's state, not its frame rate, so it needs no GPU.
+  # SIM_ORIGIN. #7960: on a souls-timed runner's GPU, as the controls and the eyes: on a hosted runner the page draws in
+  # SwiftShader, which links each of a world's shader programs in turn before its first frame (Eden: 20 s of its 30 to
+  # 120 s to Live there, against about 10 s on a GPU). A hardware GL renderer or nothing (SHIP_GPU). The limits stay.
   look:
     needs: [preflight, ship, v2-move]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && (inputs.eyes_only || (needs.ship.result == 'success' && (needs.v2-move.result == 'success' || (!inputs.v2 && needs.v2-move.result == 'skipped')))) }}
-    # ubuntu-24.04, not ubuntu-latest: on 26.04 `playwright install --with-deps` fails, its apt font packages are gone.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    runs-on: [self-hosted, souls-timed]
+    timeout-minutes: 30
     environment: production
+    env:
+      # as the controls job: the NVIDIA cards, not Mesa's software Vulkan
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/nvidia_icd.json
     permissions:
       contents: read
     steps:
+      # Before anything can print them: the runner's paths, host name and user name never reach the public log.
+      - name: Mask host-identifying values
+        run: |
+          for v in "$HOME" "$GITHUB_WORKSPACE" "$RUNNER_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE" "$(hostname)" "$(id -un)"; do
+            if [ "${#v}" -ge 4 ]; then echo "::add-mask::$v"; fi
+          done
+      # A persistent runner: everything this job installs or writes (the signed-in pictures too) stays in its own
+      # directory, removed at the end.
+      - name: Per-run directory
+        run: |
+          d="$RUNNER_TEMP/look-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; mkdir -p "$d/tmp" "$d/home"
+          {
+            echo "PER_RUN=$d"
+            echo "TMPDIR=$d/tmp"
+            echo "npm_config_store_dir=$d/pnpm-store"
+            echo "npm_config_cache_dir=$d/pnpm-cache"
+            echo "npm_config_state_dir=$d/pnpm-state"
+            echo "npm_config_cache=$d/npm-cache"
+            echo "PLAYWRIGHT_BROWSERS_PATH=$d/pw-browsers"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: '${{ needs.preflight.outputs.sha }}', persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ env.PER_RUN }}/setup-pnpm' }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: 22, cache: pnpm }
-      - name: Playwright's Chromium
+        with: { node-version: 22 }
+      - name: Playwright's Chromium and a hardware GL renderer
         run: |
-          pnpm install --frozen-lockfile --filter @souls/web
-          pnpm --filter @souls/web exec playwright install --with-deps chromium > "$RUNNER_TEMP/pw-install.log" 2>&1 || { tail -20 "$RUNNER_TEMP/pw-install.log"; exit 1; }
+          pnpm install --frozen-lockfile --filter @souls/web --store-dir "$npm_config_store_dir"
+          if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
+          node --input-type=module -e '
+            import { pickHardwareGl } from "./tools/world-launcher/deploy/ship/browser.mjs";
+            const g = await pickHardwareGl();
+            for (const t of g.tried) console.log(`gl: ${t.label}: ${t.renderer ?? t.error ?? "no WebGL"}`);
+            if (!g.label) { console.log("::error::no hardware GL renderer on this runner (SwiftShader refused)"); process.exit(1); }
+            console.log(`gl renderer: ${g.vendor} / ${g.renderer} (hardware, ${g.label})`);
+            (await import("node:fs")).appendFileSync(process.env.GITHUB_ENV, `SHIP_GPU=${g.label}\n`);'
       - name: The look at the real address
         env:
           LOOK_ORIGIN: ${{ inputs.look_origin }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
         run: |
+          export HOME="$PER_RUN/home"
           origin="${LOOK_ORIGIN:-$SIM_ORIGIN}"
           first=(--first-day ticket); [ "$origin" = "$SIM_ORIGIN" ] || first=()
           set +e
-          node tools/release/look.mjs --origin "$origin" --out "$RUNNER_TEMP/look" --md "$RUNNER_TEMP/look.md" "${first[@]}"
+          node tools/release/look.mjs --origin "$origin" --out "$PER_RUN/look" --md "$PER_RUN/look.md" "${first[@]}"
           rc=$?
           set -e
-          { echo '### The look'; cat "$RUNNER_TEMP/look.md" 2> /dev/null || echo 'look.mjs wrote no table'; } >> "$GITHUB_STEP_SUMMARY"
-          node -e 'for (const r of JSON.parse(require("fs").readFileSync(process.argv[1])).rows) if (r.result === "fail") console.log(r.issue === undefined ? `::error title=look::${r.part}: ${r.step}: ${r.note}` : `::warning title=look #${r.issue}::${r.step}: ${r.note}`)' "$RUNNER_TEMP/look/look.json" 2> /dev/null || true
+          { echo '### The look'; cat "$PER_RUN/look.md" 2> /dev/null || echo 'look.mjs wrote no table'; } >> "$GITHUB_STEP_SUMMARY"
+          node -e 'for (const r of JSON.parse(require("fs").readFileSync(process.argv[1])).rows) if (r.result === "fail") console.log(r.issue === undefined ? `::error title=look::${r.part}: ${r.step}: ${r.note}` : `::warning title=look #${r.issue}::${r.step}: ${r.note}`)' "$PER_RUN/look/look.json" 2> /dev/null || true
           exit $rc
-      # the signed-out screenshots (the public page) and the table; the signed-in ones name the test person and stay here
+      # the signed-out screenshots (the public page) and the table; the signed-in ones name the test person and go with
+      # the per-run directory
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: look-${{ needs.preflight.outputs.label }}
           path: |
-            ${{ runner.temp }}/look/look.json
-            ${{ runner.temp }}/look/look-*.png
+            ${{ env.PER_RUN }}/look/look.json
+            ${{ env.PER_RUN }}/look/look-*.png
           if-no-files-found: ignore
+      - name: Remove the per-run directory
+        if: always()
+        run: '[ -z "$PER_RUN" ] || rm -rf "$PER_RUN"'
 
   # The release's feed item (#1969), once publish has tagged it (#6353: an item posted at ship outlived the releases
   # abandoned after it), and by itself for feed_only, a release already live and tagged (A3 of the 0.127 follow-up). The
