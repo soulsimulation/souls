@@ -38,7 +38,7 @@ import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { openBrowser, watchConsole, pageState, waitLive, shot, openTimed, readCard, approveCard, thingIds, godConnected } from './page.mjs';
+import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
@@ -201,7 +201,7 @@ export async function firstDay(opts) {
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
   const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, mode, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], paths: {}, agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
-  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null, retireAtEnd = null, pairCode = null;
+  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null, retireAtEnd = null, pairCode = null, accountLabel = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, hideSignIn(JSON.stringify(e)) + '\n');
   const agents = [];
   // A naive agent of the person's, one per path: its own home (so `~/souls` is the walk's, never the tester's), its folder
@@ -254,7 +254,12 @@ export async function firstDay(opts) {
       bytesBeforeFirstAct: readBytes(t.fetches.filter((f) => f.beforeFirstAct)), fetches: t.fetches,
     };
   };
-  const capture = async (page, id, tag) => shot(page, join(shots, `${id}-${tag}.png`));
+  // the judge reads every still (shots/); only those that show no signed-in account leave a run (public/, #8027)
+  const capture = async (page, id, tag) => {
+    const file = await shot(page, join(shots, `${id}-${tag}.png`));
+    if (target.site) await publicShot(page, join(out, 'public', `${id}-${tag}.png`));
+    return file;
+  };
 
   try {
     // the world and the person's browser
@@ -276,6 +281,8 @@ export async function firstDay(opts) {
       // on a world's page, as the release look signs in (its Sign in loads the provider's script, #2516)
       const why = await signInByTicket(page, new URL('/w/eden/', home).href, { env: opts.env ?? process.env });
       if (why) { rep.aborted = `the test person could not be signed in by ticket: ${why}`; return finish(); }
+      // the account's own name is cut from every report line, as the sign-in token is (an agent or the judge can say it)
+      accountLabel = (await page.evaluate(accountShown).catch(() => null))?.label ?? null;
       retireAtEnd = async () => {
         retireAtEnd = null;
         const pg = await browser.context.newPage();
@@ -697,8 +704,9 @@ export async function firstDay(opts) {
     rep.findings = findingsOf(steps, { repro });
     rep.confusing = confusingOf(rep.turns);
     try { rep.videos = readdirSync(join(out, 'video')).map((f) => join(out, 'video', f)); } catch { rep.videos = []; }
-    writeFileSync(join(out, 'report.json'), hideSignIn(JSON.stringify(rep, null, 1)));
-    writeFileSync(join(out, 'report.md'), hideSignIn(markdown(rep, { root: out })));
+    const cut = (text) => (accountLabel && accountLabel.length >= 3 ? hideSignIn(text).split(accountLabel).join('[the test person]') : hideSignIn(text));
+    writeFileSync(join(out, 'report.json'), cut(JSON.stringify(rep, null, 1)));
+    writeFileSync(join(out, 'report.md'), cut(markdown(rep, { root: out })));
     log(`report: ${join(out, 'report.md')}`);
     return rep;
   }

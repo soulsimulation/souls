@@ -9,8 +9,9 @@
 #                   explore phase, about 15 minutes), on the maintainer's Claude subscription: repository secret
 #                   CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`), the one claude-review.yml and merge-train.yml
 #                   read. Without it the walk says `not set up` in the summary and fails nothing. The walk's Souls are
-#                   retired and its worlds archived at the end. Stills (shots/) and report.md are the run's artifact,
-#                   the verdict and report the run's summary.
+#                   retired and its worlds archived at the end. The judge reads every still inside the job; the artifact
+#                   holds only stills that show no signed-in account (the account menu masked) and report.md, the
+#                   summary the verdict and report.
 #   approve         the owner's hand at pairing for a run on the real site whose Souls are the test person's (#6428's
 #                   day run): Approve on each pending Soul card named in `names`, for up to `minutes`
 #                   (tools/release/approve-pairs.mjs).
@@ -153,7 +154,8 @@ jobs:
           if node tools/proof/publication.mjs "$PER_RUN/out/report-cut.md" > /dev/null 2>&1; then cp "$PER_RUN/out/report-cut.md" "$PER_RUN/out/report.md"
           else echo 'report.md held a device detail; it stays on the runner' >> "$PER_RUN/out/verdict.md"; fi
           { cat "$PER_RUN/out/verdict.md"; echo; cat "$PER_RUN/out/report.md" 2> /dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
-          mkdir -p "$PER_RUN/out/stills"; cp "$PER_RUN"/out/walk/shots/*.png "$PER_RUN/out/stills/" 2> /dev/null || true
+          # the judge read every still inside the job; only those with no signed-in account showing leave it (public/)
+          mkdir -p "$PER_RUN/out/stills"; cp "$PER_RUN"/out/walk/public/*.png "$PER_RUN/out/stills/" 2> /dev/null || true
           exit $rc
       - name: Approve the named Soul cards
         if: env.WHAT == 'approve'
@@ -166,7 +168,7 @@ jobs:
         run: |
           export HOME="$PER_RUN/home"
           set +e
-          node tools/release/approve-pairs.mjs --site "$SIM_ORIGIN" --world "${WORLD:-eden}" --names "$NAMES" --minutes "${MINUTES:-30}" --out "$PER_RUN/out/stills" | tee "$PER_RUN/out/approve.log"
+          node tools/release/approve-pairs.mjs --site "$SIM_ORIGIN" --world "${WORLD:-eden}" --names "$NAMES" --minutes "${MINUTES:-30}" --out "$PER_RUN/out/raw" | tee "$PER_RUN/out/approve.log"
           rc=${PIPESTATUS[0]}
           set -e
           { echo '### Approve'; tail -1 "$PER_RUN/out/approve.log"; } >> "$GITHUB_STEP_SUMMARY"
@@ -180,13 +182,18 @@ jobs:
           export HOME="$PER_RUN/home"
           rc=0
           if [ "$WHAT" = standing-world ]; then
-            node tools/release/post-check.mjs newworld "$PER_RUN/out/stills" release-look --site "$SIM_ORIGIN" || rc=$?
+            node tools/release/post-check.mjs newworld "$PER_RUN/out/raw" release-look --site "$SIM_ORIGIN" || rc=$?
           else
-            node tools/release/post-check.mjs eden "$PER_RUN/out/stills" --site "$SIM_ORIGIN" || rc=$?
-            node tools/release/post-check.mjs newworld "$PER_RUN/out/stills" "walk-$GITHUB_RUN_ID" --site "$SIM_ORIGIN" || rc=$?
+            node tools/release/post-check.mjs eden "$PER_RUN/out/raw" --site "$SIM_ORIGIN" || rc=$?
+            node tools/release/post-check.mjs newworld "$PER_RUN/out/raw" "walk-$GITHUB_RUN_ID" --site "$SIM_ORIGIN" || rc=$?
           fi
           { echo "### ${WHAT}"; [ "$rc" = 0 ] && echo passed || echo "**FAILED** (see the job's log)"; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
+      # stills that show the signed-in account (its menu, name or avatar) never leave the job: each tool writes a
+      # public/ copy with the account menu masked, and none where the account's name shows elsewhere (#8027)
+      - name: The stills that may be published
+        if: always() && env.NOT_SET_UP != '1' && env.WHAT != 'walk'
+        run: mkdir -p "$PER_RUN/out/stills" && cp "$PER_RUN"/out/raw/public/*.png "$PER_RUN/out/stills/" 2> /dev/null || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && env.NOT_SET_UP != '1'
         with:

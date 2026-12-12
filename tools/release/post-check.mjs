@@ -17,6 +17,7 @@ import { resolvePlaywright, browsersPath, launchArgs } from '../playtest/lib/pla
 import { archiveWorld, ownWorlds, STANDING_WORLD } from './made-worlds.mjs';
 import { launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 import { setupMissing, signInByTicket } from './test-person.mjs';
+import { publicShot } from '../first-day/page.mjs';
 
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 const [phase, outArg, name] = argv.filter((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
@@ -41,6 +42,7 @@ const t0 = Date.now();
 const shot = async (label) => {
   const p = join(out, label + '.png');
   await page.screenshot({ path: p });
+  await publicShot(page, join(out, 'public', label + '.png'));   // the one a run may publish: no signed-in account (#8027)
   const text = (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 400);
   log.steps.push({ label, s: Math.round((Date.now() - t0) / 100) / 10, path: p, text });
   console.log(`${label} @${Math.round((Date.now() - t0) / 1000)}s: ${text.slice(0, 200)}`);

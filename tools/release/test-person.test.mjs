@@ -36,3 +36,16 @@ test('the pairing approver presses only the cards whose names it was given, once
   assert.deepEqual(toApprove(cards, wanted, new Set()).map((c) => c.code), ['1', '3']);
   assert.deepEqual(toApprove(cards, wanted, new Set(['ada'])).map((c) => c.code), ['3']);
 });
+
+test('#8027: a still is public signed out, or signed in with the account menu masked, never with the account\'s name elsewhere', async () => {
+  const { accountShown } = await import('../first-day/page.mjs');
+  const doc = ({ title, menu, body }) => ({
+    querySelector: (s) => (s === 'summary.account-avatar' && title !== undefined ? { getAttribute: () => title } : null),
+    querySelectorAll: () => (menu === undefined ? [] : [{ textContent: menu }]),
+    body: { textContent: body },
+  });
+  assert.deepEqual(accountShown(doc({ body: 'Eden Sign in' })), { label: null, elsewhere: false });
+  assert.deepEqual(accountShown(doc({ title: 'Your account', menu: '', body: 'Eden' })), { label: null, elsewhere: false });
+  assert.deepEqual(accountShown(doc({ title: 'Tess Tester', menu: 'Tess Tester Sign out', body: 'Eden Tess Tester Sign out' })), { label: 'Tess Tester', elsewhere: false });
+  assert.deepEqual(accountShown(doc({ title: 'Tess Tester', menu: 'Tess Tester Sign out', body: 'Eden Tess Tester Sign out. Owner: Tess Tester' })), { label: 'Tess Tester', elsewhere: true });
+});

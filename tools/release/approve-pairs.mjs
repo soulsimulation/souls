@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util';
 import { isMain } from '../lib/is-main.mjs';
 import { chromium, launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 import { signInByTicket } from './test-person.mjs';
+import { publicShot } from '../first-day/page.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -41,7 +42,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const approved = new Set();
   try {
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'en-US' })).newPage();
-    const shot = (name) => (out ? page.screenshot({ path: join(out, `${name}.png`) }).catch(() => {}) : null);
+    // only stills that show no signed-in account leave the job (#8027): the account menu masked
+    const shot = (name) => (out ? publicShot(page, join(out, 'public', `${name}.png`)) : null);
     const why = await signInByTicket(page, `${site}/w/${values.world}/`, { env });
     if (why) { console.error(`approve-pairs: ${why}`); return 2; }
     await shot('approve-start');
