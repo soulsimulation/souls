@@ -100,3 +100,18 @@ if(d>far){far=d;fw=`${frame}/${body.weight}/${skirt}/${hem}`;}if(p.y<seat){let b
     if(p.x<back-0.03&&seat-p.y>low){low=seat-p.y;lw=`${frame}/${body.weight}/${skirt}/${hem}`;}}}}
  ok('seated, a hem drapes over the lap and shins',far<=0.09,`farthest ${(far*100).toFixed(1)} cm off the body (${fw})`);
  ok('seated, no hem hangs below the seat',low<=0.01,`lowest ${(low*100).toFixed(1)} cm under the seat's top (${lw})`);}
+// #7940: standing and mid-stride, a midi or maxi covers the knees: at each knee vertex's height, the vertex lies inside the
+// hem's cross-section there (its 16 columns cut at that height); slim and heaviest bodies, both frames
+{const {createRig}=await import(M+'app/engine-view/people.ts'),THREE=await import('three');
+ const BODIES=[{shoulders:0.95,chest:0.93,hips:0.94,weight:0.86,build:0.94},{shoulders:1.06,chest:1.15,hips:1.2,weight:1.6,build:1.1}];let out=0,total=0,where='';
+ for(const frame of P('frame'))for(const body of BODIES)for(const skirt of ['midi','maxi'])for(const [pose,time] of [['stand',0.4],['walk',0.3],['walk',0.75]]){
+  const look={frame,top:'tank',bottom:'slacks',legs:'shorts',...body},[head,top,b]=await geos({...look,skirt}),plain=(await geos(look))[2],rig=await kit.rig(frame);
+  const t=await kit.template({...look,skirt}),r=createRig(t);if(pose==='walk'){r.idle.setEffectiveWeight(0);r.walk.setEffectiveWeight(1);r.walk.time=time;}else r.idle.time=time;r.mixer.update(0);r.holder.updateMatrixWorld(true);
+  let mesh;r.holder.traverse(o=>{if(o.isSkinnedMesh)mesh=o;});const n0=head.attributes.position.count+top.attributes.position.count,h0=n0+plain.attributes.position.count,h1=n0+b.attributes.position.count,N=16,rings=(h1-h0)/N;
+  const at=i=>mesh.getVertexPosition(i,new THREE.Vector3()).applyMatrix4(mesh.matrixWorld),hem=Array.from({length:rings},(_,q)=>Array.from({length:N},(_,k)=>at(h0+q*N+k)));
+  const knee=rig.joints[rig.names.indexOf('LowerLegL')].y,PP=plain.attributes.position,legs=new Set(['UpperLegL','UpperLegR','LowerLegL','LowerLegR'].map(n=>rig.names.indexOf(n)));
+  for(let i=0;i<PP.count;i++){if(Math.abs(PP.getY(i)-knee)>0.05)continue;let bw=-1,bb=0;for(let c=0;c<4;c++){const w=plain.attributes.skinWeight.getComponent(i,c);if(w>bw){bw=w;bb=plain.attributes.skinIndex.getComponent(i,c);}}if(!legs.has(bb))continue;
+   const p=at(n0+i),poly=[];for(let k=0;k<N;k++)for(let q=1;q<rings;q++){const a=hem[q-1][k],c=hem[q][k];if((a.y-p.y)*(c.y-p.y)<=0&&a.y!==c.y){const u=(a.y-p.y)/(a.y-c.y);poly.push([a.x+(c.x-a.x)*u,a.z+(c.z-a.z)*u]);break;}}
+   if(poly.length<N)continue;total++;let inside=false;for(let k=0,j=N-1;k<N;j=k++){const [xi,zi]=poly[k],[xj,zj]=poly[j];if((zi>p.z)!==(zj>p.z)&&p.x<(xj-xi)*(p.z-zi)/(zj-zi)+xi)inside=!inside;}
+   if(!inside){out++;where=`${frame}/${body.weight}/${skirt}/${pose}@${time}`;}}}
+ ok('standing and mid-stride, a midi or maxi covers the knees',out===0&&total>100,`${out} of ${total} knee vertices outside the hem${where?' ('+where+')':''}`);}
