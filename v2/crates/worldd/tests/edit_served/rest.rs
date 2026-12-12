@@ -348,8 +348,8 @@ fn conjured_parts_rest_as_their_kind_says() {
     );
     // The judge sees the lying pose: a frame whose point is 1.1 m beside the Soul would stand clear of it (0.61 m either
     // side of the point), but lies over it (1.22 m either side); so too, 1 m off, turned 90 degrees, lying along z.
-    // Along x it lies 1.1 m off, not 1 m, between the row's first two parts: at 1 m it also lay through the end of the
-    // first frame (#8001).
+    // Each lies clear of the row's parts (#8001): along x 1.1 m off, not 1 m, between the row's first two parts; along
+    // z half a metre east of the Soul (still over it), past the end of the row's first frame.
     for (at, turn, what) in [
         (
             Vec3::new(stood.x + 1_100_000, 0, stood.z),
@@ -357,7 +357,7 @@ fn conjured_parts_rest_as_their_kind_says() {
             "no turn",
         ),
         (
-            Vec3::new(stood.x, 0, stood.z + 1_000_000),
+            Vec3::new(stood.x + 500_000, 0, stood.z + 1_000_000),
             yaw(90),
             "turned 90 degrees",
         ),
