@@ -33,6 +33,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isMain } from '../lib/is-main.mjs';
 import { godOpenOk, godOpenTakes } from '../god-skill/e2e/god-open-time.mjs';
+import { STANDING_WORLD } from './made-worlds.mjs';
 import { chromium, launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,6 +52,18 @@ export const LOOK_FROM_WORDS = { height: 1.9, hair: 'bob', hair1: 'auburn', faci
 
 /** #7454: Eden's ladder, climbed to its top (its entry's form `climb`). */
 export const CLIMB = 'climb:barn-ladder';
+
+/** #7516, #8017: the world the God Mode row opens, from the directory's answer to the test person's own worlds (`mine`:
+ *  {status, body}). The look's world when it owns that one, else the standing world kept for the look, else any of its
+ *  own; the look's world when the list is not served (a local world, whose creator the test person is). Owning none is
+ *  a missing fixture, not a release defect. → {at, owned} | {unproved} */
+export function godWorld(world, mine) {
+  const listed = mine?.status === 200 && Array.isArray(mine.body?.worlds);
+  if (!listed) return { at: world, owned: false };
+  const own = mine.body.worlds.map((w) => w?.name).filter((n) => typeof n === 'string');
+  if (!own.length) return { unproved: 'the test person owns no world' };
+  return { at: own.includes(world) ? world : own.includes(STANDING_WORLD) ? STANDING_WORLD : own[0], owned: true };
+}
 
 /** The environment names a ticket sign-in needs that are not set. */
 export function setupMissing(env = process.env) {
@@ -417,18 +430,16 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
         : ['fail', `${a.sent.split(':')[0]} sent; the page never had ${SOUL_NAME} on the holds in ${LIMITS.climb} s${why}`];
     });
     await check(7516, 'God Mode opens: click to usable, timed', signedIn, async () => {
-      // a world the test person owns (the directory's list of its own worlds), the look's world when it owns that one or
-      // the list is not served (a local world, whose creator the test person is)
-      const mine = await account('/v1/worlds/mine', {});
-      const own = Array.isArray(mine.body?.worlds) ? mine.body.worlds.map((w) => w?.name).filter((n) => typeof n === 'string') : [];
-      const at = own.includes(world) || !own.length ? world : own[0];
+      const pick = godWorld(world, await account('/v1/worlds/mine', {}));
+      if (pick.unproved) return ['unproved', pick.unproved];
+      const at = pick.at;
       let takes;
       const ms = (v) => (v === null ? 'never' : `${v} ms`);
       const said = (t) => `${t.kind} shown ${ms(t.shownMs)}, usable ${ms(t.usableMs)}`;
       try { takes = await godOpenTakes(ctx, `${origin}/w/${at}/`, { repeats: 2, waitMs: LIMITS.god * 1000 }); } catch (e) {
         const before = e?.takes?.length ? `${e.takes.map(said).join('; ')}; then ` : '';
         if (!String(e?.message).startsWith('god-open.no-button')) return ['fail', `/w/${at}/: ${before}${String(e?.message ?? e).split('\n')[0].slice(0, 120)}`];
-        return ['fail', `/w/${at}/: no God button in ${LIMITS.god} s (${own.length ? 'a world the test person owns' : `the directory lists no world of the test person's (${mine.status}), so its own world was not tried`})`];
+        return ['fail', `/w/${at}/: no God button in ${LIMITS.god} s (${pick.owned ? 'a world the test person owns' : 'the directory serves no list of its own worlds'})`];
       }
       const slowest = takes.flatMap((t) => t.requests).sort((a, b) => b.endMs - b.startMs - (a.endMs - a.startMs))[0];
       const note = `/w/${at}/: ${takes.map(said).join('; ')}`

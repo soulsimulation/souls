@@ -133,8 +133,8 @@ generalizing from the source. A closed historical issue is not current behaviora
 These source leads were inspected at main `9c0862b0621d0cffbb8473f6c5dc9143fb5da8b3`: the
 [managed supervisor](../../tools/soul-runtime/supervisor.mjs),
 [thin skill](../../tools/world-launcher/soul/skill.md),
-[request admission](../../apps/server/src/load/admission.ts) and
-[activity offers](../../apps/server/src/edge/ledger/activities.ts). They are audit inputs, not incident traces.
+the old server's request admission and activity offers (deleted with it, #2839). They are audit inputs, not
+incident traces.
 
 The [responsiveness investigation #344](https://github.com/soulsimulation/souls/issues/344) repaired event fidelity
 and explored combined acknowledgment/listening; [study #345](https://github.com/soulsimulation/souls/issues/345)

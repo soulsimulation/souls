@@ -56,8 +56,8 @@ Head-on meetings cannot form (cause B); the queue stands off the foot (causes A 
 - **`yieldLinkLanding`** (walk.ts:1761-1806): its `clearFlight` test and finite spot search find a holding spot.
   `makeWay` (walk.ts:1320) moves idle bodies off an end.
 - **Rule plumbing:** `RUNTIME_POLICY_FLAGS`, `stateHashInputs`, `configureRuntimePolicy`
-  (`packages/engine-mars/src/engine.ts:193`, `:375`, `:3022`); boot adoption in
-  `apps/server/src/edge-runtime-rules.ts:12-21`.
+  (the old Mars adapter's `engine.ts:193`, `:375`, `:3022`); boot adoption in
+  the old server's `edge-runtime-rules.ts:12-21`.
 
 ## 4. Alternatives
 

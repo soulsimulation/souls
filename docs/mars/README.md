@@ -3,8 +3,9 @@
 `mars/` is a vendored, hard-forked world engine: a deterministic world and activity runtime in pure TypeScript
 (`mars/viewer/engine/`), a three.js viewer and Lab (`mars/viewer/app/`), and a Cloudflare Worker host
 (`mars/viewer/simulation/`). It was built to model the Mars College desert campus and its buildings
-([campus](campus.md)); in Souls it runs behind the engine contract through `packages/engine-mars` (`ENGINE=mars`). See
-[the engine contract](../architecture/engine-contract.md) for the mapping.
+([campus](campus.md)). No world runs on it: every world runs the new engine (`v2/`), and the old server's adapter
+over it was deleted (#2839). The page still draws with the character kit and renderer parts under `mars/viewer`
+([mars/AGENTS.md](../../mars/AGENTS.md)).
 
 The long-term plan is to deprecate `mars/` and generalize its useful parts into Souls. These docs describe the
 engine as it is, briefly; read the code for detail.

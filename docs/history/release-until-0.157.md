@@ -510,7 +510,7 @@ Eyes worker then retries every 30 minutes on its own. Under `SIM_RELEASE_NO_INST
 run) the step only checks and reports what a real ship would install; it writes nothing to the live browsers folder.
 The public `/v1/edge/view/status` carries only a short code and reason (`no-browser: expected chromium-1248`); paths
 and the install command go to the world log. A release whose revision is already installed downloads nothing
-([Eyes](../architecture/souls.md#eyes)).
+(Eyes).
 
 Tests run the whole command against a fake host, with the remote block under an empty environment:
 `node --test tools/world-launcher/ship-root.test.mjs`.
