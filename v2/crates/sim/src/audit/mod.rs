@@ -30,6 +30,52 @@ pub struct Fault {
     pub detail: String,
 }
 
+/// souls#7956: one fault name's faults in one pass: how many, and the first found. A fault that stands (Eden's
+/// orphan timers) is said once a pass as one counted line, never one line per node per pass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Counted {
+    pub count: u64,
+    pub first: Fault,
+}
+
+impl std::fmt::Display for Counted {
+    /// The first fault as it always printed (`Fault { … }`), and with more than one, how many this pass.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.first)?;
+        if self.count > 1 {
+            write!(f, " ({} {} this pass)", self.count, self.first.name)?;
+        }
+        Ok(())
+    }
+}
+
+/// souls#7956: a pass's faults counted by name, slice by slice ([`Tally::add`]), and handed over as one [`Counted`]
+/// each when the pass ends ([`Tally::end`]), in name order.
+#[derive(Clone, Debug, Default)]
+pub struct Tally {
+    by_name: BTreeMap<&'static str, Counted>,
+}
+
+impl Tally {
+    /// Counts a slice's faults into the pass.
+    pub fn add(&mut self, faults: &[Fault]) {
+        for f in faults {
+            self.by_name
+                .entry(f.name)
+                .and_modify(|c| c.count += 1)
+                .or_insert_with(|| Counted {
+                    count: 1,
+                    first: f.clone(),
+                });
+        }
+    }
+
+    /// The pass's faults, one line a name, and a fresh count for the next pass.
+    pub fn end(&mut self) -> Vec<Counted> {
+        std::mem::take(&mut self.by_name).into_values().collect()
+    }
+}
+
 /// What the auditor reads of a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seen {

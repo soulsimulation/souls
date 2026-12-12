@@ -3,7 +3,7 @@
 
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, FIXTURE_HEADER, FIXTURES, Header,
-    Part, Rest, State, TimerRec, fixture_bytes,
+    Part, Rest, State, TimerRec, TransferRec, fixture_bytes,
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{FIXTURE_SCOPE_A, Id};
@@ -429,6 +429,129 @@ fn removing_a_node_drops_its_subtrees_timers_in_the_same_commit() {
         pending.timers.len() - after.timers.len(),
         pending.timers.len()
     );
+}
+
+/// souls#7956: a world restarted from a checkpoint read its pending timers back without their index by node, so every
+/// node removed after the restart left its timers behind (Eden's audit: 28 `timer-orphan` faults each pass, a loose
+/// thing's end timer each). Read back from its checkpoint, a tree's remove drops the subtree's timers as before it.
+#[test]
+fn a_remove_after_a_restart_from_a_checkpoint_drops_the_subtrees_timers() {
+    let (h, mut t) = base();
+    let (room, body, cup) = (ee(1), ee(2), ee(4));
+    let next = t.to_state().next;
+    let timers = |sequence, node, timer| {
+        let mut e = effect(sequence, node, vec![]);
+        e.body = Body::Timers(vec![TimerRec::Set {
+            timer,
+            due: 7,
+            name: Name::new("souls:ring").unwrap(),
+        }]);
+        e
+    };
+    t.commit(
+        &h,
+        &part_of(
+            &h,
+            vec![
+                timers(next, body, ee(50)),
+                timers(next + 1, cup, ee(51)),
+                timers(next + 2, room, ee(52)),
+            ],
+        ),
+        &rules(),
+    )
+    .unwrap();
+    // The checkpoint, and the tree read back from it, as a restart reads it.
+    let whole = t.seal_whole().unwrap();
+    let mut all = BTreeMap::new();
+    for (hash, b) in &whole.nodes {
+        all.insert(hash.to_bytes(), b.clone());
+    }
+    for (_, hash, b) in &whole.audiences {
+        all.insert(hash.to_bytes(), b.clone());
+    }
+    let audiences: Vec<_> = whole
+        .audiences
+        .iter()
+        .map(|(a, hash, _)| (*a, hash.to_bytes()))
+        .collect();
+    let mut back = Tree::unseal(&audiences, &mut |hash| {
+        all.get(hash).cloned().ok_or(replica::effects::Refusal {
+            name: "checkpoint-missing",
+            detail: String::new(),
+        })
+    })
+    .unwrap();
+    assert_eq!(back.timers().len(), 3, "the checkpoint holds the timers");
+    back.commit(
+        &h,
+        &part_of(
+            &h,
+            vec![effect(next + 3, body, vec![Change::Remove { node: body }])],
+        ),
+        &rules(),
+    )
+    .unwrap();
+    let orphans: Vec<Id> = back
+        .timers()
+        .iter()
+        .filter(|(_, s)| back.handle(s.node).is_none())
+        .map(|(i, _)| *i)
+        .collect();
+    assert_eq!(orphans, Vec::<Id>::new(), "no timer is left on a node gone");
+    assert_eq!(
+        back.timers().keys().copied().collect::<Vec<_>>(),
+        [ee(52)],
+        "the body's and the cup's timers went with them; the room's stays"
+    );
+    assert_eq!(back.clear_orphan_timers(), Vec::new(), "nothing to clear");
+}
+
+/// souls#7956: a subtree that leaves for another zone and settles there is gone from this one, and its timers with it,
+/// as a remove's are; the harness's state says the same.
+#[test]
+fn a_subtree_settled_elsewhere_ends_its_timers_here() {
+    let (h, mut t) = base();
+    let mut s = State::start(h.zone, kind(&h, "souls:place"));
+    s.apply(&h, &part("0-base")).unwrap();
+    let (room, body, cup) = (ee(1), ee(2), ee(4));
+    let next = t.to_state().next;
+    let mut timer = effect(next, cup, vec![]);
+    timer.body = Body::Timers(vec![TimerRec::Set {
+        timer: ee(51),
+        due: 7,
+        name: Name::new("souls:ring").unwrap(),
+    }]);
+    let mut room_timer = effect(next + 1, room, vec![]);
+    room_timer.body = Body::Timers(vec![TimerRec::Set {
+        timer: ee(52),
+        due: 7,
+        name: Name::new("souls:ring").unwrap(),
+    }]);
+    let transfer = ee(60);
+    let mut leave = effect(next + 2, cup, vec![]);
+    leave.body = Body::Transfer(TransferRec::Leave {
+        transfer,
+        node: cup,
+        lineage: h.lineage,
+        zone: ee(99),
+        pose: pose(ee(99), None),
+    });
+    let mut settle = effect(next + 3, body, vec![]);
+    settle.body = Body::Transfer(TransferRec::Settle { transfer });
+    let p = part_of(&h, vec![timer, room_timer, leave]);
+    t.commit(&h, &p, &rules()).unwrap();
+    s.apply(&h, &p).unwrap();
+    assert_eq!(t.timers().len(), 2, "in flight, the cup's timer waits");
+    let p = part_of(&h, vec![settle]);
+    t.commit(&h, &p, &rules()).unwrap();
+    s.apply(&h, &p).unwrap();
+    assert_eq!(
+        t.timers().keys().copied().collect::<Vec<_>>(),
+        [ee(52)],
+        "the cup's timer went with it; the room's stays"
+    );
+    assert_eq!(t.to_state(), s, "the tree's state is the harness's");
 }
 
 #[test]
