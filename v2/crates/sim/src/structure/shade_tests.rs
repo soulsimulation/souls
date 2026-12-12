@@ -39,7 +39,9 @@ pub(super) fn n(s: &str) -> Name {
 fn without_roles(json: &str) -> String {
     let mut e = replica::rules::json::parse(json).expect("an entry");
     if let replica::rules::json::Value::Obj(o) = &mut e {
-        o.retain(|(k, _)| k != "roles");
+        // The structure reads what an entry stands on, not what it lets a body do there: an entry's forms (a
+        // ladder's climb) are read elsewhere.
+        o.retain(|(k, _)| k != "roles" && k != "forms");
     }
     e.to_json()
 }
@@ -284,6 +286,111 @@ impl World {
             .into_iter()
             .map(|(k, v)| (name(k), v.into_iter().map(name).collect()))
             .collect()
+    }
+
+    /// A place's name by its number.
+    fn place_name(&self, k: u64) -> String {
+        self.s
+            .slots
+            .iter()
+            .find(|(_, v)| **v == k)
+            .map_or_else(|| k.to_string(), |(s, _)| s.clone())
+    }
+
+    /// #5453: what keeps each filled place of the site filled ([`Structure::keeps`]), by place name, each list sorted by
+    /// name.
+    pub(super) fn keeps(&self) -> BTreeMap<String, Vec<String>> {
+        self.s
+            .structure
+            .keeps(self.live.tree(), self.site)
+            .expect("an assembly")
+            .into_iter()
+            .map(|(k, v)| {
+                let mut names: Vec<String> = v.into_iter().map(|p| self.place_name(p)).collect();
+                names.sort();
+                (self.place_name(k), names)
+            })
+            .collect()
+    }
+
+    /// The part in each filled place of the site, by place name.
+    fn filled(&self) -> BTreeMap<String, Id> {
+        let tree = self.live.tree();
+        let h = tree.handle(self.site).expect("the site");
+        tree.children(h)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|c| tree.node(*c))
+            .filter_map(|n| Some((self.place_name(n.slot()?), n.id())))
+            .collect()
+    }
+
+    /// Whether `part` taken out of the site would be taken by the rule, as [`Structure::check`] judges it on the tree
+    /// as it is, nothing written: its joints undone, what it holds (its holds) removed, and it removed, in one change,
+    /// each read from the tree.
+    fn judge_take_out(&mut self, part: Id) -> Result<(), (String, String)> {
+        let tree = self.live.tree();
+        let h = tree.handle(part).expect("the part");
+        let mut changes: Vec<Change> = tree
+            .links_of(h)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|e| self.s.structure.joint(tree.ty(e).as_str()))
+            .map(|e| Change::Unlink { link: e.link })
+            .collect();
+        changes.extend(
+            tree.children(h)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|c| tree.node(*c))
+                .map(|n| Change::Remove { node: n.id() }),
+        );
+        changes.push(Change::Remove { node: part });
+        self.judge(changes)
+    }
+
+    /// #5453 (task 1, (a)): at this stage, a take-out of the part in every filled place is taken by the rule exactly
+    /// when [`World::keeps`] lists nothing for its place; a refused one is refused `support.none` or `support.holders`
+    /// naming first a part in a place it lists. Every filled place is stated, and no empty one. Returns the keeps.
+    pub(super) fn keeps_agree(&mut self, stage: &str) -> BTreeMap<String, Vec<String>> {
+        let keeps = self.keeps();
+        let filled = self.filled();
+        println!("{stage}: keeps {keeps:?}");
+        assert_eq!(
+            keeps.keys().collect::<Vec<_>>(),
+            filled.keys().collect::<Vec<_>>(),
+            "{stage}: every filled place stated, and only those"
+        );
+        for (place, part) in &filled {
+            let kept = &keeps[place];
+            let named = |p: &String| {
+                let id = filled[p];
+                let tree = self.live.tree();
+                let kind = tree.node(tree.handle(id).expect("live")).expect("a node");
+                format!(
+                    "{} {}",
+                    replica::world_model::plain(kind.kind().as_str()),
+                    replica::world_model::show(id)
+                )
+            };
+            let names: Vec<String> = kept.iter().map(named).collect();
+            match (self.judge_take_out(*part), kept.is_empty()) {
+                (Ok(()), true) => {}
+                (Err((name, detail)), false) => {
+                    println!("{stage}: {place} out: refused {name}: {detail}");
+                    assert!(
+                        ["support.none", "support.holders"].contains(&name.as_str()),
+                        "{stage}, {place}: {name}: {detail}"
+                    );
+                    assert!(
+                        names.iter().any(|n| detail.starts_with(n.as_str())),
+                        "{stage}, {place}: {detail} names first one of {kept:?}"
+                    );
+                }
+                (verdict, _) => panic!("{stage}, {place}: keeps {kept:?}, the rule {verdict:?}"),
+            }
+        }
+        keeps
     }
 
     /// Commits `changes` through the rule (`write_guarded`); a refusal changes nothing.
@@ -688,4 +795,47 @@ fn shade_builds_in_order_and_refuses_each_step_out_of_it_then_comes_down_in_reve
     accepted(w.take_out(rr), "19. the right rail out");
     accepted(w.take_out(a), "20. bent a carried out by its holder's crew");
     accepted(w.take_out(b), "21. bent b carried out");
+}
+
+/// #5453 (task 1): the timber shade, not a rack. What keeps each filled place agrees with a real take-out at three
+/// stages, and says the shade's rule: the cloth is kept by nothing and leaves first; each rail is kept by the cloth and
+/// by the bents it braces (and so by all that stands on them); a bent is kept by its rails while nobody holds it.
+#[test]
+fn shade_keeps_agree_with_a_real_take_out_at_three_stages() {
+    let mut w = World::new();
+    let [a, b] = w.bents;
+    let [rl, rr] = w.rails;
+    let cloth = w.cloth;
+    let list = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    accepted(w.raise(0, "bent_a", 1), "bent a raised, one holding it");
+    accepted(w.raise(1, "bent_b", 1), "bent b raised, one holding it");
+    accepted(w.put(rl, "mars:timber_rail", "rail_l", &[a, b]), "rail l");
+    let keeps = w.keeps_agree("bents held, the left rail");
+    assert_eq!(keeps["rail_l"], list(&[]), "held bents: the rail may go");
+    assert_eq!(keeps["bent_a"], list(&["rail_l"]), "the rail hangs on it");
+    accepted(w.put(rr, "mars:timber_rail", "rail_r", &[a, b]), "rail r");
+    accepted(w.release(0), "bent a let go");
+    accepted(w.release(1), "bent b let go");
+    let keeps = w.keeps_agree("both rails, the bents let go");
+    // A rail out leaves both bents unbraced, and the other rail on two bents that stand no more.
+    assert_eq!(keeps["rail_l"], list(&["bent_a", "bent_b", "rail_r"]));
+    assert_eq!(keeps["bent_a"], list(&["bent_b", "rail_l", "rail_r"]));
+    accepted(
+        w.put(cloth, "mars:shade_cloth", "cloth", &[rl, rr]),
+        "the cloth",
+    );
+    let keeps = w.keeps_agree("the cloth on");
+    assert_eq!(keeps["cloth"], list(&[]), "the cloth leaves first");
+    assert_eq!(
+        keeps["rail_l"],
+        list(&["bent_a", "bent_b", "cloth", "rail_r"])
+    );
+    assert_eq!(
+        keeps["rail_r"],
+        list(&["bent_a", "bent_b", "cloth", "rail_l"])
+    );
+    assert_eq!(
+        keeps["bent_b"],
+        list(&["bent_a", "cloth", "rail_l", "rail_r"])
+    );
 }

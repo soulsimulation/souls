@@ -46,15 +46,16 @@ if [ -f tools/assets/manifest.json ]; then
   node tools/assets/pull.mjs --check --quiet > "$OUT/V0-assets.log" 2>&1 || { cat "$OUT/V0-assets.log"; echo "media missing or wrong: pnpm assets:pull"; exit 1; }
 fi
 
-# V1 types (all packages)
-step V1-types 1200 pnpm -r exec tsc --noEmit -p .
+# V1 types (all packages but the launcher, which has no tsconfig)
+step V1-types 1200 pnpm -r --filter '!@souls/launcher' exec tsc --noEmit -p .
 # V2 builds: root (old worlds) and /worlds (launcher prefix)
 step V2-build-root 900 pnpm --filter ./apps/web build   # by path: the baseline may predate the @souls/* names (#1170)
 step V2-build-worlds 900 bash -c "cd apps/web && npx vite build --base /worlds/ --outDir $ROOT/.lane/web-worlds --emptyOutDir"
 # V3 package and engine suites (no ports)
 # Preserve actual executed-file proof for harness tests, including baseline loader repairs.
 step V3-harness 1200 node --test --test-reporter=tap --test-reporter="$ROOT/tools/test-harness/file-reporter.mjs" --test-reporter-destination=stdout --test-reporter-destination="$OUT/V3-harness-files.jsonl" --test-concurrency=1 tools/test-harness/*.test.mjs
-# V3-walk (the old engine's walk audit on old-server fixtures) left with apps/server (#7135).
+# #7805: no place of any committed template's world less walkable, on the new engine, than v2/tools/walk-gate/baseline
+step V3-walk 900 node --test --test-reporter=tap --test-concurrency=1 v2/tools/walk-gate/walk-gate.test.mjs
 # lane BUDGET: no web chunk (or the total) of the build V2-build-root just made >= 10% over tools/test-harness/bundle-budget/baseline.json
 step V3-bundle 600 node --test --test-reporter=tap --test-concurrency=1 tools/test-harness/bundle-budget/budget.test.mjs tools/test-harness/bundle-budget/bundle-gate.test.mjs
 step V3-packages 2400 bash tools/test-harness/package-suite.sh
@@ -95,6 +96,6 @@ kill $P3 2>/dev/null; sleep 3
 # the God modal (B8, the rewritten launcher e2e): Connect, pairing, a command acked, undo/redo, weather, Forsake; own launcher
 step V7-god-modal 900 node tools/god-skill/e2e/launcher.mjs --port 5445 --range 5446-5447 --web "$ROOT/.lane/web-worlds" --mars-web "$ROOT/.lane/mars-web" --out "$OUT/V7-god-modal"
 fi
-# V7-old-worlds and V8 (old worlds and their histories on the old server) left with apps/server (#7135).
+# V7-old-worlds and V8 (old worlds and their histories on the old server) left with apps/server (#7135, #7806).
 
 echo; echo "== SUMMARY ($SUM)"; column -t -s $'\t' "$SUM"; echo "leftover listeners in 5400-5449:"; busy

@@ -128,7 +128,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let result = match &pins {
-        Some(pins) => fork_with_kinds(&from, &to, req, pins),
+        Some((pins, _)) => fork_with_kinds(&from, &to, req, pins),
         None => fork(&from, &to, req),
     };
     match result {
@@ -142,6 +142,11 @@ pub fn run(args: &[String]) -> i32 {
                     };
                     cp("facts.json")?;
                     cp("boot")?;
+                    // The kinds text that makes each pin by its revision, kept by the fork (#7715): a later build that
+                    // makes one of them otherwise serves it from here.
+                    if let Some((_, kinds)) = &pins {
+                        std::fs::write(to.join("world.kinds"), kinds).map_err(|e| e.to_string())?;
+                    }
                     if let Some(bytes) = &bodies {
                         std::fs::write(to.join("bodies.json"), bytes).map_err(|e| e.to_string())?;
                     }

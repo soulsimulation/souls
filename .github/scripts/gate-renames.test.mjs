@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkRenames, fileStep, main, tapTitle, testTitles } from './gate-renames.mjs';
 
-const Q = { schemaVersion: 1, entries: [], scopeExclusions: [{ step: 'V7', owner: 'o', reason: 'r' }] };
+const Q = { schemaVersion: 1, entries: [], scopeExclusions: [{ step: 'V7', owner: 'o', reason: 'r' }, { step: 'V8', owner: 'o', reason: 'r' }] };
 const R = (...entries) => ({ schemaVersion: 1, entries });
 const ren = (step, from, to, pr = '#9') => ({ step, from, to, reason: 'fixture rename', pr });
 const src = body => `import test, { describe, it } from 'node:test';\n${body}\n`;
@@ -19,12 +19,12 @@ test('fileStep follows the gate commands in one-validation.sh; files the gate do
     'mars/viewer/engine/test/m.test.ts': 'V3-mars-engine', 'tools/client-eval/c.test.mjs': 'V3-client-cli',
     'tools/world-launcher/soul/s.test.mjs': 'V3-client-cli',
     'tools/world-launcher/l.test.mjs': 'V3-launcher-unit', 'tools/test-harness/h.test.mjs': 'V3-harness',
-    'tools/test-harness/bundle-budget/budget.test.mjs': 'V3-bundle',
+    'v2/tools/walk-gate/walk-gate.test.mjs': 'V3-walk', 'tools/test-harness/bundle-budget/budget.test.mjs': 'V3-bundle',
   };
   for (const [path, step] of Object.entries(cases)) assert.equal(fileStep(path)?.step, step, path);
   assert.equal(fileStep('packages/kernel/src/k.test.ts').prefix, 'kernel');
   for (const path of ['packages/engine-mars/src/project/p.test.ts', 'packages/client/src/c.test.ts',
-    'tools/god-skill/e2e/launcher.mjs', 'docs/x.md', 'tools/test-harness/walk/walk-gate.test.mjs', 'tools/edge-skill/e.test.mjs'])
+    'tools/god-skill/e2e/scenarios.mjs', 'apps/server/src/a.test.ts', 'docs/x.md', 'tools/test-harness/walk/other.test.mjs', 'tools/edge-skill/e.test.mjs'])
     assert.equal(fileStep(path), null, path);
 });
 

@@ -66,7 +66,7 @@ export function GodButton() {
   const pending = owner && status ? status.pending.length : 0;
   const paired = agentPaired(owner ? status?.agents : undefined, inbox);
   // the owner's agent: 'on' (green border) only when the inbox says it is connected (godAgentState)
-  const { live, words } = godAgentState(paired, inbox, inboxError, pending);
+  const { live, words } = godAgentState(paired, inbox, inboxError, pending, status ? !!(owner && status.creatorGrant) : null);
   const title = `God mode: your agent and this world (${godKeyLabel()})`;
   return (
     <span className="god-control">

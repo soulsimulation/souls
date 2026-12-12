@@ -1081,7 +1081,7 @@ fn main() {
                                     let (dx, dz) = (i128::from(q.x - to.x), i128::from(q.z - to.z));
                                     short_um.push((dx * dx + dz * dz).isqrt() as i64);
                                     // Taken: a body at rest stood within 0.3 m of its goal; else the goal was free.
-                                    let taken = runner.near(who, 3_500_000).iter().any(|n| {
+                                    let taken = runner.near(who, 3_500_000, &w).iter().any(|n| {
                                         n.velocity.x == 0
                                             && n.velocity.z == 0
                                             && (i128::from(n.position.x - to.x).pow(2)

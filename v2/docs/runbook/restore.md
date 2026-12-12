@@ -29,16 +29,23 @@ Two commands, one for each kind of world:
 enough) and claims nothing:
 
 1. **Fetch** as below (the directory record, the pointer, one checkpoint, the pieces after it), under the world's store
-   generation (`--generation`, else the support folder's `generation` file).
+   generation (`--generation`, else the support folder's `generation` file, else the label the world's own stores
+   last shipped: #6752).
 2. **Check** the checkpoint as a served world's start reads it (its hashes and its seed), and that it names its place in
    the log at or before its record (the log's durable place when it was sealed, which may trail it: #7041).
 3. **Write** `checkpoints/ckpt-<record>` and `log` in the shape the compactor leaves: the header, a hole to the place
    the log is kept from, then the records from there to the last shipped, at the offsets the lost log had, with
-   `log.cut` naming the place and the archive's part number there. A fork's is kept from the checkpoint's place (its
-   archive numbers by record). Any other world's is kept whole, from record 0: its archive's public history resumes only from
-   the world's first part, and a log cut past it stops the archiver at the next start (#6761; then it is kept from
-   the archive's reach, which `kept_log` already works out). That reads the pieces from record 0, the one read beyond
-   step 1, and it grows with the world's age; every record's place is worked out as the writer made it, and the
+   `log.cut` naming the place and the archive's part number there. It is kept from where the compactor would have
+   kept it: a fork's from the checkpoint's place (its archive numbers by record); any other world's from the part its
+   archive's closed objects reach in the store, or the checkpoint's place if that is earlier, so the archive resumes
+   with no gap (`archive-gap` would stop it, and the compactor with it); at the start the world brings its public
+   history to that part from the archive's closed objects (#6761). An archive whose next part is past the shipped
+   pieces' last is refused (`restore-archive-ahead`, naming both): the world would number new parts the archive
+   already holds. The operator first checks the generation: rerun with `--generation` set to the label the world
+   last shipped under (the store's newest for this world). If that is the label, the store lost records the archive
+   holds; do not delete or move archive objects to get past it: file an issue with the refusal line and keep the
+   store as it is (#7641). That reads the pieces from record 0, the one read
+   beyond step 1, and it grows with the world's age; every record's place is worked out as the writer made it, and the
    checkpoint's must come out exactly. The log is read back by its own reader. With no checkpoint shipped, the whole
    log from record 0. A refused restore takes away what it wrote.
 4. **`header`** from the pieces, and the world's own stores (`log.text/`, `tokens`, `tokens.souls`) by O20's restore
@@ -46,7 +53,12 @@ enough) and claims nothing:
 5. **The support files** the release's bundle gives (`world.json`, `facts.json`, `entries/`, `boot`, `moves.json`,
    `bodies.json`, the stock, `hatches/`, ...) from `--from`: for a created world the wrapper makes it by `worldd fork`
    of its template under its lineage and creator, with the build the directory pins (it refuses another); for an
-   imported world it is a seed of the same facts on its build, given as `--instance` and `--support`.
+   imported world it is a seed of the same facts on its build, given as `--instance` and `--support`. The world's own
+   `facts.json` and `world.json` are among its stores (#7797), shipped by its shipper when it is placed or reseeded:
+   step 4 brings them back from the bucket and the support folder's copies are used only when the bucket holds none.
+   So an imported world (Eden) needs nothing from the lost machine: run `ops world-restore <instance> --to <scratch>`
+   once with no `--from` to get its `facts.json` from the bucket, seed those facts on its build as the release's
+   reseed does (`worldd seed --facts <scratch>/facts.json ...`) for the support, and restore with it.
 
 **Who claims is decided by how the folder is started.** `worldd serve --dir <folder>` with no store is a drill copy: it
 claims nothing, ships nothing, and production's world is untouched. Started by its unit with the store, it takes the
@@ -56,9 +68,10 @@ and `views/` are rebuilt by the world; the gateway's `uploads/` is not shipped o
 inventory). Check: `cargo test -p ops --test world_restore` (a served world killed, its folder deleted, restored: the
 same state hash, a new act answered, nothing written to the store, and the old writer refused once it is taken over).
 
-1. **Fetch:** the directory record, the checkpoint pointer, one checkpoint and the pieces after it, never a world's
+1. **Fetch:** the directory record, the checkpoint pointer, one checkpoint and the pieces after it, not a world's
    whole life (`shipping::fetch`; each piece's CRC checked, a gap refused). Restore time depends on the checkpoint
-   gap, not the world's age.
+   gap, not the world's age, except when the pointer is a fenced writer's (#7696): it is skipped and every piece is
+   read from record 0.
 2. **Check:** the checkpoint's records against their hashes and its tree against its root record's state hashes (K5;
    a checkpoint that fails is refused, never passed over), then the pieces replayed on it.
 3. **Raise the epoch:** W8's claim, from the record's mark plus one. From here a returning old writer's record write

@@ -15,7 +15,7 @@ let nextPort = 43270;
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'soul-rec-'));
   const serverRoot = join(dir, 'root');
-  for (const f of ['apps/server/src/main.ts', 'apps/web/dist/index.html', 'tools/world-launcher/soul/eden.mjs', 'g.json']) { mkdirSync(join(serverRoot, f, '..'), { recursive: true }); writeFileSync(join(serverRoot, f), ''); }
+  for (const f of ['v2/tools/dev/run.sh', 'v2/client/release.json', 'g.json']) { mkdirSync(join(serverRoot, f, '..'), { recursive: true }); writeFileSync(join(serverRoot, f), ''); }
   const scenario = { name: 'fixture', version: 1, seed: 1, providers: { allowed: ['codex'] }, world: { kind: 'dev', genesis: 'g.json', slug: 'pt-fixture', port: 4999 }, durationSec: 5, seats: [], god: null, observer: { cameras: [] }, director: { mode: 'scripted', script: [] }, review: { mode: 'deterministic', developer: false } };
   writeFileSync(join(dir, 'scenario.json'), JSON.stringify(scenario));
   const spec = (observer = {}) => ({ soulRun: 1, scenario: join(dir, 'scenario.json'), cast: 'none', world: { port: nextPort++ }, observer: { check: false, ...observer } });

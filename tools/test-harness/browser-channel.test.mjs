@@ -14,7 +14,6 @@ const SELF = 'tools/test-harness/browser-channel.test.mjs';
 const ALLOW = new Map([
   ['tools/world-launcher/soul/eden.mjs', 'tries chromium first; Chrome is the last fallback on hosts without it'],
   ['tools/world-launcher/soul/render.mjs', 'tries chromium first; Chrome is the last fallback on hosts without it'],
-  ['v2/client/src/shoot/shoot.mjs', 'tries chromium first; Chrome is the last fallback on hosts without it'],
   ['tools/god-skill/lib/remote-look.mjs', 'only checks whether Chrome is installed to pick a local or remote look'],
   ['tools/god-skill/eden-god.mjs', 'bundled copy of lib/remote-look.mjs'],
   ['tools/floaters/preview.mjs', 'playwright-core with no browser download by design; set CHROME'],

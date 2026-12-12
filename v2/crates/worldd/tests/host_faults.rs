@@ -370,8 +370,14 @@ fn at_of(said: &str, part: &str) -> Option<u128> {
 /// A3: the host clock stepped back and forward two minutes, while the world runs and before a restart. World time
 /// never goes back, the world never waits for the host clock, and every walk is answered.
 // A real process on the real clock: the steps are a file the world's clock reads; the waits are real time.
+// #7137: only a debug build's world reads that file (`worldd::answers::now`); a release build's never sees a step, so
+// there the test would fail for want of a step, not of a name. CI's worldd leg runs it in a debug build.
 #[allow(clippy::disallowed_methods)]
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the machine-clock step (WORLDD_TEST_CLOCK_STEP) is a debug build's only"
+)]
 fn o10_a_stepped_host_clock_never_freezes_a_world() {
     let d = scratch("o10c");
     let (dir, body, root, ground) = seeded(&d);
@@ -410,7 +416,8 @@ fn o10_a_stepped_host_clock_never_freezes_a_world() {
         println!("A3 {label}: named {named:?}");
         assert!(
             named.is_some(),
-            "{label}: clock.stepped is named within 2 s"
+            "{label}: clock.stepped is named within 2 s; it printed:\n{}",
+            world.said()
         );
         let ms = next(&mut c, label, Duration::from_secs(10));
         // Viewers: the public stream shows the walk's last effect within 5 s, whatever the machine's clock says.

@@ -49,7 +49,7 @@ test('all-skipped shell reaches summary with unset optional paths, including bas
     const r = run({ args });
     assert.ok(r.summary.length >= 10);
     assert.ok(r.summary.every(([, status]) => status === 'SKIP'));
-    assert.equal(r.summary.some(([id]) => /^(V3-walk|V6-|V7-old-worlds|V8-)/.test(id)), false, 'the old-engine steps left with apps/server (#7135)');
+    assert.equal(r.summary.some(([id]) => /^(V6-|V7-old-worlds|V8-)/.test(id)), false, 'the old-engine steps left with apps/server (#7135)');
     assert.equal(r.calls.length, 0);
     assert.equal(r.summary.some(([id]) => id === 'V4-web-baseline'), !args.includes('none'));
   }

@@ -61,7 +61,7 @@
 .lh-wait { margin: 10px 0 0; font-size: 12px; text-align: right; }
 .lh-link { font: inherit; background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
 
-/* #897, #7073: the footer, with only Docs */
+/* #388, #897, #7597: the footer and its links */
 .lh-footer { margin-top: 56px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
 .lh-footer a { color: var(--dim); text-decoration: none; }
 .lh-footer a:hover { color: var(--fg); text-decoration: underline; }

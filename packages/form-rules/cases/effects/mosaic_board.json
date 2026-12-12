@@ -1,0 +1,96 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:mosaic_board (#6217): a tile put on a cell and taken off again.",
+ "cases": [
+  {
+   "name": "mosaic_board_put_on_then_take_off",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "m1"
+      ]
+     },
+     "m1": {
+      "kind": "eden:mosaic_board",
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": null
+      }
+     },
+     "t1": {
+      "kind": "eden:mosaic_tile"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "m1",
+      "form": "put_on",
+      "args": {
+       "thing": "t1",
+       "place": "cell_b2"
+      }
+     },
+     "receipt": "rm1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "t1",
+        "to": {
+         "node": "m1",
+         "slot": "cell_b2"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "m1",
+      "form": "take_off",
+      "args": {
+       "thing": "t1"
+      }
+     },
+     "receipt": "rm2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "t1",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "m1": {
+     "kind": "eden:mosaic_board",
+     "slots": {
+      "cell_b2": []
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": "t1",
+      "right": null
+     }
+    }
+   }
+  }
+ ]
+}

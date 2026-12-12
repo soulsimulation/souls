@@ -53,29 +53,19 @@ function setup() {
   script(join(fakebin, 'curl'), `case "$*" in *"/pair?code=TEST"*) while [ $# -gt 0 ]; do [ "$1" = -o ] && o="$2"; shift; done\n  if [ -e ${t}/pair-403 ]; then echo forbidden > "$o"; printf 403; else printf '<button id="approve" disabled>Approve</button><script type="module" crossorigin src="/assets/pairing-abc123.js"></script>' > "$o"; printf 200; fi; exit 0;; esac\n[ ! -e ${t}/fail-health ] || exit 1\nif [ -e ${t}/host-codes ]; then hc="\\"hostOk\\":false,\\"hostCodes\\":$(cat ${t}/host-codes)"; else hc='"hostOk":true'; fi\nprintf '{"ok":true,%s,"auth":"clerk","maxWorlds":100,"maxRunning":16,"worlds":2,"build":"%s"}' "$hc" "$(basename "$(readlink ${root}/production)")"`);
   if (spawnSync('sh', ['-c', 'command -v sha256sum']).status !== 0) script(join(fakebin, 'sha256sum'), 'exec shasum -a 256 "$@"');
   // ssh and scp: an empty environment on the far side, proving the remote block needs nothing from the operator
-  script(join(t, 'stubs/ssh'), `printf 'ssh\\t%s\\n' "$*" >> ${log}\nwhile [ "\${1:-}" = -o ]; do shift 2; done; shift\ncase "$*" in true) exit 0;; *" verify "*) cat > /dev/null; echo ok; exit 0;; *host/meminfo*) ;; "bash -s --"*) [ ! -e ${t}/ssh-drop ] || { cat > /dev/null; exit 255; }; [ ! -e ${t}/tamper-manifest ] || echo tampered >> ${root}/releases/${build}/RELEASE-MANIFEST.json; [ ! -e ${t}/tamper-keeper ] || echo '{"keeper":{"pid":1}}' > ${data}/keeper.json;; esac\nexec env -i PATH="${fakebin}:$PATH" HOME=/nonexistent bash -c "$*"`);
+  script(join(t, 'stubs/ssh'), `printf 'ssh\\t%s\\n' "$*" >> ${log}\nwhile [ "\${1:-}" = -o ]; do shift 2; done; shift\ncase "$*" in true) exit 0;; *" verify "*) cat > /dev/null; echo ok; exit 0;; "bash -s --"*) [ ! -e ${t}/ssh-drop ] || { cat > /dev/null; exit 255; }; [ ! -e ${t}/tamper-manifest ] || echo tampered >> ${root}/releases/${build}/RELEASE-MANIFEST.json; [ ! -e ${t}/tamper-keeper ] || echo '{"keeper":{"pid":1}}' > ${data}/keeper.json;; esac\nexec env -i PATH="${fakebin}:$PATH" HOME=/nonexistent bash -c "$*"`);
   script(join(t, 'stubs/scp'), `printf 'scp\\t%s\\n' "$*" >> ${log}\ndest="\${@: -1}"; dest="\${dest#*:}"\ncase "$dest" in\n*compact-backup.sh) cat > "$dest" <<'BK'\n#!/usr/bin/env bash\nB=$(mktemp -d ${t}/host/$1-$2-XXXXXX)\nfor f in worlds/eden/sim.db worlds/mars/sim.db accounts.sqlite body-collections.sqlite; do mkdir -p "$(dirname "$B/$f")"; : > "$B/$f"; echo '{"dropped":{}}'; done\necho "$B"\nBK\n;;\n*sim-quick-check.mjs) echo 'for (const f of process.argv.slice(2)) console.log("ok " + f);' > "$dest";;\n*) : > "$dest";;\nesac`);
   // build, browser and manifest tools
   script(join(t, 'stubs/node'), `printf 'node\\t%s\\n' "$*" >> ${log}\nif [ -n "\${STUB_FAIL:-}" ] && [[ "$*" == *"$STUB_FAIL"* ]]; then exit 1; fi\ncase "$1" in *release-probe.mjs)\n  while [ $# -gt 0 ]; do [ "$1" = --out ] && out="$2"; shift; done\n  mkdir -p "$out"; touch "$out/ready"\n  for i in $(seq 1 600); do { [ -e "$out/released" ] || [ -e "$out/stop" ]; } && break; sleep 0.05; done\n  exit "\${STUB_PROBE_RC:-0}";;\nesac\nexit 0`);
   script(join(t, 'stubs/python'), `printf 'python\\t%s\\n' "$*" >> ${log}`);
-  script(join(t, 'stubs/release'), `printf 'release\\t%s base=%s noinstall=%s\\n' "$*" "$SIM_WORLDS_BASE" "\${SIM_RELEASE_NO_INSTALL:-}" >> ${log}\n[ -z "\${STUB_EYES_WARN:-}" ] || echo "WARN edenEyes: degraded (\$STUB_EYES_WARN)"\nmkdir -p ${t}/lane/${build} ${root}/releases/${build}/tools/world-launcher/deploy\necho manifest > ${t}/lane/${build}/RELEASE-MANIFEST.json\necho manifest > ${root}/releases/${build}/RELEASE-MANIFEST.json\nprintf '${keeperSource}' > ${root}/releases/${build}/tools/world-launcher/keeper.mjs\ncp ${root}/releases/${PREV}/tools/world-launcher/deploy/activate.sh ${root}/releases/${build}/tools/world-launcher/deploy/activate.sh\ncp ${join(HERE, 'deploy/install.sh')} ${root}/releases/${build}/tools/world-launcher/deploy/install.sh\nR=${root}/releases/${build}; mkdir -p $R/apps/server/src $R/node_modules; : > $R/apps/server/src/main.ts; echo ${build} > $R/BUILD\necho 'export const defaultCommand = (w) => ({ env: { WORLD_KEY: w.slug, ANTHROPIC_API_KEY: "never-written" } });' > $R/tools/world-launcher/children.mjs\ncp ${t}/fake-boot-rehearsal.mjs $R/tools/world-launcher/deploy/boot-rehearsal.mjs`);
-  // the staged tree's boot-rehearsal.mjs: a world whose data dir has a halt-<dir> flag halts, a nofinish-<dir> one crashes
-  writeFileSync(join(t, 'fake-boot-rehearsal.mjs'), `import { existsSync, readFileSync, appendFileSync } from 'node:fs'; import { basename, dirname } from 'node:path';
-const a = process.argv.slice(2), db = a[a.indexOf('--db') + 1], dir = basename(dirname(db)), envf = a.includes('--env-file') ? a[a.indexOf('--env-file') + 1] : null;
-appendFileSync(${JSON.stringify(log)}, 'rehearse\\t' + dir + '\\t' + (envf ? readFileSync(envf, 'utf8').replace(/\\n/g, ' ') : '') + '\\n');
-if (existsSync(${JSON.stringify(t)} + '/nofinish-' + dir)) process.exit(1);
-const halted = existsSync(${JSON.stringify(t)} + '/halt-' + dir);
-console.log(JSON.stringify({ ok: !halted, world: { id: dir + '-1', key: dir }, boot: { from: 'snapshot', ms: 5, head: { tick: 1 } }, adoption: { result: 'adopted', head: { engine: 'a' } }, run: { ticks: 1200, state: halted ? 'halted' : 'running', halt: halted ? 'x' : null, head: { engine: 'b' } } }));
-process.exit(halted ? 2 : 0);`);
-  writeFileSync(join(t, 'host/meminfo'), 'MemAvailable:   16777216 kB\n');
-  script(join(fakebin, 'systemd-run'), 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"');
+  script(join(t, 'stubs/release'), `printf 'release\\t%s base=%s noinstall=%s\\n' "$*" "$SIM_WORLDS_BASE" "\${SIM_RELEASE_NO_INSTALL:-}" >> ${log}\n[ -z "\${STUB_EYES_WARN:-}" ] || echo "WARN edenEyes: degraded (\$STUB_EYES_WARN)"\nmkdir -p ${t}/lane/${build} ${root}/releases/${build}/tools/world-launcher/deploy\necho manifest > ${t}/lane/${build}/RELEASE-MANIFEST.json\necho manifest > ${root}/releases/${build}/RELEASE-MANIFEST.json\nprintf '${keeperSource}' > ${root}/releases/${build}/tools/world-launcher/keeper.mjs\ncp ${root}/releases/${PREV}/tools/world-launcher/deploy/activate.sh ${root}/releases/${build}/tools/world-launcher/deploy/activate.sh\ncp ${join(HERE, 'deploy/install.sh')} ${root}/releases/${build}/tools/world-launcher/deploy/install.sh\necho ${build} > ${root}/releases/${build}/BUILD`);
   // browsers: a folder that holds Chromium
   script(join(t, 'browsers/chromium-1/chrome-linux/chrome'), '');
   script(join(t, 'no-chromium/firefox-1/firefox/firefox'), '');
   mkdirSync(join(t, 'god'));
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, SIM_DEPLOY_ENV: '/nonexistent', SIM_DEPLOY_HOST: HOST, SIM_DEPLOY_USER: 'root', SHIP_ROOT: repo, SHIP_RECEIPTS: receipts,
     SHIP_PROBE_CLI: join(t, 'god'), PLAYWRIGHT_BROWSERS_PATH: join(t, 'browsers'), SHIP_ORIGIN: 'https://soul.test', SHIP_OUT_ROOT: join(t, 'out'), SHIP_RELEASE_DIR: join(t, 'lane'),
-    SHIP_HOST_ROOT: root, SHIP_HOST_DATA: data, SHIP_HOST_CONF: conf, SHIP_HOST_TMP: join(t, 'host'), SHIP_HOST_MEMINFO: join(t, 'host/meminfo'), SHIP_SSH: join(t, 'stubs/ssh'), SHIP_SCP: join(t, 'stubs/scp'), SHIP_NODE: join(t, 'stubs/node'),
+    SHIP_HOST_ROOT: root, SHIP_HOST_DATA: data, SHIP_HOST_CONF: conf, SHIP_HOST_TMP: join(t, 'host'), SHIP_SSH: join(t, 'stubs/ssh'), SHIP_SCP: join(t, 'stubs/scp'), SHIP_NODE: join(t, 'stubs/node'),
     SHIP_PYTHON: join(t, 'stubs/python'), SHIP_RELEASE_SH: join(t, 'stubs/release'), SHIP_CURL: join(fakebin, 'curl'), SHIP_WALK_SLUGS: 'eden mars' };
   const run = (args, more = {}) => spawnSync('bash', [SHIP, ...args], { env: { ...env, ...more }, encoding: 'utf8', timeout: 60_000 });
   return { t, repo, sha, build, env, run, writeReceipts, root, out: join(t, 'out/0.123'), calls: () => readFileSync(log, 'utf8'), base: ['--label', '0.123', '--sha', sha] };
@@ -84,8 +74,8 @@ process.exit(halted ? 2 : 0);`);
 test('--dry-run prints every step, touches nothing remote, writes nothing and never prints the host', () => {
   const s = setup(), r = s.run([...s.base, '--dry-run']);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const names = [...r.stdout.matchAll(/^== \[(\d+)\/13\] ([a-z-]+):/gm)].map(m => m[2]);
-  assert.deepEqual(names, ['preflight', 'snapshot', 'stage', 'rehearse', 'backup', 'probe-start', 'activate', 'probe-check', 'healthz', 'walks', 'poster', 'stall', 'cdn-walk']);
+  const names = [...r.stdout.matchAll(/^== \[(\d+)\/12\] ([a-z-]+):/gm)].map(m => m[2]);
+  assert.deepEqual(names, ['preflight', 'snapshot', 'stage', 'backup', 'probe-start', 'activate', 'probe-check', 'healthz', 'walks', 'poster', 'stall', 'cdn-walk']);
   assert.equal(s.calls(), '');
   assert.ok(!existsSync(s.out));
   assert.ok(!r.stdout.includes(HOST));
@@ -152,7 +142,7 @@ test('a full run on the fake host: every step in order, the host block under an 
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(readlinkSync(join(s.root, 'production')), join(s.root, 'releases', s.build));
   const steps = readFileSync(join(s.out, 'STEPS.txt'), 'utf8').split('\n').slice(1).filter(Boolean).map(l => l.split(' ')[0]);
-  assert.deepEqual(steps, ['snapshot', 'stage', 'rehearse', 'backup', 'probe-start', 'activate', 'probe-check', 'healthz', 'walks', 'poster', 'stall', 'cdn-walk']);
+  assert.deepEqual(steps, ['snapshot', 'stage', 'backup', 'probe-start', 'activate', 'probe-check', 'healthz', 'walks', 'poster', 'stall', 'cdn-walk']);
   const calls = s.calls();
   assert.match(calls, /release\tproduction --no-activate base=\//);
   assert.equal(calls.match(/^activate\t/gm).length, 1);
@@ -168,7 +158,7 @@ test('a full run on the fake host: every step in order, the host block under an 
 });
 
 test('the host scripts read no operator variable', () => {
-  for (const f of ['host-activate.sh', 'host-snapshot.py', 'host-rehearse.sh']) assert.doesNotMatch(readFileSync(join(HERE, 'deploy/ship', f), 'utf8'), /SIM_DEPLOY|SHIP_|PLAYWRIGHT|\$\{?HOST\b/, f);
+  for (const f of ['host-activate.sh', 'host-snapshot.py']) assert.doesNotMatch(readFileSync(join(HERE, 'deploy/ship', f), 'utf8'), /SIM_DEPLOY|SHIP_|PLAYWRIGHT|\$\{?HOST\b/, f);
 });
 
 test('a failed activation rolls code back on the host, stops the run and the probe, and starts no walk', () => {
@@ -360,36 +350,9 @@ test('#1340 a degraded Eden Eyes browser never stops a release: it is recorded i
   assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).edenEyes, 'ok');
 });
 
-test('#1402 rehearse: every world boots a copy with the staged tree before the backup; secrets never reach its env files', () => {
-  const s = setup(), r = s.run(s.base);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  const calls = s.calls(), rehearsed = [...calls.matchAll(/^rehearse\t([^\t]+)\t(.*)$/gm)];
-  assert.deepEqual(rehearsed.map(m => m[1]), ['eden', 'mars']);
-  for (const m of rehearsed) assert.doesNotMatch(m[2], /API_KEY|never-written/);
-  assert.ok(calls.indexOf('rehearse\t') > calls.indexOf('release\t') && calls.indexOf('rehearse\t') < calls.indexOf('compact-backup.sh'));
-  const receipt = JSON.parse(readFileSync(join(s.out, 'rehearse.json'), 'utf8'));
-  assert.equal(receipt.status, 'pass'); assert.equal(receipt.worlds, 2); assert.equal(receipt.build, s.build);
-  assert.match(r.stdout, /2 of 2 worlds boot and run/);
-  assert.deepEqual(readdirSync(join(s.t, 'host')).filter(f => f.startsWith('sim-rehearse-')), [], 'the run removes its own scratch dir, copies and env files with it');
-});
-
-test('#1402 rehearse: a world that halts, or a rehearsal that dies, stops the run before the backup and the activation', () => {
-  for (const flag of ['halt-mars', 'nofinish-eden']) {
-    const s = setup(); writeFileSync(join(s.t, flag), '');
-    const r = s.run(s.base);
-    assert.equal(r.status, 1, flag);
-    assert.match(r.stdout, /STOPPED at step rehearse: the boot rehearsal did not pass/, flag);
-    assert.match(r.stdout, flag === 'halt-mars' ? /mars: refused or halted/ : /eden: the rehearsal tool failed/, flag);
-    assert.doesNotMatch(s.calls(), /compact-backup|^activate\t/m, flag);
-    assert.equal(readlinkSync(join(s.root, 'production')), join(s.root, 'releases', PREV), flag);
-    assert.equal(JSON.parse(readFileSync(join(s.out, 'rehearse.json'), 'utf8')).status, 'stop', flag);
-  }
-});
-
 test('#1402 --no-switch: every step but the activation, the probe and healthz expect the live build, receipts not required', () => {
-  const s = setup(); writeFileSync(join(s.t, 'host/sim-rehearse-keepme'), 'not ours');
+  const s = setup();
   const r = s.run([...s.base, '--no-switch'], { SHIP_RECEIPTS: '' });
-  assert.equal(readFileSync(join(s.t, 'host/sim-rehearse-keepme'), 'utf8'), 'not ours', 'a file the run did not create is never removed');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /receipts \(not required with --no-switch\): SHIP_RECEIPTS is not set/);
   const calls = s.calls();
@@ -401,9 +364,9 @@ test('#1402 --no-switch: every step but the activation, the probe and healthz ex
   for (const tool of ['walk.mjs', 'poster.mjs', 'stall.mjs', 'cdn-walk.mjs']) assert.match(calls, new RegExp(tool.replace('.', '\\.')), tool);
   assert.equal(readlinkSync(join(s.root, 'production')), join(s.root, 'releases', PREV));
   const steps = readFileSync(join(s.out, 'STEPS.txt'), 'utf8').split('\n').slice(1).filter(Boolean).map(l => l.split(' ')[0]);
-  assert.deepEqual(steps, ['snapshot', 'stage', 'rehearse', 'backup', 'probe-start', 'activate', 'probe-check', 'healthz', 'walks', 'poster', 'stall', 'cdn-walk']);
+  assert.deepEqual(steps, ['snapshot', 'stage', 'backup', 'probe-start', 'activate', 'probe-check', 'healthz', 'walks', 'poster', 'stall', 'cdn-walk']);
   assert.match(r.stdout, /activate: NOT RUN \(--no-switch\)/);
-  assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).status, 'rehearsed');
+  assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).status, 'staged');
   assert.match(r.stdout, /NO SWITCH complete/);
   assert.ok(!r.stdout.includes(HOST));
 });
@@ -412,7 +375,7 @@ test('#1402 --no-switch: a probe that sees another build is recorded, not called
   let s = setup(), r = s.run([...s.base, '--no-switch'], { STUB_PROBE_RC: '3' });
   assert.equal(r.status, 1);
   assert.doesNotMatch(r.stdout, /the release rolled back/);
-  assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).status, 'rehearsed-with-failures');
+  assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).status, 'staged-with-failures');
   assert.match(s.calls(), /cdn-walk\.mjs/);
   assert.equal(s.run([...s.base, '--no-switch', '--dry-run']).status, 2);
   // a no-switch run's outputs never feed a real activation, nor the reverse
@@ -490,17 +453,6 @@ for (const releaseOnly of [false, true]) test(`accepted exceptions${releaseOnly 
   }
 });
 
-test('#1402 rehearse: a world slug that is not a plain slug is a stop, and nothing is written for it', () => {
-  const s = setup(), data = join(s.t, 'host/data');
-  writeFileSync(join(data, 'worlds.json'), JSON.stringify({ worlds: [{ slug: 'eden' }, { slug: '../escape' }] }));
-  const r = s.run(s.base);
-  assert.equal(r.status, 1, r.stdout);
-  assert.match(r.stdout, /STOPPED at step rehearse/);
-  assert.match(r.stdout, /a world slug that is not/);
-  assert.ok(!existsSync(join(s.t, 'host/escape.env')) && !existsSync(join(s.t, 'escape.env')));
-  assert.doesNotMatch(s.calls(), /compact-backup|^activate\t/m);
-});
-
 test('#1438 --no-eyes: the browser steps are skipped and recorded, SHIP_RELEASED_CMD runs right after the activation, the rest is unchanged', () => {
   const s = setup(), marker = join(s.t, 'released-at');
   const r = s.run([...s.base, '--no-eyes'], { SHIP_PROBE_CLI: '', SHIP_RELEASED_CMD: `test -L ${s.root}/production && basename "$(readlink ${s.root}/production)" > ${marker}` });
@@ -513,7 +465,7 @@ test('#1438 --no-eyes: the browser steps are skipped and recorded, SHIP_RELEASED
   assert.ok(calls.indexOf('compact-backup.sh pre-r0123 production') < calls.indexOf('activate\t'));
   const lines = readFileSync(join(s.out, 'STEPS.txt'), 'utf8').split('\n').filter(Boolean);
   assert.match(lines[0], / mode ship-no-eyes /);
-  assert.deepEqual(lines.slice(1).map(l => l.split(' ').slice(0, 2).join(' ')), ['snapshot ok', 'stage ok', 'rehearse ok', 'backup ok', 'probe-start skipped-no-eyes', 'activate ok',
+  assert.deepEqual(lines.slice(1).map(l => l.split(' ').slice(0, 2).join(' ')), ['snapshot ok', 'stage ok', 'backup ok', 'probe-start skipped-no-eyes', 'activate ok',
     'probe-check skipped-no-eyes', 'healthz ok', 'walks skipped-no-eyes', 'poster skipped-no-eyes', 'stall skipped-no-eyes', 'cdn-walk ok']);
   assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).status, 'live');
   assert.ok(!r.stdout.includes(HOST));
@@ -524,7 +476,7 @@ test('#1438 --no-eyes --no-switch: the hook runs at the skipped activation; a fa
   let r = s.run([...s.base, '--no-switch', '--no-eyes'], { SHIP_RECEIPTS: '', SHIP_PROBE_CLI: '', SHIP_RELEASED_CMD: `touch ${marker}` });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(existsSync(marker)); assert.doesNotMatch(s.calls(), /^activate\t/m);
-  assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).status, 'rehearsed');
+  assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).status, 'staged');
   // after a real activation a failed hook is recorded, never a stop: the build is live and the evidence still runs
   s = setup(); r = s.run([...s.base, '--no-eyes'], { SHIP_RELEASED_CMD: 'exit 7' });
   assert.equal(r.status, 1); assert.match(r.stdout, /FAILED SHIP_RELEASED_CMD/);

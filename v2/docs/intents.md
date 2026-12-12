@@ -61,7 +61,9 @@ interruption is not required; restarting repeatedly is not a recovery action. Cl
 prove interrupted pending operations or crash replay.
 
 5. **The orders are a closed list of five:** ranked fallbacks (any act's field 9), a held stance (`souls:hold`, its
-   stance a parameter), follow (`souls:follow`, its target; a band behind it, a place beside it, or a place at an offset from it on the
+   stance a parameter), follow (`souls:follow`, its target; a band behind it (parameters 1 and 2, the gap and the bound, µm: 1.2 m and 2.5 m
+   when unnamed, a gap of at least the walking clearance, 0.315 m; a leader on another node is walked after by a
+   planned walk, `worldd::follow_walks`, #7183), a place beside it, or a place at an offset from it on the
    plan, `[x, z]` µm, parameter 4, as a carry's crew keeps its places from its front, turning toward the offset at the
    leader's goal as it nears it, `[goal x, goal z, x, z]`, parameter 5; a place at most 20 m away) and standing in a queue (`souls:queue`, its target, and
    the act taken at its head as a parameter: "queue for this seat and sit"), and taking part in an activity.
@@ -77,6 +79,19 @@ prove interrupted pending operations or crash replay.
    The first four expire and can be cancelled; taking part lasts until leave. Each is recorded as the agent's;
    an order is in the log, so it survives a restart. The [V1 contract](../../docs/architecture/group-builds-v1.md)
    requires valid recoverable physical state and exactly-once effects, rather than exact animation continuation.
+   A role held on a thing whose entry gives the role a `part` (#6482, `worldd::parts`) is taken part in the same way:
+   while the body holds the role's link, stands in the role's place and the part's `while` holds on the thing, the
+   world starts the part's act (one of the body's own forms) whenever the body does nothing else (no form run, no
+   open intent, no standing order), on the world's next beat when the part says `on_beat`. It is the lowest order:
+   any act the Soul's agent sends ends it, by the rule that a Soul's new act ends its own running one, and it starts
+   again once that act is done. When the `while` turns false or the link goes, the world ends each act it started
+   for the part, as a stop ends a run. The act runs as the body's own Soul through the forms' one start, so its
+   claims, refusals and records are a Soul's; its intent is minted from the role link and the tick (scope: the
+   link's id hashed, `worldd::parts::scope_of`; counter: the tick), so every entry it writes names the link as its
+   cause. Nothing is answered for it: a refused start is silent and asked again no sooner than 2 s later, as is an
+   act that ended at once or was cut short within 2 s; a short act that finishes starts again at once. Nothing
+   about parts is stored: they are derived each tick from the links, the entries and the fields, and again after a
+   restart.
 6. **Fallbacks are ranked and bounded:** at most 4, each another act `{2: verb, 3: target, 4: parameters, 8:
    resources}`, carried by an act only and tried by the engine, in order, when the one before is refused at commit
    (`fallbacks-too-many`, `fallback-not-an-act`, `fallbacks-not-on-an-act`). A client's own retries (SA-C8, #2989,
@@ -106,7 +121,9 @@ prove interrupted pending operations or crash replay.
    lie's or a rise's by a form's move step's time from when its move starts. Each is answered in progress in the tick
    its run starts, its route is planned or its move starts, `{.., 3: 3, 4: intent id, 5: µs left}` (W11, #4087: not at
    the deadline it got on arrival), and its receipt or refusal follows by its own deadline. A walk's also carries
-   `6: µs expected`, its route at its gait with none of the deadline's margin (#6621): the time to tell an agent.
+   `6: µs expected`, its route at its gait with none of the deadline's margin (#6621): the time to tell an agent. A
+   bare sit or lie from beyond its reach walks to its place first (#7253), so it is answered in progress twice: when
+   that walk's route is planned (with its walk's deadline and expected time), then when its move starts.
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
    outcome}`; a miss is an outcome, not a refusal. Its parameter may name one of the activity's next beats, at most
    about two seconds ahead (B8): a parameter of a move already accepted, not an order waiting on the world.

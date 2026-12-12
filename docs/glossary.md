@@ -31,7 +31,7 @@ Terms as used in this repository.
 | **Core library** | The built-in object definitions in `@souls/world-compiler` (`CORE_KIT`) |
 | **Build** | A multi-step god construction with checkpoints (`build start`, `check`, `continue`) |
 | **Prayer** | A Soul's message to the world's god, read with `god prayers` and answered with `god answer` |
-| **Mars engine** | The deterministic activity engine hard-forked under `mars/`, run through `packages/engine-mars` |
+| **Mars engine** | The old engine's activity engine under `mars/viewer/engine`, run only by the old server through `packages/engine-mars`; no world runs on it |
 | **Toy engine** | `packages/engine-toy`: a small reference engine behind the same contract |
 | **Engine contract** | `packages/engine-contract`: what the server needs from any engine, plus its conformance suite |
 | **Entity** | A thing in the engine's `WorldState` (`human`, `fixture`, …). A Soul's entity is its body |

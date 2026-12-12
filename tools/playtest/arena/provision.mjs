@@ -1,11 +1,13 @@
-// Provision a local dev world from a server root (the SOUL3 integration worktree) and describe it in world.json.
-// DESIGN §4.1. Only world.kind "dev" is supported at this stage; fork/template-eden2/live are refused.
+// A playtest world, provisioned on the new engine (#7780): a committed template served by v2/tools/dev/run.sh
+// (arena/new-engine/world.mjs: worldd, gatewayd, directoryd, the dev sign-in, all on loopback). Nothing here starts the
+// old server (apps/server); ci's .github/scripts/old-server-gone.test.mjs fails if anything under tools/ does.
+// The callers keep their calls (startWorld, stopWorld, healthz, describeWorld, provision); only world.kind "dev" is
+// supported; fork/template-eden2/live are refused; a frozen snapshot (the old engine's) is refused.
 import { resolve, join } from 'node:path';
-import { mkdirSync, existsSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-import { sha256 } from '../lib/hash.mjs';
+import { existsSync } from 'node:fs';
 import { writeJson } from '../lib/jsonl.mjs';
 import { sleep } from '../lib/clock.mjs';
+import { startWorld as startV2, stopWorld as stopV2, ENGINE } from './new-engine/world.mjs';
 
 export const RESERVED_KINDS = ['fork', 'template-eden2', 'live'];
 export function assertKind(kind = 'dev') {
@@ -14,32 +16,12 @@ export function assertKind(kind = 'dev') {
   throw new Error(`unknown world.kind "${kind}"`);
 }
 
-/** The environment §0 fixes for a dev world served from serverRoot. */
-export function worldEnv(serverRoot) {
-  const root = resolve(serverRoot);
-  return {
-    INVITE_REQUIRED: '0',
-    EDGE_CONTROLLER_CLI_FILE: join(root, 'tools/world-launcher/soul/eden.mjs'),
-    WEB_DIR: join(root, 'apps/web/dist'),
-    // Not in DESIGN §0 but required: the world serves the guides of the checkout it runs, so a seat following
-    // instructions.md reads the same eden.mjs guide the world serves at /eden.mjs.
-    EDGE_SKILL_FILE: join(root, 'tools/world-launcher/soul/skill.md'),
-    EDGE_INSTRUCTIONS_FILE: join(root, 'tools/world-launcher/soul/instructions.md'),
-  };
-}
-
-export async function healthz(base) {
-  try { const r = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(15000) }); return r.ok ? await r.json() : { ok: false, status: r.status }; }
+/** The world's bootstrap through its front door (as the new client reads it to pair), for a world or its page URL. */
+export async function healthz(world) {
+  const page = typeof world === 'string' ? `${world.replace(/\/+$/, '')}/` : world?.page;
+  if (!page) return { ok: false, error: 'no world' };
+  try { const r = await fetch(`${page}v1/bootstrap`, { signal: AbortSignal.timeout(15000) }); return { ok: r.ok, status: r.status, engine: ENGINE }; }
   catch (e) { return { ok: false, error: String(e?.message ?? e) }; }
-}
-
-async function served(base, path) {
-  try {
-    const r = await fetch(`${base}/${path}`, { signal: AbortSignal.timeout(30000) });
-    const text = await r.text();
-    const html = /^\s*<!doctype html/i.test(text);
-    return r.ok && !html ? { ok: true, bytes: text.length, sha256: sha256(text), text } : { ok: false, status: r.status, html };
-  } catch (e) { return { ok: false, error: String(e?.message ?? e) }; }
 }
 
 /** Asset overlay for MARS_WEB_DIR, first that has modular/humanoid/kit.json: $PLAYTEST_MARS_WEB (a local overlay, e.g.
@@ -73,48 +55,31 @@ export async function waitForCatalog(base, { deadline, fetchImpl = fetch, now = 
   throw new Error('world catalog did not become ready within the boot deadline');
 }
 
-/** The old server's dev world, which this started, left the tree with it (#2839, #7135). A playtest runs on the new
- *  engine: `--engine v2` (tools/playtest/arena/new-engine). Refused here with that reason, never started. */
-export async function startWorld({ kind = 'dev' } = {}) {
+/** startWorld({serverRoot, slug, port, genesis, dataDir, log, onSpawn}) → {kind, engine, base, page, pid, child, dataDir, bootMs, ...}.
+ *  `genesis` is a committed template (`worlds/templates/*.json`); the world's folder is `<dataDir>/v2`. */
+export async function startWorld({ serverRoot, slug, port, genesis, snapshot, dataDir, log, fresh = true, kind = 'dev', bootTimeoutMs = 900000, onSpawn = null }) {
   assertKind(kind);
-  throw new Error('the old server left the tree (#2839): run this playtest on the new engine (--engine v2, tools/playtest/arena/new-engine)');
+  if (snapshot) throw new Error('a frozen snapshot seeds the old engine; a new-engine world starts from a template (#7780)');
+  if (!fresh) throw new Error('a new-engine playtest world is always fresh');
+  const root = resolve(serverRoot);
+  const w = await startV2({ template: genesis ? resolve(root, genesis) : null, dir: join(resolve(dataDir ?? join(root, `.local/data-${slug}`)), 'v2'), port, log, readyMs: bootTimeoutMs, checkout: root, onSpawn: onSpawn ? (child) => onSpawn(child) : undefined });
+  return { ...w, engine: ENGINE, slug, base: w.page.replace(/\/$/, ''), build: null, healthz: await healthz(w), dataDir: w.dir };
 }
 
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-/** SIGTERM the world's process group (dev-world spawns it detached when logging), wait, SIGKILL after graceMs. */
-export async function stopWorld({ pid, graceMs = 10000 }) {
-  if (!pid) return { stopped: false, reason: 'no pid' };
-  const kill = (sig) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* gone */ } } };
-  kill('SIGTERM');
-  const end = Date.now() + graceMs;
-  while (alive(pid) && Date.now() < end) await sleep(200);
-  if (alive(pid)) { kill('SIGKILL'); await sleep(300); }
-  return { stopped: !alive(pid) };
+/** Stops run.sh's process group (it stops everything it started). */
+export async function stopWorld(world) { return stopV2(world); }
+
+/** world.json: what a run's world was, and on which engine. */
+export async function describeWorld({ base, slug, port, pid, build = null, kind = 'dev', startedAt }) {
+  return { kind, engine: ENGINE, base, slug, port, pid, build, startedAt };
 }
 
-/** world.json: {kind, base, slug, port, pid, build, skill:{version, sha256}, cli:{eden.mjs, eden-god.mjs}, startedAt} */
-export async function describeWorld({ base, slug, port, pid, build, kind = 'dev', startedAt }) {
-  const fetchAll = () => Promise.all(['skill.md', 'eden.mjs', 'god/eden-god.mjs', 'instructions.md'].map((p) => served(base, p)));
-  let got = await fetchAll();
-  for (let i = 0; i < 2 && got.some((x) => x.error); i++) { await sleep(3000); got = await fetchAll(); } // a just-booted world on a loaded machine can be slow
-  const [skill, eden, god, instr] = got;
-  const skillVersion = skill.ok ? (skill.text.match(/^\s*version:\s*"?([^"\s]+)/m)?.[1] ?? null) : null;
-  const cliVersion = eden.ok ? (eden.text.match(/const VERSION = "([^"]+)"/)?.[1] ?? null) : null;
-  return {
-    kind, base, slug, port, pid, build,
-    skill: { version: skillVersion, sha256: skill.sha256 ?? null },
-    cli: { 'eden.mjs': eden.sha256 ?? null, 'eden.mjs.version': cliVersion, 'eden-god.mjs': god.sha256 ?? null },
-    instructions: { sha256: instr.sha256 ?? null, mentionsEdenMjs: instr.ok ? /eden\.mjs/.test(instr.text) : null },
-    startedAt,
-  };
-}
-
-/** Convenience used by the smoke and playtest.mjs: start + describe + write world.json. */
+/** start + describe + write world.json. */
 export async function provision({ runDir, serverRoot, world }) {
   const startedAt = new Date().toISOString();
-  const w = await startWorld({ serverRoot, slug: world.slug, port: world.port, genesis: world.genesis, snapshot:world.snapshot, natives:world.natives===true, kind: world.kind, dataDir: join(runDir, 'server', 'data'), log: join(runDir, 'server', 'world.log') });
+  const w = await startWorld({ serverRoot, slug: world.slug, port: world.port, genesis: world.genesis, snapshot: world.snapshot, kind: world.kind, dataDir: join(runDir, 'server', 'data'), log: join(runDir, 'server', 'world.log') });
   writeJson(join(runDir, 'server', 'healthz-before.json'), w.healthz);
-  const desc = await describeWorld({ ...w, slug: world.slug, port: world.port, kind: world.kind ?? 'dev', startedAt });
+  const desc = { ...(await describeWorld({ ...w, slug: world.slug, port: world.port, kind: world.kind ?? 'dev', startedAt })), page: w.page };
   writeJson(join(runDir, 'world.json'), desc);
-  return { ...desc, catalog: w.catalog, child: w.child };
+  return { ...desc, child: w.child, link: w.link };
 }

@@ -185,6 +185,11 @@ export class Programme {
     return at !== undefined && t - at < PROGRAMME.again;
   }
 
+  /** #6883: whether scene `id` (on screen) is this group: the same id, or the same Souls. */
+  private sameScene(id: string, group: ProgrammeGroup): boolean {
+    return id === group.id || souls(this.sceneMembers.get(id) ?? []) === souls(group.members);
+  }
+
   /** #5708: when a scene beat last showed this group whole: its own id, or a group that then held all its members. */
   private lastWhole(group: ProgrammeGroup): number {
     let last = -Infinity;
@@ -220,6 +225,14 @@ export class Programme {
       return { kind: 'soul', lead: choice.focus, wide: false, scene: null, why: 'soul', key: choice.key, until: Infinity, n: 0, order: [] };
     }
     const pair = choice.key.startsWith('pair:');
+    // #6883: the same Souls chosen again under another name (a conversation becomes a dance, a dance an activity) while
+    // their scene is on screen: its timetable goes on where it is. Opening it again would show the scene its member beat
+    // just left (scene, member, scene: a return).
+    if (cur && cur.key !== choice.key && cur.scene && this.sameScene(cur.scene, group) && drawn(cur.lead)) {
+      this.sceneMembers.set(group.id, group.members);
+      cur.key = choice.key; cur.scene = group.id; if (cur.kind === 'scene') cur.lead = group.id;
+      return cur;
+    }
     if (!cur || cur.key !== choice.key || cur.scene !== group.id) {
       // a new scene: its members in order, the choice's focus first (else the most active), then the rest of the cast
       // from a seeded place, so the order differs from session to session
@@ -228,6 +241,17 @@ export class Programme {
       const order = [first, ...rest.slice(k), ...rest.slice(0, k)];
       const wide = this.lastShown(group, t) === -Infinity;
       this.sceneMembers.set(group.id, group.members);
+      // #6883: a scene whose Souls left the screen less than `again` ago does not open on them all again: from the
+      // member on screen when there is one (its beat goes on as the scene's), else from the first member not just shown;
+      // the timetable then goes on through the others. Only with none left is the scene opened (the director's call).
+      if (this.back(souls(group.members), t)) {
+        if (cur && cur.kind !== 'scene' && group.members.includes(cur.lead) && drawn(cur.lead)) {
+          Object.assign(cur, { kind: 'member', scene: group.id, key: choice.key, order, wide: false, until: Number.isFinite(cur.until) ? cur.until : t + this.length('member', group.id, cur.n + 1) });
+          return cur;
+        }
+        const lead = order.find((id) => group.members.includes(id) && drawn(id) && !this.back(id, t));
+        if (lead) return { kind: 'member', lead, wide: false, scene: group.id, why: 'closer', key: choice.key, until: t + this.length('member', group.id, 1), n: 1, order };
+      }
       return { kind: 'scene', lead: group.id, wide, scene: group.id, why: wide ? 'scene' : 'scene-again', key: choice.key, until: pair ? Infinity : t + this.length('scene', group.id, 0), n: 0, order };
     }
     if (t < cur.until && drawn(cur.lead)) return cur;

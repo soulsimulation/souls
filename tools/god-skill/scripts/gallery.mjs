@@ -21,8 +21,7 @@
 //
 // Writes <out>/sheet.png (+ sheet-walk rows with --walk), <out>/gallery.json (defs, tris, errors),
 // and with --world <out>/world-overview.png. Without --token it mints one with the dev owner.
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -38,8 +37,6 @@ const cols = Number(flag('cols', 8));
 if (!Number.isInteger(cols) || cols < 1 || cols > 16) throw new Error('--cols must be 1–16');
 const cw = Number(flag('cw', 220)), ch = Number(flag('ch', 180)); // cell size in px (SA-P5: body sheets use larger cells)
 let base = (argv.find((a) => /^https?:/.test(a)) ?? '').replace(/\/$/, '').replace(/\?.*$/, '');
-// --serve (an own studio world on the old server) left with apps/server (#7135): --world takes a world's URL.
-if (flag('serve')) throw new Error('--serve left with the old server (#7135): pass a world URL');
 
 let token = flag('token', '');
 async function api(path, body, auth = token) {

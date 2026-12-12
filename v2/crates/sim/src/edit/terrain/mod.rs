@@ -1,6 +1,6 @@
 //! Terrain and water (Engine v2 G5, #2762): a creator's landform (a hill, a range, a lake, a river) as an edit.
 //!
-//! - **The batch.** The creator's client expands a landform (`v2/client/src/creator/terrain`) with today's
+//! - **The batch.** The creator's client expands a landform (soul's `src/creator/terrain`) with today's
 //!   `packages/ground` as a tool (`v2/tools/terrain`): one place node for the landform under the open ground (its
 //!   parameters, and for a lake or a pond the water itself: a place of water with its outline and level, as N1 imports
 //!   Eden's waters), the open ground's tiles with the changed ones patched (`F_TILES`, N1's bytes), and a move for

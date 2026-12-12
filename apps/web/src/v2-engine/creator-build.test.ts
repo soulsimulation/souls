@@ -87,8 +87,10 @@ test('#5006: a place under the pointer is the smallest area on the open ground t
 const { NAMED, aboutSets, boxIn, boxOf, isNamedPlace, namePlaceOp, namingOf, placeKind, unnameSets, wordsValue } = await import('./creator-build.ts');
 Object.assign(globalThis, { location: { origin: 'http://localhost:5960', pathname: '/w/dev/', search: '', hash: '', href: 'http://localhost:5960/w/dev/' } });
 const { opValue, intentOf, ZERO } = await import('./creator-socket.ts');
-// the creator command's own module (plain JS, no types), the reference the page's edits are held to
-const { placeOps } = await import(new URL('../../../../v2/client/src/creator/places.mjs', import.meta.url).href) as { placeOps: (kind: string, w: object, world: object) => unknown };
+// the creator command's own module (plain JS, no types), the reference the page's edits are held to: the client people
+// are served (v2/client/release.json; #7364), fetched by hash and unpacked once (gh's sign-in or GH_TOKEN)
+const { pinnedClient } = await import(new URL('../../../../tools/lib/pinned-client.mjs', import.meta.url).href) as { pinnedClient: () => Promise<{ module: (path: string) => Promise<unknown> }> };
+const { placeOps } = await (await pinnedClient()).module('creator/places.mjs') as { placeOps: (kind: string, w: object, world: object) => unknown };
 const { encode: cbor, decode: uncbor } = await import('cborg');
 
 // a hall on the open ground, turned a quarter, its floor at level 1 and a stool on it; a bench on the ground

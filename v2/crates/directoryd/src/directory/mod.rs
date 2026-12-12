@@ -43,6 +43,13 @@ pub struct Claim {
     etag: String,
 }
 
+impl Claim {
+    /// The directory record as this claim last read or wrote it: every takeover up to its own, and the mark.
+    pub fn record(&self) -> &WorldRecord {
+        &self.record
+    }
+}
+
 /// The directory as one machine sees it: the store, the machine's name (where a world it claims runs), and its
 /// cached copy.
 pub struct Directory<S: Store> {

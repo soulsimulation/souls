@@ -1,17 +1,32 @@
 {
-  "version": "0.5.0",
-  "sha256": "5a470d3ce1e85af62c7911c163c15a99b9f43490b6b3ae33aa47e6577cbb395e",
-  "bytes": 10792960,
+  "version": "0.6.15",
+  "sha256": "e10f49db548bbcdf37e469e6f0b314bb8a47e772d67352280eda8fdb4f627da8",
+  "bytes": 12267520,
   "kit": {
-    "version": "2.2",
+    "version": "2.21",
     "protocol": 2
   },
-  "minVersion": "0.4.3",
+  "minVersion": "0.6.10",
   "supported": [
     {
-      "version": "0.4.3",
-      "sha256": "5297cec3f4cbd06e1183852b15edf98af7b7f91b208217e7880f736892b746b9",
-      "bytes": 10741760
+      "version": "0.6.14",
+      "sha256": "76134d9336e6a1caf1b4e98cb0552a466bc2157e2c28f05af43986bc139c469d",
+      "bytes": 12267520
+    },
+    {
+      "version": "0.6.12",
+      "sha256": "542fcc3b1822562262cfc12218b2698d697df9b530a81360db94c3574d2ee825",
+      "bytes": 12257280
+    },
+    {
+      "version": "0.6.11",
+      "sha256": "c3724ab86f52f1b7435e35190b472269c9e6ac0b225346541835d616cc5cd8d5",
+      "bytes": 12257280
+    },
+    {
+      "version": "0.6.10",
+      "sha256": "513a6828347af9b89f93bffc653962de8f8001d59ae90aa0705685ed6c95a436",
+      "bytes": 12257280
     }
   ]
 }

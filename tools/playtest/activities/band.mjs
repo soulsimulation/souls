@@ -12,7 +12,7 @@
 // `<run>/commands.jsonl`; the facts the issue's acceptance reads to `<run>/band.json`. With the page (default) one
 // browser holds the band view and records the run (`<run>/page.webm`, 1280x720) with stills at 20 s and 45 s of
 // playing. Fake minds only, loopback only; the run folder is `.local/band/<time>/` (private: local addresses).
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
@@ -55,14 +55,35 @@ async function pageOn(page, dir, log) {
   await tab.waitForFunction(worldArrived, null, { timeout: 240_000 });
   await tab.waitForFunction(() => !!window.__soulsShot, null, { timeout: 30_000 });
   await tab.evaluate(() => window.__soulsShot.play());
+  // a real gesture loads the page's sound (#6854): a key, not a click, which would select whatever stands there
+  await tab.keyboard.press('Shift');
+  await tab.waitForFunction(() => !!window.__edenSound, null, { timeout: 30_000 });
   log('page: on the band view');
   const canvas = tab.locator('canvas[aria-label="Live 3D view of the world"]');
+  // #6832: the clip with the page's own sound: the world's canvas and the soundscape's output (`__edenSound.tap()`) in
+  // one in-page recorder, its chunks posted here (Playwright's video has no sound)
+  let clip = null;
+  await tab.route((u) => u.pathname === '/__band/chunk', async (r) => { if (clip) appendFileSync(clip, r.request().postDataBuffer() ?? Buffer.alloc(0)); await r.fulfill({ status: 204 }); });
   return {
     still: (file) => canvas.screenshot({ path: file }),
     /** A2 (#6484): the tune rows the page hears now (thing, row, piece, link ends, gain) and the notes it scheduled. */
     sound: () => tab.evaluate(() => { const s = window.__edenSound; s?.unlock?.(); const st = s?.state?.(); return { ctx: st?.ctx ?? null, rows: st?.tunes?.rows ?? [], notes: s?.tuneLog?.() ?? [] }; }),
     /** Frames the page drew per second over 2 s: a reading under 55 is a page too slow to measure timing on. */
     fps: () => tab.evaluate(() => new Promise((ok) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else ok(Math.round((n * 1000) / (performance.now() - t0))); }; requestAnimationFrame(f); })),
+    /** Starts the clip with sound (`file`, webm); `stop` ends it once every chunk is written. */
+    async record(file) {
+      clip = file; writeFileSync(file, '');
+      await tab.evaluate(() => {
+        const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'), stream = c.captureStream(60);
+        for (const t of window.__edenSound.tap()?.getAudioTracks() ?? []) stream.addTrack(t);
+        const rec = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8,opus', videoBitsPerSecond: 8e6, audioBitsPerSecond: 192_000 });
+        let chain = Promise.resolve();
+        rec.ondataavailable = (e) => { if (e.data.size) { const d = e.data; chain = chain.then(() => fetch('/__band/chunk', { method: 'POST', body: d })); } };
+        rec.start(500);
+        window.__bandStop = () => new Promise((ok) => { rec.onstop = () => chain.then(ok); rec.stop(); });
+      });
+    },
+    stop: () => tab.evaluate(() => window.__bandStop?.()),
     async close() { const v = tab.video(); await ctx.close(); await browser.close(); return v ? v.path() : null; },
   };
 }
@@ -113,13 +134,22 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
     await sleep(3000);
     const control = { line: probe, bystanderHeard: await heard(seats[BYSTANDER], probe) };
     log(`check: the bystander heard the leader's first line at the door: ${control.bystanderHeard}`);
-    // the players: sit at (or take up) an instrument and play it, each act to its end, then join the band
+    // the players: sit at (or take up) an instrument and play it, each act to its end
     await Promise.all(PLAYERS.map(async (p, k) => {
       const seat = seats[k], thing = await find(seat, p.words, p.kind);
       const row = { seat: seat.name, instrument: p.kind, id: thing?.id ?? null, acts: [] };
       for (const a of p.acts) row.acts.push({ act: a, ...(await ended(seat, await seat.cli('act', `${a}:${thing?.id}`, '--wait'))) });
-      row.join = await seat.cli('join', band.id, 'player');
       out.players[k] = row;
+    }));
+    // #6832: before anyone joins, each instrument played alone is heard playing its own tune rows (`solo-with-sound.webm`)
+    if (tab) {
+      await tab.sound(); await tab.record(join(dir, 'solo-with-sound.webm')); await sleep(10_000);
+      out.solo = await tab.sound(); await tab.stop(); log(`sound, played alone: ${JSON.stringify(out.solo.rows)}`);
+    }
+    // then each joins the band
+    await Promise.all(PLAYERS.map(async (p, k) => {
+      const seat = seats[k], row = out.players[k];
+      row.join = await seat.cli('join', band.id, 'player');
       log(`${seat.name}: ${p.kind} ${JSON.stringify(row.acts)} join ${row.join.ok}`);
     }));
     const lead = seats[LEADER];
@@ -143,13 +173,16 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
     log(`hearing: control ${JSON.stringify(control)}; ${JSON.stringify(rows)}`);
     const t0 = Date.now();
     if (tab) await tab.sound(); // the audio clock starts on the page's first gesture
-    for (const at of [20, 45]) { await sleep(Math.max(0, t0 + at * 1000 - Date.now())); if (tab) await tab.still(join(dir, 'shots', `band-playing-${at}.png`)); }
+    if (tab) await tab.record(join(dir, 'band-with-sound.webm')); // from the band playing to a few seconds after its end
+    for (const at of [20, 45].filter((s) => s < playS)) { await sleep(Math.max(0, t0 + at * 1000 - Date.now())); if (tab) await tab.still(join(dir, 'shots', `band-playing-${at}.png`)); }
     if (tab) out.sound = { playing: await tab.sound(), fps: await tab.fps() };
     await sleep(Math.max(0, t0 + playS * 1000 - Date.now()));
     out.ended = await lead.cli('act', `end_tune:${band.id}`, '--wait');
+    // #6832: how long after the end's answer the page still hears the band's row (polled every 100 ms, up to 5 s)
+    if (tab) { const t1 = Date.now(), key = (r) => r.ends !== null; while (Date.now() - t1 < 5000 && (await tab.sound()).rows.some(key)) await sleep(100); out.sound.silentAfterMs = Date.now() - t1; log(`the band's row went silent ${out.sound.silentAfterMs} ms after end_tune answered`); }
     if (tab) { await sleep(1000); out.sound.ended = await tab.sound(); log(`fps ${out.sound.fps}; sound: playing ${JSON.stringify(out.sound.playing.rows)}; a second after the end ${JSON.stringify(out.sound.ended.rows)}`); }
     await sleep(5000);
-    if (tab) await tab.still(join(dir, 'shots', 'band-ended.png'));
+    if (tab) { await tab.still(join(dir, 'shots', 'band-ended.png')); await tab.stop(); }
     out.after = await seats[0].cli('look');
   } finally {
     if (tab) out.video = await tab.close().catch((e) => String(e));

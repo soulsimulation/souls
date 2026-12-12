@@ -17,12 +17,11 @@ active release head; lanes and the repo steward don't deploy.
 
 ## When to release
 
-Only for a significant upgrade, or for a critical fix: a core path broken on the live site (a world won't draw,
-sign-in fails, a new person can't get a Soul at all, data is lost or corrupted). Everything else (first-day polish,
-timing, wording, tests) merges to main and waits for the next real release, about once a day, in the morning EST.
-Prove a fix on the real address or a production-like setup before releasing it. A release costs about two hours (build
-and deploy, the checks on soul.game, a first-day walk) and restarts every awake world, so release at most once a night
-unless a core path is broken: [release cadence](process/development-coordinator.md#release-cadence).
+Release on demand: whenever main holds something a person would see or use and no release is running. The target
+is main to live in under an hour. Batch what is ready, but never hold finished work for a later slot. There is no
+daily slot or nightly gate: the release's own checks and the look on the real address are the gate. With zero users,
+a restarted world costs nothing; a release that breaks a core path is switched back and fixed the same hour. See
+[release cadence](process/development-coordinator.md#release-cadence).
 
 ## Current production topology
 
@@ -73,7 +72,8 @@ Add `-f reseed=fresh` when the new build cannot read Eden's store. The inputs:
 | `accept_host_codes`, `unload_still` | none | Passed to ship.sh (`--accept-host-codes`, such as `halted`; `--unload-still 0\|1`) |
 | `receipts`, `accept_exceptions`, `receipts_only` | none, false, false | The gate-receipt path, used only with `gate=required` ([history](history/release-until-0.157.md#the-release-workflow)) |
 | `feed_only` | false | Post the feed item of a release already live and tagged, and stop (the job `feed`) |
-| `eyes_only` | false | Run the walks, poster, stall and header controls against the live build on the GPU runner, and stop |
+| `eyes_only` | false | Run the walks, poster, stall, header controls and the look against the live build, and stop |
+| `look_origin` | `SIM_ORIGIN` | With `eyes_only`: the address [the look](#the-look) reads, signed out only |
 
 `release-v2.yml` can also be dispatched alone, for the engine with no page release; it then makes its own tag,
 GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/release.md](../v2/docs/release.md)).
@@ -91,10 +91,13 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    `worldd`, `gatewayd`, `directoryd`, the ops tools, the templates tool and the page's WASM (`replica`), prepares the
    body assets, bundles them with the pinned client (`release.sh bundle`) and stages the bundle on the machine by hash.
 4. **v2-move.** `release-v2.yml` with `part=move`: its job `release` again, without the build. Eden's reseed when asked
-   (its pre-check alone in a dry run); the read-only plans (the front door, first in the summary; the owner's mailbox,
+   (its pre-check alone in a dry run); the read-only plans (the front door, first in the summary, with any of its install's own checks that would refuse, run read only,
+   as a warning; the owner's mailbox,
    the kept inbox, the Eden alias, each world's library entries); then, in a real release, the move by canary (one
    world, every other world, the gateway, the directory and the viewers' origin, the connector, last the front door:
-   compared, or installed with `front_door=install`, a failure only a warning;
+   installed (`front_door=install`, release.yml's default since the owner's yes, #6004: checked through the front door,
+   the file before put back on a failed check, `unchanged` with no reload when it is already the release's), or only
+   compared with `front_door=compare`; a failure only a warning;
    [v2/docs/release.md](../v2/docs/release.md)); New world on this build (every template republished and dry-run forked,
    check only in a dry run); and the news entry once every world runs the build.
    Then its job **front-check** reads the site from outside ([`v2/tools/ops/front-check.mjs`](../v2/tools/ops/front-check.mjs),
@@ -103,6 +106,22 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    the summary. A `PROBLEM` fails that job by name and nothing moves back: the worlds stay on the release and the
    release stays published. A world the front door has no line for, reached through the launcher's relay, passes with
    a line saying so. A dry run reads `agents`, `files` and `directory` only and never fails.
+   What it found on 8 Dec 2026 (#7033), and why each is so:
+   - `/v1/worlds` is the launcher's 404 `not-found` on purpose. The site has no public `/v1/worlds`: the page's world
+     list is `/__sim/worlds.json`, which the launcher fills from the directory's list asked on loopback, and the
+     directory's create (`POST /v1/worlds`) stays behind the launcher's own checks (`front-paths.json`). `list` and
+     `headers` read `/__sim/worlds.json`.
+   - The connector's card (`/.well-known/mcp/server.json`, 404 `mcp.not-here`), feedback and reports reached the
+     launcher because the front door installed on the machine predated their lines. 0.158's install refused (Caddy's
+     global options did not trust the CDN), 0.160's and 0.161's on a stopped world's gateway (#7433, #7448); 0.162's
+     installed `soul-game-moved.caddy` (10 Dec 2026), and since then the directory and the connector answer them (#6004).
+   - `POST https://souls.game/...` answered 404: souls.game reaches the machine, whose site for it redirected GET and
+     HEAD only. The front door's install now also puts [`souls-game.caddy`](../v2/tools/ops/proxy/souls-game.caddy) in
+     place (301 for GET and HEAD, 308 for every other method; #4972), so a release with `front_door=install` fixes it.
+     The install refuses, changing nothing for souls.game, while another file Caddy imports has a site for the name,
+     and names that file: the owner takes that site out, and the next such release installs it. Until then `domains`
+     gives the warning `domains.not-ours` (souls.game's answers are not our file's), not a problem, so `ship` still
+     runs; once our file answers, a wrong answer from it is a problem. The warning is retired when #4972 closes.
 5. **ship** and **eyes**, side by side, once v2-move has passed, so the new page is walked against the origin, gateway
    and worlds it was built for. **ship** (the `production` environment) pulls media, builds the Mars web overlay and
    the changelog page with this release's section, writes the probe world's god folder, waits up to 20 minutes for
@@ -112,10 +131,10 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
    **eyes** (a `souls-timed` runner with a hardware GPU, never SwiftShader) runs `ship/eyes.mjs --gpu hardware`: the
    probe, walks, poster and stall. The two meet by commit status on the sha (`release/ship`, `release/eyes`);
    ship waits up to 45 minutes for the verdict and fails closed without a pass.
-6. **eden-check** and **controls**, once ship has passed. eden-check reads `/w/eden/`: it answers and names the build
-   it should. controls clicks every main header control on every moved world's page on the GPU runner, and fails on
-   any console error or 4xx/5xx from the page's own origin.
-7. **publish.** Real releases only, once ship, v2-move, eden-check and controls passed: compiles `changes/` into
+6. **eden-check**, **controls** and **look**, once ship has passed. eden-check reads `/w/eden/`: it answers and names
+   the build it should. controls clicks every main header control on every moved world's page on the GPU runner, and
+   fails on any console error or 4xx/5xx from the page's own origin. look is [the look](#the-look) at the real address.
+7. **publish.** Real releases only, once ship, v2-move, eden-check, controls and look passed: compiles `changes/` into
    `CHANGELOG.md`, tags `v<version>` on the sha, creates the GitHub Release and opens the changelog commit as a pull
    request (`release/changelog-<version>`; the ruleset refuses a direct push to main).
 
@@ -123,9 +142,12 @@ The job `feed` runs after publish, and alone for `feed_only` (the retry). **Buil
 `release`, the page in `release.yml`'s job `ship` (`tools/world-launcher/deploy/release.sh`, inside ship.sh's stage).
 A re-run of either builds again.
 
-**A dry run** builds and stages both, runs the reseed's pre-check and the plans, stages and rehearses the page with
-`--no-switch` and walks the live page. It moves nothing, takes no backup and publishes nothing, so it never sees the
-new page against the new origin; `tools/world-launcher/release-order.test.mjs` checks the order instead.
+**A dry run** builds and stages both, runs the reseed's pre-check and the plans, stages the page with `--no-switch`
+and walks the live page. It moves nothing, takes no backup and publishes nothing, so it never sees the
+new page against the new origin; `tools/world-launcher/release-order.test.mjs` checks the order instead. Its browser
+checks (probe, walks, poster, stall) measure the live build, and every verdict says so: "live <build>, not the
+candidate <build>" (#7655), in the eyes log, `eyes-result.json`, the posted status and both jobs' summaries. A dry
+run's failing check is evidence about the live build, never about the candidate.
 
 **If ship stops after v2-move,** the engine stays moved under the page that stayed live; the summary says so, and
 `rollback-v2.yml` takes it back.
@@ -138,18 +160,47 @@ tools/world-launcher/deploy/ship.sh --label <version> --sha <full sha> [--dry-ru
 
 It ships the page and launcher: exactly the commit, from a clean tree, with no prompt. Its steps, in order:
 **preflight** (local guards), **snapshot** (public healthz and read-only host metadata; writes `ROLLBACK.txt`),
-**stage** (`release.sh production --no-activate`), **rehearse** (boots a copy of every world's database on the staged
-tree, on the host; it runs on every release until the old engine's release step removes it), **backup** (row-verified
-copies; not in a dry run), **probe-start**, **activate** (one `activate.sh --reload`; not in a dry run),
+**stage** (`release.sh production --no-activate`), **backup** (row-verified copies; not in a dry run), **probe-start**, **activate** (one `activate.sh --reload`; not in a dry run),
 **probe-check**, **healthz**, **walks**, **poster**, **stall** and **cdn-walk**. With `--no-eyes` the probe, walks,
 poster and stall are the eyes job's. Before the release is live any failure stops the run; after it, a failed check is
 recorded and the rest still run. `ship-result.json` says `live`, `live-with-failures`, `stopped` or (no-switch)
-`rehearsed`. Options, environment and the activation's exit codes:
+`staged` (`staged-with-failures`). Options, environment and the activation's exit codes:
 [history](history/release-until-0.157.md#shipsh). Tests: `node --test tools/world-launcher/ship-root.test.mjs`.
+
+## The look
+
+The release looks at the real address itself, after every deploy and in every dry run: the job `look`
+([`tools/release/look.mjs`](../tools/release/look.mjs), #7383), on a hosted runner in headless Chromium. Its summary is
+one table, a row per step with its seconds; a failed step fails the job by name, and publish waits for it.
+
+- **Signed out:** the home page draws (its hero and the listed worlds), a world draws (`/w/eden/` says Live and its
+  stream advances), a Soul moves on it, and Sign in's first step answers (the provider's form opens). A world whose
+  Souls all stand still makes "a Soul moves" `unproved`, not failed: the first day's walk is then the check.
+- **Signed in, the scripted first day:** the marked test person is signed in with a one-time sign-in token from the
+  provider (Clerk's `POST /v1/sign_in_tokens`; no password, no mail). A fake agent (the client the world serves,
+  `BRAIN_MODE=fake`, no model) runs `pair`; the page's own Approve on the card approves it; the Soul is seen on the
+  page; it is told to walk and the page sees it move; at the end it is retired as the page's Retire does, also when a
+  step failed. It needs `CLERK_SECRET_KEY` (production environment secret) and `SIM_FIRST_DAY_USER` (the test person's
+  provider user id, a variable); without them the first day is `not set up`, named in the table, and does not fail.
+- **Issue checks, in the same sign-in** (#7741), each under its issue number in the table and on one line below the
+  verdict: the Soul's look is set from words through the served client and the page draws it changed (#7548); the Soul
+  climbs Eden's ladder and the page has it on the holds (#7454); a click on God in a world the test person owns is timed
+  from the click to a usable panel, as `tools/god-skill/e2e/god-open-time.mjs` times it, against #7516's bar. Each runs
+  whatever the walk and the others gave (skipped only with no sign-in or no Soul in the world); a failed one is a
+  warning and fails nothing: these are open issues' checks, not the release's. Together they add about 2 minutes to
+  the look (at most about 8). #6535's kept words (a whisper to a stopped Soul, read in `pending` ten minutes later) is
+  not one of them: its ten-minute wait and two more pairings would double the look for a check that is needed once.
+- **A wrong address:** `gh workflow run release.yml --ref main -f version=<v> -f eyes_only=true -f
+  look_origin=https://wrong.invalid` looks there, signed out only (a sign-in token is never sent anywhere but
+  `SIM_ORIGIN`), and fails with each step named.
+
+By hand: `node tools/release/look.mjs [--origin <url>] [--out <dir>] [--first-day ticket | --first-day
+test-person:<name>]` (the second is a local world's dev sign-in).
 
 ## Post-checks
 
-After the workflow ships, the release owner looks at the real address in Playwright's Chromium with the signed-in
+The naive-agent first day below stays the release owner's: a fresh agent that knows nothing of this repository, which
+the look's fake agent is not. After the workflow ships, the release owner looks at the real address in Playwright's Chromium with the signed-in
 test profile ([`tools/release/post-check.mjs`](../tools/release/post-check.mjs); look at every screenshot), then walks
 the first day there (`node tools/first-day/first-day.mjs --site https://soul.game --profile <profile>`). A check
 leaves no world running that was not running before the release: every world holds about 1.9 GB from its start, even
@@ -205,6 +256,8 @@ Configuration lives in GitHub, never in the repository; preflight names whatever
 | `SIM_DEPLOY_HOST`, `SIM_DEPLOY_USER` | variables (or secrets) | SSH target of the production host, masked in every log |
 | `DEPLOY_SSH_KEY`, `SIM_DEPLOY_KNOWN_HOSTS` | `production` environment secrets | SSH key and the host's known-hosts entry |
 | `SIM_PROBE_GOD_JSON` | `production` environment secret | God folder of the release-probe world; ship and eyes refuse to run without it |
+| `CLERK_SECRET_KEY` | `production` environment secret | Mints the look's one-time sign-in token for the test person; without it the scripted first day is `not set up` |
+| `SIM_FIRST_DAY_USER` | `production` environment variable (or secret) | The marked test person's provider user id, for [the look](#the-look)'s first day |
 | `SOUL_READ_TOKEN` | secret | Reads the pinned client's release while `soulsimulation/soul` is internal |
 | `MERGE_TRAIN_TOKEN` | secret | Opens the changelog pull request so `ci` runs on it |
 | `SIM_ORIGIN` | optional variable | Public origin, default `https://soul.game` |

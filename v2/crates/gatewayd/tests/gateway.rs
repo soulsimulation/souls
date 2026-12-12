@@ -140,7 +140,7 @@ async fn start(name: &str, tokens: Tokens) -> Running {
 }
 
 async fn start_with(name: &str, tokens: Tokens, receipts: Receipts) -> Running {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gw-{name}.sock"));
+    let path = std::env::temp_dir().join(format!("gw-{name}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let answered = Arc::new(AtomicUsize::new(0));
     tokio::spawn(world(UnixListener::bind(&path).unwrap(), answered.clone()));
@@ -639,7 +639,7 @@ fn refusal(v: &Value) -> (Option<u64>, String) {
 #[allow(clippy::disallowed_methods)] // the test times the answers against the deadline
 #[tokio::test]
 async fn c8_an_intent_with_no_answer_by_its_deadline_is_answered_by_name() {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-c8.sock");
+    let path = std::env::temp_dir().join(format!("gw-c8-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let world = tokio::spawn(mute_world(UnixListener::bind(&path).unwrap(), 2));
     let mut tokens = Tokens::default();
@@ -1113,7 +1113,7 @@ async fn o2_an_agents_sync_or_intent_wakes_a_sleeping_world_once() {
     const WAKE: Duration = Duration::from_secs(1);
     let mut tokens = Tokens::default();
     let t = issue(&mut tokens, soul(30));
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-o2.sock");
+    let path = std::env::temp_dir().join(format!("gw-o2-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let gw = Gateway::new(tokens, BUILD.to_vec(), Arc::new(|_: &str| {}));
     let wakes = Arc::new(AtomicUsize::new(0));
@@ -1266,7 +1266,7 @@ fn kind(v: &Value) -> Option<u64> {
 #[allow(clippy::disallowed_methods)] // the test times the answers against the deadlines
 #[tokio::test]
 async fn c20_an_act_in_progress_is_answered_with_progress_not_timed_out() {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gw-c20.sock");
+    let path = std::env::temp_dir().join(format!("gw-c20-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let busy = tokio::spawn(busy_world(UnixListener::bind(&path).unwrap(), 30_000_000));
     let mut tokens = Tokens::default();

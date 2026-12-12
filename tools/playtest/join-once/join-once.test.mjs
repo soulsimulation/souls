@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { CASES } from './cases.mjs';
-import { commandFrom, floorOf, lineFor, metresTo, sceneOf } from './join-once.mjs';
+import { commandFrom, floorOf, lineFor, metresTo, publishedEnd, sceneOf } from './join-once.mjs';
 
 const entryOf = (c) => JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8'));
 
@@ -232,4 +232,19 @@ test('#6091: who has the floor, read from a look line', () => {
 test('#5381: how far a thing is, read from look\'s here list', () => {
   assert.equal(metresTo({ here: ['bench-west (n2, 1.3 m)', 'meal-table (n1, 5.4 m)'] }, 'n1'), 5.4);
   assert.equal(metresTo({ here: ['meal-table (n10, 5.4 m)'] }, 'n1'), null);
+});
+
+
+test('#6929: every dance-over member must read the matching end and ordinary leave before leaving', () => {
+  assert.equal(CASES['dance-over'].people.length, 4);
+  assert.equal(CASES['dance-over'].endBeforeLeave, 'the_music_stopped');
+  const id = 'dance-id', why = 'the_music_stopped';
+  const event = { what: 'ended', activity: id, why, next: `it is over: \`leave ${id}\`` };
+  assert.equal(publishedEnd({ events: [event] }, id, why), event);
+  for (const wrong of [null, { ...event, what: 'left' }, { ...event, activity: 'other-dance' },
+    { ...event, why: 'member-left' }, { ...event, next: 'act leave_the_dance:dance-id' },
+    { ...event, next: undefined }]) {
+    assert.equal(publishedEnd({ events: wrong ? [wrong] : [] }, id, why), null);
+  }
+  assert.equal(publishedEnd({}, id, why), null);
 });

@@ -5,6 +5,7 @@
 import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { ONE_HAND_GESTURES } from '../../../../mars/viewer/app/engine-view/one-hand-gestures.ts';
 import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
+import { RISE_LEAN } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import type { MoveRec } from './source/source.ts';
 import { DRAWS } from './draws.generated.ts';
 
@@ -95,10 +96,11 @@ export function cutSeatMoves(moves: SeatMove[], at: number, run?: string): void 
 }
 
 /** The glide a seat move gives its body, world µs: [S, C] for a sit or lie; one cut before its contact glides back for
- *  as long as it had run (D1b), so [S, cut + that]; [C, its landing] for a rise (cut before contact: none). While
- *  world time is inside one, the body is carried, not walking. */
+ *  as long as it had run (D1b), so [S, cut + that]; for a rise (cut before contact: none) [C, its landing], at most as
+ *  long as the rise leans out of its seat (#7746, seat-transition.ts `RISE_LEAN`): the rest of a longer step off is
+ *  walked at the world's pace, as any walk is. While world time is inside one, the body is carried, not walking. */
 export function glideOf(m: SeatMove): [number, number] | null {
-  if (m.kind === 'rise') return m.cut !== undefined && m.cut < m.contact ? null : [m.contact, riseLand(m)];
+  if (m.kind === 'rise') return m.cut !== undefined && m.cut < m.contact ? null : [m.contact, Math.min(riseLand(m), m.contact + Math.round(RISE_LEAN * 1e6))];
   if (m.cut !== undefined && m.cut < m.contact) return m.cut > m.start ? [m.start, m.cut + Math.max(m.cut - m.start, TICK)] : null;
   return m.contact > m.start ? [m.start, m.contact] : null;
 }

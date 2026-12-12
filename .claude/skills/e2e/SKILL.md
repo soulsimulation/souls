@@ -50,10 +50,10 @@ rather than approximating them.
 RUN=.e2e/runs/$(date -u +%Y%m%dT%H%M%SZ)-<id>; mkdir -p $RUN/snapshots $RUN/shots
 v2/tools/dev/run.sh --port 4720 --dir $RUN/data > $RUN/world.log 2>&1 &
 # wait for `ready http://127.0.0.1:4720` in $RUN/world.log
-# → http://127.0.0.1:4720/w/dev/ ; signed in as the test person Ada, the world's creator: …/w/dev/?as=Ada
+# → http://127.0.0.1:4720/w/dev/ : the world's agents, pairing and stream only; run.sh serves no world page
 ```
-The world is N2's test world (`fixture: testworld`). A scenario on the old page (apps/web, what soul.game shows), or
-one naming a genesis template, boots with
+The world is N2's test world (`fixture: testworld`). run.sh alone draws nothing in a browser (#7508): any scenario
+that looks at the world page (apps/web, what soul.game shows), or one naming a genesis template, boots with
 `node tools/playtest/arena/new-engine/old-page.mjs --template worlds/templates/<name>.json --dir $RUN/data` instead:
 it prints `ready <url>` with the old page on a new-engine world of that template (the proof skill's section 1 says
 what it starts and needs). The dev sign-in works on loopback only. Record the URL, pid, port and

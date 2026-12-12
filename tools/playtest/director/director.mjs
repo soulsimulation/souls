@@ -239,6 +239,8 @@ export async function runPlay({ runDir, scenario, world, seats, god = null, obse
         else if (turnFinished && !ctx.seat.inTurn && ctx.pending===0 && (explicitTerminal(cardMessageFor(view,req.messageId)) || !actionPending)) await closeReq(ctx,req,'turn-complete',res??{});
         continue;
       }
+      // the mailbox's record of this request's message (its state, and its close): the pack keeps each change
+      if (req.channel === 'card') try { req.evidence?.recordCard?.(cardMessageFor(view, req.messageId), new Date().toISOString()); } catch { /* best effort */ }
       if (res) await closeReq(ctx, req, 'result', res);
       else if (req.channel === 'chat' && ctx.pending === 0 && resultSig(view) && resultSig(view) !== req.resultSigAtOpen) await closeReq(ctx, req, 'result', { via: 'card-after-chat' });
       else if (turns > maxTurns) await closeReq(ctx, req, 'max-turns', { turns });

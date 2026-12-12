@@ -1,6 +1,12 @@
 # The directory and accounts (Engine v2 W1, #2704; installed by v2/tools/ops/install.sh, O17 #2810). Its arguments
 # are in /etc/souls/directory.args (DIRECTORYD_ARGS), which the install writes once and never overwrites; the release
-# owner sets the sign-in provider there. It listens on loopback only; the proxy's preview path reaches it.
+# owner sets the sign-in provider there. It listens on loopback; the proxy's preview path reaches it. With worlds on
+# more than one machine (#6539), `--machines /etc/souls/machines.json --machine <this machine>` there makes it listen on
+# this machine's listed private address too, answering only the listed machines' gateways (the owner's messages and
+# a creator's sign-in; place-world.sh --directory <that address>:<port>). It serves the gateways' paths alone there.
+# The network it assumes: that address is on a private network between the machines (RFC 1918, or 100.64/10 for a
+# private network of machines), which the directory checks at start, never a public one; the machines list is the gate
+# on that network, and a firewall should still keep that port to the listed machines.
 [Unit]
 Description=Souls directory
 After=network-online.target
@@ -21,15 +27,16 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=/var/lib/souls/directory /var/lib/souls/worlds/directory /var/lib/souls/worlds/worlds /etc/souls/placement-data/requests
+# No world's folder and no placement folder (#6591): every world machine, this one too, is reached through its host
+# agent (souls-host, port 7340 on loopback here), with /etc/souls/host.key, read once at start.
+ReadWritePaths=/var/lib/souls/directory /var/lib/souls/worlds/directory
 Environment=DIRECTORYD_TEMPLATES=/usr/local/lib/souls/templates
 Environment=DIRECTORYD_PLACEMENT_BACKUP=/var/lib/souls/directory/placement-backup
 Environment=DIRECTORYD_WORLD_STORE=/var/lib/souls/worlds/directory
-Environment=DIRECTORYD_PLACEMENT=/etc/souls/placement-data
 Environment=DIRECTORYD_PLACEMENT_CONFIG=/etc/souls/placement.json
 Environment=DIRECTORYD_AUTHORITY_MAP=/etc/souls/placement-data/authority.json
-# The list's Souls in each world (rule 9 of directoryd's worlds::list): each world folder's health.json, read-only.
-Environment=DIRECTORYD_WORLDS_ROOT=/var/lib/souls/worlds/worlds
+# The directory's own copy of the map of placed worlds: each world placed through it, its instance and machine.
+Environment=DIRECTORYD_PLACED=/var/lib/souls/directory/placed.json
 
 [Install]
 WantedBy=multi-user.target

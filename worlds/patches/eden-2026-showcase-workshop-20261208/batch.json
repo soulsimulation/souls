@@ -1,0 +1,30 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "issue": 7204,
+  "note": "Eden purpose (#7204, tracker #7199): the repair and setup workshop in the makers' yard (workshop 1, empty until now). Repair (mend a cracked bench, sort scrap into the recycling bins, restore a bowl with a gold seam, take the hammer, brush and awl), machine setup (indexing head, locking fence, telescopic trestle), a panel to bore on the drill press, the radial sculpture, a camp knife to hone, the gravel sieve, a combination latch and a street cabinet. Machines stand along the north wall, the bench against the south wall clear of the door, small tools on two long tables down the middle. Adds things only.",
+  "ops": [
+    {"op": "place", "name": "showcase-workshop-indexing-head", "kind": "eden:indexing_head", "in": "region-makers-yard-workshop-1/Barn", "at": [-5, 0, -3.7], "yaw": 0, "title": "Indexing head"},
+    {"op": "place", "name": "showcase-workshop-locking-fence", "kind": "eden:locking_fence", "in": "region-makers-yard-workshop-1/Barn", "at": [-3.6, 0, -3.65], "yaw": 0, "title": "Locking fence"},
+    {"op": "place", "name": "showcase-workshop-trestle", "kind": "eden:telescopic_trestle", "in": "region-makers-yard-workshop-1/Barn", "at": [-2.1, 0, -3.7], "yaw": 0, "title": "Telescopic trestle"},
+    {"op": "place", "name": "showcase-workshop-gold-seam", "kind": "eden:gold_seam_station", "in": "region-makers-yard-workshop-1/Barn", "at": [-0.8, 0, -3.8], "yaw": 0, "title": "Gold seam station"},
+    {"op": "place", "name": "showcase-workshop-latch", "kind": "eden:combination_latch", "in": "region-makers-yard-workshop-1/Barn", "at": [0.8, 0, -3.8], "yaw": 0, "title": "Combination latch"},
+    {"op": "place", "name": "showcase-workshop-street-cabinet", "kind": "eden:street_cabinet", "in": "region-makers-yard-workshop-1/Barn", "at": [2.7, 0, -3.75], "yaw": 0, "title": "Street cabinet"},
+    {"op": "place", "name": "showcase-workshop-repair-bench", "kind": "eden:repairable_bench", "in": "region-makers-yard-workshop-1/Barn", "at": [-4.5, 0, 3.75], "yaw": 3.1416, "title": "Cracked bench"},
+    {"op": "place", "name": "showcase-workshop-recycling", "kind": "eden:recycling_bins", "in": "region-makers-yard-workshop-1/Barn", "at": [4, 0, 3.85], "yaw": 3.1416, "title": "Recycling bins"},
+    {"op": "place", "name": "showcase-workshop-drill-press", "kind": "eden:camp_drill_press", "in": "region-makers-yard-workshop-1/Barn", "at": [4.4, 0, -3.65], "yaw": 0, "title": "Drill press"},
+    {"op": "place", "name": "showcase-workshop-drilling-panel", "kind": "eden:drilling_panel", "on": "showcase-workshop-drill-press", "title": "Drilling panel"},
+    {"op": "place", "name": "showcase-workshop-tool-table", "kind": "eden:long_table", "in": "region-makers-yard-workshop-1/Barn", "at": [-2, 0, 0], "yaw": 0, "title": "Tool table"},
+    {"op": "place", "name": "showcase-workshop-knife", "kind": "eden:camp_knife", "in": "showcase-workshop-tool-table", "at": [-0.9, 0.76, 0.12], "title": "Camp knife"},
+    {"op": "place", "name": "showcase-workshop-radial-sculpture", "kind": "eden:radial_sculpture", "in": "showcase-workshop-tool-table", "at": [-0.2, 0.76, 0.12], "title": "Radial sculpture"},
+    {"op": "place", "name": "showcase-workshop-gravel-sieve", "kind": "eden:gravel_sieve", "in": "showcase-workshop-tool-table", "at": [0.5, 0.76, 0.12], "title": "Gravel sieve"},
+    {"op": "place", "name": "showcase-workshop-honing-stone", "kind": "eden:honing_stone", "in": "showcase-workshop-tool-table", "at": [1.1, 0.76, 0.12], "title": "Honing stone"},
+    {"op": "place", "name": "showcase-workshop-repair-table", "kind": "eden:long_table", "in": "region-makers-yard-workshop-1/Barn", "at": [2, 0, 0], "yaw": 0, "title": "Repair table"},
+    {"op": "place", "name": "showcase-workshop-hammer", "kind": "eden:hammer", "in": "showcase-workshop-repair-table", "at": [-0.9, 0.76, 0.12], "title": "Repair hammer"},
+    {"op": "place", "name": "showcase-workshop-lacquer-brush", "kind": "eden:lacquer_brush", "on": "showcase-workshop-gold-seam", "title": "Lacquer brush"},
+    {"op": "place", "name": "showcase-workshop-sewing-awl", "kind": "eden:sewing_awl", "in": "showcase-workshop-repair-table", "at": [0.3, 0.76, 0.12], "title": "Sewing awl"}
+  ],
+  "views": [
+    {"name": "workshop", "from": [122, 2.6, -77.6], "at": [122, 0.7, -72], "fov": 75}
+  ]
+}

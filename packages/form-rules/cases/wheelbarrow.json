@@ -1,0 +1,223 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:wheelbarrow (#7202): a Soul loads what it holds into the tub while the tub has room, and takes a thing out of it with a hand free; it is pushed by the body's push. The same hold-and-put-back as a guitar stand's (music).",
+ "cases": [
+  {
+   "name": "load_every_need_met",
+   "act": {
+    "this": "w1",
+    "form": "load",
+    "args": {
+     "load": "s1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:wheelbarrow"
+     },
+     "b1": {
+      "hands": {
+       "left": "s1",
+       "right": null
+      }
+     },
+     "s1": {
+      "kind": "eden:sack"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "load_not_held",
+   "act": {
+    "this": "w1",
+    "form": "load",
+    "args": {
+     "load": "s1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:wheelbarrow"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "s1": {
+      "kind": "eden:sack"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "not_held"
+   }
+  },
+  {
+   "name": "load_tub_full",
+   "act": {
+    "this": "w1",
+    "form": "load",
+    "args": {
+     "load": "s1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:wheelbarrow",
+      "slots": {
+       "tub": [
+        "t1",
+        "t2",
+        "t3",
+        "t4"
+       ]
+      }
+     },
+     "t1": {
+      "kind": "eden:sack"
+     },
+     "t2": {
+      "kind": "eden:sack"
+     },
+     "t3": {
+      "kind": "eden:sack"
+     },
+     "t4": {
+      "kind": "eden:sack"
+     },
+     "b1": {
+      "hands": {
+       "left": "s1",
+       "right": null
+      }
+     },
+     "s1": {
+      "kind": "eden:sack"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "slot_taken"
+   }
+  },
+  {
+   "name": "unload_every_need_met",
+   "act": {
+    "this": "w1",
+    "form": "unload",
+    "args": {
+     "load": "s1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:wheelbarrow",
+      "slots": {
+       "tub": [
+        "s1"
+       ]
+      }
+     },
+     "s1": {
+      "kind": "eden:sack"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "unload_hands_full",
+   "act": {
+    "this": "w1",
+    "form": "unload",
+    "args": {
+     "load": "s1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "w1": {
+      "kind": "eden:wheelbarrow",
+      "slots": {
+       "tub": [
+        "s1"
+       ]
+      }
+     },
+     "s1": {
+      "kind": "eden:sack"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "no_free_hand"
+   }
+  }
+ ]
+}

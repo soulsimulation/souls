@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { awaitHead, blocker, releaseFreeze, dropped, DROPPED, failingGroupRun, reportDrop, staleAutoMerge, STALE_AUTO_MERGE_MS, enqueueArgs, fullScope, HEAD_WAIT_MS, holdAction, landingMode, mainCiState, maintainerApproved, MIXED_CAP, next, parseChecks, queued, queueRequired, summarizeChecks, wait, DEFAULT_CHECKS } from './merge-train.mjs';
+import { awaitHead, blocker, conflicts, releaseFreeze, dropped, DROPPED, failingGroupRun, reportDrop, staleAutoMerge, STALE_AUTO_MERGE_MS, enqueueArgs, fullScope, HEAD_WAIT_MS, holdAction, landingMode, mainCiState, maintainerApproved, MIXED_CAP, next, parseChecks, queued, queueRequired, summarizeChecks, wait, DEFAULT_CHECKS } from './merge-train.mjs';
 import { JOBS } from './ci-scope.mjs';
 
 const M = 'owner';
@@ -225,7 +225,7 @@ test('landing: the lockfile, conformance pins, walk and bundle baselines and wor
   const cases = {
     'pnpm-lock.yaml': 'lockfile',
     'packages/conformance/conformance/0042.json': 'conformance pins',
-    'tools/test-harness/walk/baseline/eden.json': 'walk or bundle baseline',
+    'v2/tools/walk-gate/baseline/eden-2026.json': 'walk or bundle baseline',
     'tools/test-harness/bundle-budget/baseline.json': 'walk or bundle baseline',
     '.github/workflows/merge-train.yml': 'workflows',
   };
@@ -233,7 +233,7 @@ test('landing: the lockfile, conformance pins, walk and bundle baselines and wor
     assert.deepEqual(landingMode({ ...GREEN, tier: 'T1', files: [f] }), { mode: 'strict', why }, f);
     assert.equal(train({ files: [f] }).run().mode_why, why, f);
   }
-  for (const f of ['packages/lockfile.ts', 'tools/test-harness/walk/walk.mjs', 'tools/test-harness/bundle-budget/budget.mjs', '.github/scripts/merge-train.mjs']) {
+  for (const f of ['packages/lockfile.ts', 'v2/tools/walk-gate/walk.mjs', 'tools/test-harness/bundle-budget/budget.mjs', '.github/scripts/merge-train.mjs']) {
     assert.equal(landingMode({ ...GREEN, tier: 'T1', files: [f] }).mode, 'nonstrict', f);
   }
 });
@@ -351,9 +351,9 @@ test('landing: pending head checks (merge:ready re-runs proof-ok) wait, not stri
 
 // A queue-mode next(): `prs` maps number -> overrides; `state` maps number -> the PR's queue state; `filesFor` maps
 // number -> that PR's files, or 'unreadable' for a files read that fails.
-function queueTrain({ prs, state = {}, rules = [{ type: 'pull_request' }, { type: 'merge_queue' }], files = ['docs/a.md'], filesFor = {}, approved = [], freeze = null }) {
+function queueTrain({ prs, state = {}, rules = [{ type: 'pull_request' }, { type: 'merge_queue' }], files = ['docs/a.md'], filesFor = {}, approved = [], freeze = null, refuse = [] }) {
   const pr = n => ({ number: n, title: 't', labels: [{ name: 'merge:ready' }], head: { ref: `agent/${n}-x`, sha: `h${n}`, repo: { full_name: 'o/r' } }, base: { ref: 'main' }, mergeable: true, mergeable_state: 'clean', ...prs[n] });
-  const reads = { pr: {}, checks: 0, comments: [], held: [] };
+  const reads = { pr: {}, checks: 0, comments: [], held: [], enqueued: [], unlabeled: [], ejected: [] };
   const api = {
     gh: path => {
       if (path === 'repos/o/r') return { default_branch: 'main' };
@@ -376,6 +376,10 @@ function queueTrain({ prs, state = {}, rules = [{ type: 'pull_request' }, { type
     comment: (repo, n, body) => reads.comments.push({ n, body }),
     queueState: (repo, n) => ({ number: n, ...state[n] }),
     hold: s => { const a = holdAction(s); if (a) reads.held.push(s.number); return a?.[0] ?? null; },
+    // Enqueued: auto-merge on at that head, so a later pass sees it queued.
+    enqueue: ({ pr: n, sha }) => { if (refuse.includes(n)) throw Object.assign(new Error('gh failed'), { stderr: 'GraphQL: Pull request is not mergeable' }); reads.enqueued.push([n, sha]); state[n] = { ...state[n], autoMergeRequest: { enabledAt: 'now' } }; },
+    unlabel: (repo, n, label) => { reads.unlabeled.push([n, label]); prs[n] = { ...prs[n], labels: (prs[n].labels ?? []).filter(l => l.name !== label) }; },
+    eject: e => { reads.ejected.push(e); delete prs[e.pr]; },
     pause: () => {},
   };
   return { run: () => next({ repo: 'o/r', maintainer: M, notifyIssue: '755', freeze, api }), reads, api };
@@ -392,8 +396,62 @@ test('queue: the rule is read from the branch rules; without it the train picks 
 test('queue: a mergeable PR goes to the queue at once, without waiting on its checks or on main', () => {
   const t = queueTrain({ prs: { 20: {} } });
   const r = t.run();
-  assert.deepEqual([r.pr, r.mode, r.queue], [20, 'queue', true]);
+  assert.deepEqual([r.pr, r.enqueued, r.queue], ['', [20], true]);
+  assert.deepEqual(t.reads.enqueued, [[20, 'h20']], 'at exactly its head');
   assert.equal(t.reads.checks, 0);
+});
+
+// #7400: the train put one PR in per run and rebased and re-tested any it judged conflicting, serially, for up to an hour.
+test('queue: several ready PRs go into the queue in one pass, behind main or not, with no rebase and no re-test', () => {
+  const prs = { 20: {}, 21: { mergeable_state: 'behind' }, 22: { mergeable_state: 'behind' }, 23: { mergeable: null }, 24: {} };
+  const t = queueTrain({ prs });
+  const r = t.run();
+  assert.deepEqual([r.pr, r.more, r.enqueued], ['', false, [20, 21, 22, 23, 24]]);
+  assert.equal(t.reads.checks, 0, 'no head is waited on');
+  assert.deepEqual([t.reads.ejected, t.reads.unlabeled, t.reads.comments], [[], [], []]);
+  // The next pass finds them all queued and enqueues nothing twice.
+  const again = t.run();
+  assert.deepEqual([again.pr, again.enqueued, again.skipped.map(s => s.why)], ['', [], Array(5).fill('queued')]);
+  assert.equal(t.reads.enqueued.length, 5);
+});
+
+test('queue: a PR behind main with no conflict lands without anyone touching it: a stale needs:rebase comes off', () => {
+  assert.equal(conflicts({ mergeable: true, mergeable_state: 'behind' }), false, 'behind is not a conflict');
+  assert.equal(conflicts({ mergeable: false, mergeable_state: 'dirty' }), true);
+  const ready = [{ name: 'merge:ready' }], stale = [...ready, { name: 'needs:rebase' }];
+  const prs = {
+    20: { labels: stale, mergeable_state: 'behind' }, // rebased by hand, label left on (7189 on 9 Dec)
+    21: { labels: stale, mergeable: false, mergeable_state: 'dirty' }, // still conflicts: keeps the label, waits
+    22: { labels: stale, mergeable: null }, // GitHub cannot say yet: keeps the label, waits
+    23: { mergeable_state: 'behind' },
+  };
+  const t = queueTrain({ prs });
+  const r = t.run();
+  assert.deepEqual([r.enqueued, r.cleared], [[20, 23], [20]]);
+  assert.deepEqual(t.reads.unlabeled, [[20, 'needs:rebase']]);
+  assert.deepEqual(r.skipped.map(s => [s.pr, s.why]), [[21, 'needs-rebase'], [22, 'needs-rebase']]);
+  assert.deepEqual(t.reads.ejected, [], 'nobody is sent back for being behind');
+});
+
+test('queue: a real conflict goes back to its author; the PRs before it are queued, the ones after it on the next pass', () => {
+  const t = queueTrain({ prs: { 20: {}, 21: { mergeable: false, mergeable_state: 'dirty' }, 22: { mergeable_state: 'behind' } } });
+  const r = t.run();
+  assert.deepEqual([r.pr, r.mode, r.more, r.enqueued], [21, 'conflict', true, [20]]);
+  assert.equal(t.reads.checks, 0);
+  // The workflow names its files and ejects it with needs:rebase; the train's next pass takes the rest.
+  t.api.eject({ pr: 21, label: 'needs:rebase' });
+  const after = t.run();
+  assert.deepEqual([after.pr, after.enqueued], ['', [22]]);
+});
+
+test('queue: a PR GitHub will not enqueue leaves the train with the reason; the others still go in', () => {
+  const t = queueTrain({ prs: { 20: {}, 21: {}, 22: {} }, refuse: [21] });
+  const r = t.run();
+  assert.deepEqual([r.enqueued, r.skipped.map(s => [s.pr, s.why])], [[20, 22], [[21, 'enqueue-refused']]]);
+  assert.equal(t.reads.ejected.length, 1);
+  assert.equal(t.reads.ejected[0].pr, 21);
+  assert.equal(t.reads.ejected[0].label, undefined, 'not needs:rebase: it is no conflict');
+  assert.match(t.reads.ejected[0].message, /not mergeable/);
 });
 
 test('queue: enqueueing is auto-merge at exactly the head, never a direct merge', () => {
@@ -410,7 +468,8 @@ test('queue: a queued PR is skipped, so the self-dispatch ends', () => {
   assert.equal(r.pr, '');
   assert.equal(r.more, false);
   assert.deepEqual(r.skipped.map(s => [s.pr, s.why]), [[20, 'queued'], [21, 'queued']]);
-  assert.equal(queueTrain({ prs: { 20: {}, 21: {} }, state: { 20: state[20] } }).run().pr, 21);
+  assert.deepEqual(r.enqueued, []);
+  assert.deepEqual(queueTrain({ prs: { 20: {}, 21: {} }, state: { 20: state[20] } }).run().enqueued, [21]);
 });
 
 // 18 Nov: merge groups run no heavy leg, so the cap is 8. PRs 20.. are numbered in pick order.
@@ -425,17 +484,21 @@ test('queue: mixed cap: with 8 mixed PRs queued, a 9th mixed PR waits and a low-
   const state = inQueue(ids(9));
   const t = queueTrain({ prs: prsOf(ids(11)), state, files: mixed, filesFor: { 28: low, 30: low } });
   const r = t.run();
-  assert.deepEqual([r.pr, r.mode], [30, 'queue']);
+  assert.deepEqual([r.pr, r.enqueued], ['', [30]]);
   assert.deepEqual(r.skipped.at(-1), { pr: 29, tier: r.skipped.at(-1).tier, why: 'mixed-cap', mixed_queued: 8 });
   assert.deepEqual([t.reads.held, t.reads.comments], [[], []], 'held back: not taken out of anything, not ejected, no comment');
   // The waiting PR keeps merge:ready and goes on a later pass, once one of the eight has left the queue.
   const after = queueTrain({ prs: prsOf([...ids(7, 21), 29]), state, files: mixed }).run();
-  assert.deepEqual([after.pr, after.mode], [29, 'queue']);
+  assert.deepEqual(after.enqueued, [29]);
 });
 
-test('queue: mixed cap: with 7 mixed PRs queued, an 8th mixed PR is enqueued', () => {
+test('queue: mixed cap: with 7 mixed PRs queued, an 8th mixed PR is enqueued, and a 9th in the same pass waits', () => {
   const r = queueTrain({ prs: prsOf(ids(8)), state: inQueue(ids(7)), files: ['apps/web/src/x.ts'] }).run();
-  assert.deepEqual([r.pr, r.mode], [27, 'queue']);
+  assert.deepEqual(r.enqueued, [27]);
+  const two = queueTrain({ prs: prsOf(ids(9)), state: inQueue(ids(7)), files: ['apps/web/src/x.ts'] }).run();
+  assert.deepEqual([two.enqueued, two.skipped.at(-1).why], [[27], 'mixed-cap']);
+  const none = queueTrain({ prs: prsOf(ids(10, 40)), files: ['apps/web/src/x.ts'] }).run();
+  assert.deepEqual([none.enqueued, none.skipped.map(s => s.why)], [ids(8, 40), ['mixed-cap', 'mixed-cap']], 'counted as they go in');
 });
 
 test('queue: mixed cap: a PR whose file list cannot be read counts as not low-risk', () => {
@@ -446,7 +509,7 @@ test('queue: mixed cap: a PR whose file list cannot be read counts as not low-ri
   assert.equal(r.pr, '');
   assert.deepEqual(r.skipped.map(s => [s.pr, s.why]), [...ids(7).map(n => [n, 'queued']), [27, 'files-unreadable'], [28, 'mixed-cap']]);
   // With 27 readable and low-risk, only seven mixed PRs are queued and 28 goes.
-  assert.equal(queueTrain({ prs: prsOf(ids(9)), state, files: ['apps/server/src/x.ts'], filesFor: { 27: ['docs/a.md'] } }).run().pr, 28);
+  assert.deepEqual(queueTrain({ prs: prsOf(ids(9)), state, files: ['apps/server/src/x.ts'], filesFor: { 27: ['docs/a.md'] } }).run().enqueued, [28]);
   // A candidate whose own files cannot be read waits too: not picked, not ejected.
   const own = queueTrain({ prs: { 20: {} }, filesFor: { 20: 'unreadable' } }).run();
   assert.deepEqual([own.pr, own.skipped], ['', [{ pr: 20, why: 'files-unreadable' }]]);
@@ -464,12 +527,14 @@ test('queue: a PR with auto-merge on and a failed required check is reported, on
   assert.equal(t.reads.comments.length, 1);
 });
 
-test('queue: a conflict takes the strict steps, then enqueues; unknown mergeability is asked again', () => {
-  const strict = queueTrain({ prs: { 20: { mergeable: false, mergeable_state: 'dirty' } } }).run();
-  assert.deepEqual([strict.mode, strict.queue], ['strict', true]);
+test('queue: a conflict is handed to the workflow, never rebased; unknown mergeability is asked again', () => {
+  const t = queueTrain({ prs: { 20: { mergeable: false, mergeable_state: 'dirty' } } });
+  const out = t.run();
+  assert.deepEqual([out.pr, out.mode, out.queue, out.enqueued], [20, 'conflict', true, []]);
+  assert.deepEqual(t.reads.enqueued, []);
   const late = queueTrain({ prs: { 20: { mergeable: null, later: { mergeable: false, mergeable_state: 'dirty' } } } }).run();
-  assert.equal(late.mode, 'strict');
-  assert.equal(queueTrain({ prs: { 20: { mergeable: null } } }).run().mode, 'queue');
+  assert.equal(late.mode, 'conflict');
+  assert.deepEqual(queueTrain({ prs: { 20: { mergeable: null } } }).run().enqueued, [20]);
 });
 
 test('queue: an unapproved T3 is not enqueued; an approved one is', () => {
@@ -479,7 +544,8 @@ test('queue: an unapproved T3 is not enqueued; an approved one is', () => {
   assert.equal(r.pr, '');
   assert.deepEqual(r.skipped, [{ pr: 20, tier: 'T3', why: 'awaiting-approval' }]);
   assert.equal(waiting.reads.comments.length, 1);
-  assert.equal(queueTrain({ prs: { 20: {} }, files, approved: [20] }).run().mode, 'queue');
+  assert.deepEqual(waiting.reads.enqueued, []);
+  assert.deepEqual(queueTrain({ prs: { 20: {} }, files, approved: [20] }).run().enqueued, [20]);
 });
 
 test('queue: hold undoes what is there; a drop ejects only a PR still labelled and neither merged nor back in', () => {
@@ -557,7 +623,7 @@ test('release freeze (#1838): merge:ready during a freeze is not enqueued, and i
   assert.equal(r.frozen, 'abc123');
   assert.match(r.frozen_why, /release freeze at abc123 \(0\.128\)/);
   assert.deepEqual(r.skipped, [{ pr: 20, why: 'release-freeze' }]);
-  assert.deepEqual([frozen.reads.pr, frozen.reads.checks, frozen.reads.comments], [{}, 0, []]);
+  assert.deepEqual([frozen.reads.pr, frozen.reads.checks, frozen.reads.comments, frozen.reads.enqueued], [{}, 0, [], []]);
   // A PR enqueued before the pin (in the queue, or waiting through auto-merge) is taken back out.
   const state = { 20: { id: 'P20', isInMergeQueue: true }, 21: { id: 'P21', autoMergeRequest: { enabledAt: 'x' } } };
   const before = queueTrain({ prs: { 20: {}, 21: {}, 22: {} }, state, freeze });
@@ -572,7 +638,7 @@ test('release freeze (#1838): merge:ready during a freeze is not enqueued, and i
   assert.deepEqual([legacy.run().pr, legacy.reads.held], ['', []]);
   // The freeze ends: the same PR is picked and goes to the queue.
   const after = queueTrain({ prs: { 20: {} } }).run();
-  assert.deepEqual([after.pr, after.mode, after.frozen], [20, 'queue', undefined]);
+  assert.deepEqual([after.enqueued, after.frozen], [[20], undefined]);
 });
 
 test('a pinned-sha release (release.yml -f sha) sets no freeze: the train keeps the queue and keeps enqueueing while it runs', () => {
@@ -580,7 +646,7 @@ test('a pinned-sha release (release.yml -f sha) sets no freeze: the train keeps 
   const state = { 20: { id: 'P20', isInMergeQueue: true }, 21: { id: 'P21', autoMergeRequest: { enabledAt: 'x' } } };
   const during = queueTrain({ prs: { 20: {}, 21: {}, 22: {} }, state, freeze: releaseFreeze('') });
   const r = during.run();
-  assert.deepEqual([r.pr, r.mode, r.frozen], [22, 'queue', undefined]);
+  assert.deepEqual([r.enqueued, r.frozen], [[22], undefined]);
   assert.deepEqual(during.reads.held, [], 'nothing is dequeued or has its auto-merge disabled');
 });
 
@@ -602,9 +668,8 @@ test('queue: auto-merge on with green checks but not in the queue after 10 minut
     return { r: t.run(), reads: t.reads };
   };
   const stale = pass(11);
-  assert.deepEqual([stale.r.pr, stale.r.mode, stale.r.queue], [20, 'queue', true], 'picked: the merge step enqueues it again');
+  assert.deepEqual([stale.r.enqueued, stale.r.requeued], [[20], [20]], 'enqueued again in the same pass');
   assert.deepEqual(stale.reads.held, [20], 'its auto-merge is disabled first');
-  assert.match(stale.r.requeued, /not in the merge queue: disabled and re-enqueued/);
   const fresh = pass(5);
   assert.deepEqual([fresh.r.pr, fresh.r.skipped.map(s => s.why), fresh.reads.held], ['', ['queued'], []]);
 });
@@ -647,6 +712,19 @@ test('queue: a drop ejects with queue:dropped and one comment linking the failed
   // Merged, back in the queue, unlabelled, or a release freeze: nothing is posted or labelled.
   for (const s of [{ merged: true }, { isInMergeQueue: true }, { labels: { nodes: [] } }]) assert.deepEqual(drop(s).did, { held: 0, ejects: [] });
   assert.deepEqual(drop({}, { freeze: { sha: 'abc' } }).did, { held: 0, ejects: [] });
+});
+
+test('workflow (#7400): a queue-mode conflict is named by a trial merge and ejected; nothing rebased, pushed or waited on', async () => {
+  const { readFileSync } = await import('node:fs');
+  const yml = readFileSync(new URL('../workflows/merge-train.yml', import.meta.url), 'utf8');
+  const step = name => { const i = yml.indexOf(`      - name: ${name}`); return yml.slice(i, yml.indexOf('\n      - ', i + 1)); };
+  const named = step('Name the conflicted files');
+  assert.match(named, /if: steps\.pick\.outputs\.mode == 'conflict'/);
+  assert.doesNotMatch(named, /git push|git commit|checkout|git merge |git switch|git reset/, 'the working tree stays main\'s: no PR code runs after it');
+  assert.match(named, /git merge-tree --write-tree --name-only/);
+  assert.match(step('Rebase onto main'), /steps\.pick\.outputs\.mode != 'conflict'/);
+  assert.match(step('Needs a manual rebase'), /steps\.conflict\.outputs\.status == 'conflict'/);
+  assert.doesNotMatch(step('Merge'), /mode == 'queue'/, 'the pick enqueues; the merge step does not wait on a queue-mode PR');
 });
 
 test('workflow: a PR\'s queue exits of one kind run one at a time, never cancelled', async () => {

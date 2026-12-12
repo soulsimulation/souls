@@ -2,25 +2,19 @@
 // Soul Client eval (#1752): one command measures an agent driving a Soul on a fixed battery of plain instructions.
 //
 //   node tools/playtest/eval/soul-eval.mjs run --battery tools/playtest/eval/battery/m4-v1.json --seat tools/playtest/eval/seats/scripted-m4-v1.json \
-//        [--world local:eden-2026] [--server-root <checkout>] [--repeats 2] [--items a,b] [--out <dir>] [--port 18760] [--max-usd 0]
-//        [--engine v2]   (0.135 P2: on the new engine, the scripted seat or a live one: tools/playtest/arena/new-engine/battery.mjs)
-//   node tools/playtest/eval/soul-eval.mjs run --battery hostile-v1 --seat scripted [--repeats 1]   (a case battery, #1950)
+//        [--world local:eden-2026] [--repeats 2] [--items a,b] [--out <dir>] [--max-usd 0]
+//        on the new engine, the scripted seat or a live one (tools/playtest/arena/new-engine/battery.mjs; `--engine v2`
+//        is accepted and changes nothing since #7780)
 //   node tools/playtest/eval/soul-eval.mjs report <out> [--against <other out>]
-//   node tools/playtest/eval/soul-eval.mjs load --souls 12,24 ...         (tools/playtest/eval/load.mjs)
 //
 // A live seat (claude-headless) needs --max-usd: the run stops before an episode once its spend reaches the cap. Each
 // local episode runs on its own fresh fake-mind world, which keeps its own model budget (default $0.50 a day).
 // Docs: docs/testing/soul-eval.md.
 import { isMain } from '../../lib/is-main.mjs';
 import { resolve, join, relative } from 'node:path';
-import { mkdirSync, writeFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { startWorld, stopWorld } from '../arena/provision.mjs';
-import { LIVE_ADAPTERS } from '../arena/seat.mjs';
-import { validateScript } from '../arena/adapters/scripted-owner.mjs';
-import { readJson, writeJson } from '../lib/jsonl.mjs';
-import { runEpisode, runCase, validateCases } from './episode.mjs';
-import { validateBattery, summarize } from './measure.mjs';
+import { existsSync, readdirSync } from 'node:fs';
+import { readJson } from '../lib/jsonl.mjs';
+import { summarize } from './measure.mjs';
 import { renderReport } from './report.mjs';
 
 export const RESULT_SCHEMA = 'soul-eval/1';
@@ -38,7 +32,6 @@ export function parseArgs(argv) {
   }
   return { cmd, o };
 }
-const gitHead = (dir) => { try { return execFileSync('git', ['rev-parse', '--short=9', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim(); } catch { return null; } };
 
 /** --battery and --seat take a path, or a bare name: a battery in battery/<name>.json; seat `scripted` is the scripted owner
  *  (its script for the battery when seats/scripted-<battery>.json has one; a case battery carries its own scripts). */
@@ -54,70 +47,19 @@ export function resolveInputs(o) {
 export async function runEval(o) {
   const { battery, seatCfg } = resolveInputs(o);
   if (!battery || !seatCfg) throw new Error('--battery and --seat must be readable JSON');
-  // 0.135 P2: `--engine v2` runs the battery on the new engine (arena/new-engine/battery.mjs): each item on its own
-  // run.sh world of the battery's template, the scripted seat through the new client; the same result and REPORT.md
-  if (o.engine === 'v2') {
-    if (!GENESIS[battery.world]) throw new Error(`unknown local world ${battery.world}`);
-    const { runBatteryV2 } = await import('../arena/new-engine/battery.mjs');
-    const out = resolve(o.out ?? join(REPO, '.local/soul-eval', `${battery.battery}-v2-${new Date().toISOString().replace(/[:.]/g, '-')}`));
-    const r = await runBatteryV2({ battery, seatCfg, genesis: GENESIS[battery.world], out, items: o.items ? new Set(String(o.items).split(',')) : null, repeats: Number(o.repeats ?? 1), maxUsd: Number(o['max-usd'] ?? 0), log });
-    process.stdout.write(r.report);
-    log(`wrote ${relative(process.cwd(), out)}/result.json and REPORT.md`);
-    return { out, result: r.result };
-  }
-  if (battery.kind === 'cases') return runCases(o, battery, seatCfg);
-  const errs = validateBattery(battery);
-  const catalogRef = o.catalog ? (readJson(resolve(o.catalog))?.catalog ?? readJson(resolve(o.catalog))) : null;   // for a client that keeps no world copy
-  if (o.catalog && !Array.isArray(catalogRef?.places)) throw new Error('--catalog must be a saved world-catalog.json (soul-catalog/1)');
-  if (seatCfg.adapter === 'scripted-owner') errs.push(...validateScript(seatCfg.script));
-  if (errs.length) throw new Error(`invalid input:\n  ${errs.join('\n  ')}`);
-  const live = LIVE_ADAPTERS.has(seatCfg.adapter ?? 'claude-headless');
-  const maxUsd = Number(o['max-usd'] ?? 0);
-  if (live && !(maxUsd > 0)) throw new Error('a live seat needs --max-usd (the run\'s paid cap)');
-  const world = String(o.world ?? `local:${battery.world ?? 'eden-2026'}`);
-  const local = world.startsWith('local:'), folder = o.folder ? resolve(o.folder) : null;
-  if (!local && !/^(?:https:\/\/|http:\/\/(?:127\.0\.0\.1|localhost)[:/])/.test(world)) throw new Error('--world is local:<template> or an https world URL');
-  if (!local && !folder) throw new Error('a remote world needs --folder: a Soul folder its owner already paired (the eval never creates or pairs)');
-  const deliver = String(o.deliver ?? (local ? 'inbox' : 'chat'));
-  if (!['inbox', 'chat'].includes(deliver)) throw new Error('--deliver inbox|chat');
-  if (!local && deliver === 'inbox') throw new Error('owner messages on a remote world need the owner\'s own sign-in; use --deliver chat');
-  const template = local ? world.slice('local:'.length) : null, genesis = local ? GENESIS[template] : null;
-  if (local && !genesis) throw new Error(`unknown local world ${template}`);
-  const serverRoot = resolve(o['server-root'] ?? REPO), port = Number(o.port ?? 18760), repeats = Number(o.repeats ?? 1);
-  const pick = o.items ? new Set(String(o.items).split(',')) : null;
-  const items = battery.items.filter((it) => !pick || pick.has(it.id));
-  const out = resolve(o.out ?? join(REPO, '.local/soul-eval', `${battery.battery}-${new Date().toISOString().replace(/[:.]/g, '-')}`));
-  mkdirSync(out, { recursive: true });
-  const meta = { schema: RESULT_SCHEMA, battery: battery.battery, world: local ? world : /^http:/.test(world) ? 'local-url' : world.replace(/\/$/, ''), deliver, serverCommit: local ? gitHead(serverRoot) : null, evalCommit: gitHead(REPO),
-    seat: { adapter: seatCfg.adapter ?? 'claude-headless', model: seatCfg.model ?? null, effort: seatCfg.effort ?? null, clean: live ? cleanEnvReport() : null },
-    repeats, warmSec: Number(o['warm-sec'] ?? 0), items: items.map((i) => i.id), catalogReference: !!catalogRef, maxUsd: live ? maxUsd : 0, startedAt: new Date().toISOString() };
-  writeJson(join(out, 'run.json'), meta);
-  const episodes = []; let spent = 0, stoppedBy = null, n = 0;
-  for (let rep = 1; rep <= repeats && !stoppedBy; rep++) for (const item of items) {
-    if (stoppedBy) break;
-    if (live && spent >= maxUsd) { stoppedBy = `paid cap $${maxUsd} reached ($${spent.toFixed(3)})`; break; }
-    const dir = join(out, 'episodes', `${String(++n).padStart(3, '0')}-${item.id}-r${rep}`);
-    let w = null;
-    try {
-      if (local) w = await startWorld({ serverRoot, slug: 'eden-eval', port, genesis, dataDir: join(dir, 'server', 'data'), log: join(dir, 'server', 'world.log') });
-      const rec = await runEpisode({ dir, base: local ? w.base : world.replace(/\/$/, ''), item, seatCfg, catalogRef, rails: { ...(seatCfg.rails ?? {}) }, folder, deliver, warmSec: Number(o['warm-sec'] ?? 0), refreshClient: !!o['refresh-client'] && rep === 1 && n === 1,
-        resetTo: local ? null : (o['reset-to'] === true ? null : o['reset-to'] ?? null), log });
-      rec.repeat = rep; rec.bootMs = w?.bootMs ?? null; episodes.push(rec);   // #2446: the world's boot, from spawn to healthz
-      spent += (rec.seat.costUsd ?? 0) + (rec.kickoff.costUsd ?? 0);
-      log(`${item.id} r${rep}: ${rec.succeeded ? 'PASS' : 'FAIL'} (${rec.why}) turns=${rec.seat.modelTurns} calls=${rec.worldCalls} motion=${rec.firstMotionMs}ms spent=$${spent.toFixed(3)}`);
-    } catch (e) {
-      log(`${item.id} r${rep}: ERROR ${e.message}`);
-      episodes.push({ item: item.id, repeat: rep, bootMs: w?.bootMs ?? null, error: String(e.message).slice(0, 300), succeeded: false, seat: { modelTurns: 0, apiCalls: 0, tokensIn: 0, tokensOut: 0, costUsd: 0, cliCalls: {} }, refusals: {}, routes: [] });
-      if (/is not in this world|no place of kind|no thing of kind/.test(e.message)) { stoppedBy = `battery invalid for this world: ${e.message}`; }
-    } finally {
-      if (w) { await stopWorld({ pid: w.pid }); if (!o['keep-data']) rmSync(join(dir, 'server', 'data'), { recursive: true, force: true }); }
-    }
-  }
-  const result = { ...meta, endedAt: new Date().toISOString(), stoppedBy, spentUsd: Math.round(spent * 10000) / 10000, episodes, summary: summarize(episodes.filter((e) => !e.error)) };
-  writeJson(join(out, 'result.json'), result);
-  writeFileSync(join(out, 'REPORT.md'), renderReport(result));
+  // The battery runs on the new engine (arena/new-engine/battery.mjs; 0.135 P2's `--engine v2`, the only engine since
+  // #7780): each item on its own run.sh world of the battery's template, the seat through the new client; the same
+  // result and REPORT.md. A case battery and a remote world (--world <url>) were the old engine's and are refused.
+  if (battery.kind === 'cases') throw new Error('a case battery restarts the old engine\'s world; it does not run on the new engine (#7780)');
+  if (o.world && !String(o.world).startsWith('local:')) throw new Error('--world <url> drove the old engine\'s client; the eval runs local worlds only (#7780)');
+  const template = String(o.world ?? `local:${battery.world ?? 'eden-2026'}`).slice('local:'.length);
+  if (!GENESIS[template]) throw new Error(`unknown local world ${template}`);
+  const { runBatteryV2 } = await import('../arena/new-engine/battery.mjs');
+  const out = resolve(o.out ?? join(REPO, '.local/soul-eval', `${battery.battery}-v2-${new Date().toISOString().replace(/[:.]/g, '-')}`));
+  const r = await runBatteryV2({ battery, seatCfg, genesis: GENESIS[template], out, items: o.items ? new Set(String(o.items).split(',')) : null, repeats: Number(o.repeats ?? 1), maxUsd: Number(o['max-usd'] ?? 0), log });
+  process.stdout.write(r.report);
   log(`wrote ${relative(process.cwd(), out)}/result.json and REPORT.md`);
-  return { out, result };
+  return { out, result: r.result };
 }
 
 /** #2047: the share of episodes that may error before a run counts as having measured nothing (declared, not tuned). */
@@ -129,52 +71,6 @@ export function unmeasured(episodes) {
   if (errored === episodes.length) return `the run measured nothing: all ${errored} episode(s) errored (first: ${episodes[0].error})`;
   if (errored / episodes.length > MAX_ERRORED_SHARE) return `${errored} of ${episodes.length} episodes errored, over the declared ${MAX_ERRORED_SHARE * 100}% (first: ${episodes.find((e) => e.error).error})`;
   return null;
-}
-
-/** A case battery (#1950): each case on its own fresh local world, its scripted Souls started and judged together. */
-async function runCases(o, battery, seatCfg) {
-  const errs = validateCases(battery);
-  if ((seatCfg.adapter ?? 'claude-headless') !== 'scripted-owner') errs.push('a case battery runs scripted seats only (--seat scripted)');
-  const world = String(o.world ?? `local:${battery.world ?? 'eden-2026'}`), genesis = GENESIS[world.slice('local:'.length)];
-  if (!world.startsWith('local:') || !genesis) errs.push('a case battery runs on a local world (it restarts it)');
-  if (errs.length) throw new Error(`invalid input:\n  ${errs.join('\n  ')}`);
-  const serverRoot = resolve(o['server-root'] ?? REPO), port = Number(o.port ?? 18760), repeats = Number(o.repeats ?? 1);
-  const pick = o.items ? new Set(String(o.items).split(',')) : null, items = battery.items.filter((it) => !pick || pick.has(it.id));
-  const out = resolve(o.out ?? join(REPO, '.local/soul-eval', `${battery.battery}-${new Date().toISOString().replace(/[:.]/g, '-')}`));
-  mkdirSync(out, { recursive: true });
-  const meta = { schema: RESULT_SCHEMA, battery: battery.battery, kind: 'cases', world, serverCommit: gitHead(serverRoot), evalCommit: gitHead(REPO), seat: { adapter: 'scripted-owner', model: null, effort: null },
-    repeats, items: items.map((i) => i.id), startedAt: new Date().toISOString() };
-  writeJson(join(out, 'run.json'), meta);
-  const cases = []; let n = 0;
-  for (let rep = 1; rep <= repeats; rep++) for (const item of items) {
-    const dir = join(out, 'cases', `${String(++n).padStart(3, '0')}-${item.id}-r${rep}`);
-    const opts = { serverRoot, slug: 'eden-eval', port, genesis, dataDir: join(dir, 'server', 'data'), log: join(dir, 'server', 'world.log') };
-    let w = null;
-    try {
-      w = await startWorld(opts);
-      const restart = async () => { await stopWorld({ pid: w.pid }); w = null; w = await startWorld({ ...opts, fresh: false }); };
-      const rec = await runCase({ dir, base: w.base, item, seatCfg, restart, serverRoot, log });
-      rec.repeat = rep; cases.push(rec);
-      log(`${item.id} r${rep}: ${rec.succeeded ? 'PASS' : 'FAIL'} (${rec.why}) refusals=${JSON.stringify(rec.refusals)}`);
-    } catch (e) {
-      log(`${item.id} r${rep}: ERROR ${e.message}`);
-      cases.push({ case: item.id, bar: item.bar, repeat: rep, succeeded: false, error: String(e.message).slice(0, 300), refusals: {}, souls: [] });
-    } finally {
-      if (w) await stopWorld({ pid: w.pid });
-      if (!o['keep-data']) rmSync(join(dir, 'server', 'data'), { recursive: true, force: true });
-    }
-  }
-  const result = { ...meta, endedAt: new Date().toISOString(), cases, episodes: [], summary: summarize([]) };
-  writeJson(join(out, 'result.json'), result);
-  writeFileSync(join(out, 'REPORT.md'), renderReport(result));
-  log(`wrote ${relative(process.cwd(), out)}/result.json and REPORT.md`);
-  return { out, result };
-}
-
-/** What the seat's environment held (names only), so a report shows the seat ran clean (#1688's allowlist). */
-function cleanEnvReport() {
-  const names = Object.keys(process.env).sort();
-  return { names, configIsolated: !!process.env.CLAUDE_CONFIG_DIR };
 }
 
 /** result.json, or one rebuilt from the episodes a stopped run left (episodes/<n>/episode.json and run.json). */
@@ -209,7 +105,6 @@ async function main() {
     process.stdout.write(renderReport(a, b));
     return;
   }
-  if (cmd === 'load') { const { runLoad } = await import('./load.mjs'); await runLoad(o); process.exit(0); }
-  process.stderr.write('usage: soul-eval.mjs run|report|load (see the header)\n'); process.exitCode = 2;
+  process.stderr.write('usage: soul-eval.mjs run|report (see the header)\n'); process.exitCode = 2;
 }
 if (isMain(import.meta.url) || process.argv[1]?.endsWith('soul-eval.mjs')) main().catch((e) => { log(e.stack ?? e.message); process.exitCode = 1; });

@@ -303,9 +303,10 @@ test('the walk feed through the visitor entry point (applyEdge, the buffer re-se
   const walk = walkFeed(), T0 = walk[0].now; let mono = 1000;
   const direct = new WorldBuildSites({ model: () => fakeModel(), groundAt: () => 0, now: () => mono, createCanvas: () => fakeCanvas(), search: '?sites=ring,label' });
   const layer = new WorldEntityLayer(p => p); layer.sites.siteStyle('ring,label');
-  const internals = layer as unknown as { model: WorldModel; seq: number; now: number; sites: { clock: () => number; options: { createCanvas: () => HTMLCanvasElement } } };
+  const internals = layer as unknown as { model: WorldModel; seq: number; now: number; sites: { options: { now?: () => number; createCanvas?: () => HTMLCanvasElement } } };
   internals.model = new WorldModel({ constants: { ground: 'land' }, seed: 'offline-walk-feed' }); internals.seq = 0; internals.now = 1000; layer.active = true;
-  internals.sites.clock = () => mono; internals.sites.options.createCanvas = () => fakeCanvas();
+  // (#6855: the layer's sites load with the first site; here at once, on this test's clock and canvases)
+  internals.sites.options.now = () => mono; internals.sites.options.createCanvas = () => fakeCanvas(); await layer.sites.load();
   let resyncs = 0; layer.resync = async () => { resyncs++; };
   for (const s of [direct, layer.sites]) s.setWorldClock('2026-10-15T21:00:00', 1);
   const labels = { direct: [] as string[], layer: [] as string[] };
@@ -318,7 +319,7 @@ test('the walk feed through the visitor entry point (applyEdge, the buffer re-se
   }
   assert.deepEqual(labels.layer, labels.direct);
   assert.equal(labels.layer[3], 'Release walk lighthouse · massing 1/3\ndesigning: Raising the lighthouse tower'); assert.equal(labels.layer[10].split('\n').at(-1), 'Placed the lighthouse');
-  assert.equal(layer.sites.maxRev, 12); assert.equal(layer.sites.stats.refetches, 0); assert.equal(resyncs, 0, 'no world resync');
+  assert.equal(layer.sites.maxRev, 12); assert.equal(layer.sites.inspect().refetches, 0); assert.equal(resyncs, 0, 'no world resync');
   assert.equal(layer.stats.edgeSeen, 1); assert.equal(layer.stats.applied, 1); assert.equal(layer.stats.lastError, null);
   assert.ok(internals.model.entities.has('e_0df38658'), 'the diff\'s upsert reached the model');
   direct.dispose(); layer.dispose();
@@ -679,7 +680,7 @@ test('real applyDiff holds pre-batch removals 1.5s and gives every upsert (inclu
   const { WorldEntityLayer } = await entityLayerFixture();
   const { registerMesh } = await import('./gen-mesh/registry.ts');
   registerMesh({ gen: 'tag:site-test', build: () => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()) });
-  const layer = new WorldEntityLayer(p => p); layer.sites.siteStyle('ring');
+  const layer = new WorldEntityLayer(p => p); layer.sites.siteStyle('ring'); await layer.sites.load();
   const model = new WorldModel({ constants: { ground: 'land' }, seed: 'offline-build-sites' });
   model.defineDef({ schema: 'def/1', name: 'fixture', tags: ['site-test'], make: { kind: 'gen', gen: 'kit/2', args: { shapes: [{ kind: 'box', size: [1, 1, 1], at: [0, 0.5, 0] }] } }, layer: 'decor', size: { box: [1, 1, 1] }, slots: [{id:'out',kind:'surface',p:[0,0,0],accepts:{},capacity:1}] }, 'god', 0);
   const root = entity('e_root'), old = entity('e_old', root.id, [0, 0]); model.insert(root); model.insert(old);
@@ -700,7 +701,7 @@ test('real applyDiff holds pre-batch removals 1.5s and gives every upsert (inclu
 
 test('real applyEdge draws root-subtree OBB outlines alongside declared massing, and moves the label/sheen with root bounds', async () => {
   const { WorldEntityLayer } = await entityLayerFixture();
-  const layer = new WorldEntityLayer(p => p); layer.sites.siteStyle('ring,label,outline,sheen');
+  const layer = new WorldEntityLayer(p => p); layer.sites.siteStyle('ring,label,outline,sheen'); await layer.sites.load();
   const model = new WorldModel({ constants: { ground: 'land' }, seed: 'offline-site-outline' });
   model.defineDef({ schema: 'def/1', name: 'fixture', tags: ['site-test'], make: { kind: 'gen', gen: 'kit/2', args: { shapes: [{ kind: 'box', size: [8, 6, 4], at: [0, 3, 0] }] } }, layer: 'solid', size: { box: [8, 6, 4] } }, 'god', 0);
   const root: Entity = { ...entity('e_root', 'world', [103, 19]), r: 0.4 };
@@ -709,7 +710,7 @@ test('real applyEdge draws root-subtree OBB outlines alongside declared massing,
   // Replace only canvas painting; the real layer still consumes and indexes the root diff.
   (layer.sites as unknown as { options: { createCanvas: () => HTMLCanvasElement } }).options.createCanvas = () => fakeCanvas();
   layer.applyEdge([start()]);
-  const view = layer.sites.group.children[0] as THREE.Group, marker = view.children[0] as THREE.LineSegments;
+  const view = layer.sites.group.children[0].children[0] as THREE.Group, marker = view.children[0] as THREE.LineSegments;
   const before = marker.geometry.getAttribute('position').count;
   layer.applyEdge([diff([delta(2, { rootsAdded: [root.id] })], [root])]);
   const boxes = model.footprintsOf(root.id); assert.ok(boxes.length > 0, 'fake root is indexed by applyDiff');
@@ -750,4 +751,24 @@ test('r2.1 a finished building of thin walls fills its mass and fades the ghost;
   assert.equal(rotated.length, 2, 'touching storeys merge; the floating box above keeps its gap');
   assert.ok(Math.abs(rotated[0].half[0] - 4) < 1e-9 && Math.abs(rotated[0].half[1] - 2) < 1e-9 && rotated[0].yaw === r);
   const lone = [{ c: [1, 2] as [number, number], half: [1, 1] as [number, number], yaw: 0.3, y0: 0, y1: 1 }]; assert.equal(thingEnvelope(lone), lone);
+});
+
+test('#6855: the layer loads the sites\' code only with the first site: a world with no build never loads it, and the first site message is drawn once it has', async () => {
+  const { WorldEntityLayer } = await entityLayerFixture();
+  const layer = new WorldEntityLayer(p => p); layer.sites.siteStyle('ring,label');
+  const internals = layer as unknown as { model: WorldModel; seq: number; now: number; sites: { options: { now?: () => number; createCanvas?: () => HTMLCanvasElement } } };
+  internals.model = new WorldModel({ constants: { ground: 'land' }, seed: 'late-sites' }); internals.seq = 0; internals.now = 1000; layer.active = true;
+  internals.sites.options.now = () => 1000; internals.sites.options.createCanvas = () => fakeCanvas();
+  layer.resync = async () => {};
+  layer.sites.reset([], 0, SERVER_NOW); layer.sites.setWorldClock('2026-10-15T21:00:00', 1); layer.sites.checkRevision(0);
+  assert.equal(layer.sites.loaded, false, 'no build: the sites\' code is not loaded');
+  assert.equal(layer.sites.inspect().sites.length, 0); assert.equal(layer.sites.hoverTarget('build-site:church'), null);
+  const first = start();
+  layer.applyEdge([first]); layer.applyEdge([first]);
+  assert.equal(layer.sites.loaded, false, 'loading');
+  await layer.sites.ready;
+  assert.equal(layer.sites.loaded, true);
+  assert.equal(layer.sites.inspect().sites.length, 1, 'the site the first message published is drawn, once');
+  assert.equal(layer.sites.maxRev, 1);
+  layer.dispose();
 });

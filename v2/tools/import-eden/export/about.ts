@@ -2,7 +2,7 @@
 // creator's batch, since the import keeps only each thing's name and cannot write words into a world's text store.
 //
 // Replays a committed template as `export.ts` does, then writes a `souls-named-batch/1` file of `about` ops
-// (`v2/client/src/creator/named.mjs`): each thing's title (field 4), aliases (101) and description (106), as the
+// (soul's `src/creator/named.mjs`): each thing's title (field 4), aliases (101) and description (106), as the
 // creator's `about` sets them. A creator applies it to a world born from that template, live or local, with
 // `souls-god.mjs apply-batch <file>`; a live world is never re-imported. A kind the template defines itself (a `define`
 // op: Mars's one-off kinds) carries a description of what its things are; it follows the thing's own description.

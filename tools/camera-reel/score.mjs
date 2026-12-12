@@ -511,12 +511,14 @@ export function scoreFiles(paths, cat = loadCatalogue()) {
 /** The answer to a command says the world refused it (reel.mjs `receiptState`). */
 const refused = (a) => a?.ok === false || a?.phase === 'refused' || a?.phase === 'unread' || ['refused', 'unread'].includes(a?.receipt?.answers?.at(-1)?.answer);
 /** Whether each scripted event was staged in this take: the step that begins it was sent and not refused, its answer
- *  nor its last receipt. Without the take's commands every event counts as staged. → {name: true | reason} */
+ *  nor its last receipt (a setup step that begins it: staged, as the take was). Without the take's commands every event counts as staged. → {name: true | reason} */
 export function eventsStaged(scene, record) {
   const out = {};
   for (const e of scene.events ?? []) {
     const step = (scene.steps ?? []).findIndex((x) => x.event === e.name);
     if (!record?.commands) { out[e.name] = true; continue; }
+    // (a setup step that begins it, as a ride boarded before the take: setup either stages or the scene fails)
+    if (step < 0 && (scene.setup ?? []).some((x) => x.event === e.name)) { out[e.name] = true; continue; }
     const sent = record.commands.filter((c) => c.step === step && c.who === scene.steps[step]?.who);
     const first = sent.find((c) => 'words' in c || 'error' in c), last = sent.findLast((c) => 'receipt' in c);
     out[e.name] = step < 0 ? 'no step begins it' : !first ? 'its step was never sent' : first.error ? `error: ${first.error}` : refused(first.answer) ? `refused: ${first.answer?.code ?? first.answer?.message ?? 'no reason'}` : last?.state === 'refused' ? `refused: ${last.answer?.code ?? 'by its receipt'}` : true;

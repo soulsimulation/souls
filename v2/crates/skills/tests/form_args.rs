@@ -528,11 +528,11 @@ fn deferred_walk_keeps_its_deadline_and_reads_a_moved_target_again() {
 }
 
 /// S13d: a walk the planner refuses by name (the ground changed under it, its answer failed) ends the form with that
-/// name, not `souls:no-way`.
+/// name, not `souls:no-way`. #7192: the planner's words go with it, as do its words for no way, for the act's answer.
 #[test]
 fn a_walk_the_planner_refuses_ends_the_form_with_the_planners_name() {
     use replica::host::WalkPlan;
-    struct Refusing(Fake);
+    struct Refusing(Fake, WalkPlan);
     impl Host for Refusing {
         fn now(&self) -> Micros {
             self.0.now()
@@ -549,7 +549,7 @@ fn a_walk_the_planner_refuses_ends_the_form_with_the_planners_name() {
             self.0.ask(q)
         }
         fn plan_walk(&self, _: usize, _: Id, _: Vec3, _: i64) -> WalkPlan {
-            WalkPlan::Refused(Name::new("walk.ground-changed").unwrap())
+            self.1.clone()
         }
         fn set_timer(&mut self, after: Micros, n: Name) -> Id {
             self.0.set_timer(after, n)
@@ -570,15 +570,106 @@ fn a_walk_the_planner_refuses_ends_the_form_with_the_planners_name() {
             self.0.emit(c, e)
         }
     }
-    let steps = bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).unwrap();
-    let mut host = Refusing(Fake {
-        places: BTreeMap::from([(other(), mm(5, 0, 5))]),
-        next: 0,
-        reads: RefCell::default(),
-    });
-    let mut runner = Runner::new(steps, node(), Limits::default());
-    assert!(matches!(
-        runner.wake(&mut host, Woke::Start),
-        Next::End(n) if n.as_str() == "walk.ground-changed"
-    ));
+    for (plan, how, words) in [
+        (
+            WalkPlan::Refused(
+                Name::new("walk.ground-changed").unwrap(),
+                "the ground changed".into(),
+            ),
+            "walk.ground-changed",
+            "the ground changed",
+        ),
+        (
+            WalkPlan::NoWay("on no floor a body walks; try ...".into()),
+            "souls:no-way",
+            "on no floor a body walks; try ...",
+        ),
+    ] {
+        let steps = bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).unwrap();
+        let mut host = Refusing(
+            Fake {
+                places: BTreeMap::from([(other(), mm(5, 0, 5))]),
+                next: 0,
+                reads: RefCell::default(),
+            },
+            plan,
+        );
+        let mut runner = Runner::new(steps, node(), Limits::default());
+        assert!(matches!(
+            runner.wake(&mut host, Woke::Start),
+            Next::End(n) if n.as_str() == how
+        ));
+        assert_eq!(runner.words(&Name::new(how).unwrap()), Some(words));
+        assert_eq!(runner.words(&Name::new("timer-refused").unwrap()), None);
+    }
+}
+
+/// #7333: a `set` writes a list whole from a literal list of its records, as a scoreboard's `reset` lays out its rows
+/// (and a chess table's `begin` its pieces): each record's fields keyed in the list's `of` order, an enum's value a
+/// name. More records than the list holds, a field its records do not have, or a value its field does not take is
+/// refused `effect-malformed`.
+#[test]
+fn a_set_writes_a_list_from_a_literal_list_of_its_records() {
+    let board = |rows: &str| {
+        parse(&format!(
+            r#"{{ "format": "souls-entry/1", "kind": "test:scoreboard", "owner": "thing",
+          "state": {{ "rows": {{ "n": 1, "type": "list", "most": 2, "key": "lane", "default": [],
+            "of": {{ "lane": {{ "type": "int", "unit": "count" }}, "side": {{ "type": "enum", "values": ["home", "away"] }},
+              "lit": {{ "type": "bool" }} }} }} }},
+          "forms": {{ "reset": {{ "who": "anyone", "steps": [],
+            "effects": [{{ "change": "set", "field": "rows", "to": {rows}, "event": "reset" }}] }} }} }}"#
+        ))
+        .unwrap()
+    };
+    let rows = |e: &Value| bind_effects_args(e, "reset", &Args::new());
+    let record = |lane: u64, side: &str, lit: u64| {
+        Cbor::Map(BTreeMap::from([
+            (1, Cbor::Uint(lane)),
+            (2, Cbor::Text(Name::new(&format!("test:{side}")).unwrap())),
+            (3, Cbor::Uint(lit)),
+        ]))
+    };
+    assert_eq!(
+        rows(&board(
+            r#"[{"lane": 1, "side": "home", "lit": true}, {"lane": 2, "side": "away", "lit": false}]"#
+        ))
+        .unwrap(),
+        vec![Effect::Set {
+            field: 1,
+            to: Cbor::Array(vec![record(1, "home", 1), record(2, "away", 0)]),
+        }]
+    );
+    assert_eq!(
+        rows(&board("[]")).unwrap(),
+        vec![Effect::Set {
+            field: 1,
+            to: Cbor::Array(Vec::new())
+        }],
+        "an empty list clears it"
+    );
+    for bad in [
+        r#"[{"lane": 1, "side": "home", "lit": true}, {"lane": 2, "side": "home", "lit": true}, {"lane": 3, "side": "home", "lit": true}]"#,
+        r#"[{"lane": 1, "side": "home", "lit": true, "score": 3}]"#,
+        r#"[{"lane": 1, "side": "middle", "lit": true}]"#,
+        r#"[{"lane": 1, "lit": true}]"#,
+        r#"[3]"#,
+    ] {
+        assert_eq!(refused(rows(&board(bad))).0, "effect-malformed", "{bad}");
+    }
+    // The kit's chess table sets out its 32 pieces this way.
+    let chess = parse(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../content/kinds/games/chess_table.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let begin = bind_effects_args(&chess, "begin", &Args::new()).unwrap();
+    assert!(
+        begin
+            .iter()
+            .any(|e| matches!(e, Effect::Set { field: 31, to: Cbor::Array(rs) } if rs.len() == 32)),
+        "begin sets out the pieces: {begin:?}"
+    );
 }

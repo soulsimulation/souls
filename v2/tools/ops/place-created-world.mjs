@@ -134,7 +134,8 @@ export const streamPath = value => typeof value === 'string' && /^views\/(?:[A-Z
 export function checkedConfig(config) {
   if (config.format !== 'souls/placement/1' || !PIN.test(config.build)
       || !['worldsRoot','templates','library','placement','backup','worldRoutes','routesOut'].every(key => typeof config[key] === 'string' && isAbsolute(config[key]))
-      || !Number.isInteger(config.portFirst) || !Number.isInteger(config.portLast) || config.portFirst < 1 || config.portLast > 65535 || config.portLast < config.portFirst) fail('placement-config-invalid');
+      || !Number.isInteger(config.portFirst) || !Number.isInteger(config.portLast) || config.portFirst < 1 || config.portLast > 65535 || config.portLast < config.portFirst
+      || !['undefined','boolean'].includes(typeof config.sleep)) fail('placement-config-invalid');
   for (const key of ['directory','originUpstream']) {
     const url = new URL(config[key]);
     if (url.protocol !== 'http:' || !['localhost','127.0.0.1','[::1]'].includes(url.hostname) || url.username || url.password || url.search || url.hash || url.pathname !== '/') fail('placement-service-invalid');
@@ -250,7 +251,9 @@ export async function placeRequest(config, request, { run = command, asSouls: un
   await run('/bin/bash',[join(config.library,'ops/place-world.sh'),'--configuration-only','--instance',instance,'--creator',row.creator.replace(':','-'),
     '--port',String(port),'--build',config.build,'--resume','--directory',new URL(config.directory).host,
     // On a bucket the world reads it as the directory does (the install drop-in's secrets file); on a folder, named.
-    ...(store.kind === 'folder' ? ['--folder-store'] : []),'--start']);
+    ...(store.kind === 'folder' ? ['--folder-store'] : []),
+    // #6586: the machine's `"sleep": true` (default off) has a new world sleep from its first quiet spell.
+    ...(config.sleep === true ? ['--sleep'] : []),'--start']);
   await underSouls('probe',request);
   const entry = {instance,creator:row.creator,lineage:row.lineage,zone:row.zone,port};
   if (registry.worlds[row.name] && JSON.stringify(registry.worlds[row.name]) !== JSON.stringify(entry)) fail('placement-authority-conflict');

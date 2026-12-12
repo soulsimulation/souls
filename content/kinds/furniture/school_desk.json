@@ -9,7 +9,7 @@
     "front": { "role": "stand", "at_mm": [0, 0, 550], "yaw_mdeg": 180000 },
     "page": { "role": "contact", "at_mm": [0, 750, 150] }
   },
-  "slots": { "top": { "admits": "thing", "most": 3, "at_mm": [0, 740, 0], "stand": "front", "fits_mm": [400, 300, 300] } },
+  "slots": { "top": { "admits": "thing", "most": 3, "at_mm": [0, 740, 0], "places_mm": [[-200, 740, 0], [0, 740, 0], [200, 740, 0]], "stand": "front", "fits_mm": [400, 300, 300] } },
   "geometry": { "bounds_mm": [700, 735, 500] },
   "forms": {
     "sit_at": {

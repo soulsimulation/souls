@@ -9,7 +9,7 @@
 //! | need | meets when | unmet reason |
 //! |---|---|---|
 //! | `state` | a field (or a `field` argument) `is` / is `not` a value (or a `value` argument), or lies in `at_least`..`at_most` (a `timed` field at `state.now_us`); with `of`, a field of the thing an argument names; with `link`, of the place this thing is linked to | `field_differs`, `not_linked` |
-//! | `slot_free` | a slot (of this thing, or `{node, slot}` of another) has fewer occupants than its `most` | `slot_taken` |
+//! | `slot_free` | a slot (of this thing, or `{node, slot}` of another) has fewer occupants than its `most`, or is the one the actor sits or lies in, held in the posture the form asks (the body's `posture`, else the slot's) | `slot_taken` |
 //! | `within_reach` | a point is within the reach of the move the form's step makes there, as squares in `i128`; a thing the form walks to first is reached when it is in the actor's place | `out_of_reach` |
 //! | `hand` | the actor has a free hand (`free: true`), every hand empty (`empty: true`) or a hand holding a kind (`holds`) | `no_free_hand`, `hand_not_empty`, `not_holding_kind` |
 //! | `held_by_actor` | this thing (or the `thing` argument) is in one of the actor's hands | `not_held` |
@@ -23,7 +23,8 @@
 //! | `any` | at least one of `fields` is `not` the value | `field_differs` |
 //!
 //! A refused need that names its words (`says`, a key of the entry's text table) returns them with its refusal, but
-//! never with `bad_input`. A `field` or `value` argument must be one of its `takes` choices (`not_a_choice`).
+//! never with `bad_input`. A `field` or `value` argument must be one of its `takes` choices (`not_a_choice`), and so
+//! must a `slot` argument that lists them (`of`: a role's own places, #7036), which is chosen among them when left out.
 //! Malformed data is `no` with reason `bad_input` and `detail.what`: the function never panics on any input.
 //!
 //! **A verdict** is `yes`; `no` with `reason`, the need's index, `detail` and one `fix` taken only from data (or
@@ -286,8 +287,25 @@ pub fn value_at(
     }
 }
 
+/// A source unit, the finer unit of the same quantity it may land in, and how many of that make one of it (#7264): a
+/// transfer of grams lands in a field of milligrams. One table for the rules and the engine (`sim::forms::amounts`).
+pub const FINER: &[(&str, &str, i64)] = &[("g", "mg", 1000)];
+
+/// How many of unit `into` make one of unit `from`: 1 for one unit (or none on both), a whole number into a finer
+/// unit of the same quantity ([`FINER`]), else `None`.
+pub fn unit_scale(from: Option<&str>, into: Option<&str>) -> Option<i64> {
+    if from == into {
+        return Some(1);
+    }
+    FINER
+        .iter()
+        .find(|(f, i, _)| Some(*f) == from && Some(*i) == into)
+        .map(|(_, _, n)| *n)
+}
+
 /// What a `transfer` effect moves (SA-F2b): the field it leaves and the one it lands in, both ends, what each has,
-/// the target's room, the amount moved and the amount asked.
+/// the target's room, the amount moved and the amount asked. `moved`, `asked` and `room` are in the source's unit
+/// (the room rounded down), `held` in the target's; the target gains `moved x scale` (#7264).
 struct Measure<'a> {
     field: String,
     into_field: String,
@@ -300,14 +318,17 @@ struct Measure<'a> {
     room: Option<i128>,
     moved: i128,
     asked: i128,
+    scale: i128,
 }
 
+/// The source is an `int` field; the target an `int` field or a `timed` one (#7264), read at `now_us`.
 fn measure<'a>(
     kinds: &'a Value,
     nodes: Option<&'a Value>,
     this: &str,
     args: Option<&Value>,
     e: &Value,
+    now_us: Option<&Value>,
 ) -> Result<Measure<'a>, (&'static str, Obj)> {
     let end = |r: Option<&Value>| {
         if r.and_then(Value::str) == Some("this") {
@@ -354,14 +375,26 @@ fn measure<'a>(
             ("node".into(), Value::Str(id.clone())),
             ("field".into(), Value::Str(name.clone())),
         ];
-        let Some(def) = def.filter(|d| d.get("type").and_then(Value::str) == Some("int")) else {
+        // The target alone may be timed: its value at the act's time.
+        let target = id == &into && name == &into_field;
+        let ty = def.and_then(|d| d.get("type")).and_then(Value::str);
+        let timed = target && ty == Some("timed");
+        let Some(def) = def.filter(|_| ty == Some("int") || timed) else {
             return Err(("no_such_field", detail));
         };
         if node.is_none() {
             return Err(("no_such_field", detail));
         }
         let value = has(has(node, "fields"), name).or(def.get("default"));
-        match whole(value) {
+        let value = if timed {
+            match value_at(Some(def), value, now_us) {
+                Ok(v) => Some(v),
+                Err(what) => return Err((what, detail)),
+            }
+        } else {
+            whole(value)
+        };
+        match value {
             Some(v) if v >= 0 => values.push(v),
             _ => return Err(("not_whole_number", detail)),
         }
@@ -369,13 +402,17 @@ fn measure<'a>(
     }
     let (from_def, into_def) = (defs[0], defs[1]);
     let (there, held) = (values[0], values[1]);
-    if from_def.get("unit") != into_def.get("unit") {
+    let (from_unit, into_unit) = (
+        from_def.get("unit").and_then(Value::str),
+        into_def.get("unit").and_then(Value::str),
+    );
+    let Some(scale) = unit_scale(from_unit, into_unit).map(i128::from) else {
         return Err(("units_differ", vec![("field".into(), Value::Str(field))]));
-    }
+    };
     let mut room = None;
     if let Some(max) = into_def.get("max") {
         match whole(Some(max)) {
-            Some(m) if m >= held => room = Some(m - held),
+            Some(m) if m >= held => room = Some((m - held) / scale),
             _ => {
                 return Err((
                     "over_capacity",
@@ -439,6 +476,7 @@ fn measure<'a>(
         there,
         held,
         room,
+        scale,
     })
 }
 
@@ -637,25 +675,35 @@ pub fn decide_parts(
         read: Vec::new(),
     };
     let v = r.run();
-    // Told only once every need holds, so a far act is never a way to learn what a hiding place holds.
+    // Told only once every need holds, so a far act is never a way to learn what a hiding place holds; and in place of
+    // a need's argument missing when that argument is the one its selector found none of, as the world refuses it
+    // (`thing.none-selected`, #7638).
+    let missing = |arg: &str| {
+        let detail = v.get("detail");
+        v.get("reason").and_then(Value::str) == Some("bad_input")
+            && detail.and_then(|d| d.get("what")).and_then(Value::str) == Some("argument_missing")
+            && detail.and_then(|d| d.get("arg")).and_then(Value::str) == Some(arg)
+    };
     match none {
-        Some(arg) if v.get("verdict").and_then(Value::str) == Some("yes") => Value::object([
-            ("verdict", Value::s("no")),
-            ("reason", Value::s("none_selected")),
-            ("need", Value::Int(-1)),
-            (
-                "detail",
-                Value::object([
-                    ("node", act.get("this").cloned().unwrap_or(Value::Null)),
-                    ("arg", Value::s(&arg)),
-                ]),
-            ),
-            ("fix", Value::Null),
-            (
-                "read",
-                v.get("read").cloned().unwrap_or(Value::Arr(Vec::new())),
-            ),
-        ]),
+        Some(arg) if v.get("verdict").and_then(Value::str) == Some("yes") || missing(&arg) => {
+            Value::object([
+                ("verdict", Value::s("no")),
+                ("reason", Value::s("none_selected")),
+                ("need", Value::Int(-1)),
+                (
+                    "detail",
+                    Value::object([
+                        ("node", act.get("this").cloned().unwrap_or(Value::Null)),
+                        ("arg", Value::s(&arg)),
+                    ]),
+                ),
+                ("fix", Value::Null),
+                (
+                    "read",
+                    v.get("read").cloned().unwrap_or(Value::Arr(Vec::new())),
+                ),
+            ])
+        }
         _ => v,
     }
 }
@@ -773,7 +821,8 @@ impl<'a> Rules<'a> {
                 vec![("node".into(), actor_id.cloned().unwrap_or(Value::Null))],
             );
         }
-        // A field or value argument is one of the form's own choices, so a form never writes a field it does not name.
+        // A field or value argument is one of the form's own choices, so a form never writes a field it does not name;
+        // a slot argument that lists its choices (`of`: a role's own places, #7036) is one of them too.
         let args = self.args();
         for name in sorted(form.get("takes")) {
             let Some(t) = has(form.get("takes"), name) else {
@@ -783,7 +832,8 @@ impl<'a> Rules<'a> {
             let Some(given) = has(args, name) else {
                 continue;
             };
-            if !matches!(ty, Some("field" | "value")) {
+            let listed = ty == Some("slot") && t.get("of").is_some();
+            if !matches!(ty, Some("field" | "value")) && !listed {
                 continue;
             }
             if !includes(t.get("of"), given) {
@@ -1301,14 +1351,40 @@ impl<'a> Rules<'a> {
         if most(def).is_some_and(|m| taken < m) {
             return Outcome::Ok;
         }
+        // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps
+        // it, the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked
+        // lying, #7272): it is where it is.
+        let me = self.state.get("actor").and_then(Value::str);
+        let form = has(kind.get("forms"), &js_text(self.act.get("form")));
+        if at_node == this_id
+            && select::held_as_asked(form, def, self.node(self.state.get("actor")))
+            && me.is_some_and(|me| {
+                has(holder.get("slots"), &at_slot)
+                    .and_then(Value::arr)
+                    .is_some_and(|l| l.iter().any(|x| x.str() == Some(me)))
+            })
+        {
+            return Outcome::Ok;
+        }
         let mut fix = Value::Null;
         if let Some(arg_name) = arg_name {
+            // Another of the argument's own choices only, when it lists them (#7036).
+            let form = has(kind.get("forms"), &js_text(self.act.get("form")));
+            let of = matches!(slot_ref, Some(Value::Str(_)))
+                .then(|| has(has(form, "takes"), &arg_name))
+                .flatten()
+                .and_then(|t| t.get("of"));
             for other in sorted(kind.get("slots")) {
                 let Some(d) = has(kind.get("slots"), other) else {
                     continue;
                 };
                 let full = most(d).is_some_and(|m| count(other) >= m);
-                if other == at_slot || !js_eq(d.get("admits"), def.get("admits")) || full {
+                let unlisted = of.is_some_and(|of| !includes(Some(of), &Value::s(other)));
+                if other == at_slot
+                    || !js_eq(d.get("admits"), def.get("admits"))
+                    || full
+                    || unlisted
+                {
                     continue;
                 }
                 self.push(format!("{at_node}/slot/{other}"), Value::Int(count(other)));
@@ -1876,7 +1952,14 @@ impl<'a> Rules<'a> {
         }
         let this_id = self.this_id();
         for e in effects {
-            let m = match measure(self.kinds, self.nodes(), &this_id, self.args(), e) {
+            let m = match measure(
+                self.kinds,
+                self.nodes(),
+                &this_id,
+                self.args(),
+                e,
+                self.state.get("now_us"),
+            ) {
                 Ok(m) => m,
                 Err((what, detail)) => return Outcome::No(self.bad(i, what, detail)),
             };
@@ -1975,7 +2058,14 @@ impl<'a> Rules<'a> {
                 .iter()
                 .filter(|e| e.get("change").and_then(Value::str) == Some("transfer"))
             {
-                let m = match measure(self.kinds, self.nodes(), &this_id, self.args(), e) {
+                let m = match measure(
+                    self.kinds,
+                    self.nodes(),
+                    &this_id,
+                    self.args(),
+                    e,
+                    self.state.get("now_us"),
+                ) {
                     Ok(m) => m,
                     Err((what, detail)) => return Outcome::No(self.bad(i, what, detail)),
                 };
@@ -1983,7 +2073,7 @@ impl<'a> Rules<'a> {
                     total -= m.moved;
                 }
                 if m.into == this_id && in_slice(fields, &Value::s(&m.into_field)) {
-                    total += m.moved;
+                    total += m.moved * m.scale;
                 }
             }
         }

@@ -80,7 +80,7 @@ use crate::ground::scene::{FLOOR, xform_to};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
 use crate::links::{
-    Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins, ground_doors, shore_id,
+    Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins_on, ground_doors, shore_id,
 };
 use replica::effects::Refusal;
 use replica::encode::Value;
@@ -703,7 +703,7 @@ impl Map {
 
     /// As [`Map::build_for`], on the open ground `open_ground` already cut into `cuts` (in its squares' order), and
     /// with the buildings it read, before their floors were joined, the open ground's gates last, and the joins found
-    /// between their floors ([`floor_joins`]) (S5: the town assembles from the same cut, reads and joins). `tops` is its
+    /// between their floors ([`crate::links::floor_joins`]) (S5: the town assembles from the same cut, reads and joins). `tops` is its
     /// terrain with the tops of its ground cover and low boxes ([`crate::ground::scene::Terrain::with_tops`]), the
     /// height a body stands at there: a link's end on the open ground stands on it (#6817).
     #[allow(clippy::too_many_arguments)]
@@ -817,18 +817,28 @@ impl Map {
                 };
                 Building::read_sized(tree, id, Some(open), radius)
             };
+            // Thread `t` reads every `threads`th building from the `t`th, so neighbouring big buildings (a street of
+            // them) spread over the threads, not all on one (#7618); the reads are put back in the buildings' order.
             let threads = crate::ground::fan_out(threads, placed.len());
-            let chunk = placed.len().div_ceil(threads).max(1);
-            std::thread::scope(|s| {
-                let parts: Vec<_> = placed
-                    .chunks(chunk)
-                    .map(|c| s.spawn(move || c.iter().map(read).collect::<Vec<_>>()))
+            let placed = &placed;
+            let mut reads: Vec<_> = std::thread::scope(|s| {
+                let parts: Vec<_> = (0..threads)
+                    .map(|t| {
+                        s.spawn(move || {
+                            (t..placed.len())
+                                .step_by(threads)
+                                .map(|k| (k, read(&placed[k])))
+                                .collect::<Vec<_>>()
+                        })
+                    })
                     .collect();
                 parts
                     .into_iter()
                     .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-                    .collect::<Vec<_>>()
-            })
+                    .collect()
+            });
+            reads.sort_by_key(|(k, _)| *k);
+            reads.into_iter().map(|(_, b)| b)
         };
         for ((id, place), b) in placed.into_iter().zip(reads) {
             let b = match b {
@@ -859,7 +869,10 @@ impl Map {
         // What was read, before the joins: the town's own list (S5), which it joins itself.
         let read: Vec<Building> = buildings.iter().map(|(b, _)| b.clone()).collect();
         // Steps from one thing's floor onto another's (#3227), and every floor's first piece and piece count.
-        let joins = floor_joins(&buildings.iter().map(|(b, _)| b).collect::<Vec<_>>());
+        let joins = floor_joins_on(
+            &buildings.iter().map(|(b, _)| b).collect::<Vec<_>>(),
+            threads,
+        );
         for (i, l) in joins.iter().cloned() {
             buildings[i].0.join(l);
         }
@@ -882,8 +895,38 @@ impl Map {
     /// their other portals), and its floors and links as read now are put on, `version` giving each floor's version.
     /// Nothing else is read or cut again. A building first read here is put on the same way.
     pub fn replace(&mut self, b: &Building, version: &dyn Fn(Id) -> u64) {
+        self.replace_all([b], version);
+    }
+
+    /// [`Map::replace`] for a group of buildings read again together (#7076): every one's old floors and links leave
+    /// the map first, then every one's floors are put on, then every one's links, so a step from one's floor onto
+    /// another's (#3227, `crate::links::floor_joins`) finds its far end on the other's floor as put on now, as a whole
+    /// build finds it. A step onto the floor of a building outside the group must not be on the map: the group holds
+    /// every building that shares a step with one of it.
+    pub fn replace_all<'b>(
+        &mut self,
+        bs: impl IntoIterator<Item = &'b Building>,
+        version: &dyn Fn(Id) -> u64,
+    ) {
         self.hands_parts = std::sync::OnceLock::new();
-        if let Some(old) = self.owned.remove(&b.thing) {
+        let bs: Vec<&Building> = bs.into_iter().collect();
+        for b in &bs {
+            self.take_off(b.thing);
+        }
+        let mut base = HashMap::new();
+        for b in &bs {
+            base.extend(self.add_floors(b, b.place, version));
+        }
+        for b in &bs {
+            self.add_links(b, &base);
+        }
+        self.scratch.fit(self.portals.len());
+    }
+
+    /// Takes what building `thing` put on the map off it: the pieces of its floors and the portals of its links (the
+    /// open ground's pieces keep only their other portals).
+    fn take_off(&mut self, thing: Id) {
+        if let Some(old) = self.owned.remove(&thing) {
             for f in &old.floors {
                 for q in self.by_patch.remove(&(*f, None)).unwrap_or_default() {
                     for p in self.empty_piece(q) {
@@ -902,10 +945,7 @@ impl Map {
             }
             self.meets_elsewhere -= old.elsewhere;
         }
-        self.unread.retain(|(id, _)| *id != b.thing);
-        let base = self.add_floors(b, b.place, version);
-        self.add_links(b, &base);
-        self.scratch.fit(self.portals.len());
+        self.unread.retain(|(id, _)| *id != thing);
     }
 
     /// The dry pieces of the open ground's square `sq`.
@@ -1651,6 +1691,34 @@ impl Map {
     /// The spot at `at` (µm, the node's frame) on the patch of `node` (a floor, or the open ground's dry ground).
     pub fn spot(&self, node: Id, at: Vec3) -> Option<Spot> {
         self.spot_for(node, at, 0)
+    }
+
+    /// The newest version of the pieces of `node` near `p` (mm, `node`'s frame), within `within` (mm) of it on the open
+    /// ground's squares, or the floor's own (#7688). A god's edit cuts again only the squares and floors it changes,
+    /// each at its node's new version, so ground whose stamp is unchanged after an edit is the same ground. 0 off the
+    /// map.
+    pub fn stamp(&self, node: Id, p: [i64; 2], within: i64) -> u64 {
+        let newest = |key: &PatchKey| {
+            self.by_patch
+                .get(key)
+                .into_iter()
+                .flatten()
+                .map(|&q| self.pieces[q as usize].at.version)
+                .max()
+                .unwrap_or(0)
+        };
+        let floor = newest(&(node, None));
+        let (lo, hi) = (
+            [p[0] - within, p[1] - within].map(|v| v.div_euclid(SQUARE) as i32),
+            [p[0] + within, p[1] + within].map(|v| v.div_euclid(SQUARE) as i32),
+        );
+        let mut most = floor;
+        for i in lo[0]..=hi[0] {
+            for j in lo[1]..=hi[1] {
+                most = most.max(newest(&(node, Some((i, j)))));
+            }
+        }
+        most
     }
 
     /// As [`Map::spot`], on ground a body with `has` may stand on: wading ground with wading, water with swimming.

@@ -83,6 +83,104 @@
       }
     },
     {
+      "name": "bed_lie_then_sleep_where_it_lies",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": { "loose": ["b1", "t1"] },
+          "t1": { "kind": "eden:bed" },
+          "b1": { "hands": { "left": null, "right": null } }
+        }
+      },
+      "do": [
+        {
+          "act": { "this": "t1", "form": "lie", "args": {} },
+          "receipt": "rc1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "reparent", "node": "b1", "to": { "node": "t1", "slot": "left" } },
+              { "change": "link", "node": "t1", "link": "sleeper", "n": 1, "end": "b1" }
+            ],
+            "events": [
+              { "event": "eden:lay_down", "node": "t1", "changes": [0] },
+              { "event": "eden:lying_in", "node": "t1", "changes": [1] }
+            ]
+          }
+        },
+        {
+          "act": { "this": "t1", "form": "sleep", "args": {} },
+          "receipt": "rc2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{ "change": "set", "node": "t1", "field": "covers", "n": 28, "to": "pulled_up" }],
+            "events": [
+              { "event": "eden:fell_asleep", "node": "t1", "changes": [] },
+              { "event": "eden:lying_in", "node": "t1", "changes": [] },
+              { "event": "eden:covers_pulled_up", "node": "t1", "changes": [0] }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:bed",
+          "slots": { "left": ["b1"] },
+          "links": { "sleeper": ["b1"] },
+          "fields": { "covers": "pulled_up" }
+        }
+      }
+    },
+    {
+      "name": "bed_lie_then_get_under_covers_where_it_lies",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": { "loose": ["b1", "t1"] },
+          "t1": { "kind": "eden:bed" },
+          "b1": { "hands": { "left": null, "right": null } }
+        }
+      },
+      "do": [
+        {
+          "act": { "this": "t1", "form": "lie", "args": {} },
+          "receipt": "rc1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              { "change": "reparent", "node": "b1", "to": { "node": "t1", "slot": "left" } },
+              { "change": "link", "node": "t1", "link": "sleeper", "n": 1, "end": "b1" }
+            ],
+            "events": [
+              { "event": "eden:lay_down", "node": "t1", "changes": [0] },
+              { "event": "eden:lying_in", "node": "t1", "changes": [1] }
+            ]
+          }
+        },
+        {
+          "act": { "this": "t1", "form": "get_under_covers", "args": {} },
+          "receipt": "rc2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [{ "change": "set", "node": "t1", "field": "covers", "n": 28, "to": "pulled_up" }],
+            "events": [
+              { "event": "eden:got_into_bed", "node": "t1", "changes": [] },
+              { "event": "eden:lying_in", "node": "t1", "changes": [] },
+              { "event": "eden:covers_pulled_up", "node": "t1", "changes": [0] }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:bed",
+          "slots": { "left": ["b1"] },
+          "links": { "sleeper": ["b1"] },
+          "fields": { "covers": "pulled_up" }
+        }
+      }
+    },
+    {
       "name": "bed_get_under_covers_get_up_make",
       "state": {
         "actor": "b1",

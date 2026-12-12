@@ -71,6 +71,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use replica::encode::Value;
 use tokio::sync::mpsc;
 
+pub mod agents;
 pub mod bulk;
 pub mod control;
 pub mod creator;
@@ -78,6 +79,7 @@ pub mod entries;
 pub mod floor;
 pub mod gate;
 pub mod inbox;
+pub mod listed;
 pub mod mailbox;
 pub mod receipts;
 pub mod resume;
@@ -145,6 +147,8 @@ pub struct Gateway {
     pub mailbox: std::sync::OnceLock<mailbox::Mailbox>,
     /// The sockets' calls to that mailbox in flight, at most [`mailbox::GATEWAY_CALLS`], and the frames refused (#6585).
     pub mailbox_calls: mailbox::Calls,
+    /// Woken when a page's message was put (#7156): the open messages are read at once, not at the next [`mailbox::POLL`].
+    pub mailbox_put: tokio::sync::Notify,
     /// The world's creator and the directory that checks sessions (`--creator`), set once at start; off if unset.
     pub exchange: std::sync::OnceLock<creator::Exchange>,
     /// The world's kind entries for its clients (`--entries`, #3760); unset, `GET /v2/entries` answers 404.
@@ -157,6 +161,9 @@ pub struct Gateway {
     pub uploads: std::sync::OnceLock<uploads::Uploads>,
     /// The oldest Soul client the world accepts, from the pin file (`GATEWAYD_CLIENT_PIN`, #6544); unset, no floor.
     pub floor: std::sync::OnceLock<floor::Floor>,
+    /// #6531: told how many grants hold an open socket each time that goes between zero and more (the alarm daemon's
+    /// `agents`, with `--wake`); it must not block. Unset, nobody is told.
+    pub agents: std::sync::OnceLock<Agents>,
     /// Set once when the gateway stops: every signed-in socket closes with [`RESTART`].
     pub closing: tokio::sync::watch::Sender<bool>,
     hub: Mutex<Hub>,
@@ -165,6 +172,30 @@ pub struct Gateway {
 }
 
 type Watchers = BTreeMap<u64, (Vec<Vec<u8>>, mpsc::Sender<String>)>;
+
+/// An owner's initial presence snapshot, followed by later mailbox frames. The
+/// snapshot does not compete with changes and replies for the bounded live queue.
+pub struct WatchedMail {
+    initial: std::vec::IntoIter<String>,
+    changes: mpsc::Receiver<String>,
+}
+
+impl WatchedMail {
+    pub async fn recv(&mut self) -> Option<String> {
+        match self.initial.next() {
+            Some(frame) => Some(frame),
+            None => self.changes.recv().await,
+        }
+    }
+
+    #[cfg(test)]
+    fn try_recv(&mut self) -> Result<String, mpsc::error::TryRecvError> {
+        match self.initial.next() {
+            Some(frame) => Ok(frame),
+            None => self.changes.try_recv(),
+        }
+    }
+}
 
 /// The close code a socket gets when the gateway stops for an upgrade: 1012, Service Restart. The client reconnects
 /// after a random wait, resumes by cursor and sends again every intent it has no answer for.
@@ -201,7 +232,7 @@ pub const FREE: &str = "free=1";
 
 /// How long a grant with no socket signed in is kept for a resume, µs: 10 min, twice the longest a client waits
 /// before it signs in again by itself (a dropped socket within 5 s; a replaced one asks every 5 min whether the Soul
-/// is free, `REPLACED_RETRY_MS` in `v2/client/src/daemon`). Counted from its last socket or frame, and only once the
+/// is free, `REPLACED_RETRY_MS` in soul's `src/daemon`). Counted from its last socket or frame, and only once the
 /// link holds none of its intents: an act still going keeps its grant. A client back later is told
 /// `stream.cannot-resume` and compares by hash, as after a gateway restart.
 pub const RESUME_WINDOW: u64 = 600_000_000;
@@ -213,6 +244,9 @@ pub const GAUGE_EVERY: u64 = 10;
 /// Every how many [`TIDY`]s the mailbox's refused frames are logged, when there were any (1 min, #6585).
 pub const MAILBOX_GAUGE_EVERY: u64 = 2;
 
+/// #6531: is told how many grants hold an open socket ([`Gateway::agents`]).
+pub type Agents = Arc<dyn Fn(usize) + Send + Sync>;
+
 #[derive(Default)]
 struct Hub {
     next_session: u64,
@@ -223,6 +257,8 @@ struct Hub {
     gone: BTreeMap<Vec<u8>, u64>,
     /// How many grants were let go since the gateway started (the gauge).
     let_go: u64,
+    /// #6531: last state handed to the transport, which retains it until acknowledged by the daemon.
+    said_agents: Option<bool>,
 }
 
 impl Hub {
@@ -408,12 +444,14 @@ impl Gateway {
             view_key: std::sync::OnceLock::new(),
             mailbox: std::sync::OnceLock::new(),
             mailbox_calls: mailbox::Calls::default(),
+            mailbox_put: tokio::sync::Notify::new(),
             exchange: std::sync::OnceLock::new(),
             entries: std::sync::OnceLock::new(),
             helpers: Mutex::new(BTreeMap::new()),
             bulk: bulk::Gauge::default(),
             uploads: std::sync::OnceLock::new(),
             floor: std::sync::OnceLock::new(),
+            agents: std::sync::OnceLock::new(),
             closing: tokio::sync::watch::channel(false).0,
             hub: Mutex::new(Hub::default()),
             watchers: Mutex::new(BTreeMap::new()),
@@ -487,6 +525,8 @@ impl Gateway {
                 .tell(world_link::presence_frame(&[(grant, true)], false));
         }
         let newest = if shared(grant) { 0 } else { held.newest };
+        self.agents_changed(&mut hub);
+        let held = hub.held(grant.key());
         let (outcome, replay) = match cursor {
             None => (resume::STARTED, Vec::new()),
             Some(v) => match Cursor::from_value(v).map(|c| held.kept.resume(&c, seen)) {
@@ -556,6 +596,29 @@ impl Gateway {
                     mailbox::agent(grant, true, held.said_listening),
                 );
             }
+        }
+        self.agents_changed(&mut hub);
+    }
+
+    /// #6531: tells [`Gateway::agents`] how many grants hold an open socket, now, if it was never told or that went
+    /// between zero and more since.
+    pub fn tell_agents(&self) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        self.agents_changed(&mut hub);
+    }
+
+    fn agents_changed(&self, hub: &mut Hub) {
+        let Some(tell) = self.agents.get() else {
+            return;
+        };
+        let n = hub
+            .grants
+            .values()
+            .filter(|h| h.sessions.values().any(|l| !l.frames.is_closed()))
+            .count();
+        if hub.said_agents != Some(n > 0) {
+            hub.said_agents = Some(n > 0);
+            tell(n);
         }
     }
 
@@ -678,19 +741,27 @@ impl Gateway {
         }
     }
 
-    /// W10: a view socket watches the messages of `grants`; its number, and the queue its text frames arrive on.
-    /// The queue starts with whether each grant's agent is connected now (`mailbox::agent`); each change follows.
-    pub fn watch(&self, grants: &[Grant]) -> (u64, mpsc::Sender<String>, mpsc::Receiver<String>) {
+    /// W10: a view socket watches the messages of `grants`; its number, reply sender and incoming frames.
+    /// Every grant's current presence (`mailbox::agent`) precedes later changes, including after a page reload.
+    pub fn watch(&self, grants: &[Grant]) -> (u64, mpsc::Sender<String>, WatchedMail) {
         let (tx, rx) = mpsc::channel(OUTBOUND);
         // the state is read and the socket registered under the hub's lock, so no change falls between them
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        for g in grants.iter().take(OUTBOUND / 2) {
-            let _ = tx.try_send(self.presence(&hub, *g));
-        }
+        let initial = grants
+            .iter()
+            .map(|g| self.presence(&hub, *g))
+            .collect::<Vec<_>>();
         let mut w = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
         let n = w.keys().next_back().map_or(1, |n| n + 1);
         w.insert(n, (grants.iter().map(|g| g.key()).collect(), tx.clone()));
-        (n, tx, rx)
+        (
+            n,
+            tx,
+            WatchedMail {
+                initial: initial.into_iter(),
+                changes: rx,
+            },
+        )
     }
 
     /// W10: what a watching view socket may see changed (its token was renewed for other grants); a grant new to it
@@ -1093,6 +1164,29 @@ mod tests {
         gw.attach(g, None, 1, Arc::new(Who::default()))
     }
 
+    /// #6531: the alarm daemon is told how many grants hold an open socket when that goes between zero and more: none
+    /// at the start, one at the first sign-in, nothing while a second comes and one goes, none when the last goes.
+    #[test]
+    fn the_daemon_is_told_when_open_agent_sockets_go_between_none_and_some() {
+        let gw = gateway();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let t = Arc::clone(&told);
+        let _ = gw.agents.set(Arc::new(move |n| t.lock().unwrap().push(n)));
+        gw.tell_agents();
+        let a = sign_in(&gw, grant("soul"));
+        let b = Grant::parse(&format!("soul-{}-1", "6b".repeat(16))).unwrap();
+        let second = sign_in(&gw, b);
+        gw.detach(grant("soul"), a.session);
+        assert_eq!(
+            *told.lock().unwrap(),
+            [0, 1],
+            "a second socket and one going are not news"
+        );
+        gw.detach(b, second.session);
+        gw.tell_agents();
+        assert_eq!(*told.lock().unwrap(), [0, 1, 0]);
+    }
+
     fn ends(sequence: u64) -> Answering {
         Answering {
             sequence,
@@ -1357,6 +1451,58 @@ mod tests {
         gw.post_text(&creator.key(), agent.session, "agent-reply".to_owned());
         assert_eq!(agent.mail.try_recv().unwrap(), "agent-reply");
         assert!(page.mail.try_recv().is_err());
+    }
+
+    #[test]
+    fn i7842_reloading_an_owners_box_reports_every_grant_before_later_changes() {
+        let gw = gateway();
+        let grants: Vec<_> = (1..=OUTBOUND as u64 + 3)
+            .map(|n| Grant::parse(&format!("soul-{}-{n}", "3c".repeat(16))).unwrap())
+            .collect();
+        let soul = *grants.last().unwrap();
+        let (before, _, mut original) = gw.watch(&grants);
+        // Approval happened after this page subscribed: even the old implementation
+        // delivered the change for a grant beyond its truncated initial snapshot.
+        while original.try_recv().is_ok() {}
+        let first = sign_in(&gw, soul);
+        assert_eq!(
+            original.try_recv().unwrap(),
+            mailbox::agent(soul, true, false)
+        );
+        gw.set_listening(soul, first.session, true);
+        assert_eq!(
+            original.try_recv().unwrap(),
+            mailbox::agent(soul, true, true)
+        );
+        gw.unwatch(before);
+
+        let (reloaded, reply, mut page) = gw.watch(&grants);
+        // A change arriving while the snapshot is being drawn must follow it, never
+        // be overwritten by an older snapshot entry or consume its capacity.
+        gw.set_listening(soul, first.session, false);
+        reply.try_send("message-accepted".into()).unwrap();
+        for grant in &grants {
+            assert_eq!(
+                page.try_recv().ok(),
+                Some(mailbox::agent(*grant, *grant == soul, *grant == soul)),
+                "reload must report every owned grant, including those beyond the outbound queue"
+            );
+        }
+        assert_eq!(page.try_recv().unwrap(), mailbox::agent(soul, true, false));
+        assert_eq!(page.try_recv().unwrap(), "message-accepted");
+        gw.detach(soul, first.session);
+        assert_eq!(page.try_recv().unwrap(), mailbox::agent(soul, false, false));
+        let second = sign_in(&gw, soul);
+        assert_eq!(page.try_recv().unwrap(), mailbox::agent(soul, true, false));
+        gw.set_listening(soul, second.session, true);
+        assert_eq!(page.try_recv().unwrap(), mailbox::agent(soul, true, true));
+        let other = Grant::parse(&format!("soul-{}-1", "4d".repeat(16))).unwrap();
+        let _other = sign_in(&gw, other);
+        assert!(
+            page.try_recv().is_err(),
+            "another owner's presence is not published"
+        );
+        gw.unwatch(reloaded);
     }
 
     /// First-day 27 Nov: a connected client is not an agent reading its messages. The owner's box is told whether

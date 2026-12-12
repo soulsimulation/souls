@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Answers the served client's addresses from a folder build.mjs wrote (Engine v2 R17, #2818), under any world's
-// address: `<world>/<name>` for each name the set's soul-client.json lists in `files` (#6341; `soul.mjs` and
+// Answers the served client's addresses from a served set (a `soul` release, pin.mjs `served`; Engine v2 R17,
+// #2818), under any world's address: `<world>/<name>` for each name the set's soul-client.json lists in `files` (#6341; `soul.mjs` and
 // `eden.mjs` are the same bytes, K37 #6088), `<world>/llms.txt` as its instructions.md, and
 // `<world>/v1/config` as `{soulClient, world}` (#6398: the pin's copy beside the set, release.json, lays its minVersion
 // and supported over soulClient and names the world: {release, protocol, kit}; a set without it gives soulClient

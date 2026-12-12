@@ -3,9 +3,8 @@
 Measures one world under N scripted Souls (fake minds, $0 model spend) on a fixed 2-core cgroup slice. Metrics and arms
 are frozen in [`METRICS.md`](METRICS.md) (v1); the pass table is tranche §2. Tools-only: never gated, never on Modal.
 
-- `bench.mjs`: the runner (boots one fresh world per arm and repeat, drives it, writes `result.json` per run, then `receipt.json` + `REPORT.md`).
-- `report.mjs`: rebuilds `REPORT.md` from a run directory (`node report.mjs <out>`).
-- `busy-scenario.mjs`: 15 s demo of the polite CLI against a fake `503 world.busy` world (no server needed).
+`bench.mjs`, `report.mjs` and `busy-scenario.mjs` are gone (#6562), with the old server they booted (#2839); what is
+left here is `METRICS.md`, the meetup workload, the load shapes and the viewers bench.
 
 ## eden2 (R runs it; the numbers that gate)
 
@@ -26,11 +25,10 @@ compact copy, made once, read-only to the bench).
 cd /srv/sim-bench/src && node /srv/sim-bench/bench/bench.mjs --root /srv/sim-bench/src --fixture /srv/sim-bench/fixtures/eden-2026.db --world-key eden-2026 --out /srv/sim-bench/runs/baseline-cdd3eece3 --host-label eden2-slice --world-user simworlds --slice "systemd-run --quiet --scope -p AllowedCPUs=6-7 -p MemoryMax=4G --uid=simworlds --gid=simworlds" --heap-mb 768 --repeats 2 > /srv/sim-bench/runs/baseline-cdd3eece3.log 2>&1
 ```
 
-   The world's command and env come from the checkout's own `tools/world-launcher/children.mjs` `defaultCommand` +
-   `production.mjs` `decorateCommand` (ENGINE, ENABLE_WORLD_ENGINE, SOUL_LIFECYCLE, fading, unwatched pace, malloc env,
-   heap), Eyes off; each run writes `world-command.json` (no secrets). A 10 s **preflight** boot of the fixture runs first
-   and stops the bench in seconds with the `world.log` tail if the world does not come up (`--arms none --repeats 0`
-   runs the preflight alone).
+   The world's command and env came from the checkout's own launcher: `children.mjs` `defaultCommand`, which started
+   the old server, plus `production.mjs` `decorateCommand`. That command went with #6561, the old server with #2839
+   and `bench.mjs` itself with #6562, so this section and the bench's sections below are the record of the old
+   engine's runs. The new engine's capacity tools are the viewers bench (below) and `v2/tools/bench`.
    About 2 h for six arms × two repeats (boot + join + 60 s warm-up + 30 s idle + 2 × 120 s per run). Background it
    (`nohup … &`); judge by `receipt.json`, never by the shell's exit code.
 4. **After**: copy `REPORT.md` + `receipt.json` (not `commands.jsonl`, not `souls/`) back to

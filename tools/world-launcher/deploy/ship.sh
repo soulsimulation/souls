@@ -7,14 +7,14 @@
 #     --label    the release, such as 0.123. Backups are pre-r0123-production-*, the outputs <out>
 #     --sha      the commit to ship: must be HEAD, clean and on origin/main
 #     --dry-run  prints every step and its commands; touches nothing remote and writes nothing. Exit 1 if a guard would stop
-#     --no-switch  every step for real except the backup and the activation: stage (without install.sh), rehearse, the probe
-#                and every check run against the build that stays live; nothing to roll back, so no backup. Receipts are checked when SHIP_RECEIPTS is set, never required. Result: rehearsed
+#     --no-switch  every step for real except the backup and the activation: stage (without install.sh), the probe and
+#                every check run against the build that stays live; nothing to roll back, so no backup. Receipts are checked when SHIP_RECEIPTS is set, never required. Result: staged
 #     --no-eyes  skip the browser steps (probe-start, probe-check, walks, poster, stall): a GPU workstation runs them over
 #                HTTPS with ship/eyes.mjs (#1438), because a GPU-less runner cannot hold their bars. SHIP_PREACTIVATE_CMD, when
 #                set, runs right before the activation (or its no-switch skip) and its failure stops the run: nothing goes live
 #                unless the workstation's probe still watches. SHIP_RELEASED_CMD runs where the probe would be told the release
 #                is done; after a real activation its failure is recorded (released-hook) and the evidence still runs
-#     --from     resume at snapshot, stage, rehearse, backup, probe-start, healthz, walks, poster, stall or cdn-walk (same --out)
+#     --from     resume at snapshot, stage, backup, probe-start, healthz, walks, poster, stall or cdn-walk (same --out)
 #     --out      outputs (default $SHIP_OUT_ROOT/<label>)
 #     --accept-host-codes  the snapshot passes with hostOk false only when every public hostCode is in this list, such as
 #                halted for a release that fixes a halted world (#1356). Recorded in snapshot.json; any other code refuses
@@ -24,7 +24,7 @@
 #                the file stays (a build from before 0.130 does not read it)
 #
 # The host and every operator path come from the environment or an untracked deploy.env (docs/release.md has the table).
-# Steps: preflight snapshot stage rehearse backup probe-start activate probe-check healthz walks poster stall cdn-walk
+# Steps: preflight snapshot stage backup probe-start activate probe-check healthz walks poster stall cdn-walk
 # Rollback changes code only. ROLLBACK.txt is written before the first change. Data is never restored or pruned.
 # Tests (tools/world-launcher/ship-root.test.mjs) run all of this against a fake host through the SHIP_* seams.
 set -uo pipefail
@@ -32,13 +32,13 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; SHIPD="$HERE/ship"; ROOT="${SHIP_ROOT:-$(
 . "$HERE/deploy-env.sh"
 ORIGIN="${SHIP_ORIGIN:-https://soul.game}"
 HOST_ROOT="${SHIP_HOST_ROOT:-/srv/sim-worlds}"; HOST_DATA="${SHIP_HOST_DATA:-/srv/sim-worlds-data/production}"
-HOST_CONF="${SHIP_HOST_CONF:-/etc/sim-worlds/production.conf}"; HOST_UNIT="${SHIP_HOST_UNIT:-sim-worlds@production}"; HOST_TMP="${SHIP_HOST_TMP:-/tmp}"; HOST_MEMINFO="${SHIP_HOST_MEMINFO:-/proc/meminfo}"
+HOST_CONF="${SHIP_HOST_CONF:-/etc/sim-worlds/production.conf}"; HOST_UNIT="${SHIP_HOST_UNIT:-sim-worlds@production}"; HOST_TMP="${SHIP_HOST_TMP:-/tmp}"
 WALK_SLUGS="${SHIP_WALK_SLUGS:-eden mars-college-2026 mars-college-2027}"; PROBE_PAGE="${SHIP_PROBE_PAGE:-/w/eden/}"; POSTER_PAGE="${SHIP_POSTER_PAGE:-/w/eden/}"
 RECEIPTS="${SHIP_RECEIPTS:-}"; PROBE_CLI="${SHIP_PROBE_CLI:-}"; BROWSERS="${PLAYWRIGHT_BROWSERS_PATH:-}"
 OUT_ROOT="${SHIP_OUT_ROOT:-$ROOT/.local/ship}"; RELEASE_DIR="${SHIP_RELEASE_DIR:-$ROOT/.lane/release}"; PROBE_READY_S="${SHIP_PROBE_READY_S:-600}"
 SSH="${SHIP_SSH:-ssh}"; SCP="${SHIP_SCP:-scp}"; NODE="${SHIP_NODE:-node}"; PY="${SHIP_PYTHON:-python3}"; RELEASE="${SHIP_RELEASE_SH:-$HERE/release.sh}"; CURL="${SHIP_CURL:-curl}"
 VERDICT="$SHIPD/root-release.mjs"
-STEPS="snapshot stage rehearse backup probe-start healthz walks poster stall cdn-walk"
+STEPS="snapshot stage backup probe-start healthz walks poster stall cdn-walk"
 EYES_STEPS="probe-start probe-check walks poster stall"
 
 usage() { sed -n '5,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
@@ -57,7 +57,7 @@ TAG="${LABEL//./}"; BUILD="we-${SHA:0:12}"; OUT="${OUT:-$OUT_ROOT/$LABEL}"; PDIR
 HOST="$(deploy_target 2>/dev/null)" || HOST=""
 
 # ---- plumbing -------------------------------------------------------------------------------------------------------
-N=0; NSTEPS=13; CUR=""; STARTED=0; [ -z "$FROM" ] && STARTED=1; PROBLEMS=0; FAILED=""; PROBE_PID=""; PROBE_RC=""; DETAIL=""
+N=0; NSTEPS=12; CUR=""; STARTED=0; [ -z "$FROM" ] && STARTED=1; PROBLEMS=0; FAILED=""; PROBE_PID=""; PROBE_RC=""; DETAIL=""
 LIVE="nothing on the host has changed yet"
 say() { printf '%s\n' "$*"; }
 quote() { local a s=""; for a in "$@"; do s="$s $(printf '%q' "$a")"; done; printf '%s' "${s# }"; }
@@ -158,7 +158,7 @@ elif ! node "$VERDICT" receipts "$RECEIPTS/receipt.json" "$RECEIPTS/ship-receipt
 [ -n "$BROWSERS" ] && [ -n "$(find "$BROWSERS" -maxdepth 6 -path '*/chromium*' -type f \( -name chrome -o -name Chromium -o -name 'Google Chrome for Testing' -o -name headless_shell -o -name chrome-headless-shell \) -perm -u+x 2>/dev/null | head -1)" ] \
   || pf "PLAYWRIGHT_BROWSERS_PATH holds no Chromium (the probe and the walks need one)"
 [ -d "$TOOLS/apps/web" ] || pf "no apps/web for Playwright"
-for f in "$RELEASE" "$HERE/release-manifest.mjs" "$HERE/release-probe.mjs" "$TOOLS/tools/cdn/cdn-walk.mjs" "$SHIPD/host-rehearse.sh" "$SHIPD/compact-backup.sh" "$SHIPD/compact-copy.py" "$SHIPD/quick-check.mjs" "$SHIPD/host-snapshot.py" "$SHIPD/host-activate.sh" "$SHIPD/walk.mjs" "$SHIPD/poster.mjs" "$SHIPD/poster-count.py" "$SHIPD/stall.mjs" "$SHIPD/checks.mjs"; do
+for f in "$RELEASE" "$HERE/release-manifest.mjs" "$HERE/release-probe.mjs" "$TOOLS/tools/cdn/cdn-walk.mjs" "$SHIPD/compact-backup.sh" "$SHIPD/compact-copy.py" "$SHIPD/quick-check.mjs" "$SHIPD/host-snapshot.py" "$SHIPD/host-activate.sh" "$SHIPD/walk.mjs" "$SHIPD/poster.mjs" "$SHIPD/poster-count.py" "$SHIPD/stall.mjs" "$SHIPD/checks.mjs"; do
   [ -e "$f" ] || pf "missing $f"; done
 MODE=ship; [ "$NOSWITCH" = 0 ] || MODE=no-switch; [ "$NOEYES" = 0 ] || MODE="$MODE-no-eyes"
 if [ -e "$OUT/STEPS.txt" ] && [ -z "$FROM" ]; then pf "$OUT already holds a run: resume it with --from <step>, or pass another --out"; fi
@@ -203,17 +203,7 @@ if step stage "build and upload at base / with --no-activate; verify the manifes
   drift; done_step
 fi
 
-# ---- 4 rehearse -----------------------------------------------------------------------------------------------------
-if step rehearse "boot a copy of every world's database with the staged tree on the host (read-only on production)"; then
-  x_in "$SHIPD/host-rehearse.sh" x_to "$OUT/rehearse.log" rsh "bash -s -- $(quote "$REL" "$HOST_DATA" "$HOST_TMP" "$HOST_MEMINFO")"; rc=$?
-  if [ "$DRY" = 0 ]; then
-    grep -E '^\{"slug"|^REHEARSE ' "$OUT/rehearse.log" | sed 's/^/   /' | cut -c1-220
-    node "$VERDICT" rehearse "$OUT/rehearse.log" "$BUILD" "$OUT/rehearse.json" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] && [ "$rc" = 0 ] || die "the boot rehearsal did not pass (exit $rc; rehearse.log): a world would not come up on this release"
-  fi
-  done_step
-fi
-
-# ---- 5 backup -------------------------------------------------------------------------------------------------------
+# ---- 4 backup -------------------------------------------------------------------------------------------------------
 BACKUP_WHAT="row-verified compact copy of every database; quick_check each; the same filenames as the snapshot"
 [ "$NOSWITCH" = 0 ] || BACKUP_WHAT="NOT RUN (--no-switch): nothing goes live, so there is nothing to roll back"
 if step backup "$BACKUP_WHAT" && [ "$NOSWITCH" = 1 ]; then
@@ -233,7 +223,7 @@ elif [ "$STARTED" = 1 ]; then
   done_step
 fi
 
-# ---- 6 probe start --------------------------------------------------------------------------------------------------
+# ---- 5 probe start --------------------------------------------------------------------------------------------------
 if step probe-start "the release probe watches the visitor bar across the handover"; then
   [ -e "$PDIR" ] && [ "$DRY" = 0 ] && mv "$PDIR" "$PDIR.$(date +%s)"
   EXPECT="$BUILD"; if [ "$NOSWITCH" = 1 ]; then EXPECT='<previous>'; [ "$DRY" = 1 ] || EXPECT="$(prev_build)"; fi
@@ -250,13 +240,12 @@ if step probe-start "the release probe watches the visitor bar across the handov
   done_step
 fi
 
-# ---- 7 activate -----------------------------------------------------------------------------------------------------
+# ---- 6 activate -----------------------------------------------------------------------------------------------------
 ACT_WHAT="one guarded --reload; a failed handover or health check rolls code back on the host"
-[ "$NOSWITCH" = 0 ] || ACT_WHAT="NOT RUN (--no-switch): the rehearsal and drift are checked; the live build stays live"
+[ "$NOSWITCH" = 0 ] || ACT_WHAT="NOT RUN (--no-switch): drift is checked; the live build stays live"
 if step activate "$ACT_WHAT" && [ "$NOSWITCH" = 1 ]; then
   if [ "$DRY" = 0 ]; then
     [ -n "$PROBE_PID" ] || [ "$NOEYES" = 1 ] || die "no probe is running: resume with --from probe-start"
-    node "$VERDICT" rehearsed "$OUT/rehearse.json" "$BUILD" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || die "no passing boot rehearsal of this build"
     drift
   fi
   preactivate
@@ -267,7 +256,6 @@ elif [ "$STARTED" = 1 ]; then
   if [ "$DRY" = 0 ]; then
     [ -n "$PROBE_PID" ] || [ "$NOEYES" = 1 ] || die "no probe is running: resume with --from probe-start"
     node "$VERDICT" activation "$OUT/snapshot.json" "$OUT/backup-receipt.json" "$OUT/upload-receipt.json" "$MANIFEST" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || die "activation preconditions failed"
-    node "$VERDICT" rehearsed "$OUT/rehearse.json" "$BUILD" | sed 's/^/   /'; [ "${PIPESTATUS[0]}" = 0 ] || die "no passing boot rehearsal of this build: resume with --from rehearse"
     drift
     A="$(node -p 'const fs=require("fs"),s=JSON.parse(fs.readFileSync(process.argv[1])),u=JSON.parse(fs.readFileSync(process.argv[2]));[s.previousBuild,u.manifestSha256,s.remote.worlds,s.remote.configurationSha256].join(" ")' "$OUT/snapshot.json" "$OUT/upload-receipt.json")"
   else A='<previous> <manifest sha256> <worlds> <config sha256>'; fi
@@ -306,7 +294,7 @@ elif [ "$STARTED" = 1 ]; then
   LIVE="$BUILD is live"; released; done_step
 fi
 
-# ---- 8 probe check --------------------------------------------------------------------------------------------------
+# ---- 7 probe check --------------------------------------------------------------------------------------------------
 if step probe-check "the probe's verdict: 0 pass, 1 visitor bar missed (the release is live), 3 rolled back"; then
   if [ "$DRY" = 0 ]; then
     if [ -n "$PROBE_PID" ]; then wait "$PROBE_PID"; PROBE_RC=$?; PROBE_PID=""; echo "$PROBE_RC" > "$PDIR/exit-code"; else PROBE_RC="not run"; fi
@@ -322,7 +310,7 @@ if step probe-check "the probe's verdict: 0 pass, 1 visitor bar missed (the rele
   done_step
 fi
 
-# ---- 9 healthz ------------------------------------------------------------------------------------------------------
+# ---- 8 healthz ------------------------------------------------------------------------------------------------------
 if step healthz "public healthz reports this build, every world and hostOk; /pair serves the pairing card"; then
   x_to "$OUT/live-health.json" "$CURL" -fsS --max-time 30 "$ORIGIN/__sim/healthz" || die "public healthz did not answer after activation"
   if [ "$DRY" = 0 ]; then
@@ -358,7 +346,7 @@ if step healthz "public healthz reports this build, every world and hostOk; /pai
   done_step
 fi
 
-# ---- 10-13 post-live evidence: a failed check is recorded and the rest still run --------------------------------------
+# ---- 9-12 post-live evidence: a failed check is recorded and the rest still run ---------------------------------------
 URLS=(); for s in $WALK_SLUGS; do URLS+=("$ORIGIN/w/$s/"); done; WALK_EXPECT=$(( ${#URLS[@]} * 4 ))
 if step walks "stranger walks, desktop and phone at dpr 1 and 2: $WALK_EXPECT arrivals, 0 errors, 0 resync"; then
   live walk-desktop "$OUT/walk-desktop.log" env DPRS=1,2 "$NODE" "$SHIPD/walk.mjs" "$OUT/walk-desktop" "${URLS[@]}"
@@ -390,8 +378,8 @@ if [ "$DRY" = 1 ]; then
   say "DRY RUN complete: $NSTEPS steps printed, nothing ran.$([ "$PROBLEMS" = 0 ] || echo " PREFLIGHT: $PROBLEMS problem(s) above would stop a real run.")"
   [ "$PROBLEMS" = 0 ] || exit 1
 elif [ "$NOSWITCH" = 1 ]; then
-  if [ -n "$FAILED" ]; then result rehearsed-with-failures "${FAILED# }"; say "NO SWITCH: $BUILD staged and rehearsed, NOT live; failed checks:$FAILED. See $OUT/POSTLIVE.txt."; exit 1; fi
-  result rehearsed "every step passed; nothing was activated"; say "NO SWITCH complete: $BUILD staged and rehearsed, every check passed against the live build $(prev_build); nothing was activated."
+  if [ -n "$FAILED" ]; then result staged-with-failures "${FAILED# }"; say "NO SWITCH: $BUILD staged, NOT live; failed checks:$FAILED. See $OUT/POSTLIVE.txt."; exit 1; fi
+  result staged "every step passed; nothing was activated"; say "NO SWITCH complete: $BUILD staged, every check passed against the live build $(prev_build); nothing was activated."
 elif [ -n "$FAILED" ]; then
   result live-with-failures "${FAILED# }"; say "$BUILD is LIVE, with failed checks:$FAILED. See $OUT/POSTLIVE.txt, then decide; $OUT/ROLLBACK.txt has the rollback."; exit 1
 else result live "every step passed"; say "SHIPPED $BUILD: every step passed ($OUT/STEPS.txt)."; fi

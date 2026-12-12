@@ -152,9 +152,93 @@ On a freshly seeded Eden with the about batch only, every op of the seven files 
 `names check <file>` passes on each file, and `names check` with no file reports the same 8 errors as before, all the
 about batch's `Old Town North/South Arcade 1-4` (below).
 
+### Ids moved to today's Eden (souls#7596)
+
+Eden's template changed after 8 December (the ladder, the watering can, the kitchens, the arcade and the other forms
+work) and its rows were renumbered: a Soul's copy has 10,375 rows. Each op's `id` was moved to today's row by the
+row's import origin (field 1): every row these files name is in today's world, of the same kind, and 554 of the 709
+ops have a new id; no other word changed. The shores are found by their ids again, and the deck's area is the area.
+On souls main `d50e328` (local Eden, fake minds, the client yardstick at client main `0360ed1` with its set moved the
+same way):
+
+| | About batch only | All seven files |
+| --- | --- | --- |
+| Right at the first row, of 40 | 35 (name 10, use 8, place 8, incidental 9) | **36** (name 10, use 9, place 9, incidental 8) |
+| find, median / 95th percentile | 4.04 / 12.3 ms | 5.29 / 15.14 ms |
+
+On a freshly seeded Eden with the about batch only, every op of the seven files was `ready` on a dry run (709 of
+709), was applied (709 of 709), and was `already` on a dry run after (709 of 709). The runner for the second column
+was the set's own with the same two local changes as the third measure.
+
+## Second sitting (souls#6573)
+
+The things of every other district, by the same recipe: `names todo --in <district> --scale thing --json --out
+<file>` for each district (a quarter's area now lists what stands in its outline), a fresh writer per district or
+group of small districts that saw only `help names`, its district's todo and the world (`describe`, `search`,
+`names check`), never the yardstick or its requests; then `names check`, `apply-batch --dry-run` and `apply-batch` on
+a local Eden. A thing listed in two districts is named once, in the first file. Apply these after the first sitting's
+seven files, in any order (no two name the same row).
+
+| File | District | Unnamed things listed | Named | With uses | Bytes of words | Writer: tokens, minutes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `canal-quarter-things.json` | Canal Quarter | 977 | 6 | 4 | 250 | 94,053, 2.5 |
+| `old-town-things.json` | Old Town | 363 | 34 | 32 | 1,973 | 90,336, 2.1 |
+| `seaside-resort-things.json` | Seaside Resort | 196 | 24 | 13 | 1,396 | 112,573, 2.7 |
+| `courtyard-quarter-things.json` | Courtyard Quarter | 156 | 22 | 4 | 784 | 97,629, 2.3 |
+| `abbey-things.json` | Abbey Grounds | 83 | 8 | 4 | 262 | 115,876, 2.7 (with the next two) |
+| `vineyard-things.json` | Vineyard | 84 | 4 | 1 | 109 | |
+| `farm-hamlet-things.json` | Farm Hamlet | 75 | 3 | 0 | 58 | |
+| `harbour-things.json` | Harbour | 82 | 7 | 1 | 207 | 105,999, 3.6 (with Cliff Village Quay, West River Valley, Railway Station) |
+| `railway-station-things.json` | Railway Station | 30 | 5 | 0 | 124 | |
+| `town-park-things.json` | Town Park | 54 | 5 | 1 | 168 | 112,708, 5.4 (with Sports Ground, Golf Course, Park Avenue, Festival Meadow, Woodland Campsite) |
+| `golf-course-things.json` | Golf Course | 17 | 2 | 0 | 69 | |
+| `festival-meadow-things.json` | Festival Meadow | 33 | 8 | 2 | 312 | |
+| `campsite-things.json` | Woodland Campsite | 39 | 1 | 1 | 108 | |
+| `eden-courtyard-homes-things.json` | Eden Courtyard Homes | 96 | 7 | 1 | 208 | 110,039, 3.5 (with the next four and eight small districts) |
+| `clock-tower-woods-things.json` | Clock Tower Woods | 13 | 2 | 0 | 68 | |
+| `east-crossroads-shop-things.json` | East Crossroads | 25 | 2 | 2 | 78 | |
+| `campus-quad-things.json` | Campus Quadrangle | 5 | 5 | 0 | 250 | |
+| `artists-green-things.json` | Artists' Village Green | 9 | 7 | 0 | 235 | |
+| **All** | | | **152** | **65** | **6,659** | **839,213, 25** |
+
+Cliff Village Quay (31), West River Valley (32), Sports Ground (42), Park Avenue (12), Botanic Garden (10), Lake
+Basin (10), Campus Avenue (10), Artists' Mural Wall (5), Makers' Yard (6), Northern Observatory (4), Village Gardens
+(8) and Dome Quarter (2) have no file: every thing listed there is scenery, a door, a lamp, plain repeated furniture,
+or the only one of its kind in its room with a kind's name a person would say. So are most of the large districts'
+rows (the Canal Quarter's 971 left are its houses' furniture, its doors and lamps). The writers named shop counters
+and display tables, reception desks, rooftop seats and roof stairs, paired kitchen chairs and courtyard tables told
+apart by side, boats and balloons told apart by where they lie, and landmarks (the Ferris wheel, the carousel, the
+helter-skelter, the open-air stage, the quadrangle's fountain, the totem pole). Twelve labels for the Resort Marina's
+sailboats, which named pontoons by guessed numbers, were dropped as repeated things in rows.
+
+### Measured
+
+Local Eden on souls `b27dd9c` (the template, the about batch, the first sitting's files with today's ids), client
+`6dc10a5` with the yardstick's set moved to today's rows (soulsimulation/soul#223), the shared engine build, fake
+minds, one run each on a busy laptop (load 9 to 35 on 16 cores: times are an upper bound). The runner had the third
+measure's two local changes.
+
+| | First sitting's seven files | With the second sitting's 18 |
+| --- | --- | --- |
+| Right at the first row, of 40 | 36 (name 10, use 9, place 9, incidental 8) | **36** (name 10, use 9, place 9, incidental 8) |
+| find, median / 95th percentile | 13.08 / 31.3 ms (load 10 to 18) | 7.8 / 16.8 ms |
+| Things (rows: title, slug) | 5,249: 279, 4,970 | 5,249: 399, 4,850 |
+| Rows with words of their own | 2,040 | 2,186 |
+| Bytes of words in a Soul's copy | 93,927 | 103,664 |
+| The copy on disk | 11,716,400 bytes | 11,759,551 bytes |
+
+"By use" and "incidental" together: 17 of 20. On a second local Eden seeded apart, with the about batch only, every op
+of all 25 files was `ready` on a dry run (861 of 861), applied, and `already` on a dry run after. (The Seaside Resort file
+was then cut to its 24 ops; each was `already`.) There `names check` on each file reports no error, and with no
+file only the 8 errors of the about batch's arcade titles ("Old Town North Arcade 1" and the like, rule 1: a batch
+never replaces the creator's own title, so this folder cannot fix them). In every district with a file, `names todo
+--in <district> --scale thing` lists no label shared by two things in one place (tier 3: 0); what it lists are
+things left with their kind's name (tier 2).
+
 ## Not here
 
 - The 8 `Old Town North/South Arcade 1-4` titles are five words (rule 1, an error in `names check` with no file).
   They are the about batch's words, which a later batch keeps (`changed-since`), so they change there or in the
   template.
-- The rest of Eden's things: souls#6573. soul.game: souls#6572, with the owner's yes.
+- The Resort Marina's sailboats and the houses' repeated furniture keep their kind's names (second sitting, above).
+  The West River's shore is still to name. soul.game: souls#6572, with the owner's yes.

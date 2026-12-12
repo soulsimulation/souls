@@ -367,9 +367,9 @@ test('receipt evidence hashes change when returned log contents change', t => {
   assert.notEqual(before.evidence[path], after.evidence[path]);
 });
 test('the fixed release contract includes every package/server/web/harness step', () => {
-  for (const s of ['V3-packages', 'V3-harness', 'V3-bundle', 'V4-web']) assert.ok(REQUIRED_STEPS.includes(s));
+  for (const s of ['V3-packages', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web']) assert.ok(REQUIRED_STEPS.includes(s));
   assert.ok(!REQUIRED_STEPS.includes('V5-server-full'), 'the old server suite left with apps/server (#2839)');
-  assert.ok(!REQUIRED_STEPS.some(s => s === 'V3-walk' || s.startsWith('V6-') || s.startsWith('V8-')), 'the old-engine walk audit, e2es and history boot left with apps/server (#7135)');
+  assert.ok(!REQUIRED_STEPS.some(s => s.startsWith('V6-') || s.startsWith('V8-')), 'the old-engine e2es and history boot left with apps/server (#7135)');
 });
 
 // ── Baseline cache (MODAL-POLICY rule 1): fake Modal runs in a throwaway git repository ────────────────────────────

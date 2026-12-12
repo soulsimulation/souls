@@ -3,15 +3,18 @@
 // `worldd seed` (one Soul, and its tokens set aside for the directory, so the world starts with none), and starting it
 // is `worldd serve` and `gatewayd` on this machine's address. Never installed.
 //
-//   node stand-in.mjs create <machine folder> <world name>     the directory's records of one create → `<request> <lineage>`
+//   node stand-in.mjs create <machine folder> <world name> <records file>
+//        the directory's records of one create, written to <records file> (the directory's side, never the machine's
+//        folder: the machine holds no copy of the directory's store, #7105), and the template on the machine
+//        → `<request> <lineage>`
 //   node stand-in.mjs serve <machine folder> <bin folder> <address> <host port> <gateway port> <seed facts> <entries> <key file>
-//   node stand-in.mjs call <address:port> <key file> <verb> <json>   the directory's call; `"@file:<path>"` is that file's text
+//   node stand-in.mjs call <address:port> <key file> <verb> <json>   the directory's call; `"@file:<path>"` is that file's
+//        text, `"@json:<path>"` its JSON
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { directoryStore } from '../place-created-world.mjs';
 import { server, verbs } from './host.mjs';
 
 const [mode, ...args] = process.argv.slice(2);
@@ -30,15 +33,14 @@ const configOf = (dir, port, build) => ({ format: 'souls/placement/1', build, wo
   routesOut: join(dir, 'routes-out'), portFirst: port, portLast: port, directory: 'http://localhost:7310', originUpstream: 'http://localhost:7320' });
 
 if (mode === 'create') {
-  // What the directory has written when it asks for a placement: the create, the name's record, the list's row.
-  const [dir, name] = args, request = hex(32), lineage = hex(16), zone = hex(16), creator = `${hex(16)}:0`, template = 'stand-in';
-  const store = join(dir, 'w', 'directory');
+  // What the directory sends with its request for a placement (directoryd's create, #7105): the create, the name's
+  // record and the list row's four fields.
+  const [dir, name, file] = args, request = hex(32), lineage = hex(16), zone = hex(16), creator = `${hex(16)}:0`, template = 'stand-in';
   const row = { name, label: 'Stand-in', template, lineage, zone: `${zone}:0`, creator, ready: false };
-  await json(join(store, 'world-create', request), { request, row, ask: { name, label: row.label, template, creator } });
-  await json(join(store, 'world-list'), { worlds: [row] });
-  await mkdir(join(store, 'world-name'), { recursive: true });
-  await writeFile(join(store, 'world-name', name), cbor(new Map([[1, Buffer.from(name)], [2, Buffer.from(lineage, 'hex')],
-    [3, [Buffer.from(zone, 'hex'), 0]], [4, [Buffer.from(creator.split(':')[0], 'hex'), 0]], [5, Buffer.from(zone, 'hex')]])));
+  await json(file, { intent: { request, row, ask: { name, label: row.label, template, creator } },
+    name: cbor(new Map([[1, Buffer.from(name)], [2, Buffer.from(lineage, 'hex')], [3, [Buffer.from(zone, 'hex'), 0]],
+      [4, [Buffer.from(creator.split(':')[0], 'hex'), 0]], [5, Buffer.from(zone, 'hex')]])).toString('hex'),
+    row: { name, lineage, zone: row.zone, creator } });
   await mkdir(join(dir, 'templates', template), { recursive: true });
   await writeFile(join(dir, 'templates', template, 'template'), cbor(new Map([[1, Buffer.from(template)], [2, Buffer.from(zone, 'hex')],
     [3, [Buffer.from(zone, 'hex'), 0]], [4, Buffer.alloc(34)]])));
@@ -65,7 +67,6 @@ if (mode === 'create') {
   };
   let placing;
   const placeOptions = {
-    store: directoryStore(config, {}),
     asSouls: async (step, request) => {
       const p = await phase(request), folder = join(config.worldsRoot, 'worlds', p.instance);
       placing = p;
@@ -88,19 +89,25 @@ if (mode === 'create') {
       const sock = join(dir, 'w.sock');
       const world = child(join(bin, 'worldd'), ['serve', '--dir', folder, '--socket', sock]);
       await until('worldd', world, () => existsSync(sock));
-      const gateway = child(join(bin, 'gatewayd'), ['--listen', `${address}:${placing.port}`, '--world', sock, '--tokens', join(folder, 'tokens'),
+      // #7348: on a machine of a machines list (SOULS_MACHINES, SOULS_MACHINE), as place-world.sh writes it: loopback,
+      // and this machine's listed address for the listed machines alone.
+      const { SOULS_MACHINES: list, SOULS_MACHINE: machine } = process.env;
+      const listen = list && machine ? ['--listen', `127.0.0.1:${placing.port}`, '--machines', list, '--machine', machine] : ['--listen', `${address}:${placing.port}`];
+      const gateway = child(join(bin, 'gatewayd'), [...listen, '--world', sock, '--tokens', join(folder, 'tokens'),
         '--build', `1220${'0'.repeat(64)}`, '--entries', join(folder, 'entries')]);
-      await until('gatewayd', gateway, () => gateway.log().includes(`listening ${address}:${placing.port}`));
+      const ready = list && machine ? `listening on ${address}:${placing.port} for the listed machines` : `listening ${address}:${placing.port}`;
+      await until('gatewayd', gateway, () => gateway.log().includes(ready));
     },
   };
-  const agent = verbs(config, { placeOptions, archiveOptions: { getState: async () => null }, facts: async () => 'machine-facts/1 stand-in\n' });
+  const agent = verbs(config, { kind: async () => 'none', placeOptions, archiveOptions: { getState: async () => null }, facts: async () => 'machine-facts/1 stand-in\n' });
   const http = server(agent, { key: readFileSync(keyFile, 'utf8').trim() });
   const stop = () => { for (const c of children) c.kill('SIGTERM'); http.close(); process.exit(0); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
   http.listen(Number(hostPort), address, () => console.log(`host: listening ${address}:${hostPort}`));
 } else if (mode === 'call') {
   const [at, keyFile, verb, body] = args;
-  const value = JSON.parse(body, (k, v) => (typeof v === 'string' && v.startsWith('@file:') ? readFileSync(v.slice(6), 'utf8') : v));
+  const value = JSON.parse(body, (k, v) => (typeof v !== 'string' ? v : v.startsWith('@file:') ? readFileSync(v.slice(6), 'utf8')
+    : v.startsWith('@json:') ? JSON.parse(readFileSync(v.slice(6), 'utf8')) : v));
   const res = await fetch(`http://${at}/v1/${verb}`, { method: 'POST', body: JSON.stringify(value),
     headers: { authorization: `Bearer ${readFileSync(keyFile, 'utf8').trim()}`, 'content-type': 'application/json' } });
   console.log(await res.text().then(t => t.trim()));

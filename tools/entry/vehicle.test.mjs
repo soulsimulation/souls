@@ -36,22 +36,30 @@ test('A1: a vehicle that leaves out what Engine v2 needs is refused, at the fiel
   e = copy(bike); e.vehicle.steer = 'ride'; refused(e, 'vehicle.steer');
   e = copy(bike); e.vehicle.top_speed = 3; refused(e, 'vehicle.top_speed', 'unknown key');
   e = copy(bike); e.vehicle.speed_mm_s = 5.5; refused(e, 'vehicle.speed_mm_s', 'floating-point');
-  e = copy(bike); e.ride = load('content/kinds/vehicles/sailboat.json').ride; refused(e, 'ride', 'not both');
+  e = copy(bike); e.ride = load('content/kinds/rides/cable_car.json').ride; refused(e, 'ride', 'not both');
 });
 
-test('A2: a copy of a sailboat validates as a ride with a set trip, and it has dismount cases', () => {
-  const e = copy(load('content/kinds/vehicles/sailboat.json'));
+test('A2: a copy of a cable car validates as a ride with a set trip', () => {
+  const e = copy(load('content/kinds/rides/cable_car.json'));
   assert.deepEqual(F.validateEntry(e), []);
   assert.equal(e.vehicle, undefined);
-  assert.deepEqual(e.ride.stops, ['west_landing', 'east_landing']);
+  assert.deepEqual(e.ride.stops, ['valley_station', 'mountain_station']);
   assert.equal(e.ride.returns, true);
-  assert.ok(cases.dismount.some(c => c.entry.endsWith('sailboat.json')));
-  let x = copy(e); x.ride.stops = ['west_landing']; refused(x, 'ride.stops', 'two or more');
-  x = copy(e); x.ride.stops = ['west_landing', 'port']; refused(x, 'ride.stops.1', 'stand');
+  let x = copy(e); x.ride.stops = ['valley_station']; refused(x, 'ride.stops', 'two or more');
+  x = copy(e); x.ride.stops = ['valley_station', 'red_cabin']; refused(x, 'ride.stops.1', 'stand');
   x = copy(e); x.ride.seats = ['dock']; refused(x, 'ride.seats.0');
   x = copy(e); x.ride.returns = 'yes'; refused(x, 'ride.returns');
   x = copy(e); x.ride.start = 'nothing'; refused(x, 'ride.start');
-  x = copy(e); x.forms.sail.starts = 'timer'; x.forms.sail.who = 'world'; refused(x, 'ride.start');
+  x = copy(e); x.forms.ride.starts = 'timer'; x.forms.ride.who = 'world'; refused(x, 'ride.start');
+});
+
+test('A2b: the sailboat is a vehicle on deep water, steered from its helm at the tiller (#7376), with dismount cases', () => {
+  const e = load('content/kinds/vehicles/sailboat.json');
+  assert.deepEqual(F.validateEntry(e), []);
+  assert.equal(e.ride, undefined);
+  assert.deepEqual(e.vehicle, {drive: 'helm', steer: 'steer', speed_mm_s: 2000, ground: 'deep_water'});
+  assert.equal(e.forms.steer.steps[0].at, 'tiller');
+  assert.ok(cases.dismount.some(c => c.entry.endsWith('sailboat.json')));
 });
 
 test('A3: getting off where the rider could not stand or swim, or while moving, is refused by the cases, by name', () => {

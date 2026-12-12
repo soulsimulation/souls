@@ -14,7 +14,8 @@
 //!   `timed` as its three numbers), links by the entry's link names with their far ends (the actor's own Soul stated
 //!   as the actor's body, so `end: actor` reads the actor), slots by name with their occupants: a body a seat holds
 //!   (B3's table) and the tree's children in that slot.
-//! - **The actor**: its body, with its family's hands, each its occupant or null; a two-handed thing fills a second.
+//! - **The actor**: its body, with its family's hands, each its occupant or null; a two-handed thing fills a second;
+//!   and, held in a seat, the posture it holds it in (`fields.posture`: `sit`, `lie` or `stand`, its stance, #7274).
 //!
 //! `within_reach` is not decided here: commit comes before the form's own walk, and reach is measured by the world's
 //! move at its start, from the body's edge (C22, `out-of-reach` by name). The other needs are decided as the form
@@ -64,6 +65,16 @@ fn key(id: Id) -> String {
 
 fn plain(kind: &str) -> &str {
     kind.split_once('@').map_or(kind, |(p, _)| p)
+}
+
+/// The kind a form's link is named by: its entry's (#7616), as its link effect names it and who-may reads it
+/// (`sim::forms::may`), so a thing that borrows an entry holds the links that entry's forms made; the node's own kind
+/// only for an entry that names none.
+fn link_kind<'a>(entry: &'a Value, node_kind: &'a str) -> &'a str {
+    entry
+        .get("kind")
+        .and_then(Value::str)
+        .unwrap_or_else(|| plain(node_kind))
 }
 
 fn int(v: &Cbor) -> Option<i128> {
@@ -116,6 +127,9 @@ struct State<'a> {
     soul: Option<Id>,
     now: Micros,
     nodes: BTreeMap<String, Value>,
+    /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
+    /// them as it reads the world's entries.
+    defined: BTreeMap<String, Value>,
 }
 
 impl State<'_> {
@@ -141,6 +155,15 @@ impl State<'_> {
         if let Some(out) = self.record(id) {
             self.nodes.insert(k, Value::Obj(out));
         }
+        if let Some(n) = self.tree.handle(id).and_then(|h| self.tree.node(h)) {
+            let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
+            if self.entry(&kind).is_none()
+                && !self.defined.contains_key(&kind)
+                && let Some(e) = replica::kinds::defined::entry_named(self.tree, n.kind().as_str())
+            {
+                self.defined.insert(kind, e);
+            }
+        }
     }
 
     /// Node `id` as `{kind, fields, links, slots}`; `None` for a node not in the tree.
@@ -149,7 +172,15 @@ impl State<'_> {
         // The entry the node goes by (#3980): one it borrows (field 27) names its fields, else its kind's.
         let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
         let mut out = vec![("kind".to_owned(), Value::s(&kind))];
-        if let Some(entry) = self.entry(&kind) {
+        // A kind the world defines is read from its record as the world holds it (#7636), as `acts::entry_in` does.
+        let entry = self
+            .entry(&kind)
+            .map(std::borrow::Cow::Borrowed)
+            .or_else(|| {
+                replica::kinds::defined::entry_named(self.tree, n.kind().as_str())
+                    .map(std::borrow::Cow::Owned)
+            });
+        if let Some(entry) = entry {
             let stored = n.fields();
             let mut fields = Vec::new();
             for (name, def) in entry.get("state").and_then(Value::obj).unwrap_or(&[]) {
@@ -264,6 +295,25 @@ impl State<'_> {
             .record(self.body)
             .unwrap_or_else(|| vec![("kind".into(), Value::s("souls:body"))]);
         out.push(("hands".into(), Value::Obj(hands)));
+        // A body a seat holds: the posture it holds it in, its `posture` field, so the rules give it its own seat only
+        // for the posture a form asks (#7274, `sim::forms`).
+        if let Some(stance) = self.bodies.and_then(|b| b.slots.stance(self.body)) {
+            let word = match stance {
+                sim::controller::Stance::Stand => "stand",
+                sim::controller::Stance::Sit => "sit",
+                sim::controller::Stance::Lie => "lie",
+            };
+            match out.iter_mut().find(|(k, _)| k == "fields") {
+                Some((_, Value::Obj(fields))) => {
+                    fields.retain(|(k, _)| k != "posture");
+                    fields.push(("posture".into(), Value::s(word)));
+                }
+                _ => out.push((
+                    "fields".into(),
+                    Value::Obj(vec![("posture".into(), Value::s(word))]),
+                )),
+            }
+        }
         self.nodes.insert(key(self.body), Value::Obj(out));
         things
     }
@@ -331,6 +381,7 @@ pub fn check(
         soul,
         now,
         nodes: BTreeMap::new(),
+        defined: BTreeMap::new(),
     };
     let held = s.actor();
     s.add(node);
@@ -377,7 +428,7 @@ pub fn check(
             && let Some(link) = n.get("link").and_then(Value::str)
             && let Some(k) = tree.handle(node).and_then(|h| tree.node(h))
         {
-            let ty = replica::audience::link_type(plain(k.kind().as_str()), link);
+            let ty = replica::audience::link_type(link_kind(entry, k.kind().as_str()), link);
             let far = tree
                 .links_at(node)
                 .iter()
@@ -436,7 +487,7 @@ pub fn check(
         if let Some(k) = n.get("kind").and_then(Value::str)
             && k != this_kind
             && !by_kind.iter().any(|(x, _)| x == k)
-            && let Some(e) = kinds.get(k)
+            && let Some(e) = kinds.get(k).or_else(|| s.defined.get(k))
         {
             by_kind.push((k.to_owned(), e.clone()));
         }
@@ -502,6 +553,35 @@ pub fn check(
         detail.push(' ');
         detail.push_str(&d.to_json());
     }
+    // A body a seat holds is in the posture the hold keeps it in (its `posture`, stated above, #7274). A need of the
+    // body's own posture that this one does not meet is the hold's to answer, as the hold refuses the legs of a move
+    // not made from a seat (#4143): `resource-held`, naming what holds it and what frees it (#7192), not the posture.
+    let own_posture = |n: &Value| {
+        n.get("need").and_then(Value::str) == Some("state")
+            && n.get("field").and_then(Value::str) == Some("posture")
+            && n.get("of").is_none()
+            && n.get("link").is_none()
+    };
+    if name == "field_differs"
+        && node == body
+        && i.and_then(|i| needs.get(i)).is_some_and(own_posture)
+        && let Some(slots) = bodies.map(|b| &b.slots)
+        && let Some(thing) = slots.held_by(body)
+    {
+        let held = match slots.stance(body) {
+            Some(sim::controller::Stance::Lie) => "lying",
+            Some(sim::controller::Stance::Stand) => "standing",
+            _ => "sitting",
+        };
+        return Err(Refusal {
+            name: "resource-held",
+            detail: format!(
+                "{} is held {held} by {} ({detail}); try again once that ends: a rise ends it",
+                replica::world_model::show(body),
+                replica::world_model::show(thing)
+            ),
+        });
+    }
     Err(Refusal { name, detail })
 }
 
@@ -555,4 +635,23 @@ pub fn hand_reach(
             .to_json()
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #7616: a state need read through a link names the link by the entry's kind, so a thing of another namespace
+    /// that borrows the entry finds the links the entry's forms made.
+    #[test]
+    fn a_link_is_named_by_the_entrys_kind() {
+        let entry = replica::rules::json::parse(r#"{"kind": "lib:board"}"#).unwrap();
+        assert_eq!(link_kind(&entry, "own:stand@2"), "lib:board");
+        assert_eq!(
+            replica::audience::link_type(link_kind(&entry, "own:stand@2"), "white"),
+            replica::audience::link_type("lib:board", "white")
+        );
+        let none = replica::rules::json::parse("{}").unwrap();
+        assert_eq!(link_kind(&none, "own:stand@2"), "own:stand");
+    }
 }

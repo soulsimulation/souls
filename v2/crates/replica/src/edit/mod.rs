@@ -457,7 +457,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             }
             Ok(())
         };
-        let admits = |parent: &str, child: &str, slot: Option<u64>| -> Result<(), Refused> {
+        // Names the parent and the child it judged (#7581): an id, or a name the edit places.
+        let admits = |(parent, at): (&str, Ref),
+                      (child, of): (&str, Ref),
+                      slot: Option<u64>|
+         -> Result<(), Refused> {
             let (Some(pk), Some(ck)) = (kinds.get(parent), kinds.get(child)) else {
                 return refuse(here, "edit.kind-unknown", format!("{parent} or {child}"));
             };
@@ -472,9 +476,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     here,
                     "edit.child-not-admitted",
                     format!(
-                        "{} does not admit {} (slot {slot:?})",
+                        "{} ({}) does not admit {} ({}) (slot {slot:?})",
                         plain(parent),
-                        plain(child)
+                        ref_text(at),
+                        plain(child),
+                        ref_text(of)
                     ),
                 )
             }
@@ -517,7 +523,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 let (pk, _) = named(*parent)?;
                 // A definition sits at the root, which `define` checked; nothing else admits one.
                 if !defined::is_definition(k) {
-                    admits(&pk, k, at.slot)?;
+                    admits((&pk, *parent), (k, Ref::New(*name)), at.slot)?;
                 }
                 for (f, v) in initial_fields {
                     if let Err(why) = crate::who_may::check_mark(*f, v) {
@@ -557,7 +563,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, "edit.root", "the zone's root does not move");
                 };
                 let (pk, _) = named(parent)?;
-                admits(&pk, &k, at.slot)?;
+                admits((&pk, parent), (&k, *node), at.slot)?;
                 if let Ref::Node(id) = node {
                     reads.push((i, *id));
                 }
@@ -1122,7 +1128,7 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
                 "the definition is its souls-entry/1 record, as bytes".into(),
             ));
         };
-        let d = defined::read(sent, &|ns| boot.contains(ns)).map_err(|(n, d)| no(n, d))?;
+        let d = defined::read_new(sent, &|ns| boot.contains(ns)).map_err(|(n, d)| no(n, d))?;
         if fields
             .keys()
             .any(|k| ![defined::NAME, defined::ENTRY].contains(k))
@@ -1326,6 +1332,14 @@ impl Unsafe {
             name: self.name,
             detail: self.text(),
         }
+    }
+}
+
+/// A node an edit names, in a refusal: its id, or the name the edit places it by.
+fn ref_text(r: Ref) -> String {
+    match r {
+        Ref::Node(id) => crate::world_model::show(id),
+        Ref::New(n) => format!("name {n}"),
     }
 }
 

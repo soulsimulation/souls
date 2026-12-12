@@ -3189,6 +3189,191 @@ fn a_stretch_waits_for_what_the_world_has_handed_and_no_two_parts_share_a_span()
     );
 }
 
+/// #6893: a half second the world has handed all of is cut as soon as the stream is told so, not SETTLE_US of clock
+/// later. Cut on the clock (`now - SETTLE_US`), a half second with no record after it waited ~100 ms more than one
+/// cut by its next record, and that swing of a part's lag, on a page's 250 ms poll, gave parts 750 ms apart.
+#[test]
+fn a_half_second_handed_whole_is_cut_without_waiting_for_the_clock() {
+    let h = header();
+    let d = scratch("handed-cut");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: None,
+            names: None,
+            clock_seed: Some(mapping),
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let thing = Id::new(Scope([59; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            w3e_create(&h, 1, thing, h.zone, Audience::Everyone),
+        ],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    let quiet = |out: &PublicWriter<_>| {
+        Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap())
+            .unwrap()
+            .quiet_until
+    };
+    let set = |seq: u64, at: i64, to: u64| {
+        let mut e = w3e_effect(
+            seq,
+            thing,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: thing,
+                    field: 40,
+                    to: Value::Uint(to),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+        );
+        e.envelope.at = at;
+        w3e_packet(&h, vec![e])
+    };
+    let a = set(2, 5_000_000, 7);
+    actual.apply_bytes(&a).unwrap();
+    out.push(1, &a).unwrap();
+    // The world has handed up to 5.52 s; the clock reads 5.53 s, under SETTLE_US past the half second's end.
+    out.reached(5_520_000);
+    out.idle(real + 5_530_000).unwrap();
+    assert_eq!(
+        out.public_player().next(),
+        2,
+        "the half second [5.0, 5.5) s is cut once the world has handed past its end"
+    );
+    assert!(
+        quiet(&out).is_none_or(|q| q <= 5_520_000),
+        "never called still past what was handed"
+    );
+    assert_eq!(
+        out.public_player().state(),
+        &project(&h, &actual.tree().to_state()).unwrap()
+    );
+}
+
+/// #6893 review: a timer fires in the first tick at or after its due time and its entry keeps that time, so the tick at
+/// 5.50 s writes an entry at 5.499 s. What the tick at 5.45 s said it handed ([`crate::answers::handed_after`]) must
+/// not let the half second [5.0, 5.5) s be cut before that entry is in hand: it goes into its own half second's one
+/// part. (Said as the tick's end, 5.50 s, the half second was cut first and the entry made a second part for its span.)
+#[test]
+fn a_timer_entry_of_the_next_tick_lands_in_its_own_half_seconds_part() {
+    let h = header();
+    let d = scratch("handed-timer");
+    let views = d.join("views");
+    let real = 1_000_000_000_000;
+    let mapping = Mapping::new(0, real, 1, 1).unwrap();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: None,
+            names: None,
+            clock_seed: Some(mapping),
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let thing = Id::new(Scope([59; 16]), 1).unwrap();
+    let first = w3e_packet(
+        &h,
+        vec![
+            w3e_effect(
+                0,
+                h.zone,
+                Audience::Everyone,
+                Body::Time(vec![TimeEffect::Mapping(mapping)]),
+            ),
+            w3e_create(&h, 1, thing, h.zone, Audience::Everyone),
+        ],
+    );
+    actual.apply_bytes(&first).unwrap();
+    out.push(0, &first).unwrap();
+    out.flush().unwrap();
+    let set = |seq: u64, at: i64, to: u64| {
+        let mut e = w3e_effect(
+            seq,
+            thing,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: thing,
+                    field: 40,
+                    to: Value::Uint(to),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+        );
+        e.envelope.at = at;
+        w3e_packet(&h, vec![e])
+    };
+    use crate::answers::handed_after;
+    const TICK: i64 = 50_000;
+    let a = set(2, 5_000_000, 7);
+    actual.apply_bytes(&a).unwrap();
+    out.push(1, &a).unwrap();
+    // The tick at 5.45 s, nothing in it: what it handed, with the clock a little into the next tick.
+    out.reached(handed_after(5_450_000));
+    out.idle(real + 5_450_000 + TICK + 5_000).unwrap();
+    // The tick at 5.50 s: a timer due at 5.499 s fires in it, its entry at its due time.
+    let b = set(3, 5_499_000, 8);
+    actual.apply_bytes(&b).unwrap();
+    out.push(2, &b).unwrap();
+    out.reached(handed_after(5_500_000));
+    out.idle(real + 5_500_000 + TICK + 5_000).unwrap();
+    let spans: Vec<(i64, i64)> = (1..out.public_player().next())
+        .map(|n| {
+            let sp = StreamPart::read(&fs::read(out.generation_dir().join(n.to_string())).unwrap())
+                .unwrap();
+            (sp.from, sp.to)
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        vec![(5_000_000, 5_500_000)],
+        "one part for [5.0, 5.5) s, the timer's entry in it"
+    );
+    assert_eq!(
+        out.public_player().state(),
+        &project(&h, &actual.tree().to_state()).unwrap()
+    );
+}
+
 /// #6893 review: after a start the world has said nothing yet, and the log's catch-up records are queued. Until it
 /// says how far it handed, an idle cuts nothing and calls nothing still past what the recovered stream holds, so a
 /// half second whose records are still being caught up is not cut early (two parts for one span).
@@ -3908,6 +4093,110 @@ fn i3948_a_closed_containers_contents_stay_out_of_the_public_stream_until_taken_
     let again = open(initial);
     assert_eq!(again.player.state(), &state);
     assert!(again.hides && !i3948_holds(&again.player, hidden));
+}
+
+#[test]
+/// #7471: what a thing in a closed container holds is kept out with it. A holder with a thing in hand goes into the
+/// crate: an entry about the held thing is not published, as the holder's is not. Taken out again, with what it holds,
+/// entries about the held thing are published as usual.
+fn i7471_what_a_hidden_thing_holds_stays_out_of_the_public_stream() {
+    let h = header();
+    let d = scratch("i7471-held");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let id = |n| Id::new(Scope([0x74; 16]), n).unwrap();
+    let (crate_, holder, held) = (id(1), id(2), id(3));
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let built = w3e_packet(
+        &h,
+        vec![
+            i3948_create(&h, 0, crate_, h.zone, 5),
+            i3948_create(&h, 1, holder, h.zone, 3),
+            i3948_create(&h, 2, held, holder, 3),
+        ],
+    );
+    actual.apply_bytes(&built).unwrap();
+    let mut out = PublicWriter::open_hiding(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        },
+        &store,
+        i3948_closed(&h),
+    )
+    .unwrap();
+    out.generation_parts = 16;
+    let gen0 = out.generation_dir();
+    let mut part = |out: &mut PublicWriter<_>, record: u64, number: u64, effects: Vec<Effect>| {
+        let p = w3e_packet(&h, effects);
+        actual.apply_bytes(&p).unwrap();
+        out.push(record, &p).unwrap();
+        out.flush().unwrap();
+        fs::read(gen0.join(number.to_string())).ok()
+    };
+    // A part's entries, not its rows (which may name what leaves the public state).
+    let entries = |b: &[u8]| StreamPart::read(b).unwrap().part;
+    // In the open: the held thing's entry is published.
+    let p0 = part(&mut out, 0, 0, vec![i3948_set(3, held, 1)]).unwrap();
+    assert!(i3948_names(&entries(&p0), held), "in the open, published");
+    // The holder goes into the crate, the thing in its hand.
+    let x1 = Id::new(Scope([0x75; 16]), 1).unwrap();
+    let p1 = part(&mut out, 1, 1, i3948_move(&h, 4, holder, crate_, x1));
+    assert!(p1.is_none_or(|b| {
+        let e = entries(&b);
+        !i3948_names(&e, holder) && !i3948_names(&e, held)
+    }));
+    assert!(!i3948_holds(&out.player, holder) && !i3948_holds(&out.player, held));
+    // An entry about the held thing while hidden: not published.
+    let n = out.player.next();
+    let p2 = part(&mut out, 2, n, vec![i3948_set(6, held, 2)]);
+    assert!(
+        p2.is_none_or(|b| !i3948_names(&entries(&b), held)),
+        "what a hidden thing holds is kept out with it"
+    );
+    // A take-out whose arrive is refused: back in the crate, so what it holds stays out.
+    let x3 = Id::new(Scope([0x75; 16]), 3).unwrap();
+    let mut out_and_back = i3948_move(&h, 7, holder, h.zone, x3);
+    out_and_back.truncate(1);
+    let mut back = w3e_effect(
+        8,
+        crate_,
+        Audience::Everyone,
+        Body::Transfer(replica::effects::TransferRec::Return {
+            transfer: x3,
+            reason: replica::encode::Name::new("souls:refused").unwrap(),
+        }),
+    );
+    back.envelope.actor = Actor::World;
+    out_and_back.push(back);
+    let n = out.player.next();
+    part(&mut out, 3, n, out_and_back);
+    assert!(
+        !i3948_holds(&out.player, holder) && !i3948_holds(&out.player, held),
+        "back in the crate"
+    );
+    let n = out.player.next();
+    let p3 = part(&mut out, 4, n, vec![i3948_set(9, held, 4)]);
+    assert!(
+        p3.is_none_or(|b| !i3948_names(&entries(&b), held)),
+        "a refused take-out stays private"
+    );
+    // Out again, with what it holds: public from then on.
+    let x2 = Id::new(Scope([0x75; 16]), 2).unwrap();
+    let n = out.player.next();
+    part(&mut out, 5, n, i3948_move(&h, 10, holder, h.zone, x2)).unwrap();
+    assert!(i3948_holds(&out.player, holder) && i3948_holds(&out.player, held));
+    let n = out.player.next();
+    let p4 = part(&mut out, 6, n, vec![i3948_set(12, held, 3)]).unwrap();
+    assert!(i3948_names(&entries(&p4), held), "out again, published");
 }
 
 /// #3948 with #4192's cuts by rows: a thing put into a closed container in the same cut as a public change leaves the

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The control side of .github/workflows/timed-run.yml (#1943): a timed run (the scripted Soul eval, its load mode, a bench) on
+// The control side of .github/workflows/timed-run.yml (#1943): a timed run (the walk gate, the scripted Soul eval, a bench) on
 // a `souls-timed` self-hosted runner, each pinned to cores of its own. #1970 adds the eval's load mode (the capacity
 // bench's client load, the meetup workload and the slopes walkers profile went with the old engine, #6562); for the split
 // commands the world under test runs on
@@ -14,7 +14,7 @@
 // wide runs: the split commands with a core plan; viewer arms above 2,000 run there only. It and the narrow
 // instances share CPUs, so the start gate is the soft mutex between them (docs/testing.md, "Wide runner").
 // `v2-bench` runs an Engine v2 bench (a [[bin]] of the ref's v2/tools/bench/Cargo.toml) in release from v2/, `repeats`
-// times, on the runner's own cores; its stdout goes to the job summary. The Rust toolchain the ref's
+// times, on the runner's own cores as walk does; its stdout goes to the job summary. The Rust toolchain the ref's
 // v2/rust-toolchain.toml pins is installed in the per-run directory by the workflow. `--prep <name>` (#3185) first writes
 // named inputs into the per-run directory with the ref's own code, untimed; the bench's args name them `@<output>`.
 //
@@ -35,14 +35,14 @@ import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REF_ALLOWED, checkoutRef, scrub } from './capacity-qualify.mjs';
 
-export const COMMANDS = ['eval-scripted', 'eval-load', 'viewers', 'clip', 'page', 'v2-bench'];
+export const COMMANDS = ['walk', 'eval-scripted', 'viewers', 'clip', 'v2-bench'];
 /** Proof clip kits live here in the workflow's commit; each holds kit.json ({template, eden?, viewport?, localStorage?}) and steps.mjs. */
 export const CLIP_KITS = 'tools/proof/clips';
 /** The runner sets: `souls-timed` for everything; `souls-wide` (D5, #2505), one instance on the cores of four souls-timed
  *  ones, for the gates' wide runs. */
 export const RUNNERS = ['souls-timed', 'souls-wide'];
 /** #1970: the commands whose world runs on two of the runner's physical cores and whose load generator on the other two. */
-export const SPLIT = ['eval-load', 'viewers', 'page'];
+export const SPLIT = ['viewers'];
 /** D5: what may run on `souls-wide`: the split commands (with a core plan). */
 export const WIDE = [...SPLIT];
 /** D5: viewer arms above this run on `souls-wide` only (the driver needs about 0.18 cores per 1,000 viewers, #2512). */
@@ -53,25 +53,22 @@ export const LOAD_GATE = 0.25;      // mean busy fraction of the runner's own co
 export const WIDE_MAX_GATE = 0.5;
 export const SETTLE_WAIT_S = 300;
 export const SAMPLE_S = 5;
+// #7805: the walk gate on the new engine walks each committed template (v2/tools/walk-gate/walk.mjs `templates`).
+const WALK_TEMPLATES = ['conference-rehearsal', 'eden-2026', 'eden-district', 'empty', 'hello-hamlet', 'littlemartians-garden', 'littlemartians-two', 'mars-camp', 'mars-two', 'party-rehearsal', 'pond-village', 'shared-camp-meal', 'unified-mars-live-proof-20261027'];
 const list = (re, max) => (v) => { const xs = v.split(','); return xs.length <= max && xs.every((x) => re.test(x)) && new Set(xs).size === xs.length; };
 const int = (lo, hi) => (v) => /^[1-9]\d{0,3}$/.test(v) && Number(v) >= lo && Number(v) <= hi;
 const FLAG = true;   // a bare flag, no value
 /** Per command: each flag allowed in `args`, and the check its value must pass (FLAG: a bare flag). Nothing else is accepted. */
 export const ARG_ALLOW = {
+  walk: { '--template': (v) => v.split(',').every((w) => WALK_TEMPLATES.includes(w)) && new Set(v.split(',')).size === v.split(',').length },
   // --battery: a bare battery name (battery/<name>.json in the ref); --seat: the scripted owner only, never a live mind
   'eval-scripted': { '--battery': (v) => /^[a-z0-9][a-z0-9-]{0,40}$/.test(v), '--seat': (v) => v === 'scripted', '--items': (v) => /^[a-z0-9][a-z0-9-]{0,60}(,[a-z0-9][a-z0-9-]{0,60}){0,20}$/.test(v), '--warm-sec': (v) => /^[1-9]\d{0,2}$/.test(v) && Number(v) <= 600 },
-  'eval-load': { '--souls': list(/^(500|[1-4]\d\d|[1-9]\d?)$/, 6), '--raw-from': int(1, 500), '--shape': (v) => ['uniform', 'everyday', 'event'].includes(v), '--duration-sec': int(10, 3600), '--card-sec': int(5, 600), '--act-sec': int(1, 600), '--fault-every-sec': int(10, 600), '--hang-kill-sec': int(1, 600), '--profile': FLAG, '--menu-stats': FLAG, '--scan-census': FLAG },
   // #2511: 0 is the zero-viewer arm; arrivals, a burst (<n>@<s>), stays and the Souls' pacing
   // #2512: up to 10,000 viewers on --drivers processes, slow readers, a world restart mid-window, the drivers against a stub
   viewers: { '--viewers': list(/^(10000|[1-9]\d{0,3}|0)$/, 4), '--window-sec': int(10, 600), '--souls': int(1, 100), '--act-sec': int(1, 600), '--arrive-per-sec': int(1, 200),
     '--arrive-burst': (v) => /^[1-9]\d{0,3}@[1-9]\d{0,2}$/.test(v) && Number(v.split('@')[0]) <= 2000, '--dwell-sec': int(1, 3600), '--short': FLAG,
     '--drivers': int(1, 16), '--slow-readers': int(1, 500), '--restart-at': int(5, 570), '--stub': FLAG, '--stub-kb': int(1, 500) },
   clip: { '--kit': (v) => /^[a-z0-9][a-z0-9-]{0,40}$/.test(v), '--viewport': (v) => v === 'desktop' || v === 'phone' },
-  // #2554: the page with many Souls, in a real browser on the runner's GPU (tools/test-harness/page-souls.mjs)
-  // page FPS: --tiers, --cameras, --profile-at, --trace-sec, and --ab (named variants, each a page query of plain key=value pairs)
-  page: { '--souls': list(/^(500|[1-4]\d\d|[1-9]\d?)$/, 4), '--shape': (v) => v === 'event' || v === 'uniform', '--warm-sec': int(1, 120), '--measure-sec': int(5, 300), '--settle-sec': int(1, 600), '--profile-sec': int(1, 60), '--short': FLAG,
-    '--tiers': list(/^(desktop|phone)$/, 2), '--cameras': list(/^(broadcast|free)$/, 2), '--profile-at': list(/^(500|[1-4]\d\d|[1-9]\d?)$/, 4), '--trace-sec': int(1, 30),
-    '--ab': (v) => /^[a-z][a-z0-9]{0,15}=([A-Za-z][A-Za-z0-9]{0,23}=[A-Za-z0-9.]{0,12}(&[A-Za-z][A-Za-z0-9]{0,23}=[A-Za-z0-9.]{0,12}){0,3})?(;[a-z][a-z0-9]{0,15}=([A-Za-z][A-Za-z0-9]{0,23}=[A-Za-z0-9.]{0,12}(&[A-Za-z][A-Za-z0-9]{0,23}=[A-Za-z0-9.]{0,12}){0,3})?){1,3}$/.test(v) },
 };
 
 /** v2-bench: the bench crate's manifest in the ref, and what may follow `--`: plain tokens only, never shell syntax. */
@@ -165,22 +162,21 @@ export function parseInputs(env) {
 export const target = (inp) => checkoutRef(inp.ref);
 
 /** Consecutive ports each command uses from its base port. */
-export const PORT_SPAN = { 'eval-scripted': 1, 'eval-load': 1, viewers: 3, clip: 1, page: 1 };
-/** The process to run (cwd: the ref). Each command does all its repeats in one invocation. The
+export const PORT_SPAN = { walk: 1, 'eval-scripted': 1, viewers: 3, clip: 1 };
+/** The process to run for one repeat (cwd: the ref). Every command but walk does all its repeats in one invocation. The
  *  eval's load mode keeps its Soul folders (--keep-data) in the per-run directory, so the token refusal can read them. */
 export function commandLine(inp, { out, port }) {
   const r = ['--repeats', String(inp.repeats)], p = String(port);
   switch (inp.command) {
+    case 'walk': return ['v2/tools/walk-gate/walk.mjs', ...inp.args];
     case 'eval-scripted': return ['tools/playtest/eval/soul-eval.mjs', 'run', ...r, '--out', join(out, 'eval'), '--port', p, ...inp.args];
-    case 'eval-load': return ['tools/playtest/eval/soul-eval.mjs', 'load', ...r, '--out', join(out, 'eval-load'), '--port', p, '--keep-data', ...inp.args];
     case 'viewers': return ['tools/bench/capacity/viewers/viewers.mjs', ...r, '--out', join(out, 'viewers'), '--port', p, ...inp.args];   // #2308
-    case 'page': return ['tools/test-harness/page-souls.mjs', ...r, '--out', join(out, 'page'), '--port', p, ...inp.args];   // #2554
     case 'clip': throw new Error('clip runs its kit: runClip');
   }
   throw new Error(`no command line for ${inp.command}`);
 }
-/** The log of repeat k: v2-bench writes one per repeat, the others one in all. */
-export const logName = (command, k) => (command === 'v2-bench' ? `${command}-r${k}.log` : command === 'eval-scripted' ? 'eval.log' : `${command}.log`);
+/** The log of repeat k: walk writes one per repeat, the others one in all. */
+export const logName = (command, k) => (command === 'walk' || command === 'v2-bench' ? `${command}-r${k}.log` : command === 'eval-scripted' ? 'eval.log' : `${command}.log`);
 /** A clip's frame timing from its frames' presentation times (seconds) → count, span, mean fps, largest gap. */
 export function frameTiming(pts) {
   const t = pts.filter(Number.isFinite).sort((a, b) => a - b), gaps = t.slice(1).map((x, i) => x - t[i]), r3 = (x) => +x.toFixed(3);
@@ -267,14 +263,12 @@ export function soulTokens(out) {
 /** Per command, the files a timed run may publish besides timed-run.json: globs relative to out (`*` stays within one
  *  path segment). Soul folders, world data, call logs, traces and CPU profiles stay on the runner. */
 export const PUBLISH = {
+  walk: [1, 2, 3].map((k) => `walk-r${k}.log`),
   'eval-scripted': ['eval/result.json', 'eval/REPORT.md', 'eval.log'],
-  // each world's own log (why a world exited, its load levels and heap), scrubbed like every text file
-  'eval-load': ['eval-load/load-result.json', 'eval-load/LOAD.md', 'eval-load/*/server/world.log', 'eval-load.log'],
   // #2475 A3: the launcher's own log (what loaded or unloaded each world, and why), scrubbed like every text file
   viewers: ['viewers/results.json', 'viewers/REPORT.md', 'viewers/*/world.log', 'viewers/*/stall-*.json', 'viewers.log'],
   // the clip, its sidecar (scrubbed) and a still of a page that never arrived; the world's data and the Soul folders stay
   clip: ['clip/*.mp4', 'clip/*.webm', 'clip/*.json', 'clip/*.open-failed.png', 'clip.log'],
-  page: ['page/results.json', 'page/REPORT.md', 'page/*.png', 'page/*.cpuprofile', 'page/world.log', 'page.log'],
   'v2-bench': ['v2-bench-prep.log', 'v2-bench-build.log', ...[1, 2, 3].map((k) => `v2-bench-r${k}.log`)],
 };
 /** Media a timed run publishes byte for byte (never scrubbed as text). */
@@ -501,7 +495,7 @@ async function main(cmd) {
     console.log('no entries written outside the per-run directory'); return;
   }
   const inp = parseInputs(process.env), rf = arg('record');
-  if (cmd === 'inputs') { output('target', target(inp)); console.log(`inputs ok: ${inp.ref}, ${inp.command} x${inp.repeats}${inp.args.length ? ` ${inp.args.join(' ')}` : ''}${inp.cores ? `, cores world=${inp.cores.world},launcher=${inp.cores.launcher}` : ''}${inp.cell ? `, cell ${inp.cell} of base ${inp.base}` : ''} on ${inp.runner}`); return; }
+  if (cmd === 'inputs') { output('target', target(inp)); console.log(`inputs ok: ${inp.ref}, ${inp.command} x${inp.repeats}${inp.args.length ? ` ${inp.args.join(' ')}` : ''}${inp.cores ? `, cores world=${inp.cores.world},launcher=${inp.cores.launcher}` : ''} on ${inp.runner}`); return; }
   if (cmd === 'load') {   // A3: own cores and whole machine; wait a bounded time for own cores to settle, else refuse
     const own = ownCpus(), stat = () => parseProcStat(readFileSync('/proc/stat', 'utf8')), gated = true;
     if (inp.cores) console.log(`cores: plan ${JSON.stringify(splitCores(own, siblingsOf, inp.cores))}`);   // #2507: throws if it does not fit
@@ -531,7 +525,7 @@ async function main(cmd) {
       env.HOME = join(env.PER_RUN, 'home'); mkdirSync(env.HOME, { recursive: true });
       console.log(`cores: split ${split.layout} of ${split.physicalCores} physical, world ${split.world}${split.launcher ? `, launcher ${split.launcher}` : ''}, load generator ${split.load}`);
     }
-    const n = 1, runs = [];
+    const n = inp.command === 'walk' ? inp.repeats : 1, runs = [];
     for (let k = 1; k <= n; k++) {
       const argv = commandLine(inp, { out, port: await freePorts(PORT_SPAN[inp.command]) }), log = join(out, logName(inp.command, k)), t0 = Date.now();
       console.log(`${inp.command} ${k}/${n}: ${argv.join(' ')}`);

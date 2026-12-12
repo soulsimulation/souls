@@ -7,8 +7,8 @@
 # apps/server (#2839).
 # Inside: node $REMOTE_SUITE_NODE + pnpm 10.27.0, `pnpm install --frozen-lockfile` (offline from the image's cached
 # dependency layer when the lockfile matches it), then
-# tools/test-harness/one-validation.sh --skip <skip> (V7 real-Chrome walks are skipped by default: no GPU). V3-walk,
-# V6, V7-old-worlds and V8 ran the old server and left with it (#7135). The container has its own network namespace, so
+# tools/test-harness/one-validation.sh --skip <skip> (V7 real-Chrome walks are skipped by default: no GPU). V6,
+# V7-old-worlds and V8 ran the old server and left with it (#7135). The container has its own network namespace, so
 # the test ports can't collide with anything. Returns /out as a tarball that remote-suite.sh unpacks into <outDir>.
 import io
 import os
@@ -109,7 +109,7 @@ PY
 
 
 # Serial step order (one-validation.sh); merge() writes SUMMARY rows in this order. Unknown rows follow, in group order.
-ORDER = ["V1-types", "V2-build-root", "V2-build-worlds", "V3-harness", "V3-bundle", "V3-packages", "V3-mars-engine", "V3-client-cli",
+ORDER = ["V1-types", "V2-build-root", "V2-build-worlds", "V3-harness", "V3-walk", "V3-bundle", "V3-packages", "V3-mars-engine", "V3-client-cli",
          "V3-launcher-unit", "V4-web", "V4-web-baseline", "V7-new-world", "V7-camera-dpr2", "V7-god-modal"]
 # Right-sized fan-out (lane gate-cost, 2026-10-26, team/lanes/MODAL-POLICY.md rule 3). Step times of the 7696422b0 gate
 # (seconds): V3-mars-engine 421, V3-client-cli 393, V3-launcher-unit 214, V4-web 211, V3-packages 171, V1-types 70. Group a builds the web twice (prep + V2) and
@@ -120,7 +120,7 @@ GROUPS = {
     "a": ["V1-types", "V2-build-root", "V2-build-worlds", "V3-harness", "V3-bundle", "V3-packages", "V4-web", "V4-web-baseline",
           "V7-new-world", "V7-camera-dpr2", "V7-god-modal"],
     # the former groups b, c, d, e, f and w; one-validation.sh runs them in its serial order
-    "s": ["V3-mars-engine", "V3-client-cli", "V3-launcher-unit"],
+    "s": ["V3-walk", "V3-mars-engine", "V3-client-cli", "V3-launcher-unit"],
 }
 LARGE = {"a"}  # groups on the 8 CPU / 16 GB function; all others use 4 CPU / 8 GB
 assert sorted(s for g in GROUPS.values() for s in g) == sorted(ORDER)

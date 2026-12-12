@@ -65,8 +65,18 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
 - **Checkpoints:** K5 writes each checkpoint as one file, so it ships as one object, at
   `ckpt/<lineage>/<zone>/<epoch>/<token>/<record>`: the newest whose records are all landed, at most one each ten
   minutes, then the pointer `ckpt/<lineage>/<zone>/newest`, `{1: format, 2: checkpoint key, 3: its record, 4: the
-  first record of the piece the log resumes in}`, replaced on its ETag. A rebuild reads the directory record, the
-  pointer, one checkpoint and the pieces from the one holding its record, never a world's whole life.
+  first record of the piece the log resumes in, 5: the epoch of the claim that last wrote it}`, replaced on its ETag.
+  That piece is always one landed by the claim that wrote the pointer's checkpoint: the one holding the record, or the
+  one ending at it. A takeover that has landed none yet leaves the pointer in force, so a world lost again before its
+  first piece is restored from what it was restored from (#7660); it writes that pointer again at once under its own
+  epoch, which changes its ETag, so a fenced writer still running cannot replace it. A pointer written under an
+  epoch below any takeover's whose checkpoint holds a record at or past that takeover's `from` is a fenced writer's
+  (one it created after a takeover that opened with none, or put before the takeover opened), and stays so for every
+  takeover after: `fetch` skips it and reads from record 0, no takeover adopts it, and a takeover's first checkpoint
+  replaces it. That checkpoint, at or past the takeover's own `from`, replaces any pointer written under a lower epoch
+  that moved under it, fenced or not (#7696). A rebuild reads the directory record, the pointer, one checkpoint and
+  the pieces from the one holding its record, not a world's whole life, except after a skipped pointer: then it reads
+  every piece from record 0 until the takeover's first checkpoint replaces it.
 - **Two gauges** (`Mark::gauges`): seconds the oldest record not yet off the machine has waited, and its acts.
 - **The bucket is private.** Pieces, checkpoints and the pointer sit beside V3's packed objects
   ([archive.md](../archive.md)) in the same bucket and are never served.
@@ -125,5 +135,7 @@ bucket or keys.
 - **Releasing an act that cannot be undone on `landed`:** a takeover from the record's older mark rolls it back.
 - **Moving the directory record at every piece:** twice the writes, over the $2 bar.
 - **A checkpoint pointer naming a checkpoint whose records are not all landed:** a rebuild replays from a hole.
+- **A checkpoint pointer naming a piece not landed yet** (a takeover's first checkpoint, at its first record): a
+  rebuild finds no piece and is refused `restore-nothing-shipped` though every record is in the store (#7660).
 - **A plain write to a piece's name:** a stale writer could replace history; pieces are created only.
 - **A rebuild that walks every piece from record 0:** restore time grows with the world's age.

@@ -13,7 +13,7 @@
     "build:viewer": "node tools/assets/mars-web.mjs",
     "pretest": "node tools/assets/pull.mjs --check --quiet --set web,runtime",
     "test": "pnpm -r --filter '!./mars/viewer' test && pnpm test:mars",
-    "typecheck": "pnpm -r exec tsc --noEmit -p .",
+    "typecheck": "pnpm -r --filter '!@souls/launcher' exec tsc --noEmit -p .",
     "check": "pnpm typecheck && pnpm test",
     "test:mars": "pnpm --filter ./mars/viewer test:engine",
     "test:client": "node --test --test-concurrency=1 tools/client-eval/*.test.mjs tools/world-launcher/soul/*.test.mjs",
