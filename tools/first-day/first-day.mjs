@@ -15,7 +15,7 @@
 //
 //   node tools/first-day/first-day.mjs --local [--repo <checkout>] [--template worlds/templates/eden-2026.json]
 //   node tools/first-day/first-day.mjs --local --attach <world page url> --directory <directory url> [--world-home <url>]
-//   node tools/first-day/first-day.mjs --site https://soul.game --profile <signed-in browser profile folder>
+//   node tools/first-day/first-day.mjs --site https://soul.game   (in GitHub: .github/workflows/first-day.yml)
 //     [--headed] [--settle <s>] [--model <agent model>] [--judge-model <model>] [--explore all | E1,E3] [--auto] [--no-world | --world-only] [--out <dir>]
 //
 // --world-only (with --local only) walks the World path alone: one stack (the create stack), no Watch or Soul path, for
@@ -25,8 +25,11 @@
 //
 // --local starts the prod-like stack (tools/playtest/arena/new-engine/old-page.mjs, from --repo's checkout, which must
 // be built) and approves as the local test person (the page's dev sign-in name). Its World path runs on a second stack
-// (`--create`: a home page whose New world makes worlds; it has no Eden), started beside the first. --site approves through an owner's
-// already signed-in browser profile; it never types a credential, and stops when that profile is not signed in.
+// (`--create`: a home page whose New world makes worlds; it has no Eden), started beside the first. --site signs the
+// marked test person in with a one-time ticket (tools/release/test-person.mjs, as the release look does: #8027), so it
+// runs where CLERK_SECRET_KEY and SIM_FIRST_DAY_USER are, GitHub's production environment; it never asks a person to
+// sign in and keeps no signed-in profile. At the end it retires the test person's Souls named as the walk's, and
+// archives every world it made.
 // Everything goes to .local/first-day/<UTC stamp>/ (report.md, report.json, shots/, video/, agent/).
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'node:fs';
@@ -41,6 +44,7 @@ import { judgeAll } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
 import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf } from './script.mjs';
 import { ownWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
+import { setupMissing, signInByTicket, accountPost, retireNamed } from '../release/test-person.mjs';
 
 /** Why the World path is skipped (#7072), or null when it runs or was not asked for (`world` false, --no-world). A
  *  failed Soul path is no reason: the World path has its own stack and agent. A stopped run (`aborted`) and no home
@@ -197,7 +201,7 @@ export async function firstDay(opts) {
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
   const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, mode, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], paths: {}, agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
-  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null;
+  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null, retireAtEnd = null, pairCode = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, hideSignIn(JSON.stringify(e)) + '\n');
   const agents = [];
   // A naive agent of the person's, one per path: its own home (so `~/souls` is the walk's, never the tester's), its folder
@@ -262,10 +266,29 @@ export async function firstDay(opts) {
       if (world) { worldStack = startStack({ repo, template: opts.template, dir: join(out, 'stack-world'), log, create: true }); worldStack.then((x) => CLEANUP.add(x.stop), () => {}); }
       if (soulPath) { stack = await startStack({ repo, template: opts.template, dir: join(out, 'stack'), log }); CLEANUP.add(stack.stop); worldPage = stack.page; directory = stack.directory; }
     }
-    browser = await openBrowser({ out, headed, profile: target.profile ?? null });
+    browser = await openBrowser({ out, headed });
     if (!soulPath) { await walkWorld(); return finish(); }
     const page = await browser.context.newPage(), con = watchConsole(page);
     const home = target.site ? new URL('/', target.site).href : new URL('/', worldPage).href;
+    // the site's test person is signed in by ticket (#8027) before anything else, in this browser's context: every page
+    // of it is the test person's; the signed-out look is a separate fresh browser
+    if (target.site) {
+      // on a world's page, as the release look signs in (its Sign in loads the provider's script, #2516)
+      const why = await signInByTicket(page, new URL('/w/eden/', home).href, { env: opts.env ?? process.env });
+      if (why) { rep.aborted = `the test person could not be signed in by ticket: ${why}`; return finish(); }
+      retireAtEnd = async () => {
+        retireAtEnd = null;
+        const pg = await browser.context.newPage();
+        try {
+          await pg.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+          await pg.waitForFunction(() => !!window.Clerk?.loaded, null, { timeout: 30_000 }).catch(() => {});
+          rep.retired = await retireNamed((path, body) => accountPost(pg, path, body), SOUL_NAME, { code: pairCode });
+          log(`retired the walk's Souls: ${rep.retired.result} ${rep.retired.note}`);
+          if (rep.retired.result !== 'pass') rep.aborted ??= `a Soul of the walk's is still on the test person's account: ${rep.retired.note}`;
+        } finally { await pg.close().catch(() => {}); }
+      };
+      CLEANUP.add(retireNow);   // a stopped run (a signal) retires them too
+    }
     // memory M1 (#5481): on the live site, every world the run's account makes is archived at the end, also when the run
     // stops half way (a signal runs CLEANUP); a world left running holds about 1.9 GB for ever (fd-god-a, 27 Nov)
     if (target.site) {
@@ -343,9 +366,9 @@ export async function firstDay(opts) {
     st = await pageState(page);
     const baseline = new Set(st.souls.map((x) => x.id));
 
-    // sign in: locally the page's dev sign-in as the test person; on the site the profile must be signed in already
+    // sign in: locally the page's dev sign-in as the test person; on the site the ticket signed it in above
     if (!st.signedIn) {
-      if (target.site) { rep.aborted = `the browser profile is not signed in to ${target.site}: sign the test person in to that profile once, then run again`; return finish(); }
+      if (target.site) { rep.aborted = `the ticket's sign-in did not hold on ${target.site}'s world page`; return finish(); }
       page.once('dialog', (d) => d.accept(TEST_PERSON).catch(() => {}));
       await page.locator('button.account-sign-in').first().click({ timeout: 5000 }).catch(() => {});
       await page.waitForSelector('summary.account-avatar', { timeout: 15_000 }).catch(() => {});
@@ -402,6 +425,7 @@ export async function firstDay(opts) {
     });
     if (contaminated) { watching = false; closeSoul = null; rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return finish(); }
     const pairing = p.pairing ?? (p.card ? { code: p.card.code, link: null, from: 'page' } : null);
+    pairCode = pairing?.code ?? null;
     const typed = p.typed;   // the pairing adds "I approved it." when the agent's turn ends waiting for the person
     // the Soul path's numbers, once its clocks have stopped (A4: before the scripted asks)
     closeSoul = async () => {
@@ -637,10 +661,16 @@ export async function firstDay(opts) {
       // the walk's home and the `~/souls` its client made go with it; the transcripts and the hand's logs are in `out`
       try { rmSync(a.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`the walk's home stays: ${e.message}`); }
     }
+    await retireNow();
     await archiveNow();
     await browser?.close().catch(() => {});
     await stack?.stop();
     await (await worldStack?.catch(() => null))?.stop();
+  }
+
+  // the test person's Souls of the walk are retired once its agents have stopped (as the release look retires its own)
+  async function retireNow() {
+    await retireAtEnd?.().catch((e) => { rep.aborted ??= `the walk's Souls could not be retired: ${e.message}`; log(rep.aborted); });
   }
 
   async function archiveNow() {
@@ -649,6 +679,8 @@ export async function firstDay(opts) {
 
   async function finish() {
     await closeSoul?.().catch((e) => log(`the Soul path's numbers: ${e.message}`));
+    for (const a of agents) stopAgentProcesses(a.home);   // a Soul is retired only once its client has stopped
+    await retireNow();
     await archiveNow();
     // a run that stopped before the World path names it skipped, with why (#7072), never a bare "-"
     if (world && !rep.paths.world) rep.paths.world = { skipped: worldSkipped({ world, aborted: rep.aborted ?? 'the run ended early' }) };
@@ -680,9 +712,9 @@ if (isMain(import.meta.url)) {
   const pick = opt('explore');
   const explore = has('no-explore') || !pick ? [] : pick === 'all' ? EXPLORE : EXPLORE.filter((e) => pick.split(',').includes(e.id));
   const repo = resolve(opt('repo', REPO_ROOT));
-  const target = has('site') ? { site: opt('site'), profile: opt('profile') } : { attach: opt('attach'), directory: opt('directory'), worldHome: opt('world-home') };
+  const target = has('site') ? { site: opt('site') } : { attach: opt('attach'), directory: opt('directory'), worldHome: opt('world-home') };
   if (has('world-only') && !has('local')) { console.error('first-day: --world-only is for --local (one local world instead of two)'); process.exit(2); }
-  if (target.site && !target.profile) { console.error('first-day: --site needs --profile <an owner\'s signed-in browser profile folder>'); process.exit(2); }
+  if (target.site && setupMissing().length) { console.error(`first-day: --site signs the test person in by ticket and needs ${setupMissing().join(' and ')}: it runs in GitHub (gh workflow run first-day.yml --ref main), where the key is`); process.exit(2); }
   if (target.attach && !target.directory) { console.error('first-day: --attach needs --directory <url> (to approve as the local test person)'); process.exit(2); }
   let build = null;
   try { build = (await import('node:child_process')).execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }

@@ -24,6 +24,8 @@
 #              It refuses SwiftShader: no hardware GL renderer fails the checks. The release-probe god folder comes from
 #              SIM_PROBE_GOD_JSON, so the job runs in the `production` environment (main only), reads only that secret,
 #              keeps it in its per-run directory and removes the directory when it ends
+#   first-day (real ships only, after the look) the naive-agent first day on the real address: first-day.yml, called
+#              (#8027); the test person signed in by the look's ticket. Gates nothing
 #   publish   (real ships only) compiles changes/ into CHANGELOG.md (same section, same date), tags v<version> on the
 #              shipped commit, creates the GitHub Release, and opens the changelog commit as a pull request (branch
 #              release/changelog-<version>, as publish.yml); the main ruleset refuses direct pushes (#2028)
@@ -978,6 +980,20 @@ jobs:
       - name: Remove the per-run directory
         if: always()
         run: '[ -z "$PER_RUN" ] || rm -rf "$PER_RUN"'
+
+  # #8027: the naive-agent first day on the real address after a real ship's look (first-day.yml, called): a fresh agent
+  # that knows nothing of this repository, the test person signed in by the same ticket as the look. Its stills are this
+  # run's artifact and its verdict this run's summary. It holds the test person after the look (#7446) and gates nothing:
+  # publish does not wait for it.
+  first-day:
+    needs: [preflight, ship, look]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.ship.result == 'success' && needs.look.result != 'skipped' && !inputs.dry_run && !inputs.eyes_only }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/first-day.yml
+    with:
+      sha: ${{ needs.preflight.outputs.sha }}
+    secrets: inherit
 
   # The release's feed item (#1969), once publish has tagged it (#6353: an item posted at ship outlived the releases
   # abandoned after it), and by itself for feed_only, a release already live and tagged (A3 of the 0.127 follow-up). The

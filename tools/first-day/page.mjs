@@ -3,21 +3,19 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolvePlaywright, browsersPath, launchArgs } from '../playtest/lib/platform.mjs';
+import { launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 
 export const VIEWPORT = { width: 1280, height: 800 };
 
-/** A browser and a context. `profile`: an owner's already signed-in profile folder (a persistent context). */
-export async function openBrowser({ out, headed = false, profile = null, gpu = 'metal' }) {
+/** A browser and a context. On a release runner (SHIP_GPU=<label>, release.yml's and first-day.yml's hardware GL pick)
+ *  its flags are the release checks' own (tools/world-launcher/deploy/ship/browser.mjs), never SwiftShader. */
+export async function openBrowser({ out, headed = false, gpu = 'metal', env = process.env }) {
   browsersPath();
   const pw = resolvePlaywright();
   if (!pw) throw new Error('no Playwright (install the workspace\'s dependencies: pnpm install --frozen-lockfile)');
-  const { args } = launchArgs({ gpu });
+  const { args } = env.SHIP_GPU ? launchOptions([], env) : launchArgs({ gpu });
   const video = join(out, 'video'); mkdirSync(video, { recursive: true });
   const opts = { viewport: VIEWPORT, recordVideo: { dir: video, size: VIEWPORT }, locale: 'en-US' };
-  if (profile) {
-    const context = await pw.chromium.launchPersistentContext(profile, { headless: !headed, args, ...opts });
-    return { context, browser: null, close: () => context.close() };
-  }
   const browser = await pw.chromium.launch({ headless: !headed, args });
   const context = await browser.newContext(opts);
   return { context, browser, close: async () => { await context.close(); await browser.close(); } };

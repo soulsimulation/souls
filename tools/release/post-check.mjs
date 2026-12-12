@@ -1,33 +1,36 @@
 #!/usr/bin/env node
-// A release's post-check on the real address, in Playwright's Chromium with the release's signed-in test profile
-// (docs/release.md, "Post-checks"). Each phase writes screenshots and <phase>.json to <out>; look at every screenshot.
+// A release's post-check on the real address, in Playwright's Chromium, the test person signed in by a one-time ticket
+// (tools/release/test-person.mjs; it runs where the key is: .github/workflows/first-day.yml, `what: post-check`;
+// docs/release.md, "Post-checks"). Each phase writes screenshots and <phase>.json to <out>; look at every screenshot.
 //
-//   node tools/release/post-check.mjs eden <out>             home page, Eden draws, God Mode for the signed-in profile
+//   node tools/release/post-check.mjs eden <out>             home page, Eden draws, God Mode for the test person
 //   node tools/release/post-check.mjs newworld <out> <name>  New world from the home page (Eden village), it draws, its
 //                                                            maker has God Mode; then the world is archived (memory M1,
 //                                                            #5481) and must be off the list before the phase passes
 //   node tools/release/post-check.mjs archive <out> <name>   archive a world an earlier check left running
-//     [--site https://soul.game] [--profile .local/first-day/profile] [--gpu metal|swiftshader|hardware]
+//     [--site https://soul.game] [--gpu metal|swiftshader|hardware]
+// newworld with the standing world's name (release-look, #8017) makes the release look's world once and keeps it.
 // Exit 0 when the phase passed, 1 when it did not (its errors are in <phase>.json and on stdout).
 import { join, resolve } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolvePlaywright, browsersPath, launchArgs } from '../playtest/lib/platform.mjs';
-import { REPO_ROOT } from '../lib/paths.mjs';
-import { archiveWorld, ownWorlds } from './made-worlds.mjs';
+import { archiveWorld, ownWorlds, STANDING_WORLD } from './made-worlds.mjs';
+import { launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
+import { setupMissing, signInByTicket } from './test-person.mjs';
 
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 const [phase, outArg, name] = argv.filter((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
 if (!['eden', 'newworld', 'archive'].includes(phase) || !outArg || (phase !== 'eden' && !name)) {
-  console.error('usage: post-check.mjs eden <out> | newworld <out> <name> | archive <out> <name> [--site <url>] [--profile <dir>]'); process.exit(2);
+  console.error('usage: post-check.mjs eden <out> | newworld <out> <name> | archive <out> <name> [--site <url>]'); process.exit(2);
 }
 const SITE = opt('site', 'https://soul.game').replace(/\/$/, ''), out = resolve(outArg);
 mkdirSync(out, { recursive: true });
 browsersPath();
+if (setupMissing().length) { console.error(`post-check: the test person signs in by ticket and needs ${setupMissing().join(' and ')}: run it in GitHub (gh workflow run first-day.yml --ref main -f what=post-check)`); process.exit(2); }
 const pw = resolvePlaywright();
-const ctx = await pw.chromium.launchPersistentContext(resolve(opt('profile', join(REPO_ROOT, '.local/first-day/profile'))), {
-  headless: true, args: launchArgs({ gpu: opt('gpu', 'metal') }).args, viewport: { width: 1440, height: 900 }, locale: 'en-US',
-});
-const page = ctx.pages()[0] ?? await ctx.newPage();
+const browser = await pw.chromium.launch({ headless: true, args: process.env.SHIP_GPU ? launchOptions([]).args : launchArgs({ gpu: opt('gpu', 'metal') }).args });
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
+const page = await ctx.newPage();
 const log = { phase, errors: [], pageErrors: [], stream: { n: 0, statuses: {} }, steps: [] };
 page.on('pageerror', (e) => log.pageErrors.push(String(e).slice(0, 200)));
 page.on('response', (r) => {
@@ -54,6 +57,7 @@ const archive = async (world) => {
   await page.goto(`${SITE}/`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(5000);
   log.archive = { world, answer: await archiveWorld(page, world) };
+  if (log.archive.answer === 'standing-world') { console.log(`kept ${world}: the release look's standing world (#8017)`); return; }
   log.archive.listed = (await ownWorlds(page)).includes(world);
   console.log('archive', JSON.stringify(log.archive));
   // `world-missing`: the directory has no such world (creation never got that far), so none is running
@@ -64,6 +68,8 @@ const archive = async (world) => {
 };
 
 try {
+  const why = await signInByTicket(page, `${SITE}/w/eden/`);   // a world's page, as the release look signs in (#2516)
+  if (why) throw new Error(`the test person could not be signed in by ticket: ${why}`);
   if (phase === 'eden') {
     await page.goto(`${SITE}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(8000);
@@ -126,4 +132,5 @@ log.pass = log.errors.length === 0;
 writeFileSync(join(out, `${phase}.json`), JSON.stringify(log, null, 2));
 console.log(JSON.stringify({ pass: log.pass, errors: log.errors, pageErrors: log.pageErrors.length, stream: log.stream, navigatedS: log.navigatedS, drawnS: log.drawnS, url: log.url, godButton: log.godButton, archive: log.archive }));
 await ctx.close();
+await browser.close();
 process.exitCode = log.pass ? 0 : 1;
