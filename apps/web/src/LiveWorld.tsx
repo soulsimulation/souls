@@ -137,7 +137,7 @@ import {entityId} from './v2-engine/entity-id.ts';
 import { composeVisibleViewport, viewportNote, visibleViewport, type ViewportInsets } from './WorldViewport.ts';
 import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, type LabelBox, type LabelOffset } from './WorldLabels.ts';
 import { DrawnHeads, FLOATER_GAP, tagPlace } from './WorldTagAnchor.ts';
-import { cardLook, fadeCard, TAG_SHOWN_MIN } from './WorldCardSight.ts';
+import { cardLook, cardRevealed, fadeCard, TAG_SHOWN_MIN } from './WorldCardSight.ts';
 import {projectSpeechAnchors,type SpeechAnchorPoint} from './WorldSpeechAnchors.ts';
 import {bubbleLift,bubbleShows,paintSpeakingDot,speakingClock,speakingNow} from './dialogue-speaking.ts';
 import {WorldGames} from './WorldGames.ts';
@@ -1198,6 +1198,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         const fb = drawnBody?.family === 'floater' ? floaterBody(drawnBody) : null, lift = fb ? fb.hoverHeight + fb.radius + 0.15 : 2.05;
         if((refresh||!soulAvatars.images.has(soul.id))&&!eyes&&!soul.profilePhoto&&soulAvatars.wanted.has(soul.id))void portraits.capture(soul.id,JSON.stringify([drawnBody,soul.entityId]),people?.bodyObject(soul.entityId)??floaters.object(soul.entityId)??standIns.getObjectByName(soul.entityId)??null,drawnBody?.family==='floater',now);
         const l = labelFor(soul);
+        // #7966: the followed look (outline, doing and card lines, full strength) is Follow's and the free camera's; in
+        // Broadcast a Soul still selected from a Follow just left wears an ordinary tag (cardRevealed)
+        const picked = soul.id === soulId && viewing !== 'broadcast';
         // 24 Nov: a seated body's plate sits over its head (seatedPlate): under it, side by side on a bench, it lay on the
         // next Soul's legs and its own floated a metre below its body. Its speech bubble then stands on the plate.
         const sat = fb ? null : seatedPlate(at.entities[soul.entityId]?.activity, at.entities[soul.entityId]?.state?.seatHeight);
@@ -1219,16 +1222,16 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           const doing = past.current ? activityWords(activity,soul.id) : away ?? doingText(soul.doing,activity,soul.id);
           const card = cardText(cards.get(soul.id));
           const hovered = hover.hoveredSoul === soul.id;   // #1645: hovering shows the doing here, under the body, not in a bubble above
-          const text = `${soul.name}|${doing}|${card}|${soul.id === soulId||groupSelection.has(soul.id)}|${hovered}`;
+          const text = `${soul.name}|${doing}|${card}|${picked||groupSelection.has(soul.id)}|${hovered}`;
           if (text !== l.text) {
             l.text = text; l.name.textContent = soul.name; l.line.textContent = clip(doing, 200); l.line.title = doing; l.card.textContent = clip(card, 48);
-            l.line.style.display = doing && (soul.id===soulId||!!away||hovered) ? DOING_DISPLAY : 'none'; l.card.style.display = card && soul.id===soulId ? '' : 'none';
-            (l.obj.element as HTMLElement).style.outline = soul.id === soulId||groupSelection.has(soul.id) ? '2px solid #ffd34d' : 'none';
+            l.line.style.display = doing && (picked||!!away||hovered) ? DOING_DISPLAY : 'none'; l.card.style.display = card && picked ? '' : 'none';
+            (l.obj.element as HTMLElement).style.outline = picked||groupSelection.has(soul.id) ? '2px solid #ffd34d' : 'none';
           }
         }
         if (soul.id === soulId) { focus = spot.set(pos[0], pos[1], pos[2]); focusRiding = at.entities[soul.entityId]?.activity === 'ride' || !!ridingCarrier(pos, rideCarriers); }
         const depth = cardOffset.set(pos[0] - eye.x, pos[1] - eye.y, pos[2] - eye.z).dot(cardForward);
-        const look = cardLook({ mine: owned.has(soul.id), revealed: soul.id === soulId || groupSelection.has(soul.id) || hover.hoveredSoul === soul.id,
+        const look = cardLook({ mine: owned.has(soul.id), revealed: cardRevealed({ selected: soul.id === soulId, grouped: groupSelection.has(soul.id), hovered: hover.hoveredSoul === soul.id, broadcast: viewing === 'broadcast' }),
           state: past.current ? null : soul.body?.state, speaking: cardSpeakers.has(soul.id), distance: cardOffset.length(), height: eye.y - pos[1], depth, focusDepth, occluded: l.occluded });
         const shown = fadeCard(l.shown, look.opacity, step), el = l.obj.element as HTMLElement;
         if (shown !== l.shown) { l.shown = shown; el.style.opacity = shown.toFixed(2); el.style.pointerEvents = shown > 0.3 ? 'auto' : 'none'; }
