@@ -453,6 +453,80 @@ impl Pairing {
         )
     }
 
+    /// The name a new Soul's request asked for, or its owner chose at the approval, by the secret its daemon polls
+    /// with: the poll says it back (#7891), so the agent's first session uses the name the owner approved.
+    pub fn name_by_secret(&self, secret: &str) -> Option<String> {
+        let hash = to_hex(&sha256(secret.as_bytes()));
+        self.db
+            .lock()
+            .expect("the store")
+            .query_row(
+                "SELECT n.name FROM pair_request_names_v1 n
+                   JOIN pair_requests_v1 r ON r.code = n.code WHERE r.secret_hash = ?1",
+                params![hash],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// #7891, the one screen: the signed-in owner chooses what a pending new-Soul request (by its code) pairs, before
+    /// approving it: one of their Souls (`soul`), which the approval then moves as G2 does, or a new one called `name`.
+    /// The code is counted as an approval counts it. Only a request for a new Soul changes; whose Soul it is, whether
+    /// it is retired and its world, the approval checks as for any request. A name another unretired Soul of the
+    /// request's world has is refused `name-taken`, and the request stays pending.
+    pub fn choose(
+        &self,
+        account: &str,
+        code: &str,
+        now: u64,
+        soul: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let (code, _, asked, _, _, _, scope) = self.guess(account, code, now)?;
+        if scope != "soul" || asked.is_some() || self.former_of(&code)?.is_some() {
+            return Err("not-a-new-soul");
+        }
+        let db = self.db.lock().expect("the store");
+        match (soul, name.map(str::trim)) {
+            (Some(g), _) if !is_soul_grant(g) => Err("not-a-soul"),
+            (Some(g), _) => {
+                store(db.execute(
+                    "UPDATE pair_requests_v1 SET soul = ?2, force = 1 WHERE code = ?1 AND state = 'pending'",
+                    params![code, g],
+                ))?;
+                // a name and a look are a new Soul's: the chosen one keeps its own
+                for table in ["pair_request_names_v1", "pair_request_looks_v1"] {
+                    store(db.execute(
+                        &format!("DELETE FROM {table} WHERE code = ?1"),
+                        params![code],
+                    ))?;
+                }
+                Ok(())
+            }
+            (None, Some(n)) if !is_name(n) => Err("name"),
+            (None, Some(n)) => {
+                let world = Self::request_world(&db, &code)?;
+                let taken: bool = store(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM soul_profiles_v1 WHERE retired_at IS NULL
+                       AND name = ?1 COLLATE NOCASE AND world IS ?2)",
+                    params![n, world],
+                    |r| r.get(0),
+                ))?;
+                if taken {
+                    return Err("name-taken");
+                }
+                store(db.execute(
+                    "INSERT OR REPLACE INTO pair_request_names_v1(code, name) VALUES (?1, ?2)",
+                    params![code, n],
+                ))
+                .map(|_| ())
+            }
+            (None, None) => Ok(()),
+        }
+    }
+
     /// The former id a request names, by the secret its daemon polls with: the poll says it back (R18).
     pub fn former_by_secret(&self, secret: &str) -> Option<String> {
         let hash = to_hex(&sha256(secret.as_bytes()));

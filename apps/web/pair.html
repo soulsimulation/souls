@@ -2,7 +2,9 @@
 <!-- X2 (0.134): copied from v2/web/src/pairing/card.html, built by the old page's build (vite.config.ts `pairing`). -->
 <!-- The approval card (Engine v2 W2, #2705). Opening it changes nothing: it shows a pairing request only to the
      signed-in owner, through a POST, and approves only through another signed-in POST: the owner compares the code with
-     the one on their own screen (RFC 8628 §5.4) and approves with one click (#6304: no box to tick). Sign-in uses the existing provider session, or an explicit local test person on HTTP loopback only. -->
+     the one on their own screen (RFC 8628 §5.4) and approves with one click (#6304: no box to tick). Sign-in uses the existing provider session, or an explicit local test person on HTTP loopback only.
+     #7891: the browser a chat app's sign-in sent here, marked by its cookie, sees one screen instead: the world, the
+     Soul's name filled in (or one of the owner's Souls there), and one button that approves and goes back to the app. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -24,6 +26,20 @@
   input[type=text] { font: inherit; padding: .3rem .5rem; width: 12rem; }
   button { font: inherit; padding: .4rem 1rem; margin-top: 1rem; }
   [hidden] { display: none !important; }
+  /* #7891: the one screen, for the browser a chat app's sign-in sent here */
+  body.one #heading, body.one #warn, body.one #asked-code, body.one #card { display: none !important; }
+  #one h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  #one-picture { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; display: block; margin-bottom: 1rem; background: var(--line); }
+  #one .line { color: var(--muted); margin: 0 0 1rem; }
+  #one fieldset { border: 0; padding: 0; margin: 1rem 0 0; display: grid; gap: .5rem; }
+  #one fieldset label { display: block; }
+  #one fieldset input[type=radio] { margin: 0 .5rem 0 0; vertical-align: -2px; }
+  #one-name { font: inherit; padding: .4rem .6rem; margin: .3rem 0 0 .5rem; width: 14rem; max-width: 100%; box-sizing: border-box; }
+  #one-add, body.one #signin { font: 600 1.05rem system-ui, sans-serif; padding: .7rem 1.2rem; margin-top: 1.2rem; width: 100%; min-height: 48px;
+    background: #3d6fb6; color: #fff; border: 0; border-radius: 8px; cursor: pointer; }
+  #one-add:disabled { opacity: .6; cursor: default; }
+  #one small { color: var(--muted); display: block; margin-top: 1rem; }
+  #one small button { font: inherit; background: none; border: 0; padding: 0; margin: 0; color: inherit; text-decoration: underline; cursor: pointer; min-height: 0; }
   /* Phones and touch screens (W14): every control at least 44 px, as today's pages (apps/web world-chrome.css). */
   @media (max-width: 700px), (pointer: coarse) {
     input[type=text], button { min-height: 44px; box-sizing: border-box; }
@@ -33,6 +49,18 @@
 </head>
 <body>
 <main>
+  <section id="one" hidden>
+    <img id="one-picture" alt="" hidden>
+    <h1 id="one-heading">Add your Soul</h1>
+    <p class="line" id="one-line"></p>
+    <p id="one-soul"></p>
+    <form id="one-form" hidden>
+      <fieldset id="one-choices"></fieldset>
+      <button id="one-add" type="submit">Add my Soul</button>
+    </form>
+    <small id="one-small"><span id="one-app"></span> <button id="one-decline" type="button" hidden>Not now</button>
+      <button id="one-elsewhere" type="button">Approve on another device</button></small>
+  </section>
   <h1 id="heading">A device is asking to act as your Soul</h1>
   <p class="warn" id="warn">Approve only if you started this yourself, on a machine you control, and the code below matches the
     code on your own screen. Anyone who sent you this link can be asking for your Soul.</p>

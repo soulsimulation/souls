@@ -17,7 +17,8 @@
 //!   `soul`, only to the account holding that grant (#5006).
 //! - `GET /pair` → the approval card. It shows and changes nothing until the signed-in owner acts in it.
 //! - `POST /v1/pair/show` (the card: its device, label, soul, scope, world, name, …) and `POST /v1/pair/approve`
-//!   `{code, confirm: true}`, signed in: W1's session token as
+//!   `{code, confirm: true}` (#7891: with `soul`, one of the owner's Souls, or `name`, a new Soul's, for a new-Soul
+//!   request: [`super::Pairing::choose`]; the poll's `{token, grant}` then carries `name`), signed in: W1's session token as
 //!   `Authorization: Bearer`, or on a test world W1's test person as `test_person`. An approval records the Soul, and
 //!   its own body for the page to follow, under the approving account (V13c), for the session exchange. A code answered
 //!   in the last day (#5914) shows 410 `{refused: "already-approved" | "already-declined" | "already-refused",
@@ -245,6 +246,10 @@ pub fn route(
                     if let Some(former) = p.former_by_secret(&secret) {
                         answer["former"] = json!(former);
                     }
+                    // #7891: the new Soul's name as approved, which the owner may have changed on the one screen
+                    if let Some(name) = p.name_by_secret(&secret) {
+                        answer["name"] = json!(name);
+                    }
                     // #3702: a Soul arriving in a world is given the world's welcome, when it has one.
                     let welcome = p
                         .world_by_secret(&secret)
@@ -317,6 +322,17 @@ pub fn route(
                 }
             } else if b.get("confirm").and_then(Value::as_bool) != Some(true) {
                 refuse(400, "confirm")
+            } else if let Err(e) = match (text(&b, "soul"), text(&b, "name")) {
+                // #7891: the one screen's choice, one of the owner's Souls or a new one's name, made first
+                (None, None) => Ok(()),
+                (soul, name) => p.choose(&account, &code, now(), soul.as_deref(), name.as_deref()),
+            } {
+                match e {
+                    "code-guesses" => refuse(429, e),
+                    "unknown-code" => refuse(404, e),
+                    "store" => refuse(500, e),
+                    _ => refuse(409, e),
+                }
             } else {
                 let imported = |world: &str, former: &str| {
                     if super::is_soul_grant(former) {
