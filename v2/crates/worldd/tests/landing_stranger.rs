@@ -1562,7 +1562,7 @@ fn kept_intents(c: &Case, crew: Id, n: usize) -> Vec<Id> {
 }
 
 /// A kept leave's row goes with its answer however its request ends, not only when the leave goes through: cancelled
-/// by its Soul (the member stays in its crew), or a second leave refused once the first has gone through. More than
+/// by its Soul (the member stays in its crew), or a second leave by the same Soul, answered once the first is through. More than
 /// the 16 answers a Soul's sequence keeps are then sent, and the world restarted: each leave is still answered once,
 /// and no row is left to open it again.
 #[test]
@@ -1584,7 +1584,7 @@ fn a_kept_leave_ended_any_way_is_cleared_with_its_answer_and_never_answered_agai
         let mut intents = kept_intents(&c, crew, 1);
         if twice {
             // The same Soul asks to leave again while the first waits: kept too. The stranger steps clear: the first
-            // goes through, and the second, no longer a member's, is refused.
+            // goes through, then the second, no longer a member's, is answered done and changes nothing.
             c.hands[1].send("activity:leave", crew, BTreeMap::new());
             intents = kept_intents(&c, crew, 2);
             c.walk(2, Vec3::new(center.x - 6 * M, 0, center.z - 6 * M));
@@ -1603,8 +1603,8 @@ fn a_kept_leave_ended_any_way_is_cleared_with_its_answer_and_never_answered_agai
         if twice {
             assert_eq!(
                 answered,
-                vec![1, 2],
-                "the first goes through, the second is refused"
+                vec![1, 1],
+                "the first goes through, then the second, a leave of nothing"
             );
         } else {
             assert_eq!(answered, vec![2], "the cancelled leave is ended, not done");
