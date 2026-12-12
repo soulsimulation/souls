@@ -1,0 +1,17 @@
+{
+ "schema": "souls-named-batch/1",
+ "world": "eden-2026",
+ "from": "worlds/templates/eden-2026.json",
+ "note": "souls#6573, second sitting: Vineyard: the wine cellar table and bench, and the two villa kitchen chairs. Apply after the first sitting's files; see README.md.",
+ "counts": {
+  "about": 4,
+  "with_uses": 1,
+  "bytes": 109
+ },
+ "ops": [
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6142","kind":"eden:long_table","at":[58,8.95,-149],"node":"barn-table","title":"tasting table","aliases":["cellar table","wine table","barn-table"],"uses":["taste the wine"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6141","kind":"eden:bench_seat","at":[59.532,8.95,-145.732],"node":"barn-bench","title":"bench","aliases":["cellar bench","barn-bench"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6118","kind":"eden:chair","at":[63.869,10.399,-149.16],"node":"kitchen-chair-1","title":"west chair","aliases":["kitchen-chair-1"],"merge":true},
+{"op":"about","id":"cd5ce79e0e0cf90b312c5ba60b941f58-6119","kind":"eden:chair","at":[65.135,10.399,-150.636],"node":"kitchen-chair-2","title":"counter chair","aliases":["chair by the counter","kitchen-chair-2"],"merge":true}
+ ]
+}

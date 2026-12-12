@@ -81,7 +81,7 @@ export type Need = {
 /** An argument's type. A `field` or `value` argument is a choice from the form's own closed list, `of`. */
 export type Takes = Record<string, { type: string; of?: string[]; select?: Select }>;
 /** A selector (E2's closed list): the candidate set, an anchor, an order and a rank. */
-export type Select = { of?: string; kind?: string; in?: string; anchor?: string; order?: string; rank?: number | string };
+export type Select = { of?: string; kind?: string | string[]; in?: string; anchor?: string; order?: string; rank?: number | string };
 export type Form = {
   who?: unknown;
   starts?: string;
@@ -126,7 +126,7 @@ export type Entry = {
   /** `most_per` with `per: "parent"`: how many things of this kind under one parent one end may be linked to. */
   links?: Record<string, { n: number; most: number; most_per?: number; per?: string; audience: Audience }>;
   points?: Record<string, { at_mm: number[] }>;
-  slots?: Record<string, { admits: string; most: number; at_mm?: number[]; stand?: string }>;
+  slots?: Record<string, { admits: string; most: number; at_mm?: number[]; stand?: string; posture?: string }>;
   forms?: Record<string, Form>;
   /** A closed kind: the fields it names take the container's audience and declare none of their own (SA-F8, #2849). */
   closed?: { audience: Audience; fields?: string[] };
@@ -224,11 +224,12 @@ export function decide(input: Input): Verdict {
   // a far act is never a way to learn what a hiding place holds.
   const noneSelected = 'none' in chosen ? chosen.none : null;
   const args = 'args' in chosen ? chosen.args : { ...(act.args ?? {}) };
-  // A field or value argument is one of the form's own choices, so a form never writes a field it does not name.
+  // A field or value argument is one of the form's own choices, so a form never writes a field it does not name; a
+  // slot argument that lists its choices (`of`: a role's own places, #7036) is one of them too.
   const takes: Takes = form.takes && typeof form.takes === 'object' ? form.takes : {};
   for (const name of sorted(takes)) {
     const t = takes[name];
-    if (!t || (t.type !== 'field' && t.type !== 'value') || !has(args, name)) continue;
+    if (!t || !(t.type === 'field' || t.type === 'value' || (t.type === 'slot' && t.of !== undefined)) || !has(args, name)) continue;
     if (!Array.isArray(t.of) || !t.of.includes(args[name] as string)) return bad(-1, 'not_a_choice', { arg: name, value: (args[name] ?? null) as unknown });
   }
   // The asker's `sees` lists the audiences it belongs to: `owner`, `creator`, and `linked:<link type>` for each link
@@ -341,11 +342,18 @@ export function decide(input: Input): Verdict {
       const taken = count(at.slot);
       read.push([`${at.node}/slot/${at.slot}`, taken]);
       if (taken < def.most) return { ok: true };
+      // The place the actor itself sits or lies in is not taken from it by a form that takes one posture and keeps it,
+      // the posture it holds the place in (a sleep asked by a Soul lying in the bed, #7193; not a sit asked lying,
+      // #7272): it is where it is.
+      const mine = holder.slots?.[at.slot];
+      if (at.node === act.this && heldAsAsked(form, def, nodes[state.actor]) && Array.isArray(mine) && mine.includes(state.actor)) return { ok: true };
       let fix: Fix | null = null;
       if (argName) {
+        // Another of the argument's own choices only, when it lists them (#7036).
+        const of = typeof ref === 'string' ? takes[argName]?.of : undefined;
         for (const other of sorted(kind!.slots)) {
           const d = kind!.slots![other];
-          if (other === at.slot || d.admits !== def.admits || count(other) >= d.most) continue;
+          if (other === at.slot || d.admits !== def.admits || count(other) >= d.most || (Array.isArray(of) && !of.includes(other))) continue;
           read.push([`${at.node}/slot/${other}`, count(other)]);
           fix = { form: act.form, args: { ...args, [argName]: typeof ref === 'string' ? other : { node: at.node, slot: other } } };
           break;
@@ -524,10 +532,10 @@ export function decide(input: Input): Verdict {
       }
       if (n.after_moves === true) {
         for (const e of (form.effects ?? []).filter((x) => x && x.change === 'transfer')) {
-          const m = measure(kinds, nodes, act.this, args, e);
+          const m = measure(kinds, nodes, act.this, args, e, state.now_us);
           if ('bad' in m) return { ok: false, no: bad(i, m.bad, m.detail) };
           if (m.from === act.this && fields.includes(m.field)) total -= m.moved;
-          if (m.into === act.this && fields.includes(m.intoField)) total += m.moved;
+          if (m.into === act.this && fields.includes(m.intoField)) total += m.moved * m.scale;
         }
       }
       const wanted: Record<string, unknown> = {};
@@ -616,7 +624,7 @@ export function decide(input: Input): Verdict {
     const transfers = (form!.effects ?? []).filter((e) => e && e.change === 'transfer');
     if (!transfers.length) return { ok: false, no: bad(i, 'no_transfer') };
     for (const e of transfers) {
-      const m = measure(kinds, nodes, act.this, args, e);
+      const m = measure(kinds, nodes, act.this, args, e, state.now_us);
       if ('bad' in m) return { ok: false, no: bad(i, m.bad, m.detail) };
       for (const [node, def] of [[m.from, m.fromDef], [m.into, m.intoDef]] as const) {
         if (!sees(audienceOf(kinds[nodes[node]?.kind ?? ''], m.field, def))) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node, field: m.field, read } };
@@ -663,6 +671,10 @@ export function decide(input: Input): Verdict {
     const check = n && typeof n.need === 'string' && has(checks, n.need) ? checks[n.need] : undefined;
     if (!check) return bad(i, 'unknown_need', { need: n?.need ?? null });
     const out = check(n, i);
+    // A need that reads the thing its selector found none of is refused by that, as the world refuses it before any need
+    // (`thing.none-selected`, #7638), not as an argument missing.
+    const missing = out.ok === false && out.no.verdict === 'no' && out.no.reason === 'bad_input' ? (out.no.detail as { what?: unknown; arg?: unknown } | undefined) : undefined;
+    if (noneSelected !== null && missing?.what === 'argument_missing' && missing.arg === noneSelected) return { verdict: 'no', reason: 'none_selected', need: -1, detail: { node: act.this, arg: noneSelected }, fix: null, read };
     // A need that names its words returns them with its refusal, by key; bad input is the data's fault, not the need's.
     if (out.ok === false) return typeof n.says === 'string' && out.no.verdict === 'no' && out.no.reason !== 'bad_input' ? { ...out.no, says: n.says } : out.no;
     if (out.ok === 'unknown' && !unknown) unknown = out.unknown;
@@ -756,6 +768,29 @@ export function crossing(def: Bounds, stored: unknown, level: { at_least?: Int; 
 }
 // timed:end
 
+/** The step by which `form` takes one posture and keeps it: its only `sit`, `lie`, `rise` or `settle` step, when that
+ *  is a sit or a lie (worldd `seats_once`, #7193); else null. */
+function seatsOnce(form: Form | undefined): string | null {
+  const posture = (form?.steps ?? []).map((s) => s?.step).filter((s) => s === 'sit' || s === 'lie' || s === 'rise' || s === 'settle');
+  return posture.length === 1 && (posture[0] === 'sit' || posture[0] === 'lie') ? posture[0] : null;
+}
+
+/** Whether a body in a slot defined `def` is already as `form` would put it there (worldd `Acts` and `sim::forms`,
+ *  #7193, #7272): the form takes one posture and keeps it, and it is the posture the body holds the slot in. A `lie`
+ *  step, or a sit into a slot whose posture is `lie`, lays the body, else seats it; how the body is held is its
+ *  `posture` field (`sit`, `lie` or `stand`, as the world states its stance there), or, with none, the slot's own
+ *  posture (D8). A body held standing is never already seated or laid. A seat held in another posture is not the
+ *  act's own, so the pick goes on to a free one, as the world's does. The world admits that act (its needs are met)
+ *  and then refuses its walk to another seat of the same thing at run time, `resource-held`, because the body's hold
+ *  on the seat it is in keeps its legs; these rules read needs, not the world's holds, so they answer yes there. With
+ *  no seat free they refuse `slot_taken` (need -1), their name for the world's `place.none-free` (#3802). */
+export function heldAsAsked(form: Form | undefined, def: { posture?: string } | undefined, body: Node | undefined): boolean {
+  const step = seatsOnce(form);
+  if (step === null || typeof def?.posture !== 'string') return false;
+  const held = typeof body?.fields?.posture === 'string' ? body.fields.posture : def.posture;
+  return held === (step === 'lie' || def.posture === 'lie' ? 'lie' : 'sit');
+}
+
 // who:begin. Who may do a form (SA-F7a, #2848): one closed list, shared with Engine v2 F6 (#2771). A form's `who` is a
 // test on links, never on a field: `anyone` (the default: owning does not lock); `holder`, the thing is in one of the
 // actor's hands (holding is a parent), or the actor sits in the slot its `vehicle.drive` names while it is in nobody's
@@ -772,6 +807,7 @@ export type WhoVerdict =
   | { verdict: 'unknown'; who: unknown; node: string; link: string; read: Read[] };
 
 /** Whether the actor may do `input.act` at all, before its needs: yes, no naming who may, or unknown. Never throws. */
+
 /** Whether slot argument `key` of `form` is the body's own place: a `select` of free slots that a `sit` or `lie` step
  *  takes, or that an effect reparents the actor into (worldd `selects_body_slot`, #3802). */
 function selectsBodySlot(form: Form, key: string): boolean {
@@ -797,9 +833,17 @@ export function chosenSlots(kinds: Record<string, Entry>, act: Input['act'], sta
   const sq = (a: number[], b: number[]) => [0, 1, 2].reduce((n, k) => { const d = BigInt(a[k] ?? 0) - BigInt(b[k] ?? 0); return n + d * d; }, 0n);
   for (const key of sorted(form.takes)) {
     if (has(args, key) || !selectsBodySlot(form, key)) continue;
+    // Only the argument's own choices, when it lists them (a role's own places, #7036).
+    const of = form.takes[key]?.of;
+    // A body seated or lying in one of them is given its own: it is where it is (worldd `Acts`, #7193).
+    const own = Object.keys(entry.slots ?? {}).find((name) => {
+      const d = entry.slots![name], list = self.slots?.[name];
+      return heldAsAsked(form, d, actor) && d.admits === 'body' && Array.isArray(list) && list.includes(state.actor) && (!Array.isArray(of) || of.includes(name));
+    });
+    if (own !== undefined) { args[key] = own; continue; }
     const free = Object.keys(entry.slots ?? {}).filter((name) => {
       const d = entry.slots![name], list = self.slots?.[name];
-      return d.admits === 'body' && (Array.isArray(list) ? list.length : 0) < d.most;
+      return d.admits === 'body' && (Array.isArray(list) ? list.length : 0) < d.most && (!Array.isArray(of) || of.includes(name));
     });
     if (!free.length) return { none: key };
     const origin = self.at_mm, me = actor?.at_mm;
@@ -824,6 +868,27 @@ export function chosenSlots(kinds: Record<string, Entry>, act: Input['act'], sta
     if (picked === null) return { none: key, thing: true };
     args[key] = picked;
   }
+  // A thing's place the caller left out, which the form selects from this thing's free slots (a rack's stand), is the
+  // free one nearest the anchor as the engine picks it (worldd `thing_slot_pick`, #7196); none free is refused by name.
+  for (const key of sorted(form.takes)) {
+    const t = form.takes[key];
+    if (has(args, key) || t?.type !== 'slot' || t.select?.of !== 'free_slots' || t.select?.in !== 'this' || selectsBodySlot(form, key)) continue;
+    const of = t.of;
+    const free = Object.keys(entry.slots ?? {}).filter((name) => {
+      const d = entry.slots![name], list = self.slots?.[name];
+      return d.admits === 'thing' && (Array.isArray(list) ? list.length : 0) < d.most && (!Array.isArray(of) || of.includes(name));
+    });
+    if (!free.length) return { none: key };
+    const origin = self.at_mm, from = t.select.anchor === 'this' ? origin : actor?.at_mm;
+    // by the slot's own point, where the thing goes (a rack's stands share one stand point)
+    const far = (name: string): bigint | null => {
+      const p = entry.slots![name].at_mm;
+      return Array.isArray(origin) && Array.isArray(from) && Array.isArray(p) ? sq(from, [0, 1, 2].map((k) => (origin[k] ?? 0) + (p[k] ?? 0))) : null;
+    };
+    let best = free[0];
+    for (const name of free) { const a = far(name), b = far(best); if (a !== null && b !== null && a < b) best = name; }
+    args[key] = best;
+  }
   return { args };
 }
 
@@ -835,8 +900,8 @@ const held = (n: Node | undefined): string[] => n ? [...(n.children ?? []), ...(
 
 /**
  * A thing selector bound as worldd binds it (`select_thing`, #3914): `in` `this` the act's node's things, `here` those
- * of the node holding the actor, `parent` those of the node holding the act's node; never the act's node, the actor or
- * a body (a node with hands); `kind` only that kind. Ordered by squared distance between `at_mm` (x, y, z) from the
+ * of the node holding the actor, `parent` those of the node holding the act's node, `held` what the actor holds
+ * (#7638); never the act's node, the actor or a body (a node with hands); `kind` only that kind, or one of a list. Ordered by squared distance between `at_mm` (x, y, z) from the
  * anchor (`me` the actor, `this` the act's node), `nearest` or `furthest` first, ties by id, one without a place after
  * every placed one; then the rank (1, 2, ... or `last`). The id, null when none qualifies, undefined for a selector
  * this does not read or a set the input does not state.
@@ -845,9 +910,9 @@ export function selectThing(select: Select, self: string, state: Input['state'])
   const nodes = state?.nodes ?? {};
   if (select.of !== 'things') return undefined;
   const holder = (id: string) => Object.keys(nodes).sort().find((k) => held(nodes[k]).includes(id));
-  const set = select.in === 'this' ? self : select.in === 'here' ? holder(state.actor) ?? holder(self) : select.in === 'parent' ? holder(self) : undefined;
+  const set = select.in === 'this' ? self : select.in === 'here' ? holder(state.actor) ?? holder(self) : select.in === 'parent' ? holder(self) : select.in === 'held' ? state.actor : undefined;
   const here = select.in === 'here';
-  if (select.in !== 'this' && select.in !== 'here' && select.in !== 'parent') return undefined;
+  if (select.in !== 'this' && select.in !== 'here' && select.in !== 'parent' && select.in !== 'held') return undefined;
   if (select.anchor !== 'me' && select.anchor !== 'this') return undefined;
   if (select.order !== 'nearest' && select.order !== 'furthest') return undefined;
   if (!(select.rank === 'last' || (Number.isSafeInteger(select.rank) && (select.rank as number) >= 1))) return undefined;
@@ -855,11 +920,12 @@ export function selectThing(select: Select, self: string, state: Input['state'])
   const from = nodes[select.anchor === 'me' ? state.actor : self]?.at_mm;
   const sq = (a: number[], b: number[]) => [0, 1, 2].reduce((n, k) => { const d = BigInt(a[k] ?? 0) - BigInt(b[k] ?? 0); return n + d * d; }, 0n);
   // `here` is also what the actor holds, and only within today's reach of a thing used nearby (20 m).
-  const inHand = here ? Object.values(nodes[state.actor]?.hands ?? {}).filter((h): h is string => typeof h === 'string') : [];
+  const inHand = here || select.in === 'held' ? Object.values(nodes[state.actor]?.hands ?? {}).filter((h): h is string => typeof h === 'string') : [];
   const body = (id: string) => !!nodes[id].hands || has(nodes[id].links, 'souls:body-of');
-  const ranked = [...new Set([...held(nodes[set]), ...inHand])]
+  const kinds = select.kind === undefined ? undefined : ([] as string[]).concat(select.kind);
+  const ranked = [...new Set([...(select.in === 'held' ? [] : held(nodes[set])), ...inHand])]
     .filter((id) => id !== self && id !== state.actor && has(nodes, id) && !body(id))
-    .filter((id) => select.kind === undefined || nodes[id].kind === select.kind)
+    .filter((id) => kinds === undefined || kinds.includes(nodes[id].kind as string))
     .map((id) => ({ id, d: Array.isArray(from) && Array.isArray(nodes[id].at_mm) ? sq(from, nodes[id].at_mm!) : null }))
     .filter((r) => !here || r.d === null || r.d <= HERE_REACH_MM * HERE_REACH_MM)
     .sort((a, b) => {
@@ -985,14 +1051,31 @@ export type Measure = {
   moved: number;
   /** The amount asked, before the source's limit. */
   asked: number;
+  /** How many of the target's unit one of the source's makes (`scaleOf`): the target gains `moved x scale`. */
+  scale: number;
+  /** A timed target's rate per second, kept as it was; null for an int target. */
+  rate: number | null;
 };
+
+/** A source unit, and the finer units of the same quantity it may land in, with how many of each make one of it. */
+export const FINER: Readonly<Record<string, Readonly<Record<string, number>>>> = Object.freeze({ g: Object.freeze({ mg: 1000 }) });
+
+/** How many of unit `into` make one of unit `from`: 1 for one unit, a whole number into a finer one, else null. */
+export function scaleOf(from: unknown, into: unknown): number | null {
+  if (from === into) return 1;
+  return typeof from === 'string' && typeof into === 'string' && has(FINER, from) && has(FINER[from], into) ? FINER[from][into] : null;
+}
 
 /**
  * The amount a `transfer` effect moves: the least of what it asks (a whole number, an argument, or `"room"`, the
- * target's room up to its field's `max`) and what the source has above its `min`. Both ends are int fields of one name and unit; amounts are whole and
- * never negative. Shared by the `room` need and by effects.ts, so both work out one number.
+ * target's room up to its field's `max`) and what the source has above its `min`. The source is an int field; the
+ * target an int field or a timed one (#7264: a can poured into a planter whose water dries), settled at `now_us`.
+ * Their units are one, or the target's is a finer unit of the same quantity (`FINER`: grams into milligrams), and the
+ * target gains `moved x scale`. Amounts are whole and never negative; `moved`, `asked` and `room` are in the source's
+ * unit (the room rounded down), `has` in the target's. Shared by the `room` need and by effects.ts, so both work out
+ * one number.
  */
-export function measure(kinds: Record<string, Entry>, nodes: Record<string, Node>, self: string, args: Record<string, unknown>, e: Effect): Measure | { bad: string; detail: Record<string, unknown> } {
+export function measure(kinds: Record<string, Entry>, nodes: Record<string, Node>, self: string, args: Record<string, unknown>, e: Effect, now_us?: unknown): Measure | { bad: string; detail: Record<string, unknown> } {
   const end = (ref: unknown) => (ref === 'this' ? self : resolve(ref, args));
   const from = end(e.from), into = end(e.into), field = typeof e.field === 'string' ? e.field : '';
   const intoField = typeof e.into_field === 'string' ? e.into_field : field;
@@ -1000,24 +1083,35 @@ export function measure(kinds: Record<string, Entry>, nodes: Record<string, Node
   if (!from || !into || (from === into) === (intoField === field)) return { bad: 'malformed_transfer', detail: { from, into } };
   const defs: FieldDef[] = [];
   const values: number[] = [];
+  let rate: number | null = null;
   for (const [id, name] of [[from, field], [into, intoField]]) {
     const node = has(nodes, id) ? nodes[id] : undefined;
     const entry = node?.kind && has(kinds, node.kind) ? kinds[node.kind] : undefined;
     const def = entry && has(entry.state, name) ? entry.state![name] : undefined;
-    if (!node || !def || def.type !== 'int') return { bad: 'no_such_field', detail: { node: id, field: name } };
-    const value = has(node.fields, name) ? node.fields![name] : def.default;
+    // The target alone may be timed: its value now, and the rate it keeps after the transfer.
+    const timed = id === into && name === intoField && def?.type === 'timed';
+    if (!node || !def || (def.type !== 'int' && !timed)) return { bad: 'no_such_field', detail: { node: id, field: name } };
+    const stored = has(node.fields, name) ? node.fields![name] : def.default;
+    let value: unknown = stored;
+    if (timed) {
+      const now = valueAt(def, stored, now_us);
+      if (typeof now === 'object') return { bad: now.bad, detail: { node: id, field: name } };
+      value = now;
+      rate = Number((stored as Partial<Timed>).per_s);
+    }
     if (!whole(value) || value < 0) return { bad: 'not_whole_number', detail: { node: id, field: name } };
     defs.push(def);
     values.push(value);
   }
   const [fromDef, intoDef] = defs;
   const [there, held] = values;
-  if (fromDef.unit !== intoDef.unit) return { bad: 'units_differ', detail: { field } };
-  // The target's room is up to its field's `max`; the source gives down to its `min` (0 if none).
+  const scale = scaleOf(fromDef.unit, intoDef.unit);
+  if (scale === null) return { bad: 'units_differ', detail: { field } };
+  // The target's room is up to its field's `max`, in the source's unit; the source gives down to its `min` (0 if none).
   let room: number | null = null;
   if (has(intoDef, 'max')) {
     if (!whole(intoDef.max) || intoDef.max < held) return { bad: 'over_capacity', detail: { node: into, field: intoField } };
-    room = intoDef.max - held;
+    room = Math.floor((intoDef.max - held) / scale);
   }
   const floor = has(fromDef, 'min') ? fromDef.min : 0;
   if (!whole(floor) || floor < 0) return { bad: 'not_whole_number', detail: { node: from, field } };
@@ -1027,5 +1121,5 @@ export function measure(kinds: Record<string, Entry>, nodes: Record<string, Node
     want = room;
   } else if (e.amount && typeof e.amount === 'object' && has(e.amount, 'arg')) want = args[(e.amount as { arg: string }).arg];
   if (!whole(want) || want < 0) return { bad: 'not_whole_number', detail: { amount: e.amount ?? null } };
-  return { field, intoField, from, into, fromDef, intoDef, there, has: held, room, moved: Math.min(want, Math.max(0, there - floor)), asked: want };
+  return { field, intoField, from, into, fromDef, intoDef, there, has: held, room, moved: Math.min(want, Math.max(0, there - floor)), asked: want, scale, rate };
 }

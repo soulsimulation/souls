@@ -190,7 +190,7 @@ fn fixture_at(standing: bool) -> (Tree, Header, Rules, Assembly, Activities) {
                     (2, Value::Uint(2)),
                     (3, Value::Uint(0)),
                     (4, Value::Array(vec![])),
-                    (5, Value::Uint(2)),
+                    (sim::structure::F_KEPT, Value::Uint(2)),
                 ])
             } else if node == id(6) {
                 BTreeMap::from([(
@@ -267,6 +267,8 @@ struct Commands {
     town: Town,
     serial: u64,
     crew: Id,
+    /// The engine's takes and seatings, not yet written (the clock writes them with the walkers' maps).
+    parts: Vec<worldd::assembly::Ready>,
 }
 impl Commands {
     fn stored_held_box(&mut self, value: Value) {
@@ -396,6 +398,7 @@ impl Commands {
             town,
             serial: 100,
             crew: Id::new(Scope([0x53; 16]), 1).unwrap(),
+            parts: Vec::new(),
         };
         w.run(
             0,
@@ -436,7 +439,7 @@ impl Commands {
                 body: Body::Changes(vec![ChangeRec {
                     change: Change::Set {
                         node: id(2),
-                        field: 5,
+                        field: sim::structure::F_KEPT,
                         to: Value::Uint(0),
                         by: None,
                     },
@@ -475,9 +478,30 @@ impl Commands {
         self.flush();
         result
     }
+    /// The engine's entries written; then its crews' lifts and landings, as the clock writes them with the walkers'
+    /// maps (#7128). Its takes and seatings are kept for the test to write ([`Commands::assembled`]).
     fn flush(&mut self) {
         let out = self.engine.out();
         self.commit(out);
+        let (ready, refused) = self.engine.assembled();
+        assert!(refused.is_empty(), "{refused:?}");
+        for r in ready {
+            if matches!(
+                r.step,
+                worldd::assembly::Step::GenericLift | worldd::assembly::Step::GenericLanding
+            ) {
+                self.commit(r.effects.clone());
+                let at = self.serial as i64 * 1000;
+                self.engine.part_written(&r, true, at, &self.tree);
+                self.flush();
+            } else {
+                self.parts.push(r);
+            }
+        }
+    }
+    fn assembled(&mut self) -> Vec<worldd::assembly::Ready> {
+        self.flush();
+        std::mem::take(&mut self.parts)
     }
     fn commit(&mut self, out: Vec<Effect>) {
         if !out.is_empty() {
@@ -649,8 +673,7 @@ fn public_standing_holder_keeps_its_existing_release_when_entry_gains_a_held_box
         BTreeMap::from([(1, id(3).to_value())]),
     )
     .expect("a standing holder retains its existing escape, since Leave is refused");
-    let (ready, refused) = w.engine.assembled();
-    assert!(refused.is_empty());
+    let ready = w.assembled();
     assert_eq!(ready.len(), 1);
     for r in ready {
         w.commit(r.effects.clone());
@@ -733,7 +756,7 @@ fn public_standing_held_box_does_not_inherit_the_legacy_unseat_exception() {
         "Leave cannot release this support: {why:?}"
     );
     assert_eq!(w.tree.to_state(), before);
-    assert!(w.engine.assembled().0.is_empty());
+    assert!(w.assembled().is_empty());
 }
 
 #[test]
@@ -885,8 +908,7 @@ fn creator_cannot_add_stored_geometry_that_blocks_a_standing_holders_release() {
         BTreeMap::from([(1, id(3).to_value())]),
     )
     .expect("the rejected creator edit leaves the ordinary release available");
-    let (ready, refused) = w.engine.assembled();
-    assert!(refused.is_empty());
+    let ready = w.assembled();
     assert_eq!(ready.len(), 1);
     for r in ready {
         w.commit(r.effects.clone());
@@ -1078,5 +1100,44 @@ fn the_geometry_in_use_rule_preserves_existing_world_and_soul_writes() {
                 .check(&w.tree, &[effect])
                 .expect("ordinary engine field writes retain their existing admission");
         }
+    }
+}
+
+/// #7136: a load whose grips do not read (here the front grip's lying hand offsets are not centered) never stops the
+/// engine and is never carried as a load with no grips: its kind is kept unread, and its lift and its take are refused
+/// `entry.unread`, with the kind, what does not read and why, and nothing moves.
+#[test]
+fn a_load_whose_grips_do_not_read_is_refused_by_name_not_carried() {
+    let mut w = Commands::new(false);
+    let mut ramp = entry(false);
+    let Json::Obj(fields) = &mut ramp else {
+        unreachable!()
+    };
+    let (_, Json::Obj(points)) = fields.iter_mut().find(|(k, _)| k == "points").unwrap() else {
+        unreachable!()
+    };
+    let (_, Json::Obj(front)) = points.iter_mut().find(|(k, _)| k == "front").unwrap() else {
+        unreachable!()
+    };
+    front.push((
+        "hand_offsets_mm".into(),
+        json::parse("[[0, 0, 150], [0, 0, -140]]").unwrap(),
+    ));
+    let entries = Arc::new(Json::Obj(vec![("ramp".into(), ramp)]));
+    w.engine = w.engine.with_loads(&entries);
+    for verb in [Verb::Lift, Verb::Take] {
+        let before = w.tree.to_state();
+        let why = w
+            .run(0, verb, w.crew, BTreeMap::from([(1, id(3).to_value())]))
+            .unwrap_err();
+        assert_eq!(why.name, "entry.unread", "{verb:?}: {why:?}");
+        for said in [
+            "kind test:ramp",
+            "its grips do not read",
+            "grip front: hand_offsets_mm",
+        ] {
+            assert!(why.detail.contains(said), "{said}: {why:?}");
+        }
+        assert_eq!(w.tree.to_state(), before);
     }
 }

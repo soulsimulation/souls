@@ -49,6 +49,16 @@ pub const RESTART_STEPS: i64 = 10;
 pub const EXIT_PIN_MISSING: i32 = 77;
 pub const EXIT_BUILD_MISSING: i32 = 78;
 pub const EXIT_BUILD_MISMATCH: i32 = 79;
+/// The launcher's refusal that no retry fixes (#7783): the directory holds no record of the world, or its archive guard
+/// refuses it. The unit does not restart on it (`RestartPreventExitStatus`): the world is held, stopped, with the
+/// reason in its restart record, never left looping.
+pub const EXIT_HELD: i32 = 76;
+
+/// Whether a launch refusal `e` is one no retry fixes (#7783, [`EXIT_HELD`]): the directory answered and holds no
+/// record of the world. A store out of reach, or a cached copy that cannot be read, may be fixed by the next try.
+pub fn held_refusal(e: &str) -> bool {
+    e.starts_with("pin.missing: record-missing")
+}
 
 /// A world by its unit's instance name: `<lineage>-<zone scope>-<zone counter>`, the two 16-byte parts in hex.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,6 +254,14 @@ fn machine() -> Name {
     Name::new("souls:supervisor").unwrap_or_else(|| unreachable!("a name"))
 }
 
+/// The folder of local archive fences: `$SOULS_ARCHIVE_FENCES`, else the placement's own.
+pub fn archive_fences() -> PathBuf {
+    std::env::var_os("SOULS_ARCHIVE_FENCES").map_or_else(
+        || PathBuf::from("/etc/souls/placement-data/archived"),
+        PathBuf::from,
+    )
+}
+
 /// A known local archive fence wins even during a Store outage. An unavailable Store otherwise leaves the
 /// established pin-cache path intact; the caller still requires its ordinary valid cached pin/build.
 pub fn archive_guard<S: Store>(store: S, fences: &Path, world: &World) -> Result<(), String> {
@@ -403,6 +421,26 @@ mod tests {
         assert_eq!(pin(&store, &dir, &w), Ok((build.clone(), From::Store)));
         store.set_reachable(false);
         assert_eq!(pin(&store, &dir, &w), Ok((build, From::Cache)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #7783: a world the directory holds no record of is refused for good (held, not retried); a store out of reach
+    /// with no cached copy is not, as the next try may reach it.
+    #[test]
+    fn a_world_with_no_record_is_held_and_an_unreachable_store_is_retried() {
+        let dir = std::env::temp_dir().join(format!("supervisor-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Folder::new(dir.join("directory"));
+        let w = world();
+        let none = pin(&store, &dir, &w).unwrap_err();
+        assert!(held_refusal(&none), "no record: held: {none}");
+        store.set_reachable(false);
+        let away = pin(&store, &dir, &w).unwrap_err();
+        assert!(away.starts_with("pin.missing"), "{away}");
+        assert!(
+            !held_refusal(&away),
+            "a store out of reach is retried: {away}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

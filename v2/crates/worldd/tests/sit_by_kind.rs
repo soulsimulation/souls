@@ -1115,3 +1115,93 @@ fn a_list_whose_head_is_not_a_sit_is_read_as_before() {
 }
 /// What main answers for that list: the moves' reader finds no target it can walk to in the kind's fallback.
 const WALK_HEAD_REFUSED: &str = "move.no-target";
+
+/// `verb` alone: a bare act word (#7290), no target, no fallbacks.
+fn bare(c: &mut Client, verb: &str) {
+    c.2 += 1;
+    let i = Intent {
+        actor: Actor::Soul(c.1),
+        verb: name(verb),
+        target: None,
+        parameters: BTreeMap::new(),
+        sequence: c.2,
+        basis: Version {
+            lineage: LINEAGE,
+            zone: Id::new(LINEAGE, 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        expiry: answers::now() + 60_000_000,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    c.raw(&encode(&i.to_value()).unwrap());
+}
+
+/// #7290: `sit` alone, with twelve chairs and a stool near, goes to the nearest thing that offers a sit and whose own
+/// sit admits the body, and the act's end names it. The first walker takes the back row's east chair, nearest it. A
+/// Soul north of that chair, whose nearest it also is, then takes the next nearest free one, its west neighbour. A word
+/// nothing here offers is refused `form-not-offered`. On main a bare sit was refused `move.no-target`.
+#[test]
+fn i7290_a_bare_sit_takes_the_nearest_free_seat_and_names_it() {
+    let (world, store, initial, path, mut clients) = served("bare", false);
+    bare(&mut clients[0], "eden:sit");
+    let first = clients[0].answer();
+    println!("#7290 first: {first:?} {:?}", clients[0].detail());
+    first.expect("seated");
+    // id(106) stands 0.1 m west of the east chair's column, 4.5 m north of it.
+    let next = &mut clients[8];
+    assert_eq!(next.1, id(106));
+    bare(next, "eden:sit");
+    let second = next.answer();
+    println!("#7290 second: {second:?} {:?}", next.detail());
+    second.expect("seated");
+    // Asked again from its seat, the bare sit is judged on the seat's floor and its own seat stays near: done there,
+    // never moved to another chair (the parent check below).
+    bare(&mut clients[0], "eden:sit");
+    let again = clients[0].answer();
+    println!("#7290 again: {again:?} {:?}", clients[0].detail());
+    again.expect("asked from its own seat, the sit is done there");
+    bare(&mut clients[1], "eden:fly");
+    let none = clients[1].answer();
+    let detail = clients[1].detail().unwrap_or_default();
+    println!("#7290 fly: {none:?} {detail}");
+    let log = store.0.lock().unwrap().bytes.clone();
+    let mut r = initial.frozen();
+    for rec in recover(&log).unwrap().records {
+        if !sim::recorder::is_input(&rec) {
+            let p = Part::read(&rec).unwrap();
+            if !p.effects.is_empty() {
+                r.apply(&p).expect("the log replays");
+            }
+        }
+    }
+    world.stop();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        parent(&r, w1()),
+        (Some(id(131)), Some(1)),
+        "the nearest chair"
+    );
+    assert_eq!(
+        parent(&r, id(106)),
+        (Some(id(130)), Some(1)),
+        "the nearest free chair"
+    );
+    let words = ended_words(&log);
+    println!("#7290 ends: {words:?}");
+    for chair in [id(131), id(130)] {
+        assert!(
+            words
+                .iter()
+                .any(|w| w.starts_with(CHAIR) && w.contains(&show(chair))),
+            "the end names {}: {words:?}",
+            show(chair)
+        );
+    }
+    assert_eq!(none, Err("form-not-offered".to_owned()));
+}

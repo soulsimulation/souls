@@ -15,11 +15,22 @@ All of them use fake minds and isolated data directories. None touches productio
 
 ## Unit tests and typecheck
 
+Every world runs on the new engine, `v2/` (Rust: `worldd`, `gatewayd`, `directoryd`, the page's replica). Its checks:
+
+```sh
+v2/tools/ci.sh quick                         # before each push of a v2/ change: format, Clippy, the small checks
+(cd v2 && cargo test -p gatewayd)            # one crate's tests
+(cd v2 && cargo test -p worldd --test <file>)  # one test file
+```
+
+`v2/tools/ci.sh <leg>` runs one CI leg as CI does ([CI window](#ci-window)). The rest of the repository is TypeScript
+and JavaScript:
+
 ```sh
 pnpm typecheck                               # every package (tsc --noEmit)
-pnpm --filter @souls/server test               # one package
-node --test apps/server/src/god/buildsafe.test.ts   # one file
-pnpm test:mars                               # the vendored engine's deterministic suite
+node --test tools/world-launcher/agents-relay.test.mjs   # one file
+node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
+pnpm test:mars                               # the old engine's deterministic suite (mars/viewer/engine)
 pnpm test:client                             # the client-eval suite (the legacy client's tests no longer run, #1754)
 pnpm test                                    # everything (slow; prefer the focused forms)
 ```
@@ -31,6 +42,10 @@ replay corpus among them; none needs a browser or a live server) runs on the `se
 The Pip authoring example's renderer test is manual, not part of CI: it needs pulled media and loads renderer code
 with parameter properties, so run `node --experimental-transform-types --test tools/body-authoring/robot/robot.test.mjs`
 when you change `tools/body-authoring/robot/` or the humanoid renderer it fits.
+
+Web unit tests (`apps/web/src`, `apps/web/test`) run in CI through `tools/test-harness/web-suite.sh`, all of them, with
+the web loader: it gives the page a `location` and stands in for Vite's `import.meta.glob`. Without it, some layer tests
+fail at import under a bare `node --test`; that is not a failure of the code.
 
 `pretest` checks that the media the tests read is in place (`pnpm assets:pull` fixes it). Server tests run with
 `--test-concurrency=1`. Prefer `node --test` on the files you touched while iterating; the full suite belongs to CI
@@ -61,25 +76,26 @@ current.
 
 ## Walk gate
 
-Walkability is a release invariant. `apps/server/src/god/walk-audit.ts` audits fixed fixture copies of several worlds,
-a fresh genesis and a generated fuzz world (every building type at several yaws and grounds, packed, furnished,
-stacked and nested), and the gate fails when any place is worse than `tools/test-harness/walk/baseline/`: more
-destinations a Soul cannot walk to and back, more one-way links, more goalless things, or floating things.
+Walkability is a release invariant (#7805). `v2/tools/walk-gate` judges each committed template's world
+(`worlds/templates`) as `worldd serve` judges it at its start, by the engine's own rules: the walk map from the
+world's entry, the seats and beds it places, the body classes that can take each, and the walk points no body
+reaches. Height admission uses the standard build's standing reach and the same `sim::slots::check_place_reach`
+predicate as a real slot take; a possible line of holds is judged by its lowest hold, so success does not assert
+that the whole climb is usable. Moving slots are judged at their engine-defined boarding stops. Per place (a root
+thing: a building, a bench on the lawn) it counts things sealed off from the entry, forms with no place to stand, things no walk can end at, floating root things, and seats and beds no body can use; one-way
+places are counted too, and are 0 by construction (the walk map crosses every link both ways). The gate fails when any
+place is worse than `v2/tools/walk-gate/baseline/`, naming the place and what is new.
 
 ```sh
-node tools/test-harness/walk/walk.mjs                       # audit and compare (about a minute)
-node tools/test-harness/walk/walk.mjs --world fuzz,bench-hamlet
-node tools/test-harness/walk/walk.mjs --write               # accept a deliberate change as the new baseline
-node tools/test-harness/walk/walk.mjs --from <gate out>/candidate/out/suite/walk --write
-node tools/test-harness/walk/walk.mjs --keep                # keep each audit's walk-audit-* scratch world copy
+node v2/tools/walk-gate/walk.mjs                            # export, walk and compare every template (about 3 minutes)
+node v2/tools/walk-gate/walk.mjs --template mars-camp,pond-village
+node v2/tools/walk-gate/walk.mjs --write                    # accept a deliberate change as the new baseline
+node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the faults it plants (V3-walk, nightly)
 ```
 
-Each audit copies its world into a `walk-audit-*` folder in the temp directory and removes it when it exits, also
-after a failure or a kill (a detached watcher removes a killed audit's copy); `--keep` keeps it (`WALK_KEEP=1` for
-`walk-gate.test.mjs`).
-
-The fixtures are part of the `test` media set (`pnpm assets:pull --set test`). A baseline change, better or worse, is
-its own reviewed commit before the final gate.
+It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on the nightly's
+`facts-sim-1` leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
+worse, is in the same pull request as the change that moves it, with one line saying why.
 
 ## Crowd gate
 
@@ -152,7 +168,8 @@ against the live site.
 
 ## Replay corpus
 
-Old history must keep its meaning. `apps/server/test/fixtures/replay-corpus/` holds frozen event logs from fake-mind
+The old engine's replay corpus, which leaves with `apps/server` (#2839); a new-engine world's history is kept by its
+own log ([durability](../v2/docs/durability.md)). `apps/server/test/fixtures/replay-corpus/` holds frozen event logs from fake-mind
 worlds recorded in a temporary database (never production): a toy world, a green-field god world with world-edits that
 adopts the boot runtime-policy chain at its first boot, and a Mars campus world with decisions, a body assignment and a
 retire that adopts the chain mid-history, so it has pins before and after. Each entry is `<name>.log.json` (the world
@@ -202,8 +219,7 @@ node e2e/local-smoke.mjs --build                 # any free port; --port N or E2
 
 [testing/e2e.md](testing/e2e.md#local-smoke) has its checks, output and exit codes. The other scenarios in
 `e2e/scenarios/` drive an isolated client fixture and write a proof bundle under `.e2e/runs/`; the `e2e` repo skill
-runs and authors them. Rendering diagnostics for camera follow and temporal stability are in `tools/render-checks/`; `strobe.mjs` there
-holds the camera still and fails on any region that flips between frames (#1265).
+runs and authors them.
 
 A page that cannot start (#5604): `node apps/web/test/boot-failure.browser.mjs [--dist apps/web/dist] [--shots]` serves
 a built app on 127.0.0.1 with forced faults (the entry missing at the host or the app CDN, the entry throwing, a needed
@@ -218,6 +234,13 @@ by the `smoke` job, and `unrun` names, for each script no job runs yet, the issu
 script goes in one of the three in the same pull request: `tools/test-harness/web-checks.test.mjs` fails on a script
 in that folder that is in none of them. Run one by hand with `node --import=./tools/test-harness/web-loader.mjs
 apps/web/test/<file>`.
+
+The `browser` scripts other than `boot-failure.browser.mjs` (which runs on every smoke) run nightly, and on a manual
+full run of `ci`, in the smoke job's step "Browser checks (nightly)" (#6560): `node tools/test-harness/web-browser-checks.mjs
+--except boot-failure.browser.mjs` runs each from the repository root with no arguments and a three-minute limit,
+prints one line per script and fails on a non-zero exit, a `skip:` line or a script past its limit. A new browser
+script must run that way: no arguments, no world of its own beyond the built page (`apps/web/dist`), Playwright from
+`apps/web/package.json`.
 
 ### Browser channel
 
@@ -275,6 +298,10 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
 - **The decoder tests run in the `decoder` leg.** It builds the replica WASM package, sets `SOULS_REPLICA_PKG` and runs
   the two tests that skip without it (`canonical-appearance.test.mjs`, `creator-build.test.ts`), failing if either skips;
   only a change to `v2/crates/replica/`, `v2/Cargo.lock` or those tests' files picks it, and the daily full run (#5744).
+- **The release bundle is built in the `release-bundle` job** (#6367): the release job's own install
+  (`v2/tools/ops/release/prepare.sh`) and `release.sh bundle` with stand-ins for the cargo programs
+  (`bundle-check.sh`), so an import the release's install set lacks fails its own PR. A change to what the bundle reads
+  or installs picks it (`BUNDLE_PATHS` in `ci-scope.mjs`), and the daily full run; it is light, so drafts run it too.
 - **By hand**, `gh workflow run ci.yml --ref <branch> -f pr=<n>` runs a PR's path-scoped CI on its branch, on the branch's
   own `ci.yml`, heavy legs included. It tells you the result, but it doesn't count for the queue.
 
@@ -333,7 +360,13 @@ on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-
 and a4 (the bay builds, about 6 and 15 to 23 minutes) are `#[ignore = "rack: …"]`: on those runs they run on
 `v2-worldd-rack`, which `ci-ok` does not count and which writes one line per test to the run's summary (passed, or
 failed with the panic's first line); the rack lane brings one back to the blocking set by changing its reason back to
-`nightly:` (#6397). On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
+`nightly:` (#6397). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
+each every second or seventh chosen test) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;
+#6365), export Eden's (with Eden's map for worldd's, so each thing names its entry), the Mars camp's and the Mars campus's facts files with
+`v2/tools/import-eden/export/export.ts` (so they run the pnpm install) and run every test whose ignore reason starts
+`needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
+a test that fails is set aside as `fails: #<issue>, …` with its issue open. Each writes "facts tests: N ran, M set aside"
+to the job summary. On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
 for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
 the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
 the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that
@@ -508,7 +541,9 @@ builds the release programs and replica's WASM package once per version (the tre
 are on disk) into `.local/engine-builds/<key>/` beside the main checkout, publishes it with one rename, and clones it
 into a checkout's `v2/target` (`release/`, `wasm-load/pkg/`), where every tool looks. A fresh worktree that does not
 change `v2/` builds nothing; one that does builds once, through `sccache` (one cache, `.local/sccache`, 20 GB; without
-sccache it says so and builds plainly), and shares the result. Run `node v2/tools/dev/engine-build.mjs` alone to
+sccache it says so and builds plainly), and shares the result. Cargo judges a source file by its time alone, so before
+it compiles, engine-build gives the time now to every file whose content differs from what the build folder was last
+compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). Run `node v2/tools/dev/engine-build.mjs` alone to
 fetch a checkout's build for a tool that does not start a world (a bench). V2_BIN and V2_REPLICA_PKG still name
 other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 
@@ -526,7 +561,7 @@ other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 | Change | Run before the PR |
 |---|---|
 | Docs, tools only | links resolve; the tool's own tests if it has them |
-| Server or package logic | `node --test` on touched files, `tsc -p` of touched packages |
+| Launcher, tools or package logic | `node --test` on touched files, `tsc -p` of touched packages |
 | Engine v2 (`v2/`) | `v2/tools/ci.sh quick` before each push; the touched crate's or client's tests |
 | Anything that can move geometry, navigation or god builds | add the walk gate |
 | Web app | `pnpm --filter @souls/web build`, the bundle gate, the local smoke, an uncut clip of the changed journey |
@@ -578,11 +613,3 @@ second over the seconds in which the picture moves: a film drawn slower cannot s
 smooth. A ledger moved to another machine with its evidence records the move once (`ledgerMove`); its earlier records
 keep their paths and are read at the new place.
 
-The page with many Souls ([#2554](https://github.com/soulsimulation/souls/issues/2554)) is measured the same way:
-`-f command=page -f args='--souls 12,50,200,500 --shape event' -f repeats=2 -f cores=world=1` runs
-`tools/test-harness/page-souls.mjs`, which grows one fake-mind Eden 2026 to each size with raw Souls on a load shape
-and records frame time, draws, GPU time, heap and long tasks for desktop and phone, Broadcast and a high Free view. Its
-`REPORT.md` holds the table; the frame times are relative to the runner's GPU, not a visitor's. `--ab name=query;name2=query2`
-runs every arm once per variant on the same world, alternating (the page's own A/B switches, such as `tagCull=0`), and
-`--tiers`, `--cameras`, `--profile-at` and `--trace-sec` pick the arms, the sizes profiled and a main-thread trace (style,
-layout and script time per second).

@@ -243,3 +243,27 @@ pub fn resume(b: &mut Bodies, parts: &[Part], now: Micros) -> R<()> {
         Ok(())
     })
 }
+
+/// Pauses `body`'s follow along a trail while the world walks it after its leader (#7183, [`crate::follow_walks`]).
+pub fn pause(b: &mut Bodies, body: Id) -> bool {
+    b.orders.pause(&mut b.runner.controller, body)
+}
+
+/// Takes `body`'s paused follow up again from where it stands (#7183).
+pub fn unpause(b: &mut Bodies, body: Id) -> R<()> {
+    b.orders.unpause(&mut b.runner.controller, body)
+}
+
+/// Ends `body`'s open order by `reason`, written as its `souls:order-ended` (#7183: a follow whose walk after its
+/// leader was refused or ended short, by the walk's own reason).
+pub fn end(b: &mut Bodies, body: Id, reason: &str, now: Micros) {
+    b.town.with_ground(|_, ground| {
+        let w = World {
+            ground,
+            slots: &b.slots,
+            approaches: &BTreeMap::new(),
+        };
+        b.orders
+            .end_by(&mut b.runner.controller, &w, body, reason, now);
+    });
+}

@@ -15,12 +15,16 @@
     "seat_1_front": { "role": "stand", "at_mm": [-600, 0, 740], "yaw_mdeg": 180000 },
     "seat_2_front": { "role": "stand", "at_mm": [0, 0, 740], "yaw_mdeg": 180000 },
     "seat_3_front": { "role": "stand", "at_mm": [600, 0, 740], "yaw_mdeg": 180000 },
+    "arm_l_front": { "role": "stand", "at_mm": [-940, 0, 740], "yaw_mdeg": 180000 },
+    "arm_r_front": { "role": "stand", "at_mm": [940, 0, 740], "yaw_mdeg": 180000 },
     "back": { "role": "grip", "at_mm": [0, 700, -330] }
   },
   "slots": {
     "seat_1": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-600, 520, 100], "stand": "seat_1_front" },
     "seat_2": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 520, 100], "stand": "seat_2_front" },
-    "seat_3": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [600, 520, 100], "stand": "seat_3_front" }
+    "seat_3": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [600, 520, 100], "stand": "seat_3_front" },
+    "arm_l": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-940, 630, 20], "stand": "arm_l_front" },
+    "arm_r": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [940, 630, 20], "stand": "arm_r_front" }
   },
   "geometry": { "bounds_mm": [2100, 895, 880] },
   "forms": {
@@ -30,6 +34,7 @@
       "takes": {
         "seat": {
           "type": "slot",
+          "of": ["seat_1", "seat_2", "seat_3"],
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
         }
       },
@@ -43,6 +48,7 @@
       "takes": {
         "seat": {
           "type": "slot",
+          "of": ["seat_1", "seat_2", "seat_3"],
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
         }
       },
@@ -52,6 +58,20 @@
         { "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "flopped_down" },
         { "change": "set", "field": "cushions", "to": "squashed", "event": "cushions_squashed" }
       ]
+    },
+    "sit_on_arm": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "arm": {
+          "type": "slot",
+          "of": ["arm_l", "arm_r"],
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "arm" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "arm" } }, { "step": "sit", "slot": { "arg": "arm" } }],
+      "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "arm" }, "event": "perched_on_arm" }]
     },
     "plump": {
       "who": "anyone",
@@ -131,7 +151,7 @@
     "table": [{ "part": "fill", "field": "cushions", "do": "scale", "axis": "y", "at": { "plump": 1000, "squashed": 350 } }]
   },
   "text": {
-    "card": "A three-seat sofa to sit or lie on, pushed by one Soul and never carried.",
+    "card": "A three-seat sofa to sit or lie on, or perch on an arm; pushed, never carried.",
     "furniture": "furniture",
     "couch": "couch",
     "settee": "settee"

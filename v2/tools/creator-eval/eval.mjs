@@ -25,11 +25,13 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stopAll } from '../teardown/stop.mjs';
+import { pinnedClient } from '../../client/test/compat/pinned/source.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const v2 = resolve(here, '../..');
-const GOD = join(v2, 'client/src/creator/souls-god.mjs');
-const PAIR = join(v2, 'client/src/pair/pair.mjs');
+// The creator's command and pairing are the client people are served (v2/client/release.json; #7364): fetched by hash and
+// unpacked once when a run starts (gh's sign-in or GH_TOKEN).
+let GOD = null, PAIR = null;
 const SKILL = join(v2, 'client/skills/creator.md');
 const PKG = process.env.SOULS_REPLICA_PKG ?? join(v2, 'target/wasm-load/pkg');
 const bin = (n) => process.env[n.toUpperCase()] ?? join(v2, 'target/debug', n);
@@ -95,7 +97,7 @@ export function folder(dir) {
   const at = join(dir, 'agent');
   mkdirSync(at, { recursive: true, mode: 0o700 });
   copyFileSync(SKILL, join(at, 'creator.md'));
-  writeFileSync(join(at, 'souls-god.mjs'), `// The creator's command (Souls v2): runs v2/client/src/creator/souls-god.mjs.\nimport { spawnSync } from 'node:child_process';\nprocess.exitCode = spawnSync(process.execPath, [${JSON.stringify(GOD)}, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1;\n`);
+  writeFileSync(join(at, 'souls-god.mjs'), `// The creator's command (Souls v2): runs the served client's src/creator/souls-god.mjs.\nimport { spawnSync } from 'node:child_process';\nprocess.exitCode = spawnSync(process.execPath, [${JSON.stringify(GOD)}, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1;\n`);
   const home = join(at, '.souls');
   mkdirSync(join(home, 'kinds'), { recursive: true, mode: 0o700 });
   return { at, home };
@@ -171,6 +173,8 @@ function built(home, before) {
 }
 
 if (isMain(import.meta.url)) {
+  const client = await pinnedClient();
+  GOD = join(client.src, 'creator/souls-god.mjs'); PAIR = join(client.src, 'pair/pair.mjs');
   const pairOnly = args.includes('--pair-only');
   const externalDriver = args.includes('--external-driver');
   if (!pairOnly && !externalDriver && !process.env.SEAT_CONFIG_DIR) { console.error('set SEAT_CONFIG_DIR to a signed-in Claude config directory'); process.exit(2); }

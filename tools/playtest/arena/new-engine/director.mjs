@@ -14,7 +14,8 @@
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { join } from 'node:path';
-import { startWorld as startV2, stopWorld as stopV2, healthz as healthV2 } from './world.mjs';
+import { startWorld as startV2, stopWorld as stopV2, healthz as healthV2, ENGINE } from './world.mjs';
+export { ENGINE };
 import { pairSeat } from './seat.mjs';
 import { streamViewer, closeViewers, pageKey } from '../../observer/new-engine/stream.mjs';
 import { matchRule, stepArgs, stepOptions, bindPrev } from '../adapters/scripted-owner.mjs';
@@ -44,6 +45,9 @@ export function newWords(step) {
     return steps.find((x) => x.skip) ?? { steps };
   }
   if (verb === 'sit-ground') w[1] = 'sit_down';
+  // `find … --verb <v>`: the new client's verbs are its forms' names (`play_music`, not the old `play-music`)
+  const v = w[0] === 'find' ? w.indexOf('--verb') : -1;
+  if (v >= 0 && typeof w[v + 1] === 'string') w[v + 1] = w[v + 1].replaceAll('-', '_');
   if (w[0] === 'act' && typeof w[1] === 'string') {
     const to = /^walk to (.+)$/i.exec(w[1]) ?? /^walk:(.+)$/.exec(w[1]);
     if (to) w[1] = `?${to[1].replace(/\/.*$/, '')}`;
@@ -57,11 +61,12 @@ export function newWords(step) {
 /** How many times a scripted seat sends an act still running after its wait again (about four minutes of walking). */
 export const RESEND_LONG = 4;
 
-/** The act a thing offers of its own, as the old `find` gave it (`sit:<id>` for a bench): the first of `inspect`'s
- *  offers that is not a plain walk there; the id alone (a walk) when it offers nothing else. */
-export async function offerOf(v2, id) {
+/** The act a thing offers of its own, as the old `find` gave it (`sit:<id>` for a bench): the offer named `verb` when
+ *  the find that named the thing asked for one (`find eat --verb eat`: its `eat`, not its first offer `take`), else the
+ *  first of `inspect`'s offers that is not a plain walk there; the id alone (a walk) when it offers nothing else. */
+export async function offerOf(v2, id, verb = null) {
   const offers = (await v2.cli('inspect', id)).offers ?? [];
-  return offers.find((o) => o.name !== 'walk' && o.act)?.act ?? id;
+  return (verb && offers.find((o) => o.name === verb && o.act)?.act) ?? offers.find((o) => o.name !== 'walk' && o.act)?.act ?? id;
 }
 
 /** A calendar entry's kind (`eden:calendar_entry@…`, content/kinds/calendar/entry.json). */
@@ -123,7 +128,7 @@ export function newEngineModules({ log = () => {} } = {}) {
       onSpawn?.({ pid: world.pid });
       viewer = await streamViewer({ world });
       log(`new engine: ${world.page}`);
-      return { kind: 'v2', base: world.page.replace(/\/$/, ''), pid: world.pid, build: null, page: world.page, directory: world.directory };
+      return { kind: 'v2', engine: ENGINE, base: world.page.replace(/\/$/, ''), pid: world.pid, build: null, page: world.page, directory: world.directory };
     },
     describeWorld: async () => ({}),
     healthz: async () => (world ? healthV2(world) : { ok: false }),
@@ -170,16 +175,37 @@ export function newEngineModules({ log = () => {} } = {}) {
         }
         if (message) words = words.map((x) => x.replaceAll('{id}', message));
         const bound = bindPrev(words, prev);
-        if (bound.error) { note({ message, step: words, error: bound.error }); return { error: bound.error }; }
-        words = await Promise.all(bound.args.map(async (w) => (w.startsWith('?') ? (await placeIn(v2, w.slice(1)))?.id ?? w : w.startsWith('!') ? offerOf(v2, w.slice(1)) : w)));
-        let answer = await v2.cli(...words);
-        note({ message, step: words, answer });
-        // a walk longer than one wait (60 s): sent again, as an agent resends one still running (the old client's script
+        // #7806: a find that found nothing is the step's failure, said in the client's own words, not a binding error
+        const empty = bound.error && Array.isArray(prev?.found) && !prev.found.length ? `find found nothing${prev.note ? `: ${prev.note}` : ''}` : null;
+        if (bound.error) { note({ message, step: words, error: empty ?? bound.error }); return { error: empty ?? bound.error }; }
+        // the verb the find this act follows asked for (`--verb`), read as the found thing's offer of that name
+        const asked = prev?.askedVerb ?? null;
+        words = await Promise.all(bound.args.map(async (w) => (w.startsWith('?') ? (await placeIn(v2, w.slice(1)))?.id ?? w : w.startsWith('!') ? offerOf(v2, w.slice(1), asked) : w)));
+        // a walk longer than one wait (60 s), or one not arrived yet (the client since 0.6): sent again, as an agent resends one still running (the old client's script
         // waited on with `wait`), so the act's own end is what the step answers, up to RESEND_LONG times
-        for (let k = 0; k < RESEND_LONG && words[0] === 'act' && words.includes('--wait') && answer?.stillRunning && !answer.message && /^still running after/.test(answer.detail ?? ''); k++) {
-          answer = await v2.cli(...words);
-          note({ message, step: words, answer, resent: k + 1 });
+        const send = async (ws, more = {}) => {
+          let a = await v2.cli(...ws);
+          note({ message, step: ws, answer: a, ...more });
+          for (let k = 0; k < RESEND_LONG && ws[0] === 'act' && ws.includes('--wait') && a?.stillRunning && !a.message && /^(still running after|not arrived yet)/.test(a.detail ?? ''); k++) {
+            a = await v2.cli(...ws);
+            note({ message, step: ws, answer: a, resent: k + 1, ...more });
+          }
+          return a;
+        };
+        const no = (a) => a?.ok === false || a?.phase === 'refused';
+        let answer = await send(words);
+        // #7395: a refused act whose answer says what to do first (`try`: pick a book up before `read`, take a bowl before
+        // `eat`) is done as it says, once, as an agent reads it: its act, then its `then` or the refused act again
+        const first = words[0] === 'act' && no(answer) && typeof answer?.try?.act === 'string' ? answer.try : null;
+        if (first) {
+          const did = await send(['act', ...first.act.split(/\s+/), '--wait'], { tried: true });
+          if (!no(did) && !did?.stillRunning) {
+            words = typeof first.then === 'string' ? ['act', ...first.then.split(/\s+/), '--wait'] : words;
+            answer = await send(words, { tried: true });
+          }
         }
+        // a find that asked for a verb hands it on to the act that follows it (`offerOf`)
+        if (words[0] === 'find' && words.includes('--verb') && answer && typeof answer === 'object') answer = { ...answer, askedVerb: words[words.indexOf('--verb') + 1] };
         return { words, answer, refused: answer?.ok === false || answer?.phase === 'refused' };
       }
       /** One owner's message, answered by the script's first matching rule. */
@@ -211,8 +237,9 @@ export function newEngineModules({ log = () => {} } = {}) {
           note({ onboard: true, soul: v2.soul, body: info.body });
           return { ok: !!info.body, soulId: v2.soul, soulName: info.soulName };
         },
+        /** Starts the loop that serves the owner's messages (once); → true while it runs, as the run log reports it. */
         wakeLoop() {
-          if (looping) return; looping = true;
+          if (looping) return looping; looping = true;
           (async () => {
             while (!stopped) {
               const p = await v2.cli('pending').catch(() => null);
@@ -220,6 +247,7 @@ export function newEngineModules({ log = () => {} } = {}) {
               await sleep(1500);
             }
           })();
+          return looping;
         },
         chat: async () => ({ ok: true, skipped: 'a scripted seat takes its owner\'s messages only' }),
         status: async () => ({ ok: true, data: { paired: !!info.soulId } }),

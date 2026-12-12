@@ -151,7 +151,12 @@ export type MoveRec = { body: string; name: string; start: number; ends: number[
   /** The move's authoritative field9 release, when present; time is world µs. */
   ended?: { at: number; how: string };
   /** Field 10 (#6951): where and when the glide its contact began lands (world µs; `on` the node, position µm in its frame). */
-  land?: { at: number; on: string; position: [number, number, number] } };
+  land?: { at: number; on: string; position: [number, number, number] };
+  /** Field 11 (#7373): the line of holds a climb passes and when each limb takes one (`hold` its index in `line`) or lets
+   *  go (no `hold`); world µs, `line` µm in `on`'s frame, foot to top, its last point the place. */
+  holds?: HoldLineRec };
+/** A climb's line of holds and its contacts as the world publishes them (`replica::moves::HoldLine`). */
+export type HoldLineRec = { on: string; line: [number, number, number][]; contacts: { at: number; limb: string; hold?: number }[] };
 export type RunEndRec = { body: string; at: number; how: string; run?: string };
 
 /** What one part changed, in the order played; `samples` is every motion sample in it, in entry order; `said` every

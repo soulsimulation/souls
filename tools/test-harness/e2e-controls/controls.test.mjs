@@ -141,7 +141,7 @@ test('Follow a Soul clicks the row once Explore has its locations and the row ho
 
 test('release.yml: publish needs the controls job, which runs after the engine move', () => {
   const y = readFileSync(new URL('../../../.github/workflows/release.yml', import.meta.url), 'utf8');
-  assert.match(y, /needs: \[preflight, ship, v2-move, eden-check, controls\]/);
+  assert.match(y, /needs: \[preflight, ship, v2-move, eden-check, controls, look\]/);
   assert.match(y, /needs\.controls\.result == 'success'/);
   assert.match(y, /controls:\n    needs: \[preflight, ship, v2-move\]/);
   assert.match(y, /node tools\/test-harness\/e2e-controls\/controls\.mjs/);

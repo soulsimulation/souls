@@ -1,0 +1,49 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:totem (#7234): a Soul walks up to the pole and studies its carved faces; it needs nothing and changes nothing, as a signpost is read (signage).",
+ "cases": [
+  {
+   "name": "study_it",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "t1": {
+      "kind": "eden:totem"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "study"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [],
+      "events": [],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:totem"
+    }
+   }
+  }
+ ]
+}

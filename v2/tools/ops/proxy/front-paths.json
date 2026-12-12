@@ -4,14 +4,14 @@
   "gateway": {
     "answers": "the world's own gatewayd, at /v2/<path> (the front door strips /w/<slug>)",
     "under": "/w/<slug>/v2/",
-    "paths": ["ws", "creator-token", "creator-upload", "creator-edit", "creator-helper", "entries", "kinds", "uploads/1220[0-9a-f]{64}"]
+    "paths": ["ws", "creator-token", "creator-upload", "creator-edit", "creator-helper", "entries", "kinds", "uploads", "uploads/1220[0-9a-f]{64}"]
   },
   "directory": {
     "answers": "directoryd (loopback 7310); the visitor's address in X-Forwarded-For, replaced, never appended",
     "agent": ["/v1/pair/*", "/v1/agent/account", "/v1/agent/account/*", "/v1/agent/feedback", "/v1/agent/feedback/*", "/v1/agent/reports", "/v1/agent/reports/*"],
     "worlds": {
-      "why": "The directory's world routes a god and a creator's client post to at the site's root: a god's handoff and archive (God Mode's Forsake), a creator's welcome words and visitors. Today's launcher relays the same list (tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES) when a file lacks them. Never /v1/worlds itself or /v1/worlds/settings, which the launcher asks on the page's behalf.",
-      "paths": ["/v1/worlds/handoff/offer", "/v1/worlds/handoff/cancel", "/v1/worlds/handoff/accept", "/v1/worlds/archive", "/v1/worlds/welcome", "/v1/worlds/visitors"]
+      "why": "The directory's world routes a god and a creator's client post to at the site's root: a god's handoff and archive (God Mode's Forsake), a creator's welcome words and visitors, and a creator's own worlds, unlisted ones too (/v1/worlds/mine, signed in: the release checks' clean-up, #7589). Today's launcher relays the same list (tools/world-launcher/cutover.mjs DIRECTORY_WORLD_ROUTES) when a file lacks them. Never /v1/worlds itself or /v1/worlds/settings, which the launcher asks on the page's behalf.",
+      "paths": ["/v1/worlds/handoff/offer", "/v1/worlds/handoff/cancel", "/v1/worlds/handoff/accept", "/v1/worlds/archive", "/v1/worlds/welcome", "/v1/worlds/visitors", "/v1/worlds/mine"]
     },
     "site": {
       "why": "Accounts differ on purpose. Production's file sends every /v1/account path to the directory, where a moved world's page signs in and the pairing card approves an agent's login; the local world's file keeps sign-in with today's launcher and sends the directory only the owner's Souls paths (its header says so).",

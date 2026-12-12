@@ -62,6 +62,24 @@ pub const FAILED: &str = "planner.failed";
 pub const MAP_STALE: &str = "planner.map-stale";
 /// A walk's refusal when the body's class has no prepared geometry: no table or route can answer it.
 pub const UNPREPARED: &str = "body-class-unprepared";
+/// A form walk's refusal when the planner finds no way to where it goes; its words say why and what would work.
+pub const NO_WAY: &str = "souls:no-way";
+
+/// A walk with no way ([`NO_WAY`]): `why`, then what would work.
+fn no_way(why: String) -> Refusal {
+    Refusal {
+        name: NO_WAY,
+        detail: format!(
+            "{why}; try a place a body can walk to, or an act done from where it stands"
+        ),
+    }
+}
+
+/// A point, µm, as the words of a refusal: millimetres.
+fn mm(p: Vec3) -> String {
+    let mm = |um: i64| (um + 500 * um.signum()) / 1000;
+    format!("[{}, {}, {}] mm", mm(p.x), mm(p.y), mm(p.z))
+}
 
 /// The straight distance, µm, from `a` to `b`: a reach check (B2), the planner's.
 pub fn reach(a: Vec3, b: Vec3) -> i64 {
@@ -435,37 +453,28 @@ impl Planner {
                     // A body class the planner has no geometry for: refused by name, never left unanswered (S13d).
                     Err(r) => return FormResult::Walk(Err(r)),
                 };
-                let legs = view
-                    .on_floor(node, at)
-                    .and_then(|(floor, at, _)| {
-                        // A ring is given on the floor itself (`node` is the floor).
-                        let ring = ring.as_ref().filter(|_| floor == node);
-                        let near = |at, mouths| {
-                            view.stand_near_shape(
-                                floor,
-                                at,
-                                ring.map(|(r, on)| (&r[..], *on)),
-                                reach,
-                                Some(&body),
-                                door,
-                                mouths,
-                            )
-                        };
-                        // An aim, like a ring, is given on the floor itself. Every place clear of a passage, at the
-                        // aim or at the thing, before one at a doorway's mouth.
-                        let aim = aim.filter(|_| floor == node);
-                        let to = match aim {
-                            Some(aim) => near(aim, false)
-                                .or_else(|| near(at, false))
-                                .or_else(|| near(aim, true))
-                                .or_else(|| near(at, true)),
-                            None => near(at, true),
-                        }
-                        .or_else(|| (floor == crate::walk::node_of(&body)).then_some(at))?;
-                        view.plan(&body, floor, to).ok()
-                    })
-                    .unwrap_or_default();
-                FormResult::Walk(Ok(legs))
+                // No way is refused with its words (#7192): the point on no floor a body walks, no place to stand
+                // within reach of it (the one rule for a walk's end, `View::walk_end`, #7671), or no route there. A
+                // form's approach still tries its move from where it stands.
+                let ring = ring.as_ref().map(|(r, on)| (&r[..], *on));
+                let (floor, to) = match view.walk_end(node, at, reach, ring, door, aim, Some(&body))
+                {
+                    Ok(end) => end,
+                    Err(why) => return FormResult::Walk(Err(no_way(why))),
+                };
+                let on = replica::world_model::show(floor);
+                match view.plan(&body, floor, to) {
+                    Ok(legs) if !legs.is_empty() => FormResult::Walk(Ok(legs)),
+                    Ok(_) => {
+                        FormResult::Walk(Err(no_way(format!("no route to {} in {on}", mm(to)))))
+                    }
+                    Err(r) => FormResult::Walk(Err(no_way(format!(
+                        "no route to {} in {on}: {} ({})",
+                        mm(to),
+                        r.name,
+                        r.detail
+                    )))),
+                }
             }
             FormQuery::Line { to } => FormResult::Line(self.town.line(&body, to)),
         }

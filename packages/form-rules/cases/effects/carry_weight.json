@@ -1,0 +1,68 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:carry_weight (#7234): a Soul holding the weight lifts it three times and the count of lifts grows; a weight not held refuses. The same hold-then-use as juggling balls' juggle (play).",
+ "cases": [
+  {
+   "name": "lift_it",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": "w1",
+       "right": null
+      }
+     },
+     "w1": {
+      "kind": "eden:carry_weight"
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "w1",
+      "form": "lift"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "w1",
+        "field": "lifts",
+        "n": 28,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:lifted",
+        "node": "w1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "w1": {
+     "kind": "eden:carry_weight",
+     "fields": {
+      "lifts": 1
+     }
+    }
+   }
+  },
+  {"name": "take_into_the_hand", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "w1"]}, "w1": {"kind": "eden:carry_weight"}, "b1": {"hands": {"left": null, "right": null}}}}, "do": [{"act": {"this": "w1", "form": "take"}, "receipt": "rt1", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "w1", "to": {"node": "b1", "hand": "left"}}], "events": [{"event": "eden:taken", "node": "w1", "changes": [0]}]}}]}
+ ]
+}

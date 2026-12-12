@@ -13,6 +13,9 @@
 //!   token (`Bearer creator-…`, what `souls-god` holds).
 //! - `POST /v1/worlds/visitors` with `{"world"}` (#3702), signed in the same way: the world's welcome and its most
 //!   recent visitors, newest first, each `{"soul", "name", "arrived", "connected"}`; nothing of an owner's account.
+//! - `POST /v1/worlds/mine`, signed in (#7589): `{"worlds": [...]}`, the rows of the worlds the caller made and still
+//!   holds, unlisted ones too, as the list shows a row; archived ones left out. The site sends it to the directory
+//!   (`front-paths.json`), where the public list (`GET /v1/worlds`) is the launcher's.
 
 use serde_json::{Value, json};
 
@@ -55,6 +58,69 @@ fn signed_in(req: &Request, app: &App) -> Result<Account, Answer> {
     app.store
         .sign_in(&issuer, &subject, now())
         .map_err(|_| refuse(500, "store"))
+}
+
+/// `POST /v1/worlds/mine`: the caller's own worlds.
+pub fn mine(req: &Request, app: &App) -> Answer {
+    let Some(worlds) = &app.worlds else {
+        return refuse(404, "no-worlds");
+    };
+    let account = match signed_in(req, app) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let note = format!("account#{}", correlate(&account.account));
+    let recovered = match worlds.recover_owned(account.principal) {
+        Ok(worlds) => worlds,
+        Err(e) => return refuse(503, e.name),
+    };
+    for world in recovered {
+        if let Err(e) = complete_creation(app, &account, &world) {
+            return refuse(503, e.name);
+        }
+    }
+    match worlds.mine(account.principal) {
+        Ok(v) => (200, v, note),
+        Err(e) => (
+            503,
+            json!({"refused": e.name}),
+            format!("{note} {}", e.name),
+        ),
+    }
+}
+
+/// The successful create's account registration, shared with recovery. Never register a stale owner or a world
+/// that became archived/handed off after placement. Publication reads current authority again and retains its retry.
+fn complete_creation(app: &App, account: &Account, world: &str) -> crate::directory::store::R<()> {
+    let worlds = app.worlds.as_ref().expect("worlds route");
+    {
+        let inner = worlds.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let (_, rows) = super::read_rows(&inner.dir.store)?;
+        let row = rows
+            .iter()
+            .find(|row| row["name"].as_str() == Some(world))
+            .ok_or_else(|| replica::effects::Refusal {
+                name: "world-missing",
+                detail: "world no longer listed".into(),
+            })?;
+        super::archive::active(row)?;
+        if row["ready"] == false
+            || super::handoff::ownership(&inner.dir.store, row)?.creator != Some(account.principal)
+        {
+            return crate::directory::store::refuse(
+                "not-the-creator",
+                "only the ready world's current creator",
+            );
+        }
+        let grant = crate::accounts::view::grant_text("creator", account.principal);
+        app.store.own(&account.account, &grant, None).or_else(|_| {
+            crate::directory::store::refuse("store", "creator grant registration failed")
+        })?;
+    }
+    if let Some(pairing) = &app.pairing {
+        pairing.publish_placed(world);
+    }
+    Ok(())
 }
 
 /// `POST /v1/worlds/settings`: a world's two switches, by its creator.
@@ -148,17 +214,8 @@ pub fn route(req: &Request, app: &App) -> Answer {
     let note = format!("account#{}", correlate(&account.account));
     match worlds.create_for(&ask, account.principal, &account.account, made, now()) {
         Ok(v) => {
-            let grant = format!(
-                "creator-{}",
-                crate::accounts::principal_text(account.principal).replace(':', "-")
-            );
-            if app.store.own(&account.account, &grant, None).is_err() {
-                return refuse(503, "store");
-            }
-            // Placed (an answer here is a ready world): its tokens file names its creator now, so the creator's page
-            // is given God Mode on arrival (27 Nov: none was until the directory restarted).
-            if let Some(pairing) = &app.pairing {
-                pairing.publish_placed(&ask.name);
+            if let Err(e) = complete_creation(app, &account, &ask.name) {
+                return refuse(503, e.name);
             }
             (200, v, note)
         }
@@ -296,7 +353,7 @@ pub fn archive(req: &Request, app: &App) -> Answer {
         .unwrap_or_default();
     // With nothing to finish it, an archive begun here would stay `archiving` for good: the world off the list and its
     // creator unable to hand it on. Refuse before the row changes (#5006).
-    if !super::archive::configured() {
+    if worlds.hosts.is_none() {
         return refuse(503, "archive-unavailable");
     }
     // While Souls of other people live in the world, archiving would stop them with it: refused by name with their
@@ -341,8 +398,21 @@ pub fn archive(req: &Request, app: &App) -> Answer {
                     "archive".into(),
                 );
             }
-            match super::archive::enqueue(&phase.request) {
-                Ok(()) => (
+            let row = super::read_rows(&inner.dir.store)
+                .ok()
+                .and_then(|(_, rows)| {
+                    rows.into_iter()
+                        .find(|r| r.get("name").and_then(Value::as_str) == Some(world))
+                });
+            match super::archive::enqueue(worlds.hosts.as_ref(), row.as_ref(), &phase.request) {
+                // The last run of this archive was refused (#7507): its step's name, as a refusal. The world stays
+                // fenced and off the list; this ask has started the request again, and the next reads that run.
+                Ok(Some(name)) => (
+                    409,
+                    json!({"refused": name, "world": world}),
+                    "archive-refused".into(),
+                ),
+                Ok(None) => (
                     202,
                     json!({"pending":true,"world":world}),
                     "archive-pending".into(),

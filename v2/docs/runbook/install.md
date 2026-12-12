@@ -275,19 +275,18 @@ place it. Files are only added and are named by their hash, so a re-bake needs n
 
 ## Creating served worlds (W3b)
 
-The installed `souls-place.path` and `souls-place.service` are initially inactive, like the other units. The
-path unit watches a request-ID-only inbox. Its finite initializer has the existing world's 2G memory envelope
+The directory asks for a placement through the machine's host agent (`souls-host.service`, which the install enables
+and starts; #6591), never through a folder: the agent runs the placement in turn, one request at a time.
+`souls-place.service`, the same initializer as a unit, stays for an operator's restore. The initializer has the existing world's 2G memory envelope
 and CPUWeight 100 inside the same slice; it does not change the slice or any world's startup/restart limits.
 Directoryd stays at 256M. The root phase writes only protected placement metadata and the existing per-world unit
 configuration. A fixed child clears supplementary groups and drops to the installed Souls account before touching
 world data, forking, exporting streams or updating world route metadata. No request chooses a program, path or unit.
-Each request leaves `attempts/<request>` (a new attempt replaces the last). A run that refuses a request, or is
-refused before its drain, lasts at least 3 s, so a page retrying a failing create stays under systemd's start limit
-(5 starts in 10 s). A program that cannot load at all still fails at once and can fail `souls-place.path`; each
-release resets a failed path unit, says so, and warns if it does not stay active. A create the placement has not
-finished 15 minutes after it was made ends: the directory answers its click `create-failed`, takes its row off the
-list, asks the placement once more, and only then removes its name record, so the name is free again (the directory
-also checks at its start). This assumes the one directory, on the machine that places.
+Each request leaves `attempts/<request>` (a new attempt replaces the last). Each release stops the host agent for
+its renames, resets it if systemd failed it, says so, and warns if it does not stay active. A create the placement has
+not finished 15 minutes after it was made ends: the directory answers its click `create-failed`, takes its row off the
+list, asks the placement of the row's machine once more, and only then removes its name record, so the name is free
+again (the directory also checks at its start).
 
 Package the **existing public Eden template**, with serving support made by the same build, before enabling creation:
 

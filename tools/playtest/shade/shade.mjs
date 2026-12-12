@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A crew of four or six humanoid Souls builds a timber shade in a Mars College world and takes it down again, each Soul
-// driven only by its own client commands (`v2/client/src/cli/souls.mjs`: `carry …`, `part …`), each from its own
+// driven only by its own client commands (`src/cli/souls.mjs`, seat.mjs `seatClient`: `carry …`, `part …`), each from its own
 // folder. Nothing reaches into the world any other way: every step below is one Soul's own command line, logged with
 // its answer.
 //
@@ -26,10 +26,10 @@
 // Four (`buildFour`): Ada and Bo raise bent 1, Bo holding it; Ada and Cy bent 2, Cy holding it; Ada and Di seat both
 // rails; the holders let go and the frame stands; all four lift the cloth onto the rails. Six (`buildSix`): two crews
 // raise both bents at once, two crews seat both rails at once, all six lift the cloth. Take-down (`takeDown`): four
-// take the cloth off, a holder on each bent, the rails out (each rail's crew stands outside its posts' line first, so
-// the rail comes down clear of the posts), each bent carried back to where it stood. The transcript is
+// take the cloth off, a holder on each bent, the rails out, each bent carried back to where it stood; every part's ends
+// at its own published places (an unseat walks an end with no way out beyond its place, #7310). The transcript is
 // `<dir>/shade.json`.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
@@ -48,8 +48,15 @@ export const AT = {
   // its slot), so its four to six carriers stay in line past the posts
   clothIn: [[17.5, 15], [14.6, 15]],
 };
-/** How far outside its posts' line a rail's crew stands to unseat it, metres: as far as `AT.railIn` sets it in from. */
-export const RAIL_OUT = 0.9;
+const entry = (name) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/carpentry', `${name}.json`), 'utf8'));
+/** How far the site's bents stand from its middle, and half a post's depth along the part between them, mm. */
+const bentSlot = (bent, site) => Math.max(...Object.values(site.slots).filter((s) => s.kinds?.includes(bent.kind)).map((s) => Math.abs(s.at_mm[2])));
+const postHalf = (bent) => Math.max(...bent.geometry.solids_mm.map((b) => Math.abs(b[1]) + b[3]));
+/** The room between the bents' posts along a part set in between them, mm: its inner faces less the part's half
+ *  length, which must stay above zero for the cloth to pass between the posts (#7179). */
+export function between(part, bent = entry('timber_bent'), site = entry('shade_site')) {
+  return bentSlot(bent, site) - postHalf(bent) - part.geometry.bounds_mm[2] / 2;
+}
 /** The fixed camera on the yard for the clip, from the south. */
 export const CAMERA = { position: [14, 5.5, 25], target: [14, 1.2, 15], fov: 50 };
 export const LABELS = ['ada', 'bo', 'cy', 'di', 'eve', 'fay'];
@@ -77,7 +84,9 @@ async function raise(r, bodies, ids, bent, slot, a, b) {
 
 /** A rail seated by `a` and `b`, set in from beside the site at `stop`. → the crew */
 async function seatRail(r, bodies, ids, rail, slot, stop, a, b, crew = null) {
-  await r.both([a, 'carry', 'grip', rail, 'back', '--from', '2.2'], [b, 'carry', 'grip', rail, 'front', '--from', '2.2']);
+  // Each at the rail's own end place, the one the world publishes (#7181): the put walks an end whose place beside the
+  // rail would be in a post's room to the nearest place beyond it, within reach.
+  await r.both([a, 'carry', 'grip', rail, 'back'], [b, 'carry', 'grip', rail, 'front']);
   crew ??= await crewOf(r, bodies, a, [b]);
   await r.run(a, 'part', 'take', crew, rail);
   await r.both([a, 'carry', 'to', crew, xz(stop)], [b, 'carry', 'to', crew, xz(stop)]);
@@ -88,13 +97,14 @@ async function seatRail(r, bodies, ids, rail, slot, stop, a, b, crew = null) {
 /** The cloth by a crew of four or six: the first at its back, the second at its front, the rest beside it. Taken from
  *  where it lies (`take`) or off the rails (`unseat`), carried through the points `to` in turn, put `into`. The first
  *  offered the crew, so it is the carry's front: its `carry to` alone walks the whole crew, each keeping its place
- *  (PR #5005), and the cloth goes in square, never turned onto a post. */
+ *  (PR #5005), and the cloth goes in square, never turned onto a post. The ends stand at the cloth's own end places;
+ *  on an unseat the world walks an end whose way out is no ground beyond its place, on its line from its hold (#7310). */
 async function cloth(r, bodies, ids, who, how, to, into) {
   const [a, b, ...sides] = who;
   await Promise.all([
-    r.run(a, 'carry', 'grip', ids.cloth, 'back', '--from', '2.2'),
-    r.run(b, 'carry', 'grip', ids.cloth, 'front', '--from', '2.2'),
-    ...sides.map((s, k) => r.run(s, 'carry', 'grip', ids.cloth, k % 2 ? 'left' : 'right', '--from', '1.3')),
+    r.run(a, 'carry', 'grip', ids.cloth, 'back'),
+    r.run(b, 'carry', 'grip', ids.cloth, 'front'),
+    ...sides.map((s, k) => r.run(s, 'carry', 'grip', ids.cloth, k % 2 ? 'left' : 'right')),
   ]);
   const crew = await crewOf(r, bodies, a, [b, ...sides]);
   await r.run(a, 'part', how, crew, ids.cloth);
@@ -132,9 +142,7 @@ export async function buildSix(r, bodies, ids) {
 }
 
 /** Take-down by four: the cloth off to where it lay, a holder on each bent, the rails out to where they lay, each bent
- *  carried back to where it stood. A rail sits on its posts' line and is unseated to its carriers' middle: they stand
- *  at its ends 0.9 m outside the frame (`--out`, where the build set it in from, `AT.railIn`), so it comes down clear
- *  of the posts and goes straight out; on the posts' line it came down against one and its carry was stopped. */
+ *  carried back to where it stood. Every part's ends stand at its own end places, the ones the world publishes. */
 export async function takeDown(r, bodies, ids) {
   await cloth(r, bodies, ids, ['ada', 'bo', 'cy', 'di'], 'unseat', [AT.clothIn[0], AT.cloth], [xz(AT.cloth)]);
   const holds = [];
@@ -146,8 +154,7 @@ export async function takeDown(r, bodies, ids) {
   }
   const crew = await crewOf(r, bodies, 'bo', ['di']);
   for (const k of [1, 0]) {
-    const out = ['--from', '2.2', '--out', String(RAIL_OUT)];
-    await r.both(['bo', 'carry', 'grip', ids.rails[k], 'back', ...out], ['di', 'carry', 'grip', ids.rails[k], 'front', ...out]);
+    await r.both(['bo', 'carry', 'grip', ids.rails[k], 'back'], ['di', 'carry', 'grip', ids.rails[k], 'front']);
     await r.run('bo', 'part', 'unseat', crew, ids.rails[k]);
     await r.both(['bo', 'carry', 'to', crew, xz(AT.rails[k])], ['di', 'carry', 'to', crew, xz(AT.rails[k])]);
     await r.run('bo', 'part', 'put', crew, xz(AT.rails[k]));

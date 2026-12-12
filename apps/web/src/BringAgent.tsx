@@ -5,6 +5,7 @@ import {agentOnboarding,soulNameOk,SOUL_NAME_MAX} from './auth-ui.ts';
 import {windowCode} from './god-ui/join-api.ts';
 import './BringAgent.css';
 import {copyText,manualCopyHint} from './clipboard.ts';
+import {CHAT_APP_DOOR,ChatAppDoor} from './ChatAppDoor.tsx';
 const NEW_SOUL_ICON=<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.75" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>;
 /** VF3: the "New Soul" button (top right of the Eden viewer) and its "Bring a new Soul to Eden" dialog. Opens on #join, so the link itself can be shared. */
 export function BringAgent({auth,requireAuth=false,showButton=true,worldName,renderEntry}:{auth:{ready:boolean;authed:boolean;login():void;signInUrl?:string};requireAuth?:boolean;showButton?:boolean;worldName?:string;renderEntry?:(entry:ReactNode)=>ReactNode}){
@@ -52,6 +53,7 @@ export function NewSoulDialog({worldUrl,worldName,code=null,onClose}:{worldUrl:s
    <p ref={prompt} className="bring-agent-prompt">Read <a href={instructionsUrl} target="_blank" rel="noreferrer">{instructionsUrl}</a> and make me a Soul{name?` named ${name}`:''} in {world}.</p>
    <div className="bring-agent-row"><button type="button" className="primary" onClick={copy}>Copy prompt</button>{note&&<span role="status">{note}</span>}</div>
    <p className="bring-agent-safety">Your agent tells you what it will do, and your app asks you to allow it.</p>
+   {CHAT_APP_DOOR&&<ChatAppDoor worldUrl={worldUrl}/>}
   </section>
  </div>;
 }

@@ -3,16 +3,17 @@
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
-import { cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, type Gesture, type SeatMove } from './take-gestures.ts';
+import { cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { keepPlaces, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { ringTurn, setSeatTurns, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
 import type { MoveRec } from './source/source.ts';
 import { reloadForFormat } from './stream-format.ts';
+import { holdClimbFrom, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
@@ -164,7 +165,7 @@ export class V2Bridge {
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: Gesture[]; seatMoves?: SeatMove[]; turns?: Turn[]; standing?: StandingFacing[] }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: Gesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[] }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -224,6 +225,7 @@ export class V2Bridge {
   }
 
   start(stream: string, make: () => Worker): void {
+    void seededLooksReady(); // #7620: loaded while the stream starts, for the Souls with no look of their own
     this.worker = make();
     this.worker.onmessage = (e: MessageEvent<Msg>) => this.receive(e.data);
     this.worker.onerror = (e) => { this.view.error = e.message || 'the v2 reader stopped'; };
@@ -288,6 +290,8 @@ export class V2Bridge {
       const t = this.tracks.get(m.body);
       if (!t) continue;
       if (isConsume(m.name)) { t.consumes = recordConsume(t.consumes, m); continue; }
+      // #7453: a climb along a line of holds draws each hand and foot on the hold the world names (take-holds.ts)
+      if (m.holds) { const c = holdClimbFrom(m.start, m.holds, (id) => this.world(id, 0, m.start)); if (c) recordHoldClimb(t.holdClimbs ??= [], c); }
       // P5d: a sit, lie or rise is drawn on the world's glide (takes.ts), not as a gesture; its record again, ended, cuts it
       const seat = seatMoveFrom(m);
       if (seat) { recordSeatMove(t.seatMoves ??= [], seat); continue; }
@@ -667,8 +671,10 @@ export class V2Bridge {
     const on = moving ? (t: number) => { const q = placeAt(t); if (q && seat) q[1] -= seat.height; return q; } : undefined;
     const t = this.tracks.get(id) ?? this.tracks.set(id, { samples: [], node: this.nodes.get(id) ?? null, gone: null, held: [], said: [], gestures: [] }).get(id)!;
     const last = t.samples[t.samples.length - 1];
-    if (last && at <= last.at) { if (at === last.at) { last.p = p; last.seat = seat; last.on = on; this.recordStandingSample(id, frame, slot, at); } return; }
-    t.samples.push({ at, p, ...(seat ? { seat } : {}), ...(on ? { on } : {}) });
+    // #7796, #7821: in any slot, a ride's included, the world holds the body at the slot's point, with no hover (takes.ts atSlotAt)
+    const atSlot = slot !== null;
+    if (last && at <= last.at) { if (at === last.at) { last.p = p; last.seat = seat; if (atSlot) last.atSlot = true; else delete last.atSlot; last.on = on; this.recordStandingSample(id, frame, slot, at); } return; }
+    t.samples.push({ at, p, ...(seat ? { seat } : {}), ...(atSlot ? { atSlot: true as const } : {}), ...(on ? { on } : {}) });
     this.recordStandingSample(id, frame, slot, at);
   }
 
@@ -692,12 +698,13 @@ export class V2Bridge {
       // The node's turn about +y as the old take's heading (the old model faces +x: heading = -rotation.y).
       const heading = w ? -2 * Math.atan2(w.q[2], w.q[0]) : 0;
       // The look the v2 page gives it: its body kind's, else its own look (field 33, V3) drawn by the old page's look code,
-      // else the default person its id picks (on both pages alike).
-      const own = n.body ? null : lookBodyOf(n.look);
+      // else, for a Soul, the seeded look of its Soul id (#7620: the home's My Souls draws the same face), else the
+      // default person its id picks (on both pages alike).
+      const own = n.body ? null : lookBodyOf(n.look), seeded = n.body || own || !n.soul ? null : seededLookOf(soulIdOf(n.soul));
       // A body that wears no catalogue body has the hands the world's default family names (else none are guessed).
-      const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own;
+      const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own ?? seeded;
       const look = hands ? { ...(worn ?? { family: 'humanoid' }), ...hands } : worn, entity = n.body || own ? entityOf(id) : entityWithLook(entityOf(id), defaultLookOf(id));
-      out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}),
+      out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(t.gone !== null ? { until: t.gone } : {}) });
     }
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
@@ -766,7 +773,9 @@ export class V2Bridge {
       if (f) t.standing!.splice(0, f);
       t.said = t.said.filter((l) => l.tick >= first);
       t.gestures = t.gestures.filter((g) => g.end >= cut);
-      if (t.seatMoves) t.seatMoves = t.seatMoves.filter((m) => Math.max(m.end, glideOf(m)?.[1] ?? -Infinity) >= cut);
+      if (t.seatMoves) t.seatMoves = t.seatMoves.filter((m) => Math.max(m.end, glideOf(m)?.[1] ?? -Infinity, m.kind === 'rise' ? riseLand(m) : -Infinity) >= cut);
+      // the newest climb before the cut still says which holds a body standing at the top holds
+      if (t.holdClimbs) { let c = 0; while (c + 1 < t.holdClimbs.length && t.holdClimbs[c + 1].start < cut) c++; if (c) t.holdClimbs.splice(0, c); }
     }
     this.view.takes = { serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY };
   }

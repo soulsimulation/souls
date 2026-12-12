@@ -1,0 +1,201 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:round_carpet (#7234): two Souls sit on the carpet's edge places and one lies down in its middle, each while the place is free, as in a bed (rest); a taken place refuses.",
+ "cases": [
+  {
+   "name": "sit_every_need_met",
+   "act": {
+    "this": "c1",
+    "form": "sit",
+    "args": {
+     "seat": "seat_1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:round_carpet",
+      "slots": {
+       "seat_1": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "sit_naming_no_seat_takes_the_free_one",
+   "act": {
+    "this": "c1",
+    "form": "sit"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:round_carpet",
+      "slots": {
+       "seat_1": [
+        "b2"
+       ],
+       "seat_2": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "sit_when_taken",
+   "act": {
+    "this": "c1",
+    "form": "sit",
+    "args": {
+     "seat": "seat_1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:round_carpet",
+      "slots": {
+       "seat_1": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "slot_taken"
+   }
+  },
+  {
+   "name": "lie_down_every_need_met",
+   "act": {
+    "this": "c1",
+    "form": "lie_down"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:round_carpet",
+      "slots": {
+       "middle": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "lie_down_when_taken",
+   "act": {
+    "this": "c1",
+    "form": "lie_down"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:round_carpet",
+      "slots": {
+       "middle": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "slot_taken"
+   }
+  }
+ ]
+}

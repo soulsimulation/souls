@@ -7,7 +7,7 @@
 //!   the marks of the last tick (T1, `v2/docs/TRUNK.md`), as [`Facts`], and writes its grants.
 //! - **A grant.** One walker at a time, the waiting one nearest the end the link lets in, and only when the far end
 //!   has room to step out into, every body inside going the same way is at least [`SPACING`] along, and no grant is
-//!   outstanding. Grants are fair (0.133 A2-4): a waiter passed over [`PASSED`] times at a crowded wide link, or
+//!   outstanding. Grants are fair (0.133 A2-4): a waiter passed over [`PASSED`] times at a wide link in turns, or
 //!   [`PASSED_NARROW`] times at a narrow one, by ones that came to wait after it goes first, the longest waiting of
 //!   those first, so no waiter is out-gapped for ever. A narrow link's waiters stand in a queue, and a grant to one
 //!   behind it waits on the queue stepping aside: it comes later there.
@@ -21,9 +21,11 @@
 //!   link is empty).
 //! - **Still bodies.** A body staying in the link by its own order is no walker in its facts: it is never inside, and
 //!   walkers pass it as they pass any still body (N7: other bodies are a preference, not a wall).
-//! - **Crowded wide links** (0.133 A2-4). A wide link is taken in turns too while crowded ([`Turns::crowded`]): from
-//!   the tick a walker marks itself waiting for it (the walk does so when bodies crowd its mouth) to the tick none
-//!   waits for it and none is inside on its turn; then its state is dropped. Its grants wait for [`WIDE_SPACING`].
+//! - **Wide links in turns** (0.133 A2-4, #6719). A wide link is taken in turns too while it is busy
+//!   ([`Turns::wide_in_turns`]): from the tick a walker marks itself waiting for it (the walk does so when bodies
+//!   crowd its mouth) or is carried across it, to the tick none waits for it and none is inside; then its state is
+//!   dropped. Its line is one track whatever its width, so a walker coming to its other end waits outside the mouth
+//!   while another crosses. Its grants wait for [`WIDE_SPACING`].
 //!
 //! Integers only: µm and µs. Not here: crowds in the open, rides (N12), the order to stay (E3), a walker that waits
 //! too long (N10, whose rungs come before [`HELD`]).
@@ -45,7 +47,7 @@ pub const WIDE_SPACING: i64 = 350_000;
 pub const ROOM: i64 = 600_000;
 /// Walkers let in one direction before the other side, waiting, gets its turn.
 pub const RUN: u32 = 8;
-/// At a crowded wide link, a waiter passed over this many times by walkers that came to wait after it is let in next
+/// At a wide link in turns, a waiter passed over this many times by walkers that came to wait after it is let in next
 /// (A2-4).
 pub const PASSED: u32 = 2;
 /// At a narrow link, a waiter passed over this many times by walkers that came to wait after it is let in next (A2-4).
@@ -126,9 +128,9 @@ pub struct State {
 #[derive(Default)]
 pub struct Turns {
     pub owners: BTreeMap<Id, BTreeMap<Id, State>>,
-    /// The wide links taken in turns while crowded (0.133 A2-4): from the tick a walker marks itself waiting for one
-    /// (it does so when bodies crowd its mouth) to the tick none waits for it and none is inside.
-    pub crowded: BTreeSet<Id>,
+    /// The wide links taken in turns now (0.133 A2-4, #6719): from the tick a walker marks itself waiting for one (it
+    /// does so when bodies crowd its mouth) or is carried across it, to the tick none waits for it and none is inside.
+    pub wide_in_turns: BTreeSet<Id>,
 }
 
 impl Turns {
@@ -141,7 +143,7 @@ impl Turns {
         self.owners.get(&link.owner)?.get(&link.id)
     }
 
-    /// Drops link `link`'s state: a wide link no longer crowded is free again (A2-4).
+    /// Drops link `link`'s state: a wide link no longer busy is free again (A2-4).
     pub fn forget(&mut self, link: &Link) {
         if let Some(m) = self.owners.get_mut(&link.owner) {
             m.remove(&link.id);
@@ -237,7 +239,7 @@ impl Turns {
             }
         }
         let Some(d) = s.dir else { return Ok(()) };
-        // A wide link taken in turns while crowded (A2-4) lets the next one in sooner: two pass abreast in it.
+        // A wide link taken in turns (A2-4) lets the next one in sooner: two pass abreast in it.
         let spacing = if narrow(link) { SPACING } else { WIDE_SPACING };
         let clear = f
             .inside

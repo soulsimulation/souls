@@ -37,6 +37,11 @@ that tree (`cargo check`).
 - `gitleaks`: no secrets
 <!-- /release-checks -->
 
+The bundle is built before any release too (#6367): `ci`'s `release-bundle` job, under `ci-ok`, runs the release
+job's own install (`tools/ops/release/prepare.sh`, the file `release-v2.yml` runs) and `release.sh bundle` without
+cargo (`tools/ops/release/bundle-check.sh`: the programs and the WASM are empty stand-ins), on every change that can
+move it (`ci-scope.mjs` `BUNDLE_PATHS`) and on the daily run. An import the install set lacks fails there.
+
 ## A release
 
 ```sh
@@ -71,8 +76,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
      the canary of the move that follows. The label and the undo line reach the summary even when it stops. Its undo
      is `rollback-v2.yml -f reseed=<label>`, which takes a turn in the `release` group. Store calls retry a dropped
      connection, a stall or a 5xx with back-off (world-aside's `tried`).
-4. **Move.** The canary world (input `canary`, default the first by name) by `deploy`: rehearsal, pin, restart, the
-   canary watch, a rollback by itself on a fault. Then every other world, one at a time; then the gateway by
+4. **Move.** The canary world (input `canary`, default the first awake world by name) by `deploy`: rehearsal, pin,
+   restart, the canary watch, a rollback by itself on a fault; a sleeping canary is woken for it. Then every other
+   world, one at a time, by `deploy --leave-asleep`: a world asleep is pinned and given its entries, not started
+   (`MovedAsleep`, counted apart in the move's output), and runs the build at its next wake (#6586); then the gateway by
    `gateway-upgrade` (never in the same step as a world's deploy: the step lock), after `mailbox apply` gave the
    owner's messages their settings where missing (the mailbox key, made once; `--mailbox-key` in `directory.args`;
    `--mailbox <directory> --mailbox-key` in each `gateway-<world>.env`; a rerun restarts a gateway or the directory
@@ -95,6 +102,19 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    through each world's gateway with a view token minted from the install's view key, must be accepted; any refusal
    (`no-mailbox`, `not-taken`, unreachable) stops the release with `release.mailbox-unreachable`. A world whose
    `worldd@` unit is disabled was stopped on purpose and the move leaves it stopped, so its gateway is not asked.
+   A world whose archive fence is set (`/etc/souls/placement-data/archived/<world>`: archived, or being archived,
+   #7498) is left as it is too, running or not: both its units test the fence before they start, so a deploy could only
+   fail. The move names it, checks the fence again just before each world's deploy, does not upgrade its gateway or ask
+   it here, and `news` does not wait for it.
+   A world that does not serve before the move (#7527: its socket, asked as the canary watch asks it, does not answer
+   within 10 s) is dead on any build: 0.164's move deployed one, and the old build did not serve it either. It is left
+   as it is, never deployed, its gateway not upgraded or asked here, named in the move's output, the step summary (a
+   warning) and `news`' output as `left as it is: not serving before the move`, and `news` announces the release
+   without it. A world that served before the move and fails after it still stops the release. A dead canary refuses
+   the move (`release.canary-not-serving`); name another.
+   A world asleep (#6586: its unit inactive, last exit 75) is not asked whether it serves (its socket is closed while it
+   sleeps): it is deployed `--leave-asleep` as above. The mailbox check after the move asks awake worlds and the
+   canary, asleep or not, and fails when it asked no gateway at all.
    **The front door** (#6558), whose file (`/etc/caddy/sites/soul-game.caddy`) no other step installs. Before the
    move, dry run or not, `release.sh front-door plan <sha>` renders the release's file from the `proxy.tar` it staged
    (`frontdoor-install.sh render`) and compares it with the live one, read only: `front-door: same`, or
@@ -143,9 +163,11 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    header (a changed entry's new revision is paired with the one the header pins). A deploy that fails before the pin
    leaves the world's own; one rolled back by its canary puts the world's own back only when the new build wrote
    nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
-   state may no longer fit is refused by name and nothing of that world is staged: a state field gone or retyped, an
-   enum value gone, an int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner, a
-   world that would not build or would leave a pinned revision with no definition (`entries.<name>`). An entry only
+   state may no longer fit is held by name for that kind alone (a `kept:` line; the world keeps its own entry, and the
+   release's other changes and added kinds are staged, #7412): a state field gone or retyped, an enum value gone, an
+   int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner. A world that would not
+   build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
+   staged (`entries.<name>`). An entry only
    the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
    it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the
@@ -181,11 +203,16 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
    previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing
-   creates meanwhile: `souls-place.path` is stopped and a placement in flight waited for (`release.placement-busy`
-   after 300 s; a path unit systemd failed for its start limit is reset and started again with it), and the directory, which reads the catalogue (each template's name, lineage and zone) only at its
+   creates meanwhile: the host agent (`souls-host.service`, which places the directory's creates, #6591) is stopped
+   once the placement it is running finishes (it drains on stop, up to 300 s; the release lays its unit from
+   `units.tar` first, so this holds on a machine installed before), an operator's placement in flight
+   (`souls-place.service`) waited for (`release.placement-busy` after 300 s; a host
+   agent systemd failed for its start limit is reset and started again with it), and the directory, which reads the catalogue (each template's name, lineage and zone) only at its
    start and would take a create under the old lineage, is down from just before the renames until just after, when
    that catalogue changed (a republished template has a fresh lineage). It must then answer `401` as above; if it does
-   not, or a rename fails, every rename goes back (`release.placement-directory-unhealthy`, `-swap`). Any failure
+   not, or a rename fails, every rename goes back (`release.placement-directory-unhealthy`, `-swap`). The directory reaches this
+   machine's worlds only through that host agent: a machine with no `/etc/souls/host.key`, or whose agent was never
+   started and does not start now, is refused `release.host-agent-missing`. Any failure
    before the renames (`release.template-seed`, `-publish`, `-fork`) fails the job and leaves the previous templates,
    `worldd` and pin. Done once per release (`moved/placement`). `rollback-v2.yml` moves worlds only: the library, the
    pin and the templates stay on the release, the previous ones beside them for a hand put-back.

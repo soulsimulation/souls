@@ -1390,7 +1390,7 @@ export async function openLauncher(cfg = {}) {
   /** #897: the site's docs index (the build's llms.txt plus every listed world's reader, from the registry per request); null when the web app is not built. */
   function siteIndex() { let idx; try { idx = readFileSync(join(webDir, 'llms.txt'), 'utf8'); } catch { return null; }
     return siteLlmsTxt(idx, { origin: publicOrigin, base: B, worlds: publicWorlds(registry.worlds.filter((w) => !closing.has(w.slug))) }); }
-  /** #6198: the chat-app connector (v2/client/src/mcp/server.mjs) answers the site's MCP card and every world's /mcp; the
+  /** #6198: the chat-app connector (soul's src/mcp/server.mjs) answers the site's MCP card and every world's /mcp; the
    *  front door routes them to it (v2/tools/ops/proxy). One that reaches this server anyway is not found here, and never
    *  reaches a world. */
   function mcpNotHere(req, res) { json(res, 404, { code: 'mcp.not-here', message: 'This server does not answer MCP: the front door routes it to the chat-app connector.' }); }

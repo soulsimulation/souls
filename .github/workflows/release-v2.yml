@@ -219,21 +219,15 @@ jobs:
           cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
           cargo build -p replica --release --target wasm32-unknown-unknown --locked
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
-      - name: The pinned body assets
-        if: ${{ inputs.part != 'move' }}
-        # X2: the page folder holds only the body files; the pairing card is the old page's (soul-game.caddy). The new
-        # page is not built: its packages are installed for the preparation's renderer closure (three, zod) alone.
-        run: |
-          npm --prefix v2/web ci
-          node v2/tools/import-body/prepare.mjs --out "$RUNNER_TEMP/body-assets"
-          node v2/tools/ops/release/bodies.ts --from "$RUNNER_TEMP/body-assets" --out "$RUNNER_TEMP/page"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: ${{ inputs.part != 'move' }}
-      - name: The chat-app connector's packages
+      - name: The pinned body assets and the bundle's named packages
         if: ${{ inputs.part != 'move' }}
-        # The bundle's mcp.tar (install.sh mcp, #6236) carries the connector's named imports, and refuses one that is
-        # not installed: zod, through @souls/ground. Only that package is installed.
-        run: pnpm install --frozen-lockfile --filter @souls/ground
+        # X2: the page folder holds only the body files; the pairing card is the old page's (soul-game.caddy). The
+        # packages are the bodies' renderer closure (v2/web) and the appearance tool's (@souls/ground: zod) alone; the
+        # chat-app connector's mcp.tar is the pinned client release with its own packages (#7361). ci's release-bundle
+        # job runs this same script and then this bundle, without cargo (#6367).
+        run: bash v2/tools/ops/release/prepare.sh "$RUNNER_TEMP/page"
       - name: Bundle and its manifest
         if: ${{ inputs.part != 'move' }}
         env:
@@ -282,7 +276,11 @@ jobs:
           bash v2/tools/ops/release/release.sh remote front-door plan "$SHA" 2>&1 | tee "$f" || echo "::warning::the front door could not be compared (above)"
           cmd=$(sed -n 's/^front-door: to install it, as root, once this release.s move is done: //p' "$f" | head -1)
           if [ -n "$cmd" ] && [ "$FRONT_DOOR" != install ]; then echo "::warning title=The front door is not this release's::$cmd (once the move is done)"; fi
+          # #7336: the install's own checks, run read only by the plan: one that would refuse is said first
+          refuse=$(sed -n 's/^warn: release.front-door: the install would refuse: //p' "$f" | head -1)
+          if [ -n "$refuse" ]; then echo "::warning title=The front door's install would refuse::$refuse"; fi
           {
+            if [ -n "$refuse" ]; then echo "**The front door's install would refuse, changing nothing:** $refuse"; fi
             if [ -n "$cmd" ] && [ "$FRONT_DOOR" != install ]; then echo "\`$cmd\` on the machine, once the move is done: the front door is not this release's (front_door=compare)"
             elif [ -n "$cmd" ] && [ "$DRY_RUN" = true ]; then echo "The front door is not this release's: a dry run moves nothing, so nothing installs it; a real run's move would (front_door=install)"
             elif [ -n "$cmd" ]; then echo "The front door is not this release's: the move installs it (front_door=install)"; fi
@@ -346,7 +344,7 @@ jobs:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
         run: bash v2/tools/ops/release/release.sh remote eden-alias plan 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || echo "::warning::the Eden alias would not be set (above)"
       # Which library entries each world takes from this release's content/kinds (`worldd entries plan`), and which
-      # change is refused and why, read only; the move stages each world's just before its deploy, which takes them.
+      # change is kept out or refused and why, read only; the move stages each world's just before its deploy, which takes them.
       - name: The worlds' library entries (plan)
         if: ${{ inputs.part != 'stage' }}
         env:
@@ -370,6 +368,11 @@ jobs:
           status=$?
           cat "$RUNNER_TEMP/move.txt"
           { echo '```'; cat "$RUNNER_TEMP/move.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # #7527: a world left as it is (not serving before the move, or #7717 restarting in a loop) is said loudly, at
+          # the top of the summary too
+          grep -oE 'move: [^ ]* left as it is: (not serving before the move|restarting in a loop \([^)]*\))' "$RUNNER_TEMP/move.txt" | while read -r line; do
+            echo "::warning::$line"; echo "**$line**" >> "$GITHUB_STEP_SUMMARY"
+          done || true
           exit $status
       # New world on this build (#5047, #5051): every template of the catalogue republished by this release's
       # publish-template and dry-run forked by its worldd; a real release then puts its worldd and ops/ in the library,

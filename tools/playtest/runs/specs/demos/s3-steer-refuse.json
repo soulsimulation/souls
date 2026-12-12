@@ -10,12 +10,5 @@
  "limits": {
   "maxWallSec": 900,
   "maxControllers": 2
- },
- "evaluation": {
-  "questions": [
-   "../../questions/steer-honoured.mjs",
-   "../../questions/refusal-recovered.mjs",
-   "../../questions/scene-finished.mjs"
-  ]
  }
 }

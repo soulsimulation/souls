@@ -46,11 +46,11 @@
     "push": {
       "who": "anyone",
       "starts": "act",
-      "takes": { "who": { "type": "thing" } },
-      "needs": [{ "need": "within_reach", "point": { "arg": "who" } }, { "need": "hand", "free": true }],
+      "takes": { "swing": { "type": "slot", "of": ["swing_1", "swing_2"] } },
+      "needs": [{ "need": "linked", "link": "swinger" }, { "need": "hand", "free": true }],
       "steps": [
-        { "step": "walk_to", "point": { "arg": "who" } },
-        { "step": "move", "move": "press", "toward": { "arg": "who" } }
+        { "step": "walk_to", "point": { "arg": "swing" } },
+        { "step": "move", "move": "press", "at": { "arg": "swing" } }
       ],
       "effects": []
     }

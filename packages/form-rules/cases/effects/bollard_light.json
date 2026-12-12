@@ -144,6 +144,46 @@
      }
     }
    }
+  },
+  {
+   "name": "bollard_light_swing_round_changes_nothing",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "l1"
+      ]
+     },
+     "l1": {
+      "kind": "eden:bollard_light",
+      "fields": {
+       "on": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "l1",
+      "form": "swing_round"
+     },
+     "receipt": "rb1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [],
+      "events": []
+     }
+    }
+   ]
   }
  ]
 }

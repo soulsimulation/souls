@@ -1,0 +1,13 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:totem",
+  "owner": "thing",
+  "points": {"front": {"role": "stand", "at_mm": [0, 0, 1500], "yaw_mdeg": 180000}, "faces": {"role": "contact", "at_mm": [0, 2000, 370]}},
+  "geometry": {"bounds_mm": [2200, 5500, 740]},
+  "forms": {"study": {"who": "anyone", "starts": "act", "needs": [], "steps": [{"step": "walk_to", "point": "front"}, {"step": "move", "move": "look", "at": "faces"}, {"step": "wait", "us": 8000000}], "effects": []}},
+  "motion": {"how": "fixed"},
+  "loose": {"ever": true},
+  "looks": {"model": "look:totem", "shape": {"round": 30, "shapes": [{"kind": "cyl", "at": [0, 2500, 0], "r": 300, "h": 5000, "segments": 8, "r2": 260, "tint": "wood"}, {"kind": "cyl", "at": [0, 800, 0], "r": 330, "h": 700, "segments": 8, "tint": "c1"}, {"kind": "cyl", "at": [0, 2000, 0], "r": 330, "h": 700, "segments": 8, "tint": "c2"}, {"kind": "cyl", "at": [0, 3200, 0], "r": 330, "h": 700, "segments": 8, "tint": "c3"}, {"kind": "sphere", "at": [120, 1000, 300], "r": 70, "segments": 4, "tint": "eye"}, {"kind": "sphere", "at": [-120, 1000, 300], "r": 70, "segments": 4, "tint": "eye"}, {"kind": "cone", "at": [0, 820, 330], "r": 70, "h": 160, "segments": 4, "tint": "beak", "pitch": 90000}, {"kind": "sphere", "at": [120, 2200, 300], "r": 70, "segments": 4, "tint": "eye"}, {"kind": "sphere", "at": [-120, 2200, 300], "r": 70, "segments": 4, "tint": "eye"}, {"kind": "cone", "at": [0, 2020, 330], "r": 70, "h": 160, "segments": 4, "tint": "beak", "pitch": 90000}, {"kind": "sphere", "at": [120, 3400, 300], "r": 70, "segments": 4, "tint": "eye"}, {"kind": "sphere", "at": [-120, 3400, 300], "r": 70, "segments": 4, "tint": "eye"}, {"kind": "cone", "at": [0, 3220, 330], "r": 70, "h": 160, "segments": 4, "tint": "beak", "pitch": 90000}, {"kind": "box", "at": [0, 4300, 0], "size": [2200, 350, 120], "round": 0, "tint": "c2"}, {"kind": "cone", "at": [0, 5250, 0], "r": 320, "h": 500, "segments": 8, "tint": "c3"}], "palette": {"wood": "#8a5a3a", "c1": "#b0573a", "c2": "#2f6b6b", "c3": "#d19c3c", "eye": "#f2efe6", "beak": "#222222"}, "tags": ["art", "totem", "monument"]}},
+  "text": {"card": "A carved, painted totem pole five metres tall: stand before it, study its faces.", "art": "art", "totem_pole": "totem pole", "carving": "carving"},
+  "card": {"text": "card", "category": "art", "synonyms": ["totem_pole", "carving"]}
+}

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Four humanoid Souls build one pallet-rack bay in a Mars College world and take it down again, each driven only by its
 // own client commands (`src/cli/souls.mjs`: `carry …`, `part …`). Nothing reaches into the world any other way: every
-// step below is one Soul's own command line, logged with its answer. The client is soul's (soulsimulation/soul, at or
-// after its #136, `carry grip <frame> left|right --out`): `SOUL_CLIENT_SRC=<a soul checkout>/src`; without it the copy
-// in v2/client/src runs, which predates #136 and is refused at the take-down's first hold.
+// step below is one Soul's own command line, logged with its answer. The client is the release the worlds serve, or
+// soul's own checkout (`SOUL_CLIENT_SRC=<a soul checkout>/src`) for unreleased client code (`seatClient`, #7363); either
+// has the holders' `carry grip <frame> left|right --out` (soul's #136, #7227).
 //
 // An unbraced frame stands only while two hold it (the frame's entry, `hold_crew` 2: `support.holders` refuses a
 // leave that would leave one), so a bay takes six: two hold each frame until both low beams brace it, two seat the
@@ -52,7 +52,7 @@ import { join, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
-import { CLIENT_SRC, PAIR, lastJson, pairArgs, pairSeat, seatEnv, seatOf } from '../arena/new-engine/seat.mjs';
+import { lastJson, pairArgs, pairSeat, seatClient, seatEnv, seatOf } from '../arena/new-engine/seat.mjs';
 
 export const TEMPLATE = 'worlds/templates/mars-camp.json';
 /** The Mars map: its rows name the rack yard's copies the construction kinds. */
@@ -95,7 +95,6 @@ const HOLD_OUT = '0.5';
 /** How far from a frame's middle its holders stand while the beams go in (m): 0.4 m past its side grips, clear of the
  *  beam carriers there and within a hand's 0.7 m of the grip. */
 const HOLD_WIDE = '1.6';
-const GOD = join(CLIENT_SRC, 'creator/souls-god.mjs');
 
 /** The template's facts with its own rack yard, exported with the Mars map. Nothing is added. → the facts' path */
 export function templateFacts({ template = TEMPLATE, out }) {
@@ -150,6 +149,7 @@ export async function pairCreator({ world, worldDir, dir }) {
     let o = ''; p.stdout.on('data', (d) => { o += d; onText?.(o); }); p.on('close', () => ok(o));
   });
   let asked = null;
+  const { pair: PAIR, god: GOD } = await seatClient();
   const going = node([PAIR, ...pairArgs(world, 'creator'), '--creator', `creator-${readFileSync(join(worldDir, 'creator'), 'utf8').trim()}`],
     (t) => { asked ??= t.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve') ?? null; });
   for (let i = 0; i < 1200 && !asked; i++) await new Promise((r) => setTimeout(r, 50));

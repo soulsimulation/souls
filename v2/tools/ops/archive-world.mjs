@@ -16,6 +16,10 @@ const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fail=name=>{throw Error(name);};
 const same=(a,b)=>['world','lineage','zone','creator','creator_generation','generation','request','action'].every(k=>a?.[k]===b?.[k]);
 const instance=phase=>`${phase.lineage}-${phase.zone.replace(':','-')}`;
+/** What a made world's folder holds that its archive reads, by the names worldd gives them: `fork` renames the
+ *  template's `ckpt` to `checkpoints` and `serve` writes `checkpoints/ckpt-<record>`. Only a template has `ckpt`: read
+ *  there, every archive of a made world was refused `request-failed-enoent` (#7582). The log comes with the first serve. */
+export const WORLD_PARTS=Object.freeze({metadata:'world.json',facts:'facts.json',log:'log',checkpoints:'checkpoints'});
 
 async function boundedExit(child, ms) {
   let timer; const terminal=new Promise((ok,no)=>{child.once('error',no);child.once('exit',code=>ok(code));});
@@ -45,15 +49,15 @@ async function identity(config,phase,store) {
   if (!phase || !SLUG.test(phase.world) || !REQUEST.test(phase.request) || !INSTANCE.test(instance(phase)) || !['archive','restore'].includes(phase.action)
       || !Number.isSafeInteger(phase.generation) || phase.generation<1) fail('archive-state-invalid');
   const id=instance(phase),world=await beneath(config.worldsRoot,join(config.worldsRoot,'worlds',id));
-  const metadata=JSON.parse(await data(join(world,'world.json')));
+  const metadata=JSON.parse(await data(join(world,WORLD_PARTS.metadata)));
   if(metadata.name!==id)fail('archive-data-mismatch');
-  const log=await lstat(await beneath(world,join(world,'log')));
+  const log=await lstat(await beneath(world,join(world,WORLD_PARTS.log)));
   if(!log.isFile()||!log.size)fail('archive-data-missing');
-  const metadataHash=sha(await data(join(world,'world.json'))),factsHash=sha(await data(await beneath(world,join(world,'facts.json')),256<<20));
+  const metadataHash=sha(await data(join(world,WORLD_PARTS.metadata))),factsHash=sha(await data(await beneath(world,join(world,WORLD_PARTS.facts)),256<<20));
   if(!/^1220[a-f0-9]{64}$/.test(phase.build))fail('archive-pin-invalid');
   const binary=await beneath(config.worldsRoot,join(config.worldsRoot,'builds',phase.build,'worldd'));
   if(`1220${sha(await data(binary,256<<20))}`!==phase.build)fail('archive-build-mismatch');
-  const checkpoints=await beneath(world,join(world,'ckpt'));
+  const checkpoints=await beneath(world,join(world,WORLD_PARTS.checkpoints));
   if(!(await readdir(checkpoints)).length)fail('archive-data-missing');
   const registry=JSON.parse(await data(await beneath(config.placement,join(config.placement,'authority.json'))));
   const authority=registry.worlds?.[phase.world];
@@ -87,7 +91,9 @@ async function inactive(run,id) {
     await run('/usr/bin/systemctl',['stop',unit]);
     const code=await run('/usr/bin/systemctl',['show',unit,'--property=ActiveState','--property=MainPID']);
     const status=typeof code==='string'?Object.fromEntries(code.trim().split('\n').map(line=>line.split('='))):{};
-    if(status.ActiveState!=='inactive'||status.MainPID!=='0')fail('archive-stop-pending');
+    // A unit that failed (it gave up restarting, or ran out of starts) and has no process is as stopped as an inactive
+    // one, and `stop` leaves it `failed`: a world already down is no obstacle to its own archive (#7507).
+    if(!['inactive','failed'].includes(status.ActiveState)||status.MainPID!=='0')fail('archive-stop-pending');
   }
 }
 async function system(program,args) {

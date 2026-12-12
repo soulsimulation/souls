@@ -1,12 +1,290 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:hearth (0.135 E1): warm up by it; it needs nothing.",
+ "about": "eden:hearth (0.135 E1): warm up by it; it needs nothing. #7202: its fire is lit and put out with a hand free; warming needs it burning; a Soul sits by it on the ground, lit or not. The same lit-or-out flag as an altar's candles (hall).",
  "cases": [
   {
    "name": "warm_every_need_met",
    "act": {
     "this": "h1",
     "form": "warm"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hearth"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "light_every_need_met",
+   "act": {
+    "this": "h1",
+    "form": "light"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hearth",
+      "fields": {
+       "lit": false
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "light_already_burning_names_put_out",
+   "act": {
+    "this": "h1",
+    "form": "light"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hearth"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "fix": {
+     "form": "put_out"
+    },
+    "says": "already_lit"
+   }
+  },
+  {
+   "name": "light_hands_full",
+   "act": {
+    "this": "h1",
+    "form": "light"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hearth",
+      "fields": {
+       "lit": false
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "no_free_hand"
+   }
+  },
+  {
+   "name": "put_out_every_need_met",
+   "act": {
+    "this": "h1",
+    "form": "put_out"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hearth"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "put_out_already_out_names_light",
+   "act": {
+    "this": "h1",
+    "form": "put_out"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hearth",
+      "fields": {
+       "lit": false
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "fix": {
+     "form": "light"
+    },
+    "says": "already_out"
+   }
+  },
+  {
+   "name": "put_out_hands_full",
+   "act": {
+    "this": "h1",
+    "form": "put_out"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hearth"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "no_free_hand"
+   }
+  },
+  {
+   "name": "warm_by_a_cold_hearth_names_light",
+   "act": {
+    "this": "h1",
+    "form": "warm"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:hearth",
+      "fields": {
+       "lit": false
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "fix": {
+     "form": "light"
+    },
+    "says": "not_lit"
+   }
+  },
+  {
+   "name": "sit_by_every_need_met",
+   "act": {
+    "this": "h1",
+    "form": "sit_by"
    },
    "state": {
     "actor": "b1",

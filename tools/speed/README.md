@@ -8,7 +8,6 @@ or the ports in `SPEED_PORTS`. They always refuse 4930–4990.
 
 ```sh
 pnpm --filter @souls/web build                    # fixtures serve apps/web/dist
-node tools/speed/fixtures.mjs                   # starts both fixture worlds, prints their PIDs
 node tools/speed/matrix.mjs before|after|phone-before|phone|all [output-dir]
 node tools/speed/character-transfer.mjs http://127.0.0.1:5890 <out.json>
 ```
@@ -18,8 +17,7 @@ node tools/speed/character-transfer.mjs http://127.0.0.1:5890 <out.json>
 | `SPEED_PORTS` | `5890,5891` | Mars and Little Martians fixture ports |
 | `SPEED_SCRATCH` | (set it) | fixture data, logs, `fixtures.json` and default matrix output |
 
-`fixtures.mjs` refuses occupied ports before clearing its own data. It creates one idle resident (`Phone probe`),
-slows the clock to 0.1 and never calls a model. Stop the two printed PIDs with SIGTERM when finished.
+The old engine's fixture worlds (`fixtures.mjs`) went with #7806: start the worlds to probe on the fixture ports yourself.
 
 `matrix.mjs` probes both worlds with pinned arrival cameras (`eye`/`at`), clear weather and a 60 Mbit/s link.
 `before` loads with `?loadqueue=0` (deferred loading) and `after` with the nearest-first queue, from the same bundle.

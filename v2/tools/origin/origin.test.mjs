@@ -4,19 +4,21 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { Agent, get, request } from 'node:http';
-import { connect } from 'node:net';
+import { connect, createServer as createNetServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
-import { COMPRESS_FROM, IMMUTABLE, REVALIDATE, TEXT, createOrigin, sharedFiles } from './origin.mjs';
+import { COMPRESS_FROM, IMMUTABLE, REVALIDATE, TEXT, createOrigin, sharedFiles, watchedSender } from './origin.mjs';
 import { joinedFor, readJoined } from '../../../apps/web/src/v2-engine/source/joined.ts';
 import { readWorldRoutes } from './world-routes.mjs';
 import { localAddresses, worldAddress } from '../../web/src/source/address.ts';
 import { updateWorldRoute } from '../ops/proxy/route-config.mjs';
 import { makeRoutes } from '../ops/proxy/routes.mjs';
-import { pairAddress, worldOf } from '../../client/src/cli/souls.mjs';
+import { pinnedClient } from '../../client/test/compat/pinned/source.mjs';
 import { canonicalRows } from '../../web/src/home/list.ts';
+// the address a pairing client reads, from the client people are served (#7364; gh's sign-in or GH_TOKEN)
+const { pairAddress, worldOf } = await (await pinnedClient()).module('cli/souls.mjs');
 
 const stream = 'ab12/cd-1/0/ef-2/0/everyone';
 const part = Buffer.from([0xa1, 0x01, 0x07]);
@@ -804,5 +806,42 @@ test('V4: a large rewritten history object\'s 304 carries the ETag and Vary its 
       assert.equal(again.res.headers['cache-control'], REVALIDATE, `${accept} ${held}`);
       assert.equal(again.body.length, 0);
     }
+  }
+});
+
+test('#6531: a world\'s stream pointer served tells the alarm daemon `watched <world>`, at most once a minute; nothing else does', async () => {
+  const world = `${'ab'.repeat(16)}-${'01'.repeat(16)}-7`;
+  const root = mkdtempSync(join(fileURLToPath(new URL('../../../.local/', import.meta.url)), 'v2-watched-'));
+  mkdirSync(join(root, 'w', world, 'views', 's1'), { recursive: true });
+  writeFileSync(join(root, 'w', world, 'views', 's1', 'pointer'), Buffer.from([0xa0]));
+  mkdirSync(join(root, 'w', world, 'history'), { recursive: true });
+  writeFileSync(join(root, 'w', world, 'history', 'live'), Buffer.from([0xa0]));
+  mkdirSync(join(root, 'loose'), { recursive: true });
+  writeFileSync(join(root, 'loose', 'pointer'), Buffer.from([0xa0]));
+  const said = [];
+  const daemon = createNetServer((c) => { c.on('data', (b) => said.push(...b.toString().split('\n').filter(Boolean))); c.on('end', () => c.end('ok\n')); });
+  const alarms = join(root, 'a.sock');
+  await new Promise((ok) => daemon.listen(alarms, ok));
+  const { server: s } = createOrigin(root, {}, { alarms });
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
+  const at = `http://127.0.0.1:${s.address().port}`;
+  try {
+    for (const path of [`w/${world}/views/s1/pointer`, `w/${world}/views/s1/pointer`, `w/${world}/history/live`, 'loose/pointer']) {
+      assert.equal((await fetch(`${at}/${path}`)).status, 200, path);
+    }
+    await new Promise((ok) => setTimeout(ok, 300));
+    assert.deepEqual(said, [`watched ${world}`]);
+    let t = 0;
+    const send = watchedSender(alarms, { now: () => t });
+    assert.equal(send(`w/${world}/views/s1/pointer`), true);
+    t = 59_999;
+    assert.equal(send(`w/${world}/views/s1/pointer`), false, 'within the minute');
+    t = 60_000;
+    assert.equal(send(`w/${world}/views/s1/pointer`), true, 'a minute on');
+    assert.equal(watchedSender(undefined)(`w/${world}/views/s1/pointer`), false, 'no daemon named: nothing sent');
+  } finally {
+    s.close();
+    daemon.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

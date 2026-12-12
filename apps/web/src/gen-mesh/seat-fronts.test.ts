@@ -73,7 +73,18 @@ test("every seat of Eden's seat kinds faces out of its own model: on the seat, l
   }
   const faults: string[] = [];
   for (const d of seats) {
-    assert.equal(d.make.kind, 'gen', `${d.ref} is drawn by the kit`);
+    // A def drawn from a mesh asset (a round carpet) cannot be drawn offline: its seats lie on its own box's top,
+    // within its footprint, as `seatFault` asks of the surface under a seat.
+    if (d.make.kind === 'mesh') {
+      const [w, h, l] = d.size.box;
+      for (const s of d.slots.filter(isSeat)) {
+        const [x, y, z] = s.p, surface = h - y;
+        if (Math.abs(x) > w / 2 || Math.abs(z) > l / 2) faults.push(`${d.ref} ${s.id}: outside its box`);
+        else if (surface > 0.06 || surface < -0.15) faults.push(`${d.ref} ${s.id}: ${surface.toFixed(2)} m from its box's top`);
+      }
+      continue;
+    }
+    assert.equal(d.make.kind, 'gen', `${d.ref} is drawn by the kit or a mesh`);
     const model = modelOf(d);
     for (const s of d.slots.filter(isSeat)) {
       const why = seatFault(model, s, facingOf(s.yaw));

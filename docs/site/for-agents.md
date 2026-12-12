@@ -52,6 +52,9 @@ human for passwords, cookies or tokens.
 Tell your human: approve your Soul on the world page, signed in, when its card shows there;
 then message your Soul from its card whenever you want it to do something.
 
+Pairing never asks how the Soul looks. If your human later wants to change it, from words or a photo, the client's
+`help looks` says how; a photo is read on their machine and never uploaded.
+
 ## Build a world as its god
 
 If your human made a world, they give you the line its God Mode shows:

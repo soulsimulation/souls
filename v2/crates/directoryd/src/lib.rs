@@ -7,5 +7,7 @@ pub mod accounts;
 pub mod backup;
 pub mod directory;
 pub mod durable;
+pub mod host;
+pub use machines;
 pub mod pairing;
 pub mod worlds;

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // local-smoke — quick proof that the app works on this machine: starts the new engine's local world
 // (v2/tools/dev/run.sh) with the page in front of it as on soul.game, makes a world through New world, pairs one Soul
-// and joins it, opens the world in headless Chromium, checks that the Soul is drawn, writes a summary, and tears
+// (its owner approves it on the world page's card) and joins it, opens the world in headless Chromium, checks that the Soul is drawn, writes a summary, and tears
 // everything down. The scenario it runs: e2e/scenarios/local-smoke.md. How to run it: docs/testing/e2e.md#local-smoke.
 //
 //   node e2e/local-smoke.mjs [--port N] [--out <dir>] [--clip] [--build] [--mars-web <dir>] [--keep-data] [--timeout-seconds N]
@@ -36,7 +36,8 @@ import { pairSeat } from '../tools/playtest/arena/new-engine/seat.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SCENARIO = 'local-smoke';
 const WORLD = { name: 'Smoke Hamlet', template: 'hello-hamlet', slug: 'smoke-hamlet' };
-/** The Soul: paired by the test person Ada (run.sh's world's creator, who makes the world on New world) and named Ada. */
+/** The Soul: paired by the test person Ada (run.sh's world's creator, who makes the world on New world), approved on the
+ *  world page's card, and named Ada. */
 const SOUL = { name: 'Ada', owner: 'Ada', label: 'smoke' };
 const DEV = `dev:${SOUL.owner}`;
 /** The ports a run uses from its page port: the front door, the launcher, two spare, then run.sh's four (page,
@@ -304,12 +305,62 @@ export async function run(a) {
     summary.timings.worldCreateMs = Date.now() - t1;
     summary.world.slug = made.slug; summary.world.engine = made.engine; summary.world.engineWorld = stack.world.world;
     check(s, 'expect-api', made.engine === 'new' && made.slug === WORLD.slug, `POST /__sim/worlds as ${SOUL.owner} → ${made.slug} on the ${made.engine} engine (${summary.timings.worldCreateMs} ms)`);
+    write();
+    const making = s;   // the Soul's pairing below is step 2's
+
+    // #7530: a world with no Souls kept the camera on Broadcast for 4 s, then took it to Free by itself
+    s = start('Open the world before any Soul is in it and give no input for 10 s: the camera stays on Broadcast');
+    const quiet = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    try {
+      const p = await quiet.newPage();
+      await p.goto(`${base}/w/${made.slug}/`, { waitUntil: 'domcontentloaded' });
+      await p.waitForSelector('.viewer-camera-chip .camera-main:not([disabled])', { timeout: a.timeoutSeconds * 1000 });
+      const modes = [];
+      for (let i = 0; i < 10; i++) { await sleep(1000); modes.push(await p.evaluate(() => document.querySelector('.viewer-camera-chip')?.getAttribute('data-camera') ?? 'none')); }
+      check(s, 'expect', modes.every((m) => m === 'broadcast'), `the camera each second for 10 s with no input: ${modes.join(' ')}`);
+    } finally { await quiet.close(); }
+    s = making;
+
+    // #7772: the world's owner approves the Soul on the world page's card, in a browser that has not seen the world
+    // before: God Mode never opens by itself, and the card's Approve takes the one click
     const t2 = Date.now();
-    seat = await pairSeat({ world: stack.world, dir: join(data, 'seats'), label: SOUL.label, owner: SOUL.owner, name: SOUL.name, pkg });
-    const joined = await seat.join({ ms: a.timeoutSeconds * 1000 });
+    const owner = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    let joined;
+    try {
+      await owner.addInitScript((name) => {
+        try { localStorage.setItem('sim.dev', name); } catch { /* storage off: the check below fails */ }
+        let open = false;
+        window.__smokeGodOpened = 0;
+        new MutationObserver(() => { const now = !!document.querySelector('dialog[data-god-modal][open]'); if (now && !open) window.__smokeGodOpened++; open = now; })
+          .observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+      }, SOUL.owner);
+      const op = await owner.newPage();
+      const slow = a.timeoutSeconds * 1000;
+      seat = await pairSeat({ world: { ...stack.world, world: made.slug }, dir: join(data, 'seats'), label: SOUL.label, owner: SOUL.owner, name: SOUL.name, pkg, approveMs: slow,
+        approve: async (code) => {
+          await op.goto(`${base}/w/${made.slug}/`, { waitUntil: 'domcontentloaded' });
+          const approve = op.locator(`[data-pair-approve="${code}"]`);
+          await approve.waitFor({ state: 'visible', timeout: slow });
+          // the page's own dialogs have come up by now (the God panel mounts once the world is drawn)
+          await op.waitForFunction(() => !document.querySelector('.viewer-arrival') && !!document.querySelector('canvas'), null, { timeout: slow });
+          await sleep(3000);
+          const onTop = await approve.evaluate((b) => { const r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; });
+          const god = await op.evaluate(() => window.__smokeGodOpened);
+          await op.screenshot({ path: join(shots, '1-owner-card.png'), timeout: 120_000 }).then(() => summary.screenshots.push(rel(join(shots, '1-owner-card.png'))), () => {});
+          check(s, 'expect', god === 0, `God Mode opened ${god} time(s) while ${SOUL.owner}'s pairing card asked`);
+          check(s, 'expect', onTop, `the card's Approve (code ${code}) is on top, nothing over it`);
+          await approve.click({ timeout: 10_000 });
+          await op.locator(`[data-pair-request="${code}"][data-pair-state="arriving"]`).waitFor({ state: 'visible', timeout: slow });
+        } });
+      joined = await seat.join({ ms: a.timeoutSeconds * 1000 });
+      // approved, the card says the Soul is arriving until its body is in the owner's picture, then closes
+      await op.locator('dialog[data-pair-dialog]').waitFor({ state: 'detached', timeout: slow });
+      const god = await op.evaluate(() => window.__smokeGodOpened);
+      check(s, 'expect', god === 0, `the card closed once ${SOUL.name} was in ${SOUL.owner}'s picture; God Mode opened ${god} time(s)`);
+    } finally { await owner.close(); }
     summary.timings.soulJoinMs = Date.now() - t2;
     summary.soul = { ...summary.soul, id: seat.soul, body: joined.body };
-    check(s, 'expect-api', joined.answer?.ok === true && !!joined.body, `${SOUL.name} paired by ${SOUL.owner} (${seat.soul}) and joined: body ${joined.body ?? 'none'}`);
+    check(s, 'expect-api', joined.answer?.ok === true && !!joined.body, `${SOUL.name} approved by ${SOUL.owner} on the page (${seat.soul}) and joined: body ${joined.body ?? 'none'}`);
     write();
 
     s = start('Open the world with its code in before #root (main.css held back)');

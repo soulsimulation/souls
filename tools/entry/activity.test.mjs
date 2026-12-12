@@ -166,3 +166,69 @@ test('#6484: a member who stays where it is (no posture, no slots) joins by the 
   delete s.roles.player.places.within_mm;
   assert.ok(shortErrors(s).some((x) => x.path === 'roles.player.places.within_mm'));
 });
+
+// #7244: a short file's own forms get their cases too, so a next small kind is one file and a green prove.
+const OWN = {
+  format: 'souls-activity/1', kind: 'eden:test_toast', card: 'A bottle on a tray: one proposes a toast.', category: 'celebration', synonyms: ['toast'],
+  geometry: {bounds_mm: [360, 340, 360]},
+  state: {raised: {n: 1, type: 'bool', default: false, audience: {rule: 'everyone'}}},
+  roles: {
+    proposer: {need: 'replaceable', most: 1, places: {in: 'here', within_mm: 15000}},
+    guest: {need: 'optional', open: true, most: 30, places: {in: 'here', within_mm: 15000}},
+  },
+  forms: {
+    raise: {who: {link: 'proposer'}, starts: 'act', needs: [{need: 'state', field: 'raised', is: false}], steps: [],
+      effects: [{change: 'set', field: 'raised', to: true, event: 'toast_raised'}, {change: 'timer', form: 'lower', after_us: 6000000, event: 'toast_timed'}]},
+    lower: {who: 'world', starts: 'timer', needs: [{need: 'state', field: 'raised', is: true}], steps: [],
+      effects: [{change: 'set', field: 'raised', to: false, event: 'toast_lowered'}]},
+  },
+};
+
+test('#7244: each form a short file adds gets a rule case per need and an effect case, and they pass the rules', () => {
+  const e = expand(OWN);
+  assert.deepEqual(validateEntry(e), []);
+  const {rules, effects, skipped} = casesOf(e);
+  assert.deepEqual(skipped, []);
+  for (const f of ['raise', 'lower']) {
+    assert.ok(rules.cases.some((c) => c.name === `test_toast/${f}_every_need_met` && c.expect.verdict === 'yes'), f);
+    assert.ok(rules.cases.some((c) => c.act.form === f && c.expect.need === 0 && c.expect.reason === 'field_differs'), f);
+    assert.ok(effects.cases.some((c) => c.name === `test_toast/${f}`), f);
+  }
+  // A bool's change is stored 1 or 0, and the timer is an event with no change and one entry of `timers`.
+  const raised = effects.cases.find((c) => c.name === 'test_toast/raise').do[0].expect;
+  assert.deepEqual(raised.changes, [{change: 'set', node: 't1', field: 'raised', n: 1, to: 1}]);
+  assert.deepEqual(raised.events, [{event: 'eden:toast_raised', node: 't1', changes: [0]}, {event: 'eden:toast_timed', node: 't1', changes: []}]);
+  assert.deepEqual(raised.timers, [{node: 't1', form: 'lower', after_us: 6000000, event: 1}]);
+  const dir = mkdtempSync(join(tmpdir(), 'activity-own-'));
+  mkdirSync(join(dir, 'effects'));
+  writeFileSync(join(dir, 'test_toast.json'), JSON.stringify(rules));
+  writeFileSync(join(dir, 'effects', 'test_toast.json'), JSON.stringify(effects));
+  const v = provenCases([e], {cases: dir});
+  assert.deepEqual(v.findings, []);
+});
+
+test('#7244: a form whose cases it cannot write is named with why; one with cases in another file is left to them', () => {
+  const s = structuredClone(OWN);
+  s.forms.pour = {who: 'anyone', starts: 'act', needs: [{need: 'hand', hand: 'free'}], steps: [], effects: [{change: 'set', field: 'raised', to: false, event: 'poured'}]};
+  const {skipped} = casesOf(expand(s));
+  assert.deepEqual(skipped.map((x) => x.form), ['pour']);
+  assert.match(skipped[0].why, /need 0 \(hand\)/);
+  const root = mkdtempSync(join(tmpdir(), 'activity-write-'));
+  const acts = join(root, 'activities'), out = join(root, 'kinds'), cases = join(root, 'cases');
+  mkdirSync(acts); mkdirSync(join(cases, 'effects'), {recursive: true});
+  writeFileSync(join(acts, 'test_toast.json'), JSON.stringify(OWN));
+  const hand = casesOf(expand(OWN)).rules.cases.filter((c) => c.act.form === 'raise');
+  writeFileSync(join(cases, 'test_toast_raise.json'), JSON.stringify({format: 'souls-form-cases/1', cases: hand}));
+  const w = write(join(acts, 'test_toast.json'), {out, cases, activities: acts});
+  assert.ok(w.ok, JSON.stringify(w));
+  const mine = JSON.parse(readFileSync(join(cases, 'test_toast.json'), 'utf8')).cases;
+  assert.ok(!mine.some((c) => c.act.form === 'raise'));
+  assert.ok(mine.some((c) => c.act.form === 'lower'));
+});
+
+test('#7244: the hand-written party has its cases, and they pass', () => {
+  const e = JSON.parse(readFileSync(new URL('../../content/kinds/celebration/party.json', import.meta.url), 'utf8'));
+  const v = provenCases([e]);
+  assert.deepEqual(v.findings, []);
+  assert.ok(v.rule_cases >= 6 && v.effect_cases >= 4);
+});

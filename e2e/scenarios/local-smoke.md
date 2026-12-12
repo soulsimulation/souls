@@ -36,10 +36,15 @@ assertion), `shots/` and `start.log`, plus `clip.mp4` (or `clip.webm` without ff
    and, in front of it, the launcher with no old world and the front door
    (`tools/playtest/arena/new-engine/old-page.mjs --create`), all on loopback with the run's data under the run
    directory. As the test person Ada, make a world from the `hello-hamlet` template on New world; then pair one Soul
-   (Ada approves it) and join it to the world. No model runs.
+   (Ada approves it on the world page's card) and join it to the world. No model runs.
    - expect-api: run.sh is ready with its world `dev`; GET /__sim/healthz ok, auth dev
    - expect-api: POST /__sim/worlds → 201 smoke-hamlet on the new engine (after 202 world.starting while it is placed)
    - expect-api: the Soul is paired and joined, with a body
+   - expect (#7772, Ada's own browser context, new to the world, opened once the request waits): God Mode never opens
+     by itself; the card's Approve is the element at its own point, one click approves, and the card closes once the
+     Soul is in Ada's picture
+   - expect (#7530, opened in a browser context of its own after the world is made and before the Soul is paired):
+     with no input for 10 s the camera stays on Broadcast, read each second from the camera chip's `data-camera`
 2. In a browser context of its own, open the world with `main.css` held back until the page's entry (`main-*.js`) has
    run, so the code is in before the parser reaches `#root`; then let the style through.
    - expect: the entry ran with no `#root`, the page still loading

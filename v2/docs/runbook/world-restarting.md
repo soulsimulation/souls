@@ -27,8 +27,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   (`last_us`: `basis`, `check`, `town`, `plan`, `places`, `maps`), the longest check, and the ground it was prepared
   from (`last_ground`: the squares of the open ground cut again and the buildings read again). An edit whose change
   cannot be cut alone has the whole open ground built again, seconds at Eden's size: `whole` counts them and says
-  why the last one was (a water, a place's outline or ground cover changed, the ground itself, a building that
-  shares a step with another's floor). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
+  why the last one was (a water, a place's outline or ground cover changed, the ground itself, a building
+  that cannot be read alone, which includes one that shares steps with more than 64 others). The thread takes at most 8 edits at once (`waiting` of `most`); one sent
   past that is refused `edit.checker-busy` at once and sent again by its sender (`refused_busy`). Nothing to do for
   one slow edit; a `whole.count` that keeps growing names the kind of edit to make cheaper.
 - **Was it planned?** [alerts.md](alerts.md#unplanned-restarts) says which restarts count as unplanned, what message
@@ -232,22 +232,39 @@ is over `pids.max`; `pending` is every account's creates still being placed. Sit
 that cannot be read, or a cap of `max`, is not checked. The directory's start log names the numbers it read, or
 `fit: not readable, creates are not checked`.
 
-- **The maker** reads one line on the page: `This machine is full. Try again later.` (`world-limit-machine`, a 429).
-- **The owner** is told by the watcher's `full` trouble (#6378), not by this refusal.
-- **What to do:** archive a world nobody uses, which frees its memory; more room comes from the scaling plan
+With more than one machine (#6540), the machines fill in the machines list's order: a new world goes to the first
+machine marked accepting that has room by the same rule, `pending` counting that machine's own creates still being
+placed; another machine's numbers come from its host agent's `facts`, and a machine whose agent does not answer is
+passed over. Its machine is written once, at placement, in the world's row and the map of placed worlds, and a world on
+another machine gets its route on this one (this machine's host agent's `route`: that machine's name, its gateway at
+that machine's listed address), so it is reached at the one address. Only when no machine has room is the create
+refused.
+
+- **The maker** reads one line on the page: `Every machine is full. Try again later.` (`world-limit-machine`, a 429).
+- **The owner** is told by the watcher's `full` trouble (#6378), not by this refusal: a machine full while another has
+  room says new worlds go to the next machine; every machine full says to add a machine.
+- **What to do:** add a machine to the machines list, or archive a world nobody uses, which frees its memory; more room comes from the scaling plan
   ([scaling](../../../docs/architecture/scaling.md)), not from raising these numbers. The guard stops a crash; it is
   not the plan for more worlds.
 - **Settings** (the directory's environment): `DIRECTORYD_FIT_NEW_BYTES` (a new world, default 1 GiB),
   `DIRECTORYD_FIT_RESERVE_BYTES` (kept free, default 2 GiB), `DIRECTORYD_SLICE` (the slice's folder, default
   `/sys/fs/cgroup/souls.slice`).
 
-## Never held
+## Held only when no retry can help
 
-There is no start limit (`StartLimitIntervalSec=0`), no breaker and no resting state. Every failure is retried, the
-delay growing from 100 ms over 10 restarts to 29 s and staying there, for ever. A pin naming a build that is not on
-the machine fails `build.missing` (exit 78) and is retried like any other failure: put the build on the machine
+There is no start limit (`StartLimitIntervalSec=0`) and no breaker. Every failure is retried, the delay growing from
+100 ms over 10 restarts to 29 s and staying there, for ever. A pin naming a build that is not on the machine fails
+`build.missing` (exit 78) and is retried like any other failure: put the build on the machine
 (`$WORLDS_ROOT/builds/<hash>/worldd`) and the world serves at its next try, within 29 s. A planned stop or restart
 (`systemctl restart`) is no failure.
+
+The one exception (#7783) is a launch that no retry can fix. The directory may answer that it holds no record of the
+world (`pin.missing: record-missing`), or the world's archive guard may refuse it (archived, or a bad local fence).
+Either way the launcher writes `exit held: <reason>` and exits 76, and the unit does not restart it
+(`RestartPreventExitStatus=75 76`). The world is `held`, and the watcher's look lists it as trouble with that reason.
+Before #7783 such worlds looped every 29 s for ever. Bring one back by fixing the reason, for example by pinning it
+(`supervisor pin`) or restoring its record, then `bash v2/tools/ops/world-start.sh <world>`. A store that is out of
+reach with no cached copy is still `pin.missing` (exit 77) and is retried.
 
 ## The health record
 
@@ -262,8 +279,8 @@ It runs `/usr/local/lib/souls/supervisor health <world>` with `WORLDS_ROOT=/var/
 name, `supervisor health` prints every world's record. A planned stop and start: `bash v2/tools/ops/world-stop.sh
 <world>`, `bash v2/tools/ops/world-start.sh <world>`.
 
-`state` is `running`, `starting`, `restarting`, `stopped`, or `restart-loop`: started five times in five minutes
-and not serving. `count` is its starts in the last five minutes, `failures` its failures since it last served,
+`state` is `running`, `starting`, `restarting`, `stopped`, `held` (refused for good, not restarted, #7783), or
+`restart-loop`: started five times in five minutes and not serving. `count` is its starts in the last five minutes, `failures` its failures since it last served,
 `last_exit` how it last ended (`build.missing`, `build.mismatch`, `pin.missing`, `tick-stalled`, `oom-kill`,
 `watchdog`, ...) and `next_try` when the next start is due (ms; systemd's own timer decides, this is its schedule).
 Turning `restart-loop` into a message to a person is O15's.
@@ -272,7 +289,8 @@ Turning `restart-loop` into a message to a person is O15's.
 |---|---|
 | `build.missing` | the pinned build is not on this machine: stage it (O18), or pin one that is (O7) |
 | `build.mismatch` | `builds/<hash>/worldd` is not that build: put the right file there |
-| `pin.missing` | no record in the store and no cached copy: the world was never pinned here |
+| `pin.missing` | the store out of reach and no cached copy: retried until the store answers |
+| `held: …` | refused for good, not restarted (#7783): no record of the world in the directory, or it is archived; fix that, then start it |
 | `oom-kill` | the world passed its `MemoryMax`: read its last lines in `journalctl -u worldd@<world>` |
 | `tick-stalled`, `watchdog` | the clock was wedged, no tick for 15 s: K7's record of the stalled tick is in the journal |
 

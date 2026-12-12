@@ -476,8 +476,22 @@ const WHOLE_EVERY: u64 = if cfg!(debug_assertions) { 6 } else { 1 };
 /// every tick (every sixth in a debug build, [`WHOLE_EVERY`]), and K5's seal's at every 100th.
 #[test]
 fn a_kept_head_gives_the_whole_trees_state_hash_on_every_tick() {
+    // A head is large here by one large field kept in place: with fields held apart (#6687), a field of
+    // `FIELD_APART` bytes or more is a record of its own and no head grows past `HEAD_KEPT` by one field.
+    large_fields_give_the_whole_trees_state_hash_on_every_tick(false);
+}
+
+/// The same run with the large fields held apart, as worlds hold them (#7165): each is a record of its own, and the
+/// state hash still equals the whole tree's and the seal's.
+#[test]
+fn fields_held_apart_give_the_whole_trees_state_hash_on_every_tick() {
+    large_fields_give_the_whole_trees_state_hash_on_every_tick(true);
+}
+
+fn large_fields_give_the_whole_trees_state_hash_on_every_tick(apart: bool) {
     let mut g = Gen::new(1960);
     g.big = true;
+    g.replica.tree_for_seal().hold_fields_apart(apart);
     // The root's own large field: its head is kept while its many children change.
     let root = g.nodes[0];
     let mut set = g.set(root);
@@ -516,7 +530,9 @@ fn a_kept_head_gives_the_whole_trees_state_hash_on_every_tick() {
     println!(
         "up to {kept} heads kept, the root's children up to {children}; {refused} refused parts"
     );
-    assert!(kept >= 5, "heads kept: {kept}");
+    if !apart {
+        assert!(kept >= 5, "heads kept: {kept}");
+    }
     assert!(children >= 48, "the root's children: {children}");
     assert!(refused > 300, "refused parts: {refused}");
 }
@@ -559,6 +575,8 @@ impl Gen {
 #[test]
 fn a_kept_head_is_let_go_when_its_node_leaves_and_lands() {
     let mut g = Gen::new(4080);
+    // The 5 KiB field kept in place, so the node's head is large (fields apart, #6687, would make it a record).
+    g.replica.tree_for_seal().hold_fields_apart(false);
     let (root, lineage) = (g.nodes[0], g.replica.header().lineage);
     let kind = g.kinds[0].clone();
     let create = |g: &mut Gen, fields: BTreeMap<u64, Value>| {
@@ -747,5 +765,178 @@ fn one_step_among_many_siblings_changes_its_chunk_not_every_siblings_hash() {
     assert_eq!(
         back.children(back.handle(ground).unwrap()).unwrap().len(),
         SIBLINGS
+    );
+}
+
+/// #6687: the zone's root held its fields in its own record (Eden's calendar offsets, about 5 KB), so every step
+/// below it re-sent them to each Soul that follows. A field of `tree::FIELD_APART` bytes or more is a record of its
+/// own: a step below changes its node's short record, never the field's. The rule reads the field alone: a private
+/// child under a public node leaves the public record as it was. The state hash is the seal's and the whole tree's at
+/// each step, the copy reads the field through key 0, and a checkpoint's records read the tree back with its fields
+/// apart.
+#[test]
+fn a_step_below_a_node_does_not_resend_its_larger_fields() {
+    use replica::effects::Refusal;
+    use replica::encode::decode;
+    use replica::sync::{Copy, Records, Served};
+    use replica::tree::{FIELD_APART, Tree};
+    const WIDE: u64 = 62;
+    const SMALL: u64 = 66;
+    let wide = Value::Bytes(vec![7; 4 * FIELD_APART]);
+    let mut g = Gen::new(6687);
+    g.replica.tree_for_seal().hold_fields_apart(true);
+    let root = g.nodes[0];
+    for (field, to) in [(WIDE, wide.clone()), (SMALL, Value::Uint(3))] {
+        g.apply(
+            root,
+            Change::Set {
+                node: root,
+                field,
+                to,
+                by: None,
+            },
+        );
+    }
+    let create = |g: &mut Gen, parent: Id, audience: Audience, fields: BTreeMap<u64, Value>| {
+        let node = g.id();
+        let pose = g.pose(parent, None);
+        let kind = g.kinds[0].clone();
+        g.apply(
+            parent,
+            Change::Create {
+                node,
+                kind,
+                pose,
+                audience,
+                fields,
+            },
+        );
+        g.nodes.push(node);
+        node
+    };
+    // A node's record as a whole seal gives it.
+    let record_of = |g: &mut Gen, node: Id| -> Vec<u8> {
+        let sealed = g.replica.tree_for_seal().seal_whole().unwrap();
+        sealed
+            .ids
+            .iter()
+            .zip(&sealed.nodes)
+            .find(|((id, n), _)| *id == node && *n == 0)
+            .map(|(_, (_, b))| b.clone())
+            .unwrap()
+    };
+    let ground = create(
+        &mut g,
+        root,
+        Audience::Everyone,
+        BTreeMap::from([(WIDE, wide.clone())]),
+    );
+    g.same_as_whole("the ground made");
+    let Value::Map(m) = decode(&record_of(&mut g, ground)).unwrap().value else {
+        panic!("a record is a map")
+    };
+    assert!(
+        m.contains_key(&0) && !matches!(m.get(&6), Some(Value::Map(f)) if f.contains_key(&WIDE)),
+        "a node's wide field is apart, children or none"
+    );
+    let public = record_of(&mut g, ground);
+    let someone = g.id();
+    create(&mut g, ground, Audience::Of(someone), BTreeMap::new());
+    g.same_as_whole("a private child");
+    assert_eq!(
+        record_of(&mut g, ground),
+        public,
+        "a private child leaves the public record as it was"
+    );
+    let body = create(&mut g, ground, Audience::Everyone, BTreeMap::new());
+    g.same_as_whole("a public child");
+    let mut records = Records::default();
+    records.keep(&g.replica.tree_for_seal().seal().unwrap());
+    let mut copy = Copy::default();
+    copy.sync(
+        &[root],
+        &mut Served {
+            tree: g.replica.tree(),
+            records: &records,
+        },
+    )
+    .unwrap();
+    for round in 0..3 {
+        let (parent, slot, _) = g.at(body);
+        let pose = g.pose(parent, slot);
+        let step = HandOff {
+            node: body,
+            at: g.seq as i64 * 50_000,
+            from: Owner::Mover,
+            to: Owner::Mover,
+            pose,
+            linear: Vec3::new(1_000_000, 0, 0),
+            angular: Vec3::ZERO,
+        };
+        g.apply(body, Change::Motion(step));
+        let sealed = g.replica.tree_for_seal().seal().unwrap();
+        records.keep(&sealed);
+        let s = copy
+            .sync(
+                &[root],
+                &mut Served {
+                    tree: g.replica.tree(),
+                    records: &records,
+                },
+            )
+            .unwrap();
+        // The root's record, the ground's and the body's: no field's record.
+        assert_eq!(s.fetched, 3, "round {round}: {} records fetched", s.fetched);
+        assert!(
+            s.got < 3 * FIELD_APART as u64,
+            "round {round}: a step fetched {} B beside two nodes' {} B fields",
+            s.got,
+            4 * FIELD_APART
+        );
+        let t = g.replica.tree_for_seal();
+        assert_eq!(t.state_hashes().unwrap(), t.state_hashes_whole().unwrap());
+        assert_eq!(
+            t.state_hashes()
+                .unwrap()
+                .into_iter()
+                .collect::<BTreeMap<_, _>>(),
+            sealed.hashes()
+        );
+    }
+    // The copy reads the root's fields where they are: the small one in its record, the wide one through key 0.
+    let held = copy.record(&copy.roots()[&root]).unwrap();
+    let Value::Map(m) = decode(held).unwrap().value else {
+        panic!("a record is a map")
+    };
+    assert_eq!(copy.field(&m, WIDE), Some(wide.clone()));
+    assert_eq!(copy.field(&m, SMALL), Some(Value::Uint(3)));
+    // A checkpoint's records read the tree back with its fields apart, as written.
+    let whole = g.replica.tree().seal_whole().unwrap();
+    let mut all = BTreeMap::new();
+    for (h, b) in &whole.nodes {
+        all.insert(h.to_bytes(), b.clone());
+    }
+    for (_, h, b) in &whole.audiences {
+        all.insert(h.to_bytes(), b.clone());
+    }
+    let audiences: Vec<_> = whole
+        .audiences
+        .iter()
+        .map(|(a, h, _)| (*a, h.to_bytes()))
+        .collect();
+    let mut back = Tree::unseal(&audiences, &mut |h| {
+        all.get(h).cloned().ok_or(Refusal {
+            name: "checkpoint-missing",
+            detail: String::new(),
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        back.state_hashes().unwrap(),
+        back.state_hashes_whole().unwrap()
+    );
+    assert_eq!(
+        back.state_hashes_whole().unwrap(),
+        g.replica.tree().state_hashes_whole().unwrap()
     );
 }

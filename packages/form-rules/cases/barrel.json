@@ -1,0 +1,217 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:barrel (#7202): its lid is opened and shut with a hand free; opening an open barrel names close, shutting a shut one names open. The same flag pair as a rain collector's cover (water).",
+ "cases": [
+  {
+   "name": "open_every_need_met",
+   "act": {
+    "this": "k1",
+    "form": "open"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "k1": {
+      "kind": "eden:barrel"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "open_already_open_names_close",
+   "act": {
+    "this": "k1",
+    "form": "open"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "k1": {
+      "kind": "eden:barrel",
+      "fields": {
+       "open": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "fix": {
+     "form": "close"
+    },
+    "says": "already_open"
+   }
+  },
+  {
+   "name": "open_hands_full",
+   "act": {
+    "this": "k1",
+    "form": "open"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "k1": {
+      "kind": "eden:barrel"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "no_free_hand"
+   }
+  },
+  {
+   "name": "close_every_need_met",
+   "act": {
+    "this": "k1",
+    "form": "close"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "k1": {
+      "kind": "eden:barrel",
+      "fields": {
+       "open": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "close_already_shut_names_open",
+   "act": {
+    "this": "k1",
+    "form": "close"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "k1": {
+      "kind": "eden:barrel"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "fix": {
+     "form": "open"
+    },
+    "says": "already_shut"
+   }
+  },
+  {
+   "name": "close_hands_full",
+   "act": {
+    "this": "k1",
+    "form": "close"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "k1": {
+      "kind": "eden:barrel",
+      "fields": {
+       "open": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "no_free_hand"
+   }
+  }
+ ]
+}

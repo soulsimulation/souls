@@ -24,8 +24,12 @@ test('deterministic review writes actual oracles, metrics and report, with no re
   const forbidden = async () => { assert.fail('Claude/model invocation forbidden'); };
   const out = await modelReview({ runDir: main, call: forbidden, log: () => {} });
   assert.ok(out.reviews.length > 0);
-  assert.ok(out.reviews.every(r => r.fidelity === 'unresolved'));
-  assert.ok(readFileSync(join(main, 'oracles.jsonl'), 'utf8').includes('truthfulness-basic'));
+  // #7804: without a model the score is the world's verdict: the sit's receipt is a hit; the refused greeting and the
+  // walk that ended away from the library stay unresolved, each with what it rests on
+  assert.deepEqual(out.reviews.map(r => [r.requestId, r.fidelity, r.verdict.resolved]), [['r1', 'H', true], ['r2', 'unresolved', false], ['r3', 'unresolved', false]]);
+  assert.match(out.reviews[1].reason, /refused: not-offered/);
+  assert.ok(readFileSync(join(main, 'oracles.jsonl'), 'utf8').includes('"id":"intent"'));
+  assert.match(readFileSync(join(main, 'ledger.tsv'), 'utf8'), /receipt 1 \(sit bench-2\)/);
   assert.equal((await developRun({ runDir: main, call: forbidden })).skipped, 'deterministic review: no model developer');
   const metrics = await import('../review/metrics.mjs');
   const report = await import('../review/report.mjs');

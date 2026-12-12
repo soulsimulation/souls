@@ -1313,7 +1313,7 @@ fn a_seed_whose_stand_point_is_moved_serves() {
 /// (`S3::for_world`) it serves. Two seeds of the same facts stand for the scratch copy and the world's own folder.
 /// Needs Eden's exported facts (`v2/tools/import-eden/export`): the test world tops out at 4.3 MB, under the cap.
 #[test]
-#[ignore = "needs .local/import-eden/eden-2026.facts.json"]
+#[ignore = "needs Eden's facts file, exported to .local/import-eden"]
 fn eden_restarts_on_an_s3_store_whose_stream_recovery_object_passes_10_mib() {
     use directoryd::directory::stand_in::{KEY_ID, StandIn};
     use std::ffi::OsStr;
@@ -1357,9 +1357,16 @@ fn eden_restarts_on_an_s3_store_whose_stream_recovery_object_passes_10_mib() {
         OsStr::new("--machine"),
         OsStr::new("test-machine"),
     ];
-    // The first start, on the scratch copy: a stream with nothing to recover writes its recovery objects.
+    // The first start, on the scratch copy: a stream with nothing to recover writes its recovery objects. Since R15
+    // (#4469) they reach the store on the backup's own thread, after the world listens: wait for them (#7116).
     let w = serve_env(&scratch_copy, &d.join("s1"), &args, &env);
     w.line("listening");
+    for _ in 0..600 {
+        if s.paths().iter().any(|p| p.contains("/stream-recovery/")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     w.kill();
     assert!(
         s.paths().iter().any(|p| p.contains("/stream-recovery/")),
@@ -2423,7 +2430,8 @@ fn r15_a_store_stall_delays_only_the_backup_never_a_viewer_and_it_catches_up() {
 /// 25 Nov 2026 (Eden on 0.135.0): a store that holds every call, reads, writes and deletes, 30 s each while the world
 /// runs, never stops the public stream. Through 45 s of it, still and then walking, the pointer a page polls keeps
 /// moving at its usual pace (a still world's quiet time, a walking one's parts), a walk is answered and its parts are
-/// on the disk, and a viewer is never seconds behind the world.
+/// on the disk, and the stream never stands still in its own time as long as the page's 15 s (#7399: bounded in world
+/// time and counts, not against the wall, so a loaded runner does not fail it).
 // A real process on the real clock: the stall and the pointer's times are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
@@ -2432,7 +2440,7 @@ fn a_store_that_holds_every_call_never_stops_the_public_stream() {
     use replica::stream::Pointer;
     use std::ffi::OsStr;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     const STALL: Duration = Duration::from_secs(45);
     let d = scratch("store-holds");
     let (dir, body, root, ground) = seeded(&d);
@@ -2474,10 +2482,33 @@ fn a_store_that_holds_every_call_never_stops_the_public_stream() {
     let mut c = connect(&socket);
     walk(&mut c, body, root.scope(), ground, 1, -34, 30);
     assert_eq!(answer(&mut c).0, 1, "a walk before the stall");
-    // A viewer: how far the pointer's newest part or quiet time is behind the world's time now, every 100 ms; the most.
-    let (worst, looking) = (Arc::new(AtomicI64::new(0)), Arc::new(AtomicBool::new(true)));
+    // A viewer reads the pointer every 100 ms. What the test bounds is the stream's own time, not the wall's: each read
+    // the pointer shows (its newest part's end or its quiet time, world µs) is counted when it moved on, and the most it
+    // moved in one step is kept. A stream that waited on the store would stand still through a held call (30 s) and
+    // then move on by about that much at once; one that never waits moves on in small steps all through the stall. How
+    // far behind the wall a viewer was is printed only: on a loaded runner that is the runner's, not the world's.
+    #[derive(Default)]
+    struct Seen {
+        last: Option<i64>,
+        moves: u32,
+        most_step: i64,
+        back: bool,
+        worst_behind: i64,
+    }
+    impl Seen {
+        fn take(&mut self) -> Seen {
+            Seen {
+                last: self.last,
+                ..std::mem::take(self)
+            }
+        }
+    }
+    let (seen, looking) = (
+        Arc::new(std::sync::Mutex::new(Seen::default())),
+        Arc::new(AtomicBool::new(true)),
+    );
     let viewer = {
-        let (worst, looking, pointer) = (Arc::clone(&worst), Arc::clone(&looking), pointer.clone());
+        let (seen, looking, pointer) = (Arc::clone(&seen), Arc::clone(&looking), pointer.clone());
         std::thread::spawn(move || {
             while looking.load(Ordering::Relaxed) {
                 if let Some(p) = pointer() {
@@ -2487,19 +2518,29 @@ fn a_store_that_holds_every_call_never_stops_the_public_stream() {
                         .as_millis() as i64;
                     let world_now = p.anchor_world + (wall_ms - p.anchor_wall_ms as i64) * 1000;
                     let shown = p.newest_to.max(p.quiet_until).unwrap_or(p.anchor_world);
-                    worst.fetch_max(world_now - shown, Ordering::Relaxed);
+                    let mut s = seen.lock().unwrap();
+                    s.worst_behind = s.worst_behind.max(world_now - shown);
+                    match s.last {
+                        Some(last) if shown > last => {
+                            s.moves += 1;
+                            s.most_step = s.most_step.max(shown - last);
+                        }
+                        Some(last) if shown < last => s.back = true,
+                        _ => {}
+                    }
+                    s.last = Some(s.last.map_or(shown, |l| l.max(shown)));
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
         })
     };
     std::thread::sleep(Duration::from_secs(3));
-    let before = worst.swap(0, Ordering::Relaxed);
+    let before = seen.lock().unwrap().take();
     s.stall_calls(usize::MAX, Duration::from_secs(30), "");
     let began = Instant::now();
     // Still for half the stall, then a walk: answered, and its parts on the disk while the store holds every call.
     std::thread::sleep(STALL / 2);
-    let still = worst.swap(0, Ordering::Relaxed);
+    let still = seen.lock().unwrap().take();
     let newest = pointer().and_then(|p| p.newest);
     walk(&mut c, body, root.scope(), ground, 2, -40, 30);
     assert_eq!(answer(&mut c).0, 1, "a walk during the stall is answered");
@@ -2517,18 +2558,35 @@ fn a_store_that_holds_every_call_never_stops_the_public_stream() {
     std::thread::sleep(STALL.saturating_sub(began.elapsed()));
     looking.store(false, Ordering::Relaxed);
     viewer.join().expect("the viewer");
-    let walking = worst.load(Ordering::Relaxed);
+    let walking = seen.lock().unwrap().take();
     println!(
-        "a viewer behind the world: at most {} ms before the stall, {} ms still in it, {} ms walking in it",
-        before / 1000,
-        still / 1000,
-        walking / 1000
+        "a viewer behind the world: at most {} ms before the stall, {} ms still in it, {} ms walking in it; the \
+         pointer moved on {} times still and {} walking, at most {} ms of world time in one step",
+        before.worst_behind / 1000,
+        still.worst_behind / 1000,
+        walking.worst_behind / 1000,
+        still.moves,
+        walking.moves,
+        still.most_step.max(walking.most_step) / 1000
     );
-    // The page says the stream is not available after 15 s with nothing new; a part is cut each 0.5 s.
     assert!(
-        still.max(walking) < 5_000_000,
-        "a viewer was {} ms behind while the store held every call",
-        still.max(walking) / 1000
+        !before.back && !still.back && !walking.back,
+        "the pointer never goes back"
+    );
+    // A part is cut each 0.5 s and a still world's quiet time moves on as often: through each half of the stall (22 s)
+    // the pointer moves on many times, where a stream waiting on 30 s calls could move on once or not at all.
+    assert!(
+        still.moves >= 10 && walking.moves >= 10,
+        "the pointer moved on {} times still and {} walking while the store held every call",
+        still.moves,
+        walking.moves
+    );
+    // The page says the stream is not available after 15 s with nothing new: the stream never stands still that long
+    // in its own time, while the store holds each call for twice that.
+    assert!(
+        still.most_step.max(walking.most_step) < 15_000_000,
+        "the pointer stood still for {} ms of world time while the store held every call",
+        still.most_step.max(walking.most_step) / 1000
     );
     assert!(w.child.try_wait().expect("its state").is_none(), "still up");
     let h = std::fs::read_to_string(&health).unwrap_or_default();
@@ -2794,36 +2852,61 @@ fn sleeps(d: &Path, alarms: &Path, case: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// R15 (0.133): a world whose stream's backup is behind (every write to the store refused) and that goes to sleep
-/// sleeps properly: the stream's bounded wait for its backup stays inside the sleep watch's wait for its answer, so the
-/// watch hears it and the world exits asleep with a sleeping pointer. Never a world that stays up while its stream has
-/// stopped and its pointer says still.
-// A real process on the real clock: the quiet minute before a sleep is real time.
+/// The machine's alarm daemon, standing in at `at`: every alarm acknowledged, and `awake` answered `awake_says`
+/// (`alarm <due>`: the daemon's alarm made this start, for that due change; `asked`: anything else, #5487).
+fn alarm_daemon(at: &Path, awake_says: &'static str) {
+    use std::os::unix::net::UnixListener;
+    let daemon = UnixListener::bind(at).expect("the alarm socket");
+    std::thread::spawn(move || {
+        for mut c in daemon.incoming().flatten() {
+            let mut line = String::new();
+            let _ = BufReader::new(c.try_clone().unwrap()).read_line(&mut line);
+            let said = if line.starts_with("awake ") {
+                awake_says
+            } else {
+                "ok"
+            };
+            let _ = c.write_all(format!("{said}\n").as_bytes());
+        }
+    });
+}
+
+/// Waits up to `within` for `w` to end: its status, or none.
+#[allow(clippy::disallowed_methods)] // a real process on the real clock
+fn ended_within(w: &mut Served, within: Duration) -> Option<std::process::ExitStatus> {
+    let end = Instant::now() + within;
+    loop {
+        if let Some(status) = w.child.try_wait().expect("its state") {
+            return Some(status);
+        }
+        if Instant::now() > end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// #5487 A1 (and R15, 0.133): a world with an act not off the machine (every write to the store refused after it
+/// served) does not sleep: at its quiet spell it waits for shipping, then stays up and says `staying awake: unshipped`
+/// once. The store answering again, the act ships and the world sleeps at its next quiet spell, properly: the watch
+/// heard the stream, which wrote its sleeping pointer. Before #5487 it slept with the act on one disk.
+// A real process on the real clock: the quiet minutes before a sleep are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
-fn r15_a_world_whose_backup_is_behind_sleeps_properly() {
+fn a1_5487_a_world_with_an_unshipped_act_stays_awake_until_it_ships() {
     use directoryd::directory::stand_in::{KEY_ID, StandIn};
     use std::ffi::OsStr;
-    use std::os::unix::net::UnixListener;
-    let d = scratch("r15s");
-    let (dir, ..) = seeded(&d);
+    let d = scratch("5487a1");
+    let (dir, body, root, ground) = seeded(&d);
     let socket = d.join("s");
     let env = [
         ("AWS_ACCESS_KEY_ID", KEY_ID),
         ("AWS_SECRET_ACCESS_KEY", "stand-in-secret"),
     ];
     let s = StandIn::start(1000).expect("a stand-in");
-    let spec = format!("{}/r15s", s.url("souls"));
-    // The machine's alarm daemon, standing in: every alarm acknowledged.
+    let spec = format!("{}/5487a1", s.url("souls"));
     let alarms = d.join("alarms");
-    let daemon = UnixListener::bind(&alarms).expect("the alarm socket");
-    std::thread::spawn(move || {
-        for mut c in daemon.incoming().flatten() {
-            let mut line = String::new();
-            let _ = BufReader::new(c.try_clone().unwrap()).read_line(&mut line);
-            let _ = c.write_all(b"ok\n");
-        }
-    });
+    alarm_daemon(&alarms, "asked");
     let args = [
         OsStr::new("--store"),
         OsStr::new(&spec),
@@ -2832,24 +2915,44 @@ fn r15_a_world_whose_backup_is_behind_sleeps_properly() {
         OsStr::new("--sleep"),
         alarms.as_os_str(),
         OsStr::new("--world-name"),
-        OsStr::new("r15s"),
+        OsStr::new("5487a1"),
     ];
     let mut w = serve_env(&dir, &socket, &args, &env);
     w.line("listening");
-    let health = dir.join("health.json");
+    // The store refuses every write from here: the act below stays on this machine.
     s.refuse_writes(usize::MAX, 503, "");
-    w.line("worldd: the public stream's backup is behind, viewers unaffected: ");
-    let end = Instant::now() + Duration::from_secs(150);
-    let status = loop {
-        if let Some(status) = w.child.try_wait().expect("its state") {
-            break Some(status);
-        }
-        if Instant::now() > end {
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    };
+    let mut c = connect(&socket);
+    walk(&mut c, body, root.scope(), ground, 1, -34, 30);
+    let (kind, why) = answer(&mut c);
+    assert_eq!((kind, why.as_str()), (1, ""), "the walk ends in a receipt");
+    // A quiet spell after the walk, then up to 30 s waiting for shipping.
+    let said = first_line(
+        &w.lines,
+        &w.early,
+        "worldd: staying awake: unshipped: ",
+        Duration::from_secs(150),
+    )
+    .unwrap_or_else(|| {
+        let all = w.all.lock().map(|a| a.join("\n")).unwrap_or_default();
+        panic!("it never said it stays awake:\n{all}")
+    });
+    println!("A1: {said}");
+    assert!(said.contains("acts not off the machine"), "{said}");
+    assert!(
+        w.child.try_wait().expect("its state").is_none(),
+        "it stays up"
+    );
+    // The store answers again: the act ships, and the world sleeps at its next quiet spell.
+    s.refuse_writes(0, 503, "");
+    let status = ended_within(&mut w, Duration::from_secs(150));
     let said = w.all.lock().unwrap().join("\n");
+    let status = status.unwrap_or_else(|| panic!("it never slept once shipped:\n{said}"));
+    assert_eq!(status.code(), Some(75), "it exits asleep:\n{said}");
+    assert_eq!(
+        said.matches("staying awake: unshipped").count(),
+        1,
+        "said once:\n{said}"
+    );
     assert!(
         !said.contains("the public stream did not answer"),
         "the watch heard the stream:\n{said}"
@@ -2858,9 +2961,6 @@ fn r15_a_world_whose_backup_is_behind_sleeps_properly() {
         !said.contains("the public stream stopped"),
         "the stream never stopped:\n{said}"
     );
-    let h = std::fs::read_to_string(&health).unwrap_or_default();
-    let status = status.unwrap_or_else(|| panic!("it never slept:\n{h}\n{said}"));
-    assert_eq!(status.code(), Some(75), "it exits asleep:\n{said}");
     assert!(said.contains("asleep: next due"), "{said}");
     let world =
         json::parse(&std::fs::read_to_string(dir.join("views/world.json")).unwrap()).unwrap();
@@ -2872,7 +2972,41 @@ fn r15_a_world_whose_backup_is_behind_sleeps_properly() {
         panic!("the pointer is a map")
     };
     assert!(p.contains_key(&11), "the pointer says asleep");
-    println!("it slept, its backup behind");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #5487 A2: a world its alarm started (the daemon answers its `awake` with `alarm`), with no intent, sleeps again
+/// within seconds, not after the full minute's quiet spell.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn a2_5487_a_world_its_alarm_started_sleeps_again_at_once() {
+    use std::ffi::OsStr;
+    let d = scratch("5487a2");
+    let (dir, ..) = seeded(&d);
+    let socket = d.join("s");
+    let alarms = d.join("alarms");
+    // Woken for a due change already behind it (world time 0): it is up for nothing still to come.
+    alarm_daemon(&alarms, "alarm 0");
+    let args = [
+        OsStr::new("--sleep"),
+        alarms.as_os_str(),
+        OsStr::new("--world-name"),
+        OsStr::new("5487a2"),
+    ];
+    let mut w = serve_env(&dir, &socket, &args, &[]);
+    w.line("listening");
+    let up = Instant::now();
+    let status = ended_within(&mut w, Duration::from_secs(40));
+    let said = w.all.lock().unwrap().join("\n");
+    let status = status.unwrap_or_else(|| panic!("not asleep within 40 s:\n{said}"));
+    assert_eq!(status.code(), Some(75), "it exits asleep:\n{said}");
+    println!("A2: asleep {:?} after it listened", up.elapsed());
+    assert!(
+        up.elapsed() < Duration::from_secs(30),
+        "well inside the minute's spell: {:?}",
+        up.elapsed()
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -3384,7 +3518,8 @@ fn c30_served_subscription_socket_replays_ownership_and_private_words() {
     let d = d.canonicalize().unwrap(); // Keep the Unix socket path below the platform's byte limit.
     let (dir, a, root, _) = seeded(&d);
     let b = Id::new(a.scope(), 2).unwrap();
-    let socket = d.join("s");
+    // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
+    let socket = world_child::socket_dir(&format!("c30-{}", std::process::id())).join("s");
     let act = |s: &mut UnixStream, who, seq, verb: &str, target: Option<Id>, parameters| {
         let intent = Intent {
             actor: Actor::Soul(who),

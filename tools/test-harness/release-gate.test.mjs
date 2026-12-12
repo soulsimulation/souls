@@ -356,9 +356,9 @@ test('a non-TAP infrastructure failure cannot be quarantined at step granularity
   assert.match(readRun(dir, expected, manifest(), ['V1-types']).errors.join('\n'), /infrastructure failure/);
 });
 function scenarioFixture(t, cases, exit = '0') {
-  const dir = fixture(t, { step: 'V6-party', exit, log: 'scenario finished' });
-  if (cases !== null) writeFileSync(join(dir, 'out/suite/V6-party-cases.json'), JSON.stringify({ schemaVersion: 1, completed: true, steps: cases, harnessFailures: [], sourceReport: '.lane/e2e-party/fixture/report.json' }));
-  return readRun(dir, expected, manifest(), ['V6-party']);
+  const dir = fixture(t, { step: 'V6-join-dev', exit, log: 'scenario finished' });
+  if (cases !== null) writeFileSync(join(dir, 'out/suite/V6-join-dev-cases.json'), JSON.stringify({ schemaVersion: 1, completed: true, steps: cases, harnessFailures: [], sourceReport: '.lane/e2e-party/fixture/report.json' }));
+  return readRun(dir, expected, manifest(), ['V6-join-dev']);
 }
 test('removed scenario checks cannot hide behind the same zero exit code', t => {
   const b = scenarioFixture(t, [{ id: 'scenario 1', status: 'pass' }, { id: 'scenario 2', status: 'pass' }]);
@@ -375,7 +375,7 @@ test('a represented baseline scenario failure can be fixed, but never quarantine
   assert.deepEqual(b.errors, []);
   const r = compareRuns(b, c, manifest());
   assert.equal(r.status, 'pass'); assert.equal(r.fixed.length, 1);
-  assert.throws(() => validateQuarantine(manifest([entry('scenario 1', { step: 'V6-party' })])), /cannot be quarantined/);
+  assert.throws(() => validateQuarantine(manifest([entry('scenario 1', { step: 'V6-join-dev' })])), /cannot be quarantined/);
   assert.equal(compareRuns(b, b, manifest()).status, 'blocked');
 });
 test('opaque V6 script failures without represented cases remain infrastructure blockers', t => {
@@ -395,8 +395,9 @@ test('receipt evidence hashes change when returned log contents change', t => {
   assert.notEqual(before.evidence[path], after.evidence[path]);
 });
 test('the fixed release contract includes every package/server/web/harness step', () => {
-  for (const s of ['V3-packages', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web', 'V6-mars-two', 'V6-lm-two']) assert.ok(REQUIRED_STEPS.includes(s));
+  for (const s of ['V3-packages', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web', 'V6-join-clerk', 'V6-join-dev']) assert.ok(REQUIRED_STEPS.includes(s));
   assert.ok(!REQUIRED_STEPS.includes('V5-server-full'), 'the old server suite left with apps/server (#2839)');
+  for (const s of ['V6-party', 'V6-mars-two', 'V6-lm-two', 'V6-scenarios', 'V6-souls-r2']) assert.ok(!REQUIRED_STEPS.includes(s), `#7806: ${s} went with the old server`);
 });
 
 // ── Baseline cache (MODAL-POLICY rule 1): fake Modal runs in a throwaway git repository ────────────────────────────

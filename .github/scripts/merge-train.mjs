@@ -7,10 +7,13 @@
 //        required checks are pending and could still land it non-strict; a red main CI is reported once on --notify-issue.
 //        During a release freeze (--freeze, the RELEASE_FREEZE repo variable, default $RELEASE_FREEZE) it picks nothing:
 //        pr is empty, frozen names the pinned sha, PRs already enqueued are taken back out of the queue (they keep
-//        merge:ready), and the reason goes to the run's summary. In queue mode a PR with any file outside ci-scope.mjs's
-//        LOW_RISK waits (skipped as mixed-cap, label kept) while MIXED_CAP such PRs are queued or set to auto-merge
-//        A PR with auto-merge on and green checks that is still not in the queue after 10 minutes counts as not queued:
-//        its auto-merge is disabled and it is enqueued again (requeued names it)
+//        merge:ready), and the reason goes to the run's summary. In queue mode (#7400) the pick enqueues every pickable
+//        PR itself, at its head, with no rebase and no re-test (enqueued lists them), and returns only the first that
+//        conflicts with main (mode=conflict) for the workflow to eject with needs:rebase and the conflicted files.
+//        A needs:rebase PR that GitHub reports free of conflict has the label taken off and goes on (cleared lists it).
+//        A PR with any file outside ci-scope.mjs's LOW_RISK waits (skipped as mixed-cap, label kept) while MIXED_CAP
+//        such PRs are queued or set to auto-merge. A PR with auto-merge on and green checks that is still not in the
+//        queue after 10 minutes counts as not queued: its auto-merge is disabled and it is enqueued again (requeued)
 //   node .github/scripts/merge-train.mjs wait  --repo o/r --sha <sha> [--checks a,b] [--timeout-min 60] [--output f]
 //        polls check runs and commit statuses on <sha> until every required check concluded: result=pass|fail|timeout
 //   node .github/scripts/merge-train.mjs merge --repo o/r --pr <n> --sha <sha> [--queue true]
@@ -51,7 +54,7 @@ export const STRICT_PATHS = [
   [/^(mars\/|packages\/(engine-[^/]+|kernel|world-compiler)\/)/, 'engine-sensitive paths'],
   [/^packages\/conformance\//, 'conformance pins'],
   [/^pnpm-lock\.yaml$/, 'lockfile'],
-  [/^tools\/test-harness\/(walk\/baseline\/|bundle-budget\/baseline\.json$)/, 'walk or bundle baseline'],
+  [/^(?:v2\/tools\/walk-gate\/baseline\/|tools\/test-harness\/bundle-budget\/baseline\.json$)/, 'walk or bundle baseline'],
   [/^\.github\/workflows\//, 'workflows'],
 ];
 const strictPath = files => STRICT_PATHS.find(([re]) => files.some(f => re.test(f)))?.[1];
@@ -124,18 +127,27 @@ export const MIXED_CAP = 8;
 /** `gh pr merge` enqueues a PR whose checks are green and otherwise enables auto-merge, which enqueues it once they are. */
 export const enqueueArgs = ({ repo, pr, sha }) => ['pr', 'merge', String(pr), '--repo', repo, '--auto', '--squash', '--match-head-commit', sha];
 
-/**
- * How a pickable PR lands when the queue is on. The queue tests the combination, so nothing is rebased or re-tested
- * here, except that a conflict never enters it: those take the strict steps, then enqueue. `mergeable` is computed
- * lazily, so ask again briefly while it is unknown; still unknown goes to the queue, which refuses what conflicts.
- */
-function queueMode({ repo, pr, api }) {
+/** The PR as GitHub reads it once `mergeable` is known: it is computed lazily, so it is asked again briefly. */
+function settled({ repo, pr, api }) {
   for (let i = 0; pr.mergeable == null && i < 3; i++) {
     (api.pause ?? pause)(3000);
     pr = api.gh(`repos/${repo}/pulls/${pr.number}`);
   }
-  if (pr.mergeable === false || pr.mergeable_state === 'dirty') return { mode: 'strict', why: 'conflict: rebase, then enqueue' };
-  return { mode: 'queue', why: 'the merge queue tests and lands it' };
+  return pr;
+}
+
+/** A real conflict with its base, as GitHub reports it. Behind its base is not one: the queue merges that as is. */
+export const conflicts = pr => pr.mergeable === false || pr.mergeable_state === 'dirty';
+
+/**
+ * How a pickable PR lands when the queue is on (#7400). The queue's group-check tests the combination, so nothing is
+ * rebased or re-tested here: a PR goes to the queue at its head, behind main or not. Only a real conflict stays out,
+ * and goes back to its author with the conflicted files. Still unknown goes to the queue, which refuses what conflicts.
+ */
+function queueMode({ repo, pr, api }) {
+  pr = settled({ repo, pr, api });
+  if (conflicts(pr)) return { mode: 'conflict', why: 'conflicts with main: back to its author with the files', pr };
+  return { mode: 'queue', why: 'the merge queue tests and lands it', pr };
 }
 
 /**
@@ -265,6 +277,16 @@ function hold(state) {
   return action?.[0] ?? null;
 }
 
+/** Hands exactly `sha` of `pr` to the merge queue (auto-merge, so it enters once its checks are green). */
+function enqueue({ repo, pr, sha }) {
+  execFileSync('gh', enqueueArgs({ repo, pr, sha }), { stdio: ['ignore', 'inherit', 'pipe'] });
+  unlabel(repo, pr, DROPPED);
+}
+
+function unlabel(repo, pr, label) {
+  try { ghRaw(['-X', 'DELETE', `repos/${repo}/issues/${pr}/labels/${encodeURIComponent(label)}`]); } catch { /* not there */ }
+}
+
 function eject({ repo, pr, label, message }) {
   try { ghRaw(['-X', 'DELETE', `repos/${repo}/issues/${pr}/labels/${encodeURIComponent(READY)}`]); } catch { /* already gone */ }
   if (label) ghRaw([`repos/${repo}/issues/${pr}/labels`, '--input', '-'], JSON.stringify({ labels: [label] }));
@@ -292,7 +314,7 @@ function reportStuck({ repo, pr, sha, failed, notifyIssue, api }) {
   } catch (e) { console.error(`merge-train: could not post the stuck-PR notice on #${notifyIssue}: ${e.message}`); }
 }
 
-export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh, ghAll, comment, queueState, hold } }) {
+export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh, ghAll, comment, queueState, hold, enqueue, unlabel, eject } }) {
   const repoInfo = api.gh(`repos/${repo}`);
   const defaultBranch = repoInfo.default_branch;
   const queue = queueRequired(api.ghAll(`repos/${repo}/rules/branches/${encodeURIComponent(defaultBranch)}?per_page=100`));
@@ -325,12 +347,23 @@ export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh,
   const stateOf = n => { if (!states.has(n)) states.set(n, api.queueState(repo, n)); return states.get(n); };
   let mixedQueued; // counted when the first mixed PR is about to enqueue
   const now = api.now ?? Date.now;
+  const enqueued = [], cleared = [], requeued = [];
   for (const [i, n] of candidates.entries()) {
-    let requeued;
-    const pr = api.gh(`repos/${repo}/pulls/${n}`);
-    const labels = (pr.labels ?? []).map(l => l.name);
+    let pr = api.gh(`repos/${repo}/pulls/${n}`);
+    let labels = (pr.labels ?? []).map(l => l.name);
     const files = filesOf(n);
     if (!files) { skipped.push({ pr: n, why: 'files-unreadable' }); continue; }
+    // #7400: needs:rebase stands for a real conflict only. Once GitHub reports none (its author rebased and left the
+    // label on, or main moved past the conflict), the label comes off and the PR goes on, behind main or not.
+    if (queue && labels.includes(REBASE)) {
+      pr = settled({ repo, pr, api });
+      if (pr.mergeable === true && !conflicts(pr)) {
+        api.unlabel(repo, n, REBASE);
+        labels = labels.filter(l => l !== REBASE);
+        pr = { ...pr, labels: (pr.labels ?? []).filter(l => (l.name ?? l) !== REBASE) };
+        cleared.push(n);
+      }
+    }
     const { tier } = tierFor(files, policy, labels);
     let approved = false;
     if (rank(tier) >= 3) {
@@ -352,8 +385,8 @@ export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh,
         // Green, auto-merge on, still not in the queue: disable auto-merge and enqueue it again below, as for a new PR.
         api.hold(qs);
         states.set(n, { ...qs, autoMergeRequest: null });
-        requeued = `auto-merge on since ${qs.autoMergeRequest.enabledAt} with green checks but not in the merge queue: disabled and re-enqueued`;
-        console.error(`::warning::merge-train: #${n} ${requeued}`);
+        requeued.push(n);
+        console.error(`::warning::merge-train: #${n} auto-merge on since ${qs.autoMergeRequest.enabledAt} with green checks but not in the merge queue: disabled and re-enqueued`);
       } else if (queued(qs)) {
         // Auto-merge waits for green checks; one that failed never enqueues, so report it instead of skipping forever.
         const failed = checks?.failed ?? [];
@@ -366,14 +399,32 @@ export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh,
         if (mixedQueued >= MIXED_CAP) { skipped.push({ pr: n, tier, why: 'mixed-cap', mixed_queued: mixedQueued }); continue; }
       }
     }
-    const mode = queue ? queueMode({ repo, pr, api }) : pickMode({ repo, pr, tier, files, defaultBranch, notifyIssue, api });
+    let mode;
+    if (queue) {
+      ({ pr, ...mode } = queueMode({ repo, pr, api }));
+      if (mode.mode === 'queue') {
+        // Every pickable PR goes in now, in this one pass: the queue holds several at once and tests them together.
+        try {
+          api.enqueue({ repo, pr: n, sha: pr.head.sha });
+        } catch (e) {
+          const why = String(e.stderr || e.message).trim();
+          api.eject({ repo, pr: n, message: `Merge train: GitHub refused to put this PR in the merge queue, so it left the train:\n\n\`\`\`\n${why}\n\`\`\`\n\nFix it and add \`merge:ready\` again.` });
+          skipped.push({ pr: n, tier, why: 'enqueue-refused' });
+          continue;
+        }
+        enqueued.push(n);
+        states.set(n, { ...stateOf(n), autoMergeRequest: { enabledAt: new Date(now()).toISOString() } });
+        if (mixedQueued !== undefined && !lowRisk(files)) mixedQueued++;
+        continue;
+      }
+    } else mode = pickMode({ repo, pr, tier, files, defaultBranch, notifyIssue, api });
     return {
       pr: n, tier, head_ref: pr.head.ref, head_sha: pr.head.sha, base_ref: pr.base.ref, title: pr.title,
       same_repo: pr.head.repo?.full_name === repo, more: candidates.length - i - 1 > 0, skipped,
-      mode: mode.mode, mode_why: mode.why, queue, ...(requeued ? { requeued } : {}),
+      mode: mode.mode, mode_why: mode.why, queue, enqueued, cleared, requeued,
     };
   }
-  return { pr: '', more: false, skipped, queue };
+  return { pr: '', more: false, skipped, queue, enqueued, cleared, requeued };
 }
 
 /**
@@ -464,6 +515,12 @@ async function main([mode, ...argv]) {
     const r = next({ repo, maintainer: opt('--maintainer') ?? process.env.MAINTAINER ?? repo.split('/')[0], notifyIssue: opt('--notify-issue') || undefined,
       freeze: releaseFreeze(opt('--freeze') ?? process.env.RELEASE_FREEZE) });
     out(opt('--output'), r);
+    if (r.queue && !r.frozen) {
+      const list = a => a?.length ? a.map(n => `#${n}`).join(', ') : 'none';
+      const line = `Merge train: enqueued ${list(r.enqueued)}; needs:rebase cleared ${list(r.cleared)}${r.requeued?.length ? `; re-enqueued ${list(r.requeued)}` : ''}${r.pr ? `; #${r.pr} conflicts with main` : ''}.`;
+      console.error(`::notice::${line}`);
+      if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
+    }
     if (r.frozen) {
       const line = `Merge train held: ${r.frozen_why}. Waiting: ${r.skipped.map(s => `#${s.pr}${s.held ? ` (${s.held})` : ''}`).join(', ') || 'none'}.`;
       console.error(`::notice::${line}`);
@@ -477,8 +534,7 @@ async function main([mode, ...argv]) {
     return 0;
   }
   if (mode === 'merge' && opt('--queue') === 'true') {
-    execFileSync('gh', enqueueArgs({ repo, pr: opt('--pr'), sha: opt('--sha') }), { stdio: ['ignore', 'inherit', 'inherit'] });
-    try { ghRaw(['-X', 'DELETE', `repos/${repo}/issues/${opt('--pr')}/labels/${encodeURIComponent(DROPPED)}`]); } catch { /* not there */ }
+    enqueue({ repo, pr: opt('--pr'), sha: opt('--sha') });
     console.log(`queued #${opt('--pr')} at ${opt('--sha')}`);
     return 0;
   }

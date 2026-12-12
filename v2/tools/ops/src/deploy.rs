@@ -2,23 +2,34 @@
 //! `v2/docs/runbook/deploy-and-roll-back.md`.
 //!
 //! ```text
-//! deploy <world> <build hash> [--window-s 60] [--records 200]
+//! deploy <world> <build hash> [--window-s 60] [--records 200] [--leave-asleep]
 //! deploy <world> <build hash> --rehearse-only [--records 200]
-//! deploy rollback <world> <to hash> --from <hash>
+//! deploy rollback <world> <to hash> --from <hash> [--leave-asleep]
 //! deploy pinned <world>
+//! deploy archived <world>
 //! ```
 //!
 //! The release probe has its own unpaired operator identity (O18d #3575). It joins through K10/C3, commits an
 //! ordinary description on its own body, and retires; it never drives a user's Soul. Its recovery receipt is
 //! `$WORLDS_ROOT/deploys/<world>.probe`, protected by a stable sibling lock for the whole deployment. The machine's
 //! folder is `$WORLDS_ROOT`; the directory is the object store the `DIRECTORY_STORE_*` variables name, or
-//! `$WORLDS_ROOT/directory`. Prints the timeline and how it ended; exits 0 when the new build is kept or the rollback
-//! served, 1 otherwise. It holds the machine's step (`step.rs`) shared while it runs, and refuses
+//! `$WORLDS_ROOT/directory`. Prints the timeline and how it ended; exits 0 when the new build is kept, moved asleep, or
+//! the rollback served, 1 otherwise. It holds the machine's step (`step.rs`) shared while it runs, and refuses
 //! `deploy.gateway-upgrading` while the gateway is upgraded (O16, #2809).
+//!
+//! `--leave-asleep` (#6586; a release passes it for every world but its canary): a world asleep (its unit inactive,
+//! last exit 75) is rehearsed, pinned and given the release's entries as any other, then neither restarted nor watched:
+//! it ends `MovedAsleep`, and its next wake runs the new build. A rollback with it pins a sleeper back and starts
+//! nothing. An awake world is restarted and watched as without it.
 //!
 //! `--rehearse-only` runs the deploy's first step and stops: the build on a scratch copy of the world
 //! (`$WORLDS_ROOT/rehearsals/`), fed the recorded intents and probed by its own operator body there. It reads no pin,
 //! restarts nothing, takes no step lock and writes only under `rehearsals/`; exits 0 when the rehearsal passes.
+//!
+//! `archived` prints the launch guard's verdict on the world (`supervisor::archive_guard`, as `supervisor launch` reads
+//! it): `archived <why>` when its start would be refused (its archive fence is set, or its directory row is archiving
+//! or archived), else `active`. A release's move leaves such a world as it is (#7677): the row changes before the
+//! host's archive runs, so a failed archive leaves a world serving with no fence that no restart can bring back.
 // Operations, not the engine: the rollback's timeline is wall-clock time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
 
@@ -50,7 +61,8 @@ fn main() {
     let get = |n: &str| a.iter().position(|x| x == n).and_then(|k| a.get(k + 1));
     let rollback = a.get(1).map(String::as_str) == Some("rollback");
     let pinned = a.get(1).map(String::as_str) == Some("pinned");
-    let at = if rollback || pinned { 2 } else { 1 };
+    let archived = a.get(1).map(String::as_str) == Some("archived");
+    let at = if rollback || pinned || archived { 2 } else { 1 };
     let world = World::parse(a.get(at).unwrap_or_else(|| fail("no world named")))
         .unwrap_or_else(|e| fail(e));
     let root = std::env::var_os("WORLDS_ROOT")
@@ -77,6 +89,13 @@ fn main() {
     if pinned {
         let (b, _) = supervisor::pin(store, &root, &world).unwrap_or_else(|e| fail(e));
         println!("{}", replica::encode::to_hex(&b));
+        return;
+    }
+    if archived {
+        match supervisor::archive_guard(store, &supervisor::archive_fences(), &world) {
+            Ok(()) => println!("active"),
+            Err(why) => println!("archived {why}"),
+        }
         return;
     }
     let build = from_hex(a.get(at + 1).unwrap_or_else(|| fail("no build named")))
@@ -119,6 +138,7 @@ fn main() {
             every: Duration::from_millis(500),
         },
         window: num("--records", 200) as usize,
+        leave_asleep: a.iter().any(|x| x == "--leave-asleep"),
     };
     if rehearse_only {
         let t0 = std::time::Instant::now();
@@ -179,5 +199,8 @@ fn main() {
     let (ended, tl, _) = d.run(&build, &mut unit, &mut probe);
     print(&tl);
     println!("{ended:?}");
-    std::process::exit(i32::from(!matches!(ended, Ended::Kept)));
+    std::process::exit(i32::from(!matches!(
+        ended,
+        Ended::Kept | Ended::MovedAsleep
+    )));
 }
