@@ -1,17 +1,13 @@
 #!/usr/bin/env node
-// The control side of .github/workflows/timed-run.yml (#1943): a timed run (the walk gate or the scripted Soul eval) on
+// The control side of .github/workflows/timed-run.yml (#1943): a timed run (the walk gate, the scripted Soul eval, a bench) on
 // a `souls-timed` self-hosted runner, each pinned to cores of its own. #1970 adds the eval's load mode (the capacity
 // bench's client load, the meetup workload and the slopes walkers profile went with the old engine, #6562); for the split
 // commands the world under test runs on
 // two of the runner's physical cores and the load generator on the rest (2+2 on four cores, 2+1 on three). It runs from the workflow's own commit, never
 // from the ref under measurement. The argument allowlist is not a security boundary (the ref's own scripts run); safety
 // rests on the runner's dedicated, unprivileged account.
-// `counted` runs one cell of a named counted scenario (a kit under tools/playtest/counted/, taken from the workflow's own
-// commit so both arms run the same bytes): `base-k` checks out the `base` input, `cand-k` the ref. The workflow runs every
-// cell as its own job, all at once. The kit scores pass/fail per item, so its starting load is recorded and not gated, and
-// it may run on the GitHub-hosted runners (`runner=hosted`).
 // `clip` (#2294) records a proof clip of the ref with a hardware GL renderer: a clip kit (tools/proof/clips/<kit>/, from the
-// workflow's own commit, like the counted kits) names a template and steps; the ref boots a fake-mind dev world of it, and
+// workflow's own commit) names a template and steps; the ref boots a fake-mind dev world of it, and
 // the proof recorder, also from the workflow's commit, records the kit's steps (SIM_PROOF_GPU=hardware). The clip, its
 // sidecar and its frame timing are the artifact; nothing is uploaded with a token.
 // `runner=souls-wide` (D5) is one instance on the cores of four souls-timed ones, 12 or more physical cores, for the gates'
@@ -34,22 +30,17 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { createHash } from 'node:crypto';
-import { availableParallelism, hostname, loadavg, userInfo } from 'node:os';
+import { hostname, loadavg, userInfo } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REF_ALLOWED, checkoutRef, scrub } from './capacity-qualify.mjs';
 
-export const COMMANDS = ['walk', 'eval-scripted', 'viewers', 'counted', 'clip', 'v2-bench'];
+export const COMMANDS = ['walk', 'eval-scripted', 'viewers', 'clip', 'v2-bench'];
 /** Proof clip kits live here in the workflow's commit; each holds kit.json ({template, eden?, viewport?, localStorage?}) and steps.mjs. */
 export const CLIP_KITS = 'tools/proof/clips';
-/** Counted scenarios: name → kit directory (repository-relative) and its files. Each kit runs one cell with
- *  `run.mjs <arm> <tree> <port> <outDir>`, scores it with `score-frozen.mjs <run.json>`, and classifies it with
- *  `classify-frozen.mjs <outDir> <tree> <port>`. The files are the kit as declared on #1367 (sha256s recorded per run). */
-//  #7780: none today. The one kit, stair-foot (#1367), ran and replayed the old engine's server and went with it.
-export const COUNTED = {};
-/** The runner sets: `souls-timed` for everything; the GitHub-hosted runners only for what scores pass/fail per item;
- *  `souls-wide` (D5, #2505), one instance on the cores of four souls-timed ones, for the gates' wide runs. */
-export const RUNNERS = ['souls-timed', 'hosted', 'souls-wide'];
+/** The runner sets: `souls-timed` for everything; `souls-wide` (D5, #2505), one instance on the cores of four souls-timed
+ *  ones, for the gates' wide runs. */
+export const RUNNERS = ['souls-timed', 'souls-wide'];
 /** #1970: the commands whose world runs on two of the runner's physical cores and whose load generator on the other two. */
 export const SPLIT = ['viewers'];
 /** D5: what may run on `souls-wide`: the split commands (with a core plan). */
@@ -77,7 +68,6 @@ export const ARG_ALLOW = {
   viewers: { '--viewers': list(/^(10000|[1-9]\d{0,3}|0)$/, 4), '--window-sec': int(10, 600), '--souls': int(1, 100), '--act-sec': int(1, 600), '--arrive-per-sec': int(1, 200),
     '--arrive-burst': (v) => /^[1-9]\d{0,3}@[1-9]\d{0,2}$/.test(v) && Number(v.split('@')[0]) <= 2000, '--dwell-sec': int(1, 3600), '--short': FLAG,
     '--drivers': int(1, 16), '--slow-readers': int(1, 500), '--restart-at': int(5, 570), '--stub': FLAG, '--stub-kb': int(1, 500) },
-  counted: { '--scenario': (v) => Object.hasOwn(COUNTED, v), '--loop-sec': int(60, 1800) },
   clip: { '--kit': (v) => /^[a-z0-9][a-z0-9-]{0,40}$/.test(v), '--viewport': (v) => v === 'desktop' || v === 'phone' },
 };
 
@@ -157,7 +147,6 @@ export function parseInputs(env) {
   if (!/^[1-3]$/.test(repeats)) bad('repeats', repeats, '1, 2 or 3');
   const runner = String(env.INPUT_RUNNER || 'souls-timed');
   if (!RUNNERS.includes(runner)) bad('runner', runner, RUNNERS.join(' or '));
-  if (runner === 'hosted' && command !== 'counted') bad('runner', runner, `${command} is a timing run and runs on souls-timed only`);
   if (runner === 'souls-wide' && !WIDE.includes(command)) bad('runner', runner, `souls-wide runs ${WIDE.join(', ')} only`);
   const args = command === 'v2-bench' ? checkBenchArgs(env.INPUT_ARGS) : checkArgs(command, env.INPUT_ARGS), inp = { ref, command, repeats: Number(repeats), args };
   const cores = String(env.INPUT_CORES ?? '').trim();   // #2507: a core plan, for the split commands only
@@ -167,20 +156,13 @@ export function parseInputs(env) {
   const arms = command === 'viewers' && args.includes('--viewers') ? args[args.indexOf('--viewers') + 1].split(',').map(Number) : [];
   if (runner !== 'souls-wide' && arms.some((n) => n > NARROW_VIEWERS_MAX)) bad('runner', runner, `viewer arms above ${NARROW_VIEWERS_MAX} run on souls-wide only`);
   if (command === 'clip' && !args.includes('--kit')) bad('args', env.INPUT_ARGS, 'clip needs --kit <name> (a folder of tools/proof/clips)');
-  if (command !== 'counted') return { ...inp, runner };
-  // counted: a base ref, a scenario, and the one cell this job runs (base-k or cand-k, k up to repeats)
-  const base = String(env.INPUT_BASE ?? '');
-  if (!REF_ALLOWED.test(base) || base.includes('..') || base.endsWith('.') || base.endsWith('.lock')) bad('base', base, 'main or an agent/<name> branch of this repository');
-  if (!args.includes('--scenario')) bad('args', env.INPUT_ARGS, `counted needs --scenario (${Object.keys(COUNTED).join(', ')})`);
-  const cell = String(env.INPUT_CELL ?? ''), m = /^(base|cand)-([1-3])$/.exec(cell);
-  if (!m || Number(m[2]) > Number(repeats)) bad('cell', cell, `base-k or cand-k, k from 1 to ${repeats}`);
-  return { ...inp, runner, base, cell, arm: m[1], scenario: args[args.indexOf('--scenario') + 1] };
+  return { ...inp, runner };
 }
-/** The branch this job checks out: the base for a counted base cell, else the ref. */
-export const target = (inp) => checkoutRef(inp.arm === 'base' ? inp.base : inp.ref);
+/** The branch this job checks out: the ref. */
+export const target = (inp) => checkoutRef(inp.ref);
 
 /** Consecutive ports each command uses from its base port. */
-export const PORT_SPAN = { walk: 1, 'eval-scripted': 1, viewers: 3, counted: 1, clip: 1 };
+export const PORT_SPAN = { walk: 1, 'eval-scripted': 1, viewers: 3, clip: 1 };
 /** The process to run for one repeat (cwd: the ref). Every command but walk does all its repeats in one invocation. The
  *  eval's load mode keeps its Soul folders (--keep-data) in the per-run directory, so the token refusal can read them. */
 export function commandLine(inp, { out, port }) {
@@ -189,23 +171,12 @@ export function commandLine(inp, { out, port }) {
     case 'walk': return ['v2/tools/walk-gate/walk.mjs', ...inp.args];
     case 'eval-scripted': return ['tools/playtest/eval/soul-eval.mjs', 'run', ...r, '--out', join(out, 'eval'), '--port', p, ...inp.args];
     case 'viewers': return ['tools/bench/capacity/viewers/viewers.mjs', ...r, '--out', join(out, 'viewers'), '--port', p, ...inp.args];   // #2308
-    case 'counted': throw new Error('counted runs its kit\'s steps: countedSteps');
     case 'clip': throw new Error('clip runs its kit: runClip');
   }
   throw new Error(`no command line for ${inp.command}`);
 }
-/** counted: the kit's three steps for one cell (cwd: the ref's checkout), with where each step's stdout goes (null: the
- *  cell's log). The world runs, then the cell is scored, then its frozen walks are classified by a replay of its own log. */
-export function countedSteps(inp, { kit, out, port }) {
-  const p = String(port), dir = join(out, 'counted');
-  return [
-    { step: 'run', argv: [join(kit, 'run.mjs'), inp.arm, '.', p, join(dir, inp.cell)], stdout: null },
-    { step: 'score', argv: [join(kit, 'score-frozen.mjs'), join(dir, inp.cell, 'run.json')], stdout: join(dir, `${inp.cell}.scores.json`) },
-    { step: 'classify', argv: [join(kit, 'classify-frozen.mjs'), join(dir, inp.cell), '.', p], stdout: join(dir, `${inp.cell}.class.json`), stderr: join(dir, `${inp.cell}.class.err`) },
-  ];
-}
 /** The log of repeat k: walk writes one per repeat, the others one in all. */
-export const logName = (command, k) => (command === 'walk' || command === 'v2-bench' ? `${command}-r${k}.log` : command === 'eval-scripted' ? 'eval.log' : command === 'counted' ? `counted/${k}.log` : `${command}.log`);
+export const logName = (command, k) => (command === 'walk' || command === 'v2-bench' ? `${command}-r${k}.log` : command === 'eval-scripted' ? 'eval.log' : `${command}.log`);
 /** A clip's frame timing from its frames' presentation times (seconds) → count, span, mean fps, largest gap. */
 export function frameTiming(pts) {
   const t = pts.filter(Number.isFinite).sort((a, b) => a - b), gaps = t.slice(1).map((x, i) => x - t[i]), r3 = (x) => +x.toFixed(3);
@@ -246,8 +217,8 @@ export function descendants(table, root) {
   const out = [], q = [root]; while (q.length) for (const k of kids.get(q.shift()) ?? []) { out.push(k); q.push(k); }
   return out;
 }
-/** A world server process (a direct boot, or a child of the launcher), by its NUL-separated command line. */
-export const isWorld = (cmdline) => cmdline.split('\0').some((a) => a.endsWith('apps/server/src/main.ts') || a.endsWith('tools/bench/capacity/viewers/stub.mjs'));   // #2512: the stub stands in for it
+/** A world process the load split pins, by its NUL-separated command line: the viewers bench's stub world (#2512). */
+export const isWorld = (cmdline) => cmdline.split('\0').some((a) => a.endsWith('tools/bench/capacity/viewers/stub.mjs'));
 /** #2507: the world launcher process (it carries every viewer byte and every act), by its NUL-separated command line. */
 export const isLauncher = (cmdline) => cmdline.split('\0').some((a) => a.endsWith('tools/world-launcher/launcher.mjs'));
 
@@ -296,8 +267,6 @@ export const PUBLISH = {
   'eval-scripted': ['eval/result.json', 'eval/REPORT.md', 'eval.log'],
   // #2475 A3: the launcher's own log (what loaded or unloaded each world, and why), scrubbed like every text file
   viewers: ['viewers/results.json', 'viewers/REPORT.md', 'viewers/*/world.log', 'viewers/*/stall-*.json', 'viewers.log'],
-  // the files the workstation session writes per cell: the kit's record, its log, the score, the class and the probe log
-  counted: ['counted/*/run.json', 'counted/*.log', 'counted/*.scores.json', 'counted/*.class.json', 'counted/*.class.err', 'counted/*/probe.log'],
   // the clip, its sidecar (scrubbed) and a still of a page that never arrived; the world's data and the Soul folders stay
   clip: ['clip/*.mp4', 'clip/*.webm', 'clip/*.json', 'clip/*.open-failed.png', 'clip.log'],
   'v2-bench': ['v2-bench-prep.log', 'v2-bench-build.log', ...[1, 2, 3].map((k) => `v2-bench-r${k}.log`)],
@@ -397,42 +366,6 @@ function pinWorlds(root, split) {
       busy: Object.fromEntries(Object.keys(groups).map((k) => [k, { mean: mean[k], peak5s: peak[k] ?? null }])) }; } };
 }
 const la = () => loadavg().slice(0, 2).map((x) => +x.toFixed(2));
-const sh = (cmd, args) => { try { execFileSync(cmd, args, { stdio: 'ignore' }); return true; } catch { return false; } };
-/** One cell of a counted scenario (cwd: the ref's checkout): the kit is copied from this workflow's commit into the
- *  per-run directory (its replays' work folders stay there), the commit goes to COMMIT as the kit reads it, HOME goes
- *  inside the per-run directory, and the 1- and 5-minute load averages are recorded at the start and end of the cell,
- *  as the workstation session records them. */
-async function runCounted(inp, rec, out, env) {
-  const sc = COUNTED[inp.scenario], src = resolve(import.meta.dirname, '../..', sc.dir), kit = join(env.PER_RUN, 'kit', inp.scenario);
-  if (!sh('sqlite3', ['-version'])) throw new Error('the sqlite3 command is not on this runner; the kit\'s classifier needs it');
-  cpSync(src, kit, { recursive: true });
-  const sha256 = Object.fromEntries(sc.files.map((f) => [f, createHash('sha256').update(readFileSync(join(kit, f))).digest('hex')]));
-  writeFileSync('COMMIT', `${env.REF_COMMIT}\n`);
-  env.HOME = join(env.PER_RUN, 'home'); mkdirSync(env.HOME, { recursive: true });
-  const loopSec = inp.args.includes('--loop-sec') ? inp.args[inp.args.indexOf('--loop-sec') + 1] : null;
-  if (loopSec) env.LOOP_S = loopSec;
-  mkdirSync(join(out, 'counted'), { recursive: true });
-  const port = await freePorts(1), steps = countedSteps(inp, { kit, out, port }), log = createWriteStream(join(out, logName('counted', inp.cell)));
-  const cell = { cell: inp.cell, arm: inp.arm, scenario: inp.scenario, kit: { sha256 }, commit: env.REF_COMMIT ?? null, cpus: availableParallelism(), load: { start: la() }, steps: [] };
-  const t0 = Date.now();
-  for (const s of steps) {
-    console.log(`${inp.cell} ${s.step}: ${s.argv.map((a) => a.split(sep).at(-1)).join(' ')}`);
-    const t = Date.now(), child = spawn(process.execPath, s.argv, { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    const so = s.stdout ? createWriteStream(s.stdout) : null, se = s.stderr ? createWriteStream(s.stderr) : null;
-    child.stdout.on('data', (b) => { (so ?? log).write(b); if (!so) process.stdout.write(b); });
-    child.stderr.on('data', (b) => { (se ?? log).write(b); if (!se) process.stdout.write(b); });
-    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => child.kill(sig));
-    const code = await new Promise((r) => child.on('close', (c) => r(c ?? 1))); so?.end(); se?.end();
-    cell.steps.push({ step: s.step, exitCode: code, wallMs: Date.now() - t });
-    if (s.step === 'run') cell.load.end = la();
-    if (code !== 0) break;
-  }
-  log.end();
-  writeFileSync(join(out, 'timed-run.json'), JSON.stringify({ ...rec, runs: [{ repeat: 1, exitCode: cell.steps.find((s) => s.exitCode !== 0)?.exitCode ?? 0, wallMs: Date.now() - t0, counted: cell }] }, null, 1));
-  console.log(`${inp.cell}: load ${cell.load.start.join(' ')} / ${cell.load.end?.join(' ') ?? '-'} on ${cell.cpus} cpus; ${cell.steps.map((s) => `${s.step} ${s.exitCode}`).join(', ')}`);
-  const bad = cell.steps.filter((s) => s.exitCode !== 0);
-  if (bad.length || cell.steps.length !== steps.length) throw new Error(`${inp.cell}: the kit's ${bad[0]?.step ?? 'steps'} exited non-zero`);
-}
 /** One proof clip of the ref (cwd: its checkout). The recorder and the kit come from this workflow's commit; the ref boots
  *  its old page on a new-engine world of the kit's template (0.135 P6; a kit whose verbs have no new-engine form is listed
  *  with `skip` in its kit.json and refused, by name); HOME is inside the per-run directory (the kit's Soul and god folders);
@@ -562,10 +495,9 @@ async function main(cmd) {
     console.log('no entries written outside the per-run directory'); return;
   }
   const inp = parseInputs(process.env), rf = arg('record');
-  if (cmd === 'inputs') { output('target', target(inp)); console.log(`inputs ok: ${inp.ref}, ${inp.command} x${inp.repeats}${inp.args.length ? ` ${inp.args.join(' ')}` : ''}${inp.cores ? `, cores world=${inp.cores.world},launcher=${inp.cores.launcher}` : ''}${inp.cell ? `, cell ${inp.cell} of base ${inp.base}` : ''} on ${inp.runner}`); return; }
+  if (cmd === 'inputs') { output('target', target(inp)); console.log(`inputs ok: ${inp.ref}, ${inp.command} x${inp.repeats}${inp.args.length ? ` ${inp.args.join(' ')}` : ''}${inp.cores ? `, cores world=${inp.cores.world},launcher=${inp.cores.launcher}` : ''} on ${inp.runner}`); return; }
   if (cmd === 'load') {   // A3: own cores and whole machine; wait a bounded time for own cores to settle, else refuse
-    // counted scores pass/fail per item: its starting load is recorded, never gated
-    const own = ownCpus(), stat = () => parseProcStat(readFileSync('/proc/stat', 'utf8')), gated = inp.command !== 'counted';
+    const own = ownCpus(), stat = () => parseProcStat(readFileSync('/proc/stat', 'utf8')), gated = true;
     if (inp.cores) console.log(`cores: plan ${JSON.stringify(splitCores(own, siblingsOf, inp.cores))}`);   // #2507: throws if it does not fit
     let f;
     for (let t = 0; ; t += 15) {
@@ -583,7 +515,6 @@ async function main(cmd) {
     const rec = readJ(rf), out = resolve(arg('out')), env = { ...process.env, BRAIN_MODE: 'fake' }; delete env.GH_TOKEN; delete env.GITHUB_TOKEN;
     if (!rec.startLoad || (rec.startLoad.overGate && rec.startLoad.gated !== false)) throw new Error('no passing start-load record; the run does not start');
     mkdirSync(out, { recursive: true });
-    if (inp.command === 'counted') return runCounted(inp, rec, out, env);
     if (inp.command === 'clip') return runClip(inp, rec, out, env);
     if (inp.command === 'v2-bench') return runV2Bench(inp, rec, out, env);
     // #1970: the world on two physical cores, the load generator (the driver and all it starts but the world) on the rest

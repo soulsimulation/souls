@@ -1,4 +1,4 @@
-# #1943: a timed run (the walk gate or the scripted Soul eval) on a `souls-timed` self-hosted runner, each pinned to
+# #1943: a timed run (the walk gate, the scripted Soul eval, a bench, a clip) on a `souls-timed` self-hosted runner, each pinned to
 # cores of its own. Manual only. No concurrency group: each runner takes one job, so as many runs go at once as there
 # are runners. The control script (.github/scripts/timed-run.mjs) comes from this workflow's commit; the code under
 # measurement comes from `ref`, `main` or an `agent/<name>` branch of this repository (anything else is refused before
@@ -11,10 +11,7 @@
 # #1970 added eval-load (the eval's load mode) and #2554 page (the page with many Souls); both spoke the old world's API
 # and went with #7806. For viewers the
 # world runs on two of the runner's four physical cores and the load generator on the other two; the artifact records it.
-# `counted` runs a named counted scenario (a kit under tools/playtest/counted/, from this workflow's commit) for `base`
-# and `ref`, `repeats` cells per arm, each cell its own job on its own runner, all at once (one artifact per cell). It
-# scores pass/fail per item, so its starting load is recorded and not gated, and `runner=hosted` may run it on the
-# GitHub-hosted runners. No media and no web build: the workstation's trees ran without them.
+# The `counted` kits (with the GitHub-hosted runner they alone used) went with the old engine (#7135).
 # `clip` records a proof clip of `ref` with the runner's GPU: a clip kit (tools/proof/clips/<kit>/, from this workflow's
 # commit) on a fake-mind dev world, recorded by the proof recorder from this workflow's commit with a hardware GL
 # renderer (it fails rather than fall back to SwiftShader). The clip and its sidecar are the artifact; the dispatcher
@@ -47,23 +44,20 @@ on:
         required: true
         default: main
       command:
-        description: walk, eval-scripted, viewers, counted, clip, v2-bench, check-0132 or away-scale (no model in any)
+        description: walk, eval-scripted, viewers, clip, v2-bench, check-0132 or away-scale (no model in any)
         type: choice
-        options: [walk, eval-scripted, viewers, counted, clip, v2-bench, check-0132, away-scale]
+        options: [walk, eval-scripted, viewers, clip, v2-bench, check-0132, away-scale]
         default: walk
-      base:
-        description: 'counted only: the base arm, main or an agent/<name> branch (the candidate arm is ref)'
-        default: ''
       runner:
-        description: souls-timed; hosted (GitHub-hosted; counted only); souls-wide (12+ cores; split commands with a core plan; docs/testing.md "Wide runner")
+        description: souls-timed; souls-wide (12+ cores; split commands with a core plan; docs/testing.md "Wide runner")
         type: choice
-        options: [souls-timed, hosted, souls-wide]
+        options: [souls-timed, souls-wide]
         default: souls-timed
       repeats:
-        description: Repeats, 1 to 3 (counted - cells per arm; away-scale - runs per arm)
+        description: Repeats, 1 to 3 (away-scale - runs per arm)
         default: '1'
       args:
-        description: 'Allowlisted: walk --world; eval-scripted --battery <name> --seat scripted --items --warm-sec; viewers --viewers --window-sec --short; counted --scenario --loop-sec; clip --kit --viewport; v2-bench --bin <name> [--prep eden-facts] [-- <plain tokens or @facts>]; check-0132 --agents --seconds --only; away-scale --souls --shapes --seconds --tick --wake-sec'
+        description: 'Allowlisted: walk --template; eval-scripted --battery <name> --seat scripted --items --warm-sec; viewers --viewers --window-sec --short; clip --kit --viewport; v2-bench --bin <name> [--prep eden-facts] [-- <plain tokens or @facts>]; check-0132 --agents --seconds --only; away-scale --souls --shapes --seconds --tick --wake-sec'
         default: ''
       cores:
         description: 'viewers only: a core plan, world=N or world=N,launcher=M (physical cores); the load drivers get the rest. Blank: 2 for the world, the rest for the load'
@@ -73,25 +67,18 @@ permissions:
 jobs:
   timed:
     if: github.repository == 'soulsimulation/souls' && inputs.command != 'check-0132' && inputs.command != 'away-scale'
-    # counted: one job per cell (base-k, cand-k for k up to repeats), each on its own runner; anything else: one job.
-    strategy:
-      fail-fast: false
-      matrix:
-        cell: ${{ fromJSON(inputs.command != 'counted' && '["all"]' || inputs.repeats == '3' && '["base-1","cand-1","base-2","cand-2","base-3","cand-3"]' || inputs.repeats == '2' && '["base-1","cand-1","base-2","cand-2"]' || '["base-1","cand-1"]') }}
-    runs-on: ${{ inputs.runner == 'hosted' && 'ubuntu-latest' || inputs.runner == 'souls-wide' && fromJSON('["self-hosted","souls-wide"]') || fromJSON('["self-hosted","souls-timed"]') }}
+    runs-on: ${{ inputs.runner == 'souls-wide' && fromJSON('["self-hosted","souls-wide"]') || fromJSON('["self-hosted","souls-timed"]') }}
     timeout-minutes: 120
     env:
       # Saturn (Ubuntu 24.04) also has Mesa's software Vulkan (llvmpipe), which Chromium picks over the NVIDIA cards:
-      # the loader sees only the NVIDIA driver, so the page draws on the GPU. Hosted runs keep Chromium's own.
-      VK_DRIVER_FILES: ${{ inputs.runner == 'hosted' && '' || '/usr/share/vulkan/icd.d/nvidia_icd.json' }}
-      VK_ICD_FILENAMES: ${{ inputs.runner == 'hosted' && '' || '/usr/share/vulkan/icd.d/nvidia_icd.json' }}
+      # the loader sees only the NVIDIA driver, so the page draws on the GPU.
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/nvidia_icd.json
       INPUT_REF: ${{ inputs.ref }}
       INPUT_COMMAND: ${{ inputs.command }}
       INPUT_REPEATS: ${{ inputs.repeats }}
       INPUT_ARGS: ${{ inputs.args }}
-      INPUT_BASE: ${{ inputs.base }}
       INPUT_RUNNER: ${{ inputs.runner }}
-      INPUT_CELL: ${{ matrix.cell }}
       INPUT_CORES: ${{ inputs.cores }}
       CTL: ../ctl/.github/scripts/timed-run.mjs
       # The runners share one account home, so A2's check diffs a snapshot of the home and /tmp. Not counted as the job's:
@@ -136,7 +123,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts
-            tools/playtest/counted
             tools/proof/clips
             .claude/skills/proof
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -163,14 +149,14 @@ jobs:
         working-directory: src
         run: pnpm install --frozen-lockfile --store-dir "$npm_config_store_dir"
       - name: Pull media
-        if: env.INPUT_COMMAND != 'counted' && env.INPUT_COMMAND != 'v2-bench'
+        if: env.INPUT_COMMAND != 'v2-bench'
         working-directory: src
         timeout-minutes: 15
         run: |
           if [ "$INPUT_COMMAND" = walk ]; then sets=runtime,test; else sets=web,runtime; fi
           timeout 840 pnpm assets:pull --quiet --set "$sets"
       - name: Build the web bundle
-        if: env.INPUT_COMMAND != 'walk' && env.INPUT_COMMAND != 'counted' && env.INPUT_COMMAND != 'v2-bench'
+        if: env.INPUT_COMMAND != 'walk' && env.INPUT_COMMAND != 'v2-bench'
         working-directory: src
         run: pnpm --filter @souls/web build
       # the viewers bench's worlds refuse genesis without the viewer bundle; a clip's people are drawn from it
@@ -246,7 +232,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: timed-run-${{ env.INPUT_COMMAND }}-${{ github.run_id }}${{ matrix.cell != 'all' && format('-{0}', matrix.cell) || '' }}
+          name: timed-run-${{ env.INPUT_COMMAND }}-${{ github.run_id }}
           path: ${{ env.ARTIFACT }}/
           if-no-files-found: warn
           retention-days: 30
@@ -289,7 +275,6 @@ jobs:
       - name: Inputs
         run: |
           printf '%s' "$INPUT_REF" | grep -Eq '^(main|agent/[A-Za-z0-9._/-]{1,80})$' || { echo "::error::ref must be main or agent/<name>"; exit 1; }
-          [ "$INPUT_RUNNER" != hosted ] || { echo "::error::check-0132 needs a runner's GPU: souls-timed or souls-wide"; exit 1; }
           agents=100 seconds=600 only=2,3,4
           set -- $INPUT_ARGS
           while [ $# -gt 0 ]; do
@@ -464,7 +449,6 @@ jobs:
       - name: Inputs
         run: |
           printf '%s' "$INPUT_REF" | grep -Eq '^(main|agent/[A-Za-z0-9._/-]{1,80})$' || { echo "::error::ref must be main or agent/<name>"; exit 1; }
-          [ "$INPUT_RUNNER" != hosted ] || { echo "::error::away-scale measures on a runner's own cores: souls-timed or souls-wide"; exit 1; }
           printf '%s' "$INPUT_REPEATS" | grep -Eq '^[123]$' || { echo "::error::repeats: 1 to 3"; exit 1; }
           souls=5,20,50 shapes=uniform,event seconds=300 tick=60 wake=60
           set -- $INPUT_ARGS

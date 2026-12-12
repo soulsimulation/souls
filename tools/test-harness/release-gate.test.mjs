@@ -13,7 +13,7 @@ import { JOBS } from '../../.github/scripts/ci-scope.mjs';
 
 // Preserve fixture artifacts under the same no-delete rule as release work.
 const retireFixture = dir => { const trash = join(homedir(), '.Trash'); mkdirSync(trash, { recursive: true }); renameSync(dir, join(trash, dir.split('/').at(-1) + '-' + Date.now())); };
-const manifest = (entries = []) => ({ schemaVersion: 1, entries, scopeExclusions: ['V7', 'V8'].map(step => ({ step, owner: 'gate test fixture', reason: 'Separately owned explicit scope exclusion' })) });
+const manifest = (entries = []) => ({ schemaVersion: 1, entries, scopeExclusions: ['V7'].map(step => ({ step, owner: 'gate test fixture', reason: 'Separately owned explicit scope exclusion' })) });
 const entry = (id, extra = {}) => ({ step: 'V4-web', id, owner: 'gate test fixture', reason: 'Known fixture failure, isolated by exact assertion', ...extra });
 function tap(nodes, { prefix = '', omitEnd = false } = {}) {
   const lines = [prefix, 'TAP version 13'].filter(Boolean), counts = { tests: 0, suites: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
@@ -121,7 +121,6 @@ test('renames: the list is strict about its fields, steps, PR and duplicates', (
   for (const bad of [{ reason: ' ' }, { to: [] }, { to: ['ok', ''] }, { from: undefined }]) assert.throws(() => renamesOf(rename('a', 'b', bad)), /step, from, to/);
   for (const pr of ['867', '#', 1, undefined]) assert.throws(() => renamesOf(rename('a', 'b', { pr })), /pr must be/);
   assert.throws(() => renamesOf(rename('a', 'b', { step: 'V9-nope' })), /unknown rename step/);
-  assert.throws(() => renamesOf(rename('a', 'b', { step: REQUIRED_STEPS.find(s => s.startsWith('V6-')) })), /V6 scenarios/);
   assert.throws(() => renamesOf(rename('a', ['b', 'a'])), /distinct/);
   assert.throws(() => renamesOf(rename('a', ['b', 'b'])), /distinct/);
   assert.throws(() => renamesOf(rename('a', 'b'), rename('a', 'c')), /duplicate rename/);
@@ -234,8 +233,8 @@ function fixture(t, { exit = '0', step = 'V4-web', metadata = {}, log = tap([{ n
   const dir = mkdtempSync(join(process.env.GATE_TEST_TMPDIR || tmpdir(), 'souls-release-gate-'));
   t.after(() => retireFixture(dir));
   mkdirSync(join(dir, 'out/suite'), { recursive: true });
-  writeFileSync(join(dir, 'out/RUN-METADATA.json'), JSON.stringify({ ...expected, baselineSha: null, suiteCompleted: true, skip: ['V7', 'V8'], serverFiles: [], nodeVersion: 'v22.23.0', pnpmVersion: '10.27.0', ...metadata }));
-  if (summary) writeFileSync(join(dir, 'out/suite/SUMMARY.tsv'), `step\texit\tseconds\tlog\n${step}\t${exit}\t2\t/out/suite/${step}.log\nV8-history-boot\tSKIP\t0\t-\n`);
+  writeFileSync(join(dir, 'out/RUN-METADATA.json'), JSON.stringify({ ...expected, baselineSha: null, suiteCompleted: true, skip: ['V7'], serverFiles: [], nodeVersion: 'v22.23.0', pnpmVersion: '10.27.0', ...metadata }));
+  if (summary) writeFileSync(join(dir, 'out/suite/SUMMARY.tsv'), `step\texit\tseconds\tlog\n${step}\t${exit}\t2\t/out/suite/${step}.log\n`);
   if (log !== null) writeFileSync(join(dir, `out/suite/${step}.log`), log);
   if (attribution) {
     const c = parseTap(log || '').counts;
@@ -326,7 +325,7 @@ test('different runtime patch versions cannot be compared as the same runner', t
   assert.match(compareRuns(b, c, manifest()).blockers.join('\n'), /runtime mismatch/);
 });
 test('missing step output and unexpected suite skips fail closed', t => {
-  const dir = fixture(t, { metadata: { skip: ['V7', 'V8', 'V5'] } });
+  const dir = fixture(t, { metadata: { skip: ['V7', 'V5'] } });
   const r = readRun(dir, expected, manifest(), ['V4-web', 'V5-server-full']);
   assert.match(r.errors.join('\n'), /missing mandatory step/); assert.match(r.errors.join('\n'), /unexpected suite skips/);
 });
@@ -355,34 +354,7 @@ test('a non-TAP infrastructure failure cannot be quarantined at step granularity
   const dir = fixture(t, { step: 'V1-types', exit: '1', log: 'compiler crashed' });
   assert.match(readRun(dir, expected, manifest(), ['V1-types']).errors.join('\n'), /infrastructure failure/);
 });
-function scenarioFixture(t, cases, exit = '0') {
-  const dir = fixture(t, { step: 'V6-join-dev', exit, log: 'scenario finished' });
-  if (cases !== null) writeFileSync(join(dir, 'out/suite/V6-join-dev-cases.json'), JSON.stringify({ schemaVersion: 1, completed: true, steps: cases, harnessFailures: [], sourceReport: '.lane/e2e-party/fixture/report.json' }));
-  return readRun(dir, expected, manifest(), ['V6-join-dev']);
-}
-test('removed scenario checks cannot hide behind the same zero exit code', t => {
-  const b = scenarioFixture(t, [{ id: 'scenario 1', status: 'pass' }, { id: 'scenario 2', status: 'pass' }]);
-  const c = scenarioFixture(t, [{ id: 'scenario 1', status: 'pass' }]);
-  const r = compareRuns(b, c, manifest());
-  assert.equal(r.status, 'blocked'); assert.equal(r.removed[0].id, 'scenario 2');
-});
-test('missing or empty scenario reports fail closed even with a zero exit', t => {
-  for (const cases of [null, []]) assert.match(scenarioFixture(t, cases).errors.join('\n'), /scenario case inventory/);
-});
-test('a represented baseline scenario failure can be fixed, but never quarantined', t => {
-  const b = scenarioFixture(t, [{ id: 'scenario 1', status: 'fail' }], '1');
-  const c = scenarioFixture(t, [{ id: 'scenario 1', status: 'pass' }]);
-  assert.deepEqual(b.errors, []);
-  const r = compareRuns(b, c, manifest());
-  assert.equal(r.status, 'pass'); assert.equal(r.fixed.length, 1);
-  assert.throws(() => validateQuarantine(manifest([entry('scenario 1', { step: 'V6-join-dev' })])), /cannot be quarantined/);
-  assert.equal(compareRuns(b, b, manifest()).status, 'blocked');
-});
-test('opaque V6 script failures without represented cases remain infrastructure blockers', t => {
-  const r = scenarioFixture(t, [{ id: 'scenario 1', status: 'pass' }], '1');
-  assert.match(r.errors.join('\n'), /without scenario failure evidence/);
-});
-test('the manifest must explain exactly the two separately owned scope exclusions', () => {
+test('the manifest must explain exactly the one separately owned scope exclusion', () => {
   assert.throws(() => validateQuarantine({ ...manifest(), scopeExclusions: [] }), /scopeExclusions/);
   assert.throws(() => validateQuarantine({ ...manifest(), scopeExclusions: [...manifest().scopeExclusions, { step: 'V5', reason: 'bad', owner: 'bad' }] }), /scopeExclusions/);
 });
@@ -395,9 +367,9 @@ test('receipt evidence hashes change when returned log contents change', t => {
   assert.notEqual(before.evidence[path], after.evidence[path]);
 });
 test('the fixed release contract includes every package/server/web/harness step', () => {
-  for (const s of ['V3-packages', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web', 'V6-join-clerk', 'V6-join-dev']) assert.ok(REQUIRED_STEPS.includes(s));
+  for (const s of ['V3-packages', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web']) assert.ok(REQUIRED_STEPS.includes(s));
   assert.ok(!REQUIRED_STEPS.includes('V5-server-full'), 'the old server suite left with apps/server (#2839)');
-  for (const s of ['V6-party', 'V6-mars-two', 'V6-lm-two', 'V6-scenarios', 'V6-souls-r2']) assert.ok(!REQUIRED_STEPS.includes(s), `#7806: ${s} went with the old server`);
+  assert.ok(!REQUIRED_STEPS.some(s => s.startsWith('V6-') || s.startsWith('V8-')), 'the old-engine e2es and history boot left with apps/server (#7135)');
 });
 
 // ── Baseline cache (MODAL-POLICY rule 1): fake Modal runs in a throwaway git repository ────────────────────────────
@@ -419,13 +391,12 @@ function gateRepo(t) {
 /** A complete, passing run of every REQUIRED_STEPS row, shaped like a merged Modal run. */
 function writeFullRun(dir, meta, { nodeVersion = 'v22.23.0', steps = REQUIRED_STEPS } = {}) {
   mkdirSync(join(dir, 'out/suite'), { recursive: true });
-  writeFileSync(join(dir, 'out/RUN-METADATA.json'), JSON.stringify({ baselineSha: null, suiteCompleted: true, skip: ['V7', 'V8'], serverFiles: [], nodeVersion, pnpmVersion: '10.27.0', ...meta }));
+  writeFileSync(join(dir, 'out/RUN-METADATA.json'), JSON.stringify({ baselineSha: null, suiteCompleted: true, skip: ['V7'], serverFiles: [], nodeVersion, pnpmVersion: '10.27.0', ...meta }));
   const rows = ['step\texit\tseconds\tlog'];
   for (const step of steps) {
     let log = tap([{ name: 'works', source: 'apps/web/src/widget.test.ts' }]);
     if (['V1-types', 'V2-build-root', 'V2-build-worlds'].includes(step)) log = 'built\n';
     if (step === 'V3-packages') log = REQUIRED_PACKAGES.map(p => tap([{ name: 'works' }], { prefix: `## ${p}` }) + `## ${p} exit=0\n`).join('');
-    if (step.startsWith('V6-')) { log = 'scenario ok\n'; writeFileSync(join(dir, `out/suite/${step}-cases.json`), JSON.stringify({ schemaVersion: 1, completed: true, steps: [{ id: 'case', status: 'pass' }], harnessFailures: [], sourceReport: 'report.json' })); }
     if (step === 'V4-web' || step === 'V3-harness') {
       const c = parseTap(log).counts;
       writeFileSync(join(dir, `out/suite/${step}-files.jsonl`), [{ event: 'test:pass', file: '/work/head/apps/web/src/widget.test.ts', name: 'works', type: 'test' },
@@ -433,7 +404,6 @@ function writeFullRun(dir, meta, { nodeVersion = 'v22.23.0', steps = REQUIRED_ST
     }
     writeFileSync(join(dir, `out/suite/${step}.log`), log); rows.push(`${step}\t0\t1\t/out/suite/${step}.log`);
   }
-  rows.push('V8-history-boot\tSKIP\t0\t-');
   writeFileSync(join(dir, 'out/suite/SUMMARY.tsv'), rows.join('\n') + '\n');
 }
 function fakeModal(calls, nodeVersionFor = () => 'v22.23.0', onlys = []) {
@@ -616,9 +586,9 @@ test('scope: steps follow the changed areas; docs/tools never gate; anything unn
     const r = scopeFor(['apps/web/src/a.ts', f]);
     assert.equal(r.resolved, 'full', f); assert.deepEqual(r.steps, REQUIRED_STEPS); assert.deepEqual(r.diff.unmapped, [f]);
   }
-  // both product areas: everything but the client CLI, launcher, harness self-tests and the V6 e2es
+  // both product areas: everything but the client CLI, launcher and harness self-tests
   assert.deepEqual(REQUIRED_STEPS.filter(s => !scopeFor(['apps/web/a.ts', 'packages/c/d.ts']).steps.includes(s)),
-    ['V3-client-cli', 'V3-launcher-unit', 'V3-harness', ...REQUIRED_STEPS.filter(s => s.startsWith('V6-'))]);
+    ['V3-client-cli', 'V3-launcher-unit', 'V3-harness']);
   assert.throws(() => parseArgs(['abc', '--scope', 'some']), /--scope is full or auto/);
 });
 test('scope auto: a web-only candidate runs only its steps against the cached full baseline and is never cached', async t => {
@@ -802,7 +772,7 @@ test('CI evidence: the covered table is exact, and ci.yml still runs each covere
   const scripts = JSON.parse(here('../../package.json')).scripts, ov = here('./one-validation.sh').replaceAll(' --test-reporter=tap', '');
   assert.ok(ov.includes(scripts.typecheck)); assert.ok(ov.includes(scripts['test:client']));
   // the gate commands CI does not run the same way (one-validation.sh) stay on Modal
-  for (const step of ['V2-build-worlds', 'V3-harness', 'V3-walk', 'V3-bundle', 'V3-packages', 'V3-mars-engine', ...REQUIRED_STEPS.filter(s => s.startsWith('V6-'))]) assert.ok(!CI_COVERED[step], step);
+  for (const step of ['V2-build-worlds', 'V3-harness', 'V3-walk', 'V3-bundle', 'V3-packages', 'V3-mars-engine']) assert.ok(!CI_COVERED[step], step);
 });
 
 test('CI evidence: only a successful push-to-main or merge_group ci.yml run at the exact sha, and only steps whose jobs all succeeded', () => {
@@ -916,7 +886,7 @@ test('CI evidence gate: Modal runs only the uncovered steps against the cached f
   // the ship receipt and ship.sh's preflight accept it unchanged; V7 stays required
   const v7 = { schemaVersion: 1, step: 'V7', status: 'pass', dirty: false, source: c2, at: '2026-11-08T00:00:00.000Z', checks: [{ id: 'walk', ok: true }], failed: [] };
   const combined = combineReceipts(r, v7);
-  assert.equal(combined.status, 'pass', combined.blockers.join('\n')); assert.deepEqual(combined.remainingExclusions, ['V8']);
+  assert.equal(combined.status, 'pass', combined.blockers.join('\n')); assert.deepEqual(combined.remainingExclusions, []);
   assert.deepEqual(receiptProblems(r, { ...combined, gate: { sha256: 'g' } }, c2, 'g'), []);
   assert.deepEqual(releaseReceiptProblems(publicReceipt(r, 'a'.repeat(64), v7, 'b'.repeat(64)), c2), []);
   assert.equal(combineReceipts(r, { ...v7, status: 'fail', checks: [{ id: 'walk', ok: false }] }).status, 'blocked');
