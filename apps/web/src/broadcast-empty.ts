@@ -62,3 +62,26 @@ export class EmptyWatch {
   }
   reset(): void { this.key = null; this.since = null; this.at = -Infinity; }
 }
+
+/** #7924: whether the page keeps time: the p95 of its frame times over the last `window` s is at most `p95` s. The
+ *  empty-shot check (and its gathering of the drawn meshes) runs only while it does, so a slow device never pays it. */
+export const PACE = { window: 2, p95: .033, least: 10 };
+export class FramePace {
+  private readonly at: number[] = [];
+  private readonly dt: number[] = [];
+  private last: number | null = null;
+  /** The p95 frame time over the window at the last frame (seconds; 0 before there are `least` frames). */
+  p95 = 0;
+  /** Each frame's clock (seconds); returns whether the page keeps time now. */
+  frame(now: number): boolean {
+    if (this.last !== null && now > this.last) { this.at.push(now); this.dt.push(now - this.last); }
+    else if (this.last !== null && now < this.last) { this.at.length = this.dt.length = 0; }
+    this.last = now;
+    let k = 0; while (k < this.at.length && now - this.at[k] > PACE.window) k++;
+    if (k) { this.at.splice(0, k); this.dt.splice(0, k); }
+    if (this.dt.length < PACE.least) { this.p95 = 0; return true; }
+    const s = [...this.dt].sort((a, b) => a - b);
+    this.p95 = s[Math.min(s.length - 1, Math.floor(.95 * s.length))];
+    return this.p95 <= PACE.p95;
+  }
+}

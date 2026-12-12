@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
-import { EMPTY, EMPTY_GRID, emptyWhy, EmptyWatch } from '../src/broadcast-empty.ts';
+import { EMPTY, EMPTY_GRID, emptyWhy, EmptyWatch, FramePace, PACE } from '../src/broadcast-empty.ts';
 import { MIN_CUT } from '../src/WorldDirector.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -34,15 +34,15 @@ const stair = () => { const g = new THREE.Group(); for (let k = 0; k < 3; k++) g
 
 /** Films the Soul with these drawn surfaces for up to `seconds`; when the shot of the Soul was left (the director's choice
  *  changed), the reasons the shot was measured with, and the seconds it was on screen. */
-async function film(roots: THREE.Object3D[], seconds = 12) {
+async function film(roots: THREE.Object3D[], seconds = 12, fps = 60) {
   const g = globalThis as unknown as { __soulsBroadcastEmpty?: { why: string }[] };
   g.__soulsBroadcastEmpty = [];
   const camera = new WorldBroadcast(fakeStage()); camera.hints = eden;
   await loaded();
   const inner = camera as unknown as { choice: { key: string; kind: string } | null };
   let on: number | null = null, left: number | null = null, key: string | null = null;
-  for (let i = 0; i < seconds * 20 && left === null; i++) {
-    const t = i / 20, s = camera.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / 20, roots);
+  for (let i = 0; i < seconds * fps && left === null; i++) {
+    const t = i / fps, s = camera.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / fps, roots);
     assert.ok(s?.pose, `${t} s: a view`);
     if (on === null && 'planned' in s!) { on = t; key = inner.choice!.key; }
     else if (on !== null && inner.choice?.key !== key) left = t;
@@ -91,4 +91,23 @@ test('#7924: the rule on the drawn scene\'s depths', () => {
   assert.equal(w.update(0, 'k', 'near'), false); assert.equal(w.update(1, 'k', null), false); assert.equal(w.update(1.5, 'k', 'near'), false);
   assert.equal(w.update(3.4, 'k', 'near'), false); assert.equal(w.update(3.5, 'k', 'near'), true, 'two seconds running');
   assert.equal(w.update(3.6, 'other', 'near'), false, 'another framing starts again');
+});
+
+test('#7924: the check runs only while the page keeps time (frame-time p95 over the last 2 s at most 33 ms)', async () => {
+  const p = new FramePace();
+  for (let i = 0; i <= 120; i++) assert.equal(p.frame(i / 60), true, '60 fps keeps time');
+  let slowAt = NaN;
+  for (let i = 1; i <= 60; i++) if (!p.frame(2 + i / 15) && Number.isNaN(slowAt)) slowAt = i / 15;
+  assert.ok(slowAt > 0 && slowAt < 1, `15 fps closes the gate within a second (${slowAt})`);
+  assert.ok(p.p95 > PACE.p95);
+  let back = NaN;
+  for (let i = 1; i <= 240; i++) if (p.frame(6 + i / 60) && Number.isNaN(back)) back = i / 60;
+  assert.ok(back > 0 && back <= PACE.window + .05, `back to 60 fps: open again within the window (${back})`);
+  // a Soul behind a wall on a page at 15 fps: never measured, never left; the gate's state is on the page
+  const g = globalThis as unknown as { __soulsBroadcastEmptyGate?: { paced: boolean; p95Ms: number } };
+  const r = await film([wall()], 8, 15);
+  assert.ok(r.on !== null, 'the planner filmed the Soul');
+  assert.equal(r.left, null, 'a slow page is not asked for the check');
+  assert.equal(g.__soulsBroadcastEmptyGate?.paced, false);
+  assert.ok(g.__soulsBroadcastEmptyGate!.p95Ms > 33);
 });

@@ -19,7 +19,7 @@ import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 import type { Backdrop, FoundView } from './camera/broadcast-views.ts';
-import { EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, type EmptyWhy } from './broadcast-empty.ts';
+import { EMPTY_GRID, EMPTY, emptyWhy, EmptyWatch, FramePace, type EmptyWhy } from './broadcast-empty.ts';
 /** #6511: the found views' module (its own chunk). */
 type ViewsModule = typeof import('./camera/broadcast-views.ts');
 
@@ -260,6 +260,8 @@ export class WorldBroadcast {
   /** #7924: how long the shot on screen has had nothing to see (broadcast-empty.ts). */
   private readonly empty = new EmptyWatch();
   private emptyPrepared = -Infinity; private emptyRoots = 0;
+  /** #7924: the page's frame times: the check runs only while it keeps time. */
+  private readonly pace = new FramePace();
   /** P7f: the view the arrival camera already shows (arrival-shot.ts: the phone's poster, LiveWorld's first frames), or null.
    *  The first tour shot is then that view's opening push from k = 0 (WorldTour.openingMove), even when the arrival is
    *  already over (the phone holds the broadcast until its world is filled in), so it starts exactly where the camera is.
@@ -376,7 +378,11 @@ export class WorldBroadcast {
     // (a planner pose is the planner's own composition, and a hold is the pose already shown: no lift)
     const out = shot?.pose && !('planned' in shot) && !held ? { ...shot, pose: { ...shot.pose, target: liftHorizon(shot.pose.position, shot.pose.target) } } : shot;
     this.onScreen = out?.pose ?? null;
-    if (out?.pose && this.framing && emptyMode() !== 'off' && this.empty.due(wallSeconds)) {
+    // (#7924: only while the page keeps time; its state in `__soulsBroadcastEmptyGate`)
+    const paced = this.pace.frame(wallSeconds);
+    (globalThis as unknown as { __soulsBroadcastEmptyGate?: unknown }).__soulsBroadcastEmptyGate = { paced, p95Ms: Math.round(this.pace.p95 * 1000) };
+    if (!paced) this.empty.reset();
+    else if (out?.pose && this.framing && emptyMode() !== 'off' && this.empty.due(wallSeconds)) {
       const t = performance.now(); this.watchEmpty(out.pose, this.framing, frame, aspect, wallSeconds, renderRoots);
       // (#7924: the check's own cost per frame it works on, ms, last 600)
       const c = ((globalThis as unknown as { __soulsBroadcastEmptyCost?: number[] }).__soulsBroadcastEmptyCost ??= []); c.push(performance.now() - t); if (c.length > 600) c.shift();
