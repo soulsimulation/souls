@@ -9,10 +9,12 @@
 // launcher looks on for copies of the replica it serves and of the web build's own files, and names each to the page
 // (`v2ReplicaCdn`, `appCdn`) once it has seen it there (cutover.mjs edgeLook).
 //   sudo node tools/world-launcher/stream-cdn-switch.mjs --first-load <slug> on|off
-// #6530: `--default on|off` sets or removes the binding file's site-wide `streamOriginDefault`: with it on, every
+// #6530: `--default on|off` sets the binding file's site-wide `streamOriginDefault` to the CDN or to `false`: with it on, every
 // routed world's page reads its stream from the CDN, bound or created, unless switched off by name. A slug the
 // binding does not bind but its routes table routes to the new engine (a created world) can then be switched too
 // (the stream only; kept in the file's `routeOnlyWorlds`). `off` for a world then writes `v2StreamOrigin: false`.
+// Each release sets the default on a binding that has none (v2/tools/ops/release/release.sh `stream binding`), so it is
+// on with no hand step; `--default off` writes `false`, which releases keep.
 //   sudo node tools/world-launcher/stream-cdn-switch.mjs --default on
 import { chownSync, copyFileSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { bindingsOf, cutoverFence, publicStream } from './cutover.mjs';
@@ -51,11 +53,11 @@ export function switched(binding, slug, on, field = 'v2StreamOrigin', routes = {
   return out;
 }
 
-/** #6530: the binding with the site-wide `streamOriginDefault` set to the stream CDN (`on`) or removed: every routed
- *  world's page then reads its stream there, except a world switched off by name. */
+/** #6530: the binding with the site-wide `streamOriginDefault` set to the stream CDN (`on`): every routed world's page
+ *  then reads its stream there, except a world switched off by name; or to `false` (off): every world reads its own
+ *  origin but one named on, and a release leaves it off. */
 export function defaulted(binding, on) {
-  const { streamOriginDefault: _, ...rest } = binding;
-  const out = on ? { ...rest, streamOriginDefault: STREAM_CDN } : rest;
+  const out = { ...binding, streamOriginDefault: on ? STREAM_CDN : false };
   cutoverFence({ binding: out });
   return out;
 }
@@ -63,7 +65,7 @@ export function defaulted(binding, on) {
 /** What the page of `slug` reads its stream from under `binding`: the origin, or null for its own. */
 export function streamOriginOf(binding, slug) {
   const own = bindingsOf(binding).find((w) => w.canonicalSlug === slug) ?? binding.routeOnlyWorlds?.[slug] ?? {};
-  return own.v2StreamOrigin === false ? null : own.v2StreamOrigin ?? binding.streamOriginDefault ?? null;
+  return own.v2StreamOrigin === false ? null : own.v2StreamOrigin ?? (binding.streamOriginDefault || null);
 }
 
 if (isMain(import.meta.url)) { // production runs it through /srv/sim-worlds/production, a link to the live release
@@ -87,6 +89,6 @@ if (isMain(import.meta.url)) { // production runs it through /srv/sim-worlds/pro
   writeFileSync(`${file}.new`, JSON.stringify(out, null, 1) + '\n', { mode: st.mode & 0o777 });
   try { chownSync(`${file}.new`, st.uid, st.gid); } catch { /* not root: the file is this user's, as before */ }
   renameSync(`${file}.new`, file);
-  if (site) console.log(JSON.stringify({ streamOriginDefault: out.streamOriginDefault ?? null }));
+  if (site) console.log(JSON.stringify({ streamOriginDefault: out.streamOriginDefault || null }));
   else console.log(JSON.stringify({ ...(bindingsOf(out).find((w) => w.canonicalSlug === slug) ?? { canonicalSlug: slug, ...out.routeOnlyWorlds?.[slug] }), streamOrigin: streamOriginOf(out, slug) }));
 }
