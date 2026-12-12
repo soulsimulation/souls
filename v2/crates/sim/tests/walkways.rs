@@ -198,7 +198,9 @@ fn the_same_ground_gives_the_same_walk() {
     assert_eq!(first, plan(&mut t, a, b));
 }
 
-/// A walker walks the via points and arrives at its goal, staying near the path between them.
+/// A walker walks the via points and arrives at its goal, staying near the path between them, with the never-stuck
+/// ladder over it as a served world runs it: a via point passed is a leg done for the ladder too, so the walker, going
+/// away from the first one for half a minute, is not ended for no progress toward it.
 #[test]
 fn a_walker_along_the_path_arrives() {
     let (mut t, nodes) = town(true);
@@ -206,18 +208,25 @@ fn a_walker_along_the_path_arrives() {
     let (a, b) = (m(-25_000, -14_000), m(25_000, -12_000));
     let me = stand(&t, id(1), ground, a);
     let mut c = Runner::new(TICK);
-    walk(&mut c, &mut t, me, SPEED, ground, b).expect("a plan");
+    let mut l = sim::unstick::Ladder::new();
+    let legs = walk(&mut c, &mut t, me, SPEED, ground, b).expect("a plan");
+    l.add(id(1), id(10_001), SPEED, ground, b, legs);
     let mut on = 0;
     for _ in 0..2_000 {
         if c.runs.is_empty() {
             break;
         }
-        c.tick(&mut t)
+        l.step(&mut c, &mut t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         let p = c.controller.body(id(1)).unwrap().pose.position;
         on += usize::from((p.z - PATH_Z * 1000).abs() <= PATH_WIDTH * 500);
     }
-    assert!(arrived(&c, id(1)).is_some(), "the walker arrives");
+    assert!(
+        arrived(&c, id(1)).is_some(),
+        "the walker arrives: {:?}",
+        c.ended.get(&id(1))
+    );
+    assert!(l.log.is_empty(), "no rung climbed: {:?}", l.log);
     let p = c.controller.body(id(1)).unwrap().pose.position;
     assert!(dist(p, b) <= skills::route::AT_GOAL, "at the goal: {p:?}");
     // Some 50 m of its 60 on the path at 1.4 m a second, 20 ticks a second.

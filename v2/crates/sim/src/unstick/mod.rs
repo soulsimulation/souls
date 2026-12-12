@@ -1468,6 +1468,22 @@ impl Ladder {
                 self.clocks.remove(&who);
                 continue;
             }
+            // A leg with no link ends where the walker passes its point (a point on the way: E10's via places,
+            // #6525's walkway corners): once the walker's line aims at a later leg's end with no link before it, that
+            // later leg is the one it walks.
+            if let Some((n, _, Some(to))) = town.next_corner_toward(who)
+                && n == node_of(&body)
+            {
+                for j in w.leg..w.legs.len() {
+                    if [w.legs[j].to.x, w.legs[j].to.z] == to {
+                        w.leg = j;
+                        break;
+                    }
+                    if w.legs[j].link.is_some() {
+                        break;
+                    }
+                }
+            }
             let Some(&leg) = w.legs.get(w.leg) else {
                 self.clocks.remove(&who);
                 continue;
