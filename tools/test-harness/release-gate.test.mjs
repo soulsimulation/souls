@@ -602,7 +602,7 @@ test('a dry run prints the plan without Modal and without writing an output dire
 
 // ── Scoped candidate gates (MODAL-POLICY rule 4) ──────────────────────────────────────────────────────────────────
 test('scope: steps follow the changed areas; docs/tools never gate; anything unnamed takes the full contract', () => {
-  assert.deepEqual(scopeFor(['apps/web/src/a.ts']).steps, ['V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-bundle', 'V4-web']);
+  assert.deepEqual(scopeFor(['apps/web/src/a.ts']).steps, ['V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-mars-engine', 'V3-bundle', 'V4-web']);
   assert.equal(scopeFor(['apps/server/src/a.ts']).resolved, 'full', 'apps/server is gone (#2839): an unnamed path');
   assert.deepEqual(scopeFor(['packages/kernel/src/a.ts']).steps, ['V1-types', 'V3-packages', 'V3-walk']);
   assert.deepEqual(scopeFor(['tools/world-launcher/launcher.mjs']).steps, ['V3-launcher-unit']);
@@ -616,9 +616,9 @@ test('scope: steps follow the changed areas; docs/tools never gate; anything unn
     const r = scopeFor(['apps/web/src/a.ts', f]);
     assert.equal(r.resolved, 'full', f); assert.deepEqual(r.steps, REQUIRED_STEPS); assert.deepEqual(r.diff.unmapped, [f]);
   }
-  // both product areas: everything but the mars engine, client CLI, launcher, harness self-tests and the V6 e2es
+  // both product areas: everything but the client CLI, launcher, harness self-tests and the V6 e2es
   assert.deepEqual(REQUIRED_STEPS.filter(s => !scopeFor(['apps/web/a.ts', 'packages/c/d.ts']).steps.includes(s)),
-    ['V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', ...REQUIRED_STEPS.filter(s => s.startsWith('V6-'))]);
+    ['V3-client-cli', 'V3-launcher-unit', 'V3-harness', ...REQUIRED_STEPS.filter(s => s.startsWith('V6-'))]);
   assert.throws(() => parseArgs(['abc', '--scope', 'some']), /--scope is full or auto/);
 });
 test('scope auto: a web-only candidate runs only its steps against the cached full baseline and is never cached', async t => {
@@ -630,7 +630,7 @@ test('scope auto: a web-only candidate runs only its steps against the cached fu
   const { rc, lines } = await gate(repo, [c2, '--baseline', c1, '--out', out, '--cache', cache, '--scope', 'auto'], fakeModal(calls, undefined, onlys));
   const r = receiptOf(out);
   assert.equal(rc, 0, r.blockers.join('\n')); assert.deepEqual(calls, [c2]);
-  assert.deepEqual(onlys, [['V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-bundle', 'V4-web']]);
+  assert.deepEqual(onlys, [['V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-mars-engine', 'V3-bundle', 'V4-web']]);
   assert.equal(r.scope.mode, 'auto'); assert.equal(r.scope.resolved, 'scoped'); assert.deepEqual(r.scope.diff.byArea, { 'apps/web/': 1 });
   assert.equal(r.scope.diff.range, `${c1}..${c2}`); assert.equal(r.baseline.source, 'cached'); assert.equal(r.status, 'pass');
   assert.deepEqual(r.cache.stored, []); assert.match(lines.at(-1), /scope=scoped/);

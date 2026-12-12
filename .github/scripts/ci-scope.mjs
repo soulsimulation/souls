@@ -92,6 +92,10 @@ export const JOBS = [
   // #6362: the release and operations tools' own tests, when they or the release workflows change, and in the full runs.
   { name: 'ops-tools', kind: 'ops-tools', light: true, assets: false, steps: [], paths: OPS_PATHS },
   { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'] },
+  // V3-mars-engine (`pnpm test:mars`): the page imports the renderer's engine modules under mars/viewer/engine. Picked by
+  // apps/web (the scope map) and mars/ (unmapped: every job), and in the full runs. Never heavy: as the native leg it
+  // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
+  { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
   // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul.
   { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: /^(tools\/soul-runtime|tools\/soul-trace|tools\/world-launcher\/soul|content|packages\/form-rules)\// },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,

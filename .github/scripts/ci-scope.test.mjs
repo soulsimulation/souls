@@ -31,8 +31,8 @@ test('docs and plain tools changes run no job', () => {
   assert.equal(jobsFor(['docs/a.md']).scope, 'none');
 });
 
-test('web changes run the typecheck/build and the web unit suite', () => {
-  assert.deepEqual(names(['apps/web/src/main.ts']), ['types-web', 'web']);
+test('web changes run the typecheck/build, the web unit suite and the mars engine suite the page imports', () => {
+  assert.deepEqual(names(['apps/web/src/main.ts']), ['types-web', 'web', 'mars-engine']);
 });
 
 test('launcher and client-cli changes run their own unit tests', () => {
@@ -163,6 +163,14 @@ test('a package change runs packages and types-web; no old-server or mars engine
   const picked = names(['packages/kernel/src/x.ts']);
   for (const n of ['packages', 'types-web']) assert.ok(picked.includes(n), n);
   for (const kind of ['server', 'latency', 'native']) assert.ok(!JOBS.some(j => j.kind === kind), kind);
+});
+
+// The page imports mars/viewer/engine's modules: their suite (V3-mars-engine) runs on a page or mars change, not on others.
+test('the mars engine suite runs on apps/web and mars/ changes, and in the full runs; not on a tools change', () => {
+  for (const f of ['apps/web/src/Shell.tsx', 'mars/viewer/engine/take/replay.ts']) assert.ok(names([f]).includes('mars-engine'), f);
+  for (const f of ['tools/world-launcher/launcher.mjs', 'packages/kernel/src/x.ts', 'content/kinds/a.json']) assert.ok(!names([f]).includes('mars-engine'), f);
+  assert.ok(names(null).includes('mars-engine'));
+  assert.equal(JOBS.find(j => j.name === 'mars-engine').heavy, undefined, 'never heavy: its camera budgets are wall time (#1162)');
 });
 
 // tools/body-authoring builds the pinned shared presets (D028): the packages leg runs its renderer tests (ci.yml);

@@ -679,11 +679,11 @@ export function cacheAdd(runDir, { root = ROOT, cacheDir = defaultCacheDir(root)
 const V6_STEPS = REQUIRED_STEPS.filter(step => step.startsWith('V6-'));
 const STEP_SETS = { V1: ['V1-types'], V2: ['V2-build-root', 'V2-build-worlds'], V4: ['V4-web'], V6: V6_STEPS };
 export const SCOPE_RULES = [
-  ['apps/web/', ['V1', 'V2', 'V3-bundle', 'V4']],
+  // The page imports mars/viewer/engine's modules; CI's mars-engine leg runs their suite (V3-mars-engine).
+  ['apps/web/', ['V1', 'V2', 'V3-bundle', 'V3-mars-engine', 'V4']],
   // Owned music inputs feed the generated web playlist as well as package composition checks.
   ['packages/music/', ['V1', 'V2', 'V3-bundle', 'V3-packages', 'V4']],
-  // V3-walk audits fixed world fixtures and a fresh Eden genesis, which the packages produce. CI runs no mars engine
-  // job any more (#2839), so no path picks V3-mars-engine here; a full gate still runs it while mars/ stands.
+  // V3-walk audits fixed world fixtures and a fresh Eden genesis, which the packages produce.
   ['packages/', ['V1', 'V3-packages', 'V3-walk']],
   ['tools/client-eval/', ['V3-client-cli']],
   // The V6 e2es start the old server; no CI job runs them, so no path picks them (a full gate still lists them, #2839).

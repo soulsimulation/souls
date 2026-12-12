@@ -211,7 +211,7 @@ jobs:
     # A `report` leg (ci-scope.mjs: v2-worldd-rack, #6397) only reports: its failure does not fail qualify, so ci-ok,
     # which reads qualify's result, does not count it.
     continue-on-error: ${{ matrix.report || false }}
-    timeout-minutes: ${{ matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'decoder' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
+    timeout-minutes: ${{ matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'decoder' && 30 || matrix.kind == 'mars-engine' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
@@ -399,6 +399,10 @@ jobs:
             client-cli)
               # V3-client-cli
               pnpm test:client
+              ;;
+            mars-engine)
+              # V3-mars-engine: the renderer's engine modules the page imports (mars/viewer/engine), formerly the native leg
+              pnpm test:mars
               ;;
             soul-tools)
               # #1111: not a gate step; picked by ci-scope.mjs from its own paths
@@ -592,10 +596,6 @@ jobs:
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: Local smoke
         timeout-minutes: 15
-        env:
-          # run.sh downloads the pinned `soul` client release (v2/client/pin.mjs); unauthenticated, the runners' shared
-          # addresses meet GitHub's rate limit (8 Dec: HTTP 403). As release-bundle: SOUL_READ_TOKEN reads it while internal.
-          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci
       # #5604: forced start failures against the build the smoke used: each shows its message and Try again opens the page
       - name: Start failures
