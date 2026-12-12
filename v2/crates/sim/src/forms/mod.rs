@@ -2349,9 +2349,27 @@ impl Forms {
                 &name(form_runner::TO_THING),
             )
             .is_some_and(|d| d <= within);
-        if !near {
-            form_runner::to_role_place(steps);
+        if near {
+            return;
         }
+        // A thing standing on another (a bottle on a table) is walked to by what it stands on, the thing on the floor
+        // under it: a walk is planned on a floor, and from that thing's outline.
+        let floors = w.places.as_ref().and_then(|p| {
+            p.floors.for_build(
+                w.controller
+                    .build(body)
+                    .unwrap_or(crate::slots::STANDARD_BUILD),
+            )
+        });
+        let parent = |n: Id| w.tree.handle(n).and_then(|h| w.tree.node(h)?.parent());
+        let mut on = node;
+        while let (Some(f), Some(up)) = (floors, parent(on))
+            && !f.contains_key(&up)
+            && parent(up).is_some()
+        {
+            on = up;
+        }
+        form_runner::to_role_place(steps, (on != node).then_some(on));
     }
 
     /// #5608: marks act `intent` as one whose form `form` of `entry` needs a thing in the actor's hand (a `hand` need

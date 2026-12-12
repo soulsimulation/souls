@@ -2647,7 +2647,8 @@ fn i6485_an_away_turn_holder_passes_the_turn_on_and_the_last_ends_the_round() {
     let circle = circle_of_turns();
     let act = |soul: Id, seq: u64, form: &str, t: i64| {
         let bytes = intent_bytes(soul, seq, form, Some(circle), BTreeMap::new());
-        let (done, t, _) = run_to(&world, t + 40, Some((t + 1, bytes)));
+        // #7914: a join from beyond the circle's reach (the second Soul, 4.8 m off) walks to it first.
+        let (done, t, _) = run_to(&world, t + 200, Some((t + 1, bytes)));
         assert!(matches!(done, Some(Ok(_))), "{form}: {done:?}");
         t
     };

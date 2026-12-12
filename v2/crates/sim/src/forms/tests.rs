@@ -5297,13 +5297,7 @@ fn i7914_a_role_join_from_beyond_its_reach_walks_there_first() {
     let far = b.ensemble_at(Vec3::new(0, 0, 10_000_000));
     let (steps, how) = b.join_ensemble(body, far, 0);
     assert!(
-        matches!(
-            steps.as_slice(),
-            [Step::WalkTo {
-                approach: false,
-                ..
-            }]
-        ),
+        matches!(steps.as_slice(), [Step::WalkTo { approach: true, .. }]),
         "{steps:?}"
     );
     assert_eq!(how, "done");

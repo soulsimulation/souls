@@ -377,7 +377,8 @@ floor, each walks to its stand and turns to its facing before the moves begin; a
 from their middle, or anyone when they stand on different floors or one is seated, stays where it is.
 A form that links the actor to a role whose places are `in: "here"` with `within_mm` and no `slots` (a member who stays
 where it is), and has no `walk_to`, `sit` or `lie` of its own, is joined from within that reach (#7914): a body farther
-from the thing first walks to it, rising first if it sits elsewhere, and is linked once there; a body within it, seated
+from the thing first walks to it (to what it stands on, for a thing on a table), rising first if it sits elsewhere,
+and is linked once there; a body within it, seated
 or standing, is not moved; with no way there the form ends `souls:no-way` and links nothing. The role's own
 `within_mm` decides, measured as a move measures its reach.
 On the new engine (0.135 B10), an activity offered or proposed at the entry's own thing (the offer's target is the thing)

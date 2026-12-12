@@ -641,9 +641,9 @@ fn a_part_whose_short_act_finishes_runs_again_at_once() {
 /// 1 m up, in the counter's frame. Two roles hold their place near it (`in: "here"`, within 10 m): one `lead`, who
 /// switches its `on`, and up to five `member`s; each role's part is the walker's own `nod` while `on` is true. Five
 /// walkers stand 3 to 4 m from it on the open ground and one 20 m away; one joins as `lead`, the rest as `member` (a
-/// link, no walk). Before `on` nobody nods; within a second of it each of the five near it does, and the one beyond the
-/// roles' reach never does. Lockstep, 50 ms a tick. Fails before #7241: no body's ancestor is the counter, so none
-/// was counted in its place.
+/// link, no walk within the roles' reach). The one 20 m away is beyond it, so its join walks it to the counter the
+/// circle stands on first (#7914). Before `on` nobody nods; within a second of it each of the six does. Lockstep, 50 ms
+/// a tick. Fails before #7241: no body's ancestor is the counter, so none was counted in its place.
 #[test]
 fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
     const NEAR: u64 = 5;
@@ -739,7 +739,9 @@ fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
     for k in 0..=NEAR {
         let form = if k == 0 { "test:lead" } else { "test:join" };
         let join = intent_bytes(member(k), 1, form, Some(circle()), BTreeMap::new());
-        let (done, now, _) = run_to(&world, t + 40, Some((t + 1, join)));
+        // #7914: the walker beyond the roles' reach walks 20 m to the counter first.
+        let ticks = if k == NEAR { 400 } else { 40 };
+        let (done, now, _) = run_to(&world, t + ticks, Some((t + 1, join)));
         assert!(matches!(done, Some(Ok(_))), "walker {k} joined: {done:?}");
         t = now;
     }
@@ -748,6 +750,12 @@ fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
         parent(&r, circle()).0,
         Some(counter),
         "the circle stands on the counter"
+    );
+    let far = at(NEAR);
+    let came = super::at(&r, member(NEAR));
+    assert!(
+        (came.x - far.x).abs() > 10_000_000,
+        "the walker 20 m away walked to the counter to join: {came:?}"
     );
     let links: Vec<Id> = (0..=NEAR)
         .map(|k| {
@@ -779,9 +787,9 @@ fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
     };
     let firsts: Vec<_> = (0..=NEAR).map(first).collect();
     println!(
-        "#7241: by tick {t}, `on` at {on_at}; each walker's first nod (the last 20 m away): {firsts:?}"
+        "#7241: by tick {t}, `on` at {on_at}; each walker's first nod (the last walked from 20 m away): {firsts:?}"
     );
-    for k in 0..NEAR {
+    for k in 0..=NEAR {
         let s =
             first(k).unwrap_or_else(|| panic!("walker {k}, near the thing on the counter, nods"));
         assert!(
@@ -790,11 +798,6 @@ fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
             s - on_at
         );
     }
-    assert_eq!(
-        first(NEAR),
-        None,
-        "the walker 20 m away is not in its role's place"
-    );
     assert_eq!(other, 0, "nothing but the acts' own records");
     world.stop();
 }
