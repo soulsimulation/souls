@@ -476,6 +476,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
     }
     let mut asks: Vec<Ask> = Vec::new();
     let mut why_not: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut shown_misses = 0;
     let mut no_entry = [0usize; ARMS.len()];
     let (mut off_ground, mut stretch_linked) = (0, 0);
     let mut starts: Vec<f64> = Vec::new();
@@ -633,6 +634,53 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             Some((w, w_on, by.walked as f64 / shortest as f64, true))
         })()
         .unwrap_or((s, s_on, 1.0, false));
+        if why == "walkways-mostly-off"
+            && shown_misses < 8
+            && let Some((gw, gon, _)) = &graph[6]
+            && *gw <= 1.25 * s
+            && *gon >= 0.5 * *gw
+            && let Some(points) = engine_ways.best([a.at[0], a.at[2]], [b.at[0], b.at[2]])
+        {
+            shown_misses += 1;
+            let mut stops = vec![a];
+            for p in &points {
+                if let Some(sp) = map.spot(ground, Vec3::new(p[0] * 1000, 0, p[1] * 1000)) {
+                    stops.push(sp);
+                }
+            }
+            stops.push(b);
+            let mut line: Vec<P> = Vec::new();
+            for w in stops.windows(2) {
+                line.extend(walk(&mut map, &im.tree, ground, w[0], w[1]).unwrap_or_default());
+            }
+            let (ew, eon) = on_ways(&line, &index);
+            let along: f64 = points
+                .windows(2)
+                .map(|w| {
+                    d(
+                        [w[0][0] as f64, w[0][1] as f64],
+                        [w[1][0] as f64, w[1][1] as f64],
+                    )
+                })
+                .sum();
+            eprintln!(
+                "miss: S {:.1} m; B3 W {:.1} on {:.1}; engine via {} (on {:.1} m from the start, off {:.1} m from the goal, {along:.0} m along), drawn W {:.1} on {:.1}",
+                s / 1000.0,
+                gw / 1000.0,
+                gon / 1000.0,
+                points.len(),
+                d(xz(&a), [points[0][0] as f64, points[0][1] as f64]) / 1000.0,
+                d(
+                    xz(&b),
+                    [
+                        points[points.len() - 1][0] as f64,
+                        points[points.len() - 1][1] as f64
+                    ]
+                ) / 1000.0,
+                ew / 1000.0,
+                eon / 1000.0,
+            );
+        }
         asks.push(Ask {
             s,
             s_on,
