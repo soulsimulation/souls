@@ -134,22 +134,22 @@ fn i7943_a_member_near_the_thing_keeps_its_tie_off_its_seat() {
     };
     let other = Some(chair);
     assert_eq!(
-        guest().settle(node, &bodies, other, false, true),
+        guest().settle(node, &bodies, other, false, |_| true),
         None,
         "near, using a thing there: kept"
     );
     assert_eq!(
-        guest().settle(node, &bodies, None, false, true),
+        guest().settle(node, &bodies, None, false, |_| true),
         None,
         "near, standing: kept"
     );
     assert_eq!(
-        guest().settle(node, &bodies, None, false, false),
+        guest().settle(node, &bodies, None, false, |_| false),
         Some(true),
         "gone farther: its links end"
     );
     assert_eq!(
-        guest().settle(node, &bodies, None, true, true),
+        guest().settle(node, &bodies, None, true, |_| true),
         Some(true),
         "stood up as away: its links end"
     );

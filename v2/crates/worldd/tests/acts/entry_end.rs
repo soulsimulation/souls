@@ -567,3 +567,56 @@ fn i7911_one_body_leaves_its_two_roles_one_after_the_other_and_a_notice_tied_to_
     );
     world.stop();
 }
+
+/// #7943: a listener that rose off its seat and stands near the lecture (its link kept) is released at the notice's
+/// end as a seated one is: told at its node, and let out by its role's own exit, which has nothing to rise from.
+#[test]
+fn i7943_a_listener_standing_near_is_released_at_its_notices_end() {
+    let (world, store, initial, _) = hall_world(
+        "entry-end-near",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let attend = intent_bytes(
+        w1(),
+        1,
+        "eden:attend",
+        Some(hall_lecture()),
+        seat(east_bench(), 1),
+    );
+    let (done, t, _) = run_to(&world, 300, Some((1, attend)));
+    assert!(matches!(done, Some(Ok(_))), "attended: {done:?}");
+    let rise = intent_bytes(w1(), 2, "eden:rise", None, BTreeMap::new());
+    let (risen, t, seated) = run_to(&world, t + 300, Some((t + 5, rise)));
+    assert!(matches!(risen, Some(Ok(_))), "risen: {risen:?}");
+    assert!(seated.is_empty(), "off its seat");
+    let r = replay(&initial, &store);
+    let listening = link_on(&r, hall_lecture(), "listener", w1()).expect("still a listener");
+    let end = at_tick(&store, t) + 5_000_000;
+    let (done, mut t, _) = set_end(&world, w2(), 3, notice(), end, t);
+    assert!(matches!(done, Some(Ok(_))), "the end is posted: {done:?}");
+    while at_tick(&store, t) < end + 5_000_000 {
+        (_, t, _) = run_to(&world, t + SECOND, None);
+    }
+    let r = replay(&initial, &store);
+    let told_now = told(&store, notice());
+    let ran = exits(&store, notice(), &[listening]);
+    println!("#7943 standing near at the end: told {told_now:?}; exits {ran:?}");
+    assert!(
+        told_now
+            .iter()
+            .any(|(b, th, ..)| *b == w1() && *th == hall_lecture()),
+        "told at its node"
+    );
+    assert!(r.tree().link(listening).is_none(), "released");
+    assert!(
+        ran.iter()
+            .any(|(b, how)| *b == w1() && how.as_deref().is_some_and(|h| h.contains("done"))),
+        "let out by its own exit: {ran:?}"
+    );
+    world.stop();
+}

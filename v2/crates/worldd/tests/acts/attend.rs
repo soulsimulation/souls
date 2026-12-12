@@ -2810,3 +2810,7 @@ mod role_part;
 
 #[path = "entry_end.rs"]
 mod entry_end;
+
+/// #7943: a near role's member off its seat.
+#[path = "near_member.rs"]
+mod near_member;

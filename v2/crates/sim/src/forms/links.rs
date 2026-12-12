@@ -130,6 +130,11 @@ pub(super) fn link(
             ),
         });
     }
+    // #7943: a link the actor already holds on the node (a member near the thing who stood up off its seat and sits
+    // back down) is kept, never made a second time, as the tree and the entries written since leave it.
+    if next.is_none() && held.iter().any(|(_, other, _)| *other == end) {
+        return Ok(Vec::new());
+    }
     let has = held.len() as u64;
     if most.is_some_and(|m| has >= m) {
         return Err(Refusal {
