@@ -922,3 +922,46 @@ test('#6537: a world on another listed machine is listed running while its gatew
   assert.ok(stray.status === 503 || stray.status === 404, `stray: ${stray.status}`);
   assert.ok(asked.every((a) => !a.includes('stray')), 'nothing asked machine 2 for the stray world');
 });
+
+/** #7963: Eden's places as its published snapshot carries them: each `place` at the world root, by its name, at its
+ *  position (a shape-only place has none: the origin), with its shape and params, and the `about` set on it after. */
+function edenSnapshot() {
+  const t = JSON.parse(readFileSync(new URL('../../worlds/templates/eden-2026.json', import.meta.url), 'utf8'));
+  const ops = t.batches.flatMap((b) => b.ops ?? []), byId = new Map();
+  for (const o of ops) if (o.op === 'place' && !o.in && typeof o.name === 'string') byId.set(o.name, { id: o.name, name: o.name, def: o.def, in: { parent: 'world' }, p: o.p ?? [0, 0, 0], r: o.r ?? 0, ...(o.shape ? { shape: o.shape } : {}), ...(o.params ? { params: o.params } : {}) });
+  for (const o of ops) if (o.op === 'set' && o.about && byId.has(o.id)) byId.get(o.id).about = o.about;
+  return { defs: [], entities: [...byId.values()] };
+}
+
+test('#7963: every place Eden lists stands on its own geometry: none at the origin, the decks over water on their decks', () => {
+  const snap = edenSnapshot(), unread = [];
+  const places = snapshotPlaces(snap, { unread: (d) => unread.push(d) });
+  const byRef = new Map(places.map((p) => [p.target.ref, p.target])), ent = new Map(snap.entities.map((e) => [e.id, e]));
+  assert.deepEqual(unread, [], 'every Eden place\'s shape is read');
+  for (const p of places.filter((x) => x.shown)) {
+    const e = ent.get(p.target.ref), atOrigin = Math.abs(p.target.point[0]) < 0.01 && Math.abs(p.target.point[2]) < 0.01;
+    // the origin only when its own geometry is there: its shape spans it (Commons Field), or it stands there
+    const pts = e.shape?.area ?? e.shape?.path, spans = pts && Math.min(...pts.map((q) => q[0])) <= 0 && Math.max(...pts.map((q) => q[0])) >= 0 && Math.min(...pts.map((q) => q[1])) <= 0 && Math.max(...pts.map((q) => q[1])) >= 0;
+    assert.ok(!atOrigin || (pts ? spans : Math.hypot(e.p[0], e.p[2]) < 0.01), `${p.target.title} is listed at the origin: ${JSON.stringify(p.target.point)}`);
+  }
+  for (const ref of ['land-harbour-boardwalk', 'land-harbour-east-pier', 'land-harbour-west-pier', 'land-lighthouse-breakwater', 'land-park-pond-jetty', 'land-west-lake-jetty']) {
+    const { point, radius } = byRef.get(ref), e = ent.get(ref), line = e.shape.path, half = e.params.width / 2;
+    // on the deck: within its width of the line it is drawn along, at the deck's top
+    const off = Math.min(...line.slice(1).map((b, i) => {
+      const a = line[i], dx = b[0] - a[0], dz = b[1] - a[1], f = Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[2] - a[1]) * dz) / (dx * dx + dz * dz)));
+      return Math.hypot(point[0] - a[0] - f * dx, point[2] - a[1] - f * dz);
+    }));
+    assert.ok(off <= half, `${ref}: ${JSON.stringify(point)} is ${off} m off its deck`);
+    assert.equal(point[1], e.params.height, ref);
+    assert.ok(radius >= Math.hypot(line[0][0] - line.at(-1)[0], line[0][1] - line.at(-1)[1]) / 2, `${ref}: its radius ${radius} holds the deck`);
+  }
+});
+
+test('#7963: a place whose shape cannot be read is left out and named, never listed at its position', () => {
+  const thing = (id, extra) => ({ id, def: 'core/x@1', in: { parent: 'world' }, name: id, p: [0, 0, 0], r: 0, about: { title: id }, ...extra });
+  const unread = [];
+  const places = snapshotPlaces({ defs: [], entities: [thing('road', { shape: { path: [[0, 10], [0, 30]] }, params: { width: 4 } }), thing('blob', { shape: { area: [['x', 1]] } }), thing('kiosk', {})] }, { unread: (d) => unread.push(d) });
+  assert.deepEqual(places.map((p) => [p.target.ref, p.target.point]), [['road', [0, 0, 20]], ['kiosk', [0, 0.5, 0]]]);
+  assert.equal(places[0].target.radius, 12, 'half its length and half its width');
+  assert.deepEqual(unread, [{ code: 'place.geometry-unreadable', ref: 'blob' }]);
+});
