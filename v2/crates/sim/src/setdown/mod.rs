@@ -952,6 +952,40 @@ fn mint(m: &mut Minter) -> R<Id> {
 /// Works out a set-down at world time `at`: the place it takes and the entries of its one part. Refused by name:
 /// `not-held` (the body does not hold the thing), `setdown.no-anchor`, `setdown.no-surface`, `setdown.no-front`,
 /// `setdown.no-room`, `setdown.unknown-kind` (a thing made of a kind with no outline), and E2's refusals.
+/// Where a thing of kind `kind` stands beside `anchor` (#7996: a god's thing placed for another, as a notice for the
+/// dance floor or the table it is about): the set-down search on the ground ([`on_ground`]) from the anchor's middle,
+/// so the nearest place that fits round it, clear of every other thing's footprint (the anchor's own among them: never
+/// through it), of each standing body and of each point in `keep` (a place's stand point, where bodies stand to take
+/// it, or leave it), kept clear as a standard body. It faces as the anchor does. None fits: `setdown.no-room`.
+pub fn beside(
+    w: &mut World,
+    kind: &Name,
+    anchor: Id,
+    bodies: &[(Vec3, Size)],
+    keep: &[Vec3],
+) -> R<Chosen> {
+    let o = (w.outlines)(kind).ok_or_else(|| Refusal {
+        name: "setdown.unknown-kind",
+        detail: format!("{} gives no outline", kind.as_str()),
+    })?;
+    let now = root_of(w.tree, anchor)?.rot;
+    let mut kept = bodies.to_vec();
+    kept.extend(keep.iter().map(|p| (*p, Size::Standard)));
+    let a = Ask {
+        soul: anchor,
+        body: anchor,
+        what: What::Make(kind.clone()),
+        // where the anchor stands on its ground, as a body's `here` is where it stands
+        word: Word::Here,
+        anchor: None,
+        facing: Facing::AsItWas,
+        bodies: &kept,
+    };
+    let thing = mint(w.mint)?;
+    let feet = feet(w, &BTreeSet::from([thing]), &BTreeSet::new())?;
+    on_ground(w, &a, thing, &o, now, &feet)
+}
+
 pub fn plan(w: &mut World, a: &Ask, at: Micros) -> R<SetDown> {
     let tree = w.tree;
     let (thing, o, now, held) = match &a.what {

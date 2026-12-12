@@ -443,6 +443,27 @@ impl Eden {
         Ok((sd, p))
     }
 
+    /// Where a thing of `kind` stands beside `anchor` (#7996, [`super::beside`]), keeping clear of `keep`.
+    fn beside_of(&mut self, kind: &Name, anchor: Id, keep: &[Vec3]) -> Result<Chosen, Refusal> {
+        let (_, at) = self.bodies();
+        let hd = self.header();
+        let (kinds, by_plain) = (&self.kinds, &self.by_plain);
+        let outline = |k: &Name| outline(kinds, by_plain, k);
+        let mint = &mut self.mint;
+        let rules = self.town.doors.rules.clone();
+        self.town.with_ground(|tree, g| {
+            let mut w = World {
+                tree,
+                rules: &rules,
+                ground: g,
+                outlines: &outline,
+                header: &hd,
+                mint,
+            };
+            super::beside(&mut w, kind, anchor, &at, keep)
+        })
+    }
+
     /// Plans a set-down, judges it by G2's rule for the bodies as they stand, and commits it.
     fn set_down(
         &mut self,
@@ -1155,4 +1176,57 @@ fn one_unreadable_turned_thing_never_stops_a_set_down_elsewhere() {
         .plan(maker, What::Make(hop), Word::Here, None, Facing::AsItWas)
         .unwrap_or_else(|r| panic!("make beside nothing: {}: {}", r.name, r.detail));
     assert_eq!(sd.chosen.parent, g);
+}
+
+/// #7996: a thing placed beside another stands next to it, never through it, and clear of the points it is asked to
+/// keep (a place's stand point). The anchor is a tent made on the open ground (a thing with boxes, as a dance floor or
+/// a table is); the thing is a weight. Asked again keeping clear of where it stood, it stands elsewhere beside the tent.
+#[test]
+fn i7996_a_thing_placed_beside_another_stands_next_to_it_clear_of_what_it_keeps() {
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let mut e = built();
+    let maker = e.on_ground(spot);
+    let (tent, weight) = (e.names[2].clone(), e.names[3].clone());
+    let (made, _) = e
+        .set_down(maker, What::Make(tent), Word::Here, None, Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("the tent: {}: {}", r.name, r.detail));
+    let anchor = made.thing;
+    let [w, _, d] = bounds("containers/tent.json");
+    let at = e.pos(anchor);
+    let (lo, hi) = (
+        [at.x - w * 500, at.z - d * 500],
+        [at.x + w * 500, at.z + d * 500],
+    );
+    let half = [380 * 500, 240 * 500];
+    let check = |tree: &Tree, ground: Id, c: &Chosen, what: &str| -> Vec3 {
+        assert_eq!(c.parent, ground, "{what}: on the open ground");
+        let p = root_of(tree, c.parent)
+            .unwrap()
+            .point(c.pose.position)
+            .unwrap();
+        let r = half[0].max(half[1]);
+        let through = p.x - r < hi[0] && lo[0] < p.x + r && p.z - r < hi[1] && lo[1] < p.z + r;
+        assert!(!through, "{what}: through the tent at {p:?}, tent {lo:?}..{hi:?}");
+        let gap = (p.x - at.x).abs().max((p.z - at.z).abs()) - w.max(d) * 500;
+        println!("#7996 {what}: {} m from the tent's edge", m(gap));
+        assert!(gap < 2_000_000, "{what}: beside it, not far off");
+        p
+    };
+    let first = e
+        .beside_of(&weight, anchor, &[])
+        .unwrap_or_else(|r| panic!("beside: {}: {}", r.name, r.detail));
+    let p = check(&e.town.tree, e.ground, &first, "beside");
+    let again = e
+        .beside_of(&weight, anchor, &[p])
+        .unwrap_or_else(|r| panic!("beside again: {}: {}", r.name, r.detail));
+    let q = check(&e.town.tree, e.ground, &again, "keeping clear of a stand point");
+    assert!(
+        super::keeps_clear(
+            [q.x - half[0], q.z - half[1]],
+            [q.x + half[0], q.z + half[1]],
+            p,
+            Size::Standard
+        ),
+        "clear of the point it keeps: {q:?} by {p:?}"
+    );
 }
