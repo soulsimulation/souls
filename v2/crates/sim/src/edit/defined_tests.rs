@@ -1144,10 +1144,15 @@ fn a_slot_with_no_places_holds_its_rows_most() {
     ]);
     let names = w
         .edit(
-            [place(1, &full(&cloth), Ref::Node(room), BTreeMap::from([(13, line)]))]
-                .into_iter()
-                .chain((2..=6).map(|n| place(n, &full(&cloth), Ref::Node(room), BTreeMap::new())))
-                .collect(),
+            [place(
+                1,
+                &full(&cloth),
+                Ref::Node(room),
+                BTreeMap::from([(13, line)]),
+            )]
+            .into_iter()
+            .chain((2..=6).map(|n| place(n, &full(&cloth), Ref::Node(room), BTreeMap::new())))
+            .collect(),
         )
         .expect("placed");
     let holder = names[&1];
