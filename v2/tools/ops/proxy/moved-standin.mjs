@@ -6,7 +6,7 @@
 //     `serve` and its own `gatewayd` (with its own receipts folder), one `directoryd` with test sign-in, and the
 //     viewers' origin (v2/tools/origin) on a routes file naming both gateways, as production's worlds.json does;
 //   - today's launcher, a stand-in: it answers every request with its own name, and serves a moved world's client
-//     files and /v1/config from a served-client build (v2/client/served/build.mjs) as the real launcher does.
+//     files and /v1/config from the pinned release's served set (v2/client/pin.mjs `served`) as the real launcher does.
 // Then: (0) a fresh `node eden.mjs pair <front>/w/eden/` fails `pair-world-routing` (production's fault at 07:15),
 // and the file #4520 installed answers /w/eden/v2/ws 404 from Eden's gatewayd (production's fault at 08:34);
 // (1) moved-install.sh refuses a line that names another world's gateway port; (2) moved-install.sh install, run as
@@ -14,7 +14,7 @@
 // through the front door, its /w/<slug>/v2/ws opens (101) and `act life:join` gets its receipt from THAT world's
 // gatewayd, never the other's; (4) an old world's page, its pairing, its bootstrap and its v2 paths, and Eden's own
 // page and client config, still reach today's launcher; (5) moved-install.sh undo puts the live file back.
-// #6198: the chat-app connector runs beside them (mcp-worlds.mjs on the routes file, v2/client/src/mcp/server.mjs); the
+// #6198: the chat-app connector runs beside them (mcp-worlds.mjs on the routes file, the pinned client's mcp/server.mjs); the
 // install checks it, its card, discovery, registration and sign-in paths come from it through the front door, and each
 // paired Soul answers eden_find through it from its own world's gatewayd.
 // (6) frontdoor-install.sh, the one command, on the live-shaped file again, the repository's file as it is (no world
@@ -39,12 +39,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOrigin } from '../../origin/origin.mjs';
-import { build } from '../../../client/served/build.mjs';
+import { served as fetchServed } from '../../../client/pin.mjs';
 import { answer } from '../../../client/served/serve.mjs';
-import { request } from '../../../client/src/daemon/client.mjs';
-import { runtimeOf } from '../../../client/src/home/home.mjs';
+import { pinnedClient } from '../../../client/test/compat/pinned/source.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), v2 = resolve(here, '../../..'), repo = resolve(v2, '..');
+// #7361: the connector, its pairing and the daemon's requests are the pinned client release's (v2/client/release.json),
+// as souls-mcp.service runs it, never the old copy of the client
+const pinned = await pinnedClient();
+const { request } = await pinned.module('daemon/client.mjs');
+const { runtimeOf } = await pinned.module('home/home.mjs');
 const bin = (n) => process.env[n.toUpperCase()] ?? join(v2, 'target/debug', n);
 const PKG = process.env.SOULS_REPLICA_PKG ?? join(v2, 'target/wasm-load/pkg');
 for (const f of [bin('directoryd'), bin('gatewayd'), bin('worldd'), bin('testworld'), join(PKG, 'replica.js')]) if (!existsSync(f)) throw Error(`missing ${f}`);
@@ -109,17 +113,17 @@ writeFileSync(join(streams, 'eden', 'marker.txt'), 'the viewers origin\n');
 const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
 const originPort = await listen(createOrigin(streams, { worldRoutes: routes }).server);
 // The chat-app connector (#6198) as souls-mcp.service runs it: its worlds from the placement's record (mcp-worlds.mjs),
-// the release's v2/client/src/mcp/server.mjs, the site's origin
+// the pinned client release's mcp/server.mjs (#7361), the site's origin
 const mcpWorlds = join(dir, 'mcp-worlds.json'), mcpPort = await freePort();
 execFileSync(process.execPath, [join(here, 'mcp-worlds.mjs'), routes, mcpWorlds]);
 check(JSON.stringify(JSON.parse(readFileSync(mcpWorlds, 'utf8'))) === JSON.stringify({ eden: `ws://127.0.0.1:${W.eden.port}/v2/ws`, hamlet: `ws://127.0.0.1:${W.hamlet.port}/v2/ws` }),
   'mcp-worlds.mjs gives the connector each world\'s own gatewayd from the placement\'s record');
-await run(process.execPath, [join(v2, 'client/src/mcp/server.mjs'), '--listen', `127.0.0.1:${mcpPort}`, '--worlds', mcpWorlds, '--root', join(dir, 'mcp'),
+await run(process.execPath, [join(pinned.src, 'mcp/server.mjs'), '--listen', `127.0.0.1:${mcpPort}`, '--worlds', mcpWorlds, '--root', join(dir, 'mcp'),
   '--pkg', PKG, '--origin', FRONT, '--version', '0.0.0'], /listening /);
 
 // ---- today's launcher, a stand-in --------------------------------------------------------------------------------
 const client = join(dir, 'client');
-build({ out: client, version: '0.0.0', pkg: PKG });
+await fetchServed({ out: client });
 const launcherPort = await listen(createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   const a = req.method === 'GET' && /^\/w\/(eden|hamlet)\//.test(path) ? answer(client, path) : null;   // as cutover.mjs answers a moved world's client
@@ -225,7 +229,9 @@ writeFileSync(join(dir, 'kind.caddy'), withLines([['world', 'eden', at('eden')],
 const env = { PATH: process.env.PATH, ETC: etc, SAVED: join(etc, 'soul-game.caddy.before-moved'), // The script checks the front door over HTTPS, where curl negotiates HTTP/2 as it does against soul.game: the installed
   // site also answers on https://localhost:<tls> (Caddy's own local CA, trusted only by this run's curl)
   SITE: FRONT, SITE_LINE: `${FRONT}, https://localhost:${tls}`, FRONT: `https://localhost:${tls}`, CURL_CA: join(etc, 'data', 'pki', 'authorities', 'local', 'root.crt'), DIRECTORY: directory,
-  ORIGIN: `127.0.0.1:${originPort}`, MCP: `127.0.0.1:${mcpPort}`, ROUTES: routes, WEB: web, POSTER: join(repo, 'tools/world-launcher/deploy/caddy'), SRC: join(dir, 'moved.caddy'), ...caddyEnv, RELOAD: reload };
+  ORIGIN: `127.0.0.1:${originPort}`, MCP: `127.0.0.1:${mcpPort}`, ROUTES: routes, WEB: web, POSTER: join(repo, 'tools/world-launcher/deploy/caddy'), SRC: join(dir, 'moved.caddy'), ...caddyEnv, RELOAD: reload,
+  // the older names (souls-game.caddy) are not served by this scratch Caddy: frontdoor-install.test.mjs proves them
+  OLD_NAMES: '' };
 // asynchronous: the origin and the launcher stand-in answer from this process while the script runs
 const sh = (a, extra = {}) => new Promise((ok) => execFile('bash', [join(here, 'moved-install.sh'), a], { env: { ...env, ...extra } }, (e, out, err) => ok({ code: e ? e.code : 0, out: `${out}${err}` })));
 const crossed = await sh('install', { SRC: join(dir, 'crossed.caddy') });
@@ -289,7 +295,7 @@ for (const [slug, other] of [['eden', 'hamlet'], ['hamlet', 'eden']]) {
     // pair.mjs, with the directory and the gateway named, pairs through the front door all the same
     const r = await eden(home, 'pair', `${FRONT}/w/${slug}/`);
     check(r.code === 'pair-world-routing', `${slug}: not canonical, so \`eden.mjs pair ${FRONT}/w/${slug}/\` gets pair-world-routing (${r.code})`);
-    const asking = run(process.execPath, [join(v2, 'client/src/pair/pair.mjs'), '--directory', FRONT, '--world', slug, '--gateway', `ws://127.0.0.1:${front}/w/${slug}/v2/ws`,
+    const asking = run(process.execPath, [join(pinned.src, 'pair/pair.mjs'), '--directory', FRONT, '--world', slug, '--gateway', `ws://127.0.0.1:${front}/w/${slug}/v2/ws`,
       '--device', 'stand-in', '--label', 'stand-in'], null, { cwd: dirname(home), env: { SOULS_HOME: home } });
     asked = await waitFor('the pairing code', () => asking.text().split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.code));
     check(typeof asked.code === 'string', `${slug}: pair.mjs through the front door asks the directory (code ${asked.code})`);

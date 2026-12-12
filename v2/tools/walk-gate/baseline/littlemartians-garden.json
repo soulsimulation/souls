@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "name": "littlemartians-garden",
+  "totals": {"things": 26, "roots": 21, "seats": 0, "unreachable": 0, "oneWay": 0, "noRoom": 0, "goalless": 7, "float": 0, "unusable": 0},
+  "places": {
+    "ceramic-tower": {"goalless": 5},
+    "minaret-temple": {"goalless": 2}
+  },
+  "unreachable": [],
+  "oneWay": [],
+  "noRoom": [],
+  "goalless": [
+    ["ceramic-tower e_d03c4645", "ceramic-tower"],
+    ["minaret-temple e_aee5965c", "minaret-temple"],
+    ["temple-bowl e_0558776c", "minaret-temple"],
+    ["tower-hall-carpet e_d8787b78", "ceramic-tower"],
+    ["tower-hall-pot-1 e_bd4ff6e9", "ceramic-tower"],
+    ["tower-hall-pot-2 e_4950aafd", "ceramic-tower"],
+    ["tower-room-kin e_14682835", "ceramic-tower"]
+  ],
+  "float": [],
+  "unusable": []
+}

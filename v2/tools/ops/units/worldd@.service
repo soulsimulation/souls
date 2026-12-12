@@ -1,8 +1,10 @@
 # One world, one process (Engine v2 O1, #2730): worldd@<world>.service, <world> being
 # <lineage hex>-<zone scope hex>-<zone counter>. Runbook: v2/docs/runbook/world-restarting.md.
 #
-# Never held: no start limit, no breaker, no resting state. Every failure, a missing build included, is retried, the
-# delay growing from 100 ms to 29 s (supervisor's RESTART_* constants), for ever. Never a CPU quota: it throttles the
+# No start limit, no breaker. Every failure, a missing build included, is retried, the delay growing from 100 ms to
+# 29 s (supervisor's RESTART_* constants), for ever, except a launch refused for good (#7783, exit 76: the directory
+# holds no record of the world, or its archive guard refuses it): held, its reason in the restart record and the
+# watcher's look, never left looping. Never a CPU quota: it throttles the
 # clock and slows world time; CPUWeight shares the processor instead. Limits per world go in a drop-in,
 # worldd@<world>.service.d/limits.conf.
 
@@ -28,8 +30,9 @@ ExecStart=/usr/local/lib/souls/supervisor launch %i
 ExecStartPost=-/usr/local/lib/souls/supervisor ready %i
 ExecStopPost=-/usr/local/lib/souls/supervisor exited %i
 Restart=always
-# A world that went to sleep (O2, #2731) exits 75 with its alarm in the directory: not restarted, not a failure.
-RestartPreventExitStatus=75
+# A world that went to sleep (O2, #2731) exits 75 with its alarm in the directory: not restarted, not a failure. A
+# launch refused for good exits 76 (#7783): not restarted, a failure, held with its reason.
+RestartPreventExitStatus=75 76
 SuccessExitStatus=75
 RestartSec=100ms
 RestartSteps=10

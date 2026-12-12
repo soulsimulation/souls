@@ -29,7 +29,7 @@ import { v2Switch } from '../../../../tools/world-launcher/v2-switch.mjs';
 import { clerkKeys, ISSUER, PUBLISHABLE_KEY } from '../../../../tools/lib/clerk-fixture.ts';
 import { testPort } from '../../../../tools/lib/test-port.ts';
 import { createOrigin } from '../../origin/origin.mjs';
-import { build } from '../../../client/served/build.mjs';
+import { standInSet } from '../../../client/test/compat/stand-in-set.mjs';
 import { frontCheck, POINTS } from '../front-check.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), repo = resolve(here, '../../../..');
@@ -86,7 +86,7 @@ const gateway = createServer((req, res) => {
   // 405, the entries 401, an upload nobody made 404 with no body
   if (req.url === '/v2/ws') return res.writeHead(400).end("Connection header did not include 'upgrade'");
   if (/^\/v2\/creator-[a-z]+$/.test(req.url)) return res.writeHead(405).end();
-  if (req.url === '/v2/entries') return refused(res, 401, 'token.refused');
+  if (req.url === '/v2/entries' || req.url === '/v2/uploads') return refused(res, 401, 'token.refused');
   if (/^\/v2\/uploads\/1220[0-9a-f]{64}$/.test(req.url)) return res.writeHead(404).end();
   refused(res);
 }).listen(port.gateway, '127.0.0.1');
@@ -111,7 +111,7 @@ const news = join(dir, 'news');
 mkdirSync(news);
 writeFileSync(join(news, 'news.jsonl'), `${JSON.stringify({ kind: 'release', version: '0.0-standin', commit: '0'.repeat(40), date: '2026-11-19', link: `${PUBLIC}/changelog#v0.0-standin` })}\n`);
 const client = join(dir, 'client');
-build({ out: client, version: '0.0.0' });
+standInSet({ out: client, version: '0.0.0' });
 // the routes table (production's /var/lib/souls/routes/worlds.json): both worlds canonical, at the one gatewayd
 const worldRoutes = join(dir, 'world-routes.json');
 writeFileSync(worldRoutes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: Object.fromEntries(listed.worlds.map(w => [w.name, { gateway: at(port.gateway), stream: '/s/standin/', canonical: true }])) }));

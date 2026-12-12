@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The chat-app connector's worlds (K31 deploy, #6198): souls-mcp.service runs this before it starts, so the connector
-// (v2/client/src/mcp/server.mjs --worlds) reaches each placed world's own gatewayd. It reads the placement's record
+// (the pinned client release's mcp/server.mjs --worlds, #7361) reaches each placed world's own gatewayd. It reads the placement's record
 // (worlds.json, souls/world-routes/1: each world's `gateway` as http://<host>:<port>) and writes the connector's
 // ({ "<slug>": "ws://<host>:<port>/v2/ws" }), an archived world left out, mode 0600, by rename. The host is loopback
 // for a world on this machine, or the listed address of the machine its route names (#6537: the machines list and the

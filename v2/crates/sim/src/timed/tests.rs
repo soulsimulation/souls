@@ -14,7 +14,7 @@ use replica::tree::Tree;
 use replica::world_model::{parse_kinds, parse_world};
 use skills::form_runner::Limits;
 
-use super::{Crossed, Field, Values, field_of, start_form};
+use super::{Crossed, Field, Values, defaults_of, field_of, start_form};
 use crate::controller::Controller;
 use crate::forms::{Asked, Forms, World};
 use crate::host::Geometry;
@@ -391,4 +391,80 @@ fn f5_a3_a_kettle_boils_and_whistles_once_with_the_world_as_actor() {
         ),
     );
     say(now, "heat held at 100000 mC (full): nothing pending");
+}
+
+/// #6371: the table of timed defaults read from the entries: the planter's `water` (28) and `ripening` (30) with their
+/// three numbers, found by its plain name or a pinned one; a made thing's fields are set at the make's time; a kind
+/// with no timed field gives nothing.
+#[test]
+fn defaults_of_reads_each_kinds_timed_fields() {
+    let planter = parse(include_str!(
+        "../../../../../content/kinds/garden/planter.json"
+    ))
+    .expect("the planter's entry");
+    let plain = parse(r#"{"state": {"n": {"n": 1, "type": "int", "default": 0}}}"#).unwrap();
+    let entries =
+        replica::rules::json::Value::object([("eden:planter", planter), ("f5:plain", plain)]);
+    let table = defaults_of(&entries);
+    assert_eq!(table.len(), 1, "only the planter has a timed field");
+    let fields = table.of("eden:planter").expect("the planter");
+    assert_eq!(
+        fields
+            .iter()
+            .map(|(n, d)| (*n, d.default))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                28,
+                Timed {
+                    value: 400_000,
+                    per_s: -15,
+                    set_us: 0
+                }
+            ),
+            (
+                30,
+                Timed {
+                    value: 0,
+                    per_s: 1,
+                    set_us: 0
+                }
+            ),
+        ]
+    );
+    assert_eq!(table.of("eden:planter@abc"), Some(fields), "a pinned name");
+    assert!(table.of("f5:plain").is_none());
+    // #7264: a transfer finds a timed field by its name, with its limits and unit.
+    let (n, water) = table
+        .named("eden:planter@abc", "water", &|_| None)
+        .expect("by name");
+    assert_eq!(n, 28);
+    assert_eq!(
+        (water.bounds.min, water.bounds.max, water.unit.as_deref()),
+        (Some(0), Some(4_000_000), Some("mg"))
+    );
+    assert!(
+        table.named("eden:planter", "stage", &|_| None).is_none(),
+        "not timed"
+    );
+    let day30: Micros = 30 * 24 * HOUR;
+    let made = table.made("eden:planter@abc", day30);
+    assert_eq!(made.len(), 2);
+    assert_eq!(
+        Timed::from_value(&made[&28]),
+        Some(Timed {
+            value: 400_000,
+            per_s: -15,
+            set_us: day30
+        })
+    );
+    assert_eq!(
+        Timed::from_value(&made[&30]),
+        Some(Timed {
+            value: 0,
+            per_s: 1,
+            set_us: day30
+        })
+    );
+    assert!(table.made("f5:plain", day30).is_empty());
 }

@@ -20,7 +20,7 @@ test('fileStep follows the gate commands in one-validation.sh; files the gate do
     'mars/viewer/engine/test/m.test.ts': 'V3-mars-engine', 'tools/client-eval/c.test.mjs': 'V3-client-cli',
     'tools/world-launcher/soul/s.test.mjs': 'V3-client-cli',
     'tools/world-launcher/l.test.mjs': 'V3-launcher-unit', 'tools/test-harness/h.test.mjs': 'V3-harness',
-    'tools/test-harness/walk/walk-gate.test.mjs': 'V3-walk', 'tools/test-harness/bundle-budget/budget.test.mjs': 'V3-bundle',
+    'v2/tools/walk-gate/walk-gate.test.mjs': 'V3-walk', 'tools/test-harness/bundle-budget/budget.test.mjs': 'V3-bundle',
   };
   for (const [path, step] of Object.entries(cases)) assert.equal(fileStep(path)?.step, step, path);
   assert.equal(fileStep('packages/kernel/src/k.test.ts').prefix, 'kernel');

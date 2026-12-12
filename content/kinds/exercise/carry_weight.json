@@ -2,10 +2,17 @@
   "format": "souls-entry/1",
   "kind": "eden:carry_weight",
   "owner": "thing",
+  "state": {
+    "lifts": { "n": 28, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 1000000000, "audience": { "rule": "everyone" } }
+  },
   "points": {
     "grip": { "role": "grip", "at_mm": [0, 130, 0] }
   },
   "geometry": { "bounds_mm": [380, 280, 240] },
+  "forms": {
+    "take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": [{"step": "take"}], "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]},
+    "lift": {"who": "anyone", "starts": "act", "needs": [{"need": "held_by_actor", "says": "pick_it_up"}], "steps": [{"step": "move", "move": "pump", "at": "grip"}, {"step": "move", "move": "pump", "at": "grip"}, {"step": "move", "move": "pump", "at": "grip"}], "effects": [{"change": "set", "field": "lifts", "by": 1, "event": "lifted"}]}
+  },
   "motion": { "how": "one_hand" },
   "loose": { "ever": true },
   "looks": {
@@ -13,10 +20,13 @@
     "shape": {"round":0,"shapes":[{"kind":"box","at":[-140,120,0],"size":[100,240,240],"tint":"iron"},{"kind":"box","at":[140,120,0],"size":[100,240,240],"tint":"iron"},{"kind":"box","at":[0,130,0],"size":[200,40,50],"tint":"grip"}],"palette":{"iron":"#55575c","grip":"#877b63"},"tags":["exercise","weight","item"]}
   },
   "text": {
-    "card": "A four-kilogram exercise weight with a grip, carried in one hand.",
+    "card": "A four-kilogram exercise weight with a grip: hold it in one hand and lift it.",
     "exercise": "exercise",
     "weight": "weight",
-    "kettlebell": "kettlebell"
+    "kettlebell": "kettlebell",
+    "pick_it_up": "Pick the weight up first, then lift it.",
+    "howto_lift": "Take the weight in one hand, then lift it."
   },
-  "card": { "text": "card", "category": "exercise", "synonyms": ["weight", "kettlebell"] }
+  "card": { "text": "card", "category": "exercise", "synonyms": ["weight", "kettlebell"] },
+  "howtos": {"lift": {"text": "howto_lift", "steps": [{"form": "take"}, {"form": "lift"}]}}
 }

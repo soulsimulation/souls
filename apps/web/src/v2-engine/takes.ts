@@ -12,6 +12,7 @@ import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-vi
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
+import { climbingAt, holdLineAt, type HoldClimb } from './take-holds.ts';
 
 /** Seconds a tick, as the old engine's takes. */
 export const DT = 0.05;
@@ -23,10 +24,12 @@ const POS_Q = 1000, ANG_Q = 1000, SPEED_Q = 100;
 /** Slower than this (m/s) a body stands. */
 const WALKING = 0.05;
 
-/** A body sample in the world frame: world time µs, position mm; `seat` while it is in a slot (take-bodies.ts), its
- *  position then the floor under the seat. K4 (0.135): `on` while its frame moves on a course (a balloon's rider): its
- *  world position (mm) at a later time, until its next sample; `p` is where it was at `at`. */
-export type WorldSample = { at: number; p: [number, number, number]; seat?: Seat; on?: (t: number) => [number, number, number] | null };
+/** A body sample in the world frame: world time µs, position mm; `seat` while it is in a seat or bed (take-bodies.ts),
+ *  its position then the floor under the seat. #7796, #7821: `atSlot` while the world holds it at a slot's point, a
+ *  standing place's and a ride's too: its position is then the slot's, with no hover. K4 (0.135): `on` while its frame moves
+ *  on a course (a balloon's rider): its world position (mm) at a later time, until its next sample; `p` is where it was
+ *  at `at`. */
+export type WorldSample = { at: number; p: [number, number, number]; seat?: Seat; atSlot?: true; on?: (t: number) => [number, number, number] | null };
 /** The world turned a standing body at world time `at` (µs), from one heading to another (radians, atan2(dz, dx)). */
 export type Turn = { at: number; from: number; to: number };
 /** A declared standing slot's front in its native parent frame at world time µs; null releases that authority. */
@@ -60,6 +63,8 @@ export type Body = {
   gestures?: Gesture[];
   /** P5d: its sits, lies and rises as the world records them (take-gestures.ts `SeatMove`), in start order. */
   seatMoves?: readonly SeatMove[];
+  /** #7453: its climbs along lines of holds, as the world records them (take-holds.ts), in start order. */
+  holdClimbs?: readonly HoldClimb[];
   /** What it said, as talk lines in time order (take-speech.ts). */
   said?: Talk[];
   /** Its look as the old page records a body (BODY-v1, take-bodies.ts legacyBodyOf); absent: the default person. */
@@ -459,10 +464,10 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let juggleKey: string | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
-    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSeat: number | undefined;
+    let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
     // E205: its climbs, drawn on the rungs (frame-gait.ts) while its place is on a ladder's line
     const climbs = climbsOf(b.samples, ladders);
-    let on: string | null | undefined, way = 1;
+    let on: string | null | undefined, way = 1, holdKey: string | undefined;
     for (let k = 0; k <= ticks; k++) {
       const t = (fromTick + k) * TICK_US;
       // #5585: the body's last chunk says so: the page beams it up from where it was last drawn (WorldFading's
@@ -497,8 +502,13 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #6028: a one-hand gesture is drawn on the arm its record names; a take whose records name none never names it.
       const hand = gestureHandAt(b.gestures, t);
       if (k < ticks && hand !== (gestureHand ?? null)) { changes.push([k, b.entity, 'gestureHand', hand]); gestureHand = hand; }
+      // #7453: on a line of holds the page draws each hand and foot where the world's record says (hold-line-pose.ts), and
+      // no seat clip plays over the climb
+      const holdLine = holdLineAt(b.holdClimbs, t), nextLine = holdLine ? JSON.stringify(holdLine) : null;
+      if (k < ticks && nextLine !== (holdKey ?? null) && (holdLine !== null || holdKey !== undefined)) { changes.push([k, b.entity, 'holdLine', holdLine]); holdKey = nextLine ?? undefined; }
+      const onHolds = climbingAt(b.holdClimbs, t);
       // P5d D1b: the sit or rise being drawn, so the page plays its clip over the world's record (take-replay.ts)
-      const move = seatMoveRec(b.seatMoves, t), nextMove = JSON.stringify(move);
+      const move = holdLine ? null : seatMoveRec(b.seatMoves, t), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }
       // #5624: the newest one-off gesture, so the page draws its age and its return from the record and the clock only
       const span = gestureSpanRec(b.gestures, t), nextSpan = JSON.stringify(span);
@@ -520,12 +530,13 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // in that thing's drawn frame (its bob and roll), so a boat does not rock through its rider
       const nextSeatIn = seatAt(b.samples, t)?.in ?? null;
       if (k < ticks && nextSeatIn !== (seatIn ?? null) && (nextSeatIn !== null || seatIn !== undefined)) { changes.push([k, b.entity, 'seatIn', nextSeatIn]); seatIn = nextSeatIn; }
-      // #5979: whether the world's newest sample holds the body in a seat (a ride's place is not one), which says which
-      // height its pose carries (recorded-body.ts poseLift). The world moves it into or out of the seat in one tick and
+      // #5979, #7796: whether the world's newest sample holds the body at a slot's point, a seat's or a standing place's
+      // (a ride's place too, #7821), which says which height its pose carries (recorded-body.ts poseLift): the slot's,
+      // not its hover. The world moves it into or out of the slot in one tick and
       // the page blends the track between ticks, so this is a keyframe of 0 or 1 that the page blends the same way
       // (INTERP_FIELDS): the tick before a change holds the old value, and the drawn ground point never steps.
-      const nowIn = seatedAt(b.samples, t), nextIn = seatedAt(b.samples, t + TICK_US);
-      if (k < ticks && (nowIn !== inSeat || nextIn !== nowIn)) { changes.push([k, b.entity, 'inSeat', nowIn]); inSeat = nowIn; }
+      const nowIn = atSlotAt(b.samples, t), nextIn = atSlotAt(b.samples, t + TICK_US);
+      if (k < ticks && (nowIn !== inSlot || nextIn !== nowIn)) { changes.push([k, b.entity, 'inSlot', nowIn]); inSlot = nowIn; }
       if (k < ticks && nextProp !== prop && (nextProp !== null || prop !== undefined)) { changes.push([k, b.entity, 'prop', nextProp]); prop = nextProp; }
       const nextConsume = consumeAt(b.consumes, t);
       if (k < ticks && nextConsume !== consume) { changes.push([k, b.entity, 'consumeMove', nextConsume]); consume = nextConsume; }
@@ -539,7 +550,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (climb?.way) way = climb.way;
       const nextOn = climb?.on ?? null;
       if (k < ticks && nextOn !== (on ?? null)) { changes.push([k, b.entity, 'on', nextOn]); on = nextOn; }
-      const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : walking ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? 'idle';
+      const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? 'idle';
       if (nextActivity !== activity && k < ticks) { changes.push([k, b.entity, 'activity', nextActivity]); activity = nextActivity; }
       const q = walking ? Math.round(m.speed * SPEED_Q) : null;
       if (k < ticks && (q === null ? speedQ !== null : speedQ === null || Math.abs(q - speedQ) > 2)) { changes.push([k, b.entity, 'speed', q]); speedQ = q; }
@@ -635,10 +646,12 @@ export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: numb
   return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end } : null;
 }
 
-/** #5979: 1 when the newest sample at or before t holds the body in a seat that is not a ride's, else 0. */
-function seatedAt(s: readonly WorldSample[], t: number): number {
-  const seat = seatAt(s, t);
-  return seat && !seat.ride ? 1 : 0;
+/** #5979, #7796, #7821: 1 when the newest sample at or before t holds the body at a slot's point (a seat's, a bed's, a
+ *  standing place's or a ride's), else 0. */
+function atSlotAt(s: readonly WorldSample[], t: number): number {
+  let x: WorldSample | undefined;
+  for (const y of s) { if (y.at > t) break; x = y; }
+  return x && (x.atSlot || x.seat) ? 1 : 0;
 }
 
 /** The seat of the newest sample at or before t (none before the first). */

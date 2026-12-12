@@ -20,8 +20,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { request } from '../src/daemon/client.mjs';
-import { runtimeOf } from '../src/home/home.mjs';
+import { pinnedClient } from '../test/compat/pinned/source.mjs';
+// #6739: the client the world serves, the pinned release (pinnedClient), never an older copy of the client.
+const client = await pinnedClient();
+const { request } = await client.module('daemon/client.mjs');
+const { runtimeOf } = await client.module('home/home.mjs');
 import { stopThenRemove } from '../../tools/teardown/stop.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,7 +32,7 @@ const v2 = resolve(here, '../..');
 const content = resolve(v2, '../content/kinds');
 const bin = (n) => process.env[n.toUpperCase()] ?? join(v2, 'target/debug', n);
 const PKG = process.env.SOULS_REPLICA_PKG ?? join(v2, 'target/wasm-load/pkg');
-const CLI = join(v2, 'client/src/cli/souls.mjs');
+const CLI = client.cli;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 for (const f of [join(PKG, 'replica.js'), bin('worldd'), bin('gatewayd'), bin('directoryd'), bin('testworld')]) {
   assert.ok(existsSync(f), `${f}: build it first (see the head of this file)`);
@@ -110,7 +113,7 @@ test('#3703: a Soul announces from the notice board; another reads it in whatson
     const at = join(dir, label);
     mkdirSync(at);
     const home = join(at, '.souls');
-    const asking = run(process.execPath, [join(v2, 'client/src/pair/pair.mjs'), '--directory', directory, '--world', 'local',
+    const asking = run(process.execPath, [join(client.src, 'pair/pair.mjs'), '--directory', directory, '--world', 'local',
       '--gateway', gateway, '--device', 'calendar machine', '--label', label], null, { cwd: at, env: { SOULS_HOME: home } });
     const asked = await waitFor(`${label}'s pairing code`, () => asking.text().split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve'));
     const approve = await fetch(new URL('/v1/pair/approve', directory), { method: 'POST', headers: { 'content-type': 'application/json' },

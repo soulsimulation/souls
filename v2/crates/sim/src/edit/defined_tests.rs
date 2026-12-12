@@ -279,11 +279,13 @@ fn define_and_place_in_one_batch_in_that_order() {
 fn each_check_at_commit_refuses_by_name() {
     let mut w = W::new();
     let root = w.root;
-    // kind.invalid: not a record, not the format, a section a creator's kind cannot hold, a fraction, a bad state.
+    // kind.invalid: not a record, not the format, a section a creator's kind cannot hold, a role the format refuses,
+    // a fraction, a bad state.
     for bad in [
         "not json",
         r#"{"format":"souls-entry/2","kind":"gene:x","owner":"thing"}"#,
-        r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","roles":{}}"#,
+        r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","stock":{}}"#,
+        r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","roles":{"host":{"need":"always"}}}"#,
         r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","geometry":{"bounds_mm":[0.5,1,1]}}"#,
         r#"{"format":"souls-entry/1","kind":"gene:x","owner":"thing","state":{"on":{"n":28,"type":"nonsense"}}}"#,
         r#"{"format":"souls-entry/1","kind":"x","owner":"thing"}"#,
@@ -699,6 +701,8 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
             reserved: &[],
             now: 0,
             stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
         };
         cx.entries(
             minter,
@@ -762,4 +766,357 @@ fn a_creators_load_is_never_a_top_placed_or_made() {
         vec![true, true, false],
         "a box each: the placed and the made load loose, the deck not"
     );
+}
+
+/// A creator's kind with a timed field: a fountain whose `level` (field 28) holds 2,000,000 and runs down 10 a second.
+const FOUNTAIN: &str = r##"{"format":"souls-entry/1","kind":"garden:fountain","owner":"thing",
+  "state":{"level":{"n":28,"type":"timed","unit":"mg","default":{"value":2000000,"per_s":-10,"set_us":0},"min":0,"max":2000000,"audience":{"rule":"everyone"}}},
+  "geometry":{"bounds_mm":[800,900,800]},"text":{"name":"fountain"}}"##;
+
+/// #6780: a thing of a kind the world defines (a creator's `souls:kind` node, not in the entries) is placed with its
+/// kind's timed fields set at the commit's tick, read from the record as the world holds it: one defined in an earlier
+/// edit, and one defined by the same edit that places it. A field the place sets wins. A preview's empty table writes
+/// none; the log replays to the same state on a fresh replica.
+#[test]
+fn a_creators_kind_has_its_timed_fields_set_at_the_place() {
+    use crate::structure::Structure;
+    use replica::timed::Timed;
+    const DAY: Micros = 24 * 3_600_000_000;
+    let mut w = W::new();
+    let (_, fountain) = w.define(1, FOUNTAIN).expect("defined");
+    // The world's own table, read from entries that give no kind of the creator's.
+    let table = crate::timed::defaults_of(&replica::rules::json::Value::object([]));
+    let preview = crate::timed::Defaults::default();
+    let day30 = 30 * DAY;
+    let commit_at = |w: &mut W, ops: Vec<Op>, timed: &crate::timed::Defaults| {
+        let edit = Edit {
+            intent: w.intents.mint().expect("an id"),
+            actor: Actor::Creator(w.world.creator),
+            planned: w.live.version(),
+            ops,
+            claim: None,
+        };
+        let copy = w.live.frozen();
+        let checked = check(edit, &copy, &w.world).expect("checked");
+        let planned = plan(checked, &copy, None).expect("planned");
+        let c = commit_guarded_classes(
+            &mut w.live,
+            &mut w.minter,
+            &planned,
+            &[],
+            day30,
+            &Structure::default(),
+            &BTreeMap::new(),
+            timed,
+        )
+        .expect("committed");
+        w.parts.push(c.part.clone());
+        c.names
+    };
+    let (room, root) = (w.room, w.root);
+    let own = Timed {
+        value: 5,
+        per_s: 0,
+        set_us: 0,
+    };
+    let names = commit_at(
+        &mut w,
+        vec![
+            place(1, &full(&fountain), Ref::Node(room), BTreeMap::new()),
+            place(
+                2,
+                &full(&fountain),
+                Ref::Node(room),
+                BTreeMap::from([(28, own.to_value())]),
+            ),
+        ],
+        &table,
+    );
+    // A second kind, defined and placed in one edit.
+    let pond = FOUNTAIN.replace("garden:fountain", "garden:pond");
+    let pond_full = defined::read(pond.as_bytes(), &|_| false)
+        .expect("a record")
+        .full;
+    let both = commit_at(
+        &mut w,
+        vec![
+            define_op(1, root, &pond),
+            place(2, &full(&pond_full), Ref::Node(room), BTreeMap::new()),
+        ],
+        &table,
+    );
+    let previewed = commit_at(
+        &mut w,
+        vec![place(1, &full(&fountain), Ref::Node(room), BTreeMap::new())],
+        &preview,
+    );
+    let level = |w: &W, n: Id| {
+        let t = w.live.tree();
+        t.node(t.handle(n).expect("placed"))
+            .expect("a node")
+            .fields()
+            .get(&28)
+            .map(|v| Timed::from_value(v).expect("three numbers"))
+    };
+    let set = Timed {
+        value: 2_000_000,
+        per_s: -10,
+        set_us: day30,
+    };
+    assert_eq!(level(&w, names[&1]), Some(set), "set at the commit's tick");
+    assert_eq!(
+        level(&w, names[&2]),
+        Some(own),
+        "the place's own value wins"
+    );
+    assert_eq!(level(&w, both[&2]), Some(set), "defined by the same edit");
+    assert_eq!(level(&w, previewed[&1]), None, "a preview writes none");
+    // A form's `create` reads the record the same way, from the tree it runs on (`forms::amounts`).
+    let mut made = BTreeMap::new();
+    table.fill(&fountain, &mut made, day30, &|f| {
+        defined::defined_named(w.live.tree(), f)
+    });
+    assert_eq!(
+        made.get(&28).and_then(Timed::from_value),
+        Some(set),
+        "a made one too"
+    );
+
+    let mut fresh = Replica::start(&w.bytes).expect("a replica");
+    for p in &w.parts {
+        fresh.apply(p).expect("replayed");
+    }
+    assert_eq!(
+        replica::hash::state_hash(fresh.tree()).expect("a hash"),
+        replica::hash::state_hash(w.live.tree()).expect("a hash")
+    );
+}
+
+/// #7636: a timed field the world cannot read is refused by name when its kind is defined, never left out at the make:
+/// no default, a default with a part that is not a whole number or missing, an `n` or a bound that is not one.
+#[test]
+fn a_creators_kind_with_a_malformed_timed_field_is_refused_at_define() {
+    let mut w = W::new();
+    let root = w.root;
+    for state in [
+        r#""level":{"n":28,"type":"timed","min":0,"max":10}"#,
+        r#""level":{"n":28,"type":"timed","default":{"value":"full","per_s":-1,"set_us":0}}"#,
+        r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":"down","set_us":0}}"#,
+        r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":-1}}"#,
+        r#""level":{"n":"28","type":"timed","default":{"value":10,"per_s":-1,"set_us":0}}"#,
+        r#""level":{"n":28,"type":"timed","default":{"value":10,"per_s":-1,"set_us":0},"max":"top"}"#,
+    ] {
+        let record = format!(
+            r#"{{"format":"souls-entry/1","kind":"garden:basin","owner":"thing","state":{{{state}}},"geometry":{{"bounds_mm":[800,900,800]}}}}"#
+        );
+        assert_eq!(
+            w.code(vec![define_op(1, root, &record)]),
+            "kind.timed-malformed",
+            "{state}"
+        );
+    }
+    w.define(1, FOUNTAIN)
+        .expect("a well-formed timed field is defined");
+}
+
+/// #7636: a form's `create` (the forms runner's make, `forms::amounts`) of a kind the world defines starts its timed
+/// field at the make, read from the record the tree holds.
+#[test]
+fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
+    use replica::timed::Timed;
+    const DAY: Micros = 24 * 3_600_000_000;
+    let mut w = W::new();
+    let (_, fountain) = w.define(1, FOUNTAIN).expect("defined");
+    let table = crate::timed::defaults_of(&replica::rules::json::Value::object([]));
+    let now = 30 * DAY;
+    let tree = w.live.tree();
+    let reserved: Vec<Id> = Vec::new();
+    // A body the tree does not hold: a make into its hand reads only its free slot.
+    let maker = Id::new(Scope([0x0b; 16]), 2).expect("an id");
+    let out = crate::forms::amounts::Cx {
+        view: crate::forms::amounts::View { tree, out: &[] },
+        limits: &Default::default(),
+        defs: &Default::default(),
+        header: None,
+        body: maker,
+        soul: maker,
+        hands: &[1],
+        controller: &crate::controller::Controller::new(),
+        node: w.room,
+        reserved: &reserved,
+        now,
+        stocks: &Default::default(),
+        timed: &table,
+        within_reach: &|_| None,
+    }
+    .entries(
+        &mut Minter::new(Scope([0x63; 16])),
+        &skills::form_runner::Effect::Make {
+            kind: full(&fountain),
+            into: skills::form_runner::Place::Hand,
+            set: Vec::new(),
+        },
+    )
+    .expect("made");
+    let made = out
+        .into_iter()
+        .flat_map(|(_, _, body)| match body {
+            replica::effects::Body::Changes(cs) => cs,
+            _ => Vec::new(),
+        })
+        .find_map(|c| match c.change {
+            replica::effects::Change::Create { fields, .. } => Some(fields),
+            _ => None,
+        })
+        .expect("a create");
+    assert_eq!(
+        made.get(&28).and_then(Timed::from_value),
+        Some(Timed {
+            value: 2_000_000,
+            per_s: -10,
+            set_us: now
+        }),
+        "the fountain's level, full and running down from the make"
+    );
+}
+
+/// #7748: a Soul puts two cloths on one line whose slot names three places and hangs what it holds: they stand at its
+/// first two places, apart, each turned a quarter about its width (its depth down) and hung below its place (the world's one choice,
+/// `ground::scene::slot_spot`); with every place taken the next put is refused `slot-occupied`.
+#[test]
+fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
+    use crate::forms::amounts::{Cx, View};
+    use replica::effects::{Body, Cause, Effect, Envelope, Rest, TransferRec};
+    use skills::form_runner::{Effect as Bound, Of};
+    let mut w = W::new();
+    let (_, cloth) = w
+        .define(
+            1,
+            r#"{"format":"souls-entry/1","kind":"gene:cloth","owner":"thing"}"#,
+        )
+        .expect("a cloth");
+    let room = w.room;
+    let mm = |v: i64| match u64::try_from(v) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(v.unsigned_abs() - 1),
+    };
+    // Slot 1 at 1.5 m holds two, hangs what it holds by its depth 150 mm below its places, which are 1794 mm up,
+    // 1200 mm apart.
+    let line = Value::Array(vec![Value::Array(
+        [1, 0, 1500, 0, 0, 2, 150, 0, -600, 1794, 0, 600, 1794, 0]
+            .map(mm)
+            .to_vec(),
+    )]);
+    let names = w
+        .edit(vec![
+            place(
+                1,
+                &full(&cloth),
+                Ref::Node(room),
+                BTreeMap::from([(13, line)]),
+            ),
+            place(2, &full(&cloth), Ref::Node(room), BTreeMap::new()),
+            place(3, &full(&cloth), Ref::Node(room), BTreeMap::new()),
+            place(4, &full(&cloth), Ref::Node(room), BTreeMap::new()),
+        ])
+        .expect("placed");
+    let rope = names[&1];
+    let limits = crate::forms::amounts::Limits::default();
+    let mut minter = Minter::new(Scope([0x3b; 16]));
+    // What is written this tick, as the world's view of it reads it (`View::out`).
+    let written = |out: &[crate::slots::Entry]| -> Vec<Effect> {
+        out.iter()
+            .map(|(node, audience, body)| Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: *audience,
+                    node: *node,
+                },
+                body: body.clone(),
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect()
+    };
+    let put = |thing: Id, out: &[Effect], minter: &mut Minter| {
+        let cx = Cx {
+            view: View {
+                tree: w.live.tree(),
+                out,
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&w.header),
+            body: room,
+            soul: room,
+            hands: &[],
+            controller: &crate::controller::Controller::new(),
+            node: rope,
+            reserved: &[],
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
+        };
+        cx.entries(
+            minter,
+            &Bound::Put {
+                what: Of::Node(thing),
+                slot: 1,
+                on: None,
+            },
+        )
+    };
+    let landed = |out: &[crate::slots::Entry]| {
+        out.iter()
+            .find_map(|e| match &e.2 {
+                Body::Transfer(TransferRec::Leave { pose, .. }) => Some(*pose),
+                _ => None,
+            })
+            .expect("a leave")
+    };
+    let mut out = put(names[&2], &[], &mut minter).expect("the first on the line");
+    let first = landed(&out);
+    out.extend(put(names[&3], &written(&out), &mut minter).expect("the second on the line"));
+    let second = landed(&out[2..]);
+    assert_eq!(first.position, Vec3::new(-600_000, 144_000, 0));
+    assert_eq!(second.position, Vec3::new(600_000, 144_000, 0));
+    let hung = first
+        .orientation
+        .rotate(Vec3::new(0, 0, 150_000))
+        .expect("turned");
+    assert!(hung.y.abs() > 149_000 && hung.z.abs() < 1_000, "{hung:?}");
+    let no = put(names[&4], &written(&out), &mut minter).expect_err("every place taken");
+    assert_eq!(no.name, "slot-occupied", "{}", no.detail);
+    // A holder a creator stood at a spot of its own counts too: with the first at a place and the second elsewhere in
+    // the slot, the line holds as many as it has places, and the next put is refused, never put at the free place.
+    let mut elsewhere = out[..2].to_vec();
+    elsewhere.extend(out[2..].iter().cloned().map(|(n, a, b)| match b {
+        Body::Transfer(TransferRec::Leave {
+            transfer,
+            node,
+            lineage,
+            zone,
+            pose,
+        }) => (
+            n,
+            a,
+            Body::Transfer(TransferRec::Leave {
+                transfer,
+                node,
+                lineage,
+                zone,
+                pose: replica::pose::Pose {
+                    position: Vec3::new(5_000, 0, 0),
+                    ..pose
+                },
+            }),
+        ),
+        other => (n, a, other),
+    }));
+    let full = put(names[&4], &written(&elsewhere), &mut minter).expect_err("as many as places");
+    assert_eq!(full.name, "slot-occupied", "{}", full.detail);
 }

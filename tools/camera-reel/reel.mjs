@@ -27,6 +27,17 @@ export function selectScenes(cat, { scene = null, set = null } = {}) {
 /** Named camera variants: the query string each one's page is opened with. `old` is the old Follow behind its flag
  *  (`camera=old`); `new` the page as it is, whose default is the new Follow (C13). Any other variant is given inline as `name=query` (`--variants old,wide=camera=new&shot=wide`). */
 export const VARIANTS = { old: 'camera=old', new: '' };
+/** #5389: `--hand`, the viewer's hand at fixed times on every page of a take: `<s>:drag:<dx>,<dy>` (a left-button
+ *  drag from the middle of the frame, by that many pixels) and `<s>:wheel:<dy>` (the wheel, in steps of 100), joined
+ *  by `;`. → [{at, kind, by}] in time order. */
+export function parseHand(text = '') {
+  return String(text).split(';').map((x) => x.trim()).filter(Boolean).map((x) => {
+    const m = /^(\d+(?:\.\d+)?):(drag|wheel):(-?\d+(?:\.\d+)?)(?:,(-?\d+(?:\.\d+)?))?$/.exec(x);
+    if (!m || (m[2] === 'drag') !== (m[4] !== undefined)) throw Error(`--hand ${x}: <s>:drag:<dx>,<dy> or <s>:wheel:<dy>`);
+    return { at: +m[1], kind: m[2], by: m[2] === 'drag' ? [+m[3], +m[4]] : +m[3] };
+  }).sort((a, b) => a.at - b.at);
+}
+
 export function parseVariants(text = 'old,new') {
   const out = String(text).split(',').filter(Boolean).map((v) => {
     const i = v.indexOf('=');
@@ -67,6 +78,13 @@ export function findKey(value, key) {
 /** "takes off in N s" in a boarding answer → N, or null. */
 export function takeoffIn(answer) {
   const m = /takes off in (\d+(?:\.\d+)?) ?s/.exec(JSON.stringify(answer ?? ''));
+  return m ? Number(m[1]) : null;
+}
+
+/** A boarding refused `boarding-frame-away` names when the ride is back at its stop ("back at its stop at … us, in N s")
+ *  → N, or null. */
+export function backIn(answer) {
+  const m = /back at its stop[^"]*?in (\d+(?:\.\d+)?) ?s/.exec(JSON.stringify(answer ?? ''));
   return m ? Number(m[1]) : null;
 }
 
@@ -229,10 +247,10 @@ export function pickList(files, fps = 25) {
 const ENC = ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20', '-movflags', '+faststart', '-an'];
 const ENC_FAST = ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', '-crf', '17', '-an'];
 
-/** One take's picked frames (an ffconcat list, pickList) as a clip at 25 frames a second (encoded fast: the side-by-side
- *  and the sheets are made from it). */
-export const pickArgs = (list, out) => ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list,
-  '-vf', 'fps=25,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1', ...ENC_FAST, out];
+/** One take's picked frames (an ffconcat list, pickList) as a clip at `fps` frames a second, 25 unless run.mjs `--fps`
+ *  says (encoded fast: the side-by-side and the sheets are made from it). */
+export const pickArgs = (list, out, fps = 25) => ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list,
+  '-vf', `fps=${fps},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1`, ...ENC_FAST, out];
 
 /** Aligned takes of one scene side by side, in the order given (left to right), each with its variant's chip at the
  *  top left and the scene's timecode at the bottom left (labels.mjs: `chips` one image per take, `glyphs` the strip,

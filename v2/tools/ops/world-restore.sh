@@ -15,8 +15,8 @@
 #                 /usr/local/lib/souls/worldd), which must be the build the directory pins for it: the restore says
 #                 that build, and this refuses when they differ, naming <data root>/builds/<pinned>/worldd (a fork's
 #                 `boot` and `header` are its pinned build's).
-#   an imported world (Eden, not in the list): --instance and --support, a seed of the same facts on its build (what
-#                 the release's reseed makes), with its `generation` file when the world has one.
+#   an imported world (Eden, not in the list): --instance and --support, a seed on its build of the facts.json the
+#                 bucket holds (#7797; restore.md step 5), with its `generation` file when the world has one.
 #   --store       the world's store, else $WORLDD_STORE or $DIRECTORY_STORE_URL; a read-only key is enough.
 #   --ops         the release's `ops` (not in the install bundle): default this checkout's v2/target/release/ops,
 #                 from `cargo build -p ops --release` at the release's commit.

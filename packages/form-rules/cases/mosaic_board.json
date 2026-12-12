@@ -1,0 +1,252 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:mosaic_board (#6217): put a held tile on a free cell; take one off with a hand free.",
+ "cases": [
+  {
+   "name": "mosaic_board_put_on_a_held_tile",
+   "act": {
+    "this": "m1",
+    "form": "put_on",
+    "args": {
+     "thing": "t1",
+     "place": "cell_a2"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "m1": {
+      "kind": "eden:mosaic_board",
+      "slots": {
+       "cell_a2": []
+      }
+     },
+     "t1": {
+      "kind": "eden:mosaic_tile"
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "mosaic_board_put_on_a_tile_not_in_hand_is_refused",
+   "act": {
+    "this": "m1",
+    "form": "put_on",
+    "args": {
+     "thing": "t1",
+     "place": "cell_a2"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "m1": {
+      "kind": "eden:mosaic_board",
+      "slots": {
+       "cell_a2": []
+      }
+     },
+     "t1": {
+      "kind": "eden:mosaic_tile"
+     },
+     "t2": {
+      "kind": "eden:mosaic_tile"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "t2"
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_held",
+    "need": 0
+   }
+  },
+  {
+   "name": "mosaic_board_put_on_holding_no_tile_is_refused",
+   "act": {
+    "this": "m1",
+    "form": "put_on",
+    "args": {
+     "thing": "c1",
+     "place": "cell_a2"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "m1": {
+      "kind": "eden:mosaic_board",
+      "slots": {
+       "cell_a2": []
+      }
+     },
+     "c1": {
+      "kind": "eden:cup"
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_holding_kind",
+    "need": 1
+   }
+  },
+  {
+   "name": "mosaic_board_put_on_a_taken_cell_is_refused",
+   "act": {
+    "this": "m1",
+    "form": "put_on",
+    "args": {
+     "thing": "t1",
+     "place": "cell_a2"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "m1": {
+      "kind": "eden:mosaic_board",
+      "slots": {
+       "cell_a2": [
+        "t2"
+       ]
+      }
+     },
+     "t1": {
+      "kind": "eden:mosaic_tile"
+     },
+     "t2": {
+      "kind": "eden:mosaic_tile"
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "slot_taken",
+    "need": 2
+   }
+  },
+  {
+   "name": "mosaic_board_take_off_with_a_hand_free",
+   "act": {
+    "this": "m1",
+    "form": "take_off",
+    "args": {
+     "thing": "t2"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "m1": {
+      "kind": "eden:mosaic_board",
+      "slots": {
+       "cell_a2": [
+        "t2"
+       ]
+      }
+     },
+     "t2": {
+      "kind": "eden:mosaic_tile"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "mosaic_board_take_off_with_both_hands_full_is_refused",
+   "act": {
+    "this": "m1",
+    "form": "take_off",
+    "args": {
+     "thing": "t2"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "m1": {
+      "kind": "eden:mosaic_board",
+      "slots": {
+       "cell_a2": [
+        "t2"
+       ]
+      }
+     },
+     "t2": {
+      "kind": "eden:mosaic_tile"
+     },
+     "c1": {
+      "kind": "eden:cup"
+     },
+     "c2": {
+      "kind": "eden:cup"
+     },
+     "b1": {
+      "hands": {
+       "left": "c1",
+       "right": "c2"
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "no_free_hand",
+    "need": 0
+   }
+  }
+ ]
+}

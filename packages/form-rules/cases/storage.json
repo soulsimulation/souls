@@ -893,6 +893,109 @@
       }
     },
     {
+      "name": "bookcase_read_every_need_met",
+      "act": {
+        "this": "x1",
+        "form": "read"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:bookcase"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "bookcase_read_none_left",
+      "act": {
+        "this": "x1",
+        "form": "read"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:bookcase",
+            "fields": {
+              "books": 0
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "bookcase_read_hands_full",
+      "act": {
+        "this": "x1",
+        "form": "read"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:bookcase"
+          },
+          "b1": {
+            "hands": {
+              "left": "p1",
+              "right": "p2"
+            }
+          },
+          "p1": {
+            "kind": "eden:apple"
+          },
+          "p2": {
+            "kind": "eden:apple"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 1,
+        "fix": {
+          "step": "put"
+        }
+      }
+    },
+    {
       "name": "bookcase_straighten_every_need_met",
       "act": {
         "this": "x1",
@@ -1923,6 +2026,169 @@
         "actor": "b1",
         "nodes": {
           "x1": {
+            "kind": "eden:crate",
+            "fields": {
+              "open": true
+            },
+            "links": {
+              "opener": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public",
+          "linked:opener"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "crate_take_none_left",
+      "act": {
+        "this": "x1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:crate",
+            "fields": {
+              "apples": 0,
+              "open": true
+            },
+            "links": {
+              "opener": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public",
+          "linked:opener"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1
+      }
+    },
+    {
+      "name": "crate_take_hands_full",
+      "act": {
+        "this": "x1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:crate",
+            "fields": {
+              "open": true
+            },
+            "links": {
+              "opener": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": "p1",
+              "right": "p2"
+            }
+          },
+          "p1": {
+            "kind": "eden:apple"
+          },
+          "p2": {
+            "kind": "eden:apple"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public",
+          "linked:opener"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 2,
+        "fix": {
+          "step": "put"
+        }
+      }
+    },
+    {
+      "name": "crate_take_lid_shut",
+      "act": {
+        "this": "x1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:crate"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0,
+        "fix": {
+          "form": "open"
+        },
+        "says": "lid_shut"
+      }
+    },
+    {
+      "name": "crate_open_its_lid",
+      "act": {
+        "this": "x1",
+        "form": "open"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
             "kind": "eden:crate"
           },
           "b1": {
@@ -1943,10 +2209,10 @@
       }
     },
     {
-      "name": "crate_take_none_left",
+      "name": "crate_open_already_open",
       "act": {
         "this": "x1",
-        "form": "take"
+        "form": "open"
       },
       "state": {
         "actor": "b1",
@@ -1954,7 +2220,12 @@
           "x1": {
             "kind": "eden:crate",
             "fields": {
-              "apples": 0
+              "open": true
+            },
+            "links": {
+              "opener": [
+                "b2"
+              ]
             }
           },
           "b1": {
@@ -1973,14 +2244,55 @@
       "expect": {
         "verdict": "no",
         "reason": "field_differs",
-        "need": 0
+        "need": 0,
+        "fix": {
+          "form": "close"
+        }
       }
     },
     {
-      "name": "crate_take_hands_full",
+      "name": "crate_close_its_lid",
       "act": {
         "this": "x1",
-        "form": "take"
+        "form": "close"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:crate",
+            "fields": {
+              "open": true
+            },
+            "links": {
+              "opener": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public",
+          "linked:opener"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "crate_close_already_shut",
+      "act": {
+        "this": "x1",
+        "form": "close"
       },
       "state": {
         "actor": "b1",
@@ -1990,15 +2302,9 @@
           },
           "b1": {
             "hands": {
-              "left": "p1",
-              "right": "p2"
+              "left": null,
+              "right": null
             }
-          },
-          "p1": {
-            "kind": "eden:apple"
-          },
-          "p2": {
-            "kind": "eden:apple"
           }
         }
       },
@@ -2009,10 +2315,10 @@
       },
       "expect": {
         "verdict": "no",
-        "reason": "no_free_hand",
-        "need": 1,
+        "reason": "field_differs",
+        "need": 0,
         "fix": {
-          "step": "put"
+          "form": "open"
         }
       }
     },
@@ -2258,6 +2564,75 @@
       },
       "expect": {
         "verdict": "yes"
+      }
+    },
+    {
+      "name": "book_take_every_need_met",
+      "act": {
+        "this": "x1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:book"
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "book_take_no_free_hand",
+      "act": {
+        "this": "x1",
+        "form": "take"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "x1": {
+            "kind": "eden:book"
+          },
+          "h1": {
+            "kind": "eden:apple"
+          },
+          "h2": {
+            "kind": "eden:apple"
+          },
+          "b1": {
+            "hands": {
+              "left": "h1",
+              "right": "h2"
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "no_free_hand",
+        "need": 0,
+        "fix": {
+          "step": "put"
+        }
       }
     },
     {

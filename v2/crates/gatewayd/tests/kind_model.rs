@@ -208,7 +208,17 @@ async fn world_with(
     dir: &std::path::Path,
     with: impl FnOnce(Uploads) -> Uploads,
 ) -> (Ws, Actor, Id, String, Token) {
-    let built = toggles::World::build(1, 0, 0);
+    world_rooms(tag, dir, 1, with).await
+}
+
+/// [`world_with`] with `rooms` rooms at the root.
+async fn world_rooms(
+    tag: &str,
+    dir: &std::path::Path,
+    rooms: usize,
+    with: impl FnOnce(Uploads) -> Uploads,
+) -> (Ws, Actor, Id, String, Token) {
+    let built = toggles::World::build(rooms, 0, 0);
     let root = built
         .replica
         .tree()
@@ -233,7 +243,7 @@ async fn world_with(
         cfg,
     )
     .unwrap();
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gw-i2-{tag}.sock"));
+    let path = std::env::temp_dir().join(format!("gw-i2-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
     let door = world.door();
@@ -362,6 +372,33 @@ async fn i2_a_kind_naming_an_allowed_upload_passes_and_the_world_defines_it() {
     .await;
     assert_eq!((got.kind, got.reason.as_str()), (1, ""), "defined: {got:?}");
     assert!(got.version > 0, "the world committed it: {got:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #7165: with more than `replica::tree::CHUNK` things at the world's root, its child list is chunked; the gateway
+/// still finds the kind naming an upload among them (it reads through the chunk records), so removing that upload is
+/// refused `upload.in-use`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_named_by_a_kind_among_many_root_things_is_kept() {
+    let dir = uploads_dir("chunked-root");
+    let used = format!("1220{}", "cd".repeat(32));
+    std::fs::write(dir.join(&used), b"glTF the statue's model").unwrap();
+    let rooms = replica::tree::CHUNK + 6;
+    let (mut c, creator, root, base, token) = world_rooms("chunked-root", &dir, rooms, |u| u).await;
+    let got = send(
+        &mut c,
+        edit_intent(creator, 1, 0, &[define(root, &format!("upload:{used}"))]),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "the statue is defined: {got:?}");
+    let (status, kept) = http(&base, "DELETE", &format!("/v2/uploads/{used}"), &token, b"").await;
+    println!("removing the statue's model among {rooms} rooms: {status} {kept}");
+    assert_eq!(status, 409, "{kept}");
+    assert!(
+        kept.contains("\"refused\":\"upload.in-use\"") && kept.contains("i2:statue@"),
+        "{kept}"
+    );
+    assert!(dir.join(&used).is_file(), "kept");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

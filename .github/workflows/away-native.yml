@@ -46,6 +46,9 @@ jobs:
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" >> "$GITHUB_ENV"
       - name: Away on, a turn, an idle stretch, away off
         shell: bash
+        env:
+          # the pinned client release (v2/client/release.json; #7364), fetched by gh
+          GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
         run: node v2/tools/away-native/native.mjs --idle-minutes "$IDLE_MINUTES" --out "$RUNNER_TEMP/away-native-${{ runner.os }}.json"
       - name: Publication check
         if: always()

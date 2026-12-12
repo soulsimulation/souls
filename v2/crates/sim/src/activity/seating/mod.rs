@@ -9,7 +9,9 @@
 //! - **Taking** ([`Seating::take`]): from wherever the part is (a stand's slot, the ground, a bay's slot) into the
 //!   crew node's slot, in one commit: each joint at the part undone (written by the node that owns the link), the
 //!   crew's node set on the ground where the carry starts (moved off the part when the crew held it), and the part's
-//!   change of parent (T1's leave and arrive under one transfer id). Taking out of a bay is this, checked by B18.
+//!   change of parent (T1's leave and arrive under one transfer id). Taking out of a bay is this, checked by B18. A part
+//!   taken up from rest in no assembly records where it was (`carry::F_ORIGIN`, #5453), once; a put that lays it back
+//!   there clears it.
 //! - **Setting in** ([`Seating::set_in`]): at the slot, the crew's node is handed from its mover to a straight track
 //!   (T4, `v2/docs/pose.md` rule 8) at constant orientation, from where the carry ended to where the part is in its
 //!   slot. The part rides the node's slot all the way, so it has one motion owner at every moment (rule 7): the slot,
@@ -51,6 +53,7 @@ use replica::world_model::{Audience, End, show};
 
 use super::Activities;
 pub use super::carry::SLOT;
+use super::carry::{origin_laid, origin_taken};
 use crate::ground::HUMAN_RADIUS;
 use crate::ground::scene::stands_in_but;
 use crate::slots::hands::{Entry, in_slot};
@@ -271,6 +274,7 @@ impl Seating {
     /// `reach` µm: `crew.size`, `crew.over-most` (B19's bound, section 11), `slot.occupied`, `reach.too-high`, `site.occupied` (a body stands where the part would
     /// be, N19; `walking`, the crew's carriers who will walk beside the part on its set-in track, are left out until the
     /// track ends, #5067), then B18's on the seating as it would be committed. Not a way out: G2 judges that at the commit.
+    /// Every body is judged as a standard one ([`Seating::check_by`] judges each by its own radius).
     #[allow(clippy::too_many_arguments)]
     pub fn check(
         &self,
@@ -282,6 +286,34 @@ impl Seating {
         target: &Target,
         reach: i64,
         walking: &[Id],
+    ) -> R<()> {
+        self.check_by(
+            tree,
+            acts,
+            mint,
+            activity,
+            part,
+            target,
+            reach,
+            walking,
+            &|_| HUMAN_RADIUS,
+        )
+    }
+
+    /// [`Seating::check`], each body judged by its own `radius` (mm) where the part would be (#7566: its size class's,
+    /// as the walkers' map cuts round it and the commit's guard judges it).
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_by(
+        &self,
+        tree: &Tree,
+        acts: &Activities,
+        mint: &mut Minter,
+        activity: Id,
+        part: Id,
+        target: &Target,
+        reach: i64,
+        walking: &[Id],
+        radius: &dyn Fn(Id) -> i64,
     ) -> R<()> {
         let n = acts.members(activity).map_or(0, <[_]>::len);
         if n < CREW {
@@ -327,7 +359,7 @@ impl Seating {
             to,
             place,
             turn,
-            HUMAN_RADIUS,
+            radius,
             &body,
             walking,
         );
@@ -404,6 +436,18 @@ impl Seating {
             };
             let by = ends[usize::from(owner == End::Second)];
             out.push((by, a, changes(vec![Change::Unlink { link: e.link }])));
+        }
+        // #5453: a part taken up from rest, in no assembly and no crew's hands, records where it was, once.
+        let loose = tree
+            .node(ph)
+            .and_then(|n| n.parent())
+            .and_then(|p| tree.node(tree.handle(p)?))
+            .is_some_and(|p| {
+                let k = p.kind().as_str();
+                !self.structure.is_assembly(k) && !self.structure.is_crew(k)
+            });
+        if loose && let Some(c) = origin_taken(tree, part) {
+            out.push((part, a, changes(vec![c])));
         }
         let id = minted(mint)?;
         let into = Pose {
@@ -484,6 +528,10 @@ impl Seating {
             orientation: target.turn,
             support,
         };
+        // #5453: a part laid back where it came from is plain stock again.
+        if let Some(c) = origin_laid(tree, part, target.to, target.place, target.turn) {
+            out.push((part, a, changes(vec![c])));
+        }
         out.push((part, a, leave(&self.header, id, part, into)));
         out.push((target.to.node, a, arrive(id)));
         if !target.joins.is_empty() {

@@ -12,9 +12,9 @@ import { openLauncher } from './launcher.mjs';
 import { DIRECTORY_WORLD_ROUTES } from './cutover.mjs';
 import { testPort } from '../lib/test-port.ts';
 
-const SIX = ['/v1/worlds/handoff/offer', '/v1/worlds/handoff/cancel', '/v1/worlds/handoff/accept', '/v1/worlds/archive', '/v1/worlds/welcome', '/v1/worlds/visitors'];
+const ROUTES = ['/v1/worlds/handoff/offer', '/v1/worlds/handoff/cancel', '/v1/worlds/handoff/accept', '/v1/worlds/archive', '/v1/worlds/welcome', '/v1/worlds/visitors', '/v1/worlds/mine'];
 
-test('the directory\'s six world routes are relayed to it; any other method is 405; the world list and settings are not', async (t) => {
+test('the directory\'s world routes are relayed to it; any other method is 405; the world list and settings are not', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'launcher-directory-worlds-'));
   const templatesDir = join(dir, 'templates'), webDir = join(dir, 'web'); mkdirSync(templatesDir); mkdirSync(webDir);
   const asked = [];
@@ -33,8 +33,8 @@ test('the directory\'s six world routes are relayed to it; any other method is 4
     v2DirectoryUrl: `http://127.0.0.1:${directory.address().port}` });
   t.after(async () => { await L.close(); directory.close(); rmSync(dir, { recursive: true, force: true }); });
 
-  assert.deepEqual([...DIRECTORY_WORLD_ROUTES].sort(), [...SIX].sort(), 'cutover.mjs DIRECTORY_WORLD_ROUTES is the six');
-  for (const path of SIX) {
+  assert.deepEqual([...DIRECTORY_WORLD_ROUTES].sort(), [...ROUTES].sort(), 'cutover.mjs DIRECTORY_WORLD_ROUTES is these');
+  for (const path of ROUTES) {
     const sent = { world: 'eden', to: 'bob', path };
     const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer god-token' }, body: JSON.stringify(sent) });
     assert.equal(r.headers.get('x-souls-system'), 'v2', `${path}: says the new system answered`);
@@ -48,7 +48,7 @@ test('the directory\'s six world routes are relayed to it; any other method is 4
   assert.equal(asked.at(-1).authorization, null, 'no sign-in is added');
 
   const before = asked.length;
-  for (const path of SIX) {
+  for (const path of ROUTES) {
     const r = await fetch(base + path);
     assert.deepEqual({ status: r.status, body: await r.json() }, { status: 405, body: { refused: 'method' } }, `GET ${path}`);
   }

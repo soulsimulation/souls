@@ -47,10 +47,15 @@ export function cbor(buf) {
   return item();
 }
 
-/** The pointer's fields (replica::stream::Pointer). */
+/**
+ * The pointer's fields (replica::stream::Pointer), and the folder its parts are in: `g/<generation>/` for a public
+ * stream with a baseline (field 8), else the stream's own (as the driver's and the page's readers find them).
+ */
 export function readPointer(buf) {
   const m = cbor(buf);
-  return { newest: m.get(1), period: m.get(2), newestTo: m.get(4), anchorWorld: m.get(5), anchorWallMs: m.get(6) };
+  const g = m.get(8);
+  return { newest: m.get(1), period: m.get(2), newestTo: m.get(4), anchorWorld: m.get(5), anchorWallMs: m.get(6),
+    dir: g instanceof Uint8Array ? `g/${Buffer.from(g).toString('hex')}/` : '' };
 }
 
 /** One GET over `agent`; resolves with status, headers, body and the response's header bytes. */
@@ -103,7 +108,7 @@ async function run(bases, stream, ids, total, seconds) {
       const how = r.headers['x-cache'] ?? r.headers['cf-cache-status'] ?? r.headers['cdn-cache'] ?? 'none';
       out.cache[how] = (out.cache[how] ?? 0) + 1;
     };
-    let next = null;
+    let next = null, gen = null;
     let tick = Date.now() + Math.floor((id / total) * 1000);
     while (tick < end) {
       await new Promise((ok) => setTimeout(ok, Math.max(0, tick - Date.now())));
@@ -118,9 +123,10 @@ async function run(bases, stream, ids, total, seconds) {
         }
         const ptr = readPointer(p.body);
         if (ptr.newest === undefined) continue;
-        next ??= ptr.newest;
+        // A new generation's parts are numbered afresh: read on from its newest.
+        if (ptr.dir !== gen) [next, gen] = [ptr.newest, ptr.dir];
         for (; next <= ptr.newest && Date.now() < end; next++) {
-          const r = await at(String(next));
+          const r = await at(gen + String(next));
           out.partReads++;
           count(r);
           if (r.status !== 200) {
@@ -132,7 +138,7 @@ async function run(bases, stream, ids, total, seconds) {
           const etag = r.headers.etag?.replace(/^W\//, '').replaceAll('"', '');
           if (etag === undefined) out.noEtag++;
           else if (etag !== digest) out.badChecksum++;
-          const seen = (out.digests[next] ??= []);
+          const seen = (out.digests[gen + next] ??= []);
           if (!seen.includes(digest)) seen.push(digest);
           const part = cbor(r.body);
           const due = ptr.anchorWallMs + (part.get(3) - ptr.anchorWorld) / 1000;
@@ -176,10 +182,11 @@ export function summarise(parts, seconds) {
     for (const [k, v] of Object.entries(p.cache)) cache[k] = (cache[k] ?? 0) + v;
     errorSamples.push(...p.errorSamples);
   }
-  const numbers = Object.keys(digests).map(Number);
+  // Keyed by the part's folder and number (`g/<generation>/<n>`, or `<n>`).
+  const keys = Object.keys(digests);
   return {
     ...sum, seconds, errorSamples: errorSamples.slice(0, 5), cache,
-    partsSeen: numbers.length, partsWithTwoDigests: numbers.filter((n) => digests[n].length > 1).length,
+    partsSeen: keys.length, partsWithTwoDigests: keys.filter((k) => digests[k].length > 1).length,
     requestsPerReaderSecond: +((sum.pointerReads + sum.partReads) / sum.readers / seconds).toFixed(2),
     bytesPerReaderSecond: Math.round(sum.bytes / sum.readers / seconds),
     headerBytesPerResponse: Math.round(sum.headerBytes / Math.max(1, sum.responses)),

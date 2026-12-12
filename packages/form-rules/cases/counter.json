@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:counter: a counter. Anyone wipes it clean; a spill (clean false) is made by something else, a meal.",
+  "about": "eden:counter: a counter. Anyone wipes it clean; a spill (clean false) is made by something else, a meal. A counter keeps cups of coffee ready (#7264): a take makes one into a free hand from its stock of four, made again 600 s after the last take.",
   "cases": [
     {
       "name": "wipe_a_spill",
@@ -62,6 +62,10 @@
       "expect": {
         "verdict": "yes"
       }
-    }
+    },
+    {"name": "take_every_need_met", "act": {"this": "k1", "form": "take"}, "state": {"actor": "b1", "nodes": {"k1": {"kind": "eden:counter"}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
+    {"name": "take_when_no_cups_are_ready", "act": {"this": "k1", "form": "take"}, "state": {"actor": "b1", "nodes": {"k1": {"kind": "eden:counter", "fields": {"cups": 0}}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "cups", "found": 0, "wanted": {"at_least": 1}}, "fix": null, "says": "no_cups"}},
+    {"name": "take_hands_full", "act": {"this": "k1", "form": "take"}, "state": {"actor": "b1", "nodes": {"k1": {"kind": "eden:counter"}, "b1": {"hands": {"left": "x1", "right": "x2"}}, "x1": {"kind": "eden:cup_of_coffee"}, "x2": {"kind": "eden:cup_of_coffee"}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "no_free_hand", "need": 1, "detail": {}, "fix": {"step": "put"}}},
+    {"name": "restock_when_its_time_comes", "act": {"this": "k1", "form": "restock"}, "state": {"actor": "b1", "nodes": {"k1": {"kind": "eden:counter", "fields": {"cups": 1}}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}}
   ]
 }

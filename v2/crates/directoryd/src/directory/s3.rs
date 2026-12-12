@@ -58,7 +58,8 @@ enum Reads {
     Limit(u64),
 }
 
-/// One bucket of an S3-compatible store, and the prefix every key is put under.
+/// One bucket of an S3-compatible store, and the prefix every key is put under. A clone shares its agent's connections.
+#[derive(Clone)]
 pub struct S3 {
     agent: ureq::Agent,
     /// The largest object a read takes, and how a write waits for its answer.

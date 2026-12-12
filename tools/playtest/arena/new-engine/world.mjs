@@ -1,7 +1,7 @@
 // A playtest world on the new engine (0.135 P1): a committed template (`worlds/templates/*.json`) exported to facts by
 // `v2/tools/import-eden/export/export.ts --template`, seeded and served by `v2/tools/dev/run.sh --facts` (worldd,
 // gatewayd, directoryd with the dev sign-in, the origin and the front door, all on loopback). Nothing starts
-// apps/server. The old dev world (../provision.mjs) stays as it is until the old world is retired.
+// apps/server; arena/provision.mjs and tools/god-skill/dev-world.mjs start their worlds here (#7780).
 //
 //   startWorld({ template, dir, port, history }) → { kind: 'v2', base, page, world, directory, gateway, dir, pid, facts }
 //   stopWorld(world) stops run.sh, which stops everything it started.
@@ -16,6 +16,8 @@ import { sleep } from '../../lib/clock.mjs';
 
 export const RUN_SH = join(REPO_ROOT, 'v2/tools/dev/run.sh');
 const EXPORT = join(REPO_ROOT, 'v2/tools/import-eden/export/export.ts');
+/** The engine a world started here runs, as a playtest's world.json and report name it (#7780). */
+export const ENGINE = 'new engine (v2: worldd, gatewayd and directoryd from v2/tools/dev/run.sh)';
 /** run.sh serves its one world under this name (`/w/dev/`). */
 export const WORLD = 'dev';
 

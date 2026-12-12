@@ -19,7 +19,8 @@ import {BODY_UPLOAD_POLICY,UploadRejected} from '../../moderation/validate.ts';
 import {randomInt,createHash} from 'node:crypto';
 import {siteRequestOk} from '../../travel/travel.ts';
 import {refuseWhenDiskLow} from '../../load/disk-headroom.ts';
-import {lookRequest,resolveLook,legacyPreset,LookError,HUMANOID_PARAMS,HUMANOID_REF,OUTFITS} from '../../../../web/src/humanoid/look.ts';
+import {resolveLook, legacyPreset, LookError, HUMANOID_PARAMS, HUMANOID_REF, OUTFITS} from '../../../../web/src/humanoid/look.ts';
+import {lookRequest} from '../../../../web/src/humanoid/look-seeded.ts';
 
 export const BODY_PRESETS=[{id:'humanoid',name:'Humanoid',body:null},PIP_PRESET,...FLOATER_MODELS.map(m=>{
   // Trusted flat aliases retain the same shipped bytes; placement roles stay in the world catalog.

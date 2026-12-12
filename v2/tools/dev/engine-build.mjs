@@ -18,7 +18,7 @@
 // Prints JSON {key, shared, bin, pkg, built}; --key only the key; --env `V2_BIN=<dir>` and `V2_REPLICA_PKG=<dir>` lines
 // (run.sh reads them). In CI (CI set) nothing here runs: CI builds as it always has.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,19 +32,27 @@ export const SCCACHE_SIZE = '20G';
 const git = (cwd, args, env = {}) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const say = (line) => process.stderr.write(`engine-build: ${line}\n`);
 
-/** The engine version of `checkout` as it is on disk: v2/'s tree hash and content/'s, from a scratch index (the
- *  checkout's own index is never written; untracked files count, ignored ones do not). */
-export function engineKey(checkout = HERE_CHECKOUT) {
+/** The trees of `checkout`'s v2/ and content/ as they are on disk, from a scratch index (the checkout's own index is
+ *  never written; untracked files count, ignored ones do not). The trees are written to the repository's objects. */
+export function engineTrees(checkout = HERE_CHECKOUT) {
   const index = join(tmpdir(), `engine-key-${process.pid}-${Date.now()}.index`);
   try {
     const real = resolve(checkout, git(checkout, ['rev-parse', '--git-path', 'index']));
-    if (existsSync(real)) copyFileSync(real, index);
+    if (existsSync(real)) {
+      const { atime, mtime } = statSync(real);
+      copyFileSync(real, index);
+      // Git rechecks files at least as new as its index. A newer scratch timestamp hides same-second edits.
+      utimesSync(index, atime, mtime);
+    }
     const env = { GIT_INDEX_FILE: index };
     git(checkout, ['add', '-A', '--', 'v2', 'content'], env);
-    const v2 = git(checkout, ['write-tree', '--prefix=v2/'], env), content = git(checkout, ['write-tree', '--prefix=content/'], env);
-    return `${v2}-${content.slice(0, 12)}`;
+    return { v2: git(checkout, ['write-tree', '--prefix=v2/'], env), content: git(checkout, ['write-tree', '--prefix=content/'], env) };
   } finally { rmSync(index, { force: true }); }
 }
+
+/** The engine version of `checkout` as it is on disk: v2/'s tree hash and content/'s. */
+export const keyOf = (trees) => `${trees.v2}-${trees.content.slice(0, 12)}`;
+export const engineKey = (checkout = HERE_CHECKOUT) => keyOf(engineTrees(checkout));
 
 /** The machine's shared folder: SOULS_ENGINE_BUILDS, else .local/engine-builds beside the main checkout. */
 export function sharedRoot(checkout = HERE_CHECKOUT) {
@@ -73,6 +81,40 @@ const clone = (from, to) => { rmSync(to, { force: true }); copyFileSync(from, to
 
 /** This checkout's Cargo target: CARGO_TARGET_DIR, else v2/target. */
 export const targetOf = (checkout = HERE_CHECKOUT) => process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(checkout, 'v2/target');
+
+/** Where cargo keeps this target's fingerprints: CARGO_BUILD_BUILD_DIR, else the target itself. */
+export const buildDirOf = (target) => process.env.CARGO_BUILD_BUILD_DIR ? resolve(process.env.CARGO_BUILD_BUILD_DIR) : target;
+
+/** #7626: cargo judges a workspace file by its time alone, so a file whose content changed while its time stayed at or
+ *  before the last build (put back by `mv`, `cp -p`, a tar or rsync that keeps times, a tool that restores a saved copy)
+ *  looks built, and cargo keeps the program it built from the old content, which a publish would then share under the
+ *  new content's key. So the build folder records the trees it was last compiled from (`engine-build.compiled`), and
+ *  before a compile every file whose content differs from them is given the time now: cargo rebuilds exactly what
+ *  changed, and nothing else. A build folder with fingerprints and no record (or a record whose trees git no longer
+ *  has) has all of v2/ and content/ marked once; sccache makes that rebuild cheap. Returns the files marked. */
+export function markChanged(checkout, buildDir, trees) {
+  const stamp = join(buildDir, 'engine-build.compiled');
+  let last = null;
+  try { last = JSON.parse(readFileSync(stamp, 'utf8')); } catch { /* none yet */ }
+  if (last?.v2 === trees.v2 && last?.content === trees.content) return [];
+  const list = (args) => git(checkout, args).split('\n').filter(Boolean);
+  let files = null;
+  if (last?.v2 && last?.content) {
+    try {
+      files = [...list(['diff-tree', '-r', '--name-only', last.v2, trees.v2]).map((f) => `v2/${f}`),
+        ...list(['diff-tree', '-r', '--name-only', last.content, trees.content]).map((f) => `content/${f}`)];
+    } catch { files = null; }   // a tree git no longer has: as if there were no record
+  }
+  if (files === null) {
+    if (!existsSync(join(buildDir, 'release'))) return [];   // nothing built here yet: cargo builds it all anyway
+    say(`${buildDir} has no record of what it was built from: every v2/ and content/ file is marked changed once`);
+    files = [...list(['ls-tree', '-r', '--name-only', trees.v2]).map((f) => `v2/${f}`), ...list(['ls-tree', '-r', '--name-only', trees.content]).map((f) => `content/${f}`)];
+  }
+  const now = new Date(), marked = [];
+  for (const f of files) { try { utimesSync(join(checkout, f), now, now); marked.push(f); } catch { /* removed since */ } }
+  return marked;
+}
+const recordCompiled = (buildDir, trees) => { mkdirSync(buildDir, { recursive: true }); writeFileSync(join(buildDir, 'engine-build.compiled'), JSON.stringify(trees) + '\n'); };
 
 /** What old-page.mjs's releaseBin and run.sh built before #5500, in `target`, unchanged. */
 function build(checkout, target, env) {
@@ -134,7 +176,7 @@ function ownTarget(checkout, target) {
  *  → {key, shared: its folder, bin: target/release, pkg: target/wasm-load/pkg, built: true when this call compiled} */
 export function engineBuild({ checkout = HERE_CHECKOUT, waitMs = 2 * 3600_000, compile = build } = {}) {
   checkout = resolve(checkout);
-  const key = engineKey(checkout), root = sharedRoot(checkout), dir = join(root, key), target = targetOf(checkout);
+  const trees = engineTrees(checkout), key = keyOf(trees), root = sharedRoot(checkout), dir = join(root, key), target = targetOf(checkout);
   const answer = (built) => ({ key, shared: dir, bin: join(target, 'release'), pkg: join(target, 'wasm-load/pkg'), built });
   mkdirSync(root, { recursive: true });
   const lock = join(root, `${key}.lock`);
@@ -153,7 +195,11 @@ export function engineBuild({ checkout = HERE_CHECKOUT, waitMs = 2 * 3600_000, c
       if (complete(dir)) break;
       say(`no shared build of this engine version (${key.slice(0, 12)}): building it once, in ${target}`);
       ownTarget(checkout, target);
+      const marked = markChanged(checkout, buildDirOf(target), trees);
+      if (marked.length) say(`${marked.length} file(s) changed since this target's last build: marked for cargo`);
       compile(checkout, target, sccacheEnv(root));
+      // what cargo compiled: these trees, and any file changed during the build is newer than the build to cargo
+      recordCompiled(buildDirOf(target), trees);
       // a checkout edited during the build is not the version it was asked for: that build is not shared
       if (engineKey(checkout) !== key) { say('v2/ or content/ changed during the build: kept in this checkout, not shared'); return answer(true); }
       publish(root, key, target);

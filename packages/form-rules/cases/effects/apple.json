@@ -177,6 +177,7 @@
       "after": {
         "x1": null
       }
-    }
-  ]
+    },
+  {"name": "apple_take_into_the_hand", "state": {"actor": "b1", "nodes": {"room": {"loose": ["b1", "x1"]}, "x1": {"kind": "eden:apple"}, "b1": {"hands": {"left": null, "right": null}}}}, "do": [{"act": {"this": "x1", "form": "take"}, "receipt": "rt1", "expect": {"verdict": "yes", "changes": [{"change": "reparent", "node": "x1", "to": {"node": "b1", "hand": "left"}}], "events": [{"event": "eden:taken", "node": "x1", "changes": [0]}]}}]}
+ ]
 }

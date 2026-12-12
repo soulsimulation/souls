@@ -1,6 +1,6 @@
 // node --test v2/web/src/panel/prayers.test.ts: the panel's prayers (G11, #3335). It lists the waiting ones and answers
 // one on the creator's socket, as the creator's agent does, and refuses an answer over 4,000 characters by name before
-// anything is sent. The whole path to the Soul is v2/client/src/daemon/pray.test.mjs.
+// anything is sent. The whole path to the Soul is soul's src/daemon/pray.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ANSWER_MOST, EVERY_MS, Prayers, prayerRefusal, type Prayer } from './prayers.ts';

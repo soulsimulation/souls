@@ -2,7 +2,7 @@
 # Places a seeded world on this machine (Engine v2 C1, #3365): `worldd seed` made the folder; this puts it where
 # `supervisor launch <name>` finds it and writes what its two units read. Runbook: v2/docs/runbook/install.md.
 #
-#   bash place-world.sh <seeded folder> --port <gateway port> [--build <hex>] [--start]
+#   bash place-world.sh <seeded folder> --port <gateway port> [--build <hex>] [--sleep] [--start]
 #   (W3b's placement adds --configuration-only --instance --creator --directory, and --folder-store when the
 #   directory's store is its folder rather than a bucket; a world.json naming a creator gets the creator's exchange,
 #   --creator <it> --directory <--directory, else 127.0.0.1:7310> --creator-authority-required, either way)
@@ -23,6 +23,10 @@
 #                                                 and last its kept inbox (--inbox-dir <folder>/inbox, #6535): words
 #                                                 said to a Soul whose owner's agent is away, kept for it to read later
 #   /etc/systemd/system/worldd@<name>.service.d/place.conf   WORLDD_SOCKET, the socket worldd serve binds
+#   /etc/systemd/system/worldd@<name>.service.d/60-sleep.conf   with --sleep (#6586) only: SOULS_SLEEP=1, the drop-in
+#                                                 `sleep-rollout.sh apply` writes, so the world sleeps from its first
+#                                                 quiet spell (its gateway always has --wake). Off again: remove the
+#                                                 file and restart the world (sleep-rollout.sh undo needs its own backup)
 #   /etc/systemd/system/multi-user.target.wants/{worldd,souls-gateway}@<name>.service   the instances, enabled
 #   /var/lib/souls/views/w/<name>/{views,history}  links the origin serves, so the page's ?world=<name> finds them
 # It refuses, changing nothing, when the world is already placed. With --start (as root, PLACE_ROOT unset) it runs
@@ -38,7 +42,7 @@ die() {
 
 R=${PLACE_ROOT:-}
 SRC='' NAME='' CREATOR='' PORT='' BUILD=unpinned START=0 RESUME=0 DIRECTORY=''
-DATA_ONLY=0 CONFIG_ONLY=0 FOLDER_STORE=0
+DATA_ONLY=0 CONFIG_ONLY=0 FOLDER_STORE=0 SLEEP=0
 if [ "${1:-}" = --configuration-only ]; then CONFIG_ONLY=1; shift
 else SRC=${1:-}; [ -n "$SRC" ] || die "a seeded folder is needed"; shift; fi
 while [ $# -gt 0 ]; do
@@ -52,12 +56,20 @@ while [ $# -gt 0 ]; do
     --creator) CREATOR=$2; shift 2 ;;
     --directory) DIRECTORY=$2; shift 2 ;;
     --folder-store) FOLDER_STORE=1; shift ;;
+    --sleep) SLEEP=1; shift ;;
     *) die "unknown argument $1" ;;
   esac
 done
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "--port <n> is needed"
 [[ "$BUILD" = unpinned || "$BUILD" =~ ^1220[0-9a-f]{64}$ ]] || die "--build is a pinned build hash"
-if [ -n "$DIRECTORY" ]; then [[ "$DIRECTORY" =~ ^(127\.0\.0\.1|localhost):[0-9]+$ ]] || die "--directory is the installed loopback directory"; fi
+# The directory: the installed one on loopback, or on another machine at its listed private address (#6539: the
+# machines list, `SOULS_MACHINES` for a stand-in), which answers only the listed machines.
+MACHINES=${SOULS_MACHINES:-$R/etc/souls/machines.json}
+listed() { [ -f "$MACHINES" ] && grep -Eq "\"address\": *\"${1//./\\.}\"" "$MACHINES"; }
+if [ -n "$DIRECTORY" ]; then
+  [[ "$DIRECTORY" =~ ^(127\.0\.0\.1|localhost):[0-9]+$ ]] || { [[ "$DIRECTORY" =~ ^([0-9.]+):[0-9]+$ ]] && listed "${BASH_REMATCH[1]}"; } \
+    || die "--directory is the installed loopback directory or a listed machine's address"
+fi
 [ "$CONFIG_ONLY" = 0 ] || [ "$DATA_ONLY" = 0 ] || die "placement modes conflict"
 [ "$DATA_ONLY" = 0 ] || [ "$START" = 0 ] || die "data placement does not start units"
 if [ "$CONFIG_ONLY" = 0 ]; then
@@ -74,6 +86,7 @@ SOCKET=$DATA/run/$NAME.sock
 ENV=/etc/souls/gateway-$NAME.env
 UNITS=/etc/systemd/system
 DROPIN=$UNITS/worldd@$NAME.service.d/place.conf
+SLEEP_DROPIN=$UNITS/worldd@$NAME.service.d/60-sleep.conf
 WANTS=$UNITS/multi-user.target.wants
 LINKS=$DATA/views/w/$NAME
 
@@ -101,9 +114,9 @@ if [ "$CONFIG_ONLY" = 0 ]; then
 fi
 if [ "$DATA_ONLY" = 0 ]; then
   # Configuration-only never reads or mutates DATA. Every identity above comes from the protected descriptor.
-  for p in "$ENV" "$DROPIN"; do
+  for p in "$ENV" "$DROPIN" "$SLEEP_DROPIN"; do
     [ ! -L "$R$p" ] || die "unit configuration path is a symlink"
-    if [ "$RESUME" = 0 ]; then [ ! -e "$R$p" ] || die "already placed: unit configuration exists"; fi
+    if [ "$RESUME" = 0 ] && [ "$p" != "$SLEEP_DROPIN" ]; then [ ! -e "$R$p" ] || die "already placed: unit configuration exists"; fi
   done
   mkdir -p "$R/etc/souls" "$R$(dirname "$DROPIN")" "$R$WANTS"
   EXCHANGE=''; STORE=''
@@ -133,10 +146,25 @@ if [ "$DATA_ONLY" = 0 ]; then
     if [ -z "$R" ] && getent group souls > /dev/null 2>&1; then chown root:souls "$k"; fi
     chmod 640 "$R$k"
   done
-  ENV_TEXT=$(printf 'GATEWAYD_ARGS=--listen 127.0.0.1:%s --world %s --tokens %s --build %s --receipts %s --entries %s --wake %s --world-name %s%s --view-key %s --uploads %s --mailbox %s --mailbox-key %s --inbox-dir %s' "$PORT" "$SOCKET" "$WORLD/tokens" "$BUILD" "$WORLD/receipts" "$WORLD/entries" "$DATA/worlds/alarms.sock" "$NAME" "$EXCHANGE" "$VIEW_KEY" "$WORLD/uploads" "${DIRECTORY:-127.0.0.1:7310}" "$MAILBOX_KEY" "$WORLD/inbox")
+  # --machines --machine (#7348): on a machine of a machines list that names others too (SOULS_MACHINE, this one's
+  # name), the gateway also listens on this machine's listed private address, where machine 1's front and relay reach
+  # it (#6540's route), and answers there only the listed machines. Last, so a world placed before keeps its file.
+  ON_MACHINES=
+  if [ -n "${SOULS_MACHINE:-}" ] && [ -f "$MACHINES" ] && [ "$(grep -Eo '"address": *"' "$MACHINES" | wc -l)" -gt 1 ]; then
+    [[ "$SOULS_MACHINE" =~ ^[A-Za-z0-9._-]+$ ]] && grep -Eq "\"${SOULS_MACHINE//./\\.}\": *\{" "$MACHINES" \
+      || die "this machine (SOULS_MACHINE) is not in the machines list"
+    ON_MACHINES=" --machines ${SOULS_MACHINES:-/etc/souls/machines.json} --machine $SOULS_MACHINE"
+  fi
+  ENV_TEXT=$(printf 'GATEWAYD_ARGS=--listen 127.0.0.1:%s --world %s --tokens %s --build %s --receipts %s --entries %s --wake %s --world-name %s%s --view-key %s --uploads %s --mailbox %s --mailbox-key %s --inbox-dir %s%s' "$PORT" "$SOCKET" "$WORLD/tokens" "$BUILD" "$WORLD/receipts" "$WORLD/entries" "$DATA/worlds/alarms.sock" "$NAME" "$EXCHANGE" "$VIEW_KEY" "$WORLD/uploads" "${DIRECTORY:-127.0.0.1:7310}" "$MAILBOX_KEY" "$WORLD/inbox" "$ON_MACHINES")
   DROP_TEXT=$(printf '# Written by place-world.sh (C1, #3365).\n[Service]\nEnvironment=WORLDD_SOCKET=%s%s' "$SOCKET" "$STORE")
   if [ -e "$R$ENV" ]; then [ "$(cat "$R$ENV")" = "$ENV_TEXT" ] || die "gateway configuration differs"; else printf '%s\n' "$ENV_TEXT" > "$R$ENV"; fi
   if [ -e "$R$DROPIN" ]; then [ "$(cat "$R$DROPIN")" = "$DROP_TEXT" ] || die "world configuration differs"; else printf '%s\n' "$DROP_TEXT" > "$R$DROPIN"; fi
+  # --sleep (#6586): before the first start, so the world sleeps from its first quiet spell. One already there (a
+  # resumed placement, or sleep-rollout.sh's) is kept; without --sleep none is written or removed.
+  if [ "$SLEEP" = 1 ] && [ ! -e "$R$SLEEP_DROPIN" ]; then
+    printf '# Written by place-world.sh --sleep (#6586), as sleep-rollout.sh apply writes it: the world sleeps when quiet.\n[Service]\nEnvironment=SOULS_SLEEP=1\n' > "$R$SLEEP_DROPIN"
+    chmod 644 "$R$SLEEP_DROPIN"
+  fi
   unit_link() { if [ -L "$2" ]; then [ "$(readlink "$2")" = "$1" ] || die "unit link differs"; elif [ -e "$2" ]; then die "unit link occupied"; else ln -s "$1" "$2"; fi; }
   unit_link "$UNITS/worldd@.service" "$R$WANTS/worldd@$NAME.service"
   unit_link "$UNITS/souls-gateway@.service" "$R$WANTS/souls-gateway@$NAME.service"

@@ -1,0 +1,217 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:picture_frame (#7202): a Soul with a hand free straightens a picture that hangs askew, or nudges a straight one askew; each refused the other way names the other. The same rule would straighten a crooked rug (floors).",
+ "cases": [
+  {
+   "name": "straighten_every_need_met",
+   "act": {
+    "this": "p1",
+    "form": "straighten"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:picture_frame",
+      "fields": {
+       "askew": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "straighten_already_straight_names_nudge",
+   "act": {
+    "this": "p1",
+    "form": "straighten"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:picture_frame"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "fix": {
+     "form": "nudge"
+    },
+    "says": "already_straight"
+   }
+  },
+  {
+   "name": "straighten_hands_full",
+   "act": {
+    "this": "p1",
+    "form": "straighten"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:picture_frame",
+      "fields": {
+       "askew": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "no_free_hand"
+   }
+  },
+  {
+   "name": "nudge_every_need_met",
+   "act": {
+    "this": "p1",
+    "form": "nudge"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:picture_frame"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "nudge_already_askew_names_straighten",
+   "act": {
+    "this": "p1",
+    "form": "nudge"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:picture_frame",
+      "fields": {
+       "askew": true
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "field_differs",
+    "fix": {
+     "form": "straighten"
+    },
+    "says": "already_askew"
+   }
+  },
+  {
+   "name": "nudge_hands_full",
+   "act": {
+    "this": "p1",
+    "form": "nudge"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:picture_frame"
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:bowl"
+     },
+     "x2": {
+      "kind": "eden:bowl"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "no_free_hand"
+   }
+  }
+ ]
+}

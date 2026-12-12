@@ -206,6 +206,206 @@
    }
   },
   {
+   "name": "bike_rack_park_stand_left_out",
+   "act": {
+    "this": "t1",
+    "form": "park",
+    "args": {
+     "bike": "k1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1",
+       "k1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:bike_rack"
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     },
+     "k1": {
+      "kind": "eden:bicycle"
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "bike_rack_park_every_stand_taken",
+   "act": {
+    "this": "t1",
+    "form": "park",
+    "args": {
+     "bike": "k1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1",
+       "k1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:bike_rack",
+      "slots": {
+       "stand_1": [
+        "k2"
+       ],
+       "stand_2": [
+        "k3"
+       ],
+       "stand_3": [
+        "k4"
+       ]
+      }
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     },
+     "k1": {
+      "kind": "eden:bicycle"
+     },
+     "k2": {
+      "kind": "eden:bicycle"
+     },
+     "k3": {
+      "kind": "eden:bicycle"
+     },
+     "k4": {
+      "kind": "eden:bicycle"
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "slot_taken",
+    "need": -1,
+    "detail": {
+     "node": "t1",
+     "arg": "stand",
+     "free": 0
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "bike_rack_park_nothing_named_no_bicycle_near",
+   "act": {
+    "this": "t1",
+    "form": "park",
+    "args": {}
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:bike_rack"
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "none_selected",
+    "need": -1,
+    "detail": {
+     "node": "t1",
+     "arg": "bike"
+    },
+    "fix": null
+   }
+  },
+  {
    "name": "bike_rack_take_out",
    "act": {
     "this": "t1",

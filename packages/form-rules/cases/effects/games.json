@@ -4,7 +4,7 @@
   "cases": [
     {
       "name": "chess_take_sides_begin_move_resign_leave",
-      "about": "Two Souls take the sides, begin, play one move each (the hatch's verdict is taken as yes: Engine v2 runs it), black resigns, a second game begins and white resigns, and both leave.",
+      "about": "Two Souls take the sides, begin, begin sets out the pieces, play one move each (the hatch's answer, its verdict and the pieces it writes, is the world's: here the moves only pass the turn), black resigns, a second game begins and white resigns, and both leave.",
       "state": {
         "actor": "b1",
         "nodes": {
@@ -58,20 +58,22 @@
               {"change": "set", "node": "c1", "field": "turn", "n": 28, "to": "white"},
               {"change": "set", "node": "c1", "field": "winner", "n": 30, "to": "none"},
               {"change": "set", "node": "c1", "field": "castling", "n": 32, "to": 15},
-              {"change": "set", "node": "c1", "field": "en_passant", "n": 33, "to": 64}
+              {"change": "set", "node": "c1", "field": "en_passant", "n": 33, "to": 64},
+              {"change": "set", "node": "c1", "field": "pieces", "n": 31, "to": [{"square": 0, "piece": 4}, {"square": 1, "piece": 2}, {"square": 2, "piece": 3}, {"square": 3, "piece": 5}, {"square": 4, "piece": 6}, {"square": 5, "piece": 3}, {"square": 6, "piece": 2}, {"square": 7, "piece": 4}, {"square": 8, "piece": 1}, {"square": 9, "piece": 1}, {"square": 10, "piece": 1}, {"square": 11, "piece": 1}, {"square": 12, "piece": 1}, {"square": 13, "piece": 1}, {"square": 14, "piece": 1}, {"square": 15, "piece": 1}, {"square": 48, "piece": 9}, {"square": 49, "piece": 9}, {"square": 50, "piece": 9}, {"square": 51, "piece": 9}, {"square": 52, "piece": 9}, {"square": 53, "piece": 9}, {"square": 54, "piece": 9}, {"square": 55, "piece": 9}, {"square": 56, "piece": 12}, {"square": 57, "piece": 10}, {"square": 58, "piece": 11}, {"square": 59, "piece": 13}, {"square": 60, "piece": 14}, {"square": 61, "piece": 11}, {"square": 62, "piece": 10}, {"square": 63, "piece": 12}]}
             ],
             "events": [
               {"event": "eden:game_began", "node": "c1", "changes": [0]},
               {"event": "eden:white_to_move", "node": "c1", "changes": [1]},
               {"event": "eden:no_winner_yet", "node": "c1", "changes": [2]},
               {"event": "eden:castling_restored", "node": "c1", "changes": [3]},
-              {"event": "eden:no_en_passant", "node": "c1", "changes": [4]}
+              {"event": "eden:no_en_passant", "node": "c1", "changes": [4]},
+              {"event": "eden:pieces_set_out", "node": "c1", "changes": [5]}
             ],
             "timers": []
           }
         },
         {
-          "act": {"this": "c1", "form": "move_white", "args": {"from": 12, "to": 28, "promotion": 5}},
+          "act": {"this": "c1", "form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}},
           "receipt": "rc4",
           "expect": {
             "verdict": "yes",
@@ -82,7 +84,7 @@
         },
         {
           "actor": "b2",
-          "act": {"this": "c1", "form": "move_black", "args": {"from": 52, "to": 36, "promotion": 5}},
+          "act": {"this": "c1", "form": "move_black", "args": {"from": 52, "to": 36, "promotion": 0}},
           "receipt": "rc5",
           "expect": {
             "verdict": "yes",
@@ -118,14 +120,16 @@
               {"change": "set", "node": "c1", "field": "turn", "n": 28, "to": "white"},
               {"change": "set", "node": "c1", "field": "winner", "n": 30, "to": "none"},
               {"change": "set", "node": "c1", "field": "castling", "n": 32, "to": 15},
-              {"change": "set", "node": "c1", "field": "en_passant", "n": 33, "to": 64}
+              {"change": "set", "node": "c1", "field": "en_passant", "n": 33, "to": 64},
+              {"change": "set", "node": "c1", "field": "pieces", "n": 31, "to": [{"square": 0, "piece": 4}, {"square": 1, "piece": 2}, {"square": 2, "piece": 3}, {"square": 3, "piece": 5}, {"square": 4, "piece": 6}, {"square": 5, "piece": 3}, {"square": 6, "piece": 2}, {"square": 7, "piece": 4}, {"square": 8, "piece": 1}, {"square": 9, "piece": 1}, {"square": 10, "piece": 1}, {"square": 11, "piece": 1}, {"square": 12, "piece": 1}, {"square": 13, "piece": 1}, {"square": 14, "piece": 1}, {"square": 15, "piece": 1}, {"square": 48, "piece": 9}, {"square": 49, "piece": 9}, {"square": 50, "piece": 9}, {"square": 51, "piece": 9}, {"square": 52, "piece": 9}, {"square": 53, "piece": 9}, {"square": 54, "piece": 9}, {"square": 55, "piece": 9}, {"square": 56, "piece": 12}, {"square": 57, "piece": 10}, {"square": 58, "piece": 11}, {"square": 59, "piece": 13}, {"square": 60, "piece": 14}, {"square": 61, "piece": 11}, {"square": 62, "piece": 10}, {"square": 63, "piece": 12}]}
             ],
             "events": [
               {"event": "eden:game_began", "node": "c1", "changes": [0]},
               {"event": "eden:white_to_move", "node": "c1", "changes": [1]},
               {"event": "eden:no_winner_yet", "node": "c1", "changes": [2]},
               {"event": "eden:castling_restored", "node": "c1", "changes": [3]},
-              {"event": "eden:no_en_passant", "node": "c1", "changes": [4]}
+              {"event": "eden:no_en_passant", "node": "c1", "changes": [4]},
+              {"event": "eden:pieces_set_out", "node": "c1", "changes": [5]}
             ],
             "timers": []
           }
@@ -186,7 +190,7 @@
           "kind": "eden:chess_table",
           "links": {"white": [], "black": []},
           "slots": {"white_seat": [], "black_seat": []},
-          "fields": {"phase": "resigned", "turn": "white", "winner": "black", "castling": 15, "en_passant": 64}
+          "fields": {"phase": "resigned", "turn": "white", "winner": "black", "castling": 15, "en_passant": 64, "pieces": [{"square": 0, "piece": 4}, {"square": 1, "piece": 2}, {"square": 2, "piece": 3}, {"square": 3, "piece": 5}, {"square": 4, "piece": 6}, {"square": 5, "piece": 3}, {"square": 6, "piece": 2}, {"square": 7, "piece": 4}, {"square": 8, "piece": 1}, {"square": 9, "piece": 1}, {"square": 10, "piece": 1}, {"square": 11, "piece": 1}, {"square": 12, "piece": 1}, {"square": 13, "piece": 1}, {"square": 14, "piece": 1}, {"square": 15, "piece": 1}, {"square": 48, "piece": 9}, {"square": 49, "piece": 9}, {"square": 50, "piece": 9}, {"square": 51, "piece": 9}, {"square": 52, "piece": 9}, {"square": 53, "piece": 9}, {"square": 54, "piece": 9}, {"square": 55, "piece": 9}, {"square": 56, "piece": 12}, {"square": 57, "piece": 10}, {"square": 58, "piece": 11}, {"square": 59, "piece": 13}, {"square": 60, "piece": 14}, {"square": 61, "piece": 11}, {"square": 62, "piece": 10}, {"square": 63, "piece": 12}]}
         }
       }
     },

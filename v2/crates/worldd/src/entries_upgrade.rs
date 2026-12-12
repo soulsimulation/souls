@@ -23,26 +23,35 @@
 //!   `boot` does not name as an added kind (`serve`'s fork check) and defines it in its history (`serve::added_kinds`).
 //!   The rehearsal below holds for it too, and any pin of its header the build would leave with no definition refuses
 //!   it (`entries.kind-unpaired`): a fork serves only under every pin its header holds.
-//! - A change is refused, by name, where the world's state may no longer fit it: a state field gone
+//! - A change is held, by name, where the world's state may no longer fit it: a state field gone
 //!   (`entries.state-removed`), given another number or type (`entries.state-retyped`), an enum value gone
 //!   (`entries.state-value-removed`), an int's range narrowed (`entries.state-narrowed`), a slot gone, renumbered or
 //!   admitting less (`entries.slot-removed`, `entries.slot-renumbered`, `entries.slot-narrowed`), a role gone
-//!   (`entries.role-removed`) or another owner (`entries.owner-changed`); and where the world, built from its facts
-//!   with the new entries under its own header (as a start builds it, [`crate::serve`]'s `adopt`), would not build
-//!   (`entries.build-refused`) or would leave a revision it pins of a changed or added kind with no definition
-//!   (`entries.kind-unpaired`). A world that keeps no header (seeded before K16) is refused `entries.header-missing`:
-//!   its start would rebuild the header and refuse the log.
+//!   (`entries.role-removed`) or another owner (`entries.owner-changed`). The world keeps its own entry of that kind,
+//!   so what holds it keeps its rules, and the release's other changes and added kinds are staged (#7412: one held
+//!   change kept fourteen new library kinds out of production Eden on 0.159).
+//! - A world is refused where, built from its facts with the staged entries under its own header (as a start builds
+//!   it, [`crate::serve`]'s `adopt`), it would not build (`entries.build-refused`) or would leave a revision it pins of
+//!   a changed or added kind with no definition (`entries.kind-unpaired`). A world that keeps no header (seeded before
+//!   K16) is refused `entries.header-missing`: its start would rebuild the header and refuse the log.
+//! - The code hatches' modules the release's changed and added entries name (`"hatch": {"module": "prov-1220<hex>"}`,
+//!   #3713) go with them (#7616): one the world's `hatches/` lacks is taken from the release's `.wasm` files by its hash, as
+//!   a seed ships them, and `stage` installs it there (`hatch <module>` in the log), so a world that takes a new entry
+//!   with a hatch can run it at its next start instead of refusing every act `hatch-module-missing`. A module named
+//!   that the release ships no file of that hash for, or whose file does not load, is refused by name
+//!   (`entries.hatch-unshipped`, `entries.hatch-refused`) and nothing is installed or staged.
 //! - One refusal and nothing of that world is staged. `plan` changes nothing. `stage` writes the world's whole
 //!   entries with the changes as `<world>/entries.next` (built beside it, then renamed in; owned as `entries/` is),
 //!   and never touches `entries/` itself: the release's `deploy` rehearses the new build on `entries.next` and swaps it
 //!   in between the pin and the restart (`supervisor::deploy::swap_entries`), so the build that reads the new entries
 //!   is the one that was checked with them. With nothing to change it removes a stale `entries.next`. Every line
 //!   printed is the log: `entries: <world>: change <kind> <old>..<new>`, with the entry's SHA-256 (first 12 hex)
-//!   before and after, `entries: <world>: add <kind> <new>`, or `refused: entries.<name>: <world>: <kind>: <why>`.
+//!   before and after, `entries: <world>: add <kind> <new>`, `kept: entries.<name>: <world>: <kind>: <why>` (a held
+//!   change, one line per reason), or `refused: entries.<name>: <world>: <why>`.
 //!
-//! Exits 0 when the world has changes (staged) or nothing to change, 3 when refused, 1 on an error.
+//! Exits 0 when the world has changes (staged), held ones only, or nothing to change, 3 when refused, 1 on an error.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
@@ -76,7 +85,10 @@ pub(crate) struct Plan {
     pub added: Vec<(String, Json)>,
     /// The release's entries a world's own entry of the same name (in its own namespace) overrides: not added.
     pub overridden: Vec<String>,
-    /// `entries.<name>: <kind>: <why>` each.
+    /// The world's own entries a release change of would not fit its state, each `entries.<name>: <kind>: <why>`:
+    /// kept as they are, the rest staged (#7412).
+    pub held: Vec<String>,
+    /// `entries.<name>: <kind>: <why>` each: nothing of the world is staged.
     pub refused: Vec<String>,
     /// A fork's entries the release has another revision of (#6802): its `boot` pins them, so they are kept as they are.
     pub pinned: Vec<String>,
@@ -84,6 +96,9 @@ pub(crate) struct Plan {
     pub in_header: Vec<String>,
     /// Why nothing was looked at: no entries.
     pub kept: Option<&'static str>,
+    /// The hatch modules the staged entries name that the world's `hatches/` lacks, each with the release's file of
+    /// its hash: installed by `stage` (#7616).
+    pub hatches: Vec<(String, PathBuf)>,
 }
 
 fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
@@ -314,7 +329,11 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
             // A fork's `boot` pins the entries it was made with: never changed, whatever the release holds (#6802).
             Some(_) if fork => p.pinned.push(kind.clone()),
             Some(new) => {
-                p.refused.extend(unfit(kind, old, new));
+                let why = unfit(kind, old, new);
+                if !why.is_empty() {
+                    p.held.extend(why);
+                    continue;
+                }
                 p.changes.push(Change {
                     kind: kind.clone(),
                     path: path.clone(),
@@ -354,6 +373,19 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
             p.added.push((kind.clone(), entry.clone()));
         }
     }
+    // The hatch modules the release's changed and added entries name (a world's own entries keep what they had).
+    let mut named = BTreeSet::new();
+    for entry in p
+        .changes
+        .iter()
+        .map(|c| &c.new)
+        .chain(p.added.iter().map(|(_, e)| e))
+    {
+        named_modules(entry, &mut named);
+    }
+    let (install, refused) = hatch_modules(&named, &dir.join("hatches"), kinds)?;
+    p.hatches = install;
+    p.refused.extend(refused);
     if (p.changes.is_empty() && p.added.is_empty()) || !p.refused.is_empty() {
         return Ok(p);
     }
@@ -408,6 +440,116 @@ pub(crate) fn plan(dir: &Path, kinds: &Path) -> R<Plan> {
         }
     }
     Ok(p)
+}
+
+/// Hatch modules to install: each module's name and the release's file of its hash.
+type Install = Vec<(String, PathBuf)>;
+
+/// Every hatch module `v` names (`"hatch": {"module": ...}` at any depth: a form's hatch).
+pub(crate) fn named_modules(v: &Json, out: &mut BTreeSet<String>) {
+    match v {
+        Json::Obj(fields) => {
+            for (k, x) in fields {
+                if k == "hatch"
+                    && let Some(m) = x.get("module").and_then(Json::str)
+                {
+                    out.insert(m.to_owned());
+                }
+                named_modules(x, out);
+            }
+        }
+        Json::Arr(xs) => xs.iter().for_each(|x| named_modules(x, out)),
+        _ => {}
+    }
+}
+
+/// Of the modules `named` (`prov-1220<64 hex>`), those the world's hatches folder `have` lacks, each with the file under
+/// `kinds` whose SHA-256 it names (every `.wasm` there, as `worldd seed --entries` ships them), checked as a start
+/// loads it; and the refusals, by the module's name, of one the release ships no file of that hash for or whose file
+/// does not load. Nothing is written.
+pub(crate) fn hatch_modules(
+    named: &BTreeSet<String>,
+    have: &Path,
+    kinds: &Path,
+) -> R<(Install, Vec<String>)> {
+    let mut files = Vec::new();
+    serve::wasm_files(kinds, &mut files)?;
+    let mut shipped = BTreeMap::new();
+    for f in files {
+        let bytes = std::fs::read(&f).map_err(io(&f))?;
+        shipped.insert(to_hex(&sha256(&bytes)), (f, bytes));
+    }
+    let (mut install, mut refused) = (Vec::new(), Vec::new());
+    for m in named {
+        let hex = m
+            .strip_prefix("prov-1220")
+            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        let Some(hex) = hex else {
+            refused.push(format!(
+                "entries.hatch-unshipped: {m}: not a module's name (prov-1220 and its SHA-256)"
+            ));
+            continue;
+        };
+        if have.join(format!("1220{hex}.wasm")).is_file() {
+            continue;
+        }
+        let Some((file, bytes)) = shipped.get(hex) else {
+            refused.push(format!(
+                "entries.hatch-unshipped: {m}: the release ships no module of that hash, so the entry naming it \
+                 would refuse every act it runs"
+            ));
+            continue;
+        };
+        let mut name = vec![replica::ids::SHA2_256, 32];
+        name.extend(sha256(bytes));
+        if let Err(r) = replica::hatch::Loaded::load(bytes, &name) {
+            refused.push(format!(
+                "entries.hatch-refused: {m}: {}: {}: {}",
+                file.display(),
+                r.name,
+                r.detail
+            ));
+            continue;
+        }
+        install.push((m.clone(), file.clone()));
+    }
+    Ok((install, refused))
+}
+
+/// Installs `p`'s hatch modules in `<dir>/hatches/`, each as `1220<hex>.wasm` (written beside, then renamed in), owned as
+/// the world's entries are. A module is named by its hash, so one installed early changes nothing the world runs before
+/// its entries name it.
+fn install_hatches(dir: &Path, p: &Plan) -> R<()> {
+    if p.hatches.is_empty() {
+        return Ok(());
+    }
+    let meta = std::fs::metadata(dir.join("entries")).map_err(io(&dir.join("entries")))?;
+    let at = dir.join("hatches");
+    if !at.is_dir() {
+        std::fs::create_dir_all(&at).map_err(io(&at))?;
+        let _ = std::os::unix::fs::chown(&at, Some(meta.uid()), Some(meta.gid()));
+    }
+    for (m, file) in &p.hatches {
+        let bytes = std::fs::read(file).map_err(io(file))?;
+        let hex = m.trim_start_matches("prov-1220");
+        if to_hex(&sha256(&bytes)) != hex {
+            return Err(format!(
+                "{}: changed since the plan: not {m}",
+                file.display()
+            ));
+        }
+        let (to, building) = (
+            at.join(format!("1220{hex}.wasm")),
+            at.join(format!(".1220{hex}.wasm.new")),
+        );
+        std::fs::write(&building, &bytes).map_err(io(&building))?;
+        let _ = std::os::unix::fs::chown(&building, Some(meta.uid()), Some(meta.gid()));
+        std::fs::File::open(&building)
+            .and_then(|f| f.sync_all())
+            .map_err(io(&building))?;
+        std::fs::rename(&building, &to).map_err(io(&to))?;
+    }
+    Ok(())
 }
 
 /// An added entry's file in the world's entries, as a seed names it: `<namespace>.<name>.json`.
@@ -521,6 +663,12 @@ pub fn run(args: &[String]) -> i32 {
             added_file(kind)
         );
     }
+    for (m, file) in &p.hatches {
+        println!(
+            "entries: {world}: hatch {m} ({})",
+            file.file_name().and_then(|n| n.to_str()).unwrap_or("")
+        );
+    }
     if !p.overridden.is_empty() {
         println!(
             "entries: {world}: the world's own entry of the same name overrides, not added: {}",
@@ -539,6 +687,18 @@ pub fn run(args: &[String]) -> i32 {
             p.in_header.join(" ")
         );
     }
+    for h in &p.held {
+        let (name, why) = h.split_once(": ").unwrap_or((h, ""));
+        println!("kept: {name}: {world}: {why}");
+    }
+    let held: std::collections::BTreeSet<&str> =
+        p.held.iter().filter_map(|h| h.split(": ").nth(1)).collect();
+    if !held.is_empty() {
+        println!(
+            "entries: {world}: {} kept as they are: the release's change of each would not fit the world's state",
+            held.len()
+        );
+    }
     if !p.refused.is_empty() {
         for r in &p.refused {
             let (name, why) = r.split_once(": ").unwrap_or((r, ""));
@@ -551,6 +711,16 @@ pub fn run(args: &[String]) -> i32 {
             p.unchanged
         );
         return 3;
+    }
+    if act == "stage" && !p.hatches.is_empty() {
+        if let Err(e) = install_hatches(dir, &p) {
+            eprintln!("worldd entries: {world}: hatch modules not installed: {e}");
+            return 1;
+        }
+        println!(
+            "entries: {world}: {} hatch modules installed in hatches",
+            p.hatches.len()
+        );
     }
     if act == "plan" || (p.changes.is_empty() && p.added.is_empty()) {
         println!(
@@ -591,6 +761,88 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chess table's entry and its move check as the release ships them (#7333).
+    fn chess() -> (Json, Vec<u8>) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/games");
+        let entry =
+            json::parse(&std::fs::read_to_string(root.join("chess_table.json")).unwrap()).unwrap();
+        (entry, std::fs::read(root.join("chess_move.wasm")).unwrap())
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("entries-hatch-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("kinds")).unwrap();
+        std::fs::create_dir_all(d.join("world/entries")).unwrap();
+        d
+    }
+
+    /// #7616: the module an entry names is taken from the release by its hash and installed in the world's hatches
+    /// under that hash; one the world has already is not taken again.
+    #[test]
+    fn i7616_the_module_a_new_entry_names_is_installed_by_its_hash() {
+        let (entry, module) = chess();
+        let mut named = BTreeSet::new();
+        named_modules(&entry, &mut named);
+        let hex = to_hex(&sha256(&module));
+        assert_eq!(
+            named,
+            BTreeSet::from([format!("prov-1220{hex}")]),
+            "the entry names its module once"
+        );
+        let d = scratch("ok");
+        std::fs::write(d.join("kinds/chess_move.wasm"), &module).unwrap();
+        let (install, refused) =
+            hatch_modules(&named, &d.join("world/hatches"), &d.join("kinds")).unwrap();
+        assert_eq!(refused, Vec::<String>::new());
+        assert_eq!(install.len(), 1);
+        let p = Plan {
+            hatches: install,
+            ..Plan::default()
+        };
+        install_hatches(&d.join("world"), &p).unwrap();
+        let at = d.join(format!("world/hatches/1220{hex}.wasm"));
+        assert_eq!(
+            std::fs::read(&at).unwrap(),
+            module,
+            "installed under its hash"
+        );
+        let (again, _) = hatch_modules(&named, &d.join("world/hatches"), &d.join("kinds")).unwrap();
+        assert!(
+            again.is_empty(),
+            "a module the world has is not taken again"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #7616: a release whose module does not hash to the name its entry gives is refused by that name, and nothing is
+    /// installed.
+    #[test]
+    fn i7616_a_module_of_another_hash_is_refused_by_name_and_not_installed() {
+        let (entry, mut module) = chess();
+        let mut named = BTreeSet::new();
+        named_modules(&entry, &mut named);
+        let last = module.len() - 1;
+        module[last] ^= 0xff;
+        let d = scratch("wrong");
+        std::fs::write(d.join("kinds/chess_move.wasm"), &module).unwrap();
+        let (install, refused) =
+            hatch_modules(&named, &d.join("world/hatches"), &d.join("kinds")).unwrap();
+        assert!(install.is_empty(), "nothing to install: {install:?}");
+        let name = named.iter().next().unwrap();
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(
+            refused[0].starts_with(&format!("entries.hatch-unshipped: {name}: ")),
+            "{}",
+            refused[0]
+        );
+        assert!(
+            !d.join("world/hatches").exists(),
+            "no hatches folder written"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// #6479: a slot arranged otherwise, or arranged where it was a grid, moves its places under whoever holds them.
     #[test]

@@ -1,0 +1,100 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:trough (#7202): a Soul with a hand free washes its hands in the trough's water, which it lowers by 500 g; a trough with less refuses. The same use-it-down as a washbasin's water (washing) and a cup's sip (kitchen).",
+ "cases": [
+  {
+   "name": "wash_hands_twice",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "t1": {
+      "kind": "eden:trough",
+      "fields": {
+       "water": 1200
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "wash_hands"
+     },
+     "receipt": "r1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "water",
+        "n": 28,
+        "to": 700
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:hands_washed",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "wash_hands"
+     },
+     "receipt": "r2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "water",
+        "n": 28,
+        "to": 200
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:hands_washed",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:trough",
+     "fields": {
+      "water": 200
+     }
+    }
+   }
+  }
+ ]
+}

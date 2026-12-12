@@ -106,7 +106,7 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
 /// generated `souls:body`) gets, under its name, the world's family entry (owner `family`, such as
 /// `content/kinds/body/humanoid.json`), so a wave or a bow on a Soul's own body runs the family's form. A world whose
 /// entries hold more than one family entry gives the body none: the body kind must then name its family. The thin
-/// client applies the same rule to the entries it holds (`v2/client/src/check/state.mjs` `kindsIn`). Returns whether
+/// client applies the same rule to the entries it holds (soul's `src/check/state.mjs` `kindsIn`). Returns whether
 /// the body got the family's entry.
 pub fn family_forms(entries: &mut Vec<(String, Value)>, body: &str) -> bool {
     if entries.iter().any(|(k, _)| k == body) {

@@ -8,7 +8,10 @@
 //!   9 s it passes with a shoulder turn; at 15 s its order ends by name, `goal-unreachable`, naming what it waited for.
 //!   The walk's receipt is that refusal by name.
 //! - **The last rung.** A body the runner found off the ground after an edit (`Runner::off_ground`, G3) walks out to
-//!   the nearest point it may stand on, at walking speed, collision off.
+//!   the nearest point it may stand on, at walking speed, collision off: never into ground sealed off from the main
+//!   ground, never within a body's room of another body or of where one is going (#7145); with none near, it waits
+//!   and is asked again a second later. One a restart found inside a thing's boxes ([`Unstuck::found`], #7129) is
+//!   never moved for the overlap: it walks out only when its own walk runs.
 //! - **Recorded.** Every rung climbed is one entry of the world's own, actor and cause the world, on the walker (on
 //!   the body moved for a step aside): an event named for the rung ([`event`]), with the walker and its order, and
 //!   what the rung names.
@@ -33,6 +36,13 @@ pub struct Unstuck {
     pub ladder: Ladder,
     /// The bodies off the ground a walk-out was asked for (each once while it is off the ground).
     asked_out: BTreeSet<Id>,
+    /// The bodies a restart found off the ground over no seat (#7129: inside a thing's boxes): never moved to resolve
+    /// the overlap, each is walked out only when its own walk runs, and that walk goes on from where it lands. A body
+    /// walked out stays in `Runner::off_ground` until a ground change finds it again (`Runner::reground`), as after an
+    /// edit; its held mark is cleared when it lands, so its walks run.
+    pub found: BTreeSet<Id>,
+    /// The bodies whose walk-out was refused `no-room` (#7145), by when each is asked again.
+    again: BTreeMap<Id, Micros>,
 }
 
 impl Default for Unstuck {
@@ -40,6 +50,8 @@ impl Default for Unstuck {
         Unstuck {
             ladder: Ladder::served(),
             asked_out: BTreeSet::new(),
+            found: BTreeSet::new(),
+            again: BTreeMap::new(),
         }
     }
 }
@@ -75,10 +87,14 @@ impl Unstuck {
     /// go. Returns the world's entries for the rungs climbed since the last call.
     pub fn after(&mut self, runner: &mut Runner, town: &mut Town) -> Vec<Effect> {
         self.asked_out.retain(|b| runner.off_ground.contains(b));
+        self.found.retain(|b| runner.off_ground.contains(b));
+        self.again.retain(|b, _| runner.off_ground.contains(b));
         let off: Vec<Id> = runner
             .off_ground
             .iter()
             .filter(|b| !self.asked_out.contains(*b))
+            .filter(|b| self.again.get(*b).is_none_or(|&t| runner.now >= t))
+            .filter(|b| !self.found.contains(*b) || runner.running(**b))
             .copied()
             .collect();
         for b in off {
@@ -91,6 +107,12 @@ impl Unstuck {
                     .add(b, b, crate::bodies::WALK, node, at, Vec::new());
             }
             if let Err(r) = self.ladder.walk_out(runner, &*town, b) {
+                // No point near clear of the others (#7145): it waits, held, and is asked again a while later.
+                if r.name == sim::unstick::NO_ROOM {
+                    self.asked_out.remove(&b);
+                    self.again.insert(b, runner.now + sim::unstick::OUT_AGAIN);
+                    continue;
+                }
                 eprintln!(
                     "worldd: {} could not walk out: {}",
                     replica::world_model::show(b),
@@ -195,9 +217,30 @@ pub const RESTARTED: &str = "souls:restarted";
 /// again where the log had it (`crate::bodies::Bodies::add_body_at_built`): on the body, at `at`, changing nothing, so
 /// its Soul's client reads it as it reads the ladder's entries on its body. Its event's fields: 1 the body, 2 how, by
 /// name (`climb-out`, `resume-nearest`, `resume-seated`, `resume-seated-other`, `resume-placed`, `resume-stood`,
-/// `resume-lifted`, `resume-entry`), 3 the
-/// node it is on now, 4 where the log had it, 5 where it is placed (carried on: where it lands).
-pub fn restarted(at: Micros, body: Id, how: &str, node: Id, from: Vec3, to: Vec3) -> Effect {
+/// `resume-lifted`, `resume-entry`, `resume-overlap`: found inside a thing's boxes and left there, #7129;
+/// `resume-holds`: found on a line of holds, carried down them, #7373; `holds-foot-taken`, `holds-foot-blocked`: held
+/// on the line while its foot is taken or blocked, #7478), 3 the node it is on now, 4 where the log had it,
+/// 5 where it is placed (carried on: where it lands), and with `holds` 6 the line it comes down and each limb's contact
+/// on the way (`replica::moves::HoldLine`, as a move record's field 11), so the page draws it on the holds.
+pub fn restarted(
+    at: Micros,
+    body: Id,
+    how: &str,
+    node: Id,
+    from: Vec3,
+    to: Vec3,
+    holds: Option<&replica::moves::HoldLine>,
+) -> Effect {
+    let mut fields = BTreeMap::from([
+        (1, body.to_value()),
+        (2, text(how)),
+        (3, node.to_value()),
+        (4, point(from)),
+        (5, point(to)),
+    ]);
+    if let Some(h) = holds {
+        fields.insert(6, h.to_value());
+    }
     Effect {
         envelope: Envelope {
             sequence: 0,
@@ -210,13 +253,7 @@ pub fn restarted(at: Micros, body: Id, how: &str, node: Id, from: Vec3, to: Vec3
         body: Body::Changes(Vec::new()),
         events: Some(vec![Event {
             name: Name::new(RESTARTED).unwrap_or_else(|| unreachable!("a name")),
-            fields: BTreeMap::from([
-                (1, body.to_value()),
-                (2, text(how)),
-                (3, node.to_value()),
-                (4, point(from)),
-                (5, point(to)),
-            ]),
+            fields,
             changes: Vec::new(),
             rest: Rest::new(),
         }]),

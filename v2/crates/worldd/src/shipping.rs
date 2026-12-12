@@ -23,7 +23,8 @@
 //!    the newest whose records are all landed, at most one each [`CHECKPOINT_GAP_US`], at
 //!    `ckpt/<lineage>/<zone>/<epoch>/<token>/<record>`, then a pointer `ckpt/<lineage>/<zone>/newest`, `{1: format,
 //!    2: checkpoint key, 3: its record, 4: the record of the piece the log resumes in}`, replaced on its ETag. A
-//!    rebuild ([`fetch`]) reads the pointer, one checkpoint and the pieces after it, never a world's whole life.
+//!    rebuild ([`fetch`]) reads the pointer, one checkpoint and the pieces after it, not a world's whole life; a
+//!    pointer a fenced writer put ([`fenced`], #7696) is skipped, and then every piece is read from record 0.
 //! 6. **Two gauges** ([`Gauges`]): the seconds the oldest record not yet off the machine has waited, and its acts.
 //!
 //! Not here: an unreachable bucket (O10: a failed upload is kept and tried again at the next poll), the restore
@@ -196,13 +197,15 @@ pub fn pointer_key(lineage: &[u8; 16], zone: Id) -> String {
     format!("ckpt/{}/newest", zone_key(lineage, zone))
 }
 
-/// The pointer: the newest shipped checkpoint, the record it holds up to, and the first record of the piece the log
-/// resumes in.
+/// The pointer: the newest shipped checkpoint, the record it holds up to, the first record of the piece the log
+/// resumes in, and the epoch of the claim that last wrote it (a claim that takes over writes it again with its own, so
+/// the writer it fenced can no longer replace it: #7660; 0 when not named).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pointer {
     pub checkpoint: String,
     pub record: u64,
     pub from: u64,
+    pub epoch: u64,
 }
 
 impl Pointer {
@@ -212,6 +215,7 @@ impl Pointer {
             (2, Value::Bytes(self.checkpoint.as_bytes().to_vec())),
             (3, Value::Uint(self.record)),
             (4, Value::Uint(self.from)),
+            (5, Value::Uint(self.epoch)),
         ]));
         Ok(with_crc(enc(&v)?))
     }
@@ -228,12 +232,32 @@ impl Pointer {
             return refuse("pointer-bad", "fields 1 to 4");
         };
         let checkpoint = String::from_utf8(k).or_else(|_| refuse("pointer-bad", "field 2"))?;
+        let epoch = match m.remove(&5) {
+            Some(Value::Uint(e)) => e,
+            None => 0,
+            Some(_) => return refuse("pointer-bad", "field 5"),
+        };
         Ok(Pointer {
             checkpoint,
             record,
             from,
+            epoch,
         })
     }
+}
+
+/// The takeover among `takeovers` that fences pointer `p` (#7696): a claim before that takeover wrote it (its epoch
+/// is lower) and its checkpoint holds records at or past the takeover's `from`, which are the fenced writer's, not the
+/// history the takeover continues. Every takeover is asked, not only the newest: a pointer one takeover fenced stays
+/// fenced for each after it. A pointer that names no epoch (0, before #7660) is never judged fenced. A checkpoint at
+/// `from` itself holds only the records before it, shared by both.
+pub fn fenced<'a>(p: &Pointer, takeovers: &'a [Takeover]) -> Option<&'a Takeover> {
+    if p.epoch == 0 {
+        return None;
+    }
+    takeovers
+        .iter()
+        .find(|t| p.epoch < t.epoch && p.record > t.from)
 }
 
 // --- The marks and the gauges ------------------------------------------------------------------------------------
@@ -363,7 +387,25 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         first: u64,
         clock: C,
     ) -> R<Shipper<S, C>> {
-        let pointer_etag = dir.store.get(&pointer_key(&lineage, zone))?.map(|o| o.etag);
+        // The pointer in force stays until this claim lands a piece (#7660), but it is written again now under this
+        // claim's epoch: its ETag changes, so a fenced writer still running cannot replace it.
+        let key = pointer_key(&lineage, zone);
+        let pointer_etag = match dir.store.get(&key)? {
+            Some(o) => {
+                let mut p = Pointer::read(&o.bytes)?;
+                // A pointer a fenced writer put (#7696), fenced by this claim's takeover or any before it, is not
+                // adopted: its ETag is kept, so this claim's first checkpoint replaces it.
+                if p.epoch == claim.takeover.epoch
+                    || fenced(&p, &claim.record().takeovers).is_some()
+                {
+                    Some(o.etag)
+                } else {
+                    p.epoch = claim.takeover.epoch;
+                    Some(dir.store.put(&key, &p.to_bytes()?, When::Is(&o.etag))?)
+                }
+            }
+            None => None,
+        };
         let mark = Mark::default();
         {
             let mut m = mark.lock();
@@ -551,29 +593,45 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         let Ok(bytes) = std::fs::read(&path) else {
             return Ok(());
         };
-        // The piece the log resumes in: the landed one holding `record`, or the next one when it starts there.
-        let from = self
+        // The piece the log resumes in: the landed one holding `record`, or, at the last record landed, the one that
+        // ends there. Only a landed piece is named (#7660): until this claim lands one (a takeover that has shipped
+        // nothing yet), the pointer in force stays, and a reader still finds the pieces it was restored from.
+        let Some(from) = self
             .starts
             .range(..=record)
             .next_back()
-            .filter(|(s, c)| record < *s + *c)
-            .map_or(record, |(s, _)| *s);
+            .filter(|(s, c)| record < *s + *c || record == self.first && record == *s + *c)
+            .map(|(s, _)| *s)
+        else {
+            return Ok(());
+        };
         let key = checkpoint_key(&self.lineage, self.zone, &self.claim.takeover, record);
         self.create(&key, &bytes)?;
         let pointer = Pointer {
             checkpoint: key,
             record,
             from,
+            epoch: self.claim.takeover.epoch,
         }
         .to_bytes()?;
         let when = match &self.pointer_etag {
             Some(e) => When::Is(e),
             None => When::Absent,
         };
-        let etag = self
-            .dir
-            .store
-            .put(&pointer_key(&self.lineage, self.zone), &pointer, when)?;
+        let pkey = pointer_key(&self.lineage, self.zone);
+        let etag = match self.dir.store.put(&pkey, &pointer, when) {
+            Ok(e) => e,
+            // The pointer moved under this claim (#7696): one a claim before it wrote (a fenced writer that created it
+            // after this claim opened with none, or put it before this claim opened) is replaced, wherever its record
+            // is, as this checkpoint is at or past this claim's `from`. One of a later claim stands, and the refusal.
+            Err(e) if e.name == "precondition-failed" => match self.dir.store.get(&pkey)? {
+                Some(o) if Pointer::read(&o.bytes)?.epoch < self.claim.takeover.epoch => {
+                    self.dir.store.put(&pkey, &pointer, When::Is(&o.etag))?
+                }
+                _ => return Err(e),
+            },
+            Err(e) => return Err(e),
+        };
         self.pointer_etag = Some(etag);
         self.checkpoint_shipped = Some(record);
         self.checkpoint_at = Some(now);
@@ -659,18 +717,27 @@ pub fn fetch<S: Store>(store: &S, lineage: &[u8; 16], zone: Id) -> R<Fetched> {
     let mut at = 0;
     if let Some(p) = store.get(&pointer_key(lineage, zone))? {
         let p = Pointer::read(&p.bytes)?;
-        let Some(c) = store.get(&p.checkpoint)? else {
-            return refuse("checkpoint-missing", p.checkpoint);
-        };
-        log.push(format!(
-            "checkpoint {}: record {}, {} bytes; the log resumes in the piece at {}",
-            p.checkpoint,
-            p.record,
-            c.bytes.len(),
-            p.from
-        ));
-        checkpoint = Some((p.record, c.bytes));
-        at = p.from;
+        // #7696: a pointer a fenced writer put, its checkpoint past a later takeover's `from`, is skipped: the log is
+        // read from record 0, every piece of the history in force.
+        if let Some(t) = fenced(&p, &record.takeovers) {
+            log.push(format!(
+                "checkpoint {} skipped: written under epoch {}, its record {} is past the takeover of epoch {} from {}",
+                p.checkpoint, p.epoch, p.record, t.epoch, t.from
+            ));
+        } else {
+            let Some(c) = store.get(&p.checkpoint)? else {
+                return refuse("checkpoint-missing", p.checkpoint);
+            };
+            log.push(format!(
+                "checkpoint {}: record {}, {} bytes; the log resumes in the piece at {}",
+                p.checkpoint,
+                p.record,
+                c.bytes.len(),
+                p.from
+            ));
+            checkpoint = Some((p.record, c.bytes));
+            at = p.from;
+        }
     }
     let mut pieces = Vec::new();
     while let Some((key, p, bytes)) = piece_at(store, &record, at)? {

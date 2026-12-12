@@ -4,7 +4,8 @@
 // today's three classic looks. Souls born before this ran keep theirs too; nothing is rewritten.
 import type {WorldHost} from '../world.ts';
 import {isVerificationProbe} from '../verification-probe.ts';
-import {appearanceFromSeed,lookBody,seedOf} from '../../../web/src/humanoid/look.ts';
+import {lookBody, seedOf} from '../../../web/src/humanoid/look.ts';
+import {appearanceFromSeed} from '../../../web/src/humanoid/look-seeded.ts';
 
 /** The default look of a body born in a new world: deterministic per entity id, varied across the kit. */
 export const birthLook = (entityId: string) => lookBody(appearanceFromSeed(seedOf(entityId)));

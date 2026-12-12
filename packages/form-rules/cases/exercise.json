@@ -610,6 +610,47 @@
       }
     },
     {
+      "name": "rises_3_already_in_the_chair",
+      "act": {
+        "this": "h1",
+        "form": "rises_3"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "h1": {
+            "kind": "eden:exercise_chair",
+            "slots": {
+              "seat": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "slot_taken",
+        "need": 0,
+        "detail": {
+          "node": "h1",
+          "slot": "seat"
+        },
+        "fix": null
+      }
+    },
+    {
       "name": "rises_3_both_hands_full",
       "act": {
         "this": "h1",
@@ -2237,6 +2278,11 @@
           "thing": "d1"
         }
       }
-    }
+    },
+    {"name": "carry_course_take_weight_every_need_met", "act": {"this": "cc1", "form": "take_weight", "args": {"weight": "w1"}}, "state": {"actor": "b1", "nodes": {"cc1": {"kind": "eden:carry_course", "slots": {"rack": ["w1"]}}, "w1": {"kind": "eden:carry_weight"}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
+    {"name": "carry_course_take_weight_both_hands_full", "act": {"this": "cc1", "form": "take_weight", "args": {"weight": "w1"}}, "state": {"actor": "b1", "nodes": {"cc1": {"kind": "eden:carry_course", "slots": {"rack": ["w1"]}}, "w1": {"kind": "eden:carry_weight"}, "x1": {"kind": "eden:kindling_bundle"}, "x2": {"kind": "eden:kindling_bundle"}, "b1": {"hands": {"left": "x1", "right": "x2"}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "no_free_hand", "need": 0, "detail": {}, "fix": {"step": "put"}}},
+    {"name": "carry_course_put_back_weight_every_need_met", "act": {"this": "cc1", "form": "put_back_weight", "args": {"weight": "w1"}}, "state": {"actor": "b1", "nodes": {"cc1": {"kind": "eden:carry_course"}, "w1": {"kind": "eden:carry_weight"}, "b1": {"hands": {"left": null, "right": "w1"}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
+    {"name": "carry_course_put_back_weight_not_held_names_take", "act": {"this": "cc1", "form": "put_back_weight", "args": {"weight": "w1"}}, "state": {"actor": "b1", "nodes": {"cc1": {"kind": "eden:carry_course"}, "w1": {"kind": "eden:carry_weight"}, "room": {"loose": ["w1", "b1"]}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "not_held", "need": 0, "detail": {"thing": "w1"}, "fix": {"step": "take", "thing": "w1"}}},
+    {"name": "carry_course_put_back_weight_rest_full", "act": {"this": "cc1", "form": "put_back_weight", "args": {"weight": "w1"}}, "state": {"actor": "b1", "nodes": {"cc1": {"kind": "eden:carry_course", "slots": {"rack": ["t2"]}}, "w1": {"kind": "eden:carry_weight"}, "t2": {"kind": "eden:carry_weight"}, "b1": {"hands": {"left": null, "right": "w1"}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "slot_taken", "need": 1, "detail": {"node": "cc1", "slot": "rack"}, "fix": null}}
   ]
 }
