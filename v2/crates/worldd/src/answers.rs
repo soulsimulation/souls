@@ -1869,6 +1869,9 @@ struct Clock {
     engine_acts: Vec<engine::Act>,
     /// Engine acts written this tick, answered with a receipt once their entries are applied.
     engine_done: Vec<Id>,
+    /// Kept leaves whose requests ended this tick (or that a restart found already answered): each row is cleared in
+    /// the tick's part, with the answer ([`Engine::kept_leave_ended`]).
+    ended_leaves: Vec<Id>,
     /// #5911: accepted set-down intents with no terminal answer yet, by id; those accepted this tick, for its record;
     /// and those a restart found open, answered `act.interrupted` at the first tick.
     pending_setdowns: BTreeMap<Id, SetDownAnswer>,
@@ -2898,6 +2901,10 @@ impl Clock {
         self.in_flight.remove(&(o.key.clone(), o.sequence));
         self.deadlines.close(o.body, id);
         self.progress.retain(|p| p.0 != id);
+        // A kept leave's row goes with its answer, however the request ends.
+        if self.engine.as_ref().is_some_and(|e| e.leave_kept(id)) {
+            self.ended_leaves.push(id);
+        }
         if let Some(m) = &self.measures {
             if o.stamps.0[2].is_none() {
                 m.ended_unchecked(id.counter());
@@ -7037,6 +7044,16 @@ impl Clock {
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as
     /// logged; or the world's refusal, nothing written.
     fn commit_forms(&mut self, mut effects: Vec<Effect>) -> R<()> {
+        // A kept leave's answer is part of its acceptance: written in the same part that keeps it.
+        engine::steps::append_member_leave_answers(&mut effects, |intent| {
+            let open = self.open.get(&intent)?;
+            Some(engine::steps::PendingLeaveAnswer {
+                intent,
+                body: open.body,
+                key: open.key.clone(),
+                request: Intent::read(&encode(&open.intent).ok()?).ok()?,
+            })
+        })?;
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = self.replica.version() + k as u64;
         }
@@ -8015,6 +8032,16 @@ impl Clock {
                 continue;
             };
             let (actor, sequence, body) = (o.actor, o.sequence, o.body);
+            // A leave kept waiting for its safe moment (the fifth order) is answered when it goes through, never by
+            // the act's deadline. Its deadline is dropped here, not set again: every held act runs again when what it
+            // waits for ends (`Engine::unhold`) or each tick (`Engine::reruns`), and is answered then.
+            if self
+                .engine
+                .as_ref()
+                .is_some_and(|e| e.member_leave_pending(self.replica.tree(), id))
+            {
+                continue;
+            }
             // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped.
             if self.engine.as_mut().is_some_and(|e| e.way_late(id)) {
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-late"));
@@ -8164,6 +8191,18 @@ impl Clock {
             w.offer_map(b, self.replica.version(), tick);
             if let Some(c) = &self.edits {
                 c.offered.set(tick);
+            }
+        }
+        // The rows of kept leaves whose requests ended, cleared in this tick's part with their answers.
+        for id in std::mem::take(&mut self.ended_leaves) {
+            let cleared = match self.engine.as_mut() {
+                Some(e) => e.kept_leave_ended(self.replica.tree(), id, now),
+                None => Vec::new(),
+            };
+            if !cleared.is_empty()
+                && let Err(r) = self.commit_forms(cleared)
+            {
+                eprintln!("worldd: an ended leave's row was not cleared: {r}");
             }
         }
         at[5] = mark();
@@ -9135,6 +9174,7 @@ pub fn start<S: Storage + 'static>(
     let mut receipts = Receipts::default();
     let mut next_intent = 1;
     let mut pending_setdowns = BTreeMap::new();
+    let mut answered_ids = BTreeSet::new();
     let mut placed = Placed::new();
     let mut held = HeldFrom::new();
     let mut last = None;
@@ -9316,6 +9356,9 @@ pub fn start<S: Storage + 'static>(
             let Value::Map(m) = row else { continue };
             let retired = retire_setdown_answer(&mut pending_setdowns, m);
             set_aside(&mut restart, retired);
+            if let Some(id) = m.get(&3).and_then(|v| replica::effects::read_id(v).ok()) {
+                answered_ids.insert(id);
+            }
             if let (Some(Value::Bytes(key)), Some(Value::Uint(seq)), Some(Value::Bytes(frame))) =
                 (m.get(&1), m.get(&2), m.get(&4))
             {
@@ -9342,6 +9385,52 @@ pub fn start<S: Storage + 'static>(
         }
         !kept
     });
+    // A leave kept waiting for its safe moment (the fifth order) keeps its request open across the restart: its answer
+    // is the one its acceptance wrote (`engine::steps::F_PARKED_LEAVES`), checked against its leave. One already
+    // answered, or a second claim on the same identity, is set aside by name.
+    let mut resumed_open = BTreeMap::new();
+    let mut resumed_in_flight = BTreeMap::new();
+    let mut resumed_deadlines = Deadlines::default();
+    let mut stale_leaves = Vec::new();
+    for pending in engine::steps::pending_member_leave_answers(world.tree()) {
+        let request = pending.request;
+        let sequence = request.sequence;
+        // Answered already (its answer kept, or replayed since the checkpoint): its row is cleared at the first tick.
+        if matches!(sequences.seen(&pending.key, sequence), Seen::Kept(_))
+            || answered_ids.contains(&pending.intent)
+        {
+            eprintln!(
+                "worldd: member.leave-answer-context: a kept leave's request is already answered"
+            );
+            stale_leaves.push(pending.intent);
+            continue;
+        }
+        if resumed_open.contains_key(&pending.intent)
+            || resumed_in_flight.contains_key(&(pending.key.clone(), sequence))
+        {
+            eprintln!(
+                "worldd: member.leave-answer-context: a kept leave's request is claimed twice"
+            );
+            continue;
+        }
+        let mut intent = request.to_value();
+        keep_arg_names(&mut intent);
+        resumed_deadlines.open(pending.body, pending.intent, request.expiry);
+        resumed_in_flight.insert((pending.key.clone(), sequence), pending.intent);
+        resumed_open.insert(
+            pending.intent,
+            Open {
+                actor: request.actor,
+                key: pending.key,
+                sequence,
+                body: pending.body,
+                expiry: request.expiry,
+                intent,
+                waiters: Vec::new(),
+                stamps: Stamps::default(),
+            },
+        );
+    }
     // Active starts are carried by the checkpoint; later starts/ends have just replayed above.
     let order_parts = if order_records.is_empty() {
         Vec::new()
@@ -9819,9 +9908,9 @@ pub fn start<S: Storage + 'static>(
         answers,
         sequences,
         receipts,
-        deadlines: Deadlines::default(),
-        open: BTreeMap::new(),
-        in_flight: BTreeMap::new(),
+        deadlines: resumed_deadlines,
+        open: resumed_open,
+        in_flight: resumed_in_flight,
         next_intent,
         lineage: cfg.lineage,
         zone,
@@ -9894,6 +9983,7 @@ pub fn start<S: Storage + 'static>(
             }),
         engine_acts: Vec::new(),
         engine_done: Vec::new(),
+        ended_leaves: stale_leaves,
         interrupted_setdowns: pending_setdowns.values().cloned().collect(),
         pending_setdowns,
         new_setdown_answers: Vec::new(),
