@@ -5216,3 +5216,195 @@ fn i7569_a_blocked_round_names_what_is_in_its_way() {
     );
     b.clean();
 }
+
+// --- #7914: a role's join from beyond its reach walks to the role's place first ----------------------------------
+
+/// An ensemble whose `member` stays where it is near the thing (`places: {"in": "here", "within_mm": 3000}`), joined
+/// by a form of no steps that links the actor.
+fn ensemble() -> json::Value {
+    parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:ensemble", "owner": "thing", "points": {},
+             "links": { "member": { "n": 1, "from": "body", "most": 8, "audience": { "rule": "everyone" } } },
+             "roles": { "member": { "need": "optional", "places": { "in": "here", "within_mm": 3000 } } },
+             "forms": { "join_member": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+                 "effects": [{ "change": "link", "link": "member", "from": "actor" }] } } }"#,
+    )
+    .expect("parses")
+}
+
+impl Bench {
+    /// The ensemble's thing at `at`, measured to its origin as the world measures a thing ([`TO_THING`]).
+    fn ensemble_at(&mut self, at: Vec3) -> Id {
+        let node = self.mint.mint().expect("id");
+        let to = skills::form_runner::TO_THING.to_owned();
+        self.snap
+            .things
+            .insert(node, (at, BTreeMap::from([(to, Vec3::ZERO)])));
+        node
+    }
+
+    /// `body` asks `join_member` of the ensemble at `node`, bound as the world binds it ([`Forms::to_role_place`]),
+    /// and runs it to its end: the steps it started with and how it ended.
+    fn join_ensemble(
+        &mut self,
+        body: Id,
+        node: Id,
+        n: u64,
+    ) -> (Vec<skills::form_runner::Step>, String) {
+        let entry = ensemble();
+        let mut steps = bind(&entry, "join_member").expect("binds");
+        self.look();
+        {
+            let (w, _) = self.world();
+            Forms::to_role_place(&w, body, node, &entry, "join_member", &mut steps);
+        }
+        let effects = bind_effects(&entry, "join_member").expect("effects bind");
+        self.look();
+        let now = self.now;
+        {
+            let (mut w, forms) = self.world();
+            forms
+                .start(
+                    &mut w,
+                    body,
+                    node,
+                    intent(body, n),
+                    steps.clone(),
+                    effects,
+                    Limits::default(),
+                    now,
+                )
+                .expect("started");
+        }
+        self.run(60_000_000);
+        let how = self
+            .forms
+            .ended
+            .pop()
+            .expect("ended")
+            .how
+            .as_str()
+            .to_owned();
+        (steps, how)
+    }
+}
+
+/// #7914: a member joined from 10 m off, beyond the role's 3 m, is walked to the thing first and only then has its
+/// steps done; one 2 m off is not moved. Engine code names no kind: the role's own `within_mm` decides.
+#[test]
+fn i7914_a_role_join_from_beyond_its_reach_walks_there_first() {
+    use skills::form_runner::Step;
+    let mut b = Bench::new();
+    let body = b.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let placed = b.surfaces[&fixture(1)]
+        .place(body, frame, Vec3::new(0, 0, 0), Quat::IDENTITY)
+        .expect("placed");
+    b.c.add(family(), placed).expect("added");
+    let far = b.ensemble_at(Vec3::new(0, 0, 10_000_000));
+    let (steps, how) = b.join_ensemble(body, far, 0);
+    assert!(
+        matches!(steps.as_slice(), [Step::WalkTo { approach: true, .. }]),
+        "{steps:?}"
+    );
+    assert_eq!(how, "done");
+    let at = b.c.body(body).expect("a body").pose.position;
+    assert!(
+        (at.z - 10_000_000).abs() <= skills::form_runner::REACH,
+        "walked to the thing: {at:?}"
+    );
+    // Now 2 m off another: within the role's reach, nothing walks.
+    let near = b.ensemble_at(Vec3::new(at.x, 0, at.z + 2_000_000));
+    let (steps, how) = b.join_ensemble(body, near, 1);
+    assert!(steps.is_empty(), "{steps:?}");
+    assert_eq!(how, "done");
+    assert_eq!(
+        b.c.body(body).expect("a body").pose.position,
+        at,
+        "not moved"
+    );
+    // Unknown is not near: the walk stays (it plans its own way).
+    b.snap.unknown = true;
+    let (steps, _) = b.join_ensemble(body, near, 2);
+    assert!(
+        matches!(steps.as_slice(), [Step::WalkTo { .. }]),
+        "{steps:?}"
+    );
+}
+
+/// #7914: a body seated within the role's reach (at an instrument near the thing) joins where it sits, never
+/// stood up; one seated beyond it rises, as for any walk, and walks to the thing.
+#[test]
+fn i7914_a_seated_body_within_reach_joins_seated_and_one_beyond_rises_and_walks() {
+    use skills::form_runner::Step;
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let sit = Step::Sit {
+        slot,
+        lie: false,
+        stand: false,
+        on: None,
+    };
+    b.steps(body, chair, vec![sit], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    assert_eq!(
+        b.forms.ended.pop().map(|e| e.how.as_str().to_owned()),
+        Some("done".into())
+    );
+    // The world measures a seated body at its seat (worldd's `Sight`): here, by the chair's stand point.
+    b.snap.seated.insert(body, stand);
+    let near = b.ensemble_at(Vec3::new(stand.x, 0, stand.z + 2_000_000));
+    let (steps, how) = b.join_ensemble(body, near, 1);
+    assert!(steps.is_empty(), "{steps:?}");
+    assert_eq!(how, "done");
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.held_by(body)),
+        Some(chair),
+        "still seated"
+    );
+    let far = b.ensemble_at(Vec3::new(stand.x, 0, stand.z + 12_000_000));
+    let (steps, how) = b.join_ensemble(body, far, 2);
+    assert!(
+        matches!(steps.as_slice(), [Step::WalkTo { .. }]),
+        "{steps:?}"
+    );
+    assert_eq!(how, "done", "risen and walked, not resource-held");
+    assert_eq!(
+        b.slots.as_ref().and_then(|s| s.held_by(body)),
+        None,
+        "out of the chair"
+    );
+    let at = b.c.body(body).expect("a body").pose.position;
+    assert!(
+        (at.z - (stand.z + 12_000_000)).abs() <= skills::form_runner::REACH,
+        "walked to the thing: {at:?}"
+    );
+}
+
+/// #7914: with no way to the role's place, the join ends `souls:no-way` and is not done from where the body stands.
+#[test]
+fn i7914_a_role_join_with_no_way_there_ends_without_joining() {
+    let mut b = Bench::new();
+    let body = b.mint.mint().expect("id");
+    let frame = Frame {
+        node: fixture(1),
+        slot: None,
+    };
+    let placed = b.surfaces[&fixture(1)]
+        .place(body, frame, Vec3::new(0, 0, 0), Quat::IDENTITY)
+        .expect("placed");
+    b.c.add(family(), placed).expect("added");
+    b.snap.no_way = true;
+    let far = b.ensemble_at(Vec3::new(0, 0, 10_000_000));
+    b.forms.out.clear();
+    let (_, how) = b.join_ensemble(body, far, 0);
+    assert_eq!(how, "souls:no-way");
+    let linked = b.forms.out.iter().any(|e| {
+        matches!(&e.body, replica::effects::Body::Changes(c)
+            if c.iter().any(|c| matches!(&c.change, Change::Link { ty, .. } if ty.as_str().ends_with(":member"))))
+    });
+    assert!(!linked, "no role link: {:?}", b.forms.out);
+}

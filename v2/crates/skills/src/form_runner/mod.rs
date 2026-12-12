@@ -126,7 +126,7 @@ mod reach_tests;
 pub enum Step {
     /// Walk to a point of the node (or of thing `on`), µm in its frame. An `approach` is the walk the binding adds
     /// before a form's first move at a point ([`approach`]): when the world finds no way, the move is tried from where
-    /// the body stands.
+    /// the body stands. One with no step after it (a role's join, [`to_role_place`]) ends `souls:no-way` instead.
     WalkTo {
         point: Name,
         at: Vec3,
@@ -439,6 +439,70 @@ pub fn check(entry: &Value) -> Result<(), Refusal> {
         }
     }
     Ok(())
+}
+
+/// How near the thing a role's join is done from, µm (#7914): `form` links the actor by a role of `entry` whose places
+/// are near the thing and in no slot of its own (`places: {"in": "here", "within_mm"}`, a member who stays where it
+/// is), and has no walk, sit or lie of its own: the role's `within_mm`. None for any other form, whose own steps say
+/// where the body goes. The world walks a body farther than that to the thing first ([`to_role_place`]).
+pub fn role_reach(entry: &Value, form: &str) -> Option<i64> {
+    let f = entry.get("forms")?.get(form)?;
+    let steps = f.get("steps").and_then(Value::arr).unwrap_or(&[]);
+    if steps.iter().any(|s| {
+        matches!(
+            s.get("step").and_then(Value::str),
+            Some("walk_to" | "sit" | "lie")
+        )
+    }) {
+        return None;
+    }
+    let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
+    effects
+        .iter()
+        .filter(|e| {
+            e.get("change").and_then(Value::str) == Some("link")
+                && e.get("from").and_then(Value::str) == Some("actor")
+        })
+        .filter_map(|e| {
+            let places = entry
+                .get("roles")?
+                .get(e.get("link")?.str()?)?
+                .get("places")?;
+            if places.get("in").and_then(Value::str) != Some("here")
+                || places.get("slots").is_some()
+            {
+                return None;
+            }
+            match places.get("within_mm") {
+                Some(Value::Int(n)) => i64::try_from(*n).ok()?.checked_mul(1000),
+                _ => None,
+            }
+        })
+        .min()
+}
+
+/// The walk of a role's join to the role's place (#7914, [`role_reach`]), put before the form's steps: an approach to
+/// the thing itself ([`TO_THING`]), so the world carries its point onto a floor (a thing standing on a table or a
+/// counter) and goes in through a door to it as it does for a move's point, ended within [`REACH`] of it. With no
+/// step after it, no way there ends the form `souls:no-way` and nothing is linked, never joined from where the body
+/// stands. The world puts it only for a body farther than the role's reach (`sim`'s forms).
+/// `on`: the thing to walk to in place of the form's own, when that stands on another (the one on the floor under it).
+/// It goes after any rise or pause the binder put first, so a body seated elsewhere is stood up before it walks.
+pub fn to_role_place(steps: &mut Vec<Step>, on: Option<Id>) {
+    let first = steps
+        .iter()
+        .position(|s| !matches!(s, Step::Rise | Step::Wait(_)))
+        .unwrap_or(steps.len());
+    steps.insert(
+        first,
+        Step::WalkTo {
+            point: name(TO_THING),
+            at: Vec3::ZERO,
+            on,
+            approach: true,
+            face: None,
+        },
+    );
 }
 
 /// Binds form `form` of the kind `entry` (a `souls-entry/1` entry) into its steps with no arguments ([`bind_with`]).
@@ -2469,10 +2533,11 @@ impl Runner {
                 // the links on the way (C17), the point in its node's parent's frame. A world that does not say: from
                 // the nearest place within reach (C15), else to the point itself, on the ground the body stands on.
                 // Each counted from the body's edge: a larger body reaches further by its class (#6521).
+                // An approach with no step after it (a role's join, #7914) has no move to stand by: any walk's reach.
                 let reach = match self.steps.get(self.at + 1) {
                     Some(Step::Sit { .. }) => SIT_REACH,
                     Some(Step::Hand) if approach => HAND_REACH,
-                    _ if approach => APPROACH_REACH,
+                    Some(_) if approach => APPROACH_REACH,
                     _ => REACH,
                 }
                 .saturating_add(host.reach_more().max(0));
@@ -2483,17 +2548,19 @@ impl Runner {
                     self.timer =
                         Some(host.set_timer(self.limits.walk, name("souls:form-deadline")));
                 }
+                // No way to the point: the step after an approach is tried from here, and judges its own reach. An
+                // approach with no step after it (a role's join, #7914) has none to judge it: it ends as a walk does.
+                let tried = approach && self.steps.get(self.at + 1).is_some();
                 let legs = match plan {
                     replica::host::WalkPlan::Pending => {
                         self.planning = true;
                         return Next::Planning;
                     }
-                    replica::host::WalkPlan::Legs(l) if l.is_empty() && approach => {
-                        // No way to the point: the move is tried from here, and judges its own reach.
+                    replica::host::WalkPlan::Legs(l) if l.is_empty() && tried => {
                         self.planning = false;
                         return self.advance(host);
                     }
-                    replica::host::WalkPlan::NoWay(_) if approach => {
+                    replica::host::WalkPlan::NoWay(_) if tried => {
                         self.planning = false;
                         return self.advance(host);
                     }

@@ -2305,6 +2305,7 @@ impl Forms {
                 if let Some(t) = toward {
                     crate::reach::approach_argument(&mut steps, t);
                 }
+                Self::to_role_place(w, body, node, entry, form, &mut steps);
                 Ok((steps, form_runner::bind_effects_args(entry, form, args)?))
             }
         };
@@ -2319,6 +2320,56 @@ impl Forms {
             Ok((steps, effects)) => self.start(w, body, node, intent, steps, effects, limits, now),
             Err(stages) => self.start_stages(w, body, node, intent, stages, limits, now),
         }
+    }
+
+    /// #7914: a role's join done from beyond the role's reach ([`form_runner::role_reach`]: a member who stays where it
+    /// is, near the thing) first walks `body` to the thing ([`form_runner::to_role_place`]), as the act starts, so it is a member
+    /// only once it is there; a body seated elsewhere rises first, as for any walk. A body within that reach, seated or
+    /// standing, is not moved. Measured as a move measures its reach (`Reach::distance`, from the body where it stands
+    /// or sits to the thing); unknown is not near.
+    #[allow(clippy::too_many_arguments)]
+    pub fn to_role_place<G: Geometry, R: Reach>(
+        w: &World<'_, G, R>,
+        body: Id,
+        node: Id,
+        entry: &replica::rules::json::Value,
+        form: &str,
+        steps: &mut Vec<Step>,
+    ) {
+        let Some(within) = form_runner::role_reach(entry, form) else {
+            return;
+        };
+        let near = w
+            .reach
+            .distance(
+                body,
+                &replica::moves::Effector::Body,
+                None,
+                node,
+                &name(form_runner::TO_THING),
+            )
+            .is_some_and(|d| d <= within);
+        if near {
+            return;
+        }
+        // A thing standing on another (a bottle on a table) is walked to by what it stands on, the thing on the floor
+        // under it: a walk is planned on a floor, and from that thing's outline.
+        let floors = w.places.as_ref().and_then(|p| {
+            p.floors.for_build(
+                w.controller
+                    .build(body)
+                    .unwrap_or(crate::slots::STANDARD_BUILD),
+            )
+        });
+        let parent = |n: Id| w.tree.handle(n).and_then(|h| w.tree.node(h)?.parent());
+        let mut on = node;
+        while let (Some(f), Some(up)) = (floors, parent(on))
+            && !f.contains_key(&up)
+            && parent(up).is_some()
+        {
+            on = up;
+        }
+        form_runner::to_role_place(steps, (on != node).then_some(on));
     }
 
     /// #5608: marks act `intent` as one whose form `form` of `entry` needs a thing in the actor's hand (a `hand` need

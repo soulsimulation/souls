@@ -1411,8 +1411,9 @@ impl Geometry for Sight<'_> {
         let Some(key) = self.key(body, step, FormKind::Walk) else {
             return WalkPlan::Pending;
         };
+        // A body the world does not hold has no legs to plan: its own reason, never no way there (#7914 review).
         let Some(me) = self.bodies.get(&body) else {
-            return WalkPlan::Legs(Vec::new());
+            return WalkPlan::Refused(name("body-unknown"), format!("{body:?} is not a body here"));
         };
         let shape = self.on_shape(body, step, node);
         // A thing argument with a footprint and no drawn shape (#4072): the walk ends within reach of its outline, or
@@ -4313,6 +4314,7 @@ impl Acts {
                 if let Some(t) = thing {
                     sim::reach::approach_argument(&mut steps, t);
                 }
+                sim::forms::Forms::to_role_place(w, body, *node, &entry, form, &mut steps);
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
                 if let Some(sets) = hatched {
                     effects.retain(|e| {
