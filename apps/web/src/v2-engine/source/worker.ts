@@ -66,6 +66,10 @@ const READ_MS = 5000;
 /** #6354: how long a baseline or its words may take: the largest (about 9 MB) at 1 Mbit/s is about 72 s, and this stays
  *  under the page's 120 s first-load limit (stream-health.ts). A read given up is a failed try like any other. */
 const BASELINE_MS = 90_000;
+/** #7986: how many times a part's words are read before they are given up, and the wait before the second (then twice
+ *  it before the third). */
+const WORDS_TRIES = 3;
+const WORDS_RETRY_MS = 250;
 
 /** #5068 item 13: whether a read was refused (any answer but a 2xx or a 404) or did not answer since this was last
  *  cleared, and how many polls in a row had one. A 404 is a file not written yet (the next part, a starting world's
@@ -216,6 +220,8 @@ async function run(stream: URL) {
   let ptr = readPtr(first) as StreamPointer;
   let player: StreamPlayer;
   let active: string | undefined;
+  /** #7986: a part was played without its words: the next poll puts the generation's baseline in place again. */
+  let again = false;
   let version = 0;
   let busy = false;
   let quiet: number | null = null;
@@ -263,6 +269,21 @@ async function run(stream: URL) {
     fetching.delete(file);
     return bytes.then((b) => (b === undefined ? partFile(p, n, suffix, upTo) : b));
   };
+  // #7986: a part's words file holds only the words new to a reader, so one that is lost is lost for the session (a
+  // later part no longer repeats the whole table). A words read that is refused or does not answer is read again,
+  // WORDS_TRIES in all, before its part is shown; `false`: still not had. A 404 is a part with no words: null.
+  const wordsFile = async (p: StreamPointer, n: number, upTo?: number): Promise<Uint8Array | null | false> => {
+    const first = await partFile(p, n, '.text', upTo);
+    if (first) return first;
+    for (let k = 1; k <= WORDS_TRIES; k++) {
+      let lost = false;
+      const b = await get(new URL(path(p, `${n}.text`), stream), READ_MS, () => { lost = true; }).catch(() => { lost = true; return null; });
+      if (b) return b;
+      if (!lost) return null;
+      if (k < WORDS_TRIES) await new Promise((resolve) => (setTimeout(resolve, WORDS_RETRY_MS * k) as unknown as { unref?: () => void }).unref?.());
+    }
+    return false;
+  };
   // #5239: a page that has just put a generation's first picture in place asks for its parts and their words joined
   // (joined.ts), and each is played as it comes, as if it had been asked for alone. What does not come, or comes wrong,
   // is read on its own; so is everything from an origin that joins nothing (a 404, not asked again).
@@ -307,7 +328,8 @@ async function run(stream: URL) {
   };
   const resolveWords = (nodes: NodeRec[]) => {
     for (const r of nodes) {
-      const refs = [r.name, r.description, r.placeName, r.aliases, r.what].filter((x): x is string => !!x);
+      // #7986: and its text fields' (a board's, a sign's): a part that changes the node no longer carries their words
+      const refs = [r.name, r.description, r.placeName, r.aliases, r.what, ...Object.values(r.texts ?? {})].filter((x): x is string => !!x);
       if (refs.length) named.set(r.id, refs); else named.delete(r.id);
       if (r.name) r.name = words.get(r.name) ?? null;
       if (r.description) r.description = words.get(r.description) ?? null;
@@ -435,10 +457,11 @@ async function run(stream: URL) {
     let any = false;
     while (Number(player.next()) <= last) {
       const n = Number(player.next());
-      const [bytes, said] = await Promise.all([partFile(p, n, ''), partFile(p, n, '.text', last)]);
-      if (!bytes) break;
+      const [bytes, said] = await Promise.all([partFile(p, n, ''), wordsFile(p, n, last)]);
+      // #7986: a part whose words could not be had is not played: the next poll reads both again
+      if (!bytes || said === false) break;
       version = JSON.parse(player.playDeferred(bytes)).version;
-      addWords(said);
+      addWords(said || null);
       any = true;
       if (performance.now() - saidAt >= CATCHING_MS) { saidAt = performance.now(); post({ t: 'catching', behind: (p.newest ?? n) - n }); }
     }
@@ -492,8 +515,13 @@ async function run(stream: URL) {
     // N8 (28 Nov): its words through the read ahead, as a catch-up's are: read one part at a time, they were 4.8 of the
     // 10 to 12 s a cold Verdelis Eden took to reach now (44 parts, each naming a word none had given). Not needed, the
     // read ahead's is let go.
-    if (refs.some(r => !words.has(r))) addWords(await partFile(p, n, '.text'));
-    else fetching.delete(path(p, `${n}.text`));
+    if (refs.some(r => !words.has(r))) {
+      const got = await wordsFile(p, n);
+      // #7986: played, and its words still not had: the page starts the generation again from its baseline (as a viewer
+      // further behind does), which reads every part's words again, rather than show it without them for good.
+      if (got === false) { again = true; throw new Error(`stream-words-lost ${n}`); }
+      addWords(got);
+    } else fetching.delete(path(p, `${n}.text`));
     for (const x of said) if (!x.private) x.words = words.get(x.ref) ?? null;
     resolveWords(nodes);
     let carryChanges:PartRec['carryChanges']=[],carryError:string|undefined;
@@ -562,7 +590,8 @@ async function run(stream: URL) {
       const latest = b ? readPtr(b) as StreamPointer : ptr;
       // #7644: a newer part than the last read named, for when the next is due
       if (b && latest.generation === ptr.generation && latest.newest !== null && (ptr.newest === null || latest.newest > ptr.newest)) due.arrived(latest, Date.now());
-      if (latest.generation !== active) {
+      if (again) { await install(latest); again = false; }
+      else if (latest.generation !== active) {
         // #3825: the handoff names the generation it closes (none for the legacy stream). A viewer on it drains it and
         // crosses over; one further behind starts again from the newest baseline, as a new viewer does.
         const handoff = latest.legacyNext !== undefined && latest.legacyVersion !== undefined && !!latest.legacyHash && latest.handoffFrom === active;

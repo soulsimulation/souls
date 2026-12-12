@@ -32,6 +32,25 @@ async function get(url: URL): Promise<Uint8Array | null> {
   return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
 }
 
+/** #7986: how many times a part's words are read before they are given up, and the wait before the second (then twice
+ *  it before the third). A part's words file holds only the words new to a reader, so one lost is lost for good. */
+const WORDS_TRIES = 3;
+const WORDS_RETRY_MS = 250;
+
+/** A part's words: read again while refused or failed, WORDS_TRIES in all; null for a 404 (a part with no words),
+ *  `false` if still not had. `first`, a read already asked for (a read ahead), is the first try. */
+async function getWords(url: URL, first?: Promise<Uint8Array | null>): Promise<Uint8Array | null | false> {
+  for (let k = 1; k <= WORDS_TRIES; k++) {
+    const res = k === 1 && first
+      ? await first.then((b) => (b ? { ok: true as const, b } : null), () => null)
+      : await fetch(url, { cache: 'no-store' }).then(async (r) => (r.ok ? { ok: true as const, b: new Uint8Array(await r.arrayBuffer()) } : r.status === 404 ? { ok: false as const } : null), () => null);
+    if (res?.ok) return res.b;
+    if (res && !res.ok) return null;
+    if (k < WORDS_TRIES) await new Promise((resolve) => setTimeout(resolve, WORDS_RETRY_MS * k));
+  }
+  return false;
+}
+
 function readPtr(bytes: Uint8Array): StreamPointer {
   const p = JSON.parse(readPointer(bytes));
   return { newest: p.newest, newestTo: p.newestTo ?? null, period: p.period, anchorWorld: p.anchorWorld, anchorWallMs: p.anchorWallMs, quietUntil: p.quietUntil ?? null, header: p.header, ...(p.baseline ? { baseline: p.baseline, generation: p.generation } : {}), ...(p.legacyHash ? { legacyVersion: p.legacyVersion, legacyNext: p.legacyNext, legacyHash: p.legacyHash } : {}), ...(p.handoffFrom ? { handoffFrom: p.handoffFrom } : {}), ...(p.asleep ? { asleep: true, stillUntil: p.stillUntil ?? null } : {}) };
@@ -115,6 +134,8 @@ async function run(stream: URL) {
   let ptr = readPtr((await get(new URL('pointer', stream)))!) as StreamPointer;
   let player: StreamPlayer;
   let active: string | undefined;
+  /** #7986: a part was played without its words: the next poll puts the generation's baseline in place again. */
+  let again = false;
   let version = 0;
   let busy = false;
   let quiet: number | null = null;
@@ -213,8 +234,9 @@ async function run(stream: URL) {
     let any = false;
     while (Number(player.next()) <= last) {
       const n = Number(player.next());
-      const [bytes, said] = await Promise.all([partFile(p, n, ''), partFile(p, n, '.text')]);
-      if (!bytes) break;
+      const [bytes, said] = await Promise.all([partFile(p, n, ''), getWords(new URL(path(p, `${n}.text`), stream), partFile(p, n, '.text'))]);
+      // #7986: a part whose words could not be had is not played: the next poll reads both again
+      if (!bytes || said === false) break;
       version = JSON.parse(player.playDeferred(bytes)).version;
       addWords(said);
       any = true;
@@ -265,7 +287,13 @@ async function run(stream: URL) {
       if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
     }
     const refs = [...said.filter(x => !x.private).map(x => x.ref), ...nodes.flatMap(r => [r.name, r.description, r.placeName])].filter((r): r is string => !!r);
-    if (refs.some(r => !words.has(r))) await readText(`${n}.text`, p);
+    if (refs.some(r => !words.has(r))) {
+      const got = await getWords(new URL(path(p, `${n}.text`), stream));
+      // #7986: played, and its words still not had: the generation starts again from its baseline, which reads every
+      // part's words again, rather than show it without them for good.
+      if (got === false) { again = true; throw new Error(`stream-words-lost ${n}`); }
+      addWords(got);
+    }
     for (const x of said) if (!x.private) x.words = words.get(x.ref) ?? null;
     resolveWords(nodes);
     observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds });
@@ -283,7 +311,8 @@ async function run(stream: URL) {
     try {
       const b = await get(new URL('pointer', stream));
       const latest = b ? readPtr(b) as StreamPointer : ptr;
-      if (latest.generation !== active) {
+      if (again) { await install(latest); again = false; }
+      else if (latest.generation !== active) {
         // #3825: the handoff names the generation it closes (none for the legacy stream). A viewer on it drains it and
         // crosses over; one further behind starts again from the newest baseline, as a new viewer does.
         const handoff = latest.legacyNext !== undefined && latest.legacyVersion !== undefined && !!latest.legacyHash && latest.handoffFrom === active;

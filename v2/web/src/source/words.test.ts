@@ -2,7 +2,9 @@
 // takes a say, a whisper and a describe over its socket, keeps their words in K16's store and writes its public stream
 // with a text file beside each part; the page's worker (worker.ts, with the WASM replica from v2/tools/ci.sh) plays
 // that stream and hands on each said sentence with its words, and a body's name and description, within the stream's
-// lag. Only the worker's fetch is served from the stream's folder here, as V2 would serve it; no browser.
+// lag. Only the worker's fetch is served from the stream's folder here, as V2 would serve it; no browser. #7986: each
+// part's words file answers 503 the first time it is asked for (a part's words are only those new to a reader, so one
+// lost would be lost for good): the worker reads it again before it shows the part.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -41,11 +43,16 @@ after(() => {
 
 // The worker's fetch: the WASM file from disk, the stream from its folder (uncached, a miss is a 404).
 const fetched: string[] = [];
+const refusedOnce = new Set<string>();
 globalThis.fetch = (async (input: string | URL) => {
   const url = new URL(String(input));
   if (url.protocol === 'file:') return new Response(readFileSync(url), { headers: { 'content-type': 'application/wasm' } });
   const file = normalize(join(www, decodeURIComponent(url.pathname.slice(3))));
   fetched.push(url.pathname);
+  if (/\/\d+\.text$/.test(url.pathname) && existsSync(file) && !refusedOnce.has(url.pathname)) {
+    refusedOnce.add(url.pathname);
+    return new Response(null, { status: 503 });
+  }
   if (!file.startsWith(www) || !existsSync(file)) return new Response(null, { status: 404 });
   return new Response(readFileSync(file));
 }) as typeof fetch;
@@ -142,6 +149,7 @@ test('a said sentence, and a name and description, reach the page through the wo
   const dir = join(www, streamDir);
   const texts = readdirSync(dir).filter((f) => f.endsWith('.text'));
   assert.ok(texts.length > 0 && fetched.some((f) => f.endsWith('.text')));
+  assert.ok(refusedOnce.size > 0, '#7986: words reads were refused once, and the words still came');
   for (const f of readdirSync(dir)) assert.ok(!readFileSync(join(dir, f)).includes(secret), `${f} holds no whispered words`);
   assert.ok(answers.length > 0);
 });

@@ -5783,20 +5783,124 @@ fn a_part_text_holds_only_the_words_new_to_its_generation() {
     .unwrap();
     out.flush().unwrap();
     assert_eq!(rows(6), vec![first], "restored words are written again");
+    // Hidden and shown again with no part between: the list is as it was, but a purge may have taken the words out of
+    // the files a reader reads, so the next part writes the whole table again.
+    words.remove(first, author, 3, Grade::Hidden).unwrap();
+    words.restore(first, author, 4).unwrap();
+    out.push(
+        7,
+        &w3e_packet(
+            &h,
+            vec![w3e_create(&h, 7, node(7), h.zone, Audience::Everyone)],
+        ),
+    )
+    .unwrap();
+    out.flush().unwrap();
+    assert_eq!(
+        rows(7),
+        vec![first],
+        "a hide and restore between parts: the whole table"
+    );
     drop(out);
     // Started again, a writer holds nothing: its first part's text is the whole table.
     let mut again = open();
     again
         .push(
-            7,
+            8,
             &w3e_packet(
                 &h,
-                vec![w3e_create(&h, 7, node(7), h.zone, Audience::Everyone)],
+                vec![w3e_create(&h, 8, node(8), h.zone, Audience::Everyone)],
             ),
         )
         .unwrap();
     again.flush().unwrap();
-    assert_eq!(rows(7), vec![first]);
+    assert_eq!(rows(8), vec![first]);
+}
+
+/// #7986: a viewer that crosses a hand-off reads no new baseline: it holds what it held of the old generation. The
+/// new generation's parts write the words of the state's references it lacks, never assume the new baseline's text.
+#[test]
+fn a_hand_off_keeps_what_a_crossing_reader_holds() {
+    let h = header();
+    let d = scratch("part-words-handoff");
+    let views = d.join("views");
+    let store = directoryd::directory::store::Memory::default();
+    let words = Arc::new(
+        Store::open_dir(
+            &d.join("words"),
+            replica::ids::Minter::at(Scope([62; 16]), 0),
+        )
+        .unwrap(),
+    );
+    let author = Id::new(Scope([95; 16]), 1).unwrap();
+    let first = words
+        .write(b"a first name", Audience::Everyone, author)
+        .unwrap();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: Replica::start(h.stored()).unwrap(),
+            record: 0,
+            checkpoint: None,
+            text: Some(words.clone()),
+            names: None,
+            clock_seed: None,
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let named = Id::new(Scope([96; 16]), 1).unwrap();
+    let mut made = w3e_create(&h, 0, named, h.zone, Audience::Everyone);
+    if let Body::Changes(c) = &mut made.body
+        && let Change::Create { fields, .. } = &mut c[0].change
+    {
+        fields.insert(30, Value::Map(BTreeMap::from([(21, first.to_value())])));
+    }
+    let node = |seq: u64| Id::new(Scope([97; 16]), seq + 1).unwrap();
+    out.push(0, &w3e_packet(&h, vec![made])).unwrap();
+    out.flush().unwrap();
+    // A reader that, as far as the writer knows, holds none of the state's words (as one whose read of part 0's text
+    // was the whole table it lost is not; this stands for any held set smaller than the state's).
+    out.held = Some(std::collections::BTreeSet::new());
+    let before = out.generation_dir();
+    out.rollover().unwrap();
+    out.flush().unwrap();
+    assert_ne!(out.generation_dir(), before, "the generation rolled over");
+    assert!(out.handoff.is_some(), "with a hand-off a viewer crosses");
+    assert_eq!(
+        out.held,
+        Some(std::collections::BTreeSet::new()),
+        "what a crossing reader holds: the old held set, within the new state"
+    );
+    // So the new generation's next part writes the state's words that reader lacks.
+    out.push(
+        1,
+        &w3e_packet(
+            &h,
+            vec![w3e_create(&h, 1, node(1), h.zone, Audience::Everyone)],
+        ),
+    )
+    .unwrap();
+    out.flush().unwrap();
+    let text = fs::read(out.generation_dir().join("0.text")).unwrap();
+    let Value::Array(rows) = decode(&text).unwrap().value else {
+        panic!("a text file is a list")
+    };
+    let ids: Vec<Id> = rows
+        .iter()
+        .map(|r| match r {
+            Value::Array(p) => replica::effects::read_id(&p[0]).unwrap(),
+            _ => panic!("a row"),
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        vec![first],
+        "the crossing reader is given the name's words"
+    );
 }
 
 /// W7 (#2826): a text file whose words and list were read before a removal, and written after it (a part cut as the

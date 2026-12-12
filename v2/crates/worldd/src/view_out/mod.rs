@@ -1454,6 +1454,12 @@ pub struct PublicWriter<S> {
     /// baseline's text or a part's since: a part's text holds the words of the others only. `None` (a writer reopened
     /// mid-generation) until a part writes the whole table again.
     held: Option<std::collections::BTreeSet<Id>>,
+    /// #7986: the redaction list's entries ([`Store::list_entries`]) when `held` was worked out. A list changed since,
+    /// even by a hide and its restore with no part between, makes `held` unknown: a reader may have lost words a
+    /// purge took out of the files, so the next part writes the whole table again.
+    held_at: Option<usize>,
+    /// The entries the last part's words were worked out at, for `held_at` once the part is written.
+    cut_at: Option<usize>,
     /// Where [`PublicWriter::idle`] last found the published state equal to the source's: the source's version and
     /// the published version and part count then (#3603). While all three stand nothing new can be public, so the
     /// whole tree is not projected again: on full Eden one projection is about 170 ms, and idle runs every 20 ms.
@@ -2653,6 +2659,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             whole_cuts: 0,
             refs: None,
             held: None,
+            held_at: None,
+            cut_at: None,
             still_at: None,
             counted_at: None,
             asleep: None,
@@ -2875,8 +2883,10 @@ impl<S: ObjectStore> PublicWriter<S> {
                 (7, Value::Array(legacy_files)),
                 (8, Value::Bytes(legacy_header)),
                 (9, {
+                    let at = w.text.as_ref().map(|s| s.list_entries());
                     let (words, held) = w.words_held(w.player.state(), w.player.state())?;
                     w.held = Some(held);
+                    w.held_at = at;
                     Value::Bytes(w.put(&words)?)
                 }),
             ]);
@@ -3077,8 +3087,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         // #7986: only the words a reader of this generation does not hold yet: the state's references that are not
         // held (new to the state, back in it, or restored after a removal), and those of the records. Held are those
         // the baseline's text or a part since wrote and the state still names; unknown, the whole table, as before.
+        let at = self.text.as_ref().map(|store| store.list_entries());
+        self.cut_at = at;
         let list = self.text.as_ref().map(|store| store.redactions());
-        let held = self.held.as_ref().map(|h| {
+        let held = self.held.as_ref().filter(|_| self.held_at == at).map(|h| {
             h.iter()
                 .filter(|r| state.contains(r) && !list.as_ref().is_some_and(|l| l.contains(**r)))
                 .copied()
@@ -3266,6 +3278,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         let hides = self.hides;
         // A new generation's baseline text holds every public name, as the first baseline's does (#3574). The state
         // is lent to the words and the baseline, copied once at most (#6012).
+        let at = self.text.as_ref().map(|s| s.list_entries());
         let (baseline, words) = if switch {
             let state = shown(
                 &self.header,
@@ -3329,8 +3342,19 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.seed = seed_hash;
         self.closed.insert(0, (record, closed_at));
         self.next_generation_with(&baseline, player, text, switch)?;
-        // #7986: the new baseline's text holds every reference of its state a reader can read
-        self.held = Some(held);
+        // #7986: the new baseline's text holds every reference of its state a reader can read. A viewer that crosses
+        // over at a hand-off reads no new baseline: it holds what it held of the old generation, and only what the new
+        // state still names is kept as held (unknown stays unknown).
+        if crosses {
+            self.held = self
+                .held
+                .take()
+                .filter(|_| self.held_at == at)
+                .map(|old| old.intersection(&held).copied().collect());
+        } else {
+            self.held = Some(held);
+        }
+        self.held_at = at;
         self.send(Op::Immutable(
             self.generation_dir().join("baseline"),
             baseline,
@@ -5008,6 +5032,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.send(Op::Part(Box::new(files)))?;
         // #7986: what the part's text gave a reader, held from now on (a cut that failed before here wrote none)
         self.held = Some(held);
+        self.held_at = self.cut_at;
         lap.mark(8);
         if let Some(began) = began {
             let wall = trace::now_ms();
