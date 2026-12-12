@@ -852,7 +852,21 @@ fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_lays_it_down_first() 
     let (mut k, crews) = Bay::down_to("tdw4", 6);
     let c = crews.unwrap()[0];
     k.leave(2, c);
-    let got = k.hands[3].act("activity:leave", c, BTreeMap::new());
+    let from = logged(&k.w).len();
+    k.hands[3].send("activity:leave", c, BTreeMap::new());
+    pass(&k.w, Duration::from_secs(5));
+    let said: Vec<String> = logged(&k.w)[from..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+        .map(|ev| format!("{:?} {:?}", ev.fields.get(&2), ev.fields.get(&3)))
+        .collect();
+    println!(
+        "the kept leave waits: {said:?}; frame 1 at {:?}",
+        where_is(&k.w, k.frames[0])
+    );
+    let got = socket_end(&mut k.hands[3].s);
     assert_eq!(
         got.kind, 1,
         "the last holder's leave goes through once frame 1 is down: {got:?}"
