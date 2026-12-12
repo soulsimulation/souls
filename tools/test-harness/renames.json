@@ -2,6 +2,9 @@
   "schemaVersion": 1,
   "note": "Reviewed renames and replacements of baseline assertions (docs/testing/remote-gate.md#renames). A removed baseline id is satisfied only when every `to` id is new (absent from the baseline) and ran and passed in the candidate's same step. Ids are exactly as the receipt prints them.",
   "entries": [
+    {"step": "V4-web", "from": "the switch is off unless the build sets it, and the New Soul dialog then names no chat app", "to": "the New Soul dialog carries the door when it is on, and names no chat app when it is off", "reason": "Intended change (#6424): the door is on now that #6242 passed; same check, read both ways", "pr": "#7894"},
+    {"step": "V4-web", "from": "the door: one choice under the line, closed at first; open, the world's /mcp, three clicks and what it cannot do", "to": "the door: closed at first; open, Claude by its install link, the world's /mcp, three steps and what it cannot do", "reason": "Intended change (#6424): the door names each chat app's own steps, Claude by its install link", "pr": "#7894"},
+    {"step": "V4-web", "from": "no public page names a chat app as a way in while the switch is off: the site docs and the page shell", "to": "step 3: no served page names a chat app as a way in unless the door is on", "reason": "Intended change (#6424): the step-3 test reads the build's switch and covers the dialog too", "pr": "#7894"},
     {"step": "V4-web", "from": "the footer holds only Docs", "to": "the footer holds its seven links in order, with their hooks, and no credit line", "reason": "Intended change (#7597): the home footer holds seven links again; same test, its title and expectations read them", "pr": "#7602"},
     {
       "step": "V5-server-full",
