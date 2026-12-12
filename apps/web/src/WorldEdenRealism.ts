@@ -531,7 +531,7 @@ export function applyWorldRealism(root:THREE.Object3D,options:{classify?:(m:THRE
  root.traverse(o=>{
   // Skinned actors keep their audited appearance-preset materials untouched.
   if(!(o as THREE.Mesh).isMesh||(o as THREE.SkinnedMesh).isSkinnedMesh)return;const mesh=o as THREE.Mesh;
-  if(mesh.userData.cameraTransparent&&!/water/i.test(mesh.name+' '+(mesh.parent?.name??'')))return;
+  if((mesh.userData.cameraTransparent||mesh.userData.scatter)&&!/water/i.test(mesh.name+' '+(mesh.parent?.name??'')))return;  // #7965: scatter keeps its look when it blocks the camera
   for(const m of ([] as THREE.Material[]).concat(mesh.material)){
    if(patched.has(m))continue;
    let row=seen.get(m);if(!row){row={names:[],height:Math.max(topOf(mesh.geometry),1e-3)};seen.set(m,row);}

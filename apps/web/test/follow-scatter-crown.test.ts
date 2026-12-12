@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SEE_OVER_M, scatterSight, tallestInstance } from '../src/gen-mesh/scatter-sight.ts';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
+import { applyWorldRealism } from '../src/WorldEdenRealism.ts';
 import { FollowPlanner, type View } from '../src/camera/planner/planner.ts';
 import { SpaceMap } from '../src/camera/space-map/space-map.ts';
 import { SpaceWorkerState } from '../src/camera/space-map/space-map.worker.ts';
@@ -24,6 +25,9 @@ test('#7965: low scatter stays see-through to the camera; a crown taller than SE
   const tree = scattered(crown(), [[0, 0, 2.5]]);
   assert.ok(tallestInstance(tree) >= SEE_OVER_M);
   assert.equal(tree.userData.cameraTransparent, undefined, 'a crown blocks sightlines like any solid');
+  const leaves = tree.material as THREE.Material, before = leaves.onBeforeCompile;
+  applyWorldRealism(new THREE.Group().add(tree), { classify: () => 'foliage' });
+  assert.equal(leaves.onBeforeCompile, before, 'the realism pass leaves solid scatter as it was drawn');
   // one tall instance among small ones makes the whole sort a solid (it is one mesh to the camera's rays)
   const mixed = scattered(new THREE.BoxGeometry(.4, 1, .4).translate(0, .5, 0), [[0, 0, 0], [3, 0, 0]], 1);
   mixed.setMatrixAt(1, new THREE.Matrix4().makeScale(2, 2, 2).setPosition(3, 0, 0));

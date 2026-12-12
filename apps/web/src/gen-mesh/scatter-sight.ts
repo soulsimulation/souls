@@ -23,6 +23,8 @@ export function tallestInstance(mesh: THREE.InstancedMesh): number {
 
 /** Marks scattered instances the camera sees over (`cameraTransparent`) only when every one is lower than SEE_OVER_M. */
 export function scatterSight(mesh: THREE.InstancedMesh): void {
+  // (the realism pass leaves scatter as it was drawn whether or not the camera sees through it: WorldEdenRealism)
+  mesh.userData.scatter = true;
   if (tallestInstance(mesh) < SEE_OVER_M) mesh.userData.cameraTransparent = true;
   else delete mesh.userData.cameraTransparent;
 }
