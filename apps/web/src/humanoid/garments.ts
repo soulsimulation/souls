@@ -135,6 +135,15 @@ function openOvershirt(g: THREE.BufferGeometry, rig: Rig) {
   return repaint(g, p => !(Math.abs(p.x) < OPEN_HALF && p.z > z), () => {}, {from: 'slots', slots: [TOP1], to: TOP2});
 }
 
+/** The convex hull of 2D points (monotone chain), counter-clockwise. */
+function convexHull(pts: [number, number][]): [number, number][] {
+  if (pts.length < 3) return pts.slice();
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), cross = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: [number, number][] = [], upper: [number, number][] = [];
+  for (const q of p) { while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop(); lower.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop(); upper.push(q); }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
 /** The bottom cut, layered and fitted: legs and leg fit (a skirt or a tunic's hem goes on after shaping: withHems). */
 export function dressBottom(bottom: THREE.BufferGeometry, look: Garments, rig: Rig): THREE.BufferGeometry {
   let g = bottom; const legs = chains(rig, 'UpperLeg', 'LowerLeg', 'Foot');
@@ -199,29 +208,49 @@ export function dressShoes(shoes: THREE.BufferGeometry, feet: Look['feet'], rig:
  *  hips and belly instead of a box around them. Top ring on Hips; lower rings blend Hips with each side's UpperLeg (below
  *  the knee toward LowerLeg) by direction, so it swings with the stride and turns smoothly from one leg to the other. */
 const SKIRT_END = {tunic: (_k: number, h: number) => h - 0.17, mini: (k: number, h: number) => h - 0.27 + 0 * k, knee: (k: number) => k - 0.04, midi: (k: number) => k - 0.2, maxi: (_k: number, _h: number, f: number) => f + 0.09} as const;
-const HEM_SNUG = 0.008, HEM_CLEAR = 0.02, HEM_FLARE = 0.14;
+const HEM_SHIN = 0.1, HEM_SNUG = 0.008, HEM_CLEAR = 0.02, HEM_BACK = 0.006, HEM_LAP = 0.01, HEM_FOLD = 0.06, HEM_FLARE = 0.1, HEM_KNEE = 0.025;
 export function skirt(body: number[], rig: Rig, kind: keyof typeof SKIRT_END, hipsY: number, slot: number, out = 0): THREE.BufferGeometry {
   const N = 16, idx = (n: string) => rig.names.indexOf(n), knee = rig.joints[idx('LowerLegL')].y, foot = 0.023, waist = hipsY + 0.1;
-  const end = SKIRT_END[kind](knee, hipsY, foot), rings = Math.max(2, Math.round((waist - end) / 0.16) + 1), cz = rig.joints[idx('Hips')].z, step = (waist - end) / (rings - 1);
-  /** The body's reach from the hips' axis in each direction, over heights lo..hi (a direction with no point there takes its
-   *  nearer neighbour's reach). */
-  const reach = (lo: number, hi: number) => {
+  const legY = rig.joints[idx('UpperLegL')].y, end = SKIRT_END[kind](knee, hipsY, foot), rings = Math.max(2, Math.round((waist - end) / 0.16) + 1), cz = rig.joints[idx('Hips')].z, step = (waist - end) / (rings - 1);
+  /** The body's reach from the hips' axis in each direction over heights lo..hi: where a ray that way leaves the outline
+   *  around it there (its convex hull), so between the legs the hem bridges them as cloth does, rather than standing out;
+   *  unhulled (the waist, which a waistband follows closely), the farthest point in each direction's sector. */
+  const sectors = (pts: [number, number][]) => {
     const r = new Array<number>(N).fill(0);
-    for (let i = 0; i < body.length; i += 3) { const y = body[i + 1]; if (y < lo || y > hi) continue; const x = body[i], z = body[i + 2] - cz;
-      const k = ((Math.round(Math.atan2(x, z) / (Math.PI * 2) * N) % N) + N) % N; r[k] = Math.max(r[k], Math.hypot(x, z)); }
+    for (const [x, z] of pts) { const k = ((Math.round(Math.atan2(x, z) / (Math.PI * 2) * N) % N) + N) % N; r[k] = Math.max(r[k], Math.hypot(x, z)); }
     for (let pass = 0; pass < N && r.includes(0); pass++) { const was = r.slice(); for (let k = 0; k < N; k++) if (!was[k]) r[k] = Math.max(was[(k + 1) % N], was[(k + N - 1) % N]); }
     return r;
+  };
+  const reach = (lo: number, hi: number, hulled = true) => {
+    const pts: [number, number][] = [];
+    for (let i = 0; i < body.length; i += 3) { const y = body[i + 1]; if (y >= lo && y <= hi) pts.push([body[i], body[i + 2] - cz]); }
+    if (!hulled) return sectors(pts);
+    const hull = convexHull(pts);
+    return Array.from({length: N}, (_, k) => { const dx = Math.sin(k / N * Math.PI * 2), dz = Math.cos(k / N * Math.PI * 2); let best = 0;
+      for (let e = 0; e < hull.length; e++) { const [px, pz] = hull[e], [qx, qz] = hull[(e + 1) % hull.length], ex = qx - px, ez = qz - pz, den = dx * ez - dz * ex;
+        if (Math.abs(den) < 1e-9) continue; const t = (px * ez - pz * ex) / den, u = (px * dz - pz * dx) / den; if (t > best && u >= 0 && u <= 1) best = t; }
+      return best || Math.max(0, ...pts.map(([x, z]) => x * dx + z * dz)); });
   };
   const pos: number[] = [], si: number[] = [], sw: number[] = [], info: number[] = [], index: number[] = [];
   let prev: number[] = [];
   for (let r = 0; r < rings; r++) {
-    const y = waist - step * r, band = r ? reach(y, y + step) : reach(waist - 0.02, waist + 0.02);
-    const rad = band.map((b, k) => r ? Math.max(b + HEM_CLEAR + out, prev[k] + HEM_FLARE * step * (y < hipsY ? 1 : 0)) : b + HEM_SNUG + out);
+    const y = waist - step * r, band = r ? reach(y, y + step) : reach(waist - 0.02, waist + 0.02, false), own = reach(y - 0.02, y + 0.02);
+    // below the hips the hem follows the thighs (seated, the lap lies on them, the back is sat on: not a hoop; standing,
+    // the hands hang outside its sides); below the knee it follows the shins and the front and sides flare out from the
+    // knee, while the back follows the calves (seated, it falls from the knees and hangs behind them, not through the seat)
+    const rad = band.map((b, k) => { if (!r) return b + HEM_SNUG + out; const c = Math.cos(k / N * Math.PI * 2);
+      if (y >= hipsY) return Math.max(b + HEM_CLEAR + out, prev[k]);
+      if (c < -0.5) return (own[k] || b) + HEM_BACK + out; // the back at its own height: seated, it lies under the thigh, not below it
+      const kneecap = c > 0.5 && Math.abs(y - knee) < step ? HEM_KNEE : 0; // the knee bends forward of the rings either side of it
+      return kneecap + (y < knee ? b + HEM_CLEAR + out + HEM_FLARE * (knee - y) : b + (c > 0.5 ? HEM_LAP : HEM_CLEAR) + out); });
     prev = rad;
-    const t = Math.min(1, Math.max(0, (waist - y) / (waist - knee))), u = Math.min(0.5, Math.max(0, (knee - y) / (knee - foot)));
+    const t0 = Math.min(1, Math.max(0, (waist - y) / (waist - knee))), u = Math.min(1, Math.max(0, (knee - y) / HEM_SHIN)); // below the knee the hem goes with the shins: seated, it falls from the knees
     for (let k = 0; k < N; k++) {
       const a = k / N * Math.PI * 2, x = Math.sin(a) * rad[k], z = cz + Math.cos(a) * rad[k], sL = 0.5 + 0.5 * Math.sin(a); // each side follows its own leg, the front and back halfway between, with no fold where they meet
       pos.push(x, y, z);
+      // the rear half is the buttocks' (Hips) down to the hip joint, then the thighs' within HEM_FOLD (fully at the back,
+      // blending to the front's rule at the sides): seated, it lies under them on the seat, not left hanging below it
+      const back = Math.min(1, Math.max(0, -2 * Math.cos(a))), t = back * Math.min(1, Math.max(0, (hipsY - y) / HEM_FOLD)) + (1 - back) * t0;
       const w: [number, number][] = u > 0 ? [[idx('UpperLegL'), sL * (1 - u)], [idx('UpperLegR'), (1 - sL) * (1 - u)], [idx('LowerLegL'), sL * u], [idx('LowerLegR'), (1 - sL) * u]]
         : [[idx('Hips'), 1 - t], [idx('UpperLegL'), t * sL], [idx('UpperLegR'), t * (1 - sL)], [0, 0]];
       const q = w.map(([, v]) => Math.round(v * 255)); q[q.indexOf(Math.max(...q))] += 255 - q.reduce((s, v) => s + v, 0);

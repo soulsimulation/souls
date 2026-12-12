@@ -73,3 +73,30 @@ ok('pattern ids: existing kept, bottom ×16',L.paletteOf(L.resolveLook({pattern:
   for(const i of ring){const a=Math.atan2(B.getX(i),B.getZ(i)-cz),r=Math.hypot(B.getX(i),B.getZ(i)-cz);let br=0;for(const [x,z] of pts){let d=Math.abs(Math.atan2(x,z)-a);d=Math.min(d,2*Math.PI-d);if(d<Math.PI/16)br=Math.max(br,Math.hypot(x,z));}
    const gap=r-br-(hem==='tunic'?0.012:0);if(gap>worst){worst=gap;where=`${frame}/${JSON.stringify(body)}/${skirt}/${hem}`;}}}
  ok('a hem meets the waist on every body (no gap)',worst<=0.02,`worst ${(worst*100).toFixed(1)} cm (${where})`);}
+// #7940: seated, a hem drapes: every hem vertex lies within 9 cm of the body (2 cm off it, and a maxi's flare at its hem) (lap, thighs, shins, or across between the
+// legs), and none hangs below the seat's top (the lowest point of the seated hips and thighs) other than along the shins
+// and calves; slim and heavy, midi, maxi and tunic
+{const {createRig}=await import(M+'app/engine-view/people.ts'),THREE=await import('three');
+ const BODIES=[{shoulders:0.95,chest:0.93,hips:0.94,weight:0.86,build:0.94},{shoulders:1.06,chest:1.15,hips:1.2,weight:1.6,build:1.1}];let far=0,low=0,fw='',lw='';
+ for(const frame of P('frame'))for(const body of BODIES)for(const [skirt,hem] of [['midi','auto'],['maxi','auto'],['none','tunic']]){
+  const look={frame,top:'tank',bottom:'slacks',legs:'shorts',...body},[head,top,b,shoes]=await geos({...look,skirt,hem}),plain=(await geos(look))[2];
+  const t=await kit.template({...look,skirt,hem}),r=createRig(t),clip=THREE.AnimationClip.findByName(t.gltf.animations,'Sitting_Idle_Loop');
+  r.mixer.stopAllAction();const act=r.mixer.clipAction(clip);act.reset().setEffectiveWeight(1).play();act.time=0.5;r.mixer.update(0);r.holder.updateMatrixWorld(true);
+  let mesh;r.holder.traverse(o=>{if(o.isSkinnedMesh)mesh=o;});const n0=head.attributes.position.count+top.attributes.position.count,h0=n0+plain.attributes.position.count,h1=n0+b.attributes.position.count,s1=h1+shoes.attributes.position.count;
+  const at=i=>mesh.getVertexPosition(i,new THREE.Vector3()).applyMatrix4(mesh.matrixWorld),pts=[];
+  // the body as points along its edges (2 cm apart): the top, the bottom (not the hem) and the shoes
+  // (the bottom's own triangles, with those the hem covers: its vertices are still in the merged body at the same places)
+  for(const [g,o] of [[top,head.attributes.position.count],[plain,n0],[shoes,h1]])for(let k=0;k<g.index.count;k+=3){const v=[0,1,2].map(j=>g.index.getX(k+j)+o);
+   for(let e=0;e<3;e++){const a=at(v[e]),c=at(v[(e+1)%3]),m=Math.max(1,Math.ceil(a.distanceTo(c)/0.02));for(let s=0;s<m;s++)pts.push(a.clone().lerp(c,s/m));}}
+  // and the span between the legs (each bottom vertex with its mirror image across the body's middle, joined): a hem
+  // hung across spread knees lies there, as cloth does, and is not standing off the body
+  {const P=plain.attributes.position,key=(x,y,z)=>[x,y,z].map(v=>Math.round(v*200)).join(','),by=new Map();for(let i=0;i<P.count;i++)by.set(key(P.getX(i),P.getY(i),P.getZ(i)),i);
+   for(let i=0;i<P.count;i++){if(P.getX(i)<0.02)continue;const j=by.get(key(-P.getX(i),P.getY(i),P.getZ(i)));if(j===undefined)continue;const a=at(n0+i),c=at(n0+j);for(const f of [0.25,0.5,0.75])pts.push(a.clone().lerp(c,f));}}
+  const knee=['L','R'].map(s=>r.model.getObjectByName('LowerLeg'+s).getWorldPosition(new THREE.Vector3())),kneeY=Math.max(...knee.map(k=>k.y)),kneeX=Math.min(...knee.map(k=>k.x));
+  let seat=Infinity;for(const p of pts)if(p.y>kneeY-0.15&&p.x<kneeX-0.1)seat=Math.min(seat,p.y);
+  for(let i=h0;i<h1;i++){const p=at(i);let d=Infinity;for(const q of pts)d=Math.min(d,p.distanceTo(q));
+if(d>far){far=d;fw=`${frame}/${body.weight}/${skirt}/${hem}`;}if(p.y<seat){let back=Infinity;for(const q of pts)if(Math.abs(q.y-p.y)<0.04&&Math.abs(q.z-p.z)<0.2)back=Math.min(back,q.x);
+    // under the seat's top, a hem may hang beside or behind the shins and calves it follows, never farther back (into the chair)
+    if(p.x<back-0.03&&seat-p.y>low){low=seat-p.y;lw=`${frame}/${body.weight}/${skirt}/${hem}`;}}}}
+ ok('seated, a hem drapes over the lap and shins',far<=0.09,`farthest ${(far*100).toFixed(1)} cm off the body (${fw})`);
+ ok('seated, no hem hangs below the seat',low<=0.01,`lowest ${(low*100).toFixed(1)} cm under the seat's top (${lw})`);}
