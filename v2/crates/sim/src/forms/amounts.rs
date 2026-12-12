@@ -306,6 +306,43 @@ impl View<'_> {
         seen.into_iter().find(|t| self.at(*t) == Some(here))
     }
 
+    /// Every thing slot `slot` of `parent` holds, or is given this tick (#7898: what a slot of several counts).
+    fn holders(&self, parent: Id, slot: u64) -> Vec<Id> {
+        let here = Frame {
+            node: parent,
+            slot: Some(slot),
+        };
+        let mut seen: Vec<Id> = self
+            .tree
+            .handle(parent)
+            .and_then(|h| self.tree.children(h))
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|c| self.tree.node(*c))
+            .filter(|n| n.slot() == Some(slot))
+            .map(|n| n.id())
+            .collect();
+        for e in self.out {
+            match &e.body {
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) if pose.frame == here => {
+                    seen.push(*node);
+                }
+                Body::Changes(cs) => seen.extend(cs.iter().filter_map(|c| match &c.change {
+                    Change::Create { node, pose, .. } if pose.frame == here => Some(*node),
+                    _ => None,
+                })),
+                _ => {}
+            }
+        }
+        let mut out: Vec<Id> = Vec::new();
+        for t in seen {
+            if !out.contains(&t) && self.at(t) == Some(here) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
     /// A node's kind (a thing made this tick has the kind its create names).
     fn kind(&self, node: Id) -> Option<Name> {
         let made = self.changes().find_map(|c| match c {
@@ -606,18 +643,31 @@ impl Cx<'_> {
     }
 
     /// Slot `slot` of `node` (the form's node, or another thing a slot argument names, E14), refused `slot-occupied`
-    /// when something is in it.
+    /// when it holds as many as its slots row's `most` (else one), the rule the auditor's `slot-over-full` reads
+    /// (`ground::scene::slot_most`, #7898).
     fn free_slot(&self, node: Id, slot: u64) -> R<Frame> {
-        match self.view.occupant(node, slot) {
-            Some(t) => refuse(
+        let most = self
+            .view
+            .field(node, crate::ground::scene::F_SLOTS)
+            .and_then(|v| crate::ground::scene::slot_most(&v, slot))
+            .map_or(1, |m| usize::try_from(m).unwrap_or(usize::MAX))
+            .max(1);
+        let held = self.view.holders(node, slot);
+        if held.len() >= most {
+            let names: Vec<String> = held.iter().map(|t| show(*t)).collect();
+            return refuse(
                 "slot-occupied",
-                format!("slot {slot} of {} holds {}", show(node), show(t)),
-            ),
-            None => Ok(Frame {
-                node,
-                slot: Some(slot),
-            }),
+                format!(
+                    "slot {slot} of {} holds {} (most {most})",
+                    show(node),
+                    names.join(" and ")
+                ),
+            );
         }
+        Ok(Frame {
+            node,
+            slot: Some(slot),
+        })
     }
 
     fn transfer(&self, m: &mut Minter, thing: Id, to: Frame) -> R<Vec<Entry>> {
@@ -965,7 +1015,7 @@ impl Cx<'_> {
                 self.not_fixed_unjudged(thing, into, *slot)?;
                 // #7748: a slot whose row names places or hangs what it holds takes the thing at its first free
                 // place, as a creator's place and a seeded holder do (`slot_spot`); as many holders as places, or
-                // none free, is `slot-occupied`. Any other slot keeps its one occupant (`free_slot`).
+                // none free, is `slot-occupied`. Any other slot holds its row's `most`, else one (`free_slot`).
                 let slots = self.view.field(into, crate::ground::scene::F_SLOTS);
                 match slots.filter(|v| crate::ground::scene::slot_has_places(v, *slot)) {
                     Some(v) => {
