@@ -703,7 +703,7 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
-            seat: &|_, _| false,
+            body_place: &|_, _| false,
         };
         cx.entries(
             minter,
@@ -949,7 +949,7 @@ fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
         stocks: &Default::default(),
         timed: &table,
         within_reach: &|_| None,
-        seat: &|_, _| false,
+        body_place: &|_, _| false,
     }
     .entries(
         &mut Minter::new(Scope([0x63; 16])),
@@ -1062,7 +1062,7 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
-            seat: &|_, _| false,
+            body_place: &|_, _| false,
         };
         cx.entries(
             minter,
@@ -1197,7 +1197,7 @@ fn a_slot_with_no_places_holds_its_rows_most() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
-            seat: &|_, _| false,
+            body_place: &|_, _| false,
         };
         cx.entries(
             minter,
@@ -1277,7 +1277,7 @@ fn holder_of(slots: Value, loose: u64) -> (W, Id, Name, Vec<Id>) {
 /// `slot-occupied` before anything is written, not left to the tree's admission at commit. The same row as a thing's
 /// slot takes it.
 #[test]
-fn a_seat_of_several_takes_no_thing_before_commit() {
+fn a_body_place_of_several_takes_no_thing_before_commit() {
     use crate::forms::amounts::{Cx, View};
     use skills::form_runner::{Effect as Bound, Of};
     let row = Value::Array(vec![Value::Array(
@@ -1286,7 +1286,7 @@ fn a_seat_of_several_takes_no_thing_before_commit() {
     let (w, holder, _, loose) = holder_of(row, 1);
     let limits = crate::forms::amounts::Limits::default();
     let mut minter = Minter::new(Scope([0x3d; 16]));
-    let put = |seat: &dyn Fn(Id, u64) -> bool, minter: &mut Minter| {
+    let put = |body_place: &dyn Fn(Id, u64) -> bool, minter: &mut Minter| {
         Cx {
             view: View {
                 tree: w.live.tree(),
@@ -1305,7 +1305,7 @@ fn a_seat_of_several_takes_no_thing_before_commit() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
-            seat,
+            body_place,
         }
         .entries(
             minter,
@@ -1316,9 +1316,9 @@ fn a_seat_of_several_takes_no_thing_before_commit() {
             },
         )
     };
-    let no = put(&|t, s| t == holder && s == 1, &mut minter).expect_err("a seat");
+    let no = put(&|t, s| t == holder && s == 1, &mut minter).expect_err("a body's place");
     assert_eq!(no.name, "slot-occupied", "{}", no.detail);
-    assert!(no.detail.contains("is a seat"), "{}", no.detail);
+    assert!(no.detail.contains("a body's place"), "{}", no.detail);
     put(&|_, _| false, &mut minter).expect("the same slot, a thing's");
 }
 
@@ -1362,7 +1362,7 @@ fn a_thing_made_into_a_slot_of_places_stands_at_a_free_place() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
-            seat: &|_, _| false,
+            body_place: &|_, _| false,
         }
         .entries(
             minter,

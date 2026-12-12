@@ -2462,13 +2462,14 @@ impl Forms {
     /// Writes run `run`'s effects at `at`, but no key already written or waiting to be. Each effect's entries, worked
     /// out against the tree and what is already in [`Forms::out`], go in order, the first carrying its key; they are
     /// one part. All of the run's effects or none: a refusal takes back what this call wrote and is returned.
+    #[allow(clippy::too_many_arguments)]
     fn emit(
         &mut self,
         tree: &Tree,
         controller: &Controller,
         mint: &mut Minter,
         within_reach: &dyn Fn(Id) -> Option<bool>,
-        seat: &dyn Fn(Id, u64) -> bool,
+        body_place: &dyn Fn(Id, u64) -> bool,
         run: RunId,
         at: Micros,
     ) -> Result<(), Refusal> {
@@ -2554,7 +2555,7 @@ impl Forms {
                 stocks: &self.stocks,
                 timed: &self.timed,
                 within_reach,
-                seat,
+                body_place,
             };
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {
@@ -2753,10 +2754,10 @@ impl Forms {
                 let within = move |thing: Id| geometry.within_reach(body, thing);
                 // #7898: the seats the world holds, which no thing is put or made into
                 let slots = w.places.as_ref().map(|p| &*p.slots);
-                let seat = move |thing: Id, slot: u64| {
+                let body_place = move |thing: Id, slot: u64| {
                     slots.is_some_and(|s| s.place_in(thing, slot).is_some())
                 };
-                self.emit(w.tree, w.controller, w.mint, &within, &seat, run, now)
+                self.emit(w.tree, w.controller, w.mint, &within, &body_place, run, now)
             }
             false => Ok(()),
         };

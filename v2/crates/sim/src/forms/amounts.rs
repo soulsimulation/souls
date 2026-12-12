@@ -456,7 +456,7 @@ pub(crate) struct Cx<'a> {
     pub within_reach: &'a dyn Fn(Id) -> Option<bool>,
     /// Whether the world holds slot `slot` of a thing as a seat (#7898: a body's place, [`crate::slots::Slots`]): no
     /// thing is put or made into one.
-    pub seat: &'a dyn Fn(Id, u64) -> bool,
+    pub body_place: &'a dyn Fn(Id, u64) -> bool,
 }
 
 fn set(node: Id, field: u64, to: i64, by: Option<i64>) -> Entry {
@@ -650,11 +650,11 @@ impl Cx<'_> {
     /// (`ground::scene::slot_most`, #7898).
     fn free_slot(&self, node: Id, slot: u64) -> R<Frame> {
         // #7898: a slot the world holds as a seat is a body's place, never a thing's, whatever its `most`
-        if (self.seat)(node, slot) {
+        if (self.body_place)(node, slot) {
             return refuse(
                 "slot-occupied",
                 format!(
-                    "slot {slot} of {} is a seat: it holds bodies, not things",
+                    "slot {slot} of {} is a body's place: it holds bodies, not things",
                     show(node)
                 ),
             );
