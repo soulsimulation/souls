@@ -142,7 +142,7 @@ ssh "$HOST" "set -e; $INSTALL; chown -R simworlds:simworlds $REL; touch $RELROOT
 # #7931: the launcher draws the home page's world covers and Explore's place shots in a headless Chromium
 # (drawing-browser.mjs). Its pinned Playwright came with the install set above; deploy/drawing-step.sh installs that
 # version's Chromium on the host and checks the launcher can draw. A failure there is a loud warning, never a stop.
-[ "$STAGE" = legacy ] || bash "$ROOT/tools/world-launcher/deploy/drawing-step.sh" "$HOST" "$REL" "$RELROOT" "$BUILD"
+[ "$STAGE" = legacy ] || bash "$ROOT/tools/world-launcher/deploy/drawing-step.sh" "$HOST" "$REL" "$RELROOT" "$BUILD" "$STAGE"
 # The Eden Eyes browser step (#1340) left with the old server's Eyes worker (#2839).
 
 if [ "$ACTIVATE" = 0 ]; then echo "uploaded $BUILD (not activated)"; exit 0; fi

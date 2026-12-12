@@ -6064,6 +6064,7 @@ impl Clock {
         let acts::Untied {
             links: ends,
             leaves,
+            out_of_reach,
         } = self.forms.untie(self.replica.tree(), self.bodies.as_ref());
         if ends.is_empty() {
             return;
@@ -6128,7 +6129,21 @@ impl Clock {
                         change: Change::Unlink { link },
                         rest: Rest::new(),
                     }]),
-                    events: None,
+                    // #7943: a near role's member gone beyond its reach is told why, at the thing
+                    events: out_of_reach.contains(&link).then(|| {
+                        vec![replica::effects::Event {
+                            name: Name::new(sim::activity::ENDED).expect("a name"),
+                            fields: BTreeMap::from([
+                                (1, node.to_value()),
+                                (
+                                    2,
+                                    Value::Text(Name::new(acts::OUT_OF_REACH).expect("a name")),
+                                ),
+                            ]),
+                            changes: vec![0],
+                            rest: Rest::new(),
+                        }]
+                    }),
                     rest: Rest::new(),
                 })
             })
@@ -8626,6 +8641,12 @@ impl Clock {
             {
                 self.forms.stood_away(body);
                 started.extend(b.stand_away(body));
+            } else if let Some(body) = body
+                && self.forms.held_near(self.replica.tree(), Some(&*b), body)
+            {
+                // #7943: a near role's member standing off its seat has nothing to stand up from: its links end as
+                // the seated one's do (`Acts::untie`, stood up as away), so its place is not held by one who has gone.
+                self.forms.stood_away(body);
             }
         }
         self.answer_started(started, now);

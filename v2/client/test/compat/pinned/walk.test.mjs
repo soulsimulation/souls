@@ -213,8 +213,8 @@ for (const r of [pin, ...pin.supported]) {
 
     // One act, the body's own, as the skill writes it.
     verb('act');
-    // 0.5 wrote `act wave`; 0.6 says a word alone is the body's act (`wave`).
-    assert.match(skill, /`act wave`|body's act \(`wave`\)/, 'the served skill.md gives a body\'s act');
+    // 0.5 wrote `act wave`; 0.6 says a word alone is the body's act (`wave`); 0.6.20 writes an act as `<verb>:<name or id>`.
+    assert.match(skill, /`act wave`|body's act \(`wave`\)|An act is `<verb>/, 'the served skill.md gives a body\'s act');
     const act = await run(['act', 'wave', '--wait']);
     assert.equal(act.d?.phase, 'done', act.said);
 
