@@ -1,3 +1,4 @@
+import { local } from '../browser-storage.ts';
 import { notifyAccountChanged } from '../account-refresh.ts';
 // X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
@@ -245,8 +246,8 @@ $('who').hidden = !localTestSignIn(location.href);
 /** Loopback only: the test person stands in for a provider session that stays signed in, so a local one screen opens
  *  signed in as soul.game's does. */
 const TEST_PERSON = 'souls.pair.testPerson';
-function rememberTestPerson() { if (localTestSignIn(location.href)) try { localStorage.setItem(TEST_PERSON, person()); } catch { /* storage blocked */ } }
-if (localTestSignIn(location.href)) try { $<HTMLInputElement>('person').value = localStorage.getItem(TEST_PERSON) ?? ''; } catch { /* storage blocked */ }
+function rememberTestPerson() { if (localTestSignIn(location.href)) try { local()?.setItem(TEST_PERSON, person()); } catch { /* storage blocked */ } }
+if (localTestSignIn(location.href)) try { $<HTMLInputElement>('person').value = local()?.getItem(TEST_PERSON) ?? ''; } catch { /* storage blocked */ }
 if (here) {
   document.body.classList.add('one'); $('one').hidden = false; $('signin').textContent = 'Sign in to add your Soul';
   for (const id of ['signin', 'who']) $('one').insertBefore($(id), $('one-small'));
