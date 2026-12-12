@@ -11,8 +11,9 @@
 //! - **Refused before anything moves** (`carry-turn-blocked`): when the load, as it is held, would meet fixed
 //!   geometry at any tick of the turn (naming where), or a carrier's arc would take its body into it (naming it), or
 //!   a carrier's way round, from where it stands, passes within [`LANDING_ROOM`] of a body outside the crew on the
-//!   crew's ground (#6502, naming both): still, walking or carried, a holder of a standing part included. The runner
-//!   asks again, and the turn goes ahead once that body has moved away.
+//!   crew's ground (#6502, naming both): still, walking or carried, a holder of a standing part included. Asked again
+//!   once that body has moved away, the turn goes ahead. Only the carriers' ways round are checked, not the load's
+//!   sweep between them.
 //! - **Measured, not refused** (#6502): the farthest any carrier's hand is from its feet on the plan as the turn
 //!   begins, in the turn's log line, until one reach rule for hands is settled.
 //! - **Refused before anything moves, off support** (`carry-turn-blocked`, #7758): when a carrier's own walk round

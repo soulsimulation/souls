@@ -709,8 +709,15 @@ async fn turn_a_turn_into_a_stranger_is_refused_then_goes_ahead_once_it_has_left
         .await
         .expect("the stranger walks onto the arc");
     let off = close_to(&dir, bodies[2], on_arc, 250_000, 30).await;
+    assert!(
+        off <= 250_000,
+        "the stranger stands on the arc: {off} µm off"
+    );
     let turn = BTreeMap::from([(3, point(want).remove(&1).unwrap())]);
-    let before = samples(&dir, carry).len();
+    still(&dir, &bodies).await;
+    let feet_before = stood(&dir);
+    let before = samples(&dir, carry);
+    let held = *before.last().expect("the load's pose as held");
     let refused = souls[1].act("carry:turn", carry, turn.clone()).await;
     println!("the stranger {off} µm off the arc's middle; the turn: {refused:?}");
     assert_eq!(
@@ -719,11 +726,21 @@ async fn turn_a_turn_into_a_stranger_is_refused_then_goes_ahead_once_it_has_left
         "a turn into a stranger is refused"
     );
     tokio::time::sleep(Duration::from_millis(1000)).await;
-    assert_eq!(
-        samples(&dir, carry).len(),
-        before,
-        "nothing moved for the refused turn"
+    // Nothing moved for the refused turn: the load stays where it was held (the carry may say it again, unchanged), and
+    // its carriers stand where they stood.
+    let after = samples(&dir, carry);
+    assert!(
+        after[before.len()..].iter().all(|s| *s == held),
+        "the load did not move for the refused turn"
     );
+    let feet_after = stood(&dir);
+    for b in &bodies[..2] {
+        assert_eq!(
+            feet_after.get(b),
+            feet_before.get(b),
+            "a carrier did not move for the refused turn"
+        );
+    }
     // The stranger walks 5 m on, out of the way; the same turn, asked again, begins.
     let away = Vec3::new(
         mid.x + (half.0 * (r + 5 * i128::from(M)) / i128::from(M)) as i64,
@@ -734,7 +751,11 @@ async fn turn_a_turn_into_a_stranger_is_refused_then_goes_ahead_once_it_has_left
         .act("eden:walk", ground, point(away))
         .await
         .expect("the stranger walks away");
-    close_to(&dir, bodies[2], away, 300_000, 30).await;
+    let gone = close_to(&dir, bodies[2], away, 300_000, 30).await;
+    assert!(
+        gone <= 300_000,
+        "the stranger has walked away: {gone} µm off"
+    );
     souls[1]
         .act("carry:turn", carry, turn)
         .await
