@@ -6181,7 +6181,14 @@ impl Clock {
         } else {
             b.runner.holders(BTreeSet::new());
         }
-        let mut ended = b.step(now);
+        // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
+        let mut ended = match self.engine.as_mut() {
+            Some(e) => {
+                let mut joint = e.joint(self.replica.tree(), &b.town.versions);
+                b.step_jointly(now, &mut joint)
+            }
+            None => b.step(now),
+        };
         self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
         let wind = std::mem::take(&mut b.wind_log);
