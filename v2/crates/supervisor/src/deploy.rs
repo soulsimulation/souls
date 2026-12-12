@@ -3,8 +3,11 @@
 //!
 //! 1. **Rehearse** ([`rehearse`]): on a scratch copy of the world's folder, never the served one, the new build starts
 //!    as `worldd serve` from the log as it stood `window` records ago and is fed the intents those records took (the recorded inputs,
-//!    I4's [`ANSWERED`] rows). It passes when it starts, gives every fed intent a named end and answers the probe
-//!    ([`Probe`]). Invariants, not hashes: two builds fed the same inputs need not write the same bytes.
+//!    I4's [`ANSWERED`] rows), a tick's at a time, each once the last tick's own intents have ended or its wait has
+//!    passed. It passes when it starts, gives every fed intent a named end and answers the probe ([`Probe`]); one
+//!    left with no end is named (`rehearsal.unanswered: ...: <soul> <verb> <target> (sequence n)` with the copy's
+//!    last answer and the world's). Invariants, not hashes: two builds fed the same inputs need not write the same
+//!    bytes.
 //! 2. **Canary** ([`watch`]): the world's pin is set to the new build (one conditional write, W8) and the world is
 //!    restarted. It must serve within `start_within` and answer the probe within `answer_within`, every
 //!    `every`, for `window`. The first miss is a fault, by name: `canary.not-serving`, `canary.unanswered`,
@@ -958,57 +961,58 @@ fn read_reply(frame: &[u8]) -> Option<Reply> {
     })
 }
 
+/// One fed intent as a rehearsal has heard it: who asked and its sequence, its last answer's phase (`None` until one
+/// comes), and whether that was an end.
+struct Hearing {
+    actor: Option<Value>,
+    sequence: Option<u64>,
+    last: Option<String>,
+    ended: bool,
+}
+
 /// What a rehearsal has heard of the intents it fed, in feeding order.
 #[derive(Default)]
 struct Heard {
-    /// Per fed intent: its actor and sequence, its last answer's phase, and whether that was an end.
-    fed: Vec<(Option<Value>, Option<u64>, Option<String>, bool)>,
+    fed: Vec<Hearing>,
 }
 
 impl Heard {
     fn sent(&mut self, f: &Fed) {
-        self.fed.push((f.actor.clone(), f.sequence, None, false));
+        self.fed.push(Hearing {
+            actor: f.actor.clone(),
+            sequence: f.sequence,
+            last: None,
+            ended: false,
+        });
     }
 
     /// Takes one frame: the open intent it answers (by actor and sequence, else the oldest open one of that
     /// sequence), its phase, and its end when it is one.
     fn answer(&mut self, frame: &[u8]) -> Option<End> {
         let r = read_reply(frame)?;
-        let open = |f: &&mut (Option<Value>, Option<u64>, Option<String>, bool)| {
-            !f.3 && f.1 == Some(r.sequence)
-        };
+        let open = |h: &Hearing| !h.ended && h.sequence == Some(r.sequence);
         let i = self
             .fed
-            .iter_mut()
-            .enumerate()
-            .filter(|(_, f)| open(f))
-            .find(|(_, f)| f.0 == r.actor)
-            .map(|(i, _)| i)
-            .or_else(|| {
-                self.fed
-                    .iter_mut()
-                    .enumerate()
-                    .find(|(_, f)| open(f))
-                    .map(|(i, _)| i)
-            })?;
-        let f = &mut self.fed[i];
-        f.2 = Some(r.phase);
-        let end = matches!(r.end, End::Receipt | End::Refused(_));
-        f.3 = end;
-        end.then_some(r.end)
+            .iter()
+            .position(|h| open(h) && h.actor == r.actor)
+            .or_else(|| self.fed.iter().position(open))?;
+        let h = &mut self.fed[i];
+        h.last = Some(r.phase);
+        h.ended = matches!(r.end, End::Receipt | End::Refused(_));
+        h.ended.then_some(r.end)
     }
 
     /// Whether the last `n` intents sent have each ended.
     fn tick_ended(&self, n: usize) -> bool {
-        self.fed.iter().rev().take(n).all(|f| f.3)
+        self.fed.iter().rev().take(n).all(|h| h.ended)
     }
 
     fn all_ended(&self) -> bool {
-        self.fed.iter().all(|f| f.3)
+        self.fed.iter().all(|h| h.ended)
     }
 
     fn ended(&self) -> usize {
-        self.fed.iter().filter(|f| f.3).count()
+        self.fed.iter().filter(|h| h.ended).count()
     }
 
     /// Each fed intent with no end, in a line: what it is, the copy's last answer and the served world's.
@@ -1016,12 +1020,12 @@ impl Heard {
         fed.iter()
             .flatten()
             .zip(&self.fed)
-            .filter(|(_, h)| !h.3)
+            .filter(|(_, h)| !h.ended)
             .map(|(f, h)| {
                 format!(
                     "{}: the copy's last answer {}, the world's {}",
                     f.what,
-                    h.2.as_deref().unwrap_or("none"),
+                    h.last.as_deref().unwrap_or("none"),
                     f.recorded
                 )
             })
@@ -1195,7 +1199,11 @@ pub fn rehearse(
         // cut short by a push-up, the put-out after it was refused on the unlit fire, and the push-up never ended).
         let last = n + 1 == fed.len();
         let until = Instant::now() + wait;
-        while !(if last { heard.all_ended() } else { heard.tick_ended(tick.len()) }) {
+        while !(if last {
+            heard.all_ended()
+        } else {
+            heard.tick_ended(tick.len())
+        }) {
             let Some(frame) = read_frame(&mut s, until.saturating_duration_since(Instant::now()))
             else {
                 break;
@@ -1812,7 +1820,10 @@ mod tests {
             e.starts_with("rehearsal.unanswered: 1 of 3 recorded intents reached no named end: "),
             "an intent that never ends is still refused: {e}"
         );
-        assert!(e.contains("(sequence 3): the copy's last answer none"), "{e}");
+        assert!(
+            e.contains("(sequence 3): the copy's last answer none"),
+            "{e}"
+        );
         // 0.136's Eden: a window of quiet records feeds no intent, so the probe was the copy's first ask and met its
         // catch-up with a tick's wait (`rehearsal.canary.unanswered`). The probe then has the start bound.
         let quiet = dir.join("q");
@@ -1907,14 +1918,18 @@ mod tests {
                     assert!(send(&mut s, &encode(&a).unwrap()));
                     continue;
                 }
-                let (Some(Value::Text(verb)), Some(Value::Uint(seq))) = (m.get(&2), m.get(&5)) else {
+                let (Some(Value::Text(verb)), Some(Value::Uint(seq))) = (m.get(&2), m.get(&5))
+                else {
                     panic!("an intent")
                 };
                 if verb.as_str() == "put_out" && !lit {
                     answer(&mut s, *seq, Err("field_differs"));
                     continue;
                 }
-                for left in [running.take(), lighting.take().map(|l| l.0)].into_iter().flatten() {
+                for left in [running.take(), lighting.take().map(|l| l.0)]
+                    .into_iter()
+                    .flatten()
+                {
                     answer(&mut s, left, Err("left"));
                 }
                 match verb.as_str() {
@@ -1988,7 +2003,11 @@ mod tests {
         };
         let r = rehearse(&build, &state, &dir.join("r"), 5, &c, &mut Probe::Ask(0))
             .expect("fed in the world's order, every intent ends as it did");
-        assert_eq!((r.copied, r.fed, r.ended, r.receipts), (1, 5, 5, 3), "{r:?}");
+        assert_eq!(
+            (r.copied, r.fed, r.ended, r.receipts),
+            (1, 5, 5, 3),
+            "{r:?}"
+        );
         assert_eq!(r.refused.get("left"), Some(&2), "{r:?}");
         // A put-out with no light before it: the long act it would have ended never ends, and is named.
         let state = dir.join("w2");
