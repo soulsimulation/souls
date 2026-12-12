@@ -271,6 +271,9 @@ struct Commands {
     crew: Id,
     /// The engine's takes and seatings, not yet written (the clock writes them with the walkers' maps).
     parts: Vec<worldd::assembly::Ready>,
+    /// The leaves asked through [`Commands::run`], by intent: their open requests, whose answers a kept row is written
+    /// with, as the clock writes it.
+    leaves: BTreeMap<Id, (Id, Id, Id)>,
 }
 /// The two walkers' bodies, standing either side of the bay, as a world starts or restarts with them.
 fn walkers() -> Controller {
@@ -413,6 +416,7 @@ impl Commands {
             serial: 100,
             crew: Id::new(Scope([0x53; 16]), 1).unwrap(),
             parts: Vec::new(),
+            leaves: BTreeMap::new(),
         };
         w.run(
             0,
@@ -481,6 +485,9 @@ impl Commands {
             target: Some(target),
             params,
         };
+        if verb == Verb::Leave {
+            self.leaves.insert(act.id, (act.soul, act.body, target));
+        }
         let result = self.engine.act(
             &self.tree,
             &mut self.controller,
@@ -537,6 +544,37 @@ impl Commands {
         std::mem::take(&mut self.parts)
     }
     fn commit(&mut self, mut out: Vec<Effect>) {
+        // A kept leave's row with its request's answer, as the clock writes it; a leave this harness did not ask is
+        // written as it is.
+        let _ = worldd::engine::steps::append_member_leave_answers(&mut out, |intent| {
+            let &(soul, body, crew) = self.leaves.get(&intent)?;
+            let scope = Scope([0x10; 16]);
+            Some(worldd::engine::steps::PendingLeaveAnswer {
+                intent,
+                body,
+                key: vec![1],
+                request: replica::intents::Intent {
+                    actor: Actor::Soul(soul),
+                    verb: Name::new("activity:leave").unwrap(),
+                    target: Some(replica::intents::Target::Node(crew)),
+                    parameters: BTreeMap::new(),
+                    sequence: intent.counter(),
+                    basis: replica::ids::Version {
+                        lineage: scope,
+                        zone: Id::new(scope, 0).unwrap(),
+                        epoch: 1,
+                        sequence: 0,
+                    }
+                    .to_value(),
+                    expiry: 1_000_000_000,
+                    resources: Vec::new(),
+                    fallbacks: Vec::new(),
+                    replaces: None,
+                    body: None,
+                    reflex: false,
+                },
+            })
+        });
         // Numbered from the tree's next, as the clock numbers a tick's entries (several acts' entries in one part).
         for (k, e) in out.iter_mut().enumerate() {
             e.envelope.sequence = self.tree.next() + k as u64;
