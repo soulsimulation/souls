@@ -4512,3 +4512,45 @@ fn i7292_a_way_over_is_measured_from_where_a_mover_is() {
 
 /// #7373: places reached by a line of holds.
 mod holds;
+
+/// #8000: a body held in a place gives BUILDSAFE the rise its seat would give it ([`Slots::rise_of`]): the seat, its
+/// floor, the body's bound, and whether it stood; its search finds the point the world's own rise lands on, and a body
+/// held in no place has none.
+#[test]
+fn i8000_a_held_body_s_rise_is_the_seat_s_own() {
+    for stance in [Stance::Sit, Stance::Stand] {
+        let mut w = world(chair());
+        let (sit, b) = (mv("souls:sit"), w.bodies[0]);
+        assert_eq!(w.slots.rise_of(b, w.c.build(b).expect("a build")), None, "in no place yet");
+        let req = Request {
+            body: b,
+            thing: w.chair,
+            slot: None,
+            mv: &sit,
+            stance,
+        };
+        let r = w
+            .slots
+            .commit(&mut w.c, &mut w.due, &mut w.mint, &mut w.moves, &Near, &w.floors, &[req], 0)
+            .remove(0)
+            .1;
+        r.expect("into the seat");
+        run_near_until(&mut w, i64::MAX);
+        let build = w.c.build(b).expect("a build");
+        let rise = w.slots.rise_of(b, build).expect("held in a place");
+        let at = w.slots.place(w.chair).expect("the chair").clone();
+        assert_eq!(
+            (rise.thing, rise.floor, rise.point, rise.stood, rise.bound),
+            (at.thing, at.floor, at.point, stance == Stance::Stand, super::rise_bound(build))
+        );
+        let floor = &w.floors[&at.floor];
+        let world = super::rise_point_by(floor, &at, b, build, &|_| false).expect("searched");
+        let frame = replica::pose::Frame { node: at.floor, slot: None };
+        let ours = super::rise_search(&rise.seat(), rise.bound, &|p| {
+            floor.place_built(b, frame, p, at.facing, build).is_ok()
+        })
+        .expect("searched");
+        assert_eq!(ours, world, "{stance:?}: one search, one exit");
+        assert!(ours.is_some(), "the chair's stand point is clear");
+    }
+}

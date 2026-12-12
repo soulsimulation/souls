@@ -36,8 +36,9 @@
 //!   rise's search ([`crate::slots::rise_search`]: its stand point, out along the seat's exit, then round it) run on
 //!   each side's route map, a point counting as an exit where the map holds ground in the body's part with the most
 //!   open ground, and after the change only where the step from the place to it crosses no box the change newly
-//!   stands. It is cut off when its rise had an exit before the change and has none after it, named with the thing
-//!   whose place it holds. One read off the tree stands up onto the ground nearest the thing it is in (within
+//!   stands (for a body that stood there: a seated one is stood on its exit whatever lies between, #7647). It is cut
+//!   off when its rise had an exit before the change and has none after it, named with the thing whose place it
+//!   holds. A rise with no exit before the change (a boat's seat, climbed out of) is not judged for being shut in. One read off the tree stands up onto the ground nearest the thing it is in (within
 //!   [`REACH`], at the thing's height on its floor or the open ground), and is cut off when that ground had a way out
 //!   before the change and has none after it, or there is no ground left there to stand up onto.
 //! - **What it sits or lies in, filled** (as today's game refuses it, `body.in-use`): a seated or lying body whose
@@ -128,15 +129,18 @@ const RISE_HEADROOM: i64 = 2_200_000;
 impl Sides {
     /// Whether the rise `r` of a body with abilities `has` finds an exit on `side` (#8000): the first point of its own
     /// search ([`rise_search`], the stand point, out along the seat's exit, then round it) that lies on the ground of
-    /// the body's part with the most open ground. With `line` (after the change), the straight step from the place to
-    /// that point also crosses no box the change newly stands, as the world's step off a place keeps to a way out.
+    /// the body's part with the most open ground. With `line` (after the change), for a body that stood in its place,
+    /// the straight step from the place to that point also crosses no box the change newly stands, as the world's step
+    /// off a standing place keeps to a way out; a seated body is stood on its exit whatever lies between (#7647), so
+    /// its exit is judged by the point alone. Each point is asked at its floor's height under the place.
     fn rise_exit(&self, side: &Side, r: &Rise, has: Mask, line: bool) -> bool {
         let seat = r.seat();
+        let base = r.point.y - r.height;
         let holds = |p: Vec3| {
             side.map
-                .spot_near(r.floor, p, AT_EDGE)
+                .spot_near(r.floor, Vec3::new(p.x, base, p.z), AT_EDGE)
                 .is_some_and(|q| side.out(q, has))
-                && !(line && self.crosses_new(r, p))
+                && !(line && r.stood && self.crosses_new(r, p))
         };
         rise_search(&seat, r.bound, &holds).is_ok_and(|f| f.is_some())
     }
