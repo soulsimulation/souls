@@ -81,7 +81,7 @@ export const PICKUP_PATHS = /^v2\/client\/(?:release\.json$|pin(?:\.test)?\.mjs$
 export const JOBS = [
   // paths: a baseline or budget change is tools-only, so no step selects it, and this job is what compares it (#1117).
   { name: 'types-web', kind: 'types-web', light: true, assets: true, steps: ['V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-bundle'], paths: /^tools\/test-harness\/bundle-budget\// },
-  { name: 'packages', kind: 'packages', assets: true, heavy: true, steps: ['V3-packages'] },
+  { name: 'packages', kind: 'packages', assets: true, heavy: true, steps: ['V3-packages', 'V3-walk'] },
   { name: 'web', kind: 'web', light: true, assets: true, steps: ['V4-web'] },
   // V3-launcher-unit in TEST_LEGS.launcher.legs duration-balanced legs (test-legs.mjs), each file one at a time as before.
   ...Array.from({ length: TEST_LEGS.launcher.legs }, (_, shard) => ({ name: `launcher-${shard}`, kind: 'launcher', shard, assets: true, heavy: true, steps: ['V3-launcher-unit'] })),
@@ -92,6 +92,10 @@ export const JOBS = [
   // #6362: the release and operations tools' own tests, when they or the release workflows change, and in the full runs.
   { name: 'ops-tools', kind: 'ops-tools', light: true, assets: false, steps: [], paths: OPS_PATHS },
   { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'] },
+  // V3-mars-engine (`pnpm test:mars`): the page imports the renderer's engine modules under mars/viewer/engine. Picked by
+  // apps/web (the scope map) and mars/ (unmapped: every job), and in the full runs. Never heavy: as the native leg it
+  // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
+  { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
   // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul.
   { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: /^(tools\/soul-runtime|tools\/soul-trace|tools\/world-launcher\/soul|content|packages\/form-rules)\// },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,

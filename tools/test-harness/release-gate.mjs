@@ -128,7 +128,7 @@ export function parseTap(raw, label = 'TAP') {
 
 export function validateQuarantine(manifest) {
   if (manifest?.schemaVersion !== 1 || !Array.isArray(manifest.entries)) throw Error('quarantine.json must use schemaVersion 1 and entries[]');
-  if (!Array.isArray(manifest.scopeExclusions) || JSON.stringify(manifest.scopeExclusions.map(e => e.step).sort()) !== JSON.stringify([...EXPECTED_SKIP].sort()) || !manifest.scopeExclusions.every(e => [e.owner, e.reason].every(v => typeof v === 'string' && v.trim()))) throw Error('scopeExclusions must document exactly V7 and V8 with owner and reason');
+  if (!Array.isArray(manifest.scopeExclusions) || JSON.stringify(manifest.scopeExclusions.map(e => e.step).sort()) !== JSON.stringify([...EXPECTED_SKIP].sort()) || !manifest.scopeExclusions.every(e => [e.owner, e.reason].every(v => typeof v === 'string' && v.trim()))) throw Error('scopeExclusions must document exactly V7 with owner and reason');
   const seen = new Set();
   for (const e of manifest.entries) {
     if (![e.step, e.id, e.reason, e.owner].every(v => typeof v === 'string' && v.trim())) throw Error('every quarantine needs step, id, reason and owner');
@@ -659,12 +659,12 @@ export function cacheAdd(runDir, { root = ROOT, cacheDir = defaultCacheDir(root)
 // except the tools directories whose own tests or e2es are contract steps.
 const STEP_SETS = { V1: ['V1-types'], V2: ['V2-build-root', 'V2-build-worlds'], V4: ['V4-web'] };
 export const SCOPE_RULES = [
-  ['apps/web/', ['V1', 'V2', 'V3-bundle', 'V4']],
+  // The page imports mars/viewer/engine's modules; CI's mars-engine leg runs their suite (V3-mars-engine).
+  ['apps/web/', ['V1', 'V2', 'V3-bundle', 'V3-mars-engine', 'V4']],
   // Owned music inputs feed the generated web playlist as well as package composition checks.
   ['packages/music/', ['V1', 'V2', 'V3-bundle', 'V3-packages', 'V4']],
-  // CI runs no mars engine job any more (#2839), so no path picks V3-mars-engine here; a full gate still runs it while
-  // mars/ stands.
-  ['packages/', ['V1', 'V3-packages']],
+  // V3-walk audits fixed world fixtures and a fresh Eden genesis, which the packages produce.
+  ['packages/', ['V1', 'V3-packages', 'V3-walk']],
   ['tools/client-eval/', ['V3-client-cli']],
   ['tools/world-launcher/', ['V3-launcher-unit']],
   // The page, its tests and the packages import tools/god-skill (kits, vocabularies, the world compiler's legacy core).
@@ -702,7 +702,7 @@ export function scopeFor(files) {
 //   - each job's log shows complete node test summaries, and every skipped or todo test in it is quarantined for the
 //     step (a skip passes CI, but the gate counts it as unproved).
 // CI runs Node 22, so another --node takes no evidence. Not covered, on purpose: V2-build-worlds (CI builds only the
-// root base), V3-harness, V3-bundle (CI runs the budget comparison, not the bundle tests),
+// root base), V3-harness, V3-walk (no CI job), V3-bundle (CI runs the budget comparison, not the bundle tests),
 // V3-packages (CI's `pnpm -r test` misses protocol and engine-native), V3-mars-engine (CI skips the full campus
 // re-extraction).
 export const CI_COVERED = {

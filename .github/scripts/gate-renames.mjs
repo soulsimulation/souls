@@ -166,7 +166,7 @@ export function main(argv = process.argv.slice(2), log = console.log) {
   const files = paths.map(path => ({ path, base: show(mb, path), head: show(head, path) }));
   const json = (path, empty) => { const s = show(head, path); return s === null ? empty : JSON.parse(s); };
   const r = checkRenames(files, json('tools/test-harness/renames.json', { schemaVersion: 1, entries: [] }),
-    json('tools/test-harness/quarantine.json', { schemaVersion: 1, entries: [], scopeExclusions: [{ step: 'V7', owner: '-', reason: '-' }, { step: 'V8', owner: '-', reason: '-' }] }));
+    json('tools/test-harness/quarantine.json', { schemaVersion: 1, entries: [], scopeExclusions: [{ step: 'V7', owner: '-', reason: '-' }] }));
   log(`gate renames: ${files.length} changed gate test file(s) in ${r.groups} step group(s); ${r.declared.length} declared rename(s); ${r.problems.length} problem(s)`);
   for (const d of r.declared) log(`  declared ${d.step}: "${d.from}" -> ${d.removed ? 'removed' : JSON.stringify(d.to)} (${d.pr})`);
   for (const u of r.unchecked) log(`  unchecked ${u.path} (${u.side}): ${u.why}`);

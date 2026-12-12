@@ -76,8 +76,8 @@ export const V2_BENCH = 'v2/tools/bench/Cargo.toml';
 const BENCH_BIN = /^[a-z0-9][a-z0-9_-]{0,40}$/, BENCH_TOKEN = /^[A-Za-z0-9._=/-]{1,200}$/;
 /** #3185: the inputs a v2-bench may have prepared before its build (untimed), each written into the per-run directory
  *  by the ref's own code and named in the bench's arguments as `@<output>`. `eden-facts`: N1's export of Eden 2026 (the
- *  ref's v2/tools/import-eden/export/export.ts). Only these need pnpm install and media. (N18's labels of the old engine
- *  went with it, #7135.) */
+ *  ref's v2/tools/import-eden/export/export.ts), which N15's walkers read (its places too, since N18's labels of the old
+ *  engine went with it, #7135). Only these need pnpm install and media. */
 export const V2_PREPS = { 'eden-facts': { facts: 'eden-2026.facts.json' } };
 /** v2-bench `args`: `--bin <name>`, optionally `--prep <name>` (V2_PREPS), then optionally `--` and up to 20 plain
  *  tokens for the bench; with a prep, a token may also be `@<output>` of it. The name is checked against the ref's

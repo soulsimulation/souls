@@ -370,8 +370,8 @@ from `v2/` once per repeat, on the runner's own cores. Each repeat's stdout (the
 job summary, and the artifact `timed-run-v2-bench-<run>` holds `v2-bench-build.log`, `v2-bench-r<k>.log` and
 `timed-run.json` (each repeat's exit code, wall time, CPU count and the 1- and 5-minute load at its start and end).
 A bench that reads generated inputs names a prep after the bin: `--prep eden-facts` (#3185) installs the ref's
-packages (no media), then, before the build and untimed, writes N1's export of Eden 2026 into the per-run directory; the
-bench's arguments name it `@facts` (N18's labels of the old engine, `@labels`, went with it). The prep's log is `v2-bench-prep.log`, and `timed-run.json` records each
+packages (no media), then, before the build and untimed, writes N1's export of Eden 2026 into the per-run directory; the bench's
+arguments name it `@facts` (the walkers take their places from it; N18's labels of the old engine went with it, #7135). The prep's log is `v2-bench-prep.log`, and `timed-run.json` records each
 input's size and SHA-256. N15's scene:
 `gh workflow run timed-run.yml -f ref=<branch> -f command=v2-bench -f args='--bin walkers --prep eden-facts -- @facts uniform 1 1000 600'`.
 To test a change to the workflow itself, dispatch with `--ref` set to its branch:
