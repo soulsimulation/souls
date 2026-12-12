@@ -292,7 +292,7 @@ fn set_aside(tree: &Tree, thing: Id, other: Id) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::{PROVISIONAL, plan};
+    use crate::edit::plan;
     use crate::ground::scene::F_SLOTS;
     use replica::apply::Replica;
     use replica::edit::{Checked, Edit, Op, Ref, Refused, Spot};
@@ -481,7 +481,6 @@ mod tests {
             parents: Vec::new(),
             geometry: BTreeMap::new(),
         };
-        let _ = PROVISIONAL;
         plan(checked, copy, Some(ground)).map(|_| ())
     }
 
