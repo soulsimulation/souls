@@ -137,6 +137,15 @@ export function edgeLook({ fetcher = globalThis.fetch, now = () => Date.now() } 
 export const searchText = (text) => String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const humanTitle = (ref) => { const t = ref.replace(/^(land|place|region|g)-/, '').replace(/[-_]+/g, ' ').replace(/\//g, ' / '); return t.charAt(0).toUpperCase() + t.slice(1); };
 const num = (v) => (Number.isFinite(v) ? v : 0);
+const wordsOf = (text) => searchText(text).split(/[^a-z0-9]+/).filter(Boolean);
+/** #7927: whether a description only repeats an internal name (`names`: an import name, an id): it is a slug itself
+ *  ("noticeboard-1"), or its words are a run of one name's words ("noticeboard 1" of "street-notice-board-noticeboard-1").
+ *  A card shows no such line. */
+export function internalWhat(what, names) {
+  const w = wordsOf(what);
+  if (!w.length || /^[\p{L}\p{N}]+([-_][\p{L}\p{N}]+)+$/u.test(what.trim())) return true;
+  return names.some((n) => { const v = wordsOf(n); return v.some((_, i) => w.every((x, k) => v[i + k] === x)); });
+}
 export function snapshotPlaces(s) {
   const box = new Map((Array.isArray(s?.defs) ? s.defs : []).map((d) => [`${d?.name}@${d?.version}`, d?.size?.box]));
   const out = [];
@@ -156,17 +165,18 @@ export function snapshotPlaces(s) {
     const viewpoint = Array.isArray(v?.eye) && Array.isArray(v?.at) && v.eye.length === 3 && v.at.length === 3 ? { eye: at(v.eye), at: at(v.at) } : undefined;
     const title = typeof a?.title === 'string' && a.title ? a.title : humanTitle(typeof e.name === 'string' && e.name ? e.name : e.id);
     const aliases = Array.isArray(a?.aliases) ? a.aliases.filter((s) => typeof s === 'string') : [];
-    out.push({ target: { ref: e.id, title, ...(typeof a?.what === 'string' ? { what: a.what } : {}), point, radius, enclosed: false, ...(viewpoint ? { viewpoint } : {}) },
-      shown: !!a, text: searchText(`${title} ${a?.what ?? ''} ${aliases.join(' ')}`) });
+    const what = typeof a?.what === 'string' && !internalWhat(a.what, [e.id, ...(typeof e.name === 'string' ? [e.name] : [])]) ? a.what : null;
+    out.push({ target: { ref: e.id, title, ...(what ? { what } : {}), point, radius, enclosed: false, ...(viewpoint ? { viewpoint } : {}) },
+      shown: !!a, text: searchText(`${title} ${what ?? ''} ${aliases.join(' ')}`) });
   }
   return out;
 }
 /** 27 Nov (first day): Explore's search, `places` (snapshotPlaces) that match `q` (searchText), best first. A search for
- *  "park" listed 51 things in id order, "Park pond lilies 3" first and Town Park 26th. Now the places with an authored
- *  meaning (`shown`) come before things with none (a lily, a drinking fountain: still found, after them), and within
- *  each, by how the title matches: the title itself, then its last words (English names a thing last: "Town Park" is a
- *  park, "Park Gazebo" a gazebo), then a word of it, then any part of it, then only the description or an alias; then
- *  the shorter title, then by title. */
+ *  "park" listed 51 things in id order, "Park pond lilies 3" first and Town Park 26th. #7927: a search lists what the
+ *  plain listing lists, the places with an authored meaning (`shown`); a thing with none (a lily, a light string, a
+ *  table) is not a place, and is never listed ("Street notice board noticeboard 1" was). By how the title matches: the
+ *  title itself, then its last words (English names a thing last: "Town Park" is a park, "Park Gazebo" a gazebo), then
+ *  a word of it, then any part of it, then only the description or an alias; then the shorter title, then by title. */
 export function searchPlaces(places, q) {
   const word = new RegExp(`(^|[^a-z0-9])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
   const rank = (title) => {
@@ -174,9 +184,9 @@ export function searchPlaces(places, q) {
     if (title.endsWith(q) && word.test(title.slice(-q.length - 1))) return 1;
     return word.test(title) ? 2 : title.includes(q) ? 3 : 4;
   };
-  return places.filter((p) => p.text.includes(q))
-    .map((p) => { const title = searchText(p.target.title); return { p, title, key: [p.shown ? 0 : 1, rank(title), title.length] }; })
-    .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2] || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0) || (a.p.target.ref < b.p.target.ref ? -1 : 1))
+  return places.filter((p) => p.shown && p.text.includes(q))
+    .map((p) => { const title = searchText(p.target.title); return { p, title, key: [rank(title), title.length] }; })
+    .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0) || (a.p.target.ref < b.p.target.ref ? -1 : 1))
     .map((x) => x.p);
 }
 /** #4177: the world page with `v2Stream` (and `v2Bodies`, when given) written into its inline config

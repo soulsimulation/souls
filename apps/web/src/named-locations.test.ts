@@ -1,7 +1,7 @@
 // K18 (#6069): Explore's live locations from the stream's named places and labelled parts (named-locations.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { locationMatches, namedCount, namedLocations, withNamed, type NamedNode } from './named-locations.ts';
+import { internalWhat, locationMatches, namedCount, namedLocations, withNamed, type NamedNode } from './named-locations.ts';
 
 const Q = 2 ** 30;
 const turn = (yaw: number): [number, number, number, number] => [Math.round(Math.cos(yaw / 2) * Q), 0, Math.round(Math.sin(yaw / 2) * Q), 0];
@@ -121,4 +121,48 @@ test('#6572: a creator\'s words on an imported thing at the top level (a zone, a
   assert.deepEqual((merged[1] as { p: readonly number[] }).p, [1, 2, 3], 'the listed row\'s framing');
   assert.deepEqual((merged[1] as { aliases?: readonly string[] }).aliases, ['station platform']);
   assert.equal(namedCount(namedLocations(all), listed), 2, 'the cinema and the screen; the zone and the hall replace their rows');
+});
+
+test('#7927: a thing a creator labels (a table, a light string) is not a place; an area and a building are', () => {
+  const all = world();
+  all.set('table', n('table', 'eden:long_table@1', 'ground', [5e6, 0, 5e6], { placeName: 'east table', aliases: 'commons-kitchen-table-4', origin: 'e_table' }));
+  all.set('lights', n('lights', 'eden:string_lights@1', 'ground', [6e6, 0, 5e6], { placeName: 'dining lights', aliases: 'festoon lights\nlights-social-dining', origin: 'e_lights' }));
+  all.set('zone', n('zone', 'eden:zone@1', 'ground', [0, 0, 0], { placeName: 'Market Kiosks', origin: 'e_zone', outline: [[50000, -30000], [60000, -30000], [60000, -20000], [50000, -20000]] }));
+  all.set('hall', { ...all.get('hall')!, placeName: 'Village Hall', origin: 'e_hall' });
+  assert.deepEqual(namedLocations(all).map((l) => l.label), ['Cinema', 'Market Kiosks', 'Screen', 'Village Hall']);
+  assert.deepEqual(namedLocations(all, 'table'), []);
+  assert.deepEqual(namedLocations(all, 'lights'), []);
+  // a place named around the thing is listed, as any place
+  all.set('supper', n('supper', 'eden:place@1', 'ground', [0, 0, 0], { placeName: 'Supper Lawn', aliases: 'dining lights', outline: [[3000, 3000], [8000, 3000], [8000, 8000], [3000, 8000]] }));
+  assert.deepEqual(namedLocations(all, 'lights').map((l) => l.label), ['Supper Lawn']);
+});
+
+test('#7927: one place named twice is listed once; two places with one label say the place they are in', () => {
+  const all = world();
+  const square = (x: number, z: number, h: number) => [[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]];
+  // a quarter's zone (an imported thing, its listed row's) and its area, given the same label, as Eden's names batch did
+  all.set('zone', n('zone', 'eden:zone@1', 'ground', [0, 0, 0], { placeName: 'Old Town', aliases: 'old-town-zone', origin: 'e_zone', outline: square(100000, 0, 40000) }));
+  all.set('area', n('area', 'eden:place@1', 'ground', [0, 0, 0], { placeName: 'Old Town', aliases: 'town centre', what: 'The oldest streets.', origin: 'e_area', outline: square(101000, 0, 38000) }));
+  const towns = namedLocations(all, 'old town');
+  assert.deepEqual(towns.map((l) => [l.id, l.label]), [['named:zone', 'Old Town']], 'the row that stands for a listed row');
+  assert.deepEqual([towns[0]!.aliases, towns[0]!.what], [['old-town-zone', 'town centre'], 'The oldest streets.']);
+  const listed = [{ id: 'context:e_zone', label: 'Old town zone' }, { id: 'context:e_area', label: 'Old town' }, { id: 'context:mill', label: 'Mill' }];
+  assert.deepEqual(withNamed(towns, listed).map((l) => l.label), ['Old Town', 'Mill'], 'both listed rows are stood for');
+  assert.equal(namedCount(towns, listed), -1, 'one row for two');
+  // two notice boards, one on the Commons and one at the Harbour, each a labelled part
+  all.set('commons', n('commons', 'eden:place@1', 'ground', [0, 0, 0], { placeName: 'Commons', outline: square(0, 50000, 20000) }));
+  all.set('harbour', n('harbour', 'eden:place@1', 'ground', [0, 0, 0], { placeName: 'Harbour', outline: square(0, -50000, 20000) }));
+  all.set('b1', n('b1', 'eden:part@1', 'ground', [0, 0, 50e6], { placeName: 'notice board', partBox: [0, 1000, 0, 500, 500, 50] }));
+  all.set('b2', n('b2', 'eden:part@1', 'ground', [0, 0, -50e6], { placeName: 'notice board', partBox: [0, 1000, 0, 500, 500, 50] }));
+  assert.deepEqual(namedLocations(all, 'notice').map((l) => l.label), ['notice board, Commons', 'notice board, Harbour']);
+  assert.deepEqual(namedLocations(all, 'harbour').map((l) => l.label), ['Harbour', 'notice board, Harbour']);
+});
+
+test('#7927: a description that only repeats an internal name is not shown', () => {
+  const all = world();
+  const at = (what: string) => { all.set('cinema', { ...all.get('cinema')!, aliases: 'film room\nstreet-notice-board-noticeboard-1', what }); return namedLocations(all, 'cinema')[0]!.what; };
+  assert.equal(at('noticeboard 1'), undefined, 'a run of its import name\'s words');
+  assert.equal(at('noticeboard-1'), undefined, 'a slug');
+  assert.equal(at('Where the films are shown.'), 'Where the films are shown.');
+  assert.equal(internalWhat('film room', ['street-notice-board-noticeboard-1']), false);
 });
