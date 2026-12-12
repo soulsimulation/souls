@@ -14,7 +14,28 @@ const CHUNK=16,CELL=6,LEAF=4,MESH_CAP=65536,TOTAL_CAP=262144,CELL_MIN_TRIANGLES=
 // cell is a subset index over the SAME attributes and is raycast by stock
 // Mesh.raycast, so per-triangle results (side, distance, point, uv) match.
 type Cell={box:THREE.Box3;geometry:THREE.BufferGeometry};
-type Cells={geometry:THREE.BufferGeometry;index:THREE.BufferAttribute|null;indexVersion:number;position:THREE.BufferAttribute|THREE.InterleavedBufferAttribute;positionVersion:number;start:number;count:number;cells:Cell[]};
+type Cells={geometry:THREE.BufferGeometry;index:THREE.BufferAttribute|null;indexVersion:number;position:THREE.BufferAttribute|THREE.InterleavedBufferAttribute;positionVersion:number;start:number;count:number;cells:Cell[];plan?:CellPlan};
+// #7948: a mesh's cells by their boxes' local XZ squares, so a finite segment tests only the cells under its own box.
+type CellPlan={x0:number;z0:number;sx:number;sz:number;nx:number;nz:number;start:Int32Array;items:Int32Array;mark:Uint32Array;gen:number;picked:number[]};
+const PLAN_MIN=32;
+function planOf(cells:readonly Cell[]):CellPlan{
+ let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;for(const c of cells){x0=Math.min(x0,c.box.min.x);z0=Math.min(z0,c.box.min.z);x1=Math.max(x1,c.box.max.x);z1=Math.max(z1,c.box.max.z);}
+ const side=Math.min(64,Math.ceil(Math.sqrt(cells.length))),nx=side,nz=side,sx=Math.max((x1-x0)/nx,1e-9),sz=Math.max((z1-z0)/nz,1e-9);
+ const at=(v:number,o:number,s:number,n:number)=>Math.min(n-1,Math.max(0,Math.floor((v-o)/s)));
+ const count=new Int32Array(nx*nz+1),each=(f:(slot:number,k:number)=>void)=>{for(let k=0;k<cells.length;k++){const b=cells[k].box;for(let z=at(b.min.z,z0,sz,nz),z2=at(b.max.z,z0,sz,nz);z<=z2;z++)for(let x=at(b.min.x,x0,sx,nx),x2=at(b.max.x,x0,sx,nx);x<=x2;x++)f(z*nx+x,k);}};
+ each(slot=>count[slot+1]++);for(let c=0;c<nx*nz;c++)count[c+1]+=count[c];
+ const start=count.slice(),fill=count.slice(0,nx*nz),items=new Int32Array(start[nx*nz]);each((slot,k)=>{items[fill[slot]++]=k;});
+ return {x0,z0,sx,sz,nx,nz,start,items,mark:new Uint32Array(cells.length),gen:0,picked:[]};
+}
+/** Indices (ascending) of the cells whose plan squares meet [minx,maxx]x[minz,maxz]: every cell whose box can meet that
+ *  local box, in the order a loop over every cell visits them. */
+function cellsUnder(p:CellPlan,minx:number,minz:number,maxx:number,maxz:number):number[]{
+ const out=p.picked;out.length=0;if(!(maxx>=p.x0-p.sx&&maxz>=p.z0-p.sz&&minx<=p.x0+p.sx*(p.nx+1)&&minz<=p.z0+p.sz*(p.nz+1)))return out;
+ if(++p.gen>=0xffffffff){p.mark.fill(0);p.gen=1;}const gen=p.gen;
+ const at=(v:number,o:number,s:number,n:number)=>Math.min(n-1,Math.max(0,Math.floor((v-o)/s)));
+ for(let z=at(minz,p.z0,p.sz,p.nz),z2=at(maxz,p.z0,p.sz,p.nz);z<=z2;z++)for(let x=at(minx,p.x0,p.sx,p.nx),x2=at(maxx,p.x0,p.sx,p.nx);x<=x2;x++){const slot=z*p.nx+x;for(let k=p.start[slot],e=p.start[slot+1];k<e;k++){const c=p.items[k];if(p.mark[c]!==gen){p.mark[c]=gen;out.push(c);}}}
+ return out.sort((a,b)=>a-b);
+}
 const sameArray=(a:ArrayLike<number>,b:ArrayLike<number>,n:number)=>{for(let i=0;i<n;i++)if(!Object.is(a[i],b[i]))return false;return true;};
 // Same answer as sameArray for a finite cached copy (no NaN can be cached;
 // +0/-0 differ in both), compared as 32-bit words: several times faster.
@@ -99,7 +120,9 @@ export class WorldVisibilityInstances {
   // cells outside it cannot hold a hit. Cheap first test for short probes.
   const far=Number.isFinite(raycaster.far)?raycaster.far:Infinity,segment=this.segment;
   if(far<Infinity){segment.makeEmpty();segment.expandByPoint(this.entry.copy(raycaster.ray.direction).multiplyScalar(raycaster.near).add(raycaster.ray.origin).applyMatrix4(this.inverse));segment.expandByPoint(this.entry.copy(raycaster.ray.direction).multiplyScalar(far).add(raycaster.ray.origin).applyMatrix4(this.inverse));segment.expandByScalar(1e-6);}
-  for(const cell of cells.cells){
+  // #7948: a finite segment tests only the cells its local box can meet (the rest fail intersectsBox below anyway).
+  const plan=far<Infinity&&cells.cells.length>=PLAN_MIN?cells.plan??=planOf(cells.cells):undefined,list=plan?cellsUnder(plan,segment.min.x,segment.min.z,segment.max.x,segment.max.z):undefined;
+  for(let k=0,n=list?list.length:cells.cells.length;k<n;k++){const cell=cells.cells[list?list[k]:k];
    if(far<Infinity&&!cell.box.intersectsBox(segment))continue;
    // Conservative: a cell is skipped only if the ray misses its box or enters it beyond far.
    if(!cell.box.containsPoint(this.localRay.origin)){if(!this.localRay.intersectBox(cell.box,this.entry))continue;if(this.entry.applyMatrix4(mesh.matrixWorld).distanceTo(raycaster.ray.origin)>raycaster.far)continue;}
