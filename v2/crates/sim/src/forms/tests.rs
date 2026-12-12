@@ -5258,14 +5258,24 @@ impl Bench {
             let (w, _) = self.world();
             Forms::to_role_place(&w, body, node, &entry, "join_member", &mut steps);
         }
-        self.steps(
-            body,
-            node,
-            steps.clone(),
-            intent(body, n),
-            Limits::default(),
-        )
-        .expect("started");
+        let effects = bind_effects(&entry, "join_member").expect("effects bind");
+        self.look();
+        let now = self.now;
+        {
+            let (mut w, forms) = self.world();
+            forms
+                .start(
+                    &mut w,
+                    body,
+                    node,
+                    intent(body, n),
+                    steps.clone(),
+                    effects,
+                    Limits::default(),
+                    now,
+                )
+                .expect("started");
+        }
         self.run(60_000_000);
         let how = self
             .forms
@@ -5389,6 +5399,12 @@ fn i7914_a_role_join_with_no_way_there_ends_without_joining() {
     b.c.add(family(), placed).expect("added");
     b.snap.no_way = true;
     let far = b.ensemble_at(Vec3::new(0, 0, 10_000_000));
+    b.forms.out.clear();
     let (_, how) = b.join_ensemble(body, far, 0);
     assert_eq!(how, "souls:no-way");
+    let linked = b.forms.out.iter().any(|e| {
+        matches!(&e.body, replica::effects::Body::Changes(c)
+            if c.iter().any(|c| matches!(&c.change, Change::Link { ty, .. } if ty.as_str().ends_with(":member"))))
+    });
+    assert!(!linked, "no role link: {:?}", b.forms.out);
 }

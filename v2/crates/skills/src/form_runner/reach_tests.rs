@@ -199,3 +199,35 @@ fn i7914_a_roles_join_reach_is_its_within_when_it_walks_nowhere() {
     let spots = r#"{"in": "here", "within_mm": 5000, "slots": {"a": {"at_mm": [0, 0, 0]}}}"#;
     assert_eq!(role_reach(&entry(spots, "[]"), "join_member"), None);
 }
+
+/// #7914 review: the walk of a role's join goes after a rise the binder put first (a form that reparents the actor
+/// `here`), so a body seated elsewhere is stood up before it walks, never walked on legs its seat holds.
+#[test]
+fn i7914_a_roles_join_walk_goes_after_a_leading_rise() {
+    use super::to_role_place;
+    let entry = parse(
+        r#"{"format": "souls-entry/1", "kind": "test:ensemble", "owner": "thing",
+          "roles": {"member": {"need": "optional", "places": {"in": "here", "within_mm": 3000}}},
+          "forms": {"join_member": {"who": "anyone", "starts": "act", "needs": [], "steps": [],
+            "effects": [{"change": "link", "link": "member", "from": "actor"},
+              {"change": "reparent", "what": "actor", "into": "here"}]}}}"#,
+    )
+    .expect("parses");
+    let mut steps = bind_with(&entry, "join_member", &Args::new()).expect("binds");
+    assert_eq!(
+        steps,
+        vec![Step::Rise],
+        "the binder's rise for the reparent here"
+    );
+    to_role_place(&mut steps, None);
+    assert!(
+        matches!(
+            steps.as_slice(),
+            [Step::Rise, Step::WalkTo { approach: true, .. }]
+        ),
+        "{steps:?}"
+    );
+    let mut none = Vec::new();
+    to_role_place(&mut none, None);
+    assert!(matches!(none.as_slice(), [Step::WalkTo { .. }]), "{none:?}");
+}

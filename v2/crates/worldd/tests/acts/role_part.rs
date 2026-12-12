@@ -1128,3 +1128,91 @@ fn toast_lowered_at(store: &Mem) -> Micros {
     }
     at.expect("the toast was lowered")
 }
+
+/// #7914 review: a role's join done with an argument (the act's own words, bound where the world binds arguments,
+/// `acts.rs`'s `bind_with` path) from beyond the role's reach walks there first, as one with none does. A test circle
+/// on the open ground whose `member` holds its place within 3 m; its `join_in` takes a value (the tune it hums) and
+/// links the actor. A walker 20 m off joins with `tune=high`: the join is done, it walked to the circle, and it holds
+/// the role. Lockstep, 50 ms a tick.
+#[test]
+fn i7914_a_join_with_an_argument_from_beyond_its_reach_walks_there_first() {
+    let walker_id = id(640);
+    let far = Vec3::new(circle_at().x + 20_000_000, 0, circle_at().z);
+    let circle_part = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:circle", "owner": "thing",
+      "state": { "tune": { "n": 28, "type": "enum", "values": ["none", "low", "high"], "default": "none",
+        "audience": { "rule": "everyone" } } },
+      "links": { "member": { "n": 2, "from": "body", "most": 5, "audience": { "rule": "everyone" } } },
+      "geometry": { "bounds_mm": [300, 100, 300] },
+      "roles": { "member": { "need": "optional", "places": { "in": "here", "within_mm": 3000 } } },
+      "forms": {
+        "join_in": { "who": "anyone", "starts": "act", "needs": [],
+          "takes": { "tune": { "type": "value", "of": ["low", "high"] } }, "steps": [],
+          "effects": [{ "change": "link", "link": "member", "from": "actor", "event": "joined" },
+            { "change": "set", "field": "tune", "to": { "arg": "tune" }, "event": "tuned" }] } } }"#,
+    )
+    .unwrap();
+    let Json::Obj(mut rules) = entries() else {
+        unreachable!()
+    };
+    for (kind, entry) in &mut rules {
+        if kind == CIRCLE {
+            *entry = circle_part.clone();
+        }
+    }
+    let g = ground();
+    let built = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(circle(), CIRCLE, g, circle_at()),
+        create(walker_id, WALKER, g, far),
+    ];
+    let initial = world_of(zone_place(), built);
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let placed = town.surfaces[&ground].place(walker_id, frame, far, Quat::IDENTITY)?;
+        let mut b = Bodies::new(town, 50_000)?;
+        b.add_body(humanoid(), placed)?;
+        Ok(b)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let world = answers::start(
+        initial.frozen(),
+        Rules {
+            kinds: Json::Obj(rules).into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the world starts");
+    let args = BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"tune".to_vec()),
+            Value::Bytes(b"high".to_vec()),
+        ])]),
+    )]);
+    let join = intent_bytes(walker_id, 1, "test:join_in", Some(circle()), args);
+    let (done, _, _) = run_to(&world, 400, Some((1, join)));
+    assert!(matches!(done, Some(Ok(_))), "joined: {done:?}");
+    let r = replay(&initial, &store);
+    let came = super::at(&r, walker_id);
+    let c = circle_at();
+    let d = (i128::from(came.x - c.x).pow(2) + i128::from(came.z - c.z).pow(2)).isqrt();
+    assert!(
+        d <= 3_000_000,
+        "walked to within the role's reach first: {d} µm off"
+    );
+    assert!(
+        link_of(&r, circle(), "member", walker_id).is_some(),
+        "holds the role"
+    );
+    world.stop();
+}

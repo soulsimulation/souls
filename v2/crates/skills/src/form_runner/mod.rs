@@ -487,9 +487,14 @@ pub fn role_reach(entry: &Value, form: &str) -> Option<i64> {
 /// step after it, no way there ends the form `souls:no-way` and nothing is linked, never joined from where the body
 /// stands. The world puts it only for a body farther than the role's reach (`sim`'s forms).
 /// `on`: the thing to walk to in place of the form's own, when that stands on another (the one on the floor under it).
+/// It goes after any rise or pause the binder put first, so a body seated elsewhere is stood up before it walks.
 pub fn to_role_place(steps: &mut Vec<Step>, on: Option<Id>) {
+    let first = steps
+        .iter()
+        .position(|s| !matches!(s, Step::Rise | Step::Wait(_)))
+        .unwrap_or(steps.len());
     steps.insert(
-        0,
+        first,
         Step::WalkTo {
             point: name(TO_THING),
             at: Vec3::ZERO,

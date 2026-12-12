@@ -588,6 +588,17 @@ mod tests {
         );
     }
 
+    /// #7914 review: a holder of a role near the thing (`in: here`) beyond the role's `within_mm` is not in its place,
+    /// so its part is not run; one within it is. A join from beyond walks there first, but a member may walk off after.
+    #[test]
+    fn a_holder_beyond_its_roles_within_is_not_in_its_place() {
+        let t = tree(true);
+        // The third body stands 5 m from the stage, both on the ground.
+        assert!(!placed(&t, id(4), id(1), &Place::Here(Some(2_000_000))));
+        assert!(placed(&t, id(4), id(1), &Place::Here(Some(6_000_000))));
+        assert!(placed(&t, id(4), id(1), &Place::Here(None)));
+    }
+
     #[test]
     fn a_parts_intent_names_its_link_and_tick() {
         let (a, b) = (intent_id(id(10), 5).unwrap(), intent_id(id(10), 6).unwrap());
