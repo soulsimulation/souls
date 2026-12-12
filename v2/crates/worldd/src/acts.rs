@@ -2152,6 +2152,11 @@ struct Tie {
     /// #6608: the fields the thing's own leave by rising sets (a piano's `stop`: `music` back to silent), each its
     /// number and value: written when the body leaves the seat by another act and no holder of its links is left.
     sets: Vec<(u64, replica::encode::Value)>,
+    /// #7943: how near the thing its members belong, µm, when every link the form makes is a role whose places are
+    /// near the thing in no slot of its own ([`skills::form_runner::role_within`]: a guest about the party table). Such
+    /// a member who leaves its seat by another act (it stands to use a thing there) keeps its links while its body
+    /// stays that near; farther, they end as E14b ends any other. None: the seat is the place, as before.
+    near: Option<i64>,
 }
 
 /// What [`Acts::untie`] ends this tick (E14b, #6608).
@@ -2177,7 +2182,16 @@ impl Tie {
     /// links (`Some(true)`) when the body left a seat it was seen in by any act but a form of the tie's own thing (a
     /// walk, a rise, a form of another thing, an activity's place walk, a carry, a restart's eject), or the world
     /// stood it up because its Soul was away, or the seat was not a standing one. Its links end the tick it leaves.
-    fn settle(&mut self, body: Id, b: &Bodies, at: Option<Id>, stood_away: bool) -> Option<bool> {
+    /// #7943: `near`, whether the body stands within the tie's [`Tie::near`] of its thing, its links still held: a
+    /// member of a role near the thing who left its seat is kept then, unless it was stood up because it is away.
+    fn settle(
+        &mut self,
+        body: Id,
+        b: &Bodies,
+        at: Option<Id>,
+        stood_away: bool,
+        near: bool,
+    ) -> Option<bool> {
         // One of the slot's places (#5774: a pétanque circle holds six).
         if b.slots.holders_in(self.on, self.slot).contains(&body) {
             self.seated = true;
@@ -2192,6 +2206,9 @@ impl Tie {
             }
             Some(_) if !self.seated => return None,
             _ => {}
+        }
+        if self.seated && near && !stood_away {
+            return None;
         }
         Some(self.seated && (!self.stand || stood_away || !self.own))
     }
@@ -2320,6 +2337,12 @@ fn tie_of(
         }
     }
     let sets = leave_sets(entry, &made);
+    // #7943: every link it makes a role whose members belong near the thing: the nearest of their reaches
+    let near = made
+        .iter()
+        .map(|l| skills::form_runner::role_within(entry, l))
+        .collect::<Option<Vec<i64>>>()
+        .and_then(|r| r.into_iter().min());
     (!made.is_empty()).then_some(Tie {
         node,
         on,
@@ -2330,6 +2353,7 @@ fn tie_of(
         stand,
         own: false,
         sets,
+        near,
     })
 }
 
@@ -3191,7 +3215,7 @@ impl Acts {
                 let stand = held.iter().any(|t| t.stand);
                 // A seat of the form's own thing (a sleeper in its tent, a pianist at its bench) is a tie as another
                 // thing's is (#6608), never one it stands up from when away ([`Acts::stands_when_away`]).
-                let Some(sets) = held.into_iter().map(|t| t.sets).next() else {
+                let Some((sets, near)) = held.into_iter().map(|t| (t.sets, t.near)).next() else {
                     continue;
                 };
                 let t = self.ties.entry(body).or_insert(Tie {
@@ -3204,6 +3228,7 @@ impl Acts {
                     stand,
                     own: false,
                     sets,
+                    near,
                 });
                 if t.node == node && !t.links.iter().any(|x| x == ty.as_str()) {
                     t.links.push(ty.as_str().to_owned());
@@ -3254,8 +3279,30 @@ impl Acts {
                 });
             }
         };
+        // #7943: whether a body stands within its tie's reach of the thing, a link of the tie still held there
+        let near = |body: Id, t: &Tie| {
+            t.near.is_some_and(|r| {
+                let held = ends_at(tree, body, t.soul).any(|l| {
+                    l.other == t.node
+                        && tree
+                            .link(l.link)
+                            .is_some_and(|(ty, ..)| t.links.iter().any(|n| n == ty.as_str()))
+                });
+                let at = b
+                    .runner
+                    .controller
+                    .body(body)
+                    .and_then(|m| carried(tree, Some(m.pose.frame.node), m.pose.position));
+                held && at.zip(world_at(tree, t.node)).is_some_and(|(p, n)| {
+                    let (dx, dz) = (i128::from(p.x - n.x), i128::from(p.z - n.z));
+                    dx * dx + dz * dz <= i128::from(r) * i128::from(r)
+                })
+            })
+        };
         self.ties.retain(|body, t| {
-            let Some(links) = t.settle(*body, b, forms.at_node(*body), away.contains(body)) else {
+            let here = near(*body, t);
+            let Some(links) = t.settle(*body, b, forms.at_node(*body), away.contains(body), here)
+            else {
                 return true;
             };
             away.remove(body);
@@ -3265,7 +3312,7 @@ impl Acts {
             false
         });
         self.displaced.retain_mut(|(body, t)| {
-            let Some(links) = t.settle(*body, b, forms.at_node(*body), false) else {
+            let Some(links) = t.settle(*body, b, forms.at_node(*body), false, false) else {
                 return true;
             };
             if links {

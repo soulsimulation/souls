@@ -55,6 +55,106 @@ fn a_standing_ties_links_are_those_its_own_leave_takes_down() {
     }
 }
 
+/// #7943: a tie knows how near the thing its members belong when every link its form makes is a role whose places are
+/// near the thing in no slot of its own: a party's guest (6 m) and a shared meal's diner (6 m) are; a dancer on the
+/// floor's spots and a chess player in its seat are not. A member near so who left its seat by another act (it stood
+/// to use a thing there) keeps its tie; one gone farther, or stood up because it is away, ends it as E14b ends any.
+#[test]
+fn i7943_a_member_near_the_thing_keeps_its_tie_off_its_seat() {
+    let entry = |path: &str| {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds")
+            .join(path);
+        replica::rules::json::parse(&std::fs::read_to_string(p).unwrap()).unwrap()
+    };
+    let node = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let chair = Id::new(replica::ids::Scope([7; 16]), 2).unwrap();
+    // The form's one slot argument, by the name the entry gives it, on the chair's first slot.
+    let taken = |entry: &Json, form: &str| {
+        let arg = entry
+            .get("forms")
+            .and_then(|f| f.get(form))
+            .and_then(|f| f.get("takes"))
+            .and_then(Json::obj)
+            .and_then(|t| t.first())
+            .map(|(k, _)| k.clone())
+            .expect("its slot argument");
+        skills::form_runner::Args::from([(arg, skills::form_runner::Arg::Slot(chair, 1))])
+    };
+    for (path, form, want) in [
+        ("celebration/party.json", "join_the_party", Some(6_000_000)),
+        ("food/shared_meal.json", "sit_down_to_eat", Some(6_000_000)),
+    ] {
+        let e = entry(path);
+        let t = tie_of(&e, form, &taken(&e, form), node, node).expect("a tie");
+        assert_eq!(t.near, want, "{path}");
+    }
+    let spot = skills::form_runner::Args::from([(
+        "spot".to_owned(),
+        skills::form_runner::Arg::Name("on_the_floor".to_owned()),
+    )]);
+    let dancer = tie_of(
+        &entry("together/dance_floor.json"),
+        "join_the_dance",
+        &spot,
+        node,
+        node,
+    )
+    .expect("a tie");
+    assert_eq!(dancer.near, None, "a dancer's place is the floor's spots");
+    assert_eq!(
+        skills::form_runner::role_within(&entry("games/chess_table.json"), "white"),
+        None,
+        "a player's place is its slot"
+    );
+
+    // Off its seat (nobody holds it in the synthetic world), running no form of the tie's own thing.
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let town = Town::new(
+        imported.tree,
+        imported.nodes["ground"],
+        Doors::new(header, imported.rules, 0),
+    )
+    .expect("the town");
+    let bodies = Bodies::new(town, 50_000).expect("the bodies");
+    let guest = || {
+        let e = entry("celebration/party.json");
+        let mut t = tie_of(
+            &e,
+            "join_the_party",
+            &taken(&e, "join_the_party"),
+            node,
+            node,
+        )
+        .expect("a tie");
+        t.seated = true;
+        t
+    };
+    let other = Some(chair);
+    assert_eq!(
+        guest().settle(node, &bodies, other, false, true),
+        None,
+        "near, using a thing there: kept"
+    );
+    assert_eq!(
+        guest().settle(node, &bodies, None, false, true),
+        None,
+        "near, standing: kept"
+    );
+    assert_eq!(
+        guest().settle(node, &bodies, None, false, false),
+        Some(true),
+        "gone farther: its links end"
+    );
+    assert_eq!(
+        guest().settle(node, &bodies, None, true, true),
+        Some(true),
+        "stood up as away: its links end"
+    );
+}
+
 /// #7417: a seat of the form's own thing that the form's `sit` takes by a named argument (a card table's `sit_in`, its
 /// seat picked from its own free slots) is a tie too, with the links its own leave takes down, those from the Soul
 /// among them; before, only a standing place named so was, and a Soul that rose stayed a player.
@@ -2822,6 +2922,7 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
             stand: false,
             own: false,
             sets: Vec::new(),
+            near: None,
         },
     );
     let out = acts.untie(&tree, Some(&bodies));

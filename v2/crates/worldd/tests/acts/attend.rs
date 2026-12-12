@@ -4,7 +4,8 @@
 //! registered as the world's places. A Soul attends the hall's lecture on a bench seat it names as `[bench id, slot
 //! number]` and gets a receipt. Its cancel before the sit's contact is answered `act.stopped` and it ends free,
 //! standing, its seat free; after the contact it is answered `act.stopped-still-seated`, seated and listening until
-//! it leaves; a listener who rises instead leaves the audience too. The gathering lecture's `attend` selects its seat
+//! it leaves; a listener who rises instead stays in the audience while it stands near (#7943: the listener's places
+//! are `here`, within 12 m), and leaves it once it walks off beyond that. The gathering lecture's `attend` selects its seat
 //! from the free slots `in` its `parent`, never a private one: a Soul nearer one bench is given that bench's nearest
 //! free seat; one standing as near both is refused `arg-ambiguous`, by name. A private bench, another Soul's body and
 //! an undeclared slot are refused by name.
@@ -1025,7 +1026,7 @@ fn e14b_a_soul_that_leaves_mid_sit_is_free() {
             n,
             "eden:walk",
             Some(ground()),
-            point(south(2_000_000)),
+            point(south(14_000_000)),
         )
     };
     let free = |r: &Replica, seated: &[(Id, Id)], what: &str| {
@@ -1080,15 +1081,21 @@ fn e14b_a_soul_that_leaves_mid_sit_is_free() {
     );
     free(&r, &seated, "cancel after the contact, then leave");
 
-    // A listener who rises, or rises and walks off, instead of leaving the lecture is no longer in its audience, and
-    // the lecture's leave then has nothing to undo.
+    // #7943: a listener who rises instead of leaving the lecture stands by its seat, still in its audience: its role's
+    // places are near the lecture (`here`, within 12 m), not the seat. One who rises and walks off beyond that is no
+    // longer in its audience, and the lecture's leave then has nothing to undo.
     let (attend, then, _, seated, r) = attend_in_lockstep(&[(seated_at + 100, rise())]);
     show("rise", &attend, &then, &r);
     assert!(
         attend.is_ok() && matches!(then[0], Some(Ok(_))),
         "attended, then risen"
     );
-    free(&r, &seated, "rise");
+    assert!(seated.is_empty(), "risen: no seat held");
+    assert_eq!(
+        listeners(&r, hall_lecture()),
+        1,
+        "risen near the lecture: still in its audience"
+    );
     let (_, then, _, seated, r) =
         attend_in_lockstep(&[(seated_at + 100, rise()), (seated_at + 200, walk(4))]);
     show("rise and walk off", &attend, &then, &r);
@@ -1132,8 +1139,9 @@ fn run_to(world: &answers::World, tick: i64, arrive: Option<(i64, Vec<u8>)>) -> 
     (answer, ran.tick, ran.seated)
 }
 
-/// A listener seated on the hall's bench when the world restarts, then rising, leaves the lecture's audience: the
-/// world reads the seat's links back from the restarted world, so the lecture's audience is empty afterwards.
+/// A listener seated on the hall's bench when the world restarts, then rising and walking off, leaves the lecture's
+/// audience: the world reads the seat's links back from the restarted world, so the audience is empty afterwards.
+/// #7943: risen and still near the lecture (its listener's 12 m), it is still in the audience until it walks off.
 #[test]
 fn e14b_a_listener_who_rises_after_a_restart_leaves_the_audience() {
     let (world, store, initial, _) = hall("restart", true);
@@ -1169,6 +1177,25 @@ fn e14b_a_listener_who_rises_after_a_restart_leaves_the_audience() {
     assert!(matches!(risen, Some(Ok(_))), "risen: {risen:?}");
     assert!(seated.is_empty());
     assert_eq!(parent(&r, w1()).0, Some(ground()), "standing");
+    assert_eq!(
+        listeners(&r, hall_lecture()),
+        1,
+        "risen by its bench: still in the audience"
+    );
+    let walk = intent_bytes(
+        w1(),
+        3,
+        "eden:walk",
+        Some(ground()),
+        point(south(14_000_000)),
+    );
+    let (walked, _, _) = run_to(&world, now + 2_000, Some((now + 310, walk)));
+    let r = replay(&initial, &store);
+    println!(
+        "E14b walk off after the restart: {walked:?}, listeners {}",
+        listeners(&r, hall_lecture())
+    );
+    assert!(matches!(walked, Some(Ok(_))), "walked off: {walked:?}");
     assert_eq!(
         listeners(&r, hall_lecture()),
         0,
