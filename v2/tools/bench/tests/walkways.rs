@@ -473,6 +473,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         engine: (f64, f64, f64, bool),
     }
     let mut asks: Vec<Ask> = Vec::new();
+    let mut why_not: BTreeMap<&str, usize> = BTreeMap::new();
     let mut no_entry = [0usize; ARMS.len()];
     let (mut off_ground, mut stretch_linked) = (0, 0);
     let mut starts: Vec<f64> = Vec::new();
@@ -608,7 +609,13 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         let engine = (|| {
             let r = map.route(&im.tree, a, b, HANDS).ok()?;
             let shortest = map.walked(&r, a, b);
-            let by = map.by_walkways(&im.tree, ground, HANDS, (a, b), &r, shortest)?;
+            let by = match map.by_walkways(&im.tree, ground, HANDS, (a, b), &r, shortest) {
+                Ok(by) => by,
+                Err(why) => {
+                    *why_not.entry(why).or_default() += 1;
+                    return None;
+                }
+            };
             let stops: Vec<Spot> = [a]
                 .into_iter()
                 .chain(by.via.iter().copied())

@@ -322,7 +322,7 @@ impl Map {
         ends: (Spot, Spot),
         route: &Route,
         shortest: u64,
-    ) -> Option<ByWalkways> {
+    ) -> Result<ByWalkways, &'static str> {
         let mut scratch = std::mem::take(&mut self.scratch);
         let w = self.by_walkways_in(&mut scratch, tree, open, has, ends, route, shortest);
         self.keep(&mut scratch);
@@ -334,8 +334,9 @@ impl Map {
     /// only the open ground `open` and today's walk of it (`shortest`, mm) is over [`LEAST`]; the walkways' best
     /// points ([`Walkways::best`]) give via points, each stretch between two walked by its own route, none across a
     /// link; and the whole is at most [`BOUND`] times `shortest` with at least half of it between where it joins the
-    /// walkways and where it leaves them. Otherwise `None`, and today's route stands. It reads only the map and the
-    /// tree, so the same ground and ask give the same walk after a restart and on a replay.
+    /// walkways and where it leaves them. Otherwise today's route stands. It reads only the map and the
+    /// tree, so the same ground and ask give the same walk after a restart and on a replay. A walk not taken names why
+    /// (`walkways-…`).
     #[allow(clippy::too_many_arguments)]
     pub fn by_walkways_in(
         &self,
@@ -346,7 +347,7 @@ impl Map {
         (from, to): (Spot, Spot),
         route: &Route,
         shortest: u64,
-    ) -> Option<ByWalkways> {
+    ) -> Result<ByWalkways, &'static str> {
         let outdoors = |s: Spot| {
             let at = self.patch_of(s.piece);
             at.node == open && at.square.is_some()
@@ -355,12 +356,15 @@ impl Map {
             Hop::Patch { at, .. } => at.node == open && at.square.is_some(),
             Hop::Link { .. } => false,
         });
-        if shortest <= LEAST || !only_open || !outdoors(from) || !outdoors(to) {
-            return None;
+        if shortest <= LEAST {
+            return Err("walkways-short");
+        }
+        if !only_open || !outdoors(from) || !outdoors(to) {
+            return Err("walkways-not-open-ground");
         }
         let ways = self.walkways(tree, open);
         let xz = |s: Spot| [s.at[0], s.at[2]];
-        let points = ways.best(xz(from), xz(to))?;
+        let points = ways.best(xz(from), xz(to)).ok_or("walkways-none-near")?;
         let most = shortest * BOUND.0 / BOUND.1;
         // The straight lengths are the least each stretch may be: a way already too long is not searched.
         let mut straight = 0u64;
@@ -370,11 +374,14 @@ impl Map {
             at = p;
         }
         if straight > most {
-            return None;
+            return Err("walkways-too-long");
         }
         let mut via = Vec::with_capacity(points.len());
         for p in &points {
-            via.push(self.spot(open, Vec3::new(p[0] * 1000, 0, p[1] * 1000))?);
+            via.push(
+                self.spot(open, Vec3::new(p[0] * 1000, 0, p[1] * 1000))
+                    .ok_or("walkways-off-ground")?,
+            );
         }
         let (mut walked, mut length, mut along) = (0u64, 0u64, 0u64);
         let mut squares: Vec<(i32, i32)> = Vec::new();
@@ -384,7 +391,9 @@ impl Map {
             .chain([to])
             .collect();
         for (k, w) in stops.windows(2).enumerate() {
-            let r = self.route_in(sc, tree, w[0], w[1], has).ok()?;
+            let r = self
+                .route_in(sc, tree, w[0], w[1], has)
+                .map_err(|_| "walkways-no-route")?;
             for h in &r.hops {
                 match h {
                     Hop::Patch { at, .. } if at.node == open => {
@@ -394,7 +403,7 @@ impl Map {
                             squares.push(sq);
                         }
                     }
-                    _ => return None,
+                    _ => return Err("walkways-across-a-link"),
                 }
             }
             let wk = self.walked_in(sc, &r, w[0], w[1]);
@@ -404,10 +413,13 @@ impl Map {
                 along += wk;
             }
             if walked > most {
-                return None;
+                return Err("walkways-too-long");
             }
         }
-        (2 * along >= walked).then_some(ByWalkways {
+        if 2 * along < walked {
+            return Err("walkways-mostly-off");
+        }
+        Ok(ByWalkways {
             via,
             squares,
             walked,

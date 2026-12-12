@@ -258,3 +258,37 @@ fn lines_sharing_a_corner_give_a_way() {
         assert_eq!(*via.last().unwrap(), [10_000, 30_000]);
     }
 }
+
+/// A via point taken by a still body (#6525 A6): a body stands on the path's middle corner, a via point of the walk;
+/// the walker still arrives.
+#[test]
+fn a_walker_past_a_still_body_on_a_via_point_arrives() {
+    let (mut t, nodes) = town(true);
+    let ground = nodes["ground"];
+    let (a, b) = (m(-25_000, -14_000), m(25_000, -12_000));
+    let (legs, _) = plan(&mut t, a, b);
+    let corner = m(0, PATH_Z);
+    assert!(
+        legs.iter().any(|l| dist(l.to, corner) <= 1_000_000),
+        "the corner is a via point: {legs:?}"
+    );
+    let mut c = Runner::new(TICK);
+    let still = stand(&t, id(2), ground, corner);
+    c.add_body(common::humanoid(), still)
+        .expect("the still body");
+    let me = stand(&t, id(1), ground, a);
+    walk(&mut c, &mut t, me, SPEED, ground, b).expect("a plan");
+    for _ in 0..4_000 {
+        if c.runs.is_empty() {
+            break;
+        }
+        c.tick(&mut t)
+            .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+    }
+    let p = c.controller.body(id(1)).unwrap().pose.position;
+    assert!(
+        arrived(&c, id(1)).is_some(),
+        "the walker arrives; it is at {p:?}, {:?}",
+        c.ended.get(&id(1))
+    );
+}

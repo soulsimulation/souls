@@ -3782,7 +3782,7 @@ impl MapRef<'_> {
         ends: (Spot, Spot),
         route: &Route,
         shortest: u64,
-    ) -> Option<crate::routes::walkways::ByWalkways> {
+    ) -> Result<crate::routes::walkways::ByWalkways, &'static str> {
         match self {
             MapRef::Own(m) => m.by_walkways(tree, open, has, ends, route, shortest),
             MapRef::Shared(m, sc) => m.by_walkways_in(sc, tree, open, has, ends, route, shortest),
@@ -4324,7 +4324,7 @@ fn plan_on(
     let mut length_mm = route.length;
     // An open-ground walk may follow the walkways (#6525): its via points are legs with no link, passed on the way.
     if wet.is_none()
-        && let Some(by) = map.by_walkways(tree, open, has, (from, to), &route, walked_mm)
+        && let Ok(by) = map.by_walkways(tree, open, has, (from, to), &route, walked_mm)
     {
         for p in by.via {
             legs.push(Leg {
