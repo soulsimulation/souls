@@ -284,7 +284,7 @@ async function run(stream: URL) {
       const b = await get(new URL(file, stream), READ_MS, () => { lost = true; }).catch(() => { lost = true; return null; });
       if (b) return b;
       if (!lost) return null;
-      if (k < WORDS_TRIES) await new Promise((resolve) => (setTimeout(resolve, WORDS_RETRY_MS * k) as unknown as { unref?: () => void }).unref?.());
+      if (k < WORDS_TRIES) await new Promise((resolve) => setTimeout(resolve, WORDS_RETRY_MS * k));
     }
     return false;
   };
