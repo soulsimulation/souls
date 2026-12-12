@@ -4948,12 +4948,23 @@ fn i7973_a_leave_whose_way_stays_shut_lets_go_at_once_and_ends_done_in_place() {
             expiry: NO_EXPIRY,
             ..intent(body, n)
         };
+        // a role's link let go, a link made, a field set, and the body's own move `here` (#7973 second read)
         let effects = vec![
+            Effect::Unlink {
+                ty: Name::new("test:member").expect("a name"),
+                soul: true,
+                all: false,
+                to: None,
+            },
             Effect::Link {
                 ty: Name::new("test:left").expect("a name"),
                 soul: false,
                 most: None,
                 next: None,
+            },
+            Effect::Set {
+                field: 1,
+                to: replica::encode::Value::Uint(1),
             },
             Effect::Here,
         ];
@@ -4980,10 +4991,11 @@ fn i7973_a_leave_whose_way_stays_shut_lets_go_at_once_and_ends_done_in_place() {
             "{what}: waits named: {waits:?}"
         );
         println!("#7973 {what}: waits: {}", waits[0].1.detail);
+        let early = effect_entries(&b.forms.out).len() - written;
+        println!("#7973 {what}: written at once: {early}");
         assert_eq!(
-            effect_entries(&b.forms.out).len(),
-            written + 1,
-            "{what}: its link written at once, `here` not"
+            early, 3,
+            "{what}: its unlink, link and set written at once, `here` not"
         );
         let due = b.forms.due(run).expect("running");
         let wait = super::WAY_OUT_WAIT;
@@ -5012,7 +5024,7 @@ fn i7973_a_leave_whose_way_stays_shut_lets_go_at_once_and_ends_done_in_place() {
         assert!(e.at < due, "{what}: by its wait's end, before its deadline");
         assert_eq!(
             effect_entries(&b.forms.out).len(),
-            written + 1,
+            written + 3,
             "{what}: nothing more written"
         );
         let slots = b.slots.as_ref().expect("slots");
@@ -5061,6 +5073,90 @@ fn i7973_a_leave_whose_way_stays_shut_lets_go_at_once_and_ends_done_in_place() {
         );
         b.clean();
     }
+}
+
+/// #7973 second read: a leave that walks on after its rise (a lecture's `step_down`, a wardrobe's `step_out`) and
+/// whose way clears late in the wait is due again by every step it has left, not the rise's alone, and ends `done`.
+#[test]
+fn i7973_a_leave_that_walks_on_after_a_late_clearing_ends_done() {
+    use skills::form_runner::{Effect, Step};
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let into = Step::Sit {
+        slot,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    b.steps(body, chair, vec![into], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    b.forms.ended.clear();
+    let whole = shut_the_way(&mut b);
+    b.look();
+    let asked = b.now;
+    // walk on to a point 3 m past the chair's stand point, the chair at the floor's origin
+    b.snap
+        .things
+        .insert(chair, (Vec3::ZERO, std::collections::BTreeMap::new()));
+    let off = Vec3::new(stand.x + 3_000_000, stand.y, stand.z);
+    let walk = Step::WalkTo {
+        point: Name::new("away").expect("a name"),
+        at: off,
+        on: None,
+        approach: false,
+        face: None,
+    };
+    let left = {
+        let (mut w, forms) = b.world();
+        forms.start(
+            &mut w,
+            body,
+            chair,
+            Intent {
+                expiry: 9_007_199_254_740_991, // a client's unbounded expiry
+                ..intent(body, 1)
+            },
+            vec![Step::Rise, walk],
+            vec![Effect::Here],
+            Limits::default(),
+            asked,
+        )
+    };
+    let Ok(Asked::Started(run)) = left else {
+        panic!("accepted: {left:?}")
+    };
+    let wait = super::WAY_OUT_WAIT;
+    b.run(asked + wait - 1_000_000);
+    assert!(
+        b.forms.ended.is_empty(),
+        "still waiting: {:?}",
+        b.forms.ended
+    );
+    b.surfaces.insert(fixture(1), whole);
+    let cleared = b.now;
+    b.run(cleared + 2 * TICK);
+    let due = b.forms.due(run).expect("still running: stepping out");
+    let rise = super::span(&[Step::Rise], &Limits::default());
+    println!(
+        "#7973: cleared {} µs into the wait; due {} µs on (the rise alone {rise})",
+        cleared - asked,
+        due - cleared
+    );
+    assert!(due - cleared > rise, "due by its rise and its walk on");
+    b.run(cleared + 120_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    println!(
+        "#7973: the leave with a walk on ended {} after {} µs: {:?}",
+        e.how.as_str(),
+        e.at - cleared,
+        e.why
+    );
+    assert_eq!((e.run, e.how.as_str()), (run, "done"));
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(slots.holder_in(chair, slot), None, "out of its place");
+    b.clean();
 }
 
 /// #7973: a way out that clears late in the wait (a second before [`super::WAY_OUT_WAIT`]) still steps the body out:

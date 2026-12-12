@@ -794,8 +794,8 @@ pub struct Forms {
     /// (#7472), asked again each tick.
     rise_way: BTreeSet<RunId>,
     /// Runs whose rise waits on a way out of a standing place (#7472), named once in [`Forms::waits`], each with when its
-    /// wait ends (#7973, [`WAY_OUT_WAIT`]) and the words it was named by.
-    blocked: BTreeMap<RunId, (Micros, String)>,
+    /// wait ends (#7973, [`WAY_OUT_WAIT`]), the words it was named by, and whether its effects were written early.
+    blocked: BTreeMap<RunId, (Micros, String, bool)>,
     /// Runs that began to wait on a way out (#7472) since the caller last took them, each with its reason: the caller
     /// writes it to the act's receipt and gives the act its new deadline, a tick after the wait's end ([`WAY_OUT_WAIT`]).
     pub waits: Vec<(RunId, Refusal)>,
@@ -3098,31 +3098,43 @@ impl Forms {
                     return self.wake(w, run, Woke::Moved(name("move-unknown")), now);
                 };
                 // A body held standing in a place whose every exit spot is taken, by bodies or solids (#7472), is never
-                // refused its leave (#7973): the leave is taken at once, its role and link effects written now (the
-                // member let go, so no move its join caused is asked again), the body standing in its place. Only the
-                // step out waits, named once ([`WAY_OUT_BLOCKED`], with what blocks it and what follows), asked again
-                // each tick until a spot clears, for at most [`WAY_OUT_WAIT`] (never its intent's expiry, which a
-                // client may leave unbounded): then the leave ends `done`, the body in its place, the reason its words.
-                // Any other refusal is the rise's own, as before.
+                // refused its leave (#7973): the leave is taken at once, every effect but the body's own move `here`
+                // written now (the member let go, so no move its join caused is asked again; a field it sets, set),
+                // the body standing in its place. Only the step out waits, named once ([`WAY_OUT_BLOCKED`], with what
+                // blocks it and what follows), asked again each tick until a spot clears, for at most
+                // [`WAY_OUT_WAIT`] (never its intent's expiry, which a client may leave unbounded): then the leave
+                // ends `done`, the body in its place, the reason its words. A body whose hands or running claims hold
+                // anything (a load it carries, a thing in hand) has nothing written early: what it holds goes out with
+                // it, so its effects wait for its step out, and a wait that reaches the bound ends by
+                // [`WAY_OUT_BLOCKED`], nothing written. Any other refusal is the rise's own, as before.
                 if let Err(r) = places.slots.way_out(w.controller, places.floors, body, now)
                     && r.name == "off-surface"
                 {
-                    match self.blocked.get(&run).map(|(end, _)| *end) {
+                    match self.blocked.get(&run).map(|(end, ..)| *end) {
                         None => {
+                            let early = !holds_anything(w.tree, w.controller, body);
                             // its act is due a tick after its wait ends, so the wait's end ends it, not the deadline
                             let end = now.saturating_add(WAY_OUT_WAIT);
                             fr.due = fr
                                 .intent
                                 .expiry
                                 .min(end.saturating_add(fr.runner.limits().tick));
-                            let words = format!(
-                                "{}; the leave is taken, its role let go now; it steps out of its place once a \
-                                 spot clears, waiting at most {} s, else it stays standing there and a leave asked \
-                                 again steps it out",
-                                r.detail,
-                                WAY_OUT_WAIT / 1_000_000
-                            );
-                            self.blocked.insert(run, (end, words.clone()));
+                            let wait = WAY_OUT_WAIT / 1_000_000;
+                            let words = if early {
+                                format!(
+                                    "{}; the leave is taken, its role let go now; it steps out of its place once a \
+                                     spot clears, waiting at most {wait} s, else it stays standing there, and once a \
+                                     way is open its own `rise`, or a walk, steps it out",
+                                    r.detail
+                                )
+                            } else {
+                                format!(
+                                    "{}; it holds something, so the leave waits to step out with it, at most {wait} \
+                                     s; ask again once a way is open",
+                                    r.detail
+                                )
+                            };
+                            self.blocked.insert(run, (end, words.clone(), early));
                             self.waits.push((
                                 run,
                                 Refusal {
@@ -3136,23 +3148,20 @@ impl Forms {
                             let body_place = move |thing: Id, slot: u64| {
                                 slots.is_some_and(|s| s.place_in(thing, slot).is_some())
                             };
-                            let membership = |e: &form_runner::Effect| {
-                                matches!(
-                                    e,
-                                    form_runner::Effect::Link { .. }
-                                        | form_runner::Effect::Unlink { .. }
+                            let not_here =
+                                |e: &form_runner::Effect| !matches!(e, form_runner::Effect::Here);
+                            if early
+                                && let Err(r) = self.emit(
+                                    w.tree,
+                                    w.controller,
+                                    w.mint,
+                                    &within,
+                                    &body_place,
+                                    &not_here,
+                                    run,
+                                    now,
                                 )
-                            };
-                            if let Err(r) = self.emit(
-                                w.tree,
-                                w.controller,
-                                w.mint,
-                                &within,
-                                &body_place,
-                                &membership,
-                                run,
-                                now,
-                            ) {
+                            {
                                 return self.end_refused(w, run, r, now);
                             }
                         }
@@ -3166,7 +3175,7 @@ impl Forms {
                 // it (#7973: published again, however late in the wait it cleared).
                 if self.blocked.remove(&run).is_some() {
                     fr.due = now
-                        .saturating_add(span(&[Step::Rise], fr.runner.limits()))
+                        .saturating_add(span(fr.runner.ahead(), fr.runner.limits()))
                         .min(fr.intent.expiry);
                     self.late.push(run);
                     if let Some((&id, _)) = self.by_timer.iter().find(|(_, r)| **r == run)
@@ -3460,18 +3469,27 @@ impl Forms {
         Ok(())
     }
 
-    /// A leave whose way out stayed shut for [`WAY_OUT_WAIT`] (#7973) ends `done`: its role and link effects were
-    /// written when it began to wait, the body stays standing in its place, and its words say why.
+    /// A leave whose way out stayed shut for [`WAY_OUT_WAIT`] (#7973) ends `done`: every effect but `here` was written
+    /// when it began to wait, the body stays standing in its place, and its words say why. One whose body held
+    /// something wrote nothing early and ends by [`WAY_OUT_BLOCKED`].
     fn way_out_waited<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
         run: RunId,
         now: Micros,
     ) {
-        if let Some((_, words)) = self.blocked.remove(&run) {
-            self.refusal = Some((run, name("done"), format!("{WAY_OUT_BLOCKED}: {words}")));
+        match self.blocked.remove(&run) {
+            Some((_, words, true)) => {
+                self.refusal = Some((run, name("done"), format!("{WAY_OUT_BLOCKED}: {words}")));
+                self.finish(w, run, name("done"), now);
+            }
+            // nothing was written early (it holds something): it ends by the reason, nothing written
+            Some((_, words, false)) => {
+                self.refusal = Some((run, name(WAY_OUT_BLOCKED), words));
+                self.finish(w, run, name(WAY_OUT_BLOCKED), now);
+            }
+            None => self.finish(w, run, name("done"), now),
         }
-        self.finish(w, run, name("done"), now);
     }
 
     fn finish<G: Geometry, R: Reach>(
@@ -4175,3 +4193,22 @@ mod links_tests;
 mod tests;
 #[cfg(test)]
 mod who_tests;
+
+/// Whether `body` holds anything (#7973): a thing in one of its slots (a hand), or a running claim of one of its hands
+/// (a load carried with others). The legs a place holds it standing on are not a hold.
+fn holds_anything(tree: &Tree, controller: &Controller, body: Id) -> bool {
+    let in_hand = tree
+        .handle(body)
+        .and_then(|h| tree.children(h))
+        .is_some_and(|cs| {
+            cs.iter()
+                .any(|c| tree.node(*c).is_some_and(|n| n.slot().is_some()))
+        });
+    in_hand
+        || controller.claims(body).is_some_and(|cl| {
+            let hands: Vec<Name> = hands(cl.family()).into_iter().map(|h| h.resource).collect();
+            cl.running()
+                .values()
+                .any(|i| i.holds.iter().any(|r| hands.contains(r)))
+        })
+}

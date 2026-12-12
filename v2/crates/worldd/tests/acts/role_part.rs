@@ -1217,10 +1217,10 @@ fn i7914_a_join_with_an_argument_from_beyond_its_reach_walks_there_first() {
     world.stop();
 }
 
-/// The form runs that ended at or after `since`, other than the parts of `links` (µs after `since`, how).
-fn leaves_ended(store: &Mem, links: &[Id], since: Micros) -> Vec<(Micros, String)> {
-    let scopes: Vec<_> = links.iter().map(|l| worldd::parts::scope_of(*l)).collect();
-    let mut out = Vec::new();
+/// The form runs whose step out was named `way-out-blocked` and that ended at or after `since` (µs after `since`, how).
+fn leaves_ended(store: &Mem, since: Micros) -> Vec<(Micros, String)> {
+    let mut blocked = BTreeSet::new();
+    let mut ended = Vec::new();
     for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
         if sim::recorder::is_input(&rec) {
             continue;
@@ -1229,14 +1229,16 @@ fn leaves_ended(store: &Mem, links: &[Id], since: Micros) -> Vec<(Micros, String
             let Cause::Intent(intent) = e.envelope.cause else {
                 continue;
             };
-            if scopes.contains(&intent.scope()) || e.envelope.at < since {
-                continue;
-            }
             for ev in e.events.iter().flatten() {
+                if ev.name.as_str().ends_with("way-out-blocked") {
+                    blocked.insert(intent);
+                }
                 if ev.name.as_str() == "souls:form-ended"
+                    && e.envelope.at >= since
                     && let Some(Value::Bytes(how)) = ev.fields.get(&3)
                 {
-                    out.push((
+                    ended.push((
+                        intent,
                         e.envelope.at - since,
                         String::from_utf8_lossy(how).into_owned(),
                     ));
@@ -1244,7 +1246,11 @@ fn leaves_ended(store: &Mem, links: &[Id], since: Micros) -> Vec<(Micros, String
             }
         }
     }
-    out
+    ended
+        .into_iter()
+        .filter(|(i, ..)| blocked.contains(i))
+        .map(|(_, at, how)| (at, how))
+        .collect()
 }
 
 /// #7973: a dancer whose every way off its place is shut by a solid notice (one standing on its place, as a god's
@@ -1346,8 +1352,52 @@ fn way_shut(tag: &str, hall: bool) {
         after.iter().all(|r| r.ended.is_some()),
         "no dance: {after:?}"
     );
+    // while it waits, its place is still its own: the DJ steps off the deck, walks off and joins the dance, and is
+    // not admitted to the place the one that left still holds (#7973 second read)
+    let held = held_at(&replay(&initial, &store), w1());
+    let stop = intent_bytes(
+        w2(),
+        2,
+        "eden:stop_the_music",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 2 * SECOND, Some((t + 1, stop)));
+    assert!(matches!(done, Some(Ok(_))), "the music stops: {done:?}");
+    let off = intent_bytes(
+        w2(),
+        3,
+        "eden:stop_playing",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, off)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ steps off: {done:?}");
+    let away = intent_bytes(w2(), 4, "eden:walk", Some(ground()), point(at2()));
+    let (done, t, _) = run_to(&world, t + 900, Some((t + 1, away)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ walks off: {done:?}");
+    let (joined, t, _) = join_the_dance(&world, w2(), 5, t);
+    let r = replay(&initial, &store);
+    let (on, slot, place) = held_at(&r, w2());
+    println!(
+        "#7973: the DJ joins while the place is held: {joined:?}; held {:?}, the DJ {:?}",
+        held,
+        (on, slot, place)
+    );
+    assert_eq!(held_at(&r, w1()), held, "the one that left keeps its place");
+    if on == Some(dance_floor()) && slot == held.1 {
+        let (a, b) = (
+            place.expect("a place").position,
+            held.2.expect("a place").position,
+        );
+        let apart = (a.x - b.x).abs() + (a.z - b.z).abs();
+        assert!(
+            apart >= 900_000,
+            "not admitted to its place: {apart} µm off"
+        );
+    }
     let (_, _, seated) = run_to(&world, t + 60 * SECOND, None);
-    let ends = leaves_ended(&store, &[link], asked);
+    let ends = leaves_ended(&store, asked);
     println!("#7973: the leave ended {ends:?} (µs after it was asked); seated {seated:?}");
     let [(after_us, how)] = ends.as_slice() else {
         panic!("ended once: {ends:?}")
@@ -1367,7 +1417,7 @@ fn way_shut(tag: &str, hall: bool) {
         "never danced again"
     );
     world.stop();
-    // the notice gone, the DJ steps off and the one that left takes the deck
+    // the notice gone, the one that left takes the deck the DJ stepped off
     let (world, store, initial, _) = hall_world_with(
         tag,
         true,
@@ -1378,29 +1428,8 @@ fn way_shut(tag: &str, hall: bool) {
         Some(false),
         hall,
     );
-    let (_, now, _) = run_to(&world, 0, None);
+    let (_, t, _) = run_to(&world, 0, None);
     tell(&world, vec![(w1(), true), (w2(), true)], true);
-    let stop = intent_bytes(
-        w2(),
-        2,
-        "eden:stop_the_music",
-        Some(dance_floor()),
-        BTreeMap::new(),
-    );
-    let (done, t, _) = run_to(&world, now + 2 * SECOND, Some((now + 1, stop)));
-    assert!(matches!(done, Some(Ok(_))), "the music stops: {done:?}");
-    let off = intent_bytes(
-        w2(),
-        3,
-        "eden:stop_playing",
-        Some(dance_floor()),
-        BTreeMap::new(),
-    );
-    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, off)));
-    assert!(matches!(done, Some(Ok(_))), "the DJ steps off: {done:?}");
-    let away = intent_bytes(w2(), 4, "eden:walk", Some(ground()), point(at2()));
-    let (done, t, _) = run_to(&world, t + 900, Some((t + 1, away)));
-    assert!(matches!(done, Some(Ok(_))), "the DJ walks off: {done:?}");
     let play = intent_bytes(
         w1(),
         4,
