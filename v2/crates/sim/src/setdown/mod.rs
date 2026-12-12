@@ -362,15 +362,16 @@ fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
 }
 
 /// Every footprint in the world the thing could meet: each box of a node, or a node's kind outline where it has no
-/// boxes, in the root's frame. What `skip` names is left out with its subtree, and so is everything in a slot (held,
-/// carried or seated: it moves with what holds it); what `own` names is left out but its children are not.
+/// boxes, in the root's frame. What `skip` names is left out with its subtree, and so is what is carried (in a slot with
+/// no point, a hand's: it moves with its body); a thing seated in a slot that has a point (an assembly's part in its
+/// place, a cup on a shelf) stands there and is met (#8001). What `own` names is left out but its children are not.
 fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
     let tree = w.tree;
     let mut out = Vec::new();
     let mut stack = vec![tree.root()];
     while let Some(h) = stack.pop() {
         let Some(n) = tree.node(h) else { continue };
-        if skip.contains(&n.id()) || n.slot().is_some() {
+        if skip.contains(&n.id()) || crate::ground::scene::carried(tree, h) {
             continue;
         }
         stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
@@ -1196,11 +1197,14 @@ pub fn judge_on(
 }
 
 /// Refused [`safety::OVERLAPS`] where the thing would rest inside another thing's solid (#8001): on a top it touches.
-/// Judged after the bodies, so a Soul the set-down would bury is named first.
+/// Judged after the bodies the guard judges here, so a Soul the set-down would bury is named first. A set-down makes
+/// no joint, so no pair is set aside as joined.
 fn through(tree: &Tree, header: &Header, ground: Id, part: &Part) -> R<()> {
     match safety::overlaps(tree, header, ground, part) {
-        Ok(None) => Ok(()),
-        Ok(Some(o)) => refuse(safety::OVERLAPS, o.text()),
+        Ok(found) => match safety::refused(&found, |_| false) {
+            Some(o) => refuse(safety::OVERLAPS, o.text()),
+            None => Ok(()),
+        },
         Err(e) => refuse("setdown.unsafe-check", e),
     }
 }

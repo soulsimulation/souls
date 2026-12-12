@@ -42,7 +42,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Support};
 use replica::time::Micros;
 use replica::tree::Tree;
-use replica::world_model::Audience;
+use replica::world_model::{Audience, show};
 use safety::{Guard, Known, Who, guard, guard_kept_classes, guard_on};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -102,8 +102,10 @@ pub struct Planned {
     classes: BTreeMap<Size, Guard>,
     terrain: Option<terrain::Guard>,
     map: Option<PlannedMap>,
-    /// The thing the edit would stand through another, found off the clock (#8001).
-    overlap: Option<safety::Overlap>,
+    /// The pairs the edit would stand through each other, found off the clock (#8001), and each new thing's op name
+    /// by its id on the copy, to name it in the refusal.
+    pub(crate) overlaps: Vec<safety::Overlap>,
+    placed: BTreeMap<Id, u64>,
 }
 
 /// The ground the guard built for a planned part on the checker's town (#3743), kept for the map preparation: it
@@ -277,12 +279,12 @@ fn plan_with(
     if let Some(g) = ground {
         on_ground(copy, g, &part)?;
     }
-    // A solid through another thing's solid (#8001): refused on the commit tick after the bodies are judged, so a Soul
-    // the edit would bury is named first.
-    let overlap = match ground {
+    // A solid through another thing's solid (#8001): found here, off the clock; refused on the commit tick, where the
+    // world's joint types set joined parts aside, after the bodies the guard judges there.
+    let overlaps = match ground {
         Some(g) => safety::overlaps(copy.tree(), copy.header(), g, &part)
             .map_err(|e| refused("edit.unchecked", e))?,
-        None => None,
+        None => Vec::new(),
     };
     let terrain = terrain::guard(copy.tree(), copy.header(), ground, &checked, &part)?;
     let (guard, map) = guard(&part).map_err(|e| refused("edit.unchecked", e))?;
@@ -292,7 +294,8 @@ fn plan_with(
         classes: BTreeMap::new(),
         terrain,
         map,
-        overlap,
+        overlaps,
+        placed: names.iter().map(|(n, id)| (*id, *n)).collect(),
     })
 }
 
@@ -443,8 +446,21 @@ pub fn commit_guarded_classes(
         let detail = unsafe_.iter().map(|u| u.text()).collect::<Vec<_>>();
         return Err(refused(first.name, detail.join("\n")));
     }
-    if let Some(o) = &planned.overlap {
-        return Err(refused(safety::OVERLAPS, o.text()));
+    if let Some(o) = safety::refused(&planned.overlaps, |t| structure.joint(t)) {
+        // A thing the edit places has no id until it commits: it is named by its op.
+        let new = |id: Id| planned.placed.get(&id).copied();
+        let op = [o.thing, o.other].into_iter().find_map(new).and_then(|n| {
+            planned.checked.edit.ops.iter().position(
+                |op| matches!(op, Op::Place { name, .. } | Op::Doorway { name, .. } if *name == n),
+            )
+        });
+        return Err(Refused {
+            op,
+            name: safety::OVERLAPS,
+            detail: o.text_as(|id| {
+                new(id).map_or_else(|| show(id), |n| format!("the edit's place {n}"))
+            }),
+        });
     }
     let names = names(checked, minter)?;
     let effects = effects(live.tree(), live.version(), checked, &names, at, timed);

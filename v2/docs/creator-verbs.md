@@ -12,7 +12,8 @@ carried, with the reason), and names the open task where there is one. Every edi
 rule (BUILDSAFE): an edit that would bury a Soul, cut it off or change what it uses is refused by name
 (`edit.would-bury`, `edit.would-cut-off`, `edit.in-use`), never repaired after the fact. A seat placed or moved with its stand point in a doorway's or a stair's clearance, where no walk
 ends, has its stand point adjusted on the post-edit map. When no legal endpoint lies within reach of that final stand point, the edit is
-refused `edit.place-in-passage` (#7820), naming the seat and its slot. How it fits together:
+refused `edit.place-in-passage` (#7820), naming the seat and its slot. A thing whose solid would stand through
+another thing's is refused `edit.overlaps-thing` (#8001), naming both. How it fits together:
 [God mode](../../docs/architecture/godmode.md).
 
 ## Seat and session
@@ -89,7 +90,7 @@ with the id that edit's answer gave the parent. If the world refuses an edit, it
 so each op gets its own outcome. A place whose parent was refused is not sent (`parent-unplaced`). `--dry-run` sends
 nothing: it checks each edit on the creator's copy as the world would. Each op's line gives what would be sent
 (`sends`) and, on a refusal, its code (`edit.kind-unknown`, `edit.would-bury`, `edit.in-use`,
-`edit.would-cut-off`).
+`edit.would-cut-off`, `edit.overlaps-thing`).
 
 ## The world
 

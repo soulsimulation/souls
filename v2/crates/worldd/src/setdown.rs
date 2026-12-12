@@ -411,9 +411,10 @@ pub fn check(
         .map_err(|e| refusal("setdown.unsafe-check", e))?;
     verdict(&v)?;
     // Then a thing that would rest inside another thing's solid (#8001), as `sim::setdown::judge_on` refuses it.
-    if let Some(o) = safety::overlaps(&tree, header, town.ground, &part)
-        .map_err(|e| refusal("setdown.unsafe-check", e))?
-    {
+    let found = safety::overlaps(&tree, header, town.ground, &part)
+        .map_err(|e| refusal("setdown.unsafe-check", e))?;
+    // A set-down makes no joint: no pair is set aside as joined.
+    if let Some(o) = safety::refused(&found, |_| false) {
         return Err(refusal(safety::OVERLAPS, o.text()));
     }
     Ok(Checked {

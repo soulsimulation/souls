@@ -1,31 +1,44 @@
 //! A solid through another thing's solid (#8001): a change that newly stands a box of one thing inside a box of another
-//! is refused [`OVERLAPS`], naming both, before it commits. It runs off the clock thread, on the frozen copy, for a
-//! creator's edit (`crate::edit::plan`) and for a thing a Soul sets down (`crate::setdown::judge`). No kind is named.
+//! is refused [`OVERLAPS`], naming both, before it commits. It is found off the clock thread, on the frozen copy, for a
+//! creator's edit (`crate::edit::plan`, refused at its commit) and for a thing a Soul sets down
+//! (`crate::setdown::judge`). No kind is named.
 //!
-//! - **What is new.** The boxes (N1's `solids`, as `replica::kinds::solid::now` reads them; never the box the ground
-//!   puts under a thing's seats or top) of each node the change places, moves or reshapes (`crate::ground::changed`),
-//!   with its subtree, read in the open ground's frame after the change, that the node did not have before it. A box
-//!   that stood where it stands before the change is not judged again.
+//! - **What is new.** The boxes (N1's `solids`, as `replica::kinds::solid::now` reads them) of each node the change
+//!   places, moves or reshapes (`crate::ground::changed`), with its subtree, read in the open ground's frame after the
+//!   change, that the node did not have before it. A box that stood where it stands before the change is not judged
+//!   again.
 //! - **Through, not touching.** Two boxes overlap when their height spans and their plans both overlap by more than
 //!   [`TOUCH`]: a thing resting on a top, or set against a wall, touches it.
+//! - **A top on legs.** A thing whose top is no box of its own (a table of four legs) has the box the ground puts under
+//!   it (`crate::ground::scene::under_top`). A box that crosses that top's height over its plan, more than [`TOUCH`]
+//!   below and above it, goes through the top, whichever of the two is new: a notice stood between the legs, or the
+//!   table set over the notice. A thing on the top, or wholly under it, does not.
 //! - **Set aside, by the tree's own facts** (each is published: a node's parent and slot, and its links):
 //!   - a thing's own ancestors and descendants through slots: a thing in a container's slot is not judged against the
 //!     container, nor the container against what its slots hold, at any depth of slots. A thing that only rests on
 //!     another (its child outside any slot, a thing set down on a table) is judged against it: on its top it touches,
 //!     in it it is refused;
 //!   - parts joined in one assembly: two things in slots of the same parent (an assembly's places) linked to each
-//!     other (their joint), which meet at their join points;
+//!     other by a type the world's kinds declare as joining (`crate::structure::Structure::joint`, the joints the
+//!     structure rule reads). [`overlaps`] gives each pair with its links; [`refused`] sets joined ones aside. The
+//!     limit: joined parts may overlap anywhere, not only at their join points (the join point's own extent is not
+//!     read here yet). A set-down makes no joint, so it sets none aside;
 //!   - what the change moves together: two nodes of one moved subtree are judged against each other only when the
 //!     change places or moves one of them below the subtree's top (a board placed in a frame placed with it), not
 //!     when it moves the whole subtree as it stands (a table moved with what rests on it).
+//! - **One pass.** The other things are read in one walk down from the open ground carrying each node's place; a node
+//!   whose rows cannot reach the new boxes' bounds is not read further. Carried things (in a slot with no point) are
+//!   left out with what they hold.
 //! - **A set-down** is judged by the same rule: it is refused only where the thing would rest inside another's box.
 //!
 //! Not here: a body (the safety rule's bury), the ground itself, or overlaps that stood before the change.
 
-use crate::ground::scene::{F_SOLIDS, xform_to};
+use crate::ground::scene::{F_SOLIDS, Xform, slot_point, under_top, xform_to};
 use replica::effects::{Body, Change, Header, Part, TransferRec};
+use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::solid::{self, Solid};
+use replica::pose::{Quat, Vec3};
 use replica::tree::{Handle, Tree};
 use replica::world_model::show;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,57 +49,76 @@ pub const OVERLAPS: &str = "edit.overlaps-thing";
 /// How far two boxes may meet and still only touch, µm (10 mm): a thing on a top, a shelf against a wall.
 pub const TOUCH: i64 = 10_000;
 
-/// A thing the change would stand through another: the thing it places or moves, and the thing it would go through,
-/// with where their boxes meet (the middle of the overlap, the open ground's frame, µm: x, y, z).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A thing the change would stand through another: the thing it places or moves, the thing it would go through, where
+/// their boxes meet (the middle of the overlap, the open ground's frame, µm: x, y, z), and, when both are in slots of
+/// one parent, the types of the links between them (a joint, when the kinds declare one: [`Overlap::joined`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlap {
     pub thing: Id,
     pub other: Id,
     pub at: [i64; 3],
+    pub links: Vec<String>,
 }
 
 impl Overlap {
     /// The refusal's text: both things, where, and a fix.
     pub fn text(&self) -> String {
+        self.text_as(show)
+    }
+
+    /// [`Overlap::text`], each thing named by `name`.
+    pub fn text_as(&self, name: impl Fn(Id) -> String) -> String {
         let m = |v: i64| format!("{:.2}", v as f64 / 1e6);
+        let (thing, other) = (name(self.thing), name(self.other));
         format!(
-            "{} would stand through {} at ({}, {}, {}) m; fix: move it clear of {}, or put it in one of {}'s slots",
-            show(self.thing),
-            show(self.other),
+            "{thing} would stand through {other} at ({}, {}, {}) m; fix: move it clear of {other}, or put it in one of \
+             {other}'s slots",
             m(self.at[0]),
             m(self.at[1]),
             m(self.at[2]),
-            show(self.other),
-            show(self.other),
         )
+    }
+
+    /// Whether the pair are parts of one assembly joined to each other: linked by a type `joining` says is a joint
+    /// (the world's: `crate::structure::Structure::joint`, the link types the kinds declare as joining).
+    pub fn joined(&self, joining: impl Fn(&str) -> bool) -> bool {
+        self.links.iter().any(|t| joining(t))
     }
 }
 
-/// The first thing the change `part` on `before` would stand through another (see the module's notes), with
-/// `ground` the zone's open ground, the frame boxes are compared in. None: it stands through nothing. Refused with
-/// why when the part does not apply to the copy.
+/// The first of `found` ([`overlaps`]) that is refused: one whose pair is not joined by a link type `joining` names.
+pub fn refused(found: &[Overlap], joining: impl Fn(&str) -> bool) -> Option<&Overlap> {
+    found.iter().find(|o| !o.joined(&joining))
+}
+
+/// Every pair the change `part` on `before` would stand through each other (see the module's notes), least ids first,
+/// one per pair, with `ground` the zone's open ground, the frame boxes are compared in. Empty: it stands through
+/// nothing. Joined parts are among them, with their links: [`refused`] sets them aside by the world's joint types.
+/// Refused with why when the part does not apply to the copy.
 pub fn overlaps(
     before: &Tree,
     header: &Header,
     ground: Id,
     part: &Part,
-) -> Result<Option<Overlap>, String> {
+) -> Result<Vec<Overlap>, String> {
     let changed = crate::ground::changed(before, part);
     if changed.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let mut after = before.frozen();
     after
         .apply(header, part)
         .map_err(|e| format!("{}: {}", e.name, e.detail))?;
     let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     // The new boxes, each with its node, and each node of a moved subtree with the subtree's root: a changed node
     // under another changed node is of that one's subtree.
     let roots: BTreeSet<Id> = changed.iter().copied().collect();
     let mut moved: BTreeMap<Id, Id> = BTreeMap::new();
     let mut new: Vec<(Id, Solid)> = Vec::new();
+    // Each new top on legs ([`top_of`]) with its node and height.
+    let mut tops: Vec<(Id, Solid, i64)> = Vec::new();
     for &id in &roots {
         let Some(h) = after.handle(id) else { continue };
         let mut up = after.node(h).and_then(|n| n.parent());
@@ -119,10 +151,17 @@ pub fn overlaps(
                     .filter(|s| !was.contains(s))
                     .map(|s| (n.id(), s)),
             );
+            let top = |t: &Tree, h, f| xform_to(t, h, f).ok().and_then(|x| top_of(t, h, &x));
+            let was = before.handle(n.id()).and_then(|b| top(before, b, gb));
+            if let Some((under, y)) = top(&after, at, ga)
+                && was.as_ref().is_none_or(|w| w.0 != under)
+            {
+                tops.push((n.id(), under, y));
+            }
         }
     }
-    if new.is_empty() {
-        return Ok(None);
+    if new.is_empty() && tops.is_empty() {
+        return Ok(Vec::new());
     }
     // The nodes the change places or moves itself, each in its own frame.
     let mut posed = BTreeSet::new();
@@ -139,7 +178,12 @@ pub fn overlaps(
         }
     }
     let mut bb = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
-    for p in new.iter().flat_map(|(_, s)| s.ring) {
+    for p in new
+        .iter()
+        .map(|(_, s)| s)
+        .chain(tops.iter().map(|(_, s, _)| s))
+        .flat_map(|s| s.ring)
+    {
         bb = [
             bb[0].min(p[0]),
             bb[1].min(p[1]),
@@ -147,46 +191,139 @@ pub fn overlaps(
             bb[3].max(p[1]),
         ];
     }
-    // Every other thing's boxes near them, in the tree's order.
-    let mut stack = vec![after.root()];
-    let mut found: Option<Overlap> = None;
-    while let Some(at) = stack.pop() {
-        stack.extend(after.children(at).unwrap_or(&[]).iter().rev().copied());
+    let mut found: BTreeMap<(Id, Id), Overlap> = BTreeMap::new();
+    let mut meet = |thing: Id, other: Id, at: [i64; 3]| {
+        // Within one moved subtree only a pair whose places relative to each other the change sets.
+        if let Some(r) = moved.get(&thing)
+            && moved.get(&other) == Some(r)
+            && ![thing, other].iter().any(|n| n != r && posed.contains(n))
+        {
+            return;
+        }
+        let pair = (thing.min(other), thing.max(other));
+        if found.contains_key(&pair) || slots_hold(&after, thing, other) {
+            return;
+        }
+        found.insert(
+            pair,
+            Overlap {
+                thing,
+                other,
+                at,
+                links: links(&after, thing, other),
+            },
+        );
+    };
+    // Every other thing's boxes near them, in one pass down from the open ground carrying each node's place in its
+    // frame; a node whose boxes cannot reach the new ones (its origin farther off than its rows' extent) is not read.
+    // Each node with its origin there, its parent's turn and its own (composed only where it is read).
+    let mut stack = vec![(ga, Vec3::ZERO, Quat::IDENTITY, Quat::IDENTITY)];
+    while let Some((at, pos, up, own_turn)) = stack.pop() {
         let Some(n) = after.node(at) else { continue };
-        let other = n.id();
-        if !n.fields().contains_key(&F_SOLIDS) {
+        let kids = after.children(at).unwrap_or(&[]);
+        let near = n.fields().get(&F_SOLIDS).and_then(reach).is_some_and(|r| {
+            pos.x + r >= bb[0] && pos.x - r <= bb[2] && pos.z + r >= bb[1] && pos.z - r <= bb[3]
+        });
+        if kids.is_empty() && !near {
             continue;
         }
-        for o in boxes(&after, at, ga) {
-            let [x0, z0, x1, z1] = plan_bounds(&o.ring);
-            if x1 < bb[0] || x0 > bb[2] || z1 < bb[1] || z0 > bb[3] {
+        let Ok(rot) = up.then(own_turn) else { continue };
+        let x = Xform { pos, rot };
+        for &c in kids {
+            let Some(cn) = after.node(c) else { continue };
+            let Some(p) = cn.place() else { continue };
+            // A carried thing (in a slot with no point, a hand's) is left out with what it holds.
+            let point = match cn.slot() {
+                Some(sl) => match slot_point(&after, at, sl) {
+                    Some(v) => v,
+                    None => continue,
+                },
+                None => Vec3::ZERO,
+            };
+            let Some(cpos) = point.plus(p.position).ok().and_then(|l| x.point(l).ok()) else {
                 continue;
-            }
+            };
+            stack.push((c, cpos, rot, p.orientation));
+        }
+        if !near {
+            continue;
+        }
+        let other = n.id();
+        let own = solid::now(n.fields(), x.pos, x.rot).unwrap_or_default();
+        for o in &own {
             for (thing, s) in new.iter().filter(|(t, _)| *t != other) {
-                // Within one moved subtree only a pair whose places relative to each other the change sets.
-                if let Some(r) = moved.get(thing)
-                    && moved.get(&other) == Some(r)
-                    && ![*thing, other].iter().any(|n| n != r && posed.contains(n))
-                {
-                    continue;
+                if let Some(p) = through(s, o) {
+                    meet(*thing, other, p);
                 }
-                if let Some(at) = through(s, &o)
-                    && !set_aside(&after, *thing, other)
-                {
-                    let hit = Overlap {
-                        thing: *thing,
-                        other,
-                        at,
-                    };
-                    // The least pair by ids, whatever the tree's order: one refusal for one change.
-                    if found.is_none_or(|f| (hit.thing, hit.other) < (f.thing, f.other)) {
-                        found = Some(hit);
-                    }
+            }
+        }
+        // A top on legs (the box the ground draws under it, `scene::under_top`): a new box that crosses its height
+        // over it goes through the top, though the top is no box of its own; one wholly under it or on it does not.
+        if let Some((under, top)) = top_of(&after, at, &x) {
+            for (thing, s) in new.iter().filter(|(t, _)| *t != other) {
+                if let Some(p) = crosses(s, &under, top) {
+                    meet(*thing, other, p);
+                }
+            }
+        }
+        // And the other way: a new top over the old box of another thing.
+        for (thing, under, top) in tops.iter().filter(|(t, ..)| *t != other) {
+            for o in &own {
+                if let Some(p) = crosses(o, under, *top) {
+                    meet(*thing, other, p);
                 }
             }
         }
     }
-    Ok(found)
+    Ok(found.into_values().collect())
+}
+
+/// The top of node `h` on its legs, where `x` places it in the open ground's frame: the plan of the box the ground puts
+/// under it (`scene::under_top`) as a thin box at the top's height, and that height, µm. None for a node with none, or
+/// a turned one (the ground puts none under it).
+fn top_of(tree: &Tree, h: Handle, x: &Xform) -> Option<(Solid, i64)> {
+    if solid::tilted(x.rot).unwrap_or(true) {
+        return None;
+    }
+    let ([x0, z0, x1, z1], _, top) = under_top(tree, h)?;
+    let c = |u: i64, v: i64| x.point(Vec3::new(u, 0, v)).ok().map(|q| [q.x, q.z]);
+    let top = top.checked_add(x.pos.y)?;
+    Some((
+        Solid {
+            ring: [c(x0, z0)?, c(x1, z0)?, c(x1, z1)?, c(x0, z1)?],
+            y0: top - 2 * TOUCH,
+            y1: top + 2 * TOUCH,
+        },
+        top,
+    ))
+}
+
+/// Where box `s` crosses the height `top` of the top `under` ([`top_of`]) over its plan (it reaches more than
+/// [`TOUCH`] below and above it): the middle of their overlap. None for a thing on the top or wholly under it.
+fn crosses(s: &Solid, under: &Solid, top: i64) -> Option<[i64; 3]> {
+    (s.y0 < top - TOUCH && s.y1 > top + TOUCH).then(|| through(s, under))?
+}
+
+/// How far a node's boxes (N1's rows: `[cx, cz, hx, hz, ..]`, mm) reach from its origin on the plan, µm, at most:
+/// none when it has no row.
+fn reach(v: &Value) -> Option<i64> {
+    let Value::Array(rows) = v else { return None };
+    let n = |v: Option<&Value>| match v {
+        Some(Value::Uint(u)) => i64::try_from(*u).ok(),
+        Some(Value::Nint(u)) => i64::try_from(*u).ok().map(|u| u + 1),
+        _ => None,
+    };
+    rows.iter()
+        .filter_map(|r| match r {
+            Value::Array(r) => Some(
+                (0..4)
+                    .map(|k| n(r.get(k)).unwrap_or(i64::MAX / 8))
+                    .fold(0i64, |a, b| a.saturating_add(b))
+                    .saturating_mul(1000),
+            ),
+            _ => None,
+        })
+        .max()
 }
 
 /// Node `h`'s own boxes in the frame of its ancestor `frame` (none when it has none or cannot be read there).
@@ -240,7 +377,12 @@ fn through(a: &Solid, b: &Solid) -> Option<[i64; 3]> {
             let ((alo, ahi), (blo, bhi)) = (span(&a.ring), span(&b.ring));
             let depth = ahi.min(bhi) - alo.max(blo);
             // depth / |n| ≤ TOUCH, in whole numbers.
-            if depth <= 0 || depth * depth <= (TOUCH as i128) * (TOUCH as i128) * len2 {
+            // An overflowing square is past any reach of TOUCH (len2 is at most a few 1e25): through on this axis.
+            if depth <= 0
+                || depth
+                    .checked_mul(depth)
+                    .is_some_and(|d2| d2 <= (TOUCH as i128) * (TOUCH as i128) * len2)
+            {
                 return None;
             }
         }
@@ -269,24 +411,34 @@ fn slot_ancestors(tree: &Tree, id: Id) -> Vec<Id> {
     out
 }
 
-/// Whether `thing` is not judged against `other` (see the module's notes): one holds the other through slots, or they
-/// are parts in slots of one parent joined to each other.
-fn set_aside(tree: &Tree, thing: Id, other: Id) -> bool {
-    if slot_ancestors(tree, thing).contains(&other) || slot_ancestors(tree, other).contains(&thing)
-    {
-        return true;
-    }
+/// Whether one of `thing` and `other` holds the other through slots (see the module's notes).
+fn slots_hold(tree: &Tree, thing: Id, other: Id) -> bool {
+    slot_ancestors(tree, thing).contains(&other) || slot_ancestors(tree, other).contains(&thing)
+}
+
+/// The types of the links between `thing` and `other` when both are in slots of one parent (parts of one assembly),
+/// in order; none otherwise.
+fn links(tree: &Tree, thing: Id, other: Id) -> Vec<String> {
     let node = |id| tree.handle(id).and_then(|h| tree.node(h));
     let (Some(a), Some(b)) = (node(thing), node(other)) else {
-        return false;
+        return Vec::new();
     };
-    a.slot().is_some()
-        && b.slot().is_some()
-        && a.parent().is_some()
-        && a.parent() == b.parent()
-        && [(thing, other), (other, thing)]
-            .iter()
-            .any(|&(x, y)| tree.links_at(x).iter().any(|e| e.other == y))
+    if a.slot().is_none() || b.slot().is_none() || a.parent().is_none() || a.parent() != b.parent()
+    {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = [(thing, other), (other, thing)]
+        .iter()
+        .flat_map(|&(x, y)| {
+            tree.links_at(x)
+                .iter()
+                .filter(move |e| e.other == y)
+                .map(|e| tree.ty(e).as_str().to_owned())
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 #[cfg(test)]
@@ -469,9 +621,18 @@ mod tests {
     }
 
     /// The edit of `ops` by the world's creator, planned on `copy` and committed there as a creator's edit is
-    /// (`crate::edit::plan`, `crate::edit::commit`), with no Soul in the world.
-    fn planned(copy: &mut Replica, ground: Id, ops: Vec<Op>) -> Result<(), Refused> {
-        let checked = Checked {
+    /// (`crate::edit::plan`, `crate::edit::commit`: a world with no joining kinds), with no Soul in the world: each
+    /// placed thing's id by its op name.
+    fn planned(copy: &mut Replica, ground: Id, ops: Vec<Op>) -> Result<BTreeMap<u64, Id>, Refused> {
+        let p = plan(checked(ops), copy, Some(ground))?;
+        // Each commit mints in a scope of its own.
+        static SCOPE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0x80);
+        let scope = SCOPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        commit(copy, &mut Minter::new(Scope([scope; 16])), &p, &[], 0).map(|c| c.names)
+    }
+
+    fn checked(ops: Vec<Op>) -> Checked {
+        Checked {
             edit: Edit {
                 claim: None,
                 intent: Id::new(Scope([0xec; 16]), 1).unwrap(),
@@ -482,48 +643,57 @@ mod tests {
             reads: Vec::new(),
             parents: Vec::new(),
             geometry: BTreeMap::new(),
-        };
-        let p = plan(checked, copy, Some(ground))?;
-        // Each commit mints in a scope of its own.
-        static SCOPE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0x80);
-        let scope = SCOPE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        commit(copy, &mut Minter::new(Scope([scope; 16])), &p, &[], 0).map(|_| ())
+        }
     }
 
-    /// #8001's edits: a notice placed through the table is refused `edit.overlaps-thing`, naming both, and placed
-    /// beside it is not; a thing in the crate's slot is not, though it stands inside the crate's box.
-    #[test]
-    fn a_notice_through_a_table_is_refused_and_a_thing_in_a_slot_is_not() {
+    /// One thing of `f` placed on the open ground at `at` (mm) on a fresh [`world`]: its refusal, or none.
+    fn one(
+        at: [i64; 3],
+        f: BTreeMap<u64, Value>,
+    ) -> (Result<BTreeMap<u64, Id>, Refused>, Id, Id, Id) {
         let (mut copy, ground, table, crate_, kind) = world();
-        let notice = || fields(&[&[0, 0, 300, 25, 0, 0, 1800]], &[]);
-        let through = planned(
+        let r = planned(
             &mut copy,
             ground,
-            vec![place(
-                1,
-                &kind,
-                Ref::Node(ground),
-                None,
-                [-30_000, 0, -30_000],
-                notice(),
-            )],
-        )
-        .expect_err("a notice through the table");
-        assert_eq!(through.name, OVERLAPS, "{}", through.detail);
-        assert!(through.detail.contains(&show(table)), "{}", through.detail);
-        planned(
-            &mut copy,
-            ground,
-            vec![place(
-                1,
-                &kind,
-                Ref::Node(ground),
-                None,
-                [-30_000, 0, -32_000],
-                notice(),
-            )],
-        )
-        .unwrap_or_else(|r| panic!("beside the table: {}: {}", r.name, r.detail));
+            vec![place(1, &kind, Ref::Node(ground), None, at, f)],
+        );
+        (r, table, crate_, ground)
+    }
+
+    fn notice() -> BTreeMap<u64, Value> {
+        fields(&[&[0, 0, 300, 25, 0, 0, 1800]], &[])
+    }
+
+    /// A refusal [`OVERLAPS`] naming `a` and `b`, the edit's own things by their op (`the edit's place 1`).
+    fn names_both(r: Result<BTreeMap<u64, Id>, Refused>, a: &str, b: &str) {
+        let r = r.expect_err("refused");
+        assert_eq!(r.name, OVERLAPS, "{}", r.detail);
+        assert!(
+            r.detail
+                .starts_with(&format!("{a} would stand through {b} at ")),
+            "names {a} and {b}: {}",
+            r.detail
+        );
+    }
+
+    /// #8001: a notice placed through the table is refused `edit.overlaps-thing`, naming both, at the edit's op.
+    #[test]
+    fn a_notice_through_a_table_is_refused() {
+        let (r, table, ..) = one([-30_000, 0, -30_000], notice());
+        assert_eq!(r.as_ref().err().and_then(|r| r.op), Some(0), "at the place");
+        names_both(r, "the edit's place 1", &show(table));
+    }
+
+    #[test]
+    fn a_notice_beside_a_table_is_placed() {
+        let (r, ..) = one([-30_000, 0, -32_000], notice());
+        r.unwrap_or_else(|r| panic!("beside the table: {}: {}", r.name, r.detail));
+    }
+
+    /// A thing in the crate's slot is placed, though it stands inside the crate's box.
+    #[test]
+    fn a_thing_in_a_slot_is_placed() {
+        let (mut copy, ground, _, crate_, kind) = world();
         let small = fields(&[&[0, 0, 100, 100, 0, 0, 300]], &[]);
         planned(
             &mut copy,
@@ -534,11 +704,166 @@ mod tests {
                 Ref::Node(crate_),
                 Some(1),
                 [0, 0, 0],
-                small.clone(),
+                small,
             )],
         )
         .unwrap_or_else(|r| panic!("in the crate's slot: {}: {}", r.name, r.detail));
-        // The same box stood on the ground where the crate's slot is: through the crate.
+    }
+
+    /// The same box stood on the ground where the crate's slot is goes through the crate.
+    #[test]
+    fn a_thing_in_a_container_and_in_no_slot_is_refused() {
+        let small = fields(&[&[0, 0, 100, 100, 0, 0, 300]], &[]);
+        let (r, _, crate_, _) = one([-28_000, 100, -30_000], small);
+        names_both(r, "the edit's place 1", &show(crate_));
+    }
+
+    /// #8001's assembly, which is no rack: a frame with two places, and two boards placed in them meeting through
+    /// each other's ends at the middle, joined by a link of type `test:joint`.
+    fn boards(joined: bool) -> (Replica, Id, Vec<Op>) {
+        let (copy, ground, _, _, kind) = world();
+        let frame = fields(&[], &[&[1, -500, 0, 0], &[2, 500, 0, 0]]);
+        let board = || fields(&[&[0, 0, 600, 50, 0, 0, 40]], &[]);
+        let mut ops = vec![
+            place(
+                1,
+                &kind,
+                Ref::Node(ground),
+                None,
+                [-34_000, 0, -30_000],
+                frame,
+            ),
+            place(2, &kind, Ref::New(1), Some(1), [0, 0, 0], board()),
+            place(3, &kind, Ref::New(1), Some(2), [0, 0, 0], board()),
+        ];
+        if joined {
+            ops.push(Op::Link {
+                name: 4,
+                ty: Name::new("test:joint").unwrap(),
+                ends: [Ref::New(2), Ref::New(3)],
+                owner: End::First,
+                field: 0,
+                row: Vec::new(),
+                door: None,
+                bare: true,
+            });
+        }
+        (copy, ground, ops)
+    }
+
+    /// Joined boards are set aside where the world's kinds declare their link's type as joining (`test:joint`), and
+    /// only there: a world whose kinds declare none (the plain commit's) refuses them as it refuses unjoined boards,
+    /// naming both.
+    #[test]
+    fn joined_parts_are_set_aside_only_by_a_joining_link_type() {
+        let (copy, ground, ops) = boards(true);
+        let p = plan(checked(ops), &copy, Some(ground)).expect("planned");
+        assert_eq!(p.overlaps.len(), 1, "{:?}", p.overlaps);
+        assert_eq!(p.overlaps[0].links, ["test:joint"]);
+        assert_eq!(refused(&p.overlaps, |t| t == "test:joint"), None, "joined");
+        assert!(
+            refused(&p.overlaps, |t| t == "test:other").is_some(),
+            "another type joins"
+        );
+        let (mut copy, ground, ops) = boards(true);
+        names_both(
+            planned(&mut copy, ground, ops),
+            "the edit's place 2",
+            "the edit's place 3",
+        );
+    }
+
+    #[test]
+    fn unjoined_boards_through_each_other_are_refused() {
+        let (mut copy, ground, ops) = boards(false);
+        names_both(
+            planned(&mut copy, ground, ops),
+            "the edit's place 2",
+            "the edit's place 3",
+        );
+    }
+
+    /// A table of four legs and no box for its top (the ground puts its box under the top, `scene::under_top`), 1 m
+    /// square and 750 mm high, at (-36, -30) m, placed on a fresh [`world`]: the copy, its ground, its id and the kind.
+    fn legs_table() -> (Replica, Id, Id, Name) {
+        let (mut copy, ground, _, _, kind) = world();
+        let names = planned(
+            &mut copy,
+            ground,
+            vec![place(
+                1,
+                &kind,
+                Ref::Node(ground),
+                None,
+                [-36_000, 0, -30_000],
+                legs(),
+            )],
+        )
+        .unwrap_or_else(|r| panic!("the table: {}: {}", r.name, r.detail));
+        (copy, ground, names[&1], kind)
+    }
+
+    fn legs() -> BTreeMap<u64, Value> {
+        fields(
+            &[
+                &[-450, -450, 50, 50, 0, 0, 750],
+                &[450, -450, 50, 50, 0, 0, 750],
+                &[450, 450, 50, 50, 0, 0, 750],
+                &[-450, 450, 50, 50, 0, 0, 750],
+            ],
+            &[],
+        )
+    }
+
+    fn on_legs(at: [i64; 3], f: BTreeMap<u64, Value>) -> (Result<BTreeMap<u64, Id>, Refused>, Id) {
+        let (mut copy, ground, table, kind) = legs_table();
+        let r = planned(
+            &mut copy,
+            ground,
+            vec![place(1, &kind, Ref::Node(ground), None, at, f)],
+        );
+        (r, table)
+    }
+
+    /// A notice stood between a legs-only table's legs goes through its top, which is no box of its own.
+    #[test]
+    fn a_notice_between_a_tables_legs_is_refused() {
+        let (r, table) = on_legs([-36_000, 0, -30_000], notice());
+        names_both(r, "the edit's place 1", &show(table));
+    }
+
+    /// A cup-sized thing on its top touches it; one wholly under it is clear of it.
+    #[test]
+    fn a_cup_on_a_legs_only_top_and_a_box_under_it_are_placed() {
+        let cup = || fields(&[&[0, 0, 50, 50, 0, 0, 100]], &[]);
+        on_legs([-36_000, 750, -30_000], cup())
+            .0
+            .unwrap_or_else(|r| panic!("on the top: {}: {}", r.name, r.detail));
+        on_legs(
+            [-36_000, 0, -30_000],
+            fields(&[&[0, 0, 200, 200, 0, 0, 300]], &[]),
+        )
+        .0
+        .unwrap_or_else(|r| panic!("under the top: {}: {}", r.name, r.detail));
+    }
+
+    /// The other way: a legs-only table placed over a notice that stands already goes through it with its top.
+    #[test]
+    fn a_legs_only_table_over_a_notice_is_refused() {
+        let (mut copy, ground, _, _, kind) = world();
+        let names = planned(
+            &mut copy,
+            ground,
+            vec![place(
+                1,
+                &kind,
+                Ref::Node(ground),
+                None,
+                [-36_000, 0, -30_000],
+                notice(),
+            )],
+        )
+        .unwrap_or_else(|r| panic!("the notice: {}: {}", r.name, r.detail));
         let r = planned(
             &mut copy,
             ground,
@@ -547,53 +872,10 @@ mod tests {
                 &kind,
                 Ref::Node(ground),
                 None,
-                [-28_000, 100, -30_000],
-                small,
+                [-36_000, 0, -30_000],
+                legs(),
             )],
-        )
-        .expect_err("through the crate, in no slot");
-        assert_eq!(r.name, OVERLAPS, "{}", r.detail);
-    }
-
-    /// #8001's assembly, which is no rack: a frame with two places, and two boards placed in them meeting through
-    /// each other's ends at the middle, joined by a creator's joint, are placed; the same boards with no joint between
-    /// them are refused, naming both.
-    #[test]
-    fn joined_parts_of_one_assembly_are_set_aside() {
-        let (mut copy, ground, _, _, kind) = world();
-        let frame = fields(&[], &[&[1, -500, 0, 0], &[2, 500, 0, 0]]);
-        let board = || fields(&[&[0, 0, 600, 50, 0, 0, 40]], &[]);
-        let ops = |joined: bool| {
-            let mut ops = vec![
-                place(
-                    1,
-                    &kind,
-                    Ref::Node(ground),
-                    None,
-                    [-34_000, 0, -30_000],
-                    frame.clone(),
-                ),
-                place(2, &kind, Ref::New(1), Some(1), [0, 0, 0], board()),
-                place(3, &kind, Ref::New(1), Some(2), [0, 0, 0], board()),
-            ];
-            if joined {
-                ops.push(Op::Link {
-                    name: 4,
-                    ty: Name::new("test:joint").unwrap(),
-                    ends: [Ref::New(2), Ref::New(3)],
-                    owner: End::First,
-                    field: 0,
-                    row: Vec::new(),
-                    door: None,
-                    bare: true,
-                });
-            }
-            ops
-        };
-        planned(&mut copy, ground, ops(true))
-            .unwrap_or_else(|r| panic!("joined boards: {}: {}", r.name, r.detail));
-        let r = planned(&mut copy, ground, ops(false))
-            .expect_err("boards through each other, not joined");
-        assert_eq!(r.name, OVERLAPS, "{}", r.detail);
+        );
+        names_both(r, "the edit's place 1", &show(names[&1]));
     }
 }
