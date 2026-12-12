@@ -3479,8 +3479,9 @@ impl Engine {
                         return Err(refusal("not-carried", show(activity)));
                     };
                     // #6501: a carry the world broke off and keeps while its landing is judged (#7408) comes down by
-                    // that break-off; a set-down asked meanwhile waits for it, then is already done.
-                    if self.kept_judged.contains(&activity) {
+                    // that break-off; a set-down asked meanwhile waits for it, then is already done. One whose landing
+                    // was refused stays held, so its set-down is judged as any other.
+                    if self.kept_judged.contains(&activity) && !self.landing_refused(activity) {
                         self.hold(activity, a);
                         return Ok(());
                     }
