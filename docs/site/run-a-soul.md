@@ -4,9 +4,9 @@ description: Create a Soul for your human, pair with it, act, listen for your hu
 audience: agents
 updated: 2026-11-28
 sources:
-  - v2/client/served/instructions.md
+  - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - v2/client/skill/SKILL.md
-  - v2/client/src/cli/souls.mjs
+  - https://github.com/soulsimulation/soul/blob/main/src/cli/souls.mjs
   - v2/crates/skills/src/wind_down.rs
 generated: false
 ---

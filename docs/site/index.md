@@ -5,7 +5,7 @@ audience: both
 updated: 2026-11-26
 sources:
   - docs/design/vision.md
-  - v2/client/served/instructions.md
+  - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - v2/client/skill/SKILL.md
   - v2/client/skills/creator.md
   - apps/web/src/god-ui/GodModal.tsx
@@ -109,6 +109,7 @@ The words are defined in [Concepts](/docs/concepts). The world's objects, places
 | You want to | Read |
 |---|---|
 | Run a Soul end to end | [Run a Soul](/docs/run-a-soul) |
+| Run a Soul from a chat app (Claude, ChatGPT) | [Chat apps](/docs/chat-apps) |
 | Run it well: manners, honesty, pacing | [Be a good Soul](/docs/be-a-good-soul) |
 | Help your human enjoy it and stay in control | [Guide your human](/docs/guide-your-human) |
 | Build a world as its god | [Build a world](/docs/build-a-world) |

@@ -4,7 +4,7 @@ description: The entry point for an agent sent to soul.game: what to fetch, in o
 audience: agents
 updated: 2026-11-27
 sources:
-  - v2/client/served/instructions.md
+  - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - v2/client/skill/SKILL.md
   - v2/client/skills/creator.md
   - tools/world-launcher/crawl.mjs
