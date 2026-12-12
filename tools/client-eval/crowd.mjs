@@ -5,7 +5,7 @@
 // or one every (over / n) (`--arrive spread`, the even arm), as docs/architecture/scaling.md asks.
 //
 //   node tools/client-eval/crowd.mjs run --out .local/crowd/<name> --souls 50 --arrive burst|spread [--over 10m]
-//        [--served <a served set>] [--plans showcase|none] [--port <p>]
+//        [--served <a served set>] [--plans showcase|none] [--port <p>] [--poll direct|cli]
 //   node tools/client-eval/crowd.mjs table <run folder> [<run folder> ...]   # the Markdown table for the issue
 //
 // Counted (the issue's list): refusals by code (`spot-none-free` and the like), seats taken by area against the Souls
@@ -17,7 +17,8 @@
 // folder holds local addresses and stays local; `table` prints only counts.
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, cpSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { createConnection } from 'node:net';
+import { basename, dirname, join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 
@@ -67,7 +68,70 @@ export function parseSs(text) {
 const ssBytes = () => { try { return parseSs(execFileSync('ss', ['-tinpH', 'state', 'established'], { encoding: 'utf8', maxBuffer: 64e6, stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return null; } };
 /** pid → the Soul's home: its daemon's `--home <dir>` (Linux). */
 const homeOfPid = (pid) => { try { const a = readFileSync(`/proc/${pid}/cmdline`, 'latin1').split('\0'); const i = a.indexOf('--home'); return i >= 0 ? a[i + 1] : null; } catch { return null; } };
+/** One process's CPU so far (/proc/<pid>/stat, Linux): {comm, pgrp, s: user + system seconds, children: its waited-for
+ *  children's}; null when it is gone or elsewhere. */
+export function statOf(text) {
+  const close = text.lastIndexOf(')');
+  if (close < 0) return null;
+  const comm = text.slice(text.indexOf('(') + 1, close), f = text.slice(close + 2).split(' ');
+  const tick = (i) => Number(f[i - 3]) / 100; // fields are numbered from 1 with pid and comm first; USER_HZ is 100
+  return { comm, pgrp: Number(f[2]), s: tick(14) + tick(15), children: tick(16) + tick(17) };
+}
+const procStat = (pid) => { try { return statOf(readFileSync(`/proc/${pid}/stat`, 'latin1')); } catch { return null; } };
+/**
+ * #7205: where the machine's CPU went, by whose it is, seconds so far: the world's own programs (its process group:
+ * worldd, gatewayd, directoryd and the rest of run.sh's), the Souls' background clients (their daemons, one a Soul), and
+ * this driver with the client commands it ran (each a process it waited for). The world's is the product's cost on its
+ * server; the rest is what each owner's own machine would pay, here all on one. Linux only; null elsewhere.
+ */
+function cpuBy(worldPgrp, homes) {
+  let pids;
+  try { pids = readdirSync('/proc').filter((d) => /^\d+$/.test(d)); } catch { return null; }
+  const by = { worldd: 0, gatewayd: 0, directoryd: 0, worldOther: 0, daemons: 0, driver: 0 };
+  for (const pid of pids) {
+    const st = procStat(pid);
+    if (!st) continue;
+    if (st.pgrp === worldPgrp) { const k = ['worldd', 'gatewayd', 'directoryd'].includes(st.comm) ? st.comm : 'worldOther'; by[k] += st.s; }
+    else if (homes.has(homeOfPid(pid))) by.daemons += st.s;
+  }
+  const me = procStat(process.pid);
+  by.driver = me ? me.s + me.children : 0;
+  for (const k of Object.keys(by)) by[k] = Math.round(by[k] * 10) / 10;
+  return by;
+}
+/** CPU seconds spent between two `cpuBy` samples, by whose. */
+export const cpuSpent = (a, b) => (a && b ? Object.fromEntries(Object.keys(b).map((k) => [k, Math.round((b[k] - (a[k] ?? 0)) * 10) / 10])) : null);
+
+/** #7205: one request straight to a Soul's background client, by its socket (`<home>/souls/<id>/runtime/daemon.sock`, the
+ *  client's own path), as the client's thin command sends it, with no process started for it: how the driver polls
+ *  `status` while a Soul arrives, so 100 Souls polling do not start a process each every half second. */
+export function daemonAsk(home, soul, req, ms = 30_000) {
+  const socket = join(home, 'souls', soul, 'runtime', 'daemon.sock');
+  return new Promise((ok) => {
+    const was = process.cwd();
+    let c;
+    // a Unix socket's path is short: the client connects by its folder and a relative name, as here
+    try { process.chdir(dirname(socket)); c = createConnection(`./${basename(socket)}`); } catch (e) { process.chdir(was); ok({ ok: false, code: e.code ?? 'no-socket' }); return; }
+    process.chdir(was);
+    let buf = '';
+    const t = setTimeout(() => { c.destroy(); ok({ ok: false, code: 'daemon-not-answering' }); }, ms);
+    c.on('connect', () => c.write(JSON.stringify(req) + '\n'));
+    c.on('data', (d) => { buf += d; const k = buf.indexOf('\n'); if (k >= 0) { clearTimeout(t); c.end(); try { ok(JSON.parse(buf.slice(0, k))); } catch { ok({ ok: false, code: 'not-json' }); } } });
+    c.on('error', (e) => { clearTimeout(t); ok({ ok: false, code: e.code ?? 'socket-error' }); });
+    c.on('close', () => { clearTimeout(t); ok({ ok: false, code: 'daemon-closed' }); });
+  });
+}
+/** The Soul a home holds (the crowd's homes hold one each): its id, from the home's `souls` folder. */
+const soulIn = (home) => { try { return readdirSync(join(home, 'souls')).find((d) => !d.startsWith('.')) ?? null; } catch { return null; } };
+
 const loadavg = () => { try { return Number(readFileSync('/proc/loadavg', 'utf8').split(' ')[0]); } catch { return null; } };
+
+/** p50, p90 and the most of some numbers (nulls left out). */
+export function spreadOf(xs) {
+  const v = xs.filter(Number.isFinite).sort((a, b) => a - b);
+  const at = (q) => (v.length ? v[Math.min(v.length - 1, Math.floor(q * v.length))] : null);
+  return { p50: at(0.5), p90: at(0.9), max: v.at(-1) ?? null };
+}
 
 /** One run's card from its Souls' records. */
 export function card(souls, meta = {}) {
@@ -95,6 +159,11 @@ export function card(souls, meta = {}) {
     lastWaitMs: souls.some((s) => !Number.isFinite(placedMs(s))) ? null : waits.at(-1) ?? null,
     waitMs: { p50: pct(0.5), p90: pct(0.9), max: waits.at(-1) ?? null },
     lastArriveMs: Math.max(...souls.map((s) => s.arrivedMs ?? 0)),
+    // #7205: the wait in two: arriving (connected and synced, from the Soul's start), then from arriving to seated; and
+    // how many times each Soul was refused a seat already taken (`seat:place.none-free`)
+    arriveMs: spreadOf(souls.map((s) => s.arrivedMs)),
+    toSeatMs: spreadOf(souls.map((s) => (s.seatedMs != null && s.arrivedMs != null ? s.seatedMs - s.arrivedMs : null))),
+    seatTakenPerSoul: spreadOf(souls.map((s) => (s.refusals ?? []).filter((r) => r.step === 'seat' && r.code === 'place.none-free').length)),
     refusals,
     seatsByArea,
     wantedByArea,
@@ -111,6 +180,19 @@ export function table(cards) {
   const rows = cards.map((c) => `| ${c.souls} | ${c.arrive} | ${c.repeat ?? 1} | ${c.arrived} | ${c.seated} | ${c.joined} | ${c.placedInBar} of ${c.souls} | ${c.lastWaitMs == null ? `${c.unplaced} never` : s(c.lastWaitMs)} | ${s(c.waitMs.p50)} / ${s(c.waitMs.p90)} | ${Object.entries(c.refusals).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'} | ${kb(c.bytesPerMin.median)} (max ${kb(c.bytesPerMin.max)}) | ${kb(c.settledBytesPerMin.median)} | ${c.load ? `${c.load.before} → max ${c.load.max}` : '?'} |`);
   return ['| Souls | arrive | repeat | arrived | seated | joined | seated or joined in 2 min | last Soul\'s wait | wait p50 / p90 | refusals by step:code | bytes a minute each, median (max) | settled minute, median | host load (1-min) |',
     '|---|---|---|---|---|---|---|---|---|---|---|---|---|', ...rows].join('\n');
+}
+
+/** #7205: where each run's time and CPU went: arriving, then arriving to seated (s, p50 / p90 / most), the refusals of a
+ *  seat already taken per Soul, and CPU seconds while the Souls arrived, by whose (the world's programs; the Souls'
+ *  background clients; the driver and its client commands). */
+export function splitTable(cards) {
+  const s = (ms) => (ms == null ? '—' : `${Math.round(ms / 1000)}`);
+  const three = (x) => (x ? `${s(x.p50)} / ${s(x.p90)} / ${s(x.max)}` : '—');
+  const world = (c) => (c ? Math.round((c.worldd ?? 0) + (c.gatewayd ?? 0) + (c.directoryd ?? 0) + (c.worldOther ?? 0)) : null);
+  const cpu = (c) => (c ? `${world(c)} (worldd ${Math.round(c.worldd)}, gatewayd ${Math.round(c.gatewayd)}) · ${Math.round(c.daemons)} · ${Math.round(c.driver)}` : '?');
+  const rows = cards.map((c) => `| ${c.souls} ${c.arrive} r${c.repeat ?? 1} | ${three(c.arriveMs)} | ${three(c.toSeatMs)} | ${c.seatTakenPerSoul ? `${c.seatTakenPerSoul.p50} / ${c.seatTakenPerSoul.max}` : '?'} | ${c.arriveS ?? '?'} s: ${cpu(c.cpu?.arriving)} | ${cpu(c.cpu?.all)} |`);
+  return ['| arm | arrive, s: p50 / p90 / max | arrival to seated, s: p50 / p90 / max | seat taken, per Soul: median / max | CPU s while arriving: world · Soul clients · driver | CPU s, whole run: world · Soul clients · driver |',
+    '|---|---|---|---|---|---|', ...rows].join('\n');
 }
 
 /** One client command in a Soul's own home; → its last JSON line, or {ok:false, code}. */
@@ -140,9 +222,10 @@ async function visit(soul, client, t0) {
   const since = () => Date.now() - t0;
   const deadline = t0 + DEADLINE_MS;
   await cli(['start']);
+  const id = soul.direct ? soulIn(soul.home) : null;
   for (; Date.now() < deadline; await sleep(500)) {
-    const st = await cli(['status'], 30_000);
-    if (st.connected && !st.syncing && st.body) { rec.arrivedMs = since(); rec.body = st.body; break; }
+    const st = id ? await daemonAsk(soul.home, id, { op: 'status' }) : await cli(['status'], 30_000);
+    if (st.connected && !st.syncing && st.body) { rec.arrivedMs = since(); rec.body = st.body; soul.arrivedOne?.(); break; }
   }
   if (rec.arrivedMs == null) { rec.refusals.push({ step: 'arrive', code: 'never-arrived' }); return; }
   // an act's end: its receipt (the newest) until it is no longer going; → {ok, code, held}
@@ -237,7 +320,7 @@ export async function run(o) {
     for (let k = 1; k <= n; k++) {
       const folder = join(out, 'souls', `c${k}`), home = join(folder, '.souls');
       mkdirSync(folder, { recursive: true });
-      souls.push({ k, folder, home, env: { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: home, BRAIN_MODE: 'fake' }, ev,
+      souls.push({ k, folder, home, direct: o.poll !== 'cli', env: { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: home, BRAIN_MODE: 'fake' }, ev,
         rec: { k, refusals: [], wanted: [] } });
     }
     const approve = (code, owner) => fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -254,14 +337,22 @@ export async function run(o) {
     const before = loadavg();
     loadTimer = setInterval(() => loads.push(loadavg()), 10_000);
     const t0 = Date.now();
-    ev({ ev: 'arrive', n, mode, overMs, load: before });
+    const homes = new Set(souls.map((s) => s.home)), cpu = { start: cpuBy(world.pid, homes) };
+    ev({ ev: 'arrive', n, mode, overMs, load: before, cpu: cpu.start });
+    // #7205: where the CPU went while the Souls arrived (to the last one in) and while they found places (to the last placed)
+    let inWorld = 0;
+    const arrivedOne = () => { if (++inWorld === n) { cpu.arrived = cpuBy(world.pid, homes); cpu.arrivedAt = Date.now(); } };
     await Promise.all(souls.map(async (s, i) => {
       await sleep(Math.max(0, t0 + offsets[i] - Date.now()));
       s.rec.startAt = Date.now();
+      s.arrivedOne = arrivedOne;
       try { await visit(s, client, s.rec.startAt); } catch (e) { s.rec.refusals.push({ step: 'driver', code: String(e?.message ?? e).slice(0, 80) }); }
+      if (s.rec.arrivedMs == null) arrivedOne();
       ev({ ev: 'soul', ...s.rec });
       log(`c${s.k}: arrived ${s.rec.arrivedMs} ms, seated ${s.rec.seatedMs ?? '-'} (${s.rec.seatArea ?? ''}), joined ${s.rec.joinedMs ?? '-'} (${s.rec.joined ?? ''}), ${s.rec.refusals.length} refusals`);
     }));
+    cpu.end = cpuBy(world.pid, homes);
+    cpu.arriveS = Math.round(((cpu.arrivedAt ?? Date.now()) - t0) / 1000);
     // bytes: each Soul's process over its stay, and over one settled minute with everyone in place
     const pidsOf = () => { const m = new Map(); for (const [pid, b] of ssBytes() ?? []) { const h = homeOfPid(pid); const s = souls.find((x) => x.home === h); if (s) m.set(s.k, (m.get(s.k) ?? 0) + b); } return m; };
     const a = pidsOf(), ta = Date.now();
@@ -274,8 +365,9 @@ export async function run(o) {
       }
     }
     clearInterval(loadTimer);
-    const result = card(souls.map((s) => s.rec), { arrive: mode, overMs, repeat: Number(o.repeat ?? 1), template: TEMPLATE, plans: plans.length,
-      load: { before, max: loads.length ? Math.max(...loads.filter(Number.isFinite)) : null } });
+    const spent = { arriving: cpuSpent(cpu.start, cpu.arrived), placing: cpuSpent(cpu.arrived, cpu.end), all: cpuSpent(cpu.start, cpu.end) };
+    const result = card(souls.map((s) => s.rec), { arrive: mode, overMs, repeat: Number(o.repeat ?? 1), template: TEMPLATE, plans: plans.length, poll: o.poll === 'cli' ? 'cli' : 'direct', cpu: spent,
+      load: { before, max: loads.length ? Math.max(...loads.filter(Number.isFinite)) : null }, arriveS: cpu.arriveS });
     writeFileSync(join(out, 'card.json'), JSON.stringify({ ...result, list: souls.map((s) => s.rec) }, null, 1) + '\n');
     console.log(table([result]));
     return result;
@@ -292,11 +384,12 @@ if (isMain(import.meta.url)) {
   if (argv[0] === 'table') {
     const cards = argv.slice(1).map((d) => JSON.parse(readFileSync(join(d, 'card.json'), 'utf8')));
     console.log(table(cards));
+    console.log(`\n${splitTable(cards)}`);
   } else if (argv[0] === 'run' && opt('out') && opt('souls') && opt('arrive')) {
-    await run({ out: opt('out'), souls: opt('souls'), arrive: opt('arrive'), over: opt('over'), served: opt('served'), plans: opt('plans'), port: opt('port'), repeat: opt('repeat') });
+    await run({ out: opt('out'), souls: opt('souls'), arrive: opt('arrive'), over: opt('over'), served: opt('served'), plans: opt('plans'), port: opt('port'), repeat: opt('repeat'), poll: opt('poll') });
     process.exit(0);
   } else {
-    console.error('usage: crowd.mjs run --out <dir> --souls <n> --arrive burst|spread [--over 10m] [--served <dir>] [--plans showcase|none] [--repeat <k>]\n       crowd.mjs table <run> [<run> ...]');
+    console.error('usage: crowd.mjs run --out <dir> --souls <n> --arrive burst|spread [--over 10m] [--served <dir>] [--plans showcase|none] [--repeat <k>] [--poll direct|cli]\n       crowd.mjs table <run> [<run> ...]');
     process.exit(2);
   }
 }

@@ -154,3 +154,10 @@ node tools/client-eval/crowd.mjs table .local/crowd/<a> .local/crowd/<b> ...   #
 Counted: refusals by step and code, seats by area against the Souls who wanted them, each Soul's wait from arrival to
 seated or joined (the last one's too), and its process's bytes a minute (over its stay and over a settled minute, from
 `ss`: Linux only). Waits and bytes are only reported from a quiet machine; refusal counts do not depend on load.
+
+`table` also prints where the time went: arriving (connected and synced) and arriving to seated, the seat refusals per
+Soul, and the CPU seconds spent while the Souls arrived by whose: the world's programs (its process group: `worldd`,
+`gatewayd`, `directoryd`), the Souls' background clients, and the driver with the client commands it ran (Linux
+only). The world's share is the product's server cost; the rest is what each owner's machine pays, here all on one.
+While a Soul arrives the driver asks its background client for `status` over its socket, with no process started for
+each ask; `--poll cli` runs the `status` command instead, as runs before 12 Dec did.
