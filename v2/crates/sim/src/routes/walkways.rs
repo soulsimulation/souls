@@ -50,6 +50,25 @@ pub struct Walkways {
     /// The points by square of side `cell`, for the points near a place.
     cells: BTreeMap<(i64, i64), Vec<u32>>,
     cell: i64,
+    /// Each point's line's half-width, mm.
+    half: Vec<i64>,
+}
+
+/// How far apart [`Walkways::share_on`] reads a way, mm.
+pub const READ: i64 = 500;
+/// A share's whole.
+pub const SHARE: u64 = 1_000;
+
+/// How far `p` lies from the stretch `a`–`b`, mm.
+fn to_stretch(p: [i64; 2], a: [i64; 2], b: [i64; 2]) -> u64 {
+    let (ex, ez) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
+    let l2 = ex * ex + ez * ez;
+    if l2 == 0 {
+        return dist(p, a);
+    }
+    let t = (i128::from(p[0] - a[0]) * ex + i128::from(p[1] - a[1]) * ez).clamp(0, l2);
+    let q = [a[0] + (ex * t / l2) as i64, a[1] + (ez * t / l2) as i64];
+    dist(p, q)
 }
 
 fn dist(a: [i64; 2], b: [i64; 2]) -> u64 {
@@ -65,7 +84,6 @@ impl Walkways {
             cell: (10_000i64).max(widest),
             ..Walkways::default()
         };
-        let mut half = Vec::new();
         for (k, (line, width)) in lines.iter().enumerate() {
             let mut last: Option<u32> = None;
             for (s, seg) in line.windows(2).enumerate() {
@@ -82,7 +100,7 @@ impl Walkways {
                     w.line.push(k as u32);
                     w.corner.push(i == 0 || i == n);
                     w.next.push(Vec::new());
-                    half.push(*width / 2);
+                    w.half.push(*width / 2);
                     if let Some(l) = last {
                         let len = dist(w.points[l as usize], p);
                         w.next[l as usize].push((at, len));
@@ -106,7 +124,7 @@ impl Walkways {
                     continue;
                 }
                 let g = dist(w.points[a], w.points[b]);
-                if g <= (half[a] + half[b]) as u64 {
+                if g <= (w.half[a] + w.half[b]) as u64 {
                     w.next[a].push((b as u32, g));
                     w.next[b].push((a32, g));
                 }
@@ -146,6 +164,34 @@ impl Walkways {
         }
         out.sort_unstable();
         out
+    }
+
+    /// Whether `p` (mm) lies on a walkway: within its line's half-width of a stretch of the graph.
+    pub fn on(&self, p: [i64; 2]) -> bool {
+        let widest = self.half.iter().copied().max().unwrap_or(0);
+        self.near(p, widest + CUT).into_iter().any(|k| {
+            let (a, h) = (self.points[k as usize], self.half[k as usize]);
+            dist(a, p) <= h as u64
+                || self.next[k as usize].iter().any(|&(j, _)| {
+                    let b = self.points[j as usize];
+                    self.line[j as usize] == self.line[k as usize]
+                        && to_stretch(p, a, b) <= h as u64
+                })
+        })
+    }
+
+    /// How much of the straight way from `a` to `b` lies on a walkway ([`Walkways::on`]), read every [`READ`]: its
+    /// share in parts of [`SHARE`].
+    pub fn share_on(&self, a: [i64; 2], b: [i64; 2]) -> u64 {
+        let n = (dist(a, b) as i64 / READ).max(1);
+        let on = (0..n)
+            .filter(|&i| {
+                // The middle of each read's stretch.
+                let (u, v) = (2 * i + 1, 2 * n);
+                self.on([a[0] + (b[0] - a[0]) * u / v, a[1] + (b[1] - a[1]) * u / v])
+            })
+            .count() as u64;
+        on * SHARE / n as u64
     }
 
     /// The nearest point to `p` within `within` (mm) and its distance; equal distances by number.
@@ -302,7 +348,7 @@ impl Map {
 }
 
 /// A walk by the walkways (#6525): its via points, the open ground's squares its stretches cross, its lengths (mm), and
-/// how much of it lies between where it joins the walkways and where it leaves them.
+/// how much of it lies on a walkway, mm.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ByWalkways {
     pub via: Vec<Spot>,
@@ -333,8 +379,9 @@ impl Map {
     /// The walk from `from` to `to` by the open ground's walkways, when it is the one to take (#6525): `route` crosses
     /// only the open ground `open` and today's walk of it (`shortest`, mm) is over [`LEAST`]; the walkways' best
     /// points ([`Walkways::best`]) give via points, each stretch between two walked by its own route, none across a
-    /// link; and the whole is at most [`BOUND`] times `shortest` with at least half of it between where it joins the
-    /// walkways and where it leaves them. Otherwise today's route stands. It reads only the map and the
+    /// link; and the whole is at most [`BOUND`] times `shortest` with at least half of it on a walkway (all of it
+    /// between where it joins the walkways and where it leaves them, and the share of its ways on and off that lies on
+    /// one, [`Walkways::share_on`]). Otherwise today's route stands. It reads only the map and the
     /// tree, so the same ground and ask give the same walk after a restart and on a replay. A walk not taken names why
     /// (`walkways-…`).
     #[allow(clippy::too_many_arguments)]
@@ -409,9 +456,13 @@ impl Map {
             let wk = self.walked_in(sc, &r, w[0], w[1]);
             walked += wk;
             length += r.length;
-            if k > 0 && k + 2 < stops.len() {
-                along += wk;
-            }
+            // Along the graph between its via points the walk is on the walkway; on its way on and off, as much as
+            // its straight way there lies on one (a start beside a path is often on it already).
+            along += if k > 0 && k + 2 < stops.len() {
+                wk
+            } else {
+                wk * ways.share_on(xz(w[0]), xz(w[1])) / SHARE
+            };
             if walked > most {
                 return Err("walkways-too-long");
             }
