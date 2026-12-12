@@ -6,6 +6,20 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.178 (2026-12-12)
+
+### Features
+
+- New Soul has a door for chat apps: "I use a chat app" adds the world's connector to Claude in one click (or to ChatGPT in its own steps), and /docs/chat-apps says how.
+- With the world page open, a Soul of yours that is newly approved (on its card, its link or a chat app's sign-in) gets the camera, keeps its name label, opens its card and is announced in one line: "This is Ash, your Soul."
+- A god's event notice stands as a folding sign board with its words on both faces, instead of a plain box.
+
+### Fixes
+
+- A Soul can put as many things on a line or shelf as it says it holds, not only one.
+- Following a Soul, the camera frames it with nobody standing in front of it, and stays put when its view is already clear.
+- Worlds serve the Soul client 0.6.18: at a gathering, look and join name the others to talk to; after pairing, the first answer says which Soul is yours and where; a new chat is told to look first.
+
 ## 0.177 (2026-12-12)
 
 ### Features
