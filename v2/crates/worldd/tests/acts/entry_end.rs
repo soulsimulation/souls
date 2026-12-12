@@ -534,7 +534,10 @@ fn i7911_one_body_leaves_its_two_roles_one_after_the_other_and_a_notice_tied_to_
     }
     let r = replay(&initial, &store);
     let ran = spans(&store, post_notice(), &[watching, helping]);
-    println!("#7911 two roles: end {end}; exits {ran:?}");
+    println!(
+        "#7911 two roles: end {end}; exits {ran:?}; how {:?}",
+        exits(&store, post_notice(), &[watching, helping])
+    );
     assert_eq!(ran.len(), 2, "one exit for each role: {ran:?}");
     let (first, second) = (ran[0], ran[1]);
     assert!(

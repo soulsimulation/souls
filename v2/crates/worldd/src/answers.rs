@@ -7339,13 +7339,15 @@ impl Clock {
         self.forms.hold_sight();
         for (timed, h) in starts {
             let key = (timed, h.link);
-            if busy.contains(&h.body)
-                || self
-                    .forms
-                    .forms
-                    .run_intent(h.body)
-                    .is_some_and(|i| ours.contains(&i))
-            {
+            let run = self.forms.forms.run_intent(h.body);
+            if let Some(i) = run.filter(|i| ours.contains(i)) {
+                // A run of this clock's is still going: a re-ask waits from its end, not its start.
+                if let Some(s) = self.entry_ends.1.started.get_mut(&key).filter(|s| s.0 == i) {
+                    s.1 = now;
+                }
+                continue;
+            }
+            if busy.contains(&h.body) {
                 continue;
             }
             if let Some((intent, at)) = self.entry_ends.1.started.get(&key) {
