@@ -23,7 +23,6 @@ const PACKAGE_DIRS = new Set([...REQUIRED_PACKAGES, 'catalog']);
 /** The gate step that runs this test file, with the package prefix for V3-packages; null when the gate does not run it. */
 export function fileStep(path) {
   let m;
-  if (/^apps\/server\/src\/(?:.+\/)?[^/]+\.test\.ts$/.test(path)) return { step: 'V5-server-full' };
   if (/^apps\/web\/(?:src|test)\/(?:.+\/)?[^/]+\.test\.(?:ts|tsx|mjs|js)$/.test(path)) return { step: 'V4-web' };
   if ((m = /^packages\/([^/]+)\/src\/(?:core-kit\/)?[^/]+\.test\.ts$/.exec(path)) && PACKAGE_DIRS.has(m[1])) return { step: 'V3-packages', prefix: m[1] === 'catalog' ? 'conformance' : m[1] };
   if (/^mars\/viewer\/engine\/test\/[^/]+\.test\.ts$/.test(path)) return { step: 'V3-mars-engine' };

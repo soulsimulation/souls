@@ -24,8 +24,8 @@
 # v2/tools/bench/Cargo.toml and the bench's args plain tokens. The toolchain v2/rust-toolchain.toml pins is installed
 # with rustup in the per-run directory (RUSTUP_HOME, CARGO_HOME), so nothing lands in the shared home. Each repeat's
 # stdout goes to the job summary; the build and run logs are the artifact. No media or web build, and no pnpm install
-# unless args name a prep (#3185: `--prep eden-facts` writes Eden's facts and N18's labels into the per-run directory
-# before the build, untimed; the bench names them `@facts` and `@labels`). The prep's log is masked and scrubbed alike.
+# unless args name a prep (#3185: `--prep eden-facts` writes Eden's facts into the per-run directory before the build,
+# untimed; the bench names them `@facts`). The prep's log is masked and scrubbed alike.
 # `check-0132` (F5-run) runs tools/release/check-0132.mjs, 0.132's "Done when" lines 2 to 4, on `ref` with the runner's
 # GPU, in a job of its own below: everything it needs is built or fetched into the per-run directory (node 22, pnpm
 # install, media, the old page and the character set, Playwright's Chromium, the Rust toolchain with the release builds of
@@ -63,7 +63,7 @@ on:
         description: Repeats, 1 to 3 (counted - cells per arm; away-scale - runs per arm)
         default: '1'
       args:
-        description: 'Allowlisted: walk --world; eval-scripted --battery <name> --seat scripted --items --warm-sec; viewers --viewers --window-sec --short; counted --scenario --loop-sec; clip --kit --viewport; v2-bench --bin <name> [--prep eden-facts] [-- <plain tokens or @facts @labels>]; check-0132 --agents --seconds --only; away-scale --souls --shapes --seconds --tick --wake-sec'
+        description: 'Allowlisted: walk --world; eval-scripted --battery <name> --seat scripted --items --warm-sec; viewers --viewers --window-sec --short; counted --scenario --loop-sec; clip --kit --viewport; v2-bench --bin <name> [--prep eden-facts] [-- <plain tokens or @facts>]; check-0132 --agents --seconds --only; away-scale --souls --shapes --seconds --tick --wake-sec'
         default: ''
       cores:
         description: 'viewers only: a core plan, world=N or world=N,launcher=M (physical cores); the load drivers get the rest. Blank: 2 for the world, the rest for the load'

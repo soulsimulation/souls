@@ -141,8 +141,6 @@ jobs:
           .github/scripts/workflow-pipes.test.mjs
           .github/scripts/ci-main.test.mjs
           .github/scripts/gate-renames.test.mjs
-          .github/scripts/server-test-files.test.mjs
-          .github/scripts/server-test-durations.test.mjs
           .github/scripts/guards.test.mjs
           .github/scripts/client-copy-gone.test.mjs
           .github/scripts/old-server-gone.test.mjs
@@ -200,22 +198,20 @@ jobs:
     name: ${{ matrix.name }}
     needs: scope
     if: needs.scope.outputs.any == 'true'
-    # A job the matrix marks heavy (ci-scope.mjs: the server shards and the long legs) runs on the repository variable
+    # A job the matrix marks heavy (ci-scope.mjs: the long legs) runs on the repository variable
     # CI_HEAVY_RUNNER when it is set; a `light` one on CI_LIGHT_RUNNER when that is set; every other job, and every job
     # while they are unset, runs on ubuntu-latest, so a run
     # uses both pools at once. The value is one runner label (`souls-ci`) or a JSON array (`["self-hosted","souls-ci"]`).
-    # `native` is never heavy: its camera perf budget is wall time, and a shared host under load misses it (#1162).
     runs-on: ${{ matrix.heavy && vars.CI_HEAVY_RUNNER && (startsWith(vars.CI_HEAVY_RUNNER, '[') && fromJSON(vars.CI_HEAVY_RUNNER) || vars.CI_HEAVY_RUNNER) || matrix.light && vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    # The recursive server inventory (about an hour of tests in all) runs in duration-balanced shards of ~10 minutes each.
     # a launcher leg passes in about 9 min on hosted runners; 40 fails a hung test file in time to keep the merge queue moving.
     # Every other kind: about 2x the p95 of its green runs, and never under 1.5x the slowest (the 100 green runs before
-    # 21 Nov, job wall time in minutes, p95/max): native 15.0/17.8 -> 30; v2 10.0/29.6 (a cold cargo build) -> 45;
-    # packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli, latency
+    # 21 Nov, job wall time in minutes, p95/max): v2 10.0/29.6 (a cold cargo build) -> 45;
+    # packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli
     # and soul-tools all under 2.3 -> 15, room for a cold install. Re-measure before tightening.
     # A `report` leg (ci-scope.mjs: v2-worldd-rack, #6397) only reports: its failure does not fail qualify, so ci-ok,
     # which reads qualify's result, does not count it.
     continue-on-error: ${{ matrix.report || false }}
-    timeout-minutes: ${{ matrix.kind == 'server' && 45 || matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'decoder' && 30 || matrix.kind == 'native' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
+    timeout-minutes: ${{ matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'decoder' && 30 || matrix.kind == 'mars-engine' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
@@ -316,7 +312,6 @@ jobs:
         env:
           CHECK_KIND: ${{ matrix.kind }}
           V2_LEG: ${{ matrix.leg }}
-          SERVER_SHARD: ${{ matrix.shard }}
           TEST_LEG: ${{ matrix.shard }}
           TESTS: ${{ matrix.tests }}
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
@@ -348,10 +343,7 @@ jobs:
             packages)
               # --no-bail: every package's tests run and a red one fails the job at the end; with pnpm's default the first
               # red package stopped the rest (28 Nov: camera's red left conformance and others unrun).
-              pnpm -r --no-bail --filter '!./mars/viewer' --filter '!@souls/server' test
-              ;;
-            native)
-              pnpm test:mars
+              pnpm -r --no-bail --filter '!./mars/viewer' test
               ;;
             web)
               # V4-web: every apps/web unit test, TSX included. The root build first, as V2-build-root does before V4 in
@@ -408,8 +400,9 @@ jobs:
               # V3-client-cli
               pnpm test:client
               ;;
-            latency)
-              pnpm --filter @souls/server exec node --test --test-concurrency=1 src/owner-response-milestones.test.ts
+            mars-engine)
+              # V3-mars-engine: the renderer's engine modules the page imports (mars/viewer/engine), formerly the native leg
+              pnpm test:mars
               ;;
             soul-tools)
               # #1111: not a gate step; picked by ci-scope.mjs from its own paths
@@ -479,22 +472,6 @@ jobs:
               node v2/client/pin.mjs check
               node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/pinned.test.mjs
               ;;
-            server)
-              # The server shard.
-              server=0
-              node --input-type=module <<'NODE' || server=$?
-          import { spawnSync } from 'node:child_process';
-          import { serverTestFiles, serverShardPlan, SERVER_TEST_CONCURRENCY } from './.github/scripts/server-test-files.mjs';
-          const all = serverTestFiles(), shard = Number(process.env.SERVER_SHARD);
-          const { parallel, serial } = serverShardPlan(all, shard);
-          console.log(JSON.stringify({ shard, totalServerFiles: all.length, files: [...parallel, ...serial], parallel: parallel.length, serial: serial.length, concurrency: SERVER_TEST_CONCURRENCY }));
-          // ephemeral-port files in parallel, then the fixed-port files one at a time; both always run, either failing fails the job
-          const run = (files, n) => { if (!files.length) return 0; const r = spawnSync('pnpm', ['--filter', '@souls/server', 'exec', process.execPath, '--test', `--test-concurrency=${n}`, ...files], { stdio: 'inherit' }); if (r.error) throw r.error; return r.status ?? 1; };
-          const a = run(parallel, SERVER_TEST_CONCURRENCY), b = run(serial, 1);
-          process.exit(a || b);
-          NODE
-              exit $server
-              ;;
             *) echo "unknown check kind: $CHECK_KIND"; exit 1 ;;
           esac
       - name: Save cargo cache
@@ -517,9 +494,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
       # Body-authoring renderer checks (#843): they import the Mars renderer, whose parameter properties need
-      # --experimental-transform-types (Node 22 has it). One server leg runs them; it has the media they read.
+      # --experimental-transform-types (Node 22 has it). The packages leg runs them; it has the media they read.
       - name: Body-authoring renderer tests
-        if: matrix.kind == 'server' && matrix.shard == 0
+        if: matrix.kind == 'packages'
         shell: bash
         run: |
           shopt -s nullglob

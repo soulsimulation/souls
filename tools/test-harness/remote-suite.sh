@@ -68,7 +68,6 @@ for (const [name, f] of Object.entries(pins.files)) {
 }
 JS
 fi
-(cd "$ROOT" && node tools/test-harness/historical-inputs.mjs "$REF" "$STAGE/historical-inputs.pack")
 # #2213: the archive carries no tags, so the latest release tag's client SOURCES.json goes beside it (soul-stamp.test.mjs
 # reads it through SOUL_RELEASE_SOURCES, set by one-validation.sh) to check that a changed frozen file moved its version.
 if TAG="$(git -C "$ROOT" describe --tags --match 'v*' --abbrev=0 "$REF" 2>/dev/null)" &&

@@ -3,7 +3,7 @@
 # before it goes to main and production. The plan, durations and how to read the results are at the top of
 # team/lanes/rec.md and in docs/god/MERGE-GUIDE.md §8.
 #
-#   tools/test-harness/one-validation.sh <outDir> [--baseline <tree at the previous production source>] [--skip V5,V8,…]
+#   tools/test-harness/one-validation.sh <outDir> [--baseline <tree at the previous production source>] [--skip V7,V8,…]
 #
 # Optional default: SUITE_BASELINE; --baseline overrides it.
 # Ports: 5400–5449 only (port-remap moves Codex-era 4930–4969 test ports to 5400–5439, one step at a time).
@@ -22,8 +22,6 @@ cd "$ROOT" || exit 1
 # Fan-out (modal_suite.py runs step groups in separate containers, then merges SUMMARY rows and logs):
 #   SUITE_ONLY=V1-types,V3-packages,…  run only these steps (rows for nothing else); the cheap V2 builds still run
 #                                       first, unrecorded, so later steps see the same tree as in the serial order.
-#   V5_SHARD=<i>/<n>                    V5 runs contiguous slice i of n of the sorted server test files, balanced by
-#                                       v5-durations.json; concatenating the n logs in order reproduces the serial TAP.
 want() { [ -z "${SUITE_ONLY:-}" ] && return 0; case ",$SUITE_ONLY," in *",$1,"*) return 0;; esac; return 1; }
 step() {  # step <id> <seconds> <command…>
   local id="$1" t="$2"; shift 2
@@ -52,7 +50,7 @@ if [ -f tools/assets/manifest.json ]; then
   node tools/assets/pull.mjs --check --quiet > "$OUT/V0-assets.log" 2>&1 || { cat "$OUT/V0-assets.log"; echo "media missing or wrong: pnpm assets:pull"; exit 1; }
 fi
 
-# V1 types (all packages); known main-only errors: apps/server/src/edge-comms-manual-replay.test.ts (MERGE-GUIDE F5)
+# V1 types (all packages but the launcher, which has no tsconfig)
 step V1-types 1200 pnpm -r --filter '!@souls/launcher' exec tsc --noEmit -p .
 # V2 builds: root (old worlds) and /worlds (launcher prefix)
 step V2-build-root 900 pnpm --filter ./apps/web build   # by path: the baseline may predate the @souls/* names (#1170)
@@ -88,33 +86,7 @@ step V4-web 900 bash tools/test-harness/web-suite.sh
 if [ "$BASELINE" != none ]; then
   step V4-web-baseline 900 bash "$BASELINE/tools/test-harness/web-suite.sh"
 fi
-# V5 the FULL server suite, safely: every Codex-era port remapped, overrides set, serial.
-# Step cap 9000 s (main had 3600 s; the serial suite takes ~3100-3300 s on Modal CPU and a slower box hit 3600 at 1089/1094).
-server_tests() {
-  local tree="$1"; shift
-  cd "$tree/apps/server" || return 1
-  local files=()
-  if [ -n "${SERVER_TEST_FILES:-}" ]; then read -r -a files <<< "$SERVER_TEST_FILES";
-  else shopt -s globstar nullglob; files=(src/**/*.test.ts); fi
-  [ "${#files[@]}" -gt 0 ] || return 1
-  local reporters=(--test-reporter=tap)
-  if [ -n "${V5_SHARD:-}" ]; then
-    printf '%s\n' "${files[@]}" > "$SUITE_COVERAGE_DIR/V5-all-files.txt"
-    local picked; picked=$(node "$HARNESS_DIR/v5-shard.mjs" "$V5_SHARD" "$HARNESS_DIR/v5-durations.json" < "$SUITE_COVERAGE_DIR/V5-all-files.txt") || return 1
-    mapfile -t files <<< "$picked"
-    printf '%s\n' "${files[@]}" > "$SUITE_COVERAGE_DIR/V5-shard-files.txt"
-    [ "${#files[@]}" -gt 0 ] || return 1
-    reporters+=(--test-reporter="$HARNESS_DIR/file-reporter.mjs" --test-reporter-destination=stdout --test-reporter-destination="$SUITE_COVERAGE_DIR/V5-server-full-files.jsonl")
-  fi
-  env NODE_OPTIONS="$REMAP" PORT_REMAP_BASE=5400 TEST_MARS_PORT=5445 TEST_BODY_CLI_PORT=5446 node --test "${reporters[@]}" --test-concurrency=1 "${files[@]}"
-}
-export -f server_tests
-export REMAP HARNESS_DIR="$ROOT/tools/test-harness"
-step V5-server-full 9000 bash -c 'server_tests "$1"' _ "$ROOT"
-if [ -n "${SERVER_TEST_FILES:-}" ] && [ "$BASELINE" != none ] && [ "$BASELINE" != "$ROOT" ]; then
-  step V5-server-baseline 9000 bash -c 'server_tests "$1"' _ "$BASELINE"
-fi
-! want V5-server-full || [ -z "$(busy)" ] || echo "WARNING: listeners left in 5400-5449 after V5" | tee -a "$OUT/V5-server-full.log"
+# V5 (the old server's suite) left with apps/server (#2839).
 # V6 new worlds: the join e2es (fake minds, $0), Clerk via synthetic issuer, under /worlds; the old server's god and
 # Soul e2es went with it (#7780)
 step V6-join-clerk 900 node tools/god-skill/e2e/join.mjs --mode clerk --base /worlds --port 5425 --range 5426-5429

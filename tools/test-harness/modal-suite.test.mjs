@@ -24,32 +24,28 @@ for node in tree.body:
             if isinstance(d, ast.Call) and getattr(d.func, 'attr', '') == 'function':
                 functions[node.name] = {k.arg: ast.get_source_segment(src, k.value) for k in d.keywords}
         if node.name in ('plan', 'runner_for'): exec(ast.get_source_segment(src, node), ns)
-ns.update(run='small', run_large='large', run_v5='v5')
+ns.update(run='small', run_large='large')
 calls = json.loads(sys.argv[2])
 plans = [ns['plan'](*c) for c in calls]
-print(json.dumps({'GROUPS': ns['GROUPS'], 'ORDER': ns['ORDER'], 'LARGE': sorted(ns['LARGE']), 'V5_SHARDS': ns['V5_SHARDS'], 'V5_CONTAINERS': ns['V5_CONTAINERS'], 'MAX_SMALL': ns['MAX_SMALL'], 'functions': functions,
+print(json.dumps({'GROUPS': ns['GROUPS'], 'ORDER': ns['ORDER'], 'LARGE': sorted(ns['LARGE']), 'MAX_SMALL': ns['MAX_SMALL'], 'functions': functions,
                   'plans': plans, 'runners': [[ns['runner_for'](j[0]) for j in plan] for plan in plans]}))
 `;
 const shape = (...calls) => JSON.parse(execFileSync('python3', ['-I', '-c', PY, SUITE, JSON.stringify(calls)], { encoding: 'utf8' }));
 
-test('modal fan-out: four V5 tasks queue under the unchanged three-small plus one-large cap', () => {
+test('modal fan-out: one large and one small group, every step in exactly one, no server shards (#2839)', () => {
   const s = shape(['']);
-  assert.deepEqual(Object.keys(s.GROUPS), ['a', 's']); assert.deepEqual(s.LARGE, ['a']); assert.equal(s.V5_SHARDS, 4);
+  assert.deepEqual(Object.keys(s.GROUPS), ['a', 's']); assert.deepEqual(s.LARGE, ['a']);
   const steps = Object.values(s.GROUPS).flat();
   assert.equal(new Set(steps).size, steps.length, 'a step is in two groups');
-  assert.deepEqual([...steps].sort(), s.ORDER.filter(x => !x.startsWith('V5-')).sort());
-  for (const step of REQUIRED_STEPS.filter(x => !x.startsWith('V5-'))) assert.ok(steps.includes(step), step);
-  assert.deepEqual(s.plans[0].map(j => j[0]), ['a', 's', 'v5-1', 'v5-2', 'v5-3', 'v5-4']);
-  assert.deepEqual(s.plans[0].filter(j => j[2]).map(j => j[2]), ['1/4', '2/4', '3/4', '4/4']);
-  assert.deepEqual(s.runners[0], ['large', 'small', 'v5', 'v5', 'v5', 'v5']);
-  const { run, run_large: large, run_v5: server } = s.functions;
+  assert.deepEqual([...steps].sort(), [...s.ORDER].sort());
+  for (const step of REQUIRED_STEPS) assert.ok(steps.includes(step), step);
+  assert.deepEqual(s.plans[0].map(j => j[0]), ['a', 's']);
+  assert.deepEqual(s.runners[0], ['large', 'small']);
+  const { run, run_large: large } = s.functions;
   assert.equal(run.cpu, '4.0'); assert.equal(run.memory, '8192'); assert.equal(large.cpu, '8.0'); assert.equal(large.memory, '16384');
-  assert.equal(server.cpu, '4.0'); assert.equal(server.memory, '8192');
-  assert.equal(s.MAX_SMALL, 3, 'more queued tasks must not raise the existing small-container cap');
-  assert.equal(s.V5_CONTAINERS, 2, 'V5 must keep its existing two-container ceiling');
-  assert.equal(run.max_containers, 'MAX_SMALL - V5_CONTAINERS'); assert.equal(server.max_containers, 'V5_CONTAINERS');
-  assert.equal(large.max_containers, 'len(LARGE)');
-  for (const f of [run, large, server]) { assert.equal(f.single_use_containers, 'True'); assert.ok(f.max_containers); assert.equal(f.timeout, '4 * 3600'); }
+  assert.equal(s.MAX_SMALL, 1);
+  assert.equal(run.max_containers, 'MAX_SMALL'); assert.equal(large.max_containers, 'len(LARGE)');
+  for (const f of [run, large]) { assert.equal(f.single_use_containers, 'True'); assert.ok(f.max_containers); assert.equal(f.timeout, '4 * 3600'); }
 });
 
 test('collector retains per-group assets diagnostics and still rejects unexpected file collisions', () => {
@@ -61,7 +57,7 @@ ns = {'os': os, 'io': io, 'tarfile': tarfile}
 for node in tree.body:
     if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == 'ORDER':
         ns['ORDER'] = ast.literal_eval(node.value)
-    if isinstance(node, ast.FunctionDef) and node.name in ('_rows', 'merge', 'merge_v5'):
+    if isinstance(node, ast.FunctionDef) and node.name in ('_rows', 'merge'):
         exec(ast.get_source_segment(src, node), ns)
 with tempfile.TemporaryDirectory() as root:
     ns['SRC'] = root
@@ -100,11 +96,6 @@ with tempfile.TemporaryDirectory() as root:
   assert.deepEqual(invalid.problems, ['group s: file collision unexpected.log']);
   assert.equal(invalid.completed, false);
   assert.deepEqual(invalid.assets, valid.assets);
-});
-test('modal fan-out: a bounded --server-files run keeps V5 and its baseline in one container', () => {
-  const s = shape(['src/a.test.ts']), [plan] = s.plans;
-  assert.deepEqual(plan.map(j => j[0]), ['a', 's', 'v5']); assert.equal(plan[2][1], 'V5-server-full,V5-server-baseline');
-  assert.deepEqual(s.runners[0], ['large', 'small', 'v5']);
 });
 test('dependencies come from an image layer keyed by the lockfile; the install log names the cached layer', () => {
   const src = readFileSync(SUITE, 'utf8'), stage = readFileSync(fileURLToPath(new URL('./remote-suite.sh', import.meta.url)), 'utf8');

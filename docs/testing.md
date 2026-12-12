@@ -408,7 +408,7 @@ by looking, on a local Eden on the old page; the pull request names the stills.
 whose hosted median is over about 8 minutes: `packages`, `launcher-*`, `soul-actions-*`) run on the runners named by the
 repository variable `CI_HEAVY_RUNNER` when it is set (one label, such as `souls-ci`, or a JSON array of labels). Every
 other leg, and every leg while the variable is unset, runs on GitHub-hosted runners, so one run uses both pools at
-once. The browser `smoke` leg and the `native` leg always stay GitHub-hosted: `native` has a wall-clock budget that a
+once. The browser `smoke` leg and the `mars-engine` leg always stay GitHub-hosted: `mars-engine` has a wall-clock budget that a
 loaded shared host misses (#1162). One runner instance takes one job at a time, so routing is only worth it with several
 instances online; a leg moves between pools by its flag, and `ci-scope.test.mjs` pins the split. `tools/ci/setup-runners.sh` sets them up on one Linux host, run there as root: N instances, each a
 systemd service under one dedicated unprivileged user, with the label, and Playwright's Chromium system packages when

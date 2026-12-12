@@ -168,7 +168,7 @@ test('the PR template itself fails T1 until filled, and the comment carries the 
   const template = readFileSync(fileURLToPath(new URL('../../.github/pull_request_template.md', import.meta.url)), 'utf8');
   const r = checkPr({ body: template, tier: 'T1', policy });
   assert.equal(r.ok, false);
-  const c = renderComment(r, { required: policy.required.T1, files: [{ file: 'apps/server/a.ts', tier: 'T1' }] });
+  const c = renderComment(r, { required: policy.required.T1, files: [{ file: 'packages/kernel/a.ts', tier: 'T1' }] });
   assert.ok(c.startsWith(MARKER));
   assert.match(c, /Tier T1/);
   assert.match(c, /`proof-ok` fails/);
@@ -278,7 +278,7 @@ test('prMode: a T3 PR needs the maintainer\'s sign-off in proof-ok; T0-T2 do not
   const waived = await run({ labels: ['proof:waived'], events: [{ event: 'labeled', label: { name: 'proof:waived' }, actor: { login: 'o' } }] });
   assert.equal(waived.result.ok, true, 'the maintainer\'s waiver is their sign-off');
 
-  for (const files of [['docs/a.md'], ['apps/server/src/account-auth.ts'], ['apps/web/src/hud.ts']]) {
+  for (const files of [['docs/a.md'], ['apps/web/src/account-auth.ts'], ['apps/web/src/hud.ts']]) {
     const r = await run({ files, body: '## Problem\nThe kernel drops a refusal reason for blocked moves. Closes #12' });
     assert.ok(!r.result.rows.some(x => x.name === 'maintainer sign-off'), files[0]);
     assert.ok(!r.result.problems.some(p => /maintainer sign-off/.test(p)), files[0]);
@@ -475,7 +475,7 @@ test('advisory: prMode passes a minimal body, keeps the T3 maintainer gate block
   assert.equal(t2.result.ok, false, 'the missing clip and proof.json are advice');
   assert.match(t2.comment, /`proof-ok` passes/);
   assert.ok(t2.comment.includes(`CI run at the head: ${run}`));
-  const t3 = await prMode({ repo: 'o/r', pr: 7, gh: gh('apps/server/src/nav/a.ts'), fetchImpl: async () => { throw Error('no fetch'); }, policy, maintainer: 'o' });
+  const t3 = await prMode({ repo: 'o/r', pr: 7, gh: gh('packages/kernel/src/nav/a.ts'), fetchImpl: async () => { throw Error('no fetch'); }, policy, maintainer: 'o' });
   assert.equal(t3.result.required.ok, false, 'T3-T4 still wait for the maintainer');
   assert.match(t3.result.required.problems[0], /maintainer sign-off/);
   assert.equal(ciRunAt(() => { throw Error('down'); }, 'o/r', 'abc'), null, 'an unreadable CI run never fails the check');

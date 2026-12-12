@@ -29,7 +29,6 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REQUIRED_STEPS, scopeFor } from '../../tools/test-harness/release-gate.mjs';
-import { SERVER_SHARDS } from './server-test-files.mjs';
 import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 
 // The qualify matrix. `steps` are the gate steps that make a job relevant, and the job runs the same command as that
@@ -37,8 +36,8 @@ import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 // `assets` says whether the job pulls media first. Keep this list and the case block in ci.yml in step;
 // ci-scope.test.mjs checks that every step the scope map can select has a job.
 // `heavy: true` sends the job to the self-hosted pool CI_HEAVY_RUNNER when that variable is set (runnerFor, ci.yml's
-// qualify runs-on): the server shards and the legs whose hosted median is over about 8 minutes. The short legs stay on
-// ubuntu-latest, so one run uses both pools at once (docs/testing.md#self-hosted-runners). `native` never is heavy (#1162).
+// qualify runs-on): the legs whose hosted median is over about 8 minutes. The short legs stay on ubuntu-latest, so one
+// run uses both pools at once (docs/testing.md#self-hosted-runners).
 /** v2/tools/ci.sh's legs: lints and every package's tests but sim's and worldd's; sim's tests; worldd's tests but
  * tests/edit_served.rs and the long files (ci.sh WORLDD_LONG); those long files (about 16 minutes on 7 Dec: with them
  * the worldd leg's tests took 30, #6793); tests/edit_served.rs on its own (about 23 minutes on 29 Nov, so worldd's tests
@@ -53,8 +52,7 @@ export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-edit', '
  * web/src/hatch; wasm: tools/facts reads the pinned client's history (client/test/compat/pinned/source.mjs); client:
  * the client and page steps and the served e2e. v2/docs is read by no leg (#7364: the pinned client carries its own
  * docs/site/mcp.md; the old copy in this repository that read this one is gone).
- * Files outside v2/ and content/ that a few v2 tests import (tools/world-launcher/soul, the pairing fixture's
- * apps/server modules) select no leg, as before; the daily full run on main runs every leg. */
+ * Files outside v2/ and content/ that a few v2 tests import (tools/world-launcher/soul) select no leg, as before; the daily full run on main runs every leg. */
 const V2_EVERY = String.raw`v2/(?!(?:client|web|docs)/)|content/(?:kinds|moves|worlds)/`;
 const v2Paths = extra => new RegExp(`^(?:${V2_EVERY}${extra ? `|${extra}` : ''})`);
 // The client pin (v2/client/release.json, K36b #6094) is read by no leg: it names a `soul` release, which the pick-up
@@ -94,10 +92,10 @@ export const JOBS = [
   // #6362: the release and operations tools' own tests, when they or the release workflows change, and in the full runs.
   { name: 'ops-tools', kind: 'ops-tools', light: true, assets: false, steps: [], paths: OPS_PATHS },
   { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'] },
-  { name: 'native', kind: 'native', assets: true, steps: ['V3-mars-engine'] },
-  { name: 'latency', kind: 'latency', assets: false, steps: ['V5-server-full'] },
-  // the server inventory in SERVER_SHARDS duration-balanced shards (server-test-files.mjs).
-  ...Array.from({ length: SERVER_SHARDS }, (_, shard) => ({ name: `server-${shard}`, kind: 'server', shard, assets: true, heavy: true, steps: ['V5-server-full', 'V6-'] })),
+  // V3-mars-engine (`pnpm test:mars`): the page imports the renderer's engine modules under mars/viewer/engine. Picked by
+  // apps/web (the scope map) and mars/ (unmapped: every job), and in the full runs. Never heavy: as the native leg it
+  // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
+  { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
   // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul.
   { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: /^(tools\/soul-runtime|tools\/soul-trace|tools\/world-launcher\/soul|content|packages\/form-rules)\// },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
@@ -143,7 +141,7 @@ export const JOBS = [
 
 /** The runner a qualify job gets, as ci.yml's runs-on computes it: a heavy job goes to CI_HEAVY_RUNNER (one label, or a
  * JSON array of labels) when it is set; a `light` job (short, no wall-time budget) goes to CI_LIGHT_RUNNER when that is
- * set; every other job (native and latency keep their wall-time budgets on hosted runners) goes to ubuntu-latest. */
+ * set; every other job goes to ubuntu-latest. */
 export function runnerFor(job, heavyRunner = '', lightRunner = '') {
   const pool = job.heavy ? heavyRunner : job.light ? lightRunner : '';
   if (!pool) return 'ubuntu-latest';
@@ -171,9 +169,9 @@ const strip = ({ steps, paths, pathsOnly, ...job }) => job;
 /** launcher-fast's matrix entry carries its files (`tests`, space-separated), picked from the change. */
 const withTests = files => job => job.kind === 'launcher-fast' ? { ...job, tests: launcherFastFiles(files).join(' ') } : job;
 
-/** The low-risk paths: a change confined to them (every file) needs no server, browser smoke, walk or bundle job. Exact
- * prefixes, plus Markdown at the root other than the agent rules. Nothing in apps/server, the packages the walk audits or
- * the e2e reads them; the readers outside them are the entry and form-rules tests and card-search.test.mjs, which the
+/** The low-risk paths: a change confined to them (every file) needs no browser smoke, walk or bundle job. Exact
+ * prefixes, plus Markdown at the root other than the agent rules. Nothing in the packages the walk audits or the e2e
+ * reads them; the readers outside them are the entry and form-rules tests and card-search.test.mjs, which the
  * soul-tools job runs (ci.yml), and apps/web, which imports packages/form-rules/src (LOW_RISK_WEB). */
 export const LOW_RISK = /^(?:tools\/entry|content\/(?:kinds|asks|moves|activities)|packages\/form-rules|docs|changes)\//;
 const LOW_RISK_ROOT = file => /^[^/]+\.md$/.test(file) && !['AGENTS.md', 'CLAUDE.md'].includes(file);
@@ -205,7 +203,7 @@ export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empt
   return { scope: scope.resolved, steps: scope.steps, include: include.map(strip).map(withTests(files)), diff: scope.diff };
 }
 
-/** The local smoke job: changes under apps/web, apps/server or e2e; no diff or an empty one runs it too. */
+/** The local smoke job: changes under apps/web, e2e, v2 or the new-engine start; no diff or an empty one runs it too. */
 export const SMOKE_PATHS = /^(apps\/web|e2e|v2|tools\/playtest\/arena\/new-engine)\//;
 export const smokeFor = files => !files?.length || files.some(f => SMOKE_PATHS.test(f));
 
@@ -387,7 +385,7 @@ export async function greenCommand({ repo, sha, self, events = [] }, opts = {}) 
  * workspace when a file it builds from changed (v2's crates and tools, and the content and packages they include), and
  * `tsc -p apps/web` when a file the web app type-checks changed. No diff (null), the workflows or this script: both.
  */
-export const GROUP_RUST = /^(v2\/(?!web\/|client\/|docs\/)|content\/(moves|kinds)\/|packages\/engine-mars\/|tools\/ops\/)/;
+export const GROUP_RUST = /^(v2\/(?!web\/|client\/|docs\/)|content\/(moves|kinds)\/|tools\/ops\/)/;
 export const GROUP_WEB = /^(apps\/web\/|packages\/|mars\/|v2\/web\/src\/|tsconfig[^/]*\.json$|package\.json$|pnpm-lock\.yaml$)/;
 const GROUP_BOTH = /^\.github\/(workflows\/ci\.yml|scripts\/ci-scope\.mjs)$/;
 export function groupChecks(files) {

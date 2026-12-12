@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto';
 import {extractFloorPatches} from './geometry.mjs';
 import {stairAccess} from './steps.mjs';
 import {packFloors} from './pack.mjs';
-const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..'),req=createRequire(resolve(root,'apps/server/package.json'));
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..'),req=createRequire(resolve(root,'package.json'));
 const {NodeIO}=req('@gltf-transform/core');
 const req2=createRequire(req.resolve('@gltf-transform/functions'));
 const {ALL_EXTENSIONS}=req2('@gltf-transform/extensions');

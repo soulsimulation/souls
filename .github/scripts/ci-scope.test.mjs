@@ -31,8 +31,8 @@ test('docs and plain tools changes run no job', () => {
   assert.equal(jobsFor(['docs/a.md']).scope, 'none');
 });
 
-test('web changes run the typecheck/build and the web unit suite', () => {
-  assert.deepEqual(names(['apps/web/src/main.ts']), ['types-web', 'web']);
+test('web changes run the typecheck/build, the web unit suite and the mars engine suite the page imports', () => {
+  assert.deepEqual(names(['apps/web/src/main.ts']), ['types-web', 'web', 'mars-engine']);
 });
 
 test('launcher and client-cli changes run their own unit tests', () => {
@@ -135,7 +135,9 @@ test('A4: ci-ok names what nothing checked, and fails when no job ran; a docs-on
   // the old body's three cases (a launcher file, the sign-in glue, the release post-check) are each checked now
   assert.deepEqual(unscopedFiles(['tools/world-launcher/launcher.mjs', 'tools/world-launcher/clerk-session.mjs', 'tools/release/post-check.mjs'], 'pull_request'), []);
   // a heavy leg left to the daily run checks nothing on the pull request; the repo job's tests check their sources
-  assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs', 'tools/proof/tier.mjs', 'tools/proof/tier.test.mjs'], 'pull_request'), ['tools/god-skill/a.mjs']);
+  assert.deepEqual(unscopedFiles(['tools/body-authoring/a.mjs', 'tools/proof/tier.mjs', 'tools/proof/tier.test.mjs'], 'pull_request'), ['tools/body-authoring/a.mjs']);
+  // tools/god-skill, which the page, its tests and the packages import, is checked by their jobs (#2839)
+  assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs'], 'pull_request'), []);
   // and the sources they import from their own folder (#6679), not a sibling they do not import
   assert.deepEqual(unscopedFiles(['tools/first-day/report.mjs', 'tools/first-day/script.mjs', 'tools/first-day/no-such.mjs'], 'pull_request'), ['tools/first-day/no-such.mjs']);
   assert.deepEqual(repoTestImports('tools/x/x.test.mjs', () => "import { a } from './a.mjs';\nimport { b } from '../y/b.mjs';\n"), ['tools/x/a.mjs']);
@@ -157,18 +159,25 @@ test('each job kind has a branch in ci.yml', () => {
   for (const job of JOBS) assert.match(workflow, new RegExp(`^\\s+${job.kind}\\)$`, 'm'), job.kind);
 });
 
-test('server changes run server shards and latency, not native', () => {
-  const picked = names(['apps/server/src/world.ts']);
-  for (const n of ['latency', 'server-0', 'server-1', 'server-5', 'packages', 'types-web']) assert.ok(picked.includes(n), n);
-  assert.ok(!picked.includes('native'));
+test('a package change runs packages and types-web; no old-server or mars engine job is left (#2839)', () => {
+  const picked = names(['packages/kernel/src/x.ts']);
+  for (const n of ['packages', 'types-web']) assert.ok(picked.includes(n), n);
+  for (const kind of ['server', 'latency', 'native']) assert.ok(!JOBS.some(j => j.kind === kind), kind);
 });
 
-// tools/body-authoring builds the pinned shared presets the server serves (D028): the server legs, including the
-// renderer step on server-0, and latency; nothing else, and no browser smoke.
-test('body-authoring changes run every server shard and latency, and nothing else', () => {
-  const files = ['tools/body-authoring/pip/robot.mjs'], server = JOBS.filter(j => j.kind === 'server').map(j => j.name);
-  assert.ok(server.includes('server-0') && server.length > 1, server.join());
-  assert.deepEqual(names(files).sort(), ['latency', ...server].sort());
+// The page imports mars/viewer/engine's modules: their suite (V3-mars-engine) runs on a page or mars change, not on others.
+test('the mars engine suite runs on apps/web and mars/ changes, and in the full runs; not on a tools change', () => {
+  for (const f of ['apps/web/src/Shell.tsx', 'mars/viewer/engine/take/replay.ts']) assert.ok(names([f]).includes('mars-engine'), f);
+  for (const f of ['tools/world-launcher/launcher.mjs', 'packages/kernel/src/x.ts', 'content/kinds/a.json']) assert.ok(!names([f]).includes('mars-engine'), f);
+  assert.ok(names(null).includes('mars-engine'));
+  assert.equal(JOBS.find(j => j.name === 'mars-engine').heavy, undefined, 'never heavy: its camera budgets are wall time (#1162)');
+});
+
+// tools/body-authoring builds the pinned shared presets (D028): the packages leg runs its renderer tests (ci.yml);
+// nothing else, and no browser smoke.
+test('body-authoring changes run the packages leg, and nothing else', () => {
+  const files = ['tools/body-authoring/pip/robot.mjs'];
+  assert.deepEqual(names(files), ['packages']);
   assert.equal(jobsFor(files).scope, 'scoped');
   assert.equal(smokeFor(files), false);
 });
@@ -179,20 +188,18 @@ test('the types-web job, which runs the bundle comparison, covers what can move 
   assert.match(readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8'), /types-web\)[^;]*@souls\/web build\n[^;]*budget\.mjs --check/);
 });
 
-test('routing: the server shards and the long legs go to CI_HEAVY_RUNNER; the short legs, native and smoke stay hosted', () => {
+test('routing: the long legs go to CI_HEAVY_RUNNER; the short legs and smoke stay hosted', () => {
   const heavy = JOBS.filter(j => j.heavy).map(j => j.name).sort();
-  assert.deepEqual(heavy, [...LEGS('launcher'), 'packages', ...JOBS.filter(j => j.kind === 'server').map(j => j.name)].sort());
+  assert.deepEqual(heavy, [...LEGS('launcher'), 'packages'].sort());
   for (const job of JOBS) assert.deepEqual(runnerFor(job, '["self-hosted","souls-heavy"]'), job.heavy ? ['self-hosted', 'souls-heavy'] : 'ubuntu-latest', job.name);
-  assert.equal(runnerFor(JOBS.find(j => j.kind === 'native'), '["self-hosted","souls-heavy"]'), 'ubuntu-latest');
-  assert.equal(runnerFor(JOBS.find(j => j.kind === 'server'), 'souls-ci'), 'souls-ci');
+  assert.equal(runnerFor(JOBS.find(j => j.kind === 'packages'), 'souls-ci'), 'souls-ci');
   assert.ok(jobsFor(['package.json']).include.some(j => j.heavy === true), 'the flag reaches the matrix');
 });
 
-test('routing: the short legs go to CI_LIGHT_RUNNER when set; native and latency keep their wall-time budgets hosted', () => {
+test('routing: the short legs go to CI_LIGHT_RUNNER when set', () => {
   const light = JOBS.filter(j => j.light).map(j => j.name).sort();
   assert.deepEqual(light, ['client-cli', 'decoder', 'kinds', 'launcher-fast', 'ops-tools', 'pickup', 'playtest', 'playtest-nightly', 'soul-tools', 'types-web', 'web']);
   for (const job of JOBS) assert.deepEqual(runnerFor(job, 'souls-heavy', 'souls-light'), job.heavy ? 'souls-heavy' : job.light ? 'souls-light' : 'ubuntu-latest', job.name);
-  for (const kind of ['native', 'latency']) assert.equal(runnerFor(JOBS.find(j => j.kind === kind), 'souls-heavy', 'souls-light'), 'ubuntu-latest', kind);
   assert.ok(jobsFor(['package.json']).include.some(j => j.light === true), 'the flag reaches the matrix');
 });
 
@@ -216,7 +223,7 @@ test('the soul-tools job runs on its own paths, full scope included, and on noth
 
 test('the kinds job (case files) runs only when a kind, the form rules or the entry tools change; full scope never adds it (F1)', () => {
   for (const f of ['content/kinds/chair.json', 'packages/form-rules/cases/kettle.json', 'packages/form-rules/src/rules.ts', 'tools/entry/check.mjs', 'content/activities/party.json']) assert.ok(names([f]).includes('kinds'), f);
-  for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'apps/server/src/world.ts', 'content/worlds/eden/map.json', 'content/asks/a.json', 'tools/world-launcher/soul/eden.mjs']) assert.ok(!names([f]).includes('kinds'), f);
+  for (const f of ['pnpm-lock.yaml', '.github/workflows/ci.yml', 'packages/kernel/src/x.ts', 'content/worlds/eden/map.json', 'content/asks/a.json', 'tools/world-launcher/soul/eden.mjs']) assert.ok(!names([f]).includes('kinds'), f);
   assert.ok(names(['pnpm-lock.yaml', 'content/kinds/chair.json']).includes('kinds'), 'full scope with a kind in it still runs the kinds');
   assert.ok(names(null).includes('kinds'), 'the daily and manual full runs run them');
   const job = jobsFor(['content/kinds/chair.json']).include.find(j => j.name === 'kinds');
@@ -247,7 +254,7 @@ test('a v2/-only change runs the v2 legs alone, scope none; v2 runs on nothing e
     assert.equal(jobsFor(files).scope, 'none');
     assert.equal(smokeFor(files), true, 'the smoke draws a world of the new engine (#6564)');
   }
-  for (const f of ['apps/server/src/world.ts', 'apps/web/src/App.tsx', 'docs/testing.md', 'tools/v2/x.mjs']) assert.ok(!names([f]).some(n => n.startsWith('v2')), f);
+  for (const f of ['packages/kernel/src/x.ts', 'apps/web/src/App.tsx', 'docs/testing.md', 'tools/v2/x.mjs']) assert.ok(!names([f]).some(n => n.startsWith('v2')), f);
   for (const n of V2_NAMES) assert.ok(names(['pnpm-lock.yaml']).includes(n), `full scope includes ${n}`);
   assert.ok(!('paths' in jobsFor(['v2/x.rs']).include[0]));
 });
@@ -354,7 +361,7 @@ test('no usable base means run everything', () => {
 
 test('the local smoke runs for web, e2e, v2 and its start\'s changes, or with no base; not for the old server (#6564)', () => {
   for (const f of ['apps/web/src/main.ts', 'e2e/local-smoke.mjs', 'v2/crates/worldd/src/serve.rs', 'v2/web/src/main.ts', 'tools/playtest/arena/new-engine/old-page.mjs']) assert.equal(smokeFor([f]), true, f);
-  for (const f of ['apps/server/src/world.ts', 'docs/testing.md', 'packages/kernel/src/x.ts', 'tools/playtest/x.mjs', 'apps/webby/x', 'v2x/y']) assert.equal(smokeFor([f]), false, f);
+  for (const f of ['docs/testing.md', 'packages/kernel/src/x.ts', 'tools/playtest/x.mjs', 'apps/webby/x', 'v2x/y']) assert.equal(smokeFor([f]), false, f);
   assert.equal(smokeFor(null), true);
 });
 
@@ -408,7 +415,7 @@ test('window: every ready PR is open with no label; only drafts are closed; othe
 });
 
 test('window: closed with heavy jobs selected defers them all; nothing selected is never deferred', () => {
-  const heavy = { include: jobsFor(['apps/server/src/world.ts']).include, smoke: true };
+  const heavy = { include: jobsFor(['packages/kernel/src/x.ts']).include, smoke: true };
   const closed = windowFor({ event: 'pull_request', draft: true }), open = windowFor({ event: 'pull_request' });
   assert.deepEqual(windowed(heavy, closed), { include: [], smoke: false, deferred: true, why: closed.why });
   assert.deepEqual(windowed(heavy, open), { ...heavy, deferred: false, why: open.why });
@@ -420,16 +427,16 @@ test('window: closed with heavy jobs selected defers them all; nothing selected 
 });
 
 test('window CLI: the outputs ci.yml reads, for a draft, a ready PR with no label and a requested run', () => {
-  const server = ['--files', 'apps/server/src/world.ts'];
+  const server = ['--files', 'packages/kernel/src/x.ts'];
   const out = run(...server, '--event', 'pull_request', '--draft', 'true');
   assert.deepEqual([out.matrix, out.any, out.smoke, out.deferred], [[], 'false', 'false', 'true']);
-  assert.ok(out.selected.includes('latency'), 'the deferred jobs are still reported');
-  assert.ok(out.daily.includes('server-0'), 'and the heavy legs left to after the merge');
+  assert.ok(out.selected.includes('types-web'), 'the deferred jobs are still reported');
+  assert.ok(out.daily.includes('packages'), 'and the heavy legs left to after the merge');
   const inside = run(...server, '--event', 'pull_request', '--draft', 'false');
-  assert.deepEqual([inside.any, inside.smoke, inside.deferred], ['true', 'false', 'false'], 'a ready PR runs with no label (the old server no longer selects the smoke, #6564)');
-  assert.deepEqual(inside.matrix, names(['apps/server/src/world.ts']).filter(n => !JOBS.find(j => j.name === n).heavy));
+  assert.deepEqual([inside.any, inside.smoke, inside.deferred], ['true', 'false', 'false'], 'a ready PR runs with no label');
+  assert.deepEqual(inside.matrix, names(['packages/kernel/src/x.ts']).filter(n => !JOBS.find(j => j.name === n).heavy));
   const requested = run(...server, '--event', 'request');
-  assert.deepEqual([requested.scope, requested.deferred, requested.matrix], ['scoped', 'false', names(['apps/server/src/world.ts'])], 'a request is path-scoped, not full');
+  assert.deepEqual([requested.scope, requested.deferred, requested.matrix], ['scoped', 'false', names(['packages/kernel/src/x.ts'])], 'a request is path-scoped, not full');
   assert.deepEqual(run(...server, '--event', 'request', '--green-at-head', 'true').matrix, []);
   const docs = run('--files', 'docs/a.md', '--event', 'pull_request', '--draft', 'true');
   assert.deepEqual([docs.deferred, docs.any, docs.smoke], ['false', 'false', 'false']);
@@ -448,20 +455,20 @@ test('greenAtHead: the newest uncancelled ci run at the head passed, and none ne
 
 // Gene, 18 Nov (startup mode): the heavy legs run in the daily full run on main and before a release, not per change.
 const HEAVY = JOBS.filter(j => j.heavy).map(j => j.name);
-const SERVER = ['--files', 'apps/server/src/world.ts'];
+const SERVER = ['--files', 'packages/kernel/src/x.ts'];
 
 test('heavy legs: pull_request, merge_group and push runs select none; the daily, manual and requested runs select them', () => {
-  assert.deepEqual(HEAVY, ['packages', ...LEGS('launcher'), ...Array.from({ length: JOBS.filter(j => j.kind === 'server').length }, (_, i) => `server-${i}`)]);
+  assert.deepEqual(HEAVY, ['packages', ...LEGS('launcher')]);
   for (const event of ['pull_request', 'merge_group', 'push']) {
     assert.deepEqual(lightOnly(JOBS, event).daily, HEAVY, event);
     assert.equal(lightOnly(JOBS, event).include.some(j => j.heavy), false, event);
   }
   for (const event of ['schedule', 'workflow_dispatch', 'request']) assert.deepEqual(lightOnly(JOBS, event), { include: JOBS.filter(j => !j.within), daily: [] }, event);
-  const light = ['types-web', 'latency'];
+  const light = ['types-web'];
   const pr = run(...SERVER, '--event', 'pull_request', '--draft', 'false', '--labels', '["merge:ready"]');
   assert.deepEqual(pr.matrix, light, 'the light legs the paths pick still run on the PR');
-  assert.equal(pr.smoke, 'false', 'and not the smoke, which the old server no longer selects (#6564)');
-  assert.deepEqual(pr.daily, names(['apps/server/src/world.ts']).filter(n => HEAVY.includes(n)));
+  assert.equal(pr.smoke, 'false', 'and not the smoke, which a package change does not select');
+  assert.deepEqual(pr.daily, names(['packages/kernel/src/x.ts']).filter(n => HEAVY.includes(n)));
   const group = run(...SERVER, '--event', 'merge_group');
   assert.deepEqual([group.matrix, group.smoke, group.deferred], [light, 'false', 'false'], 'the queue runs the same light legs');
   assert.deepEqual(group.daily, pr.daily);
@@ -472,9 +479,9 @@ test('heavy legs: pull_request, merge_group and push runs select none; the daily
     assert.deepEqual([main.matrix, main.daily], [FULL_RUN, []], `${event}: every heavy leg runs`);
   }
   // a change whose paths pick only heavy legs has nothing of its own to run, so it is never deferred
-  const only = run('--files', 'tools/god-skill/a.test.mjs', '--event', 'pull_request', '--draft', 'true', '--labels', '[]');
-  assert.deepEqual([only.matrix, only.daily, only.deferred], [[], names(['tools/god-skill/a.test.mjs']), 'false']);
-  assert.deepEqual(run('--files', 'tools/god-skill/a.test.mjs', '--event', 'merge_group').matrix, []);
+  const only = run('--files', 'tools/body-authoring/a.test.mjs', '--event', 'pull_request', '--draft', 'true', '--labels', '[]');
+  assert.deepEqual([only.matrix, only.daily, only.deferred], [[], names(['tools/body-authoring/a.test.mjs']), 'false']);
+  assert.deepEqual(run('--files', 'tools/body-authoring/a.test.mjs', '--event', 'merge_group').matrix, []);
 });
 
 test('ci-ok: a ready pull_request with only light legs green passes; a failed leg or a deferred run still fails', () => {
@@ -563,7 +570,7 @@ test('ci.yml: a merge group runs no test again; ci-ok there waits only for group
 // Low-risk paths (Gene, 17 Nov): a change confined to entry, content, form-rules, docs or changelog fragments runs no
 // server, smoke (e2e), walk (packages) or bundle (types-web) job; it keeps repo (always), the entry tests and the
 // form-rules tests (soul-tools).
-const SKIPPED = JOBS.filter(j => j.kind === 'server' || ['latency', 'packages', 'types-web', 'launcher', 'native', 'client-cli'].includes(j.kind)).map(j => j.name);
+const SKIPPED = JOBS.filter(j => ['packages', 'types-web', 'launcher', 'client-cli'].includes(j.kind)).map(j => j.name);
 const LOW = ['tools/entry/check.mjs', 'content/kinds/seating/bench.json', 'content/asks/a.json', 'content/moves/a.json', 'packages/form-rules/cases/kettle.json', 'docs/testing.md', 'changes/a-fragment.md', 'README.md'];
 
 test('low-risk: a diff confined to the allowlist runs soul-tools, kinds (and the v2 legs, which read content/kinds and moves) only: no server, smoke, walk or bundle job', () => {
@@ -594,11 +601,11 @@ test('low-risk: exact prefixes; one file outside the allowlist runs the full bat
   for (const f of ['content/other/a.json', 'contents/kinds/a.json', 'tools/entryx/a.mjs', 'packages/form-rules-x/a.ts', 'AGENTS.md', 'CLAUDE.md', 'apps/docs/a.md'])
     assert.notEqual(jobsFor([...LOW, f]).scope, 'low-risk', f);
   // a PR carries a changelog fragment, which the path map does not name: beside any outside file, every job runs
-  for (const f of ['apps/server/src/world.ts', 'tools/proof/tier.mjs', 'AGENTS.md', 'pnpm-lock.yaml', '.github/workflows/ci.yml'])
+  for (const f of ['mars/viewer/x.js', 'tools/proof/tier.mjs', 'AGENTS.md', 'pnpm-lock.yaml', '.github/workflows/ci.yml'])
     assert.deepEqual(names([...LOW, f]), BY_DIFF_NO_PIN, f);
   assert.deepEqual(names(['tools/entry/check.mjs', 'mars/viewer/x.js']), BY_DIFF_NO_PIN, 'an unmapped path, no fragment');
   assert.equal(smokeFor([...LOW, 'apps/web/src/main.ts']), true);
-  assert.equal(smokeFor([...LOW, 'apps/server/src/world.ts']), false, 'the old server no longer selects the smoke (#6564)');
+  assert.equal(smokeFor([...LOW, 'packages/kernel/src/x.ts']), false, 'a package change does not select the smoke');
 });
 
 test('low-risk: an empty, missing or unreadable diff runs the full battery', () => {
@@ -615,12 +622,12 @@ test('low-risk: an empty, missing or unreadable diff runs the full battery', () 
   }
 });
 
-test('low-risk: a merge group of two allowlist PRs is scoped; one with a server PR in it runs every light leg', () => {
+test('low-risk: a merge group of two allowlist PRs is scoped; one with an unmapped path in it runs every light leg', () => {
   const a = ['tools/entry/format.mjs', 'changes/sa-f6c.md'], b = ['content/kinds/kitchen/kettle.json', 'packages/form-rules/cases/kettle.json', 'changes/sa-d3.md'];
   const group = run('--files', [...a, ...b].join(','), '--event', 'merge_group');
   assert.deepEqual([group.scope, group.matrix, group.smoke, group.deferred, group.any], ['low-risk', ['soul-tools', 'kinds', ...V2_NAMES], 'false', 'false', 'true']);
-  const mixed = run('--files', [...a, ...b, 'apps/server/src/world.ts', 'changes/server.md'].join(','), '--event', 'merge_group');
-  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && BY_DIFF_NO_PIN.includes(j.name)).map(j => j.name), 'false'], 'the old server selects no smoke (#6564)');
+  const mixed = run('--files', [...a, ...b, 'mars/viewer/x.js', 'changes/mars.md'].join(','), '--event', 'merge_group');
+  assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && BY_DIFF_NO_PIN.includes(j.name)).map(j => j.name), 'false'], 'an unmapped path outside the smoke paths selects no smoke');
 });
 
 test('v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack and the facts legs run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
@@ -827,7 +834,7 @@ test('client-moved (#6216): under v2/client/ a PR changes only the world\'s side
 test('the playtest job runs on tools/playtest changes and the full runs; playtest-nightly only in the full runs (#6669)', () => {
   for (const f of ['tools/playtest/runs/cast.mjs', 'tools/playtest/scenarios/casts/smoke-duo.json']) assert.deepEqual(names([f]), ['playtest'], f);
   assert.ok(names(['.github/scripts/playtest-tests.mjs']).includes('playtest'), 'the list itself (and, as .github, every job)');
-  for (const f of ['pnpm-lock.yaml', 'apps/server/src/world.ts', 'tools/coordinator/x.mjs']) assert.ok(!names([f]).includes('playtest'), f);
+  for (const f of ['pnpm-lock.yaml', 'packages/kernel/src/x.ts', 'tools/coordinator/x.mjs']) assert.ok(!names([f]).includes('playtest'), f);
   assert.ok(jobsFor(null).include.some(j => j.name === 'playtest') && jobsFor(null).include.some(j => j.name === 'playtest-nightly'));
   assert.ok(!names(['tools/playtest/x.mjs', 'package.json']).includes('playtest-nightly'));
 });
@@ -858,8 +865,8 @@ test('every tools/playtest test file is in exactly one of the playtest sets or l
 test('a PR that only deletes files passes scope; one that adds an unchecked file still fails (found on PR 7163)', () => {
   const gone = ['tools/soul-repo/stage.mjs', 'tools/soul-repo/stage.test.mjs'];
   assert.deepEqual(unscopedFiles(gone, 'pull_request', gone), [], 'deleted: nothing left to check');
-  assert.deepEqual(unscopedFiles([...gone, 'tools/god-skill/a.mjs'], 'pull_request', gone), ['tools/god-skill/a.mjs'], 'an added unchecked file');
-  assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs'], 'pull_request'), ['tools/god-skill/a.mjs']);
+  assert.deepEqual(unscopedFiles([...gone, 'tools/body-authoring/a.mjs'], 'pull_request', gone), ['tools/body-authoring/a.mjs'], 'an added unchecked file');
+  assert.deepEqual(unscopedFiles(['tools/body-authoring/a.mjs'], 'pull_request'), ['tools/body-authoring/a.mjs']);
   const calls = [];
   const git = (...a) => { calls.push(a); return gone.join('\n') + '\n'; };
   assert.deepEqual(deletedFiles('main', 'HEAD', git), gone);
@@ -874,6 +881,18 @@ test('the release bundle check runs on what the release bundle reads or installs
     'v2/tools/origin/origin.mjs', 'worlds/templates/park/facts.json']) assert.equal(bundleFor([f]), true, f);
   for (const f of ['apps/web/src/main.ts', 'v2/crates/sim/src/lib.rs', 'docs/testing.md', 'v2/web/src/main.ts', 'changes/x.md',
     'tools/world-launcher/server.mjs'])
+    assert.equal(bundleFor([f]), false, f);
+  assert.equal(bundleFor(null), true);
+  assert.equal(bundleFor([]), true);
+  assert.deepEqual(unscopedFiles(['v2/tools/ops/release/prepare.sh', 'v2/tools/ops/release/bundle-check.sh'], 'pull_request'), [],
+    'the bundle check counts as checking the release scripts');
+});
+
+test('the release bundle check runs on what the release bundle reads or installs, and with no diff (#6367)', () => {
+  for (const f of ['packages/ground/src/forms.ts', 'v2/client/release.json', 'v2/tools/ops/release/release.sh', 'v2/tools/ops/install.sh',
+    'v2/tools/import-body/prepare.mjs', 'v2/web/package-lock.json', '.github/workflows/release-v2.yml', '.github/workflows/ci.yml',
+    'pnpm-lock.yaml', 'package.json']) assert.equal(bundleFor([f]), true, f);
+  for (const f of ['apps/web/src/main.ts', 'v2/crates/sim/src/lib.rs', 'docs/testing.md', 'v2/web/src/main.ts', 'changes/x.md'])
     assert.equal(bundleFor([f]), false, f);
   assert.equal(bundleFor(null), true);
   assert.equal(bundleFor([]), true);

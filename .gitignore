@@ -5,7 +5,6 @@ dist
 !.env.example
 deploy.env
 /data/
-/apps/server/data/
 .DS_Store
 .claude/settings.local.json
 
@@ -83,7 +82,6 @@ deploy.env
 !/apps/web/pwa/icon-*.png
 !/apps/web/src/media/gallery-loop.mp4
 !/tools/playtest/review/fixtures/runs/**/*.png
-!/apps/server/test/fixtures/sample-texture.jpg
 
 # --- local scratch: servers, runs, logs, test output
 /.local/
