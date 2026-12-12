@@ -108,6 +108,11 @@ export class BroadcastStage {
   /** #7980: the shot on screen, seen from `eye`, is covered near the lens (broadcast-empty.ts `cover`): its place, and the
    *  planner's own place for it, are given up; the planner films the same subject from another. */
   screened(eye: Vec3): void { if (this.away) return; this.follow.screened(eye); if (this.planned) this.follow.screened(this.planned.eye); }
+  /** #7991: the places a shot of a subject was left from for a reason about the camera's place (broadcast-empty.ts
+   *  `cover`, `near`, `hidden`, `wall`), each until its time (wall seconds). They outlive a leave: the next time the
+   *  subject is chosen the planner films it from another place, or rejects it and the director takes another. */
+  private screens: { subject: string; eye: Vec3; until: number }[] = [];
+  screen(subject: string, eye: Vec3, until: number): void { this.screens.push({ subject, eye: [eye[0], eye[1], eye[2]], until }); if (this.screens.length > 32) this.screens.shift(); }
 
   /** Whether the planner filmed the last frame (false after `leave`). */
   get filming(): boolean { return !this.away; }
@@ -124,6 +129,8 @@ export class BroadcastStage {
     // round a story made)
     if (this.planned && this.moved && ((same(eye, this.moved.eye) && same(look, this.moved.look)) || this.rounded)) { eye = this.planned.eye; look = this.planned.look; }
     if (this.away) { this.follow.release(); this.programme.reset(); this.away = false; }
+    this.screens = this.screens.filter((x) => x.until > now);
+    this.follow.avoiding(this.screens.filter((x) => x.subject === choice.focus).map((x) => x.eye));
     // every cut on screen counts in the planner's own limiter too (a start after a change of lead is not counted there)
     if (lastCutAt > this.noted) { this.noted = lastCutAt; this.follow.noteCut(now - lastCutAt); }
     // (#6577: asked again in the same frame, after a move round a story was refused: the frame is not played twice)
