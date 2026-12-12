@@ -182,8 +182,7 @@ issue must publish sanitized provenance/fixtures needed by future workers before
 
 - one row for each of the 68 Lab selector ids;
 - one row for the hidden `raise-cancel-proof` route;
-- 15 rows for native primitives and generated builds;
-- 4 rows for server surfaces;
+- 14 rows for native primitives and generated builds;
 - 14 rows for asset needs.
 
 Each row names:
@@ -194,7 +193,7 @@ Each row names:
 - its in-tree evidence;
 - the PC issue that owns the remaining work.
 
-Per-scenario Lab proof grades were kept in `mars/viewer/deploy/scenario-coverage.json`, deleted in #6402.
+The Lab proof grades listed in the manifest are historical.
 
 The two historical failures are recorded in the tree with their exact causes. Their rows stay `unresolved`.
 - **Kitchen** stops at `carry.path-occupied`.
@@ -203,11 +202,10 @@ The two historical failures are recorded in the tree with their exact causes. Th
 Both causes come from `FULL_RED` in `mars/viewer/engine/test/year-build-houses.test.ts`.
 
 The candidate refs above are not objects in this repository, so the manifest lists each one as a missing-source
-blocker, with the PCs it blocks. Check the manifest after a pnpm install:
-`node tools/physical-manifest/check.mjs`. The check (with `node --test tools/physical-manifest/check.test.mjs`) fails
-in either case:
+blocker, with the PCs it blocks. After a pnpm install, run `node tools/physical-manifest/check.mjs`. CI runs
+`node --test tools/physical-manifest/check.test.mjs` in the `soul-tools` job. The check reports:
 - a selector id is missing or extra;
-- a source path, catalog id or library def does not exist.
+- a source or research path, catalog id or library def does not exist;
 - the pinned source or a reachable research baseline is not a commit in this repository, or a ref listed as missing
   is in fact present (`git cat-file`, failing closed).
 

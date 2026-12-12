@@ -98,7 +98,7 @@ export const JOBS = [
   // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
   { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
   // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul.
-  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: /^(tools\/soul-runtime|tools\/soul-trace|tools\/world-launcher\/soul|content|packages\/form-rules)\// },
+  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: /^(?:(?:tools\/(?:soul-runtime|soul-trace|world-launcher\/soul|physical-manifest)|content|packages\/form-rules)\/|docs\/design\/physical-coordination-manifest\.json$)/ },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
   // an activity's short file (content/activities, #6478), a case, the form rules or the entry tools change (`pathsOnly`:
   // full scope on a pull request, merge group or push never adds it), and in the daily full run on main.
