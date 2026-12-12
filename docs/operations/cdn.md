@@ -268,7 +268,9 @@ first; until then the binding field is ignored.
    `access-control-allow-origin: *`, the second with `cf-cache-status: HIT` (the first `MISS`, `HIT` or `EXPIRED`) even
    though it asked `no-cache`, as a browser's stream reader does. The last is `HTTP/2 404`, `cache-control: no-store`,
    never `HIT`. `DYNAMIC` means the rule is missing; a `403` means a challenge is in the way.
-5. Release owner: turn it on for every world, on the production host:
+5. Every world, bound or created, reads its stream here with no hand step: each release's move (`release.sh stream
+   binding`, after the page) sets the binding file's site-wide `streamOriginDefault` to `https://stream.soul.game`
+   when the file has none (#6530). By hand, on the production host:
    `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --default on` (one world alone:
    `… stream-cdn-switch.mjs <slug> on`; one world back to the host: `… <slug> off`, bound or created). Open
    `https://soul.game/w/eden/` and one created world in a browser: in DevTools, Network, filtered on
@@ -290,7 +292,8 @@ The rerun: `REMOTE_PKG=<the world's replica package> modal run tools/bench/capac
 --base https://stream.soul.game --stream <v2Stream> --viewers 5000 --arm uneven --per-share 250 --slow 100 --out
 <file>`, then `node tools/bench/capacity/viewers/v2-remote-report.mjs <file>`. The per-arm table is on #4985.
 
-**Rollback:** `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --default off`, and
+**Rollback:** `sudo node /srv/sim-worlds/production/tools/world-launcher/stream-cdn-switch.mjs --default off` (it
+writes `streamOriginDefault: false`, which later releases keep: only `--default on` turns it back on), and
 `… eden off` for a world that names the CDN itself, as Eden's binding does since #4159 (pages loaded after it read
 `soul.game/s/` again; an open page reads the CDN until it reloads). While the default is on, `<slug> on` clears a
 world's own value rather than naming the CDN, so `--default off` takes that world off too. If the CDN itself is wrong, also set

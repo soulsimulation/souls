@@ -66,7 +66,10 @@ test('#6530: --default on: every world follows it; off by name writes false, on 
   assert.deepEqual(switched(freshOff, 'fresh', true, 'v2StreamOrigin', routes), site);
   assert.throws(() => switched(site, 'draft', false, 'v2StreamOrigin', routes), /no world draft/, 'not routed to the new engine');
   assert.throws(() => switched(site, 'fresh', true, 'firstLoadOrigin', routes), /only its stream/);
-  assert.deepEqual(defaulted(site, false), two);
+  const siteOff = defaulted(site, false);
+  assert.deepEqual(siteOff, { ...two, streamOriginDefault: false }, 'off is written as false, so a release keeps it off');
+  assert.deepEqual(['eden', 'mars', 'fresh'].map((s) => streamOriginOf(siteOff, s)), [null, null, null]);
+  assert.equal(switched(siteOff, 'mars', true).worlds[1].v2StreamOrigin, STREAM_CDN, 'with the site off, on by name names the CDN');
   // with no default, a created world can still be named on, as a bound one is
   assert.equal(streamOriginOf(switched(two, 'fresh', true, 'v2StreamOrigin', routes), 'fresh'), STREAM_CDN);
 });
@@ -85,5 +88,8 @@ test('#6530: the command --default on, then a created world off by name, read fr
     const now = JSON.parse(readFileSync(file, 'utf8'));
     assert.deepEqual([now.streamOriginDefault, now.routeOnlyWorlds], [STREAM_CDN, { fresh: { v2StreamOrigin: false } }]);
     assert.equal(statSync(file).mode & 0o777, 0o640);
+    assert.deepEqual(run('--default', 'off'), { streamOriginDefault: null });
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).streamOriginDefault, false);
+    assert.equal(run('fresh', 'on').streamOrigin, STREAM_CDN, 'a created world named on while the site is off');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
