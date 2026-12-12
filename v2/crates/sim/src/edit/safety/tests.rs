@@ -1096,12 +1096,18 @@ fn i8000_a_held_standing_place_is_judged_by_its_rises_exits() {
     // A body seated there is stood on its exit whatever lies between (#7647): the wall across the step leaves it its
     // exit; the crate over its stand point still shuts it in.
     let seated = Who {
-        rise: Some(crate::slots::Rise { stood: false, ..rise }),
+        rise: Some(crate::slots::Rise {
+            stood: false,
+            ..rise
+        }),
         ..held
     };
     let across = crate_at(&mut w, 0, 400, 1_000, 60);
     assert_eq!(w.check(creator(), vec![across], &[seated]).1, vec![]);
     let over = crate_at(&mut w, 0, 900, 450, 450);
     let (_, v) = w.check(creator(), vec![over], &[seated]);
-    assert_eq!(v.iter().map(|u| (u.name, u.soul)).collect::<Vec<_>>(), vec![(CUTS_OFF, seated.soul)]);
+    assert_eq!(
+        v.iter().map(|u| (u.name, u.soul)).collect::<Vec<_>>(),
+        vec![(CUTS_OFF, seated.soul)]
+    );
 }

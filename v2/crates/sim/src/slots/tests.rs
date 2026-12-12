@@ -4521,7 +4521,11 @@ fn i8000_a_held_body_s_rise_is_the_seat_s_own() {
     for stance in [Stance::Sit, Stance::Stand] {
         let mut w = world(chair());
         let (sit, b) = (mv("souls:sit"), w.bodies[0]);
-        assert_eq!(w.slots.rise_of(b, w.c.build(b).expect("a build")), None, "in no place yet");
+        assert_eq!(
+            w.slots.rise_of(b, w.c.build(b).expect("a build")),
+            None,
+            "in no place yet"
+        );
         let req = Request {
             body: b,
             thing: w.chair,
@@ -4531,7 +4535,16 @@ fn i8000_a_held_body_s_rise_is_the_seat_s_own() {
         };
         let r = w
             .slots
-            .commit(&mut w.c, &mut w.due, &mut w.mint, &mut w.moves, &Near, &w.floors, &[req], 0)
+            .commit(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                &w.floors,
+                &[req],
+                0,
+            )
             .remove(0)
             .1;
         r.expect("into the seat");
@@ -4541,11 +4554,20 @@ fn i8000_a_held_body_s_rise_is_the_seat_s_own() {
         let at = w.slots.place(w.chair).expect("the chair").clone();
         assert_eq!(
             (rise.thing, rise.floor, rise.point, rise.stood, rise.bound),
-            (at.thing, at.floor, at.point, stance == Stance::Stand, super::rise_bound(build))
+            (
+                at.thing,
+                at.floor,
+                at.point,
+                stance == Stance::Stand,
+                super::rise_bound(build)
+            )
         );
         let floor = &w.floors[&at.floor];
         let world = super::rise_point_by(floor, &at, b, build, &|_| false).expect("searched");
-        let frame = replica::pose::Frame { node: at.floor, slot: None };
+        let frame = replica::pose::Frame {
+            node: at.floor,
+            slot: None,
+        };
         let ours = super::rise_search(&rise.seat(), rise.bound, &|p| {
             floor.place_built(b, frame, p, at.facing, build).is_ok()
         })
