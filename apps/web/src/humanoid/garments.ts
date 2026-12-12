@@ -208,7 +208,7 @@ export function dressShoes(shoes: THREE.BufferGeometry, feet: Look['feet'], rig:
  *  hips and belly instead of a box around them. Top ring on Hips; lower rings blend Hips with each side's UpperLeg (below
  *  the knee toward LowerLeg) by direction, so it swings with the stride and turns smoothly from one leg to the other. */
 const SKIRT_END = {tunic: (_k: number, h: number) => h - 0.17, mini: (k: number, h: number) => h - 0.27 + 0 * k, knee: (k: number) => k - 0.04, midi: (k: number) => k - 0.2, maxi: (_k: number, _h: number, f: number) => f + 0.09} as const;
-const HEM_SHIN = 0.1, HEM_SNUG = 0.008, HEM_CLEAR = 0.02, HEM_BACK = 0.006, HEM_LAP = 0.01, HEM_FOLD = 0.06, HEM_FLARE = 0.1, HEM_KNEE = 0.025;
+const HEM_SHIN = 0.1, HEM_SNUG = 0.008, HEM_CLEAR = 0.02, HEM_BACK = 0.006, HEM_LAP = 0.01, HEM_FOLD = 0.06, HEM_FLARE = 0.1;
 export function skirt(body: number[], rig: Rig, kind: keyof typeof SKIRT_END, hipsY: number, slot: number, out = 0): THREE.BufferGeometry {
   const N = 16, idx = (n: string) => rig.names.indexOf(n), knee = rig.joints[idx('LowerLegL')].y, foot = 0.023, waist = hipsY + 0.1;
   const legY = rig.joints[idx('UpperLegL')].y, end = SKIRT_END[kind](knee, hipsY, foot), rings = Math.max(2, Math.round((waist - end) / 0.16) + 1), cz = rig.joints[idx('Hips')].z, step = (waist - end) / (rings - 1);
@@ -241,8 +241,7 @@ export function skirt(body: number[], rig: Rig, kind: keyof typeof SKIRT_END, hi
     const rad = band.map((b, k) => { if (!r) return b + HEM_SNUG + out; const c = Math.cos(k / N * Math.PI * 2);
       if (y >= hipsY) return Math.max(b + HEM_CLEAR + out, prev[k]);
       if (c < -0.5) return (own[k] || b) + HEM_BACK + out; // the back at its own height: seated, it lies under the thigh, not below it
-      const kneecap = c > 0.5 && Math.abs(y - knee) < step ? HEM_KNEE : 0; // the knee bends forward of the rings either side of it
-      return kneecap + (y < knee ? b + HEM_CLEAR + out + HEM_FLARE * (knee - y) : b + (c > 0.5 ? HEM_LAP : HEM_CLEAR) + out); });
+      return y < knee ? b + HEM_CLEAR + out + HEM_FLARE * (knee - y) : b + (c > 0.5 ? HEM_LAP : HEM_CLEAR) + out; });
     prev = rad;
     const t0 = Math.min(1, Math.max(0, (waist - y) / (waist - knee))), u = Math.min(1, Math.max(0, (knee - y) / HEM_SHIN)); // below the knee the hem goes with the shins: seated, it falls from the knees
     for (let k = 0; k < N; k++) {
