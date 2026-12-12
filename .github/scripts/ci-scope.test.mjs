@@ -230,10 +230,12 @@ test('the kinds job (case files) runs only when a kind, the form rules or the en
   assert.ok(!('paths' in job) && !('pathsOnly' in job));
 });
 
-test('K36b: a pin-only change runs the pick-up check alone, with no Rust build; the pick-up\'s own files add it', () => {
-  // 0.159: and ops-tools, which starts the pinned release's chat-app connector as the release's move does
-  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup']);
-  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup']);
+test('K36b: a pin-only change runs the pick-up check and the pinned client\'s walk, no other leg; the pick-up\'s own files add it', () => {
+  // 0.159: and ops-tools, which starts the pinned release's chat-app connector as the release's move does; #7969: and
+  // the client leg, whose walk drives the pinned release (and the kit it carries) against this world
+  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup', 'v2-client']);
+  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup', 'v2-client']);
+  assert.ok(V2_PATHS.client.test('v2/client/release.json') && !V2_PATHS.rust.test('v2/client/release.json'));
   for (const f of ['v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/test/compat/upgrade-compat.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'v2/client/served/switch.mjs']) assert.ok(names([f]).includes('pickup'), f);
   for (const f of ['v2/client/served/served.test.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
   assert.ok(names(null).includes('pickup'), 'the daily and manual full runs run it');
