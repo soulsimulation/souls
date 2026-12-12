@@ -409,6 +409,7 @@ jobs:
               node --test --test-concurrency=4 tools/soul-runtime/*.test.mjs tools/soul-trace/*.test.mjs
               # the launcher test that reads content/kinds
               node --test --test-concurrency=4 tools/world-launcher/soul/card-search.test.mjs
+              node --test tools/physical-manifest/check.test.mjs
               ;;
             kinds)
               # The kinds' case files: the entry format and its gates (check, look, prove), and form-rules' own tests over
