@@ -302,7 +302,8 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         let e = by_kind.entry(kind.clone()).or_default();
         e.0 += 1;
         e.1 += length(&line);
-        let in_graph = std::env::var("WALKWAYS_GRAPH").as_deref() != Ok("open") || kind == "eden:footpath";
+        let in_graph =
+            std::env::var("WALKWAYS_GRAPH").as_deref() != Ok("open") || kind == "eden:footpath";
         ways.push(Way {
             line,
             half: width / 2.0,
@@ -679,7 +680,10 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         for (l, ..) in ways {
             let (w, w_on) = on_ways_off(l, &index, &mut |p, len| {
                 *squares
-                    .entry(((p[0] / SQUARE).floor() as i64, (p[1] / SQUARE).floor() as i64))
+                    .entry((
+                        (p[0] / SQUARE).floor() as i64,
+                        (p[1] / SQUARE).floor() as i64,
+                    ))
                     .or_default() += len;
             });
             walked += w;
@@ -713,7 +717,10 @@ fn how_much_of_a_walk_follows_edens_walkways() {
     let (share, _, picks) = need(&today_ways);
     eprintln!(
         "today's routes: {share:.1} % now; {:?}",
-        picks.iter().map(|n| *n as f64 * SQUARE / 1e6).collect::<Vec<_>>()
+        picks
+            .iter()
+            .map(|n| *n as f64 * SQUARE / 1e6)
+            .collect::<Vec<_>>()
     );
     for (arm, (reach, k)) in ARMS.into_iter().enumerate() {
         for bound in [1.25, 1.3, 1.5] {
@@ -721,7 +728,10 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             eprintln!(
                 "reach {} m, k {k}, bound {bound}: {share:.1} % now; {:?}",
                 reach / 1000.0,
-                picks.iter().map(|n| *n as f64 * SQUARE / 1e6).collect::<Vec<_>>()
+                picks
+                    .iter()
+                    .map(|n| *n as f64 * SQUARE / 1e6)
+                    .collect::<Vec<_>>()
             );
             // Where, for the decided rule at 1.25: the squares for the highest share by their nearest named place.
             if arm == 0 && bound == 1.25 {
@@ -743,7 +753,10 @@ fn how_much_of_a_walk_follows_edens_walkways() {
                         t * 100.0,
                         by.len(),
                         n as f64 * SQUARE / 1000.0,
-                        by.iter().take(15).map(|(p, m)| format!("{p} {m:.0} m")).collect::<Vec<_>>()
+                        by.iter()
+                            .take(15)
+                            .map(|(p, m)| format!("{p} {m:.0} m"))
+                            .collect::<Vec<_>>()
                     );
                 }
             }
