@@ -157,7 +157,7 @@ use replica::sync::Records;
 use replica::time::{Line, Mapping, Micros, Tempo, TickRate, TimeEffect, Timeline};
 use replica::views::Redactions;
 use replica::world_model::Audience;
-use sim::audit::{Auditor, Fault};
+use sim::audit::{Auditor, Counted, Tally};
 use sim::checkpoint::{self, Blobs, Checkpoints};
 use sim::clock::{Clock as Pace, Heartbeat, Ticker};
 use sim::commit::acts::{Deadlines, Receipts, Seen, Sequences, expired};
@@ -1061,6 +1061,8 @@ pub struct Config {
     pub views: bool,
     /// Nodes the auditor checks a tick (K11).
     pub audit: usize,
+    /// The auditor's lines queued for its printer at most ([`AUDIT_LINES`]; a test shortens it to see lines dropped).
+    pub audit_lines: usize,
     /// #5378: how long a Soul's client is away before it is gone ([`crate::away::GONE_AFTER`]; a test world shortens
     /// it).
     pub gone_after: Micros,
@@ -1403,6 +1405,7 @@ impl Config {
             restoring: None,
             views: false,
             audit: 64,
+            audit_lines: AUDIT_LINES,
             gone_after: crate::away::GONE_AFTER,
             roots: None,
             measures: true,
@@ -1885,9 +1888,11 @@ struct Clock {
     /// Acts on the checkers' queue, not yet back (lockstep waits for none).
     outstanding: usize,
     auditor: Auditor,
+    /// souls#7956: this pass's faults, counted by name, said once when the pass ends.
+    tally: Tally,
     audit: usize,
-    /// The auditor's faults, to the thread that prints them (#3422).
-    audit_out: SyncSender<Fault>,
+    /// The auditor's faults, one counted line a name a pass, to the thread that prints them (#3422).
+    audit_out: SyncSender<Counted>,
     faults: u64,
     checkpoints: Option<Checkpoints>,
     /// Log records written, the input records included.
@@ -8531,10 +8536,14 @@ impl Clock {
             });
         AUDIT.slice(cut, self.auditor.passes);
         self.faults += slice.faults.len() as u64;
-        for f in slice.faults {
-            match self.audit_out.try_send(f) {
-                Ok(()) => AUDIT.sent(),
-                Err(_) => AUDIT.dropped(),
+        // souls#7956: a fault that stands is said once a pass, counted, not once a node a pass
+        self.tally.add(&slice.faults);
+        if slice.pass_ended {
+            for c in self.tally.end() {
+                match self.audit_out.try_send(c) {
+                    Ok(()) => AUDIT.sent(),
+                    Err(_) => AUDIT.dropped(),
+                }
             }
         }
         at[8] = mark();
@@ -8857,21 +8866,23 @@ fn delivery_trace(enabled: bool, stage: &str, frame: &[u8], outcome: &str) {
     );
 }
 
-/// The auditor's printer (#3422): each fault the clock queued, in the `worldd: audit: Fault { … }` form, and after
+/// The auditor's printer (#3422): each line the clock queued, in the `worldd: audit: Fault { … }` form (souls#7956: one a
+/// fault name a pass, the first found, with ` (N <name> this pass)` when there were more), and after
 /// any line the clock dropped while this thread was behind, how many. A blocked stderr holds this thread, and the
 /// process's stderr lock with it. A write that fails is passed over, so this thread outlives a closed stderr. A drop
 /// happens only while the queue is full, so a line read after it always says it.
-fn print_audit(faults: Receiver<Fault>) {
+fn print_audit(faults: Receiver<Counted>) {
     let mut said = 0;
     for f in faults {
-        let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f:?}");
+        let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f}");
         AUDIT.printed();
         let dropped = AUDIT.drops();
         if dropped > said {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "worldd: audit: {} fault lines dropped while the printer was behind ({dropped} in all, {AUDIT_LINES} queued at most)",
-                dropped - said
+                "worldd: audit: {} fault lines dropped while the printer was behind ({dropped} in all, {} queued at most)",
+                dropped - said,
+                AUDIT.limit_now()
             );
             said = dropped;
         }
@@ -9546,6 +9557,16 @@ pub fn start<S: Storage + 'static>(
             }
         }
     }
+    // souls#7956: timers a checkpoint carried on nodes since gone (a restart once left their index empty, so a later
+    // remove left them behind) are cleared once, named, as the world starts; the audit then finds none.
+    let orphans = world.clear_orphan_timers();
+    for (timer, node) in &orphans {
+        eprintln!(
+            "worldd: timer-orphan-cleared: timer {} on {}, a node not in the zone, cleared as the world starts",
+            replica::world_model::show(*timer),
+            replica::world_model::show(*node)
+        );
+    }
     // One already answered keeps its saved answer: it is set aside, never answered twice.
     pending_setdowns.retain(|_, p| {
         let kept = matches!(sequences.seen(&p.key, p.sequence), Seen::Kept(_));
@@ -9953,7 +9974,8 @@ pub fn start<S: Storage + 'static>(
             }
         })
         .map_err(io)?;
-    let (audit_out, audit_in) = sync_channel(AUDIT_LINES);
+    let (audit_out, audit_in) = sync_channel(cfg.audit_lines);
+    AUDIT.limit(cfg.audit_lines);
     thread::Builder::new()
         .name("audit".into())
         .spawn(move || print_audit(audit_in))
@@ -10126,6 +10148,7 @@ pub fn start<S: Storage + 'static>(
         inputs: Vec::new(),
         outstanding: 0,
         auditor: Auditor::new(),
+        tally: Tally::default(),
         audit: cfg.audit,
         audit_out,
         faults: 0,
