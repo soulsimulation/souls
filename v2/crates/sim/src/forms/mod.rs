@@ -2468,6 +2468,7 @@ impl Forms {
         controller: &Controller,
         mint: &mut Minter,
         within_reach: &dyn Fn(Id) -> Option<bool>,
+        seat: &dyn Fn(Id, u64) -> bool,
         run: RunId,
         at: Micros,
     ) -> Result<(), Refusal> {
@@ -2553,6 +2554,7 @@ impl Forms {
                 stocks: &self.stocks,
                 timed: &self.timed,
                 within_reach,
+                seat,
             };
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {
@@ -2749,7 +2751,12 @@ impl Forms {
             true => {
                 let (geometry, body) = (w.geometry, fr.body);
                 let within = move |thing: Id| geometry.within_reach(body, thing);
-                self.emit(w.tree, w.controller, w.mint, &within, run, now)
+                // #7898: the seats the world holds, which no thing is put or made into
+                let slots = w.places.as_ref().map(|p| &*p.slots);
+                let seat = move |thing: Id, slot: u64| {
+                    slots.is_some_and(|s| s.place_in(thing, slot).is_some())
+                };
+                self.emit(w.tree, w.controller, w.mint, &within, &seat, run, now)
             }
             false => Ok(()),
         };
