@@ -1070,7 +1070,7 @@ fn i8000_a_held_standing_place_is_judged_by_its_rises_exits() {
         (CUTS_OFF, held.soul, Some((stall, Use::In)))
     );
     assert!(
-        v[0].text().contains("no way out of its place in"),
+        v[0].text().contains("no way out of its place in") && v[0].text().contains(", slot 1,"),
         "{}",
         v[0].text()
     );

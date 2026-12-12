@@ -713,6 +713,7 @@ pub fn bounds_clear(
                         node: who.pose.frame.node,
                         at: who.pose.position,
                         thing: None,
+                        slot: None,
                     };
                     return Err(replica::edit::Refused {
                         op: Some(i),
@@ -747,6 +748,7 @@ pub fn bounds_clear(
                     node: who.pose.frame.node,
                     at: who.pose.position,
                     thing: None,
+                    slot: None,
                 };
                 return Err(replica::edit::Refused {
                     op: Some(i),

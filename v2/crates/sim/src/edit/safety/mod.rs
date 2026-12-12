@@ -694,6 +694,7 @@ impl Guard {
                 node: frame.node,
                 at,
                 thing,
+                slot: None,
             })
         };
         if frame.slot.is_some() && self.touched.contains(&frame.node) {
@@ -724,6 +725,7 @@ impl Guard {
                         node: r.floor,
                         at: r.point,
                         thing: Some((frame.node, Use::In)),
+                        slot: Some(slot),
                     });
                 }
             } else if let Some(&(patch, p)) = s.places.get(&frame.node)
@@ -738,6 +740,7 @@ impl Guard {
                         node: patch,
                         at: p,
                         thing: None,
+                        slot: None,
                     });
                 }
             }

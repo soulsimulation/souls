@@ -1282,6 +1282,8 @@ pub struct Unsafe {
     pub node: Id,
     pub at: Vec3,
     pub thing: Option<(Id, Use)>,
+    /// The slot of `thing` the body is held in, when the refusal is about that place's way out (#8000).
+    pub slot: Option<u64>,
 }
 
 /// Micrometres as metres to the centimetre.
@@ -1321,9 +1323,10 @@ impl Unsafe {
             ),
             // A body held in a place whose rise loses every exit (#8000): the place's thing is named.
             (CUTS_OFF, Some((t, _))) => format!(
-                "would leave Soul {soul} no way out of its place in {}, at {place}; fix: keep the ground round that \
-                 place's stand point clear, and the step to it, or make the edit once the Soul has left",
-                show(t)
+                "would leave Soul {soul} no way out of its place in {}{}, at {place}; fix: keep the ground round \
+                 that place's stand point clear, and the step to it, or make the edit once the Soul has left",
+                show(t),
+                self.slot.map(|n| format!(", slot {n}")).unwrap_or_default()
             ),
             _ => format!(
                 "would leave Soul {soul} no way out, on {place}; fix: keep a way from there to the open ground \
