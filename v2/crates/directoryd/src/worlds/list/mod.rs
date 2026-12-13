@@ -89,6 +89,8 @@ pub const WELCOME_MOST: usize = 500;
 pub const SOULS_EVERY: u64 = 30;
 /// A world's `health.json` written longer ago than this, in seconds, gives no Souls (rule 9).
 pub const SOULS_FRESH: u64 = 120;
+/// The most name records one request reads at once (#8068): a creator's worlds' records are read side by side.
+pub const READ_TOGETHER: usize = 16;
 
 /// A file as the list's picture (rule 7): G6's check with the picture's limits, then the hold point; the stripped
 /// bytes as a `data:` URL, or the refusal's name.
@@ -279,6 +281,11 @@ pub struct Worlds<S: Store> {
     handoffs: Mutex<()>,
     /// The cached copy of [`KEY`]: its version and rows (rule 1).
     cache: Mutex<Option<(String, Vec<Json>)>>,
+    /// The name records read, by world name (#8068). A record is written once and never changed, and is removed only
+    /// after its row (rule 10, which drops it here too), so one kept here is used for a row of its own
+    /// lineage without reading it again; a row of another lineage (the name taken again) reads it again. A record changed
+    /// by hand in the store is seen after the directory restarts.
+    records: Mutex<BTreeMap<String, NameRecord>>,
     pub templates: BTreeMap<String, Template>,
     pub limits: Limits,
     /// Rule 4: accounts no limit applies to ([`SITE_OWNERS_ENV`]).
@@ -345,6 +352,7 @@ impl<S: Store> Worlds<S> {
             inner: Mutex::new(Inner { dir }),
             handoffs: Mutex::new(()),
             cache: Mutex::new(None),
+            records: Mutex::new(BTreeMap::new()),
             templates,
             limits: Limits::default(),
             site_owners: Default::default(),
@@ -427,7 +435,10 @@ impl<S: Store> Worlds<S> {
 
     /// The lineages (hex) of the worlds whose current creator is `creator`, unlisted and fenced ones too: the worlds a
     /// creator grant's prayers and view token cover (G11, #3335). A world with a handoff pending has no creator.
-    pub fn created_by(&self, creator: Id) -> R<Vec<String>> {
+    pub fn created_by(&self, creator: Id) -> R<Vec<String>>
+    where
+        S: Sync,
+    {
         self.created_by_each(&[creator])?
             .remove(&creator)
             .unwrap_or(Ok(Vec::new()))
@@ -436,22 +447,33 @@ impl<S: Store> Worlds<S> {
     /// [`Worlds::created_by`] for each of `creators`, from one read of the list (#7591: a view token for an account
     /// with several creator grants read it once a grant), outside the list's lock. A world whose ownership cannot be
     /// read (a torn or bad row) is that creator's refusal alone: every other creator's worlds are still answered.
-    pub fn created_by_each(&self, creators: &[Id]) -> R<BTreeMap<Id, R<Vec<String>>>> {
+    ///
+    /// Their worlds' name records are read side by side, and kept here (#8068: read one after another,
+    /// ten worlds made a view token take a bucket read each, 1.5 s).
+    pub fn created_by_each(&self, creators: &[Id]) -> R<BTreeMap<Id, R<Vec<String>>>>
+    where
+        S: Sync,
+    {
         let (_, rows) = read_rows(&self.reads)?;
         let mut out: BTreeMap<Id, R<Vec<String>>> =
             creators.iter().map(|c| (*c, Ok(Vec::new()))).collect();
         // Only a row that names one of them and has no handoff pending can have it as its current creator, so only
         // those rows' name records are read (#7586: one bucket read a world on the list made a view token take
         // seconds).
-        for row in rows.iter().filter(|r| r.get(handoff::PENDING).is_none()) {
-            let Some(creator) = row_creator(row).and_then(crate::accounts::principal_from_text)
-            else {
-                continue;
-            };
+        let theirs: Vec<(Id, &Json)> = rows
+            .iter()
+            .filter(|r| r.get(handoff::PENDING).is_none())
+            .filter_map(|r| {
+                let creator = row_creator(r).and_then(crate::accounts::principal_from_text)?;
+                out.contains_key(&creator).then_some((creator, r))
+            })
+            .collect();
+        self.read_records(theirs.iter().map(|(_, r)| *r));
+        for (creator, row) in theirs {
             let Some(Ok(worlds)) = out.get_mut(&creator) else {
                 continue;
             };
-            match handoff::ownership(&self.reads, row) {
+            match self.ownership_kept(row) {
                 Ok(owner) if owner.creator == Some(creator) => worlds.push(to_hex(&owner.lineage)),
                 Ok(_) => {}
                 Err(e) => {
@@ -460,6 +482,73 @@ impl<S: Store> Worlds<S> {
             }
         }
         Ok(out)
+    }
+
+    /// [`handoff::ownership`] of `row`, from the name record kept here when it is the record of the row's own lineage,
+    /// otherwise read and kept (#8068).
+    fn ownership_kept(&self, row: &Json) -> R<handoff::Ownership> {
+        let name = row.get("name").and_then(Json::as_str);
+        let lineage = row.get("lineage").and_then(Json::as_str);
+        let kept = name.and_then(|n| {
+            let records = self.records.lock().unwrap_or_else(|e| e.into_inner());
+            records
+                .get(n)
+                .filter(|r| Some(to_hex(&r.lineage).as_str()) == lineage)
+                .cloned()
+        });
+        let record = match (kept, name) {
+            (Some(r), _) => r,
+            (None, Some(n)) => {
+                let r = handoff::record(&self.reads, n)?;
+                self.records
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(n.to_owned(), r.clone());
+                r
+            }
+            (None, None) => return handoff::ownership(&self.reads, row),
+        };
+        handoff::ownership_of(&record, row)
+    }
+
+    /// Reads the name records of `rows`' worlds not kept here yet, at most [`READ_TOGETHER`] at once, and keeps them
+    /// (#8068). A record that cannot be read is not kept: [`Worlds::ownership_kept`] reads it again and answers its
+    /// refusal.
+    fn read_records<'a>(&self, rows: impl Iterator<Item = &'a Json>)
+    where
+        S: Sync,
+    {
+        let names: Vec<&str> = {
+            let records = self.records.lock().unwrap_or_else(|e| e.into_inner());
+            rows.filter_map(|r| {
+                let name = r.get("name").and_then(Json::as_str)?;
+                let lineage = r.get("lineage").and_then(Json::as_str);
+                let kept = records
+                    .get(name)
+                    .is_some_and(|k| Some(to_hex(&k.lineage).as_str()) == lineage);
+                (!kept).then_some(name)
+            })
+            .collect()
+        };
+        let lanes = names.len().min(READ_TOGETHER);
+        if lanes < 2 {
+            return;
+        }
+        let (store, records, names) = (&self.reads, &self.records, &names);
+        std::thread::scope(|scope| {
+            for lane in 0..lanes {
+                scope.spawn(move || {
+                    for name in names.iter().skip(lane).step_by(lanes) {
+                        if let Ok(r) = handoff::record(store, name) {
+                            records
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert((*name).to_owned(), r);
+                        }
+                    }
+                });
+            }
+        });
     }
 
     /// The rows of the worlds `creator` made and still holds, unlisted ones too, as the list shows a row, archived and
@@ -473,8 +562,7 @@ impl<S: Store> Worlds<S> {
             r.get(handoff::PENDING).is_none()
                 && row_creator(r).and_then(crate::accounts::principal_from_text) == Some(creator)
         }) {
-            if handoff::ownership(&self.reads, &row)?.creator == Some(creator)
-                && archive::active(&row).is_ok()
+            if self.ownership_kept(&row)?.creator == Some(creator) && archive::active(&row).is_ok()
             {
                 handoff::public_row(&mut row);
                 out.push(row);
@@ -673,6 +761,10 @@ impl<S: Store> Worlds<S> {
             && NameRecord::read(&o.bytes).is_ok_and(|n| n.lineage == lineage)
         {
             inner.dir.store.delete(&NameRecord::key(name))?;
+            self.records
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(name);
         }
         Ok(true)
     }
@@ -698,7 +790,7 @@ impl<S: Store> Worlds<S> {
             let shown = r.get("unlisted") != Some(&Json::Bool(true))
                 || viewer.is_some_and(|v| {
                     row_creator(&r).and_then(crate::accounts::principal_from_text) == Some(v)
-                        && handoff::ownership(&self.reads, &r).is_ok_and(|o| o.creator == Some(v))
+                        && self.ownership_kept(&r).is_ok_and(|o| o.creator == Some(v))
                 });
             if shown {
                 kept.push(r);
@@ -1141,11 +1233,11 @@ fn read_rows<S: Store>(store: &S) -> R<(String, Vec<Json>)> {
     match store.get(KEY)? {
         None => Ok((String::new(), Vec::new())),
         Some(o) => {
-            let v: Json = serde_json::from_slice(&o.bytes)
+            let mut v: Json = serde_json::from_slice(&o.bytes)
                 .or_else(|e| refuse("list-not-a-list", e.to_string()))?;
-            match v.get("worlds").and_then(Json::as_array) {
-                Some(rows) => Ok((o.etag, rows.clone())),
-                None => refuse("list-not-a-list", KEY),
+            match v.get_mut("worlds").map(Json::take) {
+                Some(Json::Array(rows)) => Ok((o.etag, rows)),
+                _ => refuse("list-not-a-list", KEY),
             }
         }
     }

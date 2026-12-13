@@ -36,7 +36,7 @@ const NOT_FRAGMENTS = new Set(['README.md', '_template.md']);
 export const HEADER = '# Changelog\n\nUser-facing changes to Souls, newest first. Each release is compiled from `changes/` fragments.\n' +
   '\nSouls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept for the first stable release. On\n' +
   '2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is\n' +
-  '0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.\n';
+  '0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.\n';
 
 export function parseFragment(name, text) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(text);
@@ -116,7 +116,7 @@ export function prNumbersInRange(range, { root, git = (args) => execFileSync('gi
 }
 
 /** Title, author, body, labels and merge state for PR numbers, 50 to a `gh api graphql` call. */
-export function fetchPrs(numbers, { repo = 'soulsimulation/souls', gh = (args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 << 20 }) } = {}) {
+export function fetchPrs(numbers, { repo = 'soulsimulation/soulsimulation', gh = (args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 << 20 }) } = {}) {
   const [owner, name] = repo.split('/'), out = [];
   for (let i = 0; i < numbers.length; i += 50) {
     const part = numbers.slice(i, i + 50);

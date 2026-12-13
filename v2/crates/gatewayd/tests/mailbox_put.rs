@@ -2,6 +2,10 @@
 //! (`put <grant>\n<words>`); once the directory took it, the gateway reads the open messages again then, not at its
 //! next [`mailbox::POLL`], so the agent's socket is given it within milliseconds. In-process gateway, a stand-in world
 //! that answers nothing, a stand-in directory that holds the one message put.
+//!
+//! And the open messages are read only while an agent's socket is signed in here: with none, nobody is given what a
+//! read finds, so a gateway with no agent reads nothing (production ran 17 gateways, most with no agent, each reading
+//! every second). An agent signing in is read for at once.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -38,8 +42,8 @@ async fn silent_world(listener: UnixListener) {
     }
 }
 
-async fn start(tokens: Tokens) -> (Arc<Gateway>, String) {
-    let path = std::env::temp_dir().join(format!("gw-7156-put-{}.sock", std::process::id()));
+async fn start(tokens: Tokens, name: &str) -> (Arc<Gateway>, String) {
+    let path = std::env::temp_dir().join(format!("gw-{name}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     tokio::spawn(silent_world(UnixListener::bind(&path).unwrap()));
     let log: Log = Arc::new(|_: &str| {});
@@ -159,7 +163,7 @@ async fn a7156_a_pages_message_reaches_the_agent_without_waiting_for_the_next_re
     let mut tokens = Tokens::default();
     let agent = Token::issue(soul(1)).unwrap();
     tokens.add(soul(1), agent.hash());
-    let (gw, url) = start(tokens).await;
+    let (gw, url) = start(tokens, "7156-put").await;
     let _ = gw.view_key.set(ViewKey::new(KEY));
     let (addr, held) = directory(soul(1)).await;
     let _ = gw.mailbox.set(mailbox::Mailbox {
@@ -201,5 +205,58 @@ async fn a7156_a_pages_message_reaches_the_agent_without_waiting_for_the_next_re
     );
     println!(
         "#7156: the agent was given the page's message {waited:?} after the directory took it"
+    );
+}
+
+#[tokio::test]
+async fn the_open_messages_are_read_only_while_an_agent_is_signed_in() {
+    let mut tokens = Tokens::default();
+    let agent = Token::issue(soul(2)).unwrap();
+    tokens.add(soul(2), agent.hash());
+    let (gw, url) = start(tokens, "mailbox-poll").await;
+    let (addr, held) = directory(soul(2)).await;
+    let _ = gw.mailbox.set(mailbox::Mailbox {
+        addr,
+        key: "k".into(),
+    });
+    tokio::spawn(mailbox::run(gw.clone()));
+    let seen = |held: &Arc<Mutex<Held>>| held.lock().unwrap().reads.len();
+
+    // No agent signed in: two whole POLLs pass with no read.
+    tokio::time::sleep(mailbox::POLL * 2 + Duration::from_millis(200)).await;
+    assert_eq!(
+        seen(&held),
+        0,
+        "the gateway read the open messages with no agent signed in to give them to"
+    );
+
+    // An agent signs in: it is read for at once, not at the next POLL, and then every POLL.
+    let signed_in = Instant::now();
+    let ws = connect(&url, agent.reveal()).await;
+    while seen(&held) == 0 && signed_in.elapsed() < mailbox::POLL * 3 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let first = held.lock().unwrap().reads.first().copied();
+    let waited = first.map(|at| at.saturating_duration_since(signed_in));
+    assert!(
+        waited.is_some_and(|w| w < mailbox::POLL / 2),
+        "the first read came {waited:?} after the agent signed in"
+    );
+    tokio::time::sleep(mailbox::POLL * 2 + Duration::from_millis(200)).await;
+    assert!(seen(&held) >= 3, "reads every POLL while the agent is here");
+
+    // The agent goes: the reads stop (at most the one already under way finishes).
+    drop(ws);
+    let gone = Instant::now();
+    while gw.agents_signed_in() && gone.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(!gw.agents_signed_in(), "the agent's socket was let go");
+    let after = seen(&held);
+    tokio::time::sleep(mailbox::POLL * 2 + Duration::from_millis(200)).await;
+    assert!(
+        seen(&held) <= after + 1,
+        "{} reads after the last agent went",
+        seen(&held) - after
     );
 }

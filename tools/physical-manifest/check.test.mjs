@@ -22,11 +22,13 @@ test('a missing source, an unknown asset id or a row without an owner is reporte
   const m = manifest();
   m.native[0].source = ['mars/viewer/engine/carry/no-such-file.ts'];
   m.assets[0].native = ['upright-99ft'];
-  delete m.server[0].pc;
+  delete m.native[0].pc;
+  m.provenance.inTreeResearch.push('docs/design/no-such-research.md');
   const errors = check(m, facts);
   assert.ok(errors.some((e) => e.includes('no-such-file.ts does not exist')), errors.join('\n'));
   assert.ok(errors.some((e) => e.includes('upright-99ft does not exist')), errors.join('\n'));
   assert.ok(errors.some((e) => e.includes('names neither a PC issue')), errors.join('\n'));
+  assert.ok(errors.includes('research source docs/design/no-such-research.md does not exist'), errors.join('\n'));
 });
 
 test('pins fail closed: a bogus baseline or pin, or a missing-source ref that is in fact here, is reported', () => {

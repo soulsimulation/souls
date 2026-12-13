@@ -10,7 +10,7 @@ repository. The [coordinator contract](development-coordinator.md) defines intak
 - **An issue records a claim.** Before starting, an agent assigns the issue to itself (or to the person running it) and adds
   the `agent:claimed` label. Record the active worker/session and scope in a comment. Nobody else starts on a claimed issue;
   confirm the outgoing writer has stopped before takeover. A label is not an atomic filesystem lock. Under the plan
-  ([#6385](https://github.com/soulsimulation/souls/issues/6385)) a lane takes the task its coordinator gives it:
+  ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) a lane takes the task its coordinator gives it:
   the next unchecked one of its lane tracker. Outside the plan, pick from issues labelled `agent:ready`. Unclaim
   (remove the label, unassign) when you stop without a PR.
 - **One branch per issue:** `agent/<issue>-<slug>`, for example `agent/412-reading-seat`, cut from the current
@@ -99,9 +99,6 @@ The strict steps:
    - **T3** requires coordinator sign-off after the repo steward posts the bar at the current head, except for
      the maintainer-reserved decisions below.
    - **T4 and maintainer-reserved decisions** require Gene's approval.
-   - A change that touches only test files under `apps/server/src/edge*` (plus docs or a fragment) computes T1, not
-     T3 (PROOF-POLICY.yml `when: tests-only`), so it lands on green; its review checks that no assertion was dropped
-     or loosened and no `skip`/`todo` was added.
 
    Since 0.132 no check asks for a sign-off: `proof-ok` always passes (`.github/workflows/proof-check.yml`), and the
    approval matrix below is what the coordinator applies. Before 0.132 the maintainer gate lived in the required

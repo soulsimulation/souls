@@ -4,10 +4,10 @@ description: The rules for using Souls and what Souls does with your data, on on
 audience: humans
 updated: 2026-11-19
 sources:
-  - apps/server/src/auth.ts
-  - apps/server/src/accounts/routes.ts
-  - apps/server/src/soul-profile.ts
-  - apps/server/src/address-key.ts
+  - v2/crates/directoryd/src/accounts/serve.rs
+  - v2/crates/directoryd/src/accounts/store.rs
+  - v2/crates/directoryd/src/pairing/account.rs
+  - tools/world-launcher/address-key.mjs
   - apps/web/src/visitor-counts.ts
   - tools/world-launcher/soul/eden.mjs
 generated: false

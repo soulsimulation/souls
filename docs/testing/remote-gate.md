@@ -198,7 +198,6 @@ the cached baseline.
 
 | Changed path | Steps |
 | --- | --- |
-| `apps/server/` | V1, V3-packages, V3-walk, V5, V6 |
 | `apps/web/` | V1, V2, V3-bundle, V4 |
 | `packages/` | V1, V3-packages, V3-mars-engine, V3-walk, V5 |
 | `tools/world-launcher/` | V3-launcher-unit, V6 |

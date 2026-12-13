@@ -38,10 +38,6 @@ fix.**
   trouble that lasts is told within about 20 minutes, not two. A late message beats none. A small machine of our own
   can take the job over later with the same command (`--every 60` keeps it running).
 
-  ```text
-  node v2/tools/ops/watch/watch.mjs --instances v2/tools/ops/watch/instances.production.json --state state.json --sink github-issue --world-list https://soul.game/__sim/worlds.json
-  ```
-
   **It needs no secret set by hand (#5640).** The look's token: the repository secret `WATCH_TOKEN` when the owner has
   set one; else the job, which runs in the `production` environment for its deploy key (as `offsite-backup.yml`
   does), reads `WATCH_TOKEN` from the host's `/etc/souls/watch.env` (the file `souls-watch-look.service` reads) at
@@ -161,7 +157,8 @@ Each run looks three times, 10 s apart. A check failing on all three looks is do
 anything else keeps what it was. So:
 
 - an unplanned restart is told by the next run, or the one after that when it waits for `restarting`;
-- trouble that lasts is told within two minutes (a run each minute, about 30 s a run), and so is its end;
+- the next scheduled run that observes lasting trouble or recovery on all three looks reports it. Delivery also
+  depends on when GitHub starts the run;
 - a deploy's restart heals inside 20 s and is told nothing; a planned stop and a sleeping world are healthy;
 - one message per change: a run's new troubles in one message, its recoveries in another, nothing while a check
   stays down. A message that fails to send is sent again on the next run.
@@ -184,76 +181,16 @@ anything else keeps what it was. So:
   environment.
 - `--sink file:<path>`: one JSON line per message, for tests.
 
-Before it is relied on, the owner's checklist: where alerts go, and one test that a message reaches a person (stop a
-test world's look server for two minutes and see the message arrive, then its recovery).
+## Setting up the look and delivery
 
-## Installing it on production
+On a new host, the release owner provides `/etc/souls/watch.env` with a generated `WATCH_TOKEN`, readable only
+by root. The release installs and starts `souls-watch-look.service` on hosts with that file. The unit reads the
+token from the file. Enable the unit at boot on the host. The checked-in front-door configuration routes
+`/ops/watch` to the look.
 
-Run as the release owner, from the operator's machine, once the release carrying #5490 is on the production host
-(`/srv/sim-worlds/production` holds `v2/tools/ops/watch/`). `PROD` and `WATCHER` are the ssh targets of the production
-host and of a watcher's machine, when one is used instead of the workflow; set them in your shell first. Nothing
-here restarts a world.
-
-1. The look on production: a token, its files in `/usr/local/lib/souls/watch` (`install.sh watch`: the souls user
-   cannot read the production checkout, so the unit runs this copy) and its unit (`v2/tools/ops/units/souls-watch-look.service`,
-   as the `souls` user: it reads the worlds root, writes `watcher.json` there and reads the cgroup files), started now
-   and at boot. Port 8091 must be free (`ss -ltn 'sport = :8091'`). From then on each release's move refreshes the
-   files and the unit (`release.sh` `watch.tar`, on a machine with `/etc/souls/watch.env`), restarts the look once and
-   wants `401` from it without the token, else puts the previous ones back and stops (`release.watch-unhealthy`).
-
-   ```bash
-   ssh "$PROD" 'set -e; umask 077; [ -s /etc/souls/watch.env ] || echo "WATCH_TOKEN=$(openssl rand -hex 24)" > /etc/souls/watch.env
-   umask 022; P=/srv/sim-worlds/production/v2/tools/ops
-   bash $P/install.sh watch /usr/local/lib/souls/watch
-   install -m 644 $P/units/souls-watch-look.service /etc/systemd/system/souls-watch-look.service
-   systemctl daemon-reload; systemctl enable --now souls-watch-look; sleep 2; . /etc/souls/watch.env
-   ss -ltn "sport = :8091" | grep -q LISTEN && echo "look listening on 8091"'
-   ```
-
-2. The route, `/ops/watch` to that look, added to the live front door before its last `handle {` (the lines are
-   taken from `v2/tools/ops/proxy/soul-game-moved.caddy`): once only, the file kept as `/etc/caddy/soul-game.caddy.before-watch`,
-   and put back if Caddy refuses it.
-
-   ```bash
-   ssh "$PROD" 'F=/etc/caddy/sites/soul-game.caddy; set -e
-   grep -q "handle /ops/watch" "$F" || { cp -a "$F" /etc/caddy/soul-game.caddy.before-watch
-     node -e '\''const fs=require("fs"),[f,src]=process.argv.slice(1),s=fs.readFileSync(f,"utf8"),a="\n  handle {\n",b=fs.readFileSync(src,"utf8").match(/\n  handle \/ops\/watch \{\n[^}]*\}/);if(!b||s.split(a).length!==2)throw Error("expected one catch-all handle, and the watch block in "+src);fs.writeFileSync(f,s.replace(a,b[0]+a))'\'' "$F" /srv/sim-worlds/production/v2/tools/ops/proxy/soul-game-moved.caddy; }
-   if caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then systemctl reload caddy; else cp -a /etc/caddy/soul-game.caddy.before-watch "$F"; echo "refused: file put back"; exit 1; fi
-   . /etc/souls/watch.env; curl -s -o /dev/null -w "soul.game/ops/watch %{http_code}" -H "Authorization: Bearer $WATCH_TOKEN" https://soul.game/ops/watch; echo
-   curl -s -o /dev/null -w "without the token %{http_code}" https://soul.game/ops/watch; echo'
-   ```
-
-   Expected: `200`, then `401`.
-
-3. The watcher. Its home is the scheduled workflow (above): it reads the token from step 1's file and posts to the
-   issue, so nothing is to be added; send the test message. Only when a machine of our own takes the job over, on `$WATCHER`, each minute: a checkout of this repository, the look's token copied across without
-   being printed, and the Discord channel's webhook in `~/.config/notify/webhooks/souls.url` (one line, mode 600,
-   put there by the owner). The watcher asks over IPv4 first: the watcher's machine had no working IPv6 route on 29 Nov,
-   and a look tried over it timed out (a false `unreachable`). Node 20 or later.
-
-   ```bash
-   ssh "$WATCHER" 'set -e; [ -d ~/.souls-watch ] || git clone -q --depth 1 https://github.com/soulsimulation/souls ~/.souls-watch; mkdir -p ~/.config/souls-watch; chmod 700 ~/.config/souls-watch
-   cat > ~/.config/souls-watch/instances.json <<JSON
-   {"instances": [{"name": "production", "url": "https://soul.game/ops/watch", "token_env": "WATCH_TOKEN"}]}
-   JSON
-   chmod 600 ~/.config/souls-watch/instances.json'
-   ssh "$PROD" 'cat /etc/souls/watch.env' | ssh "$WATCHER" 'umask 077; cat > ~/.config/souls-watch/env'
-   ssh "$WATCHER" 'cd ~/.souls-watch && set -a && . ~/.config/souls-watch/env && set +a && node --dns-result-order=ipv4first v2/tools/ops/watch/watch.mjs --instances ~/.config/souls-watch/instances.json --state ~/.config/souls-watch/dry-state.json --sink dry'
-   ssh "$WATCHER" '(crontab -l 2>/dev/null | grep -v souls-watch; echo "17 * * * * cd \$HOME/.souls-watch && git pull -q --ff-only"; echo "* * * * * cd \$HOME/.souls-watch && set -a; . \$HOME/.config/souls-watch/env; set +a; DISCORD_WEBHOOK_FILE=\$HOME/.config/notify/webhooks/souls.url node --dns-result-order=ipv4first v2/tools/ops/watch/watch.mjs --instances \$HOME/.config/souls-watch/instances.json --state \$HOME/.config/souls-watch/state.json --sink discord-webhook >> \$HOME/.config/souls-watch/watch.log 2>&1") | crontab -'
-   ```
-
-   The dry run prints one line (`{"at":...,"looks":3,"down":0,"sent":0}` on a healthy machine) and no message.
-
-4. One real message: a run with the memory threshold lowered below what the machine holds now, on its own state
-   file, so it says `memory` and then, put back at 85 %, its recovery; both arrive in the channel.
-
-   ```bash
-   ssh "$WATCHER" 'cd ~/.souls-watch && set -a && . ~/.config/souls-watch/env && set +a && export DISCORD_WEBHOOK_FILE=~/.config/notify/webhooks/souls.url
-   for pct in 10 85; do node --dns-result-order=ipv4first v2/tools/ops/watch/watch.mjs --instances ~/.config/souls-watch/instances.json --state ~/.config/souls-watch/drill-state.json --sink discord-webhook --memory-pct $pct; done; rm -f ~/.config/souls-watch/drill-state.json'
-   ```
-
-   Undo: `crontab -e` on `$WATCHER` (the souls-watch line); on production `systemctl disable --now souls-watch-look`
-   and `cp -a /etc/caddy/soul-game.caddy.before-watch /etc/caddy/sites/soul-game.caddy && systemctl reload caddy`.
+Use the scheduled workflow's test mode to verify delivery. Check that the test message reaches the configured
+Discord channel or the **Souls watcher** issue. The local proof run below exercises the alert and recovery
+sequence with stand-in worlds.
 
 ## Seeing the watcher itself
 

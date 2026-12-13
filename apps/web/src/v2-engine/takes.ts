@@ -12,7 +12,7 @@ import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-vi
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
-import { climbingAt, holdLineAt, type HoldClimb } from './take-holds.ts';
+import { holdLineAt, onLineAt, type HoldClimb } from './take-holds.ts';
 
 /** Seconds a tick, as the old engine's takes. */
 export const DT = 0.05;
@@ -280,9 +280,12 @@ const gliding = (glides: readonly [number, number][], t: number) => glides.some(
 /** Whether the step between samples at times a and b is a glide's (its middle inside one). */
 const glided = (glides: readonly [number, number][], a: number, b: number) => gliding(glides, (a + b) / 2);
 
-/** The activity the body is drawn with at world time t, by `chunkOf`'s rule: walking, its seat's posture (sit, lie,
- *  ride), the pose of the gesture playing (dance, read, jumping-jacks, …), else idle. */
+/** The activity the body is drawn with at world time t, by `chunkOf`'s rule: climbing on a line of holds (or up it,
+ *  holding on), walking, its seat's posture (sit, lie, ride), the pose of the gesture playing (dance, read, jumping-jacks, …), else idle. */
 export function activityAt(b: Body, t: number): string {
+  // #8013: on a line of holds, or up it holding on, the body climbs (what the card says is the climb's word)
+  const line = onLineAt(b.holdClimbs, t);
+  if (line) return line.up ? 'climb-up' : 'climb-down';
   if (motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).speed >= WALKING) return 'walk';
   const posture = postureOf(seatNow(b, t)), gesture = gestureNow(b.gestures, t)?.activity;
   return posture === 'sit' ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture ?? gesture ?? 'idle';
@@ -506,7 +509,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // no seat clip plays over the climb
       const holdLine = holdLineAt(b.holdClimbs, t), nextLine = holdLine ? JSON.stringify(holdLine) : null;
       if (k < ticks && nextLine !== (holdKey ?? null) && (holdLine !== null || holdKey !== undefined)) { changes.push([k, b.entity, 'holdLine', holdLine]); holdKey = nextLine ?? undefined; }
-      const onHolds = climbingAt(b.holdClimbs, t);
+      // #8013: on the holds, and up the line holding on once climbed: the climb's activity, never its place's posture
+      const onHolds = onLineAt(b.holdClimbs, t);
       // P5d D1b: the sit or rise being drawn, so the page plays its clip over the world's record (take-replay.ts)
       const move = holdLine ? null : seatMoveRec(b.seatMoves, t), nextMove = JSON.stringify(move);
       if (k < ticks && nextMove !== seatMoveKey && (move !== null || seatMoveKey !== undefined)) { changes.push([k, b.entity, 'seatMove', move]); seatMoveKey = nextMove; }

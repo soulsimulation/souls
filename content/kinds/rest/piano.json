@@ -44,6 +44,33 @@
         {"change":"set","field":"music","to":"sad","event":"played_sad"}
       ]
     },
+    "play_on": {
+      "who": {"link":"player"},
+      "starts": "act",
+      "needs": [{"need":"linked","link":"player","end":"actor","says":"not_playing"}],
+      "steps": [],
+      "effects": [
+        {"change":"set","field":"music","to":"calm","event":"played_calm"}
+      ]
+    },
+    "play_on_happy": {
+      "who": {"link":"player"},
+      "starts": "act",
+      "needs": [{"need":"linked","link":"player","end":"actor","says":"not_playing"}],
+      "steps": [],
+      "effects": [
+        {"change":"set","field":"music","to":"happy","event":"played_happy"}
+      ]
+    },
+    "play_on_sad": {
+      "who": {"link":"player"},
+      "starts": "act",
+      "needs": [{"need":"linked","link":"player","end":"actor","says":"not_playing"}],
+      "steps": [],
+      "effects": [
+        {"change":"set","field":"music","to":"sad","event":"played_sad"}
+      ]
+    },
     "play_primo": {
       "who": "anyone",
       "starts": "act",
@@ -139,10 +166,12 @@
     "instrument": "instrument",
     "keys": "keys",
     "howto_play": "Play it (a tune by mood: play, play_happy or play_sad), then stop.",
+    "not_playing": "You are not playing it: sit at it to play first (play, or join a part of a duet).",
+    "howto_play_on": "Seated at it as a player, alone or in a duet: play on from your seat (play_on, play_on_happy or play_on_sad) to start the tune again or change its mood.",
     "howto_duet": "Play a duet: one Soul takes the treble (play_primo), another the bass (play_secondo); each leaves by its own part (leave_primo, leave_secondo).",
     "upright_piano": "upright piano",
     "keyboard": "keyboard"
   },
   "card": { "text": "card", "category": "instrument", "synonyms": ["upright_piano"], "parts": [{ "name": "keys", "aka": ["keyboard"], "at": "keys" }] },
-  "howtos": {"play":{"text":"howto_play","steps":[{"form":"play_sad"},{"form":"stop"}]},"duet":{"text":"howto_duet","steps":[{"form":"play_primo"},{"form":"leave_primo"}]}}
+  "howtos": {"play":{"text":"howto_play","steps":[{"form":"play_sad"},{"form":"stop"}]},"play_on":{"text":"howto_play_on","steps":[{"form":"play_primo"},{"form":"play_on_sad"},{"form":"leave_primo"}]},"duet":{"text":"howto_duet","steps":[{"form":"play_primo"},{"form":"leave_primo"}]}}
 }

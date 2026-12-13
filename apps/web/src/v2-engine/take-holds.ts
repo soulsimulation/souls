@@ -71,3 +71,13 @@ export function climbingAt(climbs: readonly HoldClimb[] | undefined, t: number):
   const legs = c.contacts.filter((x) => /(^|[:-])(leg|foot)/.test(x.limb));
   return { up: legs.at(-1)?.hold === c.line.length - 1 };
 }
+
+/** Whether the body is on a line it climbed at world µs t (#8013): on its holds ([`climbingAt`]), or up it after its
+ *  last contact with a hand still holding (a body standing at the top holding on). What the page calls what it does
+ *  there is the climb's word, never the posture of the place the line leads to. */
+export function onLineAt(climbs: readonly HoldClimb[] | undefined, t: number): { up: boolean } | null {
+  const now = climbingAt(climbs, t);
+  if (now) return now;
+  const held = holdLineAt(climbs, t);
+  return held?.keep && t > held.to ? { up: true } : null;
+}

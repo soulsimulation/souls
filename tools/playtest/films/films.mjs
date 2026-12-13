@@ -1,33 +1,38 @@
 #!/usr/bin/env node
-// Films of Souls building together on a real site, shot live: the owner (a Playwright Chromium profile signed in to the
-// site) makes or re-opens a world from the Mars camp template, the creator pairs, six agent folders pair and join their
-// Souls (Ada, Bo, Cy, Di, Ed, Fay), and the scenes run one after another, every step one Soul's own command. For each
-// scene five live cameras on the camera host (cams.sh) record the yard from before the first step to after the last;
-// then post.sh makes their mp4s and film.sh cuts the film from the run's step log (plan.mjs, cut.mjs, specs/).
-//   node tools/playtest/films/films.mjs --dir <dir> --profile <profile> [--site https://soul.game] [--name "Mars Lab"]
+// Films of Souls building together on a real site, shot live: the owner (the marked test person, signed in by a one-time
+// ticket, #8027) makes or re-opens a world from the Mars camp template, the creator pairs, six agent folders pair and
+// join their Souls (Ada, Bo, Cy, Di, Ed, Fay), and the scenes run one after another, every step one Soul's own command.
+// For each scene five live cameras on the camera host (cams.sh) record the yard from before the first step to after the
+// last; then post.sh makes their mp4s and film.sh cuts the film from the run's step log (plan.mjs, cut.mjs, specs/).
+//   node tools/playtest/films/films.mjs --dir <dir> [--site https://soul.game] [--name "Mars Lab"]
 //        [--scenes racks4,shade,loading,racks6] [--slug <world> --key <create key>] [--agents host] [--front-only]
 //        [--tag <agents' prefix>] [--scene-tag <takes' prefix>] [--free-shade who:crew,...] [--staged6] [--no-creator]
 //        [--generator-first] [--six-tall-only] [--no-cams] [--local]   (--local: the prod-like local stack, test owner)
-// The camera host: FILM_SSH (default ssh) runs a command there, FILM_HOST its host argument when set; FILM_DIR (default
-// souls-films, under its home) holds cam.mjs, cams.sh, post.sh and cut.mjs; FILM_NODE (default node, Node >= 22.18) runs
-// the agents' clients there with --agents host. See README.md.
+// Sign-in: the ticket's key (CLERK_SECRET_KEY, SIM_FIRST_DAY_USER) lives in GitHub's production environment only, so a
+// shoot on a real site is a dispatch of the first-day workflow (`gh workflow run first-day.yml --ref main -f what=film`);
+// nothing ever waits for a person to sign in, and run by hand without the key it stops at once. See README.md.
+// The camera host: FILM_SSH (default ssh) runs a command there, FILM_HOST its host argument when set; FILM_SSH=local runs
+// the cameras on this machine (the workflow's GPU runner). FILM_DIR (default souls-films, under its home) holds cam.mjs,
+// cams.sh, post.sh and cut.mjs; FILM_NODE (default node, Node >= 22.18) runs the agents' clients there with --agents host.
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { browserOwner, creatorSeat, newWorld, soulSeat, testOwner } from '../rack-bay/staged.mjs';
+import { creatorSeat, newWorld, soulSeat, testOwner, ticketOwner } from '../rack-bay/staged.mjs';
 import { AT, AT_LIVE, buildAndTakeDown, findIds, runner, stageLive } from '../rack-bay/rack-bay.mjs';
 
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
-if (!opt('dir') || (!argv.includes('--local') && !opt('profile'))) { console.error('usage: films.mjs --dir <dir> --profile <signed-in profile> [options]: see the header and README.md'); process.exit(2); }
+if (!opt('dir')) { console.error('usage: films.mjs --dir <dir> [options]: see the header and README.md'); process.exit(2); }
 const dir = resolve(opt('dir')), site = opt('site', 'https://soul.game'), scenes = opt('scenes', 'racks4,shade,loading,racks6').split(',');
 mkdirSync(dir, { recursive: true });
 const t00 = Date.now(), log = (s) => console.error(`films ${((Date.now() - t00) / 1000).toFixed(0)}s: ${s}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SAT = process.env.FILM_SSH ?? 'ssh', HOST = process.env.FILM_HOST ? [process.env.FILM_HOST] : [];
 const FDIR = process.env.FILM_DIR ?? 'souls-films', FNODE = process.env.FILM_NODE ?? 'node';
-const sat = (cmd) => spawnSync(SAT, ['-o', 'BatchMode=yes', ...HOST, cmd], { encoding: 'utf8', timeout: 120_000 });
+// FILM_SSH=local: the camera host is this machine, each command run by bash here
+const onHost = (cmd, sshArgs = ['-o', 'BatchMode=yes']) => SAT === 'local' ? ['bash', ['-c', cmd]] : [SAT, [...sshArgs, ...HOST, cmd]];
+const sat = (cmd) => spawnSync(...onHost(cmd), { encoding: 'utf8', timeout: 120_000 });
 const out = { site, started: new Date(t00).toISOString(), scenes: {} };
 const save = () => writeFileSync(join(dir, 'films.json'), JSON.stringify(out, null, 1));
 
@@ -46,7 +51,7 @@ async function cameras(tag, world, [sx, sz], [bx, bz], seconds, orbitR = 13, bay
   log(`cameras ${tag}: not all started in 5 min; going on`);
   return false;
 }
-const post = (tag) => { if (argv.includes('--no-cams')) return; const p = spawn(SAT, ['-o', 'BatchMode=yes', ...HOST, `cd ${FDIR} && ./post.sh ${tag} > ${tag}/post.log 2>&1`], { detached: true, stdio: 'ignore' }); p.unref(); };
+const post = (tag) => { if (argv.includes('--no-cams')) return; const p = spawn(...onHost(`cd ${FDIR} && ./post.sh ${tag} > ${tag}/post.log 2>&1`), { detached: true, stdio: 'ignore' }); p.unref(); };
 
 /** One scene: cameras, a lead-in, the steps, a lead-out. */
 async function scene(name, world, yard, seconds, steps) {
@@ -72,13 +77,13 @@ async function scene(name, world, yard, seconds, steps) {
 }
 
 // --agents host: each agent's folder and daemon on the camera host (FILM_NODE), commands over one shared ssh connection;
-// the owner (the signed-in profile) stays here. Commands there answer in a second or two, not 5 to 8 s.
+// the owner (the ticket's signed-in page) stays here. Commands there answer in a second or two, not 5 to 8 s.
 const CM = join(REPO_ROOT, '.local', 'cm');   // a unix socket's path must stay short
 mkdirSync(CM, { recursive: true });
 const SSH = ['-o', 'BatchMode=yes', '-o', 'ControlMaster=auto', '-o', `ControlPath=${CM}/film`, '-o', 'ControlPersist=1800'];
 const q = (x) => `'${String(x).replace(/'/g, `'\\''`)}'`;
 const sshExec = (cmd, ms = 180_000) => new Promise((ok) => {
-  const p = spawn(SAT, [...SSH, ...HOST, cmd], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(...onHost(cmd, SSH), { stdio: ['ignore', 'pipe', 'pipe'] });
   let o = '', e = ''; const kill = setTimeout(() => p.kill('SIGKILL'), ms);
   p.stdout.on('data', (d) => { o += d; }); p.stderr.on('data', (d) => { e += d; });
   p.on('close', (code) => { clearTimeout(kill); ok({ out: o, err: e, code }); });
@@ -172,12 +177,12 @@ try {
     stack = await startOldPage({ template: rb.TEMPLATE, dir: join(dir, 'stack'), facts: rb.templateFacts({ template: rb.TEMPLATE, out: dir }), history: false, log });
     localGod = () => rb.pairCreator({ world: stack.world, worldDir: join(dir, 'stack', 'world'), dir });
     owner = testOwner(stack.base);
-    if (!argv.includes('--no-cams')) {
+    if (!argv.includes('--no-cams') && SAT !== 'local') {
       // the camera host's cameras reach this stack through a tunnel on the same port (the page names its own address)
       const port = new URL(stack.base).port, t = spawn(SAT, ['-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-N', '-R', `${port}:localhost:${port}`, ...HOST], { stdio: 'ignore' });
       tunnel = t; log(`tunnel ${port} to the camera host`);
     }
-  } else owner = await browserOwner(site, resolve(opt('profile')), log);
+  } else owner = await ticketOwner(site, log);
   if (stack) { out.world = stack.page; save(); log(`world ${out.world}`); god = await localGod(); }
   else {
     const c0 = Date.now();
@@ -368,4 +373,5 @@ finally {
   if (stack && !argv.includes('--keep')) await stack.stop();
   tunnel?.kill();
   log('end');
+  process.exitCode = out.failed ? 1 : 0;
 }

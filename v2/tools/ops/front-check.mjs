@@ -40,17 +40,19 @@
 //   agents   for every listed world (/__sim/worlds.json, or --worlds) each gateway path of proxy/front-paths.json, one GET:
 //            the new system's answer (X-Souls-System v2: 200, 400, 401 or 405; an unknown upload 404) passes; another
 //            answer that is not 404 world.new-engine is the launcher's relay (#6553) and passes with a line saying the
-//            front door has no line for that world; world.new-engine, a 5xx or no answer (asked again after 20 s, a
-//            world may be moving) is a PROBLEM naming the world and the path
+//            front door has no line for that world; world.new-engine, a 5xx or no answer is a PROBLEM naming the
+//            world and the path
 //   files    every name in soulClient.files of /w/<v2>/v1/config answers 200 (a HEAD), and skill.md names the
 //            version soulClient.version names
 //   poster   (asked for) --stopped, a page behind a stopped origin, shows "back in a moment" as 503 with Retry-After and
 //            no-store; an API path behind it (/v1/worlds) answers JSON naming `retry`, with Retry-After (#6848)
 // --map reaches a name at another address (a local stand-in); redirects are still checked against the names.
 // Read-only: GETs and HEADs, plus a POST to an unknown path that each older domain redirects before anything reads it.
+// A request with no HTTP response gets one more attempt after 250 ms within its 15 s budget.
 // Exit 0 on PASS (WARNING lines do not fail it).
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { readFileSync } from 'node:fs';
+import { setTimeout as pause } from 'node:timers/promises';
 import { DIRECTORY_WORLD_ROUTES } from '../../../tools/world-launcher/cutover.mjs';
 import { rows } from '../../web/src/home/list.ts';
 
@@ -65,22 +67,43 @@ const UA = 'souls-front-check';
 const FORGED = '203.0.113.77';   // a documentation address (RFC 5737): no visitor has it
 const COUNTER = 'goatcounter.com';
 
-export async function frontCheck({ public: pub = 'https://soul.game', old = ['https://sim.eden.art', 'https://souls.game'], v2, today, aliases = [], unlisted, stream, points = POINTS, stopped, map = {}, worlds, retryMs = 20_000, fetchImpl = fetch } = {}) {
-  const problems = [], seen = [], warnings = [];
+export async function frontCheck({ public: pub = 'https://soul.game', old = ['https://sim.eden.art', 'https://souls.game'], v2, today, aliases = [], unlisted, stream, points = POINTS, stopped, map = {}, worlds, retryMs = 250, fetchImpl = fetch } = {}) {
+  const problems = [], seen = [], warnings = [], requests = [];
   const bad = (point, message) => problems.push(`${point}: ${message}`);
   const warn = (point, message) => warnings.push(`${point}: ${message}`);
   const reach = (url) => { for (const [name, at] of Object.entries(map)) if (url.startsWith(name)) return at + url.slice(name.length); return url; };
-  const get = (url, init = {}) => fetchImpl(reach(url), { redirect: 'manual', signal: AbortSignal.timeout(15_000), ...init, headers: { 'user-agent': UA, ...(init.headers ?? {}) } });
+  const get = async (url, init = {}) => {
+    const signal = AbortSignal.timeout(15_000), method = init.method ?? 'GET';
+    const options = { redirect: 'manual', ...init, signal, headers: { 'user-agent': UA, ...(init.headers ?? {}) } };
+    const address = reach(url);
+    const request = { method, url, attempts: 0, status: null };
+    requests.push(request);
+    for (;;) {
+      request.attempts++;
+      try {
+        const response = await fetchImpl(address, options);
+        request.status = response.status;
+        return response;
+      } catch (error) {
+        if (request.attempts === 1 && !signal.aborted) {
+          await pause(retryMs);
+          if (!signal.aborted) continue;
+        }
+        throw new Error(`${error.message} after ${request.attempts} attempt${request.attempts === 1 ? '' : 's'}`, { cause: error });
+      }
+    }
+  };
   const page = (path) => get(pub + path, { headers: { accept: 'text/html' } });
   const system = (r) => r.headers.get('x-souls-system') ?? 'unknown';
   const json = async (url) => { const r = await get(url, { headers: { accept: 'application/json' } }); return r.ok ? r.json() : (await r.body?.cancel(), null); };
   const done = async (r) => { await r.arrayBuffer().catch(() => {}); return r; };
-  // A world can be listed and stopped for a moment during a move: a 5xx or no answer is asked once more after retryMs.
-  const settled = async (url, init) => {
-    const once = async () => { try { const r = await get(url, init); return { r, text: init?.method === 'HEAD' ? '' : await r.text() }; } catch (e) { return { error: e.message }; } };
-    let a = await once();
-    if (a.error || a.r.status >= 500) { await new Promise((ok) => setTimeout(ok, retryMs)); a = await once(); }
-    return a;
+  const withText = async (url, init) => {
+    try {
+      const r = await get(url, init);
+      return { r, text: await r.text() };
+    } catch (e) {
+      return { error: e.message };
+    }
   };
   const code = (text) => { try { const b = JSON.parse(text); return b?.code ?? b?.refused ?? null; } catch { return null; } };
 
@@ -126,7 +149,7 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       for (const d of old) {
         const wrong = []; let ours = false;
         for (const [method, path, status] of [['GET', `/w/${v2 ?? 'eden'}/?view=map&x=1`, [301, 308]], ['HEAD', '/', [301, 308]], ['POST', '/w/x/v1/front-check', [308]]]) {
-          let r; try { r = await done(await get(d + path, { method })); } catch (e) { wrong.push(`${method} ${d}${path}: ${e.message}`); continue; }
+          let r; try { r = await done(await get(d + path, { method })); } catch (e) { bad('domains', `${method} ${d}${path}: ${e.message}`); continue; }
           const loc = r.headers.get('location');
           if (r.headers.has('x-souls-redirect')) ours = true;
           seen.push(`domains: ${method} ${d}${path} -> ${r.status} ${loc ?? ''}${r.headers.has('x-souls-redirect') ? ' (our front door)' : ''}`);
@@ -257,7 +280,7 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
       for (const slug of names) {
         const relayed = new Set();
         for (const path of paths) {
-          const url = `${pub}/w/${slug}/v2/${path}`, a = await settled(url, { headers: { accept: 'application/json' } });
+          const url = `${pub}/w/${slug}/v2/${path}`, a = await withText(url, { headers: { accept: 'application/json' } });
           if (a.error) { bad('agents', `/w/${slug}/v2/${path}: no answer (${a.error})`); continue; }
           const { r, text } = a, sys = system(r), why = code(text);
           seen.push(`agents: /w/${slug}/v2/${path} -> ${r.status} ${sys}${why ? ` ${why}` : ''}`);
@@ -297,7 +320,7 @@ export async function frontCheck({ public: pub = 'https://soul.game', old = ['ht
     },
   };
   for (const p of points) { try { if (!run[p]) throw Error(`no such point (${Object.keys(run).join(', ')})`); await run[p](); } catch (e) { bad(p, e.message); } }
-  return { pass: problems.length === 0, problems, warnings, seen };
+  return { pass: problems.length === 0, problems, warnings, seen, requests };
 }
 
 if (isMain(import.meta.url)) {
@@ -307,6 +330,9 @@ if (isMain(import.meta.url)) {
   const r = await frontCheck({ public: opt('--public', 'https://soul.game'), old: list('--old') ?? ['https://sim.eden.art', 'https://souls.game'],
     v2: opt('--v2'), today: opt('--today'), aliases: pairs('--alias'), unlisted: opt('--unlisted'), stream: opt('--stream'), stopped: opt('--stopped'),
     points: list('--points') ?? POINTS, map: Object.fromEntries(pairs('--map')), worlds: list('--worlds') });
+  for (const { method, url, attempts, status } of r.requests) {
+    console.log(`  request ${method} ${url} -> ${status ?? 'no answer'} (${attempts} attempt${attempts === 1 ? '' : 's'})`);
+  }
   for (const s of r.seen) console.log(`  ${s}`);
   for (const w of r.warnings) console.log(`  WARNING ${w}`);
   for (const p of r.problems) console.log(`  PROBLEM ${p}`);
