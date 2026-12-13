@@ -523,6 +523,46 @@ impl AccountRates {
     }
 }
 
+/// A gateway's read of the open messages that found none, as its log note says it.
+const EMPTY_READ: &str = "0 open 0 answers";
+/// How often the empty reads counted are told, in seconds.
+const EMPTY_READS_TOLD: u64 = 60;
+
+/// The request log's line for each request, except a gateway's read of the open messages that found none: each
+/// gateway with an agent signed in reads every second, so those are counted, and told in one line a minute.
+#[derive(Default)]
+struct RequestLog {
+    /// Empty reads since the last line that told them, and when the first of them came (wall-clock seconds).
+    empty: u64,
+    since: Option<u64>,
+}
+
+impl RequestLog {
+    /// The line to log for a request answered `status` with `note` at `now`, or None for an empty read counted.
+    fn line(
+        &mut self,
+        method: &str,
+        path: &str,
+        status: u16,
+        note: &str,
+        now: u64,
+    ) -> Option<String> {
+        if !(method == "GET" && path == "/v1/mailbox/open" && status == 200 && note == EMPTY_READ) {
+            return Some(format!("directoryd: {method} {path} {status} {note}\n"));
+        }
+        self.empty += 1;
+        let since = *self.since.get_or_insert(now);
+        (now >= since + EMPTY_READS_TOLD).then(|| {
+            let n = std::mem::take(&mut self.empty);
+            self.since = None;
+            format!(
+                "directoryd: GET /v1/mailbox/open 200 {EMPTY_READ}, {n} times in the last {} s\n",
+                now - since
+            )
+        })
+    }
+}
+
 #[cfg(test)]
 fn handle(stream: TcpStream, app: &App) {
     handle_on(stream, app, false);
@@ -635,8 +675,15 @@ fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
         cache,
         app.origin.as_deref(),
     );
-    let line = format!("directoryd: {} {} {status} {note}\n", req.method, req.path);
-    let _ = app.log.lock().expect("the log").write_all(line.as_bytes());
+    static LOG: std::sync::OnceLock<Mutex<RequestLog>> = std::sync::OnceLock::new();
+    let line = LOG
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .line(&req.method, &req.path, status, &note, now());
+    if let Some(line) = line {
+        let _ = app.log.lock().expect("the log").write_all(line.as_bytes());
+    }
 }
 
 /// Who a request signs in as: the provider's session (`Authorization: Bearer`), or a named test person when the
@@ -2510,6 +2557,50 @@ mod serving_tests {
         assert!(
             !mailbox.contains("not-on-this-address") && !mailbox.contains("not-a-listed-machine"),
             "{mailbox}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod request_log_tests {
+    use super::*;
+
+    /// Each gateway with an agent signed in reads the open messages every second; the reads that find none are
+    /// counted and told once a minute, not logged one by one. A read that finds a message, and every other request,
+    /// is logged as before.
+    #[test]
+    fn empty_mailbox_reads_are_told_once_a_minute() {
+        let mut log = RequestLog::default();
+        let mut lines = Vec::new();
+        // 17 gateways, each reading once a second, for two minutes
+        for second in 0..120 {
+            for _ in 0..17 {
+                lines.extend(log.line("GET", "/v1/mailbox/open", 200, EMPTY_READ, 1_000 + second));
+            }
+        }
+        assert_eq!(
+            lines,
+            [format!(
+                "directoryd: GET /v1/mailbox/open 200 {EMPTY_READ}, {} times in the last 60 s\n",
+                17 * 60 + 1
+            )],
+            "one line for the first minute; the second minute is not over until a read after it"
+        );
+        assert_eq!(
+            log.line("GET", "/v1/mailbox/open", 200, "1 open 0 answers", 1_120)
+                .as_deref(),
+            Some("directoryd: GET /v1/mailbox/open 200 1 open 0 answers\n"),
+            "a read that finds a message is logged"
+        );
+        assert_eq!(
+            log.line("GET", "/v1/mailbox/open", 401, "mailbox-key", 1_120)
+                .as_deref(),
+            Some("directoryd: GET /v1/mailbox/open 401 mailbox-key\n"),
+            "a refused read is logged"
+        );
+        assert_eq!(
+            log.line("GET", "/v1/worlds", 200, "list", 1_120).as_deref(),
+            Some("directoryd: GET /v1/worlds 200 list\n")
         );
     }
 }
