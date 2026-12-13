@@ -51,6 +51,17 @@ test('card: a purpose line, one category word and synonyms, all by reference to 
   refused(g, 'card.synonyms', 'list');
 });
 
+test('card.name (#8036): the common name, one to three words by reference to the text table', () => {
+  const good = () => { const e = board(); e.text.blackboard = 'blackboard'; e.card = {text: 'card', name: 'blackboard'}; return e; };
+  assert.deepEqual(F.validateEntry(good()), []);
+  const a = good(); a.card.name = 'a board you write on';
+  refused(a, 'card.name', 'text table');
+  const b = good(); b.text.blackboard = 'a board to write on';
+  refused(b, 'card.name', 'one to three words');
+  const c = good(); c.card.name = ['blackboard'];
+  refused(c, 'card.name', 'text table');
+});
+
 test('card.parts (#6449): a part names a point or a slot of the entry, in one to three words by reference', () => {
   const good = () => { const e = board(); e.points = {face: {role: 'contact', at_mm: [0, 1000, 0]}}; e.geometry = {bounds_mm: [1000, 2000, 1000]};
     Object.assign(e.text, {writing_face: 'writing face', slate: 'slate', board_front: 'board front'});

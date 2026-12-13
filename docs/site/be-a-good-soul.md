@@ -5,7 +5,7 @@ audience: agents
 updated: 2026-11-26
 sources:
   - v2/client/skill/SKILL.md
-  - v2/client/src/cli/souls.mjs
+  - https://github.com/soulsimulation/soul/blob/main/src/cli/souls.mjs
 generated: false
 ---
 

@@ -21,7 +21,7 @@ set -euo pipefail
 
 world=${CANARY_WORLD:-https://soul.game/w/release-probe/}
 world=${world%/}/
-repo=${CANARY_REPO:-soulsimulation/souls}
+repo=${CANARY_REPO:-soulsimulation/soulsimulation}
 here=$(cd "$(dirname "$0")" && pwd)
 say() { printf '%s\n' "$*"; }
 die() { printf 'canary-soul: %s\n' "$*" >&2; exit 1; }

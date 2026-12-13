@@ -249,6 +249,45 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     }
     await Promise.all(joining);
     await sleep(c.holdMs);
+    // souls#7911: the activity's time ends (`endsAfterMs`). The world's creator posts it in one edit, a calendar entry
+    // and its `place` link to the thing (the ops `souls-god.mjs event --place <thing>` sends), ending that long from the
+    // world's now; at its end the world tells each member and lets it out by its role's own exit. Nobody sends leave:
+    // each reads the end in its own `events` and holds no place.
+    if (c.endsAfterMs) {
+      const { pairCreator } = await import('../rack-bay/rack-bay.mjs');
+      const god = await pairCreator({ world: running.world, worldDir: running.world.dir, dir });
+      let ground = null;
+      for (let i = 0; i < 40 && !ground; i++) {
+        ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id ?? null;
+        if (!ground) await sleep(500);
+      }
+      const now = (await god('status')).worldUs;
+      assert(ground && Number.isSafeInteger(now), `the creator reads the ground (${ground}) and the world's time (${now})`);
+      const end = now + c.endsAfterMs * 1000;
+      const ops = [
+        { op: 'place', name: 1, kind: 'eden:calendar_entry', in: ground, at: [c.thing.p[0] + 2.5, 0, c.thing.p[2] - 2],
+          fields: { 28: now, 29: end, 30: { words: c.title } } },
+        { op: 'link', name: 2, type: 'eden:place', ends: [1, id], owner: 0, bare: true },
+      ];
+      const posted = await god('batch', JSON.stringify(ops));
+      assert.equal(posted.ok, true, `the creator posts the tied entry: ${JSON.stringify(posted).slice(0, 300)}`);
+      report.entryEnd = { worldUs: end, postedAt: Date.now(), endsAt: Date.now() + c.endsAfterMs }; save();
+      log(`creator: the ${c.thing.name}'s time ends in ${c.endsAfterMs / 1000} s`);
+      await sleep(c.endsAfterMs);
+      for (const seat of seats) {
+        let told = null, free = false, look = null;
+        for (const until = Date.now() + 30_000; !(told && free) && Date.now() < until; await sleep(1000)) {
+          told = ((await seat.cli('events')).events ?? []).find((e) => e.what === 'ended' && e.activity === id && e.why === 'entry-ended') ?? null;
+          look = await seat.cli('look');
+          free = !look.seat && !String(lineFor(look, id) ?? '').startsWith('you are the');
+        }
+        report.seats[seat.name] = { ...report.seats[seat.name], told, released: free, left: free, releasedMs: Date.now() - report.entryEnd.endsAt }; save();
+        log(`${seat.name}: ${told ? 'told its party ended' : 'NOT told'}; ${free ? 'released' : 'still holds a place'}`);
+        assert(told, `${seat.name}: told the ${c.thing.name}'s time ended`);
+        assert(free, `${seat.name}: released, it holds no place (${JSON.stringify(look?.seat ?? null)})`);
+      }
+      await god.quit();
+    }
     // #6091: turns, in order (a panel's floor): one person's own command, then who has the floor, read from the
     // observer's own look; `silent` stops a Soul's client while it holds the floor, `back` starts it again. Every
     // member reads the same place before and after the turns (what holds it: a speaker's is the thing itself, a

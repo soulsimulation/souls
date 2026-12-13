@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { decode, encode } from 'cborg';
 import { moveRec } from './source/move-record.ts';
-import { holdClimbFrom, holdLineAt, recordHoldClimb, type HoldClimb } from './take-holds.ts';
-import { chunkOf, TICK_US, type Body } from './takes.ts';
+import { holdClimbFrom, holdLineAt, onLineAt, recordHoldClimb, type HoldClimb } from './take-holds.ts';
+import { activityAt, chunkOf, TICK_US, type Body } from './takes.ts';
+import { doingOf } from './bridge.ts';
+import { doingText } from '../place-names.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { holdLinePose, limbAt, RAMP, type HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
@@ -98,4 +100,27 @@ test('the layer draws from just before the first contact to just after the last,
   const carried = at(S + 1_500_000).state.holdLine as HoldLineTake;
   assert.deepEqual(carried.contacts[2], [S + 1_000_000, 'souls:leg-left', 0]);
   assert.equal(at(S + 6_000_000).state.holdLine, null, 'gone once it has let go');
+});
+
+test('#8013: up a line with a hand still holding at the top, the body climbs: drawn on the holds and called climbing, never its place\'s posture', () => {
+  // the same climb into a place the body stands on: at the top the hands keep the line's top hold (a grip), not let go
+  const c = climb();
+  const kept: HoldClimb = { ...c, contacts: c.contacts.map((x) => x.at === S + 4_000_000 && /hand/.test(x.limb) ? { ...x, hold: 3 } : x) };
+  const long = S + 240_000_000; // four minutes on
+  assert.deepEqual(onLineAt([kept], S + 1_500_000), { up: true }, 'on the holds');
+  assert.deepEqual(onLineAt([kept], long), { up: true }, 'up the line, holding on');
+  assert.equal(onLineAt([c], long), null, 'hands let go at the top: the place\'s posture says what it does');
+  const body = (climbs: HoldClimb[]): Body => ({ entity: 'v2_1', node: key(1), soul: 's1', name: 'Climber', heading: 0, holdClimbs: climbs,
+    samples: [{ at: S - 2_000_000, p: [2200, 0, 0] }, { at: long + 1_000_000, p: [2200, 0, 0] }] });
+  assert.equal(activityAt(body([kept]), long), 'climb-up');
+  assert.notEqual(activityAt(body([c]), long), 'climb-up');
+  const doing = doingOf(null, [], long, false, undefined, activityAt(body([kept]), long));
+  assert.equal(doing, 'climbing');
+  assert.equal(doingText(doing, 'climb-up'), 'Climbing', 'the card and the tag');
+  assert.equal(doingText('standing', 'climb-up'), 'Climbing', 'a posture-only doing gives way to the climb');
+  const from = long / TICK_US - 20;
+  const take = chunkOf([body([kept])], from, { rulesVersion: 'test/1', datetime: null }, 40).take as unknown as Take;
+  const e = sampleTake(take, 0.5).entities.v2_1;
+  assert.equal(e.activity, 'climb-up');
+  assert.ok(e.state.holdLine, 'still drawn on the line: hands on the holds the world names');
 });

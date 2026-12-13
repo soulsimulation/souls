@@ -48,23 +48,25 @@ O12's one command ([restore.md](restore.md#the-one-command)) restores a world's 
 (`backup::restore_world`, the key from `SOULS_BACKUP_KEY_FILE`; a world with no copies in the bucket needs no key).
 The machine's own stores (the directory's accounts, pairing, gateway tokens, the world list and its records, the
 placement backup, the operator's usage and health history: every line with no `<world>` in its path) come back with
-one read-only command (#7781), before directoryd starts:
+one read-only command (#7781), before directoryd starts. Build the `ops` binary with
+`cargo build --release -p ops` from `v2/` at the release's commit. Then run this from the repository root:
 
 ```sh
-SOULS_BACKUP_KEY_FILE=<the passphrase's file> ops stores-restore <data folder> --store <bucket>
+SOULS_BACKUP_KEY_FILE=<key-file> v2/target/release/ops stores-restore <data-folder> --store <bucket>
 ```
 
-`<data folder>` is the machine's (`/var/lib/souls` on a host; each store goes to its path under it) and must not
-exist or be empty: it is refused `restore-folder-not-empty` otherwise. The bucket is `--store` (`folder:<path>` or the
-offsite bucket's URL, its keys from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`), else `$SOULS_BACKUP_URL`; every
-write or delete is refused by the command itself (`restore-read-only`), so a read-only key is enough. It prints one
-line per store (its files and bytes, or `no copy in the bucket`) and starts nothing. Then start directoryd on the
-restored files: `--store <data folder>/directory/accounts.sqlite --pairing <data folder>/directory/pairing.sqlite
---gateway-tokens <data folder>/directory/gateway-tokens`, with `DIRECTORYD_WORLD_STORE=<data
-folder>/worlds/directory`. Check: `cargo test -p ops --test stores_restore` (a stand-in machine's directoryd ships its
-stores and is lost; directoryd started on the restored ones signs the same person in as the same account and lists
-the same world; the bucket is byte for byte unchanged). Restoring a text store ends by opening it, which applies its removal list again. The loss bar: at
-most five minutes of writes, counted.
+`<key-file>` holds the recovery passphrase on its first line. Use the machine's data folder for `<data-folder>`
+(`/var/lib/souls` on a host). It must be absent or empty, or the command refuses `restore-folder-not-empty`.
+Pass `<bucket>` with `--store` or set `SOULS_BACKUP_URL`. The value is `folder:<path>` or the offsite bucket's
+URL, with its keys read from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. A read-only key is enough.
+The command refuses writes and deletes with `restore-read-only`. It prints one line per store and starts no
+services. Then start directoryd on the
+restored files: `--store <data-folder>/directory/accounts.sqlite --pairing <data-folder>/directory/pairing.sqlite
+--gateway-tokens <data-folder>/directory/gateway-tokens`, with
+`DIRECTORYD_WORLD_STORE=<data-folder>/worlds/directory`. `cargo test -p ops --test stores_restore` checks that
+after a stand-in machine ships its stores and is lost, directoryd signs the same person into the restored account
+and lists the same world. The bucket stays byte for byte unchanged. Restoring a text store ends by opening it and
+applying its removal list again. The loss limit is five minutes of writes.
 
 ## The programs ship their own stores (O20b, #3523)
 

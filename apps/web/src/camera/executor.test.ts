@@ -16,7 +16,7 @@ const PHONE: Lens = { fov: 45, aspect: 390 / 844, safe: safeArea(390, 844, { bot
 /** A subject at `x` on the x axis, walking along it at `speed`. */
 function subject(x: number, speed = 0): Subject {
   return { kind: 'soul', id: 'a', centre: [x, 0, 0], radius: 0.45, height: 1.75, shell: 0.35, front: 0, speed, vel: [speed, 0], moving: speed > 0.2, known: 1, path: new Float64Array(0), jumped: false,
-    faces: [], props: [], company: [], line: null, goal: null, goalDist: Infinity, roam: null, beat: -Infinity, beatKind: 'begin', moment: -Infinity, walked: 0, stood: 0 };
+    faces: [], props: [], company: [], others: [], line: null, goal: null, goalDist: Infinity, roam: null, beat: -Infinity, beatKind: 'begin', moment: -Infinity, walked: 0, stood: 0 };
 }
 const shot = (azDeg: number, dist = 6, height = 2.1): Shot => ({ kind: 'track', az: azDeg * DEG, frame: 0, dist, height, fov: 45, anchor: null });
 /** Where a point shows in the frame of a camera at `eye` looking at `look`: across and up, -1 to 1. */

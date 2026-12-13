@@ -395,8 +395,54 @@ fn two_hundred_births_by_96_entry_spots_never_stack() {
             closest = closest.min(d);
         }
     }
-    assert!(closest >= 300_000, "two bodies {closest} µm apart");
+    // #7899: no nearer than a body's clearance (`Size::apart_mm`, the rule walking's make-way keeps), not only apart.
+    let clear = replica::kinds::sizes::Size::Standard
+        .apart_mm(replica::kinds::sizes::Size::Standard)
+        * 1000;
+    assert!(closest >= clear, "two bodies {closest} µm apart");
     assert_eq!(run().0, at, "the same places every run");
+}
+
+/// #7899: Souls paired back to back arrive apart. By the world's birth ring (`worldd`'s `birth_ring`: 1 m out, rings
+/// 1 m apart), two Souls born one tick after the other, then six, and six in one tick, each end at least a body's
+/// clearance (`Size::apart_mm`, 560 mm for two standard bodies) from every other: each takes the next clear spot.
+#[test]
+fn souls_paired_back_to_back_arrive_a_bodys_clearance_apart() {
+    use replica::kinds::sizes::Size;
+    let (floor, surface) = floor_of(40_000);
+    let entry = fixture(2);
+    let ring = Ring {
+        entries: BTreeMap::from([(entry, (floor, Vec3::ZERO))]),
+        radius: 1_000_000,
+        gap: 1_000_000,
+        rings: 8,
+    };
+    let floors = BTreeMap::from([(floor, surface)]);
+    let clear = Size::Standard.apart_mm(Size::Standard) * 1000;
+    let one = |n: u64| vec![(n, Size::Standard)];
+    let two: Vec<Vec<_>> = (1..=2).map(one).collect();
+    let six: Vec<Vec<_>> = (1..=6).map(one).collect();
+    let together = vec![(1..=6).map(|n| (n, Size::Standard)).collect::<Vec<_>>()];
+    for (arm, ticks) in [
+        ("two back to back", two),
+        ("six back to back", six),
+        ("six in one tick", together),
+    ] {
+        let ticks: Vec<&[_]> = ticks.iter().map(Vec::as_slice).collect();
+        let at = born_by_class(&ring, &floors, entry, &ticks);
+        let want: usize = ticks.iter().map(|t| t.len()).sum();
+        assert_eq!(at.len(), want, "{arm}: every birth taken");
+        let bodies: Vec<Vec3> = at.values().map(|b| b.0).collect();
+        for (i, &a) in bodies.iter().enumerate() {
+            for &b in &bodies[i + 1..] {
+                let d = apart(a, b);
+                assert!(
+                    d >= clear,
+                    "{arm}: two bodies {d} µm apart, under the {clear} µm clearance"
+                );
+            }
+        }
+    }
 }
 
 /// A body born by an entry faces the entry's point (its +x turned toward it, within a degree): a Soul arrives looking

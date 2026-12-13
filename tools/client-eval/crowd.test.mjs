@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arrivals, areaOf, card, codeOf, parseSs, table, took } from './crowd.mjs';
+import { arrivals, areaOf, card, codeOf, cpuSpent, parseSs, splitTable, spreadOf, statOf, table, took } from './crowd.mjs';
 
 test('arrivals: all at once, or evenly over the time given', () => {
   assert.deepEqual(arrivals(3, 'burst'), [0, 0, 0]);
@@ -44,4 +44,26 @@ test('the card: the last Soul\'s wait, refusals by step and code, and the table 
   assert.deepEqual(c.wantedByArea, { a: 3 });
   assert.match(table([c]), /\| 2 \| burst \| 1 \| 2 \| 1 \| 2 \| 1 of 2 \| 150 s \|/);
   assert.equal(card([{ k: 1, refusals: [], wanted: [] }]).lastWaitMs, null);
+});
+
+test('#7205: a process\'s CPU from /proc/<pid>/stat, its name and group; the CPU spent between two samples', () => {
+  const line = '4242 (gatewayd) S 1 4200 4200 0 -1 4194560 100 0 0 0 250 50 30 20 20 0 8 0 100 1 1';
+  assert.deepEqual(statOf(line), { comm: 'gatewayd', pgrp: 4200, s: 3, children: 0.5 });
+  assert.equal(statOf('nonsense'), null);
+  assert.deepEqual(cpuSpent({ worldd: 1, daemons: 2 }, { worldd: 4.5, daemons: 2 }), { worldd: 3.5, daemons: 0 });
+  assert.equal(cpuSpent(null, { worldd: 1 }), null);
+});
+
+test('#7205: the wait in two and the seat refusals per Soul, in the card and the split table', () => {
+  const souls = [
+    { k: 1, arrivedMs: 2000, seatedMs: 12_000, refusals: [{ step: 'seat', code: 'place.none-free' }], wanted: [] },
+    { k: 2, arrivedMs: 4000, seatedMs: 34_000, refusals: [], wanted: [] },
+    { k: 3, refusals: [], wanted: [] },
+  ];
+  const c = card(souls, { arrive: 'burst', cpu: { arriving: { worldd: 10, gatewayd: 5, directoryd: 0, worldOther: 1, daemons: 40, driver: 3 } }, arriveS: 4 });
+  assert.deepEqual(c.arriveMs, { p50: 4000, p90: 4000, max: 4000 });
+  assert.deepEqual(c.toSeatMs, { p50: 30_000, p90: 30_000, max: 30_000 });
+  assert.deepEqual(c.seatTakenPerSoul, { p50: 0, p90: 1, max: 1 });
+  assert.deepEqual(spreadOf([null, 3, 1, 2]), { p50: 2, p90: 3, max: 3 });
+  assert.match(splitTable([c]), /\| 3 burst r1 \| 4 \/ 4 \/ 4 \| 30 \/ 30 \/ 30 \| 0 \/ 1 \| 4 s: 16 \(worldd 10, gatewayd 5\) · 40 · 3 \|/);
 });

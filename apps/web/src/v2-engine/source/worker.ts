@@ -179,9 +179,10 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   const fields = fieldsOf(f); // #3871: its kind's state, by field number
   if (fields) rec.fields = fields;
-  // #5766: its kind's text fields (a board's page) by reference, their words put in beside them (resolveWords)
+  // #5766: its kind's text fields (a board's page) by reference, their words put in beside them (resolveWords); the
+  // name and description too (#7902: a kind's text field numbered 30, a calendar entry's words, is shown on its face)
   for (const [k, v] of f) {
-    const ref = typeof k === 'number' && k !== NAME && k !== DESCRIPTION ? refOf(v) : null;
+    const ref = typeof k === 'number' ? refOf(v) : null;
     if (ref) (rec.texts ??= {})[k] = ref;
   }
   const sky = skyFields(f); // V19: the world node's day, night and weather

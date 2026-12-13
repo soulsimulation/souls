@@ -19,11 +19,13 @@ import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// X8 (#2839) deleted apps/server, packages/engine-mars, engine-toy, brain and tools/world-skill; the documents still
+// naming them are #2838's, so they leave this list rather than fail every run (#2839, How 4).
 export const DELETE_LIST = [
-  'mars', 'apps/server', 'apps/web',
-  'packages/engine-mars', 'packages/engine-contract', 'packages/engine-toy', 'packages/engine-native',
-  'packages/kernel', 'packages/protocol', 'packages/client', 'packages/brain', 'packages/conformance',
-  'tools/world-launcher', 'tools/edge-skill', 'tools/god-skill', 'tools/world-skill',
+  'mars', 'apps/web',
+  'packages/engine-contract', 'packages/engine-native',
+  'packages/kernel', 'packages/protocol', 'packages/client', 'packages/conformance',
+  'tools/world-launcher', 'tools/edge-skill', 'tools/god-skill',
 ];
 /** Under a listed path, but kept (X8's keep list): today's shape code, which V8's and V17's tools run. */
 export const KEEP = ['apps/web/src/gen-mesh'];

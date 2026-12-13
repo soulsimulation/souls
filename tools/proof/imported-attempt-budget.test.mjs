@@ -86,7 +86,7 @@ test('a pinned continuation counts all earlier failures and requires the latest 
  assert.throws(()=>assertImportedAttemptBudget(f.o),/ceiling/);
  f.o.cycle={id:'same-concern',plan:f.h.plan};
  f.o.current=Object.fromEntries(Object.entries(f.o.currentHeads).map(([k,head])=>[k,{root:join(f.root,k),head}]));
- const file=join(f.root,'continuation.json'),a={schema:'owned-proof-continuation/1',authorizer:'coordinator',grant:'https://github.com/soulsimulation/souls/issues/4379#issuecomment-1',at:new Date().toISOString(),owner:f.h.owner,cycle:f.o.cycle,current:structuredClone(f.o.current),
+ const file=join(f.root,'continuation.json'),a={schema:'owned-proof-continuation/1',authorizer:'coordinator',grant:'https://github.com/soulsimulation/soulsimulation/issues/4379#issuecomment-1',at:new Date().toISOString(),owner:f.h.owner,cycle:f.o.cycle,current:structuredClone(f.o.current),
   ledger:{file:f.o.ledgerFile,hash:digest(readFileSync(f.o.ledgerFile))},importedBudget:{historyFile:f.o.historyFile,historyHash:f.o.historyHash},slot:{arm:'baseline',repeat:1,maxTotalAttempts:4},frozenEvidence:f.h.evidence,relocations:[]};
  const pin=()=>{writeFileSync(file,JSON.stringify(a));f.o.continuationAuthority={file,hash:digest(readFileSync(file))};};pin();
  const hashes=f.state.attempts.map(x=>x.reportHash);
@@ -104,7 +104,7 @@ test('a pinned continuation counts all earlier failures and requires the latest 
 test('relocation permission verifies the frozen old root and source bytes instead of dropping their identity',t=>{
  const f=fixture(t);f.save();const from={root:f.root,head:'old'},current={product:{root:join(f.root,'relocated'),head:'new'}};
  const oldFile=join(f.root,'source.ts');writeFileSync(oldFile,'frozen source');const cycle={id:'retained',plan:f.h.plan};
- const file=join(f.root,'authority.json'),a={schema:'owned-proof-continuation/1',authorizer:'coordinator',grant:'https://github.com/soulsimulation/souls/issues/4379#issuecomment-1',at:new Date().toISOString(),owner:f.h.owner,cycle,current,
+ const file=join(f.root,'authority.json'),a={schema:'owned-proof-continuation/1',authorizer:'coordinator',grant:'https://github.com/soulsimulation/soulsimulation/issues/4379#issuecomment-1',at:new Date().toISOString(),owner:f.h.owner,cycle,current,
   ledger:{file:f.o.ledgerFile,hash:digest(readFileSync(f.o.ledgerFile))},importedBudget:null,slot:{arm:'baseline',repeat:1,maxTotalAttempts:4},frozenEvidence:f.h.evidence,
   relocations:[{from,to:current.product,sourceFiles:[{path:'source.ts',hash:digest(readFileSync(oldFile))}]}]};
  const pin=()=>{writeFileSync(file,JSON.stringify(a));return{file,hash:digest(readFileSync(file))};};
@@ -117,7 +117,7 @@ test('relocation permission verifies the frozen old root and source bytes instea
 test('driver relocation retains its frozen origin and rejects a different target, old head or old source bytes',t=>{
  const f=fixture(t);f.save();const from={root:f.root,head:'driver-before'},current={driver:{root:join(f.root,'driver-after'),head:'driver-fixed'}};
  const oldFile=join(f.root,'driver.mjs');writeFileSync(oldFile,'frozen driver');const cycle={id:'same-concern',plan:f.h.plan};
- const file=join(f.root,'authority.json'),a={schema:'owned-proof-continuation/1',authorizer:'coordinator',grant:'https://github.com/soulsimulation/souls/issues/4379#issuecomment-1',at:new Date().toISOString(),owner:f.h.owner,cycle,current,
+ const file=join(f.root,'authority.json'),a={schema:'owned-proof-continuation/1',authorizer:'coordinator',grant:'https://github.com/soulsimulation/soulsimulation/issues/4379#issuecomment-1',at:new Date().toISOString(),owner:f.h.owner,cycle,current,
   ledger:{file:f.o.ledgerFile,hash:digest(readFileSync(f.o.ledgerFile))},importedBudget:null,slot:{arm:'baseline',repeat:1,maxTotalAttempts:5},frozenEvidence:f.h.evidence,
   relocations:[{kind:'driver',from,to:{...current.driver},sourceFiles:[{path:'driver.mjs',hash:digest(readFileSync(oldFile))}]}]};
  const pin=()=>{writeFileSync(file,JSON.stringify(a));return{file,hash:digest(readFileSync(file))};};
@@ -130,7 +130,7 @@ test('driver relocation retains its frozen origin and rejects a different target
 
 test('ledger relocation requires identical frozen bytes and refuses old stopped, in-flight or locked ownership',t=>{
  const f=fixture(t);f.save();const fromFile=join(f.root,'frozen-ledger.json'),file=join(f.root,'authority.json');
- const a={schema:'owned-proof-continuation/1',authorizer:'coordinator',grant:'https://github.com/soulsimulation/souls/issues/4379#issuecomment-1',at:new Date().toISOString(),owner:f.h.owner,
+ const a={schema:'owned-proof-continuation/1',authorizer:'coordinator',grant:'https://github.com/soulsimulation/soulsimulation/issues/4379#issuecomment-1',at:new Date().toISOString(),owner:f.h.owner,
   cycle:{id:'retained',plan:f.h.plan},current:{},importedBudget:null,slot:{arm:'baseline',repeat:1,maxTotalAttempts:4},frozenEvidence:f.h.evidence,relocations:[]};
  const pin=()=>{const bytes=readFileSync(f.o.ledgerFile),hash=digest(bytes);writeFileSync(fromFile,bytes);a.ledger={file:f.o.ledgerFile,hash};a.ledgerRelocation={fromFile,hash,toFile:f.o.ledgerFile};writeFileSync(file,JSON.stringify(a));return{file,hash:digest(readFileSync(file))};};
  const o={ledgerFile:f.o.ledgerFile,owner:f.h.owner,cycle:a.cycle,current:a.current,arm:'baseline',repeat:1};
@@ -162,7 +162,7 @@ test('an empty local chain cannot replay the latest imported source, and the val
  const file=join(f.root,'authority.json'),review={reviewer:'independent-reviewer',evidenceOnly:true,decision:'TRY',at:new Date().toISOString(),
   evidenceHashes:reports.slice(-2).map(a=>a.hash),currentHeads:{product:head,tool:head,driver:head},hypothesis:'validated distinct diagnosis',change:{path:'driver.mjs',line:1}};
  options.importedBudget.thirdReview=review;
- const pin=maximum=>{const a={schema:'owned-proof-continuation/1',authorizer:'coordinator',grant:'https://github.com/soulsimulation/souls/issues/4379#issuecomment-1',at:new Date().toISOString(),owner:f.h.owner,
+ const pin=maximum=>{const a={schema:'owned-proof-continuation/1',authorizer:'coordinator',grant:'https://github.com/soulsimulation/soulsimulation/issues/4379#issuecomment-1',at:new Date().toISOString(),owner:f.h.owner,
   ledger:{file:options.ledger,hash:digest(readFileSync(options.ledger))},cycle,current:snapshot(head),importedBudget:{historyFile:f.o.historyFile,historyHash:f.o.historyHash},slot:{arm:'baseline',repeat:1,maxTotalAttempts:maximum},frozenEvidence:f.h.evidence,relocations:[]};
   writeFileSync(file,JSON.stringify(a));options.continuationAuthority={file,hash:digest(readFileSync(file))};};
  pin(4);await assert.rejects(runner(options),/unchanged-retry/);assert.equal(boots,0);

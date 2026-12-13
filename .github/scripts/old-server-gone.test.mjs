@@ -41,7 +41,6 @@ const LOADS = /\bimport\s*\(|\bimport\s+[\w*{$]|\bfrom\s+['"`]|\brequire\s*\(|\b
 /** Files that still import the old server's code in-process, each with why and the task it goes with. Each must still
  *  match: a file that stops importing it comes off this list in the same change. */
 export const ALLOWED_IMPORTS = {
-  'tools/meaning/materialize.mjs': 'writes a meaning\'s assets through the old server\'s asset store; it goes with apps/server',
 };
 
 /** Lines in `files` that import the old server's code in-process: [`file:line: text`]. */

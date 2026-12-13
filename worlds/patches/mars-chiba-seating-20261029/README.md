@@ -53,7 +53,6 @@ From the repository root, outside an active playtest window:
 ```sh
 node worlds/patches/mars-chiba-seating-20261029/build.mjs
 node --test worlds/patches/mars-chiba-seating-20261029/patch.test.mjs
-CHIBA_PROOF_OUT=.local/chiba-seating/proof.json node --test worlds/patches/mars-chiba-seating-20261029/native.test.mjs
 ```
 
 The builder adds one final move batch to `worlds/templates/mars-two.json`, without
@@ -61,7 +60,7 @@ rewriting previous bytes. It refuses changed source poses. The old base-campus
 generator precedes the fidelity and rotation patches; run this final integrator
 after those patches, not inside that earlier generator.
 
-The native check boots the shipped template in memory with a fake, quiesced
+The native check (`native.test.mjs`, deleted with the old engine, #2839) booted the shipped template in memory with a fake, quiesced
 brain; there is no listening server or model call. It reproduces the original
 second-tier refusal, applies the guarded patch, checks all four tiers plus the
 presenter with `useCheckV1`, measures tread and central-entry clearance, then

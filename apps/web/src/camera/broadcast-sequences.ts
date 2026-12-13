@@ -506,7 +506,8 @@ export class Sequences {
  *  of the planner's: wider); the lens's bounds; how long a change of scale with no cut takes (seconds); a body's height (metres); a close's narrowest lens (#6939: nearer, not narrower). */
 // (#7010: `close` 0.45, from 0.5: where the planner has no near shot and holds 7 m off, half its lens filled 60% of the
 // frame, on the line between M and C, and such a close measured either by chance)
-export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, body: 1.75, close: 0.45 };
+// (#7926: `upright`: in an upright frame the shot's first Soul fills at least this share of the frame's height)
+export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, body: 1.75, close: 0.45, upright: 0.2 };
 
 /** #6509: Broadcast's moves with a scale asked on every beat (broadcast-moves.ts's `Moves`, `ask`): the lens is set so the
  *  shot's first Soul fills the share of the frame's height the scale asks, never cropping a Soul of the shot, and the
@@ -541,7 +542,11 @@ export class Lens extends Moves {
       if (x >= 1) this.zoom = null; else { k = (z.share ? this.fill(m, z.share, look, SCALES.close) : z.from) * (1 - ease(x)) + k * ease(x); move = z.move; }
     }
     // a lens that would crop a Soul of the shot opens until it does not (gently, but on a cut at once)
-    const most = pose.cut || this.lens === null ? SCALES.max : Math.min(SCALES.max, Math.max(k, this.lens + 0.02));
+    // (#7926: in an upright frame, never wider than the lens at which the shot's first Soul fills `upright` of the
+    // frame's height: a group too wide for a phone's narrow frame is cropped at its sides, not shown a few pixels tall)
+    const readable = m.aspect < 1 && m.souls.length ? this.fill(m, SCALES.upright, look) : SCALES.max;
+    k = Math.min(k, readable);
+    const most = Math.min(readable, pose.cut || this.lens === null ? SCALES.max : Math.min(SCALES.max, Math.max(k, this.lens + 0.02)));
     for (let i = 0; i < 20 && k < most && !this.seen(m, a, look, k); i++) k = Math.min(most, k + 0.025);
     this.lens = k;
     return { eye, look, fov: pose.fov * k, move };

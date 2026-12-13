@@ -34,10 +34,12 @@ import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
 import {connectionLost} from './viewer-arrival.ts';
 import {BringAgent} from './BringAgent.tsx';
 import {OldWorldApprovals} from './OldWorldApprovals.tsx';
-import {useV2AccountSouls,v2World} from './v2-engine/owner-mailbox.ts';  // a moved world's Soul requests are the directory's (V2PairDialog.tsx)
+import {useV2AccountList,v2World} from './v2-engine/owner-mailbox.ts';  // a moved world's Soul requests are the directory's (V2PairDialog.tsx)
 import {answerApprovalTabs,approvalChannelName,approvalFromHash,askOpenTab} from './approval-link.ts';
 import {useApprovalFollow,useFollowHold} from './useApprovalFollow.ts';
 import {FOLLOW_SOUL_WAIT_MS,cameraOnSoul,onBroadcastChosen,onFollowSoulRequest,onSoulPresentQuery,requestFollowSoul} from './follow-soul-request.ts';
+import {ArrivalWatch,JoinWatch,arrivalNote} from './soul-arrival.ts';
+import {OWNED_CHANGED_EVENT} from './account-refresh.ts';
 import {onLookAtRequest} from './look-at-request.ts';
 import {worldClockAt,worldMinutes,worldTimeText} from './world-clock.ts';
 import type { WorldViewerHandle, WorldViewerState } from './WorldViewer.ts';
@@ -171,7 +173,9 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   const releaseFollowHold=useCallback(()=>setFollowHold(null),[]);
   useEffect(()=>onBroadcastChosen(releaseFollowHold),[releaseFollowHold]);
   useFollowHold(followHold,viewerHandle,viewerState,releaseFollowHold);
-  useEffect(()=>onFollowSoulRequest((soulId,approved)=>{if(approved&&!meRef.current?.souls.includes(soulId))refreshMe(sim);if(approved)setFollowHold(soulId);setCardFollow(null);if(!handleRef.current?.flyToSoul?.(soulId,{cut:approved}))setCardFollow({soulId,scope:'card'});}),[]);
+  // #7892: a newly approved Soul is announced on its card ("This is Ash, your Soul."), whichever way it was approved
+  const [arrived,setArrived]=useState<string|null>(null),arrivalWatch=useRef(new ArrivalWatch()),joinWatch=useRef(new JoinWatch());
+  useEffect(()=>onFollowSoulRequest((soulId,approved)=>{if(approved&&!meRef.current?.souls.includes(soulId))refreshMe(sim);if(approved){setFollowHold(soulId);setArrived(soulId);arrivalWatch.current.announced(soulId);}setCardFollow(null);if(!handleRef.current?.flyToSoul?.(soulId,{cut:approved}))setCardFollow({soulId,scope:'card'});}),[]);
   // #2466: the homepage's My Souls opens <world>?follow=1#soul/<id>: the camera follows that Soul, not only selects it
   // First day (25 Nov): any page opened on #soul/<id> puts the camera on that Soul (it opened the card, the camera stayed elsewhere)
   useEffect(()=>{const soul=hashTab().soul;if(soul)requestFollowSoul(soul);},[]);
@@ -207,9 +211,23 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   const shown=shownOwnedSouls(heldSouls.current,auth.authed,authIdentity(auth),currentMe,sim.awaitingWelcome,auth.ready);
   // First day (25 Nov): on a world the new engine runs, Me has no Souls; the navbar lists the directory's owned ones,
   // arriving ones too (MySouls draws a Soul with no body yet as arriving)
-  const v2Souls=useV2AccountSouls(),navbarIds=v2Souls.length?[...new Set([...shown.ids,...v2Souls.map(x=>x.id)])]:shown.ids;
+  const v2List=useV2AccountList(),v2Souls=v2List.souls,navbarIds=v2Souls.length?[...new Set([...shown.ids,...v2Souls.map(x=>x.id)])]:shown.ids;
   const mySoulKey=v2Souls.map(x=>x.id).join('\n'),mySoulIds=useMemo(()=>mySoulKey?mySoulKey.split('\n'):[],[mySoulKey]);  // #6508: Broadcast leans toward them
   if(JSON.stringify(shown.held)!==JSON.stringify(heldSouls.current)){heldSouls.current=shown.held;writeHeldSouls(heldKey,shown.held);}
+  // #7892: a Soul that joins the person's list while this page is open (approved on its card, its link, a chat app's
+  // sign-in or another device) gets the camera, its label and card, and one line, once its body is in the picture.
+  // The list is the directory's answer for this sign-in; a new sign-in starts from what it already holds.
+  const arrivalScope=JSON.stringify([worldKey,authIdentity(auth)]),arrivalScopeSeen=useRef(arrivalScope);
+  if(arrivalScopeSeen.current!==arrivalScope){arrivalScopeSeen.current=arrivalScope;arrivalWatch.current=new ArrivalWatch();}
+  useEffect(()=>{if(v2List.ready)arrivalWatch.current.listed(mySoulIds,Date.now());},[v2List.ready,mySoulIds,arrivalScope]);
+  useEffect(()=>{const t=setInterval(()=>{if(!arrivalWatch.current.pending)return;const r=sim.conn.replica;
+    for(const id of arrivalWatch.current.due(id=>{const s=r.souls.get(id);return !!s&&!!r.entities[s.entityId];},Date.now()))requestFollowSoul(id,window,true);},500);
+    return()=>clearInterval(t);},[]);// eslint-disable-line react-hooks/exhaustive-deps
+  // A Soul's body joining the picture asks the directory for the person's list again (no polling): it may be theirs.
+  // Only for a person the directory answers for (signed in, or a loopback test person), and only on a join.
+  const pictureSouls=[...r.souls.keys()].join('\n');
+  useEffect(()=>{if(!v2List.ready||!sim.conn.welcome||!joinWatch.current.seen(pictureSouls?pictureSouls.split('\n'):[]))return;const t=setTimeout(()=>window.dispatchEvent(new Event(OWNED_CHANGED_EVENT)),1000);return()=>clearTimeout(t);},[pictureSouls,v2List.ready,!!sim.conn.welcome]);
+  useEffect(()=>{if(arrived&&selected!==arrived&&selected!==null)setArrived(null);},[selected,arrived]);
   const signinEnabled=AUTH_UI&&configuredSignIn(cfg,launcherWorld);  // new worlds: local dev sign-in too
   const newSoulAvailable=(!signinEnabled||auth.ready)&&(signinEnabled||cfg.accountAuthRequired!==true);
   const mine = new Set(currentMe?.souls ?? []);
@@ -264,6 +282,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
         <button className="panel-close" aria-label="Close panel" title="Close" onClick={() => setPanelOpen(false)}>×</button>
         {lessonOpen&&localClassroomPresentation&&<ClassroomPresentation worldId={localClassroomPresentation.worldId} screenEntityId={localClassroomPresentation.screenEntityId} index={lessonIndex} onSelect={setLessonIndex}/>}
         {pairCode&&<button onClick={()=>{setAdvanced(false);setTab('my soul');revealPanel();}}>Finish assistant approval</button>}
+        {arrived&&selected===arrived&&<p className="soul-arrival-note" role="status">{arrivalNote(r.souls.get(arrived)?.name??v2Souls.find(x=>x.id===arrived)?.name)}</p>}
         <SoulFocus key={`${selected}:${sim.me?.userId ?? 'public'}`} sim={sim} api={api} auth={auth} selected={selected} select={inspect} camera={selected&&viewerHandle?{following:cameraOnSoul(viewerState,selected)==='following',held:cameraOnSoul(viewerState,selected)==='held',follow:()=>{requestFollowSoul(selected);},stop:()=>{viewerHandle.setManualNavigation?.('orbit');viewerHandle.setCameraMode('manual');}}:undefined} manage={openAccount} active={!advanced&&panelOpen&&tab!=='my soul'} />
       </aside>
       <aside id="account-panel" className="human-panel account-panel" hidden={advanced||tab!=='my soul'||!panelOpen} aria-label="Soul and account tools">

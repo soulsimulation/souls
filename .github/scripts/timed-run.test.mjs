@@ -209,13 +209,13 @@ test('v2-bench: --bin and plain tokens after --; the bin must be a [[bin]] of th
 });
 
 test('v2-bench --prep: an allowlisted prep; @<output> only of that prep, filled with its file in the per-run directory, shown as written', () => {
-  const inp = parseInputs({ ...ENV, INPUT_REF: 'agent/3167-corner-cost', INPUT_COMMAND: 'v2-bench', INPUT_ARGS: '--bin walkers --prep eden-facts -- @facts @labels uniform 1 1000 600' });
-  assert.deepEqual(inp.args, ['--bin', 'walkers', '--prep', 'eden-facts', '--', '@facts', '@labels', 'uniform', '1', '1000', '600']);
+  const inp = parseInputs({ ...ENV, INPUT_REF: 'agent/3167-corner-cost', INPUT_COMMAND: 'v2-bench', INPUT_ARGS: '--bin walkers --prep eden-facts -- @facts uniform 1 1000 600' });
+  assert.deepEqual(inp.args, ['--bin', 'walkers', '--prep', 'eden-facts', '--', '@facts', 'uniform', '1', '1000', '600']);
   assert.deepEqual(benchLines(inp).build, ['build', '-p', 'bench', '--release', '--locked', '--bin', 'walkers']);
-  assert.deepEqual(benchLines(inp).run.slice(7), ['--', '@facts', '@labels', 'uniform', '1', '1000', '600']);
-  assert.deepEqual(benchLines(inp, join('/p', 'prep')).run.slice(7), ['--', join('/p', 'prep', V2_PREPS['eden-facts'].facts), join('/p', 'prep', V2_PREPS['eden-facts'].labels), 'uniform', '1', '1000', '600']);
+  assert.deepEqual(benchLines(inp).run.slice(7), ['--', '@facts', 'uniform', '1', '1000', '600']);
+  assert.deepEqual(benchLines(inp, join('/p', 'prep')).run.slice(7), ['--', join('/p', 'prep', V2_PREPS['eden-facts'].facts), 'uniform', '1', '1000', '600']);
   assert.deepEqual(checkBenchArgs('--bin walkers --prep eden-facts'), ['--bin', 'walkers', '--prep', 'eden-facts']);
-  for (const a of ['--bin walkers --prep', '--bin walkers --prep other -- @facts', '--bin walkers -- @facts', '--bin walkers --prep eden-facts -- @nope', '--bin walkers --prep eden-facts @facts', '--bin walkers --prep eden-facts -- @facts;id', '--prep eden-facts --bin walkers'])
+  for (const a of ['--bin walkers --prep', '--bin walkers --prep other -- @facts', '--bin walkers -- @facts', '--bin walkers --prep eden-facts -- @nope', '--bin walkers --prep eden-facts -- @labels', '--bin walkers --prep eden-facts @facts', '--bin walkers --prep eden-facts -- @facts;id', '--prep eden-facts --bin walkers'])
     assert.throws(() => checkBenchArgs(a), /input args/, a);
 });
 

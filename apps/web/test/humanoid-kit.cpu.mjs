@@ -25,8 +25,11 @@ function pose(t,clip,time){const r=createRig(t);r.mixer.stopAllAction();const a=
  return Object.fromEntries(joints.map(j=>[j,r.model.getObjectByName(j).getWorldPosition(new THREE.Vector3())]));}
 const arm=(t)=>{const r=createRig(t);r.mixer.update(0.01);r.holder.updateMatrixWorld(true);const w=n=>r.model.getObjectByName(n).getWorldPosition(new THREE.Vector3());
  return ['L','R'].map(s=>{const sh=w('UpperArm'+s),el=w('LowerArm'+s),wr=w('Wrist'+s),mid=w('Middle2'+s),palm=wr.clone().add(mid.clone().sub(wr).multiplyScalar(.5));return sh.distanceTo(el)+el.distanceTo(palm);});};
+// #7949: the rest and moving clips open a body's arms by its own width (arms.ts), so there its hands (not its other joints)
+// may stand out from today's template; the arm keeps its length (the reach check below)
+const {REST_CLIPS}=await import('../src/humanoid/arms.ts'),opened=(clip,j)=>REST_CLIPS.includes(clip)&&/^(Wrist|Middle2)[LR]$/.test(j);
 for(const p of L.PRESETS){const t=await kit.template({preset:p});let worst=0,where='';
- for(const clip of ['Idle','Walk','Sitting_Idle_Loop','Jog_Fwd_Loop','PickUp_Table'])for(const time of [0,.37,.81]){const a=pose(t,clip,time),b=pose(legacy[p],clip,time);for(const j of joints){const d=a[j].distanceTo(b[j]);if(d>worst){worst=d;where=`${clip}@${time} ${j}`;}}}
+ for(const clip of ['Idle','Walk','Sitting_Idle_Loop','Jog_Fwd_Loop','PickUp_Table'])for(const time of [0,.37,.81]){const a=pose(t,clip,time),b=pose(legacy[p],clip,time);for(const j of joints){if(opened(clip,j))continue;const d=a[j].distanceTo(b[j]);if(d>worst){worst=d;where=`${clip}@${time} ${j}`;}}}
  ok(`preset ${p}: joints match today's template within 1 mm`,worst<1e-3,`max ${(worst*1000).toFixed(3)} mm (${where})`);
  ok(`preset ${p}: walk speed matches`,Math.abs(t.walkSpeed-legacy[p].walkSpeed)<1e-3,`${t.walkSpeed.toFixed(4)} vs ${legacy[p].walkSpeed.toFixed(4)}`);
  const reach=arm(t);ok(`preset ${p}: arms reach the body model`,reach.every(v=>Math.abs(v-BODY_MODEL.armLength)<0.02),reach.map(v=>v.toFixed(4)).join('/'));
@@ -115,7 +118,8 @@ const partOf=(model,name)=>{const m=model.getObjectByName(name);if(m?.geometry)r
   const hv=await half({frame,weight:max('weight')});ok(`heaviest ${frame} body (other shape at default): trunk half-extents`,true,f(hv.trunk)+' all '+f(hv.all));
   // looks fix round: a 1.6 belly and arms bowed out round it reach 0.377 m forward (z); x stays within today's + 2 cm
   // 0.42 (was 0.39): the heavy trunk was widened so weight reads from the front (looks fix round, second pass)
-  ok(`widest ${frame} body: with arms within today's widest + 2 cm (x), 0.42 m (z)`,w.all[0]<=TODAY[0]+0.02&&w.all[1]<=0.42,f(w.all));
+  // 0.44 (was 0.42): its arms open by its own width so the hands rest beside its hips, not inside them (#7949, arms.ts)
+  ok(`widest ${frame} body: with arms within today's widest + 2 cm (x), 0.44 m (z)`,w.all[0]<=TODAY[0]+0.02&&w.all[1]<=0.44,f(w.all));
   // the tallest default body still keeps its trunk inside the engine's 0.28 m collider (integrator's decision, #7423)
   const tall=await half({frame,height:max('height')});ok(`tallest default ${frame} body: trunk within the 0.28 m collider`,tall.trunk.every(x=>x<=0.28),f(tall.trunk));}}
 console.log(JSON.stringify({bytesFetched:kit.bytes,files:kit.files}));

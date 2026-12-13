@@ -136,7 +136,7 @@ import { DIRECTORY_WORLD_ROUTES, cutoverFence, routeOnlyId, searchPlaces, search
 import { appFiles } from './app-files.mjs';
 import { movedAssets } from './moved-assets.mjs';
 import { placeShotKeeper, placeShots } from './place-shots.mjs';
-import { coverKeeper, worldCovers } from './world-covers.mjs';
+import { coverKeeper, pastTemplate, worldCovers } from './world-covers.mjs';
 import { legacyWorldFor, redirectSwitch } from './redirects.mjs';
 import { verifiedCreator } from './creator-auth.mjs';
 import { creationPolicy, checkAccountCreation } from './creation-policy.mjs';
@@ -327,7 +327,8 @@ export async function openLauncher(cfg = {}) {
   const worldModeration = (w) => (w ? { file: join(registry.worldDir(w.slug), 'sim.db'), worldId: worldIdOf(w) } : null);
   // the card's picture shows the world itself (27 Nov): its owner's, else the launcher's own drawing of it
   // (world-covers.mjs), else its fullest kept Explore place picture (a moved world's, place-shots.mjs), and only then its
-  // template's default (the empty plain's is bare grass, whatever was built on it since); never grey when one exists
+  // template's default (the empty plain's is bare grass, whatever was built on it since), never for a world with places
+  // of its own (#7931: Verdelis Eden's card was bare grass): no picture until it is drawn
   const covers = worldCovers({ dir: join(dataDir, 'covers') });
   const thumbView = (w) => {
     const t = thumbnailOf(w, { base: B, defaults: defaultThumbs, vetoed: (sha, x) => vetoed(sha, worldModeration(x)) });
@@ -335,7 +336,7 @@ export async function openLauncher(cfg = {}) {
     const own = covers.current(w.slug);
     if (own && !vetoed(own.sha, worldModeration(w.routeOnly ? null : w))) return { thumbnail: `${B}/__sim/thumbs/${w.slug}/${own.sha}.jpg`, thumbnailSource: 'drawn' };
     const c = moved(w) ? shots.cover(w.slug) : null;
-    return c ? { thumbnail: `${wp(w.slug)}${c}`, thumbnailSource: 'place' } : t; };
+    return c ? { thumbnail: `${wp(w.slug)}${c}`, thumbnailSource: 'place' } : pastTemplate(t, (w.routeOnly ? null : cutover?.publishedPlaces(w)?.places)?.length ?? 0); };
   const marsWebDir = cfg.marsWebDir ?? (existsSync(join(root, '.lane/mars-web')) ? join(root, '.lane/mars-web') : undefined);
   const log = cfg.log ?? ((s) => console.log(`[launcher] ${s}`));
   const flood = process.env.SIM_FLOOD === '0' ? () => null : launcherFlood({ log, limits: cfg.floodLimits });   // P2 coarse ceiling, see flood.mjs

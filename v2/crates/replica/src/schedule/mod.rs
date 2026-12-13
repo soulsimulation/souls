@@ -61,6 +61,10 @@ pub const F_STEER: u64 = 87;
 /// each a [`course::Course`] of the slot's point in its thing's frame, as [`F_COURSE`] is a node's. Written by the world
 /// from the ride's entry; the page reads where a seat and its rider are from it.
 pub const F_SEAT_COURSES: u64 = 88;
+/// The end at which the world has ended what was held at a timed thing's place (#7911, `worldd::entry_ends`): a
+/// thing whose kind's entry says one of its fields `ends` its place, written once nobody holds a role there any more,
+/// so a role taken there later is not ended again for the same time.
+pub const F_ENDED: u64 = 111;
 
 /// The most rows hours may hold.
 pub const HOURS_MOST: usize = 64;

@@ -1,5 +1,6 @@
 //! The owner's messages (Engine v2 R13, #2753): the gateway's half of the mailbox the directory keeps
-//! (`directoryd/src/accounts/mailbox.rs`). Every [`POLL`], and at once after a page put one (#7156), it reads the open messages and gives each, once, to its
+//! (`directoryd/src/accounts/mailbox.rs`). While an agent's socket is signed in here, every [`POLL`], and at once
+//! after a page put one (#7156) or a socket signed in, it reads the open messages and gives each, once, to its
 //! Soul's signed-in socket as a text frame `{"mail": {"id", "text", "at"}}`; the Soul's daemon answers
 //! `{"close": {"id", "state", "outcome"}}` when the act that served it ends, and the gateway passes that on for the
 //! socket's own grant alone. A message never enters the world's stream or its log, and its text is never logged.
@@ -214,9 +215,15 @@ pub fn read_open(lines: &str) -> Vec<(Vec<u8>, String, String)> {
 
 /// Reads the open messages every [`POLL`] and posts them to the signed-in sockets, while a mailbox is set; at once,
 /// too, after a page's message was put here (#7156: a page's words reach the agent in milliseconds, not up to a
-/// [`POLL`] later). Puts that come while a read runs wake one more read, not one each.
+/// [`POLL`] later). Puts that come while a read runs wake one more read, not one each. With no agent's socket signed
+/// in here nobody is given what a read finds, so none is made until one signs in (its sign-in wakes the next read).
 pub async fn run(gw: Arc<Gateway>) {
     loop {
+        if !gw.agents_signed_in() {
+            // A sign-in between the check and this wait is not lost: `notify_one` keeps its wake-up until it is taken.
+            gw.mailbox_wake.notified().await;
+            continue;
+        }
         if let Some(mb) = gw.mailbox.get()
             && let Some(lines) = http(mb, "GET", "/v1/mailbox/open", "", "", "").await
         {
@@ -224,7 +231,7 @@ pub async fn run(gw: Arc<Gateway>) {
         }
         tokio::select! {
             _ = tokio::time::sleep(POLL) => {}
-            _ = gw.mailbox_put.notified() => {}
+            _ = gw.mailbox_wake.notified() => {}
         }
     }
 }
@@ -387,7 +394,7 @@ pub fn on_view_text(
         let Some(mb) = gw.mailbox.get() else { return };
         let answer = match http(mb, "POST", "/v1/mailbox/put", "", "", &body).await {
             Some(b) if b.starts_with("{\"id\":\"") => {
-                gw.mailbox_put.notify_one();
+                gw.mailbox_wake.notify_one();
                 format!(r#"{{"sent":{b}}}"#)
             }
             _ => refused("not-taken"),

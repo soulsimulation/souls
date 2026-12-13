@@ -19,6 +19,32 @@ let nodesOf: (() => Nodes) | null = null;
 export const setBuildNodes = (f: (() => Nodes) | null) => { nodesOf = f; };
 export const buildNodes = (): Nodes | null => nodesOf?.() ?? null;
 
+/** #8060: whether the stream has shown the world as the page found it. A reader starts at the world's last checkpoint
+ *  and plays every part since, up to the newest its first pointer names (seconds of parts on soul.game); each of those
+ *  shows things that stood in the world before the page opened. Found once a part that new has been played, or at once
+ *  when that pointer names none. Watches the page's stream reader (use-v2-souls.ts). */
+export class WorldFound {
+  /** The newest part the reader's first pointer named; null: none to play; undefined: no pointer yet. */
+  private upTo: number | null | undefined = undefined;
+  found = false;
+  take(m: unknown): void {
+    if (this.found) return;
+    const msg = m as { t?: unknown; p?: { newest?: unknown; number?: unknown } } | null;
+    if (msg?.t === 'pointer' && this.upTo === undefined) {
+      this.upTo = typeof msg.p?.newest === 'number' ? msg.p.newest : null;
+      this.found = this.upTo === null;
+    } else if (msg?.t === 'part' && typeof this.upTo === 'number' && typeof msg.p?.number === 'number' && msg.p.number >= this.upTo) this.found = true;
+  }
+  watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
+    w.addEventListener('message', (e) => this.take(e.data));
+    return w;
+  }
+}
+let foundOf: (() => boolean) | null = null;
+/** Set by the v2 page's reader beside `setBuildNodes`; null on an old world. */
+export const setBuildFound = (f: (() => boolean) | null) => { foundOf = f; };
+export const buildFound = (): boolean => foundOf?.() ?? false;
+
 let headerAt: string | null = null;
 /** #5006 row 7: where the stream's header is (the kinds the world pins), noted from the reader's pointer as its worker
  *  reads it (`../../../headers/<hash>` of the stream); null until the first pointer. */

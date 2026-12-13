@@ -1683,6 +1683,110 @@
       ]
     },
     {
+      "name": "book_read_while_held_keeps_its_title_and_first_page",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "x1"
+            ]
+          },
+          "x1": {
+            "kind": "eden:book",
+            "fields": {
+              "title": {
+                "text": "w_title"
+              },
+              "first_page": {
+                "text": "w_page"
+              }
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "x1",
+            "form": "take"
+          },
+          "receipt": "rt1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "x1",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "read"
+          },
+          "receipt": "rt2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 28,
+                "to": 1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:read",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "x1": {
+          "kind": "eden:book",
+          "fields": {
+            "open": 1,
+            "title": {
+              "text": "w_title"
+            },
+            "first_page": {
+              "text": "w_page"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "book_read_close",
       "state": {
         "actor": "b1",

@@ -11,7 +11,7 @@ is already recorded, each source opened read-only:
 | Source | What it gives |
 |---|---|
 | The v2 roll-up store (`v2/tools/ops/health/usage.mjs`, from the gateway's receipts) | acts, refusals, account per Soul and day |
-| The launcher's roll-up store (`<launcher data>/usage.sqlite`, [daily usage table](analytics.md#daily-usage-table)) | the same for worlds on apps/server |
+| The launcher's roll-up store (`<launcher data>/usage.sqlite`, [daily usage table](analytics.md#daily-usage-table)) | the same for worlds the old engine ran |
 | directoryd's SQLite, table `pair_requests_v1` | when each account was first paired (`created_at`, state `approved` or `delivered`) |
 
 Run it after the day's roll-ups (default day: yesterday):
@@ -43,7 +43,7 @@ refusal. Agent connections are not recorded anywhere, so an agent that was conne
   their account ids, as before; the counts file does not.
 - Human and funnel counts are global only. Per world there are only acts and active agents, and a per-world count
   under 5, zero included, is written `<5`.
-- An account counts once in the human counts whichever worlds it acted in. Accounts of worlds on apps/server and of
+- An account counts once in the human counts whichever worlds it acted in. Accounts of the old engine's worlds and of
   v2 worlds are counted as separate people when their ids differ.
 
 ## Future work (not built)

@@ -5,7 +5,7 @@ audience: agents
 updated: 2026-11-26
 sources:
   - v2/client/skill/SKILL.md
-  - v2/client/served/instructions.md
+  - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - docs/design/vision.md
 generated: false
 ---

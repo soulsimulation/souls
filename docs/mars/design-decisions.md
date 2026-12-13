@@ -1,7 +1,7 @@
 # Design decisions
 
 Established game-engine patterns mapped onto the engine, the libraries evaluated, and what was built. The evaluation
-sandbox is `mars/viewer/experiments/nav-eval/`. Spec: [spec.md](spec.md) §9, §26.
+sandbox (`experiments/nav-eval/`) was deleted in #6402. Spec: [spec.md](spec.md) §9, §26.
 
 ## Decisions
 

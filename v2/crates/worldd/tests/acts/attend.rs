@@ -4,7 +4,8 @@
 //! registered as the world's places. A Soul attends the hall's lecture on a bench seat it names as `[bench id, slot
 //! number]` and gets a receipt. Its cancel before the sit's contact is answered `act.stopped` and it ends free,
 //! standing, its seat free; after the contact it is answered `act.stopped-still-seated`, seated and listening until
-//! it leaves; a listener who rises instead leaves the audience too. The gathering lecture's `attend` selects its seat
+//! it leaves; a listener who rises instead stays in the audience while it stands near (#7943: the listener's places
+//! are `here`, within 12 m), and leaves it once it walks off beyond that. The gathering lecture's `attend` selects its seat
 //! from the free slots `in` its `parent`, never a private one: a Soul nearer one bench is given that bench's nearest
 //! free seat; one standing as near both is refused `arg-ambiguous`, by name. A private bench, another Soul's body and
 //! an undeclared slot are refused by name.
@@ -24,8 +25,12 @@ const AUDIENCE: &str = "eden:hall_audience_floor";
 const QUEUE: &str = "test:queue";
 /// #6485: the form-rules cases' story circle, a turn passed round its members (no seats, no steps).
 const CIRCLE_OF_TURNS: &str = "test:story_circle";
+/// #7911: a notice whose `end` ends what is held where it stands (`entry_end.rs`).
+const NOTICE: &str = "test:timed_notice";
+/// #7911: a post held by a keeper, whose letting go is refused while it is shut (`entry_end.rs`).
+const HELD_POST: &str = "test:held_post";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 13] = [
+const KINDS: [&str; 15] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -39,6 +44,8 @@ const KINDS: [&str; 13] = [
     AUDIENCE,
     QUEUE,
     CIRCLE_OF_TURNS,
+    NOTICE,
+    HELD_POST,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -229,6 +236,8 @@ fn pinned(kind: &str) -> String {
         QUEUE => 0x4a,
         CIRCLE_OF_TURNS => 0x4b,
         BED => 0x4c,
+        NOTICE => 0x4d,
+        HELD_POST => 0x4e,
         _ => 0x42,
     };
     full(kind, n)
@@ -256,6 +265,8 @@ fn entry(kind: &str) -> Json {
         PIANO => include_str!("../../../../../content/kinds/rest/piano.json"),
         AUDIENCE => include_str!("../../../../../content/kinds/hall/audience_floor.json"),
         QUEUE => QUEUE_ENTRY,
+        NOTICE => entry_end::NOTICE_ENTRY,
+        HELD_POST => entry_end::HELD_POST_ENTRY,
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -264,7 +275,24 @@ fn entry(kind: &str) -> Json {
 /// Where `section`'s `name` (a slot or a point) of `kind`'s entry lies off its thing (`at_mm`, as µm, the thing
 /// unturned), and the entry's record of it.
 fn at_of(kind: &str, section: &str, name: &str) -> (Vec3, Json) {
-    let it = entry(kind)
+    at_of_as(kind, false, section, name)
+}
+
+/// The entry `kind` is loaded by: with `hall`, Eden's dance hall's (`content/kinds/together/dance_hall.json`) for the
+/// dance floor, the same forms and roles at a hall's size (#7973).
+fn entry_as(kind: &str, hall: bool) -> Json {
+    if hall && kind == DANCE_FLOOR {
+        return parse(include_str!(
+            "../../../../../content/kinds/together/dance_hall.json"
+        ))
+        .unwrap();
+    }
+    entry(kind)
+}
+
+/// [`at_of`] in the entry [`entry_as`] gives.
+fn at_of_as(kind: &str, hall: bool, section: &str, name: &str) -> (Vec3, Json) {
+    let it = entry_as(kind, hall)
         .get(section)
         .and_then(|s| s.get(name))
         .cloned()
@@ -291,6 +319,32 @@ fn slot_of(kind: &str, slot: &str) -> (Vec3, String) {
         at,
         format!("[{}, {}]", (to.x - at.x) / 1000, (to.z - at.z) / 1000),
     )
+}
+
+/// #7973: a notice (a solid sign 0.6 m square and 1.5 m tall, as a god's event posted with no point stands at its
+/// room's origin) standing on the dance floor's first place, where a dancer is handed in: every way off its place
+/// crosses it.
+fn floor_notice() -> Id {
+    id(77)
+}
+
+/// The furniture: (node, kind, where, fields); with `notice`, [`floor_notice`] too, solid when `Some(true)` (a world
+/// started again with it solid reads the same log: the same things, so the same sequence).
+fn furniture_with(notice: Option<bool>) -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
+    let mut all = furniture();
+    if let Some(solid) = notice {
+        let int = |n: i64| {
+            u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
+        };
+        let row = Value::Array([0, 0, 300, 300, 0, 0, 1_500].map(int).to_vec());
+        let fields = if solid {
+            BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
+        } else {
+            BTreeMap::new()
+        };
+        all.push((floor_notice(), NOTICE, dance_floor_at(), fields));
+    }
+    all
 }
 
 /// The furniture: (node, kind, where, fields).
@@ -353,6 +407,30 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             circle_of_turns_at(),
             BTreeMap::new(),
         ),
+        (
+            entry_end::notice(),
+            NOTICE,
+            entry_end::notice_at(),
+            BTreeMap::new(),
+        ),
+        (
+            entry_end::held_post(),
+            HELD_POST,
+            entry_end::held_post_at(),
+            BTreeMap::new(),
+        ),
+        (
+            entry_end::post_notice(),
+            NOTICE,
+            entry_end::post_notice_at(),
+            BTreeMap::new(),
+        ),
+        (
+            entry_end::ground_notice(),
+            NOTICE,
+            entry_end::ground_notice_at(),
+            BTreeMap::new(),
+        ),
     ]
 }
 
@@ -372,8 +450,37 @@ fn hall_header(old: &Replica) -> Header {
 }
 
 /// The furniture's creates, numbered from `next`, as one part under `header`.
-fn furniture_part(header: &Header, next: u64, zone: Id) -> Part {
-    let effects = furniture()
+fn furniture_part(header: &Header, next: u64, zone: Id, notice: Option<bool>) -> Part {
+    let made = furniture_with(notice).len() as u64;
+    let links = entry_end::links()
+        .into_iter()
+        .enumerate()
+        .map(|(k, (link, ty, ends))| {
+            Effect {
+                envelope: Envelope {
+                    sequence: next + made + k as u64,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: ends[0],
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Link {
+                        link,
+                        ty: name(ty),
+                        ends,
+                        owner: replica::world_model::End::First,
+                        audience: Audience::Everyone,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }
+            .to_value()
+        });
+    let effects = furniture_with(notice)
         .into_iter()
         .enumerate()
         .map(|(k, (node, kind, position, fields))| {
@@ -412,7 +519,8 @@ fn furniture_part(header: &Header, next: u64, zone: Id) -> Part {
             }
             .to_value()
         })
-        .collect();
+        .chain(links)
+        .collect::<Vec<_>>();
     Part::read(
         &encode(&Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
@@ -425,10 +533,14 @@ fn furniture_part(header: &Header, next: u64, zone: Id) -> Part {
 
 /// The two walkers on the town with the furniture in it, and each bench's seats as places: `left` (slot 1) and
 /// `right` (slot 2) 465 mm up and 400 mm either side of its middle, each stood at 554 mm in front of it.
-fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
+fn hall_bodies(
+    standing: bool,
+    notice: Option<bool>,
+    hall: bool,
+) -> Result<Bodies, replica::effects::Refusal> {
     let (mut base, ground) = town();
     let header = hall_header(&world());
-    let part = furniture_part(&header, base.tree.next(), ground);
+    let part = furniture_part(&header, base.tree.next(), ground, notice);
     base.tree.apply(&header, &part)?;
     base.doors.header = header;
     base.doors.next = base.tree.next();
@@ -591,7 +703,7 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 1,
                 "[0, 0]".to_owned(),
                 {
-                    let (d, _) = at_of(DANCE_FLOOR, "slots", "at_the_deck");
+                    let (d, _) = at_of_as(DANCE_FLOOR, hall, "slots", "at_the_deck");
                     let f = dance_floor_at();
                     Vec3::new(f.x + d.x, f.y + d.y, f.z + d.z)
                 },
@@ -659,11 +771,41 @@ fn hall_world(
     checkpoints: Option<std::path::PathBuf>,
     standing: bool,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
+    hall_world_with(
+        tag,
+        lockstep,
+        store,
+        gone_after,
+        checkpoints,
+        standing,
+        None,
+        false,
+    )
+}
+
+/// [`hall_world`], with `notice` the dance floor's [`floor_notice`] standing too, solid when `Some(true)`, and with
+/// `hall` the dance floor loaded by the dance hall's entry ([`entry_as`], #7973).
+#[allow(clippy::too_many_arguments)]
+fn hall_world_with(
+    tag: &str,
+    lockstep: bool,
+    store: Mem,
+    gone_after: replica::time::Micros,
+    checkpoints: Option<std::path::PathBuf>,
+    standing: bool,
+    notice: Option<bool>,
+    hall: bool,
+) -> (answers::World, Mem, Replica, std::path::PathBuf) {
     let old = world();
     let header = hall_header(&old);
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
     initial
-        .apply(&furniture_part(&header, initial.version(), ground()))
+        .apply(&furniture_part(
+            &header,
+            initial.version(),
+            ground(),
+            notice,
+        ))
         .unwrap();
     let mut rules = tree_rules();
     for kind in KINDS {
@@ -695,14 +837,14 @@ fn hall_world(
     cfg.lockstep = lockstep;
     cfg.gone_after = gone_after;
     cfg.checkpoints = checkpoints.map(|d| (d, 4_096));
-    cfg.bodies = Some(Box::new(move |_| hall_bodies(standing)));
+    cfg.bodies = Some(Box::new(move |_| hall_bodies(standing, notice, hall)));
     cfg.engine = Some((rules, Vec::new()));
     let mut kinds = entries();
     let Json::Obj(loaded) = &mut kinds else {
         unreachable!()
     };
     for kind in KINDS {
-        loaded.push((kind.into(), entry(kind)));
+        loaded.push((kind.into(), entry_as(kind, hall)));
     }
     let world = answers::start(
         initial.frozen(),
@@ -961,7 +1103,7 @@ fn e14b_a_soul_that_leaves_mid_sit_is_free() {
             n,
             "eden:walk",
             Some(ground()),
-            point(south(2_000_000)),
+            point(south(14_000_000)),
         )
     };
     let free = |r: &Replica, seated: &[(Id, Id)], what: &str| {
@@ -1016,15 +1158,21 @@ fn e14b_a_soul_that_leaves_mid_sit_is_free() {
     );
     free(&r, &seated, "cancel after the contact, then leave");
 
-    // A listener who rises, or rises and walks off, instead of leaving the lecture is no longer in its audience, and
-    // the lecture's leave then has nothing to undo.
+    // #7943: a listener who rises instead of leaving the lecture stands by its seat, still in its audience: its role's
+    // places are near the lecture (`here`, within 12 m), not the seat. One who rises and walks off beyond that is no
+    // longer in its audience, and the lecture's leave then has nothing to undo.
     let (attend, then, _, seated, r) = attend_in_lockstep(&[(seated_at + 100, rise())]);
     show("rise", &attend, &then, &r);
     assert!(
         attend.is_ok() && matches!(then[0], Some(Ok(_))),
         "attended, then risen"
     );
-    free(&r, &seated, "rise");
+    assert!(seated.is_empty(), "risen: no seat held");
+    assert_eq!(
+        listeners(&r, hall_lecture()),
+        1,
+        "risen near the lecture: still in its audience"
+    );
     let (_, then, _, seated, r) =
         attend_in_lockstep(&[(seated_at + 100, rise()), (seated_at + 200, walk(4))]);
     show("rise and walk off", &attend, &then, &r);
@@ -1068,8 +1216,9 @@ fn run_to(world: &answers::World, tick: i64, arrive: Option<(i64, Vec<u8>)>) -> 
     (answer, ran.tick, ran.seated)
 }
 
-/// A listener seated on the hall's bench when the world restarts, then rising, leaves the lecture's audience: the
-/// world reads the seat's links back from the restarted world, so the lecture's audience is empty afterwards.
+/// A listener seated on the hall's bench when the world restarts, then rising and walking off, leaves the lecture's
+/// audience: the world reads the seat's links back from the restarted world, so the audience is empty afterwards.
+/// #7943: risen and still near the lecture (its listener's 12 m), it is still in the audience until it walks off.
 #[test]
 fn e14b_a_listener_who_rises_after_a_restart_leaves_the_audience() {
     let (world, store, initial, _) = hall("restart", true);
@@ -1105,6 +1254,25 @@ fn e14b_a_listener_who_rises_after_a_restart_leaves_the_audience() {
     assert!(matches!(risen, Some(Ok(_))), "risen: {risen:?}");
     assert!(seated.is_empty());
     assert_eq!(parent(&r, w1()).0, Some(ground()), "standing");
+    assert_eq!(
+        listeners(&r, hall_lecture()),
+        1,
+        "risen by its bench: still in the audience"
+    );
+    let walk = intent_bytes(
+        w1(),
+        3,
+        "eden:walk",
+        Some(ground()),
+        point(south(14_000_000)),
+    );
+    let (walked, _, _) = run_to(&world, now + 2_000, Some((now + 310, walk)));
+    let r = replay(&initial, &store);
+    println!(
+        "E14b walk off after the restart: {walked:?}, listeners {}",
+        listeners(&r, hall_lecture())
+    );
+    assert!(matches!(walked, Some(Ok(_))), "walked off: {walked:?}");
     assert_eq!(
         listeners(&r, hall_lecture()),
         0,
@@ -2647,7 +2815,8 @@ fn i6485_an_away_turn_holder_passes_the_turn_on_and_the_last_ends_the_round() {
     let circle = circle_of_turns();
     let act = |soul: Id, seq: u64, form: &str, t: i64| {
         let bytes = intent_bytes(soul, seq, form, Some(circle), BTreeMap::new());
-        let (done, t, _) = run_to(&world, t + 40, Some((t + 1, bytes)));
+        // #7914: a join from beyond the circle's reach (the second Soul, 4.8 m off) walks to it first.
+        let (done, t, _) = run_to(&world, t + 200, Some((t + 1, bytes)));
         assert!(matches!(done, Some(Ok(_))), "{form}: {done:?}");
         t
     };
@@ -2715,3 +2884,10 @@ fn i6485_an_away_turn_holder_passes_the_turn_on_and_the_last_ends_the_round() {
 /// #6482: a role's part, kept running by the world on the dance floor.
 #[path = "role_part.rs"]
 mod role_part;
+
+#[path = "entry_end.rs"]
+mod entry_end;
+
+/// #7943: a near role's member off its seat.
+#[path = "near_member.rs"]
+mod near_member;

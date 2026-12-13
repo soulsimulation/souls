@@ -5,7 +5,7 @@
 // camera flies to them, as a command's "Go there" does (GodModal.tsx), once for each new batch. Nothing here moves
 // anything but the camera, and only through `flyTo`; a later build that is already in view leaves the camera alone.
 import * as THREE from 'three';
-import { buildNodes, isThing, placedAt, type BuildNode } from '../v2-engine/creator-build.ts';
+import { buildFound, buildNodes, isThing, placedAt, type BuildNode } from '../v2-engine/creator-build.ts';
 import { flyTo } from './camera.ts';
 
 type Nodes = ReadonlyMap<string, BuildNode>;
@@ -53,13 +53,16 @@ export function inView(camera: THREE.Camera, points: readonly [number, number, n
 
 type Host = { __soulsEntity?: { camera?: THREE.Camera } };
 
-/** Watches the page's nodes for the creator; returns its stop. The nodes the stream first shows are the world as found.
- *  `god`: whether God Mode is open over the picture, and its close (god-store.ts). */
-export function watchFreshBuilds(god: { open(): boolean; close(): void }): () => void {
+/** Watches the page's nodes for the creator; returns its stop. The world as found is what the stream shows once it has
+ *  played the parts that were there when the page opened (#8060: taken from its first nodes, the parts it was still
+ *  catching up on came as one fresh build, and God Mode opened during a page's load closed and the camera flew off).
+ *  `god`: whether God Mode is open over the picture, and its close (god-store.ts); `stream`: the page's nodes and
+ *  whether the world as found has been shown (creator-build.ts). */
+export function watchFreshBuilds(god: { open(): boolean; close(): void }, stream: { nodes(): Nodes | null; found(): boolean } = { nodes: buildNodes, found: buildFound }): () => void {
   let known: Set<string> | null = null, waiting: string[] = [];
   const look = () => {
-    const nodes = buildNodes();
-    if (!nodes?.size) { known = null; waiting = []; return; }
+    const nodes = stream.nodes();
+    if (!nodes?.size || !stream.found()) { known = null; waiting = []; return; }
     if (!known) { known = new Set(nodes.keys()); return; }
     const fresh = freshThings(nodes, known);
     for (const id of fresh) known.add(id);

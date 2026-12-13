@@ -5,8 +5,8 @@ repository pins the release it serves (`v2/client/release.json`), and CI refuses
 ([v2/client/README.md](../../v2/client/README.md)).
 
 **Design intent and planning baseline, not implemented API documentation.** Task K05
-([#6055](https://github.com/soulsimulation/souls/issues/6055)) of the Soul client tranche
-([#6050](https://github.com/soulsimulation/souls/issues/6050)). Read from main `45a7c9a1c`, 5 December 2026. The
+([#6055](https://github.com/soulsimulation/soulsimulation/issues/6055)) of the Soul client tranche
+([#6050](https://github.com/soulsimulation/soulsimulation/issues/6050)). Read from main `45a7c9a1c`, 5 December 2026. The
 owner has decided that the client moves to its own repository with a simpler release; this page decides the boundary
 and the release before anything moves. It authorizes no work by itself: K36a (#6087), K36b (#6094), K37 (#6088) and
 K43 (#6099) build against it.
@@ -202,7 +202,7 @@ a pair: it lands in `soul` alone. The real pairs in this tranche:
    `tree/main/v2/client`. Links to a commit keep working: the history stays here too.
 
 **Issues** are not transferred. The tranche and its tasks stay here, with the agenda; a `soul` pull request
-names its task as `soulsimulation/souls#<n>`. Open client issues stay here until closed. After the move, a new
+names its task as `soulsimulation/soulsimulation#<n>`. Open client issues stay here until closed. After the move, a new
 defect in the client alone is filed on `soul`.
 
 **Compatibility tests against released clients** keep running, each where the thing it guards lives:

@@ -22,7 +22,7 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 let io=null;
 async function reader(){
  if(io)return io;
- const req=createRequire(resolve(root,'apps/server/package.json'));
+ const req=createRequire(resolve(root,'package.json'));
  const {NodeIO}=req('@gltf-transform/core');
  const {ALL_EXTENSIONS}=createRequire(req.resolve('@gltf-transform/functions'))('@gltf-transform/extensions');
  const pnpm=resolve(root,'node_modules/.pnpm'),meshopt=readdirSync(pnpm).filter(x=>x.startsWith('meshoptimizer@1.3.')).sort().pop();

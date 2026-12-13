@@ -74,6 +74,8 @@ test('worker preserves dependency slot 21 while resolving genuine text reference
     assert(got);
     assert.equal(got.name, 'Assembly');
     assert.equal(got.description, 'A plan');
+    assert.equal(got.texts?.[30], 'Assembly', '#7902: the name field is a text field by its number too');
+    assert.equal(got.texts?.[31], 'A plan', '#7902: and so is the description field');
     assert.equal(got.texts?.[200], 'Instructions');
     assert.equal(got.texts?.[201], 'Instructions');
     assert.equal(got.texts?.[202], 'Instructions');

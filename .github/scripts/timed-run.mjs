@@ -86,9 +86,9 @@ export const V2_BENCH = 'v2/tools/bench/Cargo.toml';
 const BENCH_BIN = /^[a-z0-9][a-z0-9_-]{0,40}$/, BENCH_TOKEN = /^[A-Za-z0-9._=/-]{1,200}$/;
 /** #3185: the inputs a v2-bench may have prepared before its build (untimed), each written into the per-run directory
  *  by the ref's own code and named in the bench's arguments as `@<output>`. `eden-facts`: N1's export of Eden 2026 (the
- *  ref's v2/tools/import-eden/export/export.ts) and N18's labels of today's engine (v2-prep/eden-labels.ts, from this
- *  workflow's commit, run against the ref), which N15's walkers read. Only these need pnpm install and media. */
-export const V2_PREPS = { 'eden-facts': { facts: 'eden-2026.facts.json', labels: 'labels.json' } };
+ *  ref's v2/tools/import-eden/export/export.ts), which N15's walkers read (its places too, since N18's labels of the old
+ *  engine went with it, #7135). Only these need pnpm install and media. */
+export const V2_PREPS = { 'eden-facts': { facts: 'eden-2026.facts.json' } };
 /** v2-bench `args`: `--bin <name>`, optionally `--prep <name>` (V2_PREPS), then optionally `--` and up to 20 plain
  *  tokens for the bench; with a prep, a token may also be `@<output>` of it. The name is checked against the ref's
  *  manifest when the run starts (benchBins). */
@@ -507,7 +507,6 @@ async function prepV2(prep, dir, { env, log, sw }) {
   mkdirSync(dir, { recursive: true });
   const f = V2_PREPS[prep], ws = createWriteStream(log), steps = prep === 'eden-facts' ? [
     ['facts', ['v2/tools/import-eden/export/export.ts', '--out', join(dir, f.facts)], {}],
-    ['labels', [join(import.meta.dirname, 'v2-prep/eden-labels.ts'), '--out', join(dir, f.labels)], { DATA_DIR: join(dir, 'data') }],
   ] : [];
   const t0 = Date.now();
   for (const [what, args, extra] of steps) {

@@ -703,6 +703,7 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
+            body_place: &|_, _| false,
         };
         cx.entries(
             minter,
@@ -948,6 +949,7 @@ fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
         stocks: &Default::default(),
         timed: &table,
         within_reach: &|_| None,
+        body_place: &|_, _| false,
     }
     .entries(
         &mut Minter::new(Scope([0x63; 16])),
@@ -1060,6 +1062,7 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
+            body_place: &|_, _| false,
         };
         cx.entries(
             minter,
@@ -1119,4 +1122,273 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
     }));
     let full = put(names[&4], &written(&elsewhere), &mut minter).expect_err("as many as places");
     assert_eq!(full.name, "slot-occupied", "{}", full.detail);
+}
+
+/// #7898: a slot whose row names no places but says it holds three (`most`, its sixth value, as a washing line's in
+/// Eden) takes three things, and refuses a fourth `slot-occupied`: the put reads the rule the auditor's
+/// `slot-over-full` reads (`ground::scene::slot_most`), and a row with no `most` still holds one.
+#[test]
+fn a_slot_with_no_places_holds_its_rows_most() {
+    use crate::forms::amounts::{Cx, View};
+    use replica::effects::{Cause, Effect, Envelope, Rest};
+    use skills::form_runner::{Effect as Bound, Of};
+    let mut w = W::new();
+    let (_, cloth) = w
+        .define(
+            1,
+            r#"{"format":"souls-entry/1","kind":"gene:cloth","owner":"thing"}"#,
+        )
+        .expect("a cloth");
+    let room = w.room;
+    // Slot 1 at 1.5 m holds three, slot 2 says nothing of how many.
+    let line = Value::Array(vec![
+        Value::Array([1, 0, 1500, 0, 0, 3].map(Value::Uint).to_vec()),
+        Value::Array([2, 0, 1500, 0, 0].map(Value::Uint).to_vec()),
+    ]);
+    let names = w
+        .edit(
+            [place(
+                1,
+                &full(&cloth),
+                Ref::Node(room),
+                BTreeMap::from([(13, line)]),
+            )]
+            .into_iter()
+            .chain((2..=6).map(|n| place(n, &full(&cloth), Ref::Node(room), BTreeMap::new())))
+            .collect(),
+        )
+        .expect("placed");
+    let holder = names[&1];
+    let limits = crate::forms::amounts::Limits::default();
+    let mut minter = Minter::new(Scope([0x3c; 16]));
+    let written = |out: &[crate::slots::Entry]| -> Vec<Effect> {
+        out.iter()
+            .map(|(node, audience, body)| Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: *audience,
+                    node: *node,
+                },
+                body: body.clone(),
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect()
+    };
+    let put = |thing: Id, slot: u64, out: &[Effect], minter: &mut Minter| {
+        let cx = Cx {
+            view: View {
+                tree: w.live.tree(),
+                out,
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&w.header),
+            body: room,
+            soul: room,
+            hands: &[],
+            controller: &crate::controller::Controller::new(),
+            node: holder,
+            reserved: &[],
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
+            body_place: &|_, _| false,
+        };
+        cx.entries(
+            minter,
+            &Bound::Put {
+                what: Of::Node(thing),
+                slot,
+                on: None,
+            },
+        )
+    };
+    let mut out = Vec::new();
+    for n in 2..=4 {
+        let more = put(names[&n], 1, &written(&out), &mut minter).expect("within the slot's most");
+        out.extend(more);
+    }
+    let no = put(names[&5], 1, &written(&out), &mut minter).expect_err("a fourth");
+    assert_eq!(no.name, "slot-occupied", "{}", no.detail);
+    assert!(no.detail.ends_with("(most 3)"), "{}", no.detail);
+    // A slot whose row says nothing of how many holds one.
+    let one = put(names[&5], 2, &[], &mut minter).expect("the first in slot 2");
+    let no = put(names[&6], 2, &written(&one), &mut minter).expect_err("a second in slot 2");
+    assert_eq!(no.name, "slot-occupied", "{}", no.detail);
+}
+
+/// What is written this tick, as the world's view of it reads it (`View::out`).
+fn written_now(out: &[crate::slots::Entry]) -> Vec<replica::effects::Effect> {
+    use replica::effects::{Cause, Effect, Envelope, Rest};
+    out.iter()
+        .map(|(node, audience, body)| Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: *audience,
+                node: *node,
+            },
+            body: body.clone(),
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect()
+}
+
+/// A world with a cloth kind and a holder whose slots field is `slots`, and `loose` more cloths: (world, holder, the
+/// cloth's full name, the loose ones).
+fn holder_of(slots: Value, loose: u64) -> (W, Id, Name, Vec<Id>) {
+    let mut w = W::new();
+    let (_, cloth) = w
+        .define(
+            1,
+            r#"{"format":"souls-entry/1","kind":"gene:cloth","owner":"thing"}"#,
+        )
+        .expect("a cloth");
+    let room = w.room;
+    let names = w
+        .edit(
+            [place(
+                1,
+                &full(&cloth),
+                Ref::Node(room),
+                BTreeMap::from([(13, slots)]),
+            )]
+            .into_iter()
+            .chain(
+                (2..2 + loose).map(|n| place(n, &full(&cloth), Ref::Node(room), BTreeMap::new())),
+            )
+            .collect(),
+        )
+        .expect("placed");
+    let things = (2..2 + loose).map(|n| names[&n]).collect();
+    (w, names[&1], full(&cloth), things)
+}
+
+/// #7898 (review of #7900): a slot the world holds as a seat (a body's place: `Slots`, whose seats `Cx::seat` reads) takes
+/// no thing, even when its row says it holds several (a dance floor's 120, a cabin's 6): a put is refused
+/// `slot-occupied` before anything is written, not left to the tree's admission at commit. The same row as a thing's
+/// slot takes it.
+#[test]
+fn a_body_place_of_several_takes_no_thing_before_commit() {
+    use crate::forms::amounts::{Cx, View};
+    use skills::form_runner::{Effect as Bound, Of};
+    let row = Value::Array(vec![Value::Array(
+        [1, 0, 450, 0, 0, 3].map(Value::Uint).to_vec(),
+    )]);
+    let (w, holder, _, loose) = holder_of(row, 1);
+    let limits = crate::forms::amounts::Limits::default();
+    let mut minter = Minter::new(Scope([0x3d; 16]));
+    let put = |body_place: &dyn Fn(Id, u64) -> bool, minter: &mut Minter| {
+        Cx {
+            view: View {
+                tree: w.live.tree(),
+                out: &[],
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&w.header),
+            body: w.room,
+            soul: w.room,
+            hands: &[],
+            controller: &crate::controller::Controller::new(),
+            node: holder,
+            reserved: &[],
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
+            body_place,
+        }
+        .entries(
+            minter,
+            &Bound::Put {
+                what: Of::Node(loose[0]),
+                slot: 1,
+                on: None,
+            },
+        )
+    };
+    let no = put(&|t, s| t == holder && s == 1, &mut minter).expect_err("a body's place");
+    assert_eq!(no.name, "slot-occupied", "{}", no.detail);
+    assert!(no.detail.contains("a body's place"), "{}", no.detail);
+    put(&|_, _| false, &mut minter).expect("the same slot, a thing's");
+}
+
+/// #7898 (review of #7900): a thing made into a slot whose row names places stands at the slot's first free place, as a
+/// put does (`Cx::slot_place`): two makes in one tick take the two places, never both the slot's point, and a third is
+/// refused `slot-occupied`.
+#[test]
+fn a_thing_made_into_a_slot_of_places_stands_at_a_free_place() {
+    use crate::forms::amounts::{Cx, View};
+    use replica::effects::{Body, Change};
+    use skills::form_runner::{Effect as Bound, Place};
+    let mm = |v: i64| match u64::try_from(v) {
+        Ok(u) => Value::Uint(u),
+        Err(_) => Value::Nint(v.unsigned_abs() - 1),
+    };
+    // Slot 1 at 1.5 m holds two, at places 1200 mm apart; nothing hangs.
+    let row = Value::Array(vec![Value::Array(
+        [1, 0, 1500, 0, 0, 2, 0, 0, -600, 1500, 0, 600, 1500, 0]
+            .map(mm)
+            .to_vec(),
+    )]);
+    let (w, holder, cloth, _) = holder_of(row, 0);
+    let limits = crate::forms::amounts::Limits::default();
+    let mut minter = Minter::new(Scope([0x3e; 16]));
+    let make = |out: &[replica::effects::Effect], minter: &mut Minter| {
+        Cx {
+            view: View {
+                tree: w.live.tree(),
+                out,
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&w.header),
+            body: w.room,
+            soul: w.room,
+            hands: &[],
+            controller: &crate::controller::Controller::new(),
+            node: holder,
+            reserved: &[],
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
+            body_place: &|_, _| false,
+        }
+        .entries(
+            minter,
+            &Bound::Make {
+                kind: cloth.clone(),
+                into: Place::Slot(1),
+                set: Vec::new(),
+            },
+        )
+    };
+    let at = |out: &[crate::slots::Entry]| -> Vec3 {
+        out.iter()
+            .find_map(|(_, _, b)| match b {
+                Body::Changes(cs) => cs.iter().find_map(|c| match &c.change {
+                    Change::Create { pose, .. } => Some(pose.position),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("a create")
+    };
+    let mut out = make(&[], &mut minter).expect("the first place");
+    assert_eq!(at(&out), Vec3::new(-600_000, 0, 0));
+    let second = make(&written_now(&out), &mut minter).expect("the second place");
+    assert_eq!(at(&second), Vec3::new(600_000, 0, 0));
+    out.extend(second);
+    let no = make(&written_now(&out), &mut minter).expect_err("every place taken");
+    assert_eq!(no.name, "slot-occupied", "{}", no.detail);
 }

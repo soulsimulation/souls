@@ -157,7 +157,7 @@ use replica::sync::Records;
 use replica::time::{Line, Mapping, Micros, Tempo, TickRate, TimeEffect, Timeline};
 use replica::views::Redactions;
 use replica::world_model::Audience;
-use sim::audit::{Auditor, Fault};
+use sim::audit::{Auditor, Counted, Tally};
 use sim::checkpoint::{self, Blobs, Checkpoints};
 use sim::clock::{Clock as Pace, Heartbeat, Ticker};
 use sim::commit::acts::{Deadlines, Receipts, Seen, Sequences, expired};
@@ -1061,6 +1061,8 @@ pub struct Config {
     pub views: bool,
     /// Nodes the auditor checks a tick (K11).
     pub audit: usize,
+    /// The auditor's lines queued for its printer at most ([`AUDIT_LINES`]; a test shortens it to see lines dropped).
+    pub audit_lines: usize,
     /// #5378: how long a Soul's client is away before it is gone ([`crate::away::GONE_AFTER`]; a test world shortens
     /// it).
     pub gone_after: Micros,
@@ -1403,6 +1405,7 @@ impl Config {
             restoring: None,
             views: false,
             audit: 64,
+            audit_lines: AUDIT_LINES,
             gone_after: crate::away::GONE_AFTER,
             roots: None,
             measures: true,
@@ -1888,9 +1891,11 @@ struct Clock {
     /// Acts on the checkers' queue, not yet back (lockstep waits for none).
     outstanding: usize,
     auditor: Auditor,
+    /// souls#7956: this pass's faults, counted by name, said once when the pass ends.
+    tally: Tally,
     audit: usize,
-    /// The auditor's faults, to the thread that prints them (#3422).
-    audit_out: SyncSender<Fault>,
+    /// The auditor's faults, one counted line a name a pass, to the thread that prints them (#3422).
+    audit_out: SyncSender<Counted>,
     faults: u64,
     checkpoints: Option<Checkpoints>,
     /// Log records written, the input records included.
@@ -1961,6 +1966,9 @@ struct Clock {
     /// #6482: the role parts the world's entries declare ([`crate::parts`]), the beats a part `on_beat` starts on,
     /// and what the clock keeps of the parts it started (a cache a restart loses).
     role_parts: (crate::parts::Parts, Timeline, crate::parts::Kept),
+    /// #7911: the timed places and role exits the world's entries declare ([`crate::entry_ends`]), and what the clock
+    /// keeps of the ends it acted on (a cache a restart loses).
+    entry_ends: (crate::entry_ends::Ends, crate::entry_ends::Kept),
 }
 
 /// The edit checker's queue (S10): each job goes with the tick whose bodies it is checked against, the newest tick
@@ -5878,6 +5886,9 @@ impl Clock {
         self.role_parts.0.extend(crate::parts::Parts::read(
             &replica::rules::json::Value::Obj(definitions.clone()),
         ));
+        // A kind defined or redefined may time things or stop timing them: the next tick reads them again.
+        let (ends, kept) = (&mut self.entry_ends.0, &mut self.entry_ends.1);
+        kept.redefined(ends, &replica::rules::json::Value::Obj(definitions.clone()));
         if !new.is_empty() {
             println!(
                 "activities defined in the world: {}",
@@ -6065,6 +6076,7 @@ impl Clock {
         let acts::Untied {
             links: ends,
             leaves,
+            out_of_reach,
         } = self.forms.untie(self.replica.tree(), self.bodies.as_ref());
         if ends.is_empty() {
             return;
@@ -6129,7 +6141,21 @@ impl Clock {
                         change: Change::Unlink { link },
                         rest: Rest::new(),
                     }]),
-                    events: None,
+                    // #7943: a near role's member gone beyond its reach is told why, at the thing
+                    events: out_of_reach.contains(&link).then(|| {
+                        vec![replica::effects::Event {
+                            name: Name::new(sim::activity::ENDED).expect("a name"),
+                            fields: BTreeMap::from([
+                                (1, node.to_value()),
+                                (
+                                    2,
+                                    Value::Text(Name::new(acts::OUT_OF_REACH).expect("a name")),
+                                ),
+                            ]),
+                            changes: vec![0],
+                            rest: Rest::new(),
+                        }]
+                    }),
                     rest: Rest::new(),
                 })
             })
@@ -6188,7 +6214,14 @@ impl Clock {
         } else {
             b.runner.holders(BTreeSet::new());
         }
-        let mut ended = b.step(now);
+        // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
+        let mut ended = match self.engine.as_mut() {
+            Some(e) => {
+                let mut joint = e.joint(self.replica.tree(), &b.town.versions);
+                b.step_jointly(now, &mut joint)
+            }
+            None => b.step(now),
+        };
         self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
         let wind = std::mem::take(&mut b.wind_log);
@@ -6819,8 +6852,9 @@ impl Clock {
         for (id, run) in self.forms.started_late() {
             self.form_started(id, run, now);
         }
-        // A leave whose every exit spot is taken waits, never refused (#7472): its receipt names why, with the words of
-        // what is in the way, and its act is due by its intent's expiry.
+        // A leave whose every exit spot is taken is taken at once, never refused (#7472, #7973): its role let go, its
+        // receipt names why its step out waits, with the words of what is in the way and what follows, and its act is
+        // due a tick after that wait's bound (`sim::forms::WAY_OUT_WAIT`), or by its step out once a spot clears.
         for (id, run, words) in self.forms.waits() {
             if !self.open.contains_key(&id) {
                 continue;
@@ -7257,6 +7291,176 @@ impl Clock {
             }
         }
         self.forms.release_sight();
+    }
+
+    /// #7911: what is held at a timed thing's place ends when its time does ([`crate::entry_ends`]). The timed things
+    /// are read from the tree once, at the first tick, and kept by each tick's changes ([`Clock::note_entry_ends`]);
+    /// an end over by more than [`crate::entry_ends::GRACE`] then is written without acting. Each tick only the ends
+    /// due are read: each holder of a role at the thing the end is tied to is told at its own node, once, and its
+    /// role's exit form is started as the body's own Soul under an intent minted from the timed thing and its role
+    /// link, through the forms' one start. A start refused is told at the body's node by its name, and asked again,
+    /// as a run that ended with the role still held is, no sooner than [`crate::entry_ends::AGAIN`]. Once nobody holds
+    /// a role there, or [`crate::entry_ends::GRACE`] after the world first acted on it, the end is written on the timed
+    /// thing, and each member still holding is told why.
+    fn end_entries(&mut self, now: Micros) {
+        use crate::entry_ends as ee;
+        if self.entry_ends.0.is_empty() {
+            return;
+        }
+        let tree = self.replica.tree();
+        let (ends, kept) = (&self.entry_ends.0, &mut self.entry_ends.1);
+        let mut out = Vec::new();
+        let mut index = match kept.index.take() {
+            Some(i) => i,
+            None => {
+                let mut index = ends.index(tree);
+                for (timed, end) in index.due(now.saturating_sub(ee::GRACE)) {
+                    let place = ends.place(tree, timed);
+                    if place.is_some()
+                        && let Some(e) = ee::ended(tree, timed, end, place, true, now)
+                    {
+                        out.push(e);
+                    }
+                    index.done(timed);
+                }
+                index
+            }
+        };
+        let mut starts = Vec::new();
+        for (timed, end) in index.due(now) {
+            let Some(place) = ends.place(tree, timed) else {
+                // Tied to nothing: it ends nothing.
+                index.done(timed);
+                continue;
+            };
+            let holders = ends.holders(tree, place);
+            let first = *kept.first.entry((timed, end)).or_insert(now);
+            if holders.is_empty() || now.saturating_sub(first) >= ee::GRACE {
+                for h in &holders {
+                    let (why, words) = kept
+                        .refused
+                        .get(&(timed, h.link))
+                        .cloned()
+                        .unwrap_or_else(|| (ee::STILL_HELD.to_owned(), String::new()));
+                    out.extend(ee::not_released(tree, timed, h, &why, &words, now));
+                }
+                out.extend(ee::ended(tree, timed, end, Some(place), false, now));
+                kept.first.remove(&(timed, end));
+                kept.keep(timed, &BTreeSet::new());
+                index.done(timed);
+                continue;
+            }
+            let held: BTreeSet<Id> = holders.iter().map(|h| h.link).collect();
+            kept.keep(timed, &held);
+            for h in holders {
+                if kept.told.insert((timed, h.link)) {
+                    out.extend(ee::told(tree, timed, &h, now));
+                }
+                starts.push((timed, h));
+            }
+        }
+        let open: BTreeSet<(Id, Micros)> = index.due(now).into_iter().collect();
+        kept.first.retain(|k, _| open.contains(k));
+        kept.index = Some(index);
+        if !out.is_empty() {
+            self.write_own(out, "an entry's end");
+        }
+        if starts.is_empty() {
+            return;
+        }
+        let tick = u64::try_from(self.tick).unwrap_or(0);
+        let mut refusals = Vec::new();
+        // One exit per body at a time: a body holding two roles there leaves one, then the other, never both at once
+        // (a body running an exit this clock started, or one started this tick, waits).
+        let ours: BTreeSet<Id> = self
+            .entry_ends
+            .1
+            .started
+            .values()
+            .map(|(i, _)| *i)
+            .collect();
+        let mut busy = BTreeSet::new();
+        self.forms.hold_sight();
+        for (timed, h) in starts {
+            let key = (timed, h.link);
+            let run = self.forms.forms.run_intent(h.body);
+            if let Some(i) = run.filter(|i| ours.contains(i)) {
+                // A run of this clock's is still going: a re-ask waits from its end, not its start.
+                if let Some(s) = self.entry_ends.1.started.get_mut(&key).filter(|s| s.0 == i) {
+                    s.1 = now;
+                }
+                continue;
+            }
+            if busy.contains(&h.body) {
+                continue;
+            }
+            if let Some((intent, at)) = self.entry_ends.1.started.get(&key) {
+                let running = self.forms.forms.run_intent(h.body) == Some(*intent);
+                if running || now.saturating_sub(*at) < ee::AGAIN {
+                    continue;
+                }
+            }
+            let Some(id) = ee::intent_id(timed, h.link, tick) else {
+                continue;
+            };
+            let bytes = encode(&Value::Array(vec![
+                timed.to_value(),
+                h.link.to_value(),
+                Value::Uint(tick),
+            ]))
+            .unwrap_or_default();
+            let intent = acts::intent(
+                id,
+                now.saturating_add(ee::LASTS),
+                Actor::Soul(h.soul),
+                &bytes,
+            );
+            let started = self.forms.start(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                h.body,
+                &[(h.thing, h.form.clone())],
+                &acts::Args::default(),
+                intent,
+                tick,
+                now,
+            );
+            let kept = &mut self.entry_ends.1;
+            kept.started.insert(key, (id, now));
+            busy.insert(h.body);
+            if let Err(r) = started {
+                let said = (r.name.to_owned(), r.detail);
+                // Told once for each reason: a refusal asked again for the same reason says nothing more.
+                if kept.refused.get(&key).is_none_or(|was| was.0 != said.0) {
+                    refusals.push((timed, h, said.clone()));
+                }
+                kept.refused.insert(key, said);
+            }
+        }
+        self.forms.release_sight();
+        let tree = self.replica.tree();
+        let out: Vec<Effect> = refusals
+            .iter()
+            .filter_map(|(timed, h, (why, words))| {
+                ee::not_released(tree, *timed, h, why, words, now)
+            })
+            .collect();
+        if !out.is_empty() {
+            self.write_own(out, "an exit's refusal at an entry's end");
+        }
+    }
+
+    /// #7911: the timed things indexed ([`crate::entry_ends::Index`]) kept by the changes of `parts`, as applied.
+    fn note_entry_ends(&mut self, parts: &[Arc<Part>]) {
+        let (ends, kept) = (&self.entry_ends.0, &mut self.entry_ends.1);
+        let Some(index) = kept.index.as_mut() else {
+            return;
+        };
+        ends.note(
+            index,
+            self.replica.tree(),
+            parts.iter().flat_map(|p| p.effects.iter()),
+        );
     }
 
     /// 0.135 G2: each follow activity running keeps its follower's own `souls:follow` order on the leader
@@ -8175,6 +8379,7 @@ impl Clock {
         self.start_moves(now);
         self.follow_orders(now);
         self.take_parts(now);
+        self.end_entries(now);
         self.write_forms(now);
         // 4d. Forms' things made where the body stands, asked this tick, to the edit checker's thread (#6520).
         self.makes_out(now);
@@ -8267,6 +8472,7 @@ impl Clock {
         // 6. The frozen copy, for the checkers and readers.
         let parts = std::mem::take(&mut self.parts);
         if !parts.is_empty() {
+            self.note_entry_ends(&parts);
             if self.roots.is_some() {
                 self.seal();
                 let root = self.replica.tree().node(self.replica.tree().root());
@@ -8340,12 +8546,23 @@ impl Clock {
         self.since += bytes as u64;
         at[7] = mark();
         // 8. A slice of the auditor: faults named, nothing repaired, the clock never stopped.
-        // A seat of several places (E16) holds its `most` bodies; every other slot one.
+        // A seat of several places (E16) holds its `most` bodies; a thing slot its entry's `most` things, as its slots
+        // field says (#7748: a line's linens, a shelf's books; #7893); every other slot one.
         let slots = self.bodies.as_ref().map(|b| &b.slots);
+        let tree = self.replica.tree();
         let most = |thing: Id, slot: u64| {
-            slots
+            let of_places = slots
                 .and_then(|s| s.place_in(thing, slot))
-                .map_or(1, |p| usize::try_from(p.most()).unwrap_or(usize::MAX))
+                .map(|p| usize::try_from(p.most()).unwrap_or(usize::MAX));
+            let things = || {
+                let node = tree.node(tree.handle(thing)?)?;
+                let m = sim::ground::scene::slot_most(
+                    node.fields().get(&sim::ground::scene::F_SLOTS)?,
+                    slot,
+                )?;
+                Some(usize::try_from(m).unwrap_or(usize::MAX))
+            };
+            of_places.or_else(things).unwrap_or(1)
         };
         // The slice stops at AUDIT_TIME, and its faults are printed on the auditor's own thread (#3422): one write to
         // a loaded stderr blocked for 300 ms. The clock only queues a line, and drops and counts one with no room.
@@ -8359,10 +8576,14 @@ impl Clock {
             });
         AUDIT.slice(cut, self.auditor.passes);
         self.faults += slice.faults.len() as u64;
-        for f in slice.faults {
-            match self.audit_out.try_send(f) {
-                Ok(()) => AUDIT.sent(),
-                Err(_) => AUDIT.dropped(),
+        // souls#7956: a fault that stands is said once a pass, counted, not once a node a pass
+        self.tally.add(&slice.faults);
+        if slice.pass_ended {
+            for c in self.tally.end() {
+                match self.audit_out.try_send(c) {
+                    Ok(()) => AUDIT.sent(),
+                    Err(_) => AUDIT.dropped(),
+                }
             }
         }
         at[8] = mark();
@@ -8469,6 +8690,12 @@ impl Clock {
             {
                 self.forms.stood_away(body);
                 started.extend(b.stand_away(body));
+            } else if let Some(body) = body
+                && self.forms.held_near(self.replica.tree(), Some(&*b), body)
+            {
+                // #7943: a near role's member standing off its seat has nothing to stand up from: its links end as
+                // the seated one's do (`Acts::untie`, stood up as away), so its place is not held by one who has gone.
+                self.forms.stood_away(body);
             }
         }
         self.answer_started(started, now);
@@ -8679,21 +8906,23 @@ fn delivery_trace(enabled: bool, stage: &str, frame: &[u8], outcome: &str) {
     );
 }
 
-/// The auditor's printer (#3422): each fault the clock queued, in the `worldd: audit: Fault { … }` form, and after
+/// The auditor's printer (#3422): each line the clock queued, in the `worldd: audit: Fault { … }` form (souls#7956: one a
+/// fault name a pass, the first found, with ` (N <name> this pass)` when there were more), and after
 /// any line the clock dropped while this thread was behind, how many. A blocked stderr holds this thread, and the
 /// process's stderr lock with it. A write that fails is passed over, so this thread outlives a closed stderr. A drop
 /// happens only while the queue is full, so a line read after it always says it.
-fn print_audit(faults: Receiver<Fault>) {
+fn print_audit(faults: Receiver<Counted>) {
     let mut said = 0;
     for f in faults {
-        let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f:?}");
+        let _ = writeln!(std::io::stderr().lock(), "worldd: audit: {f}");
         AUDIT.printed();
         let dropped = AUDIT.drops();
         if dropped > said {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "worldd: audit: {} fault lines dropped while the printer was behind ({dropped} in all, {AUDIT_LINES} queued at most)",
-                dropped - said
+                "worldd: audit: {} fault lines dropped while the printer was behind ({dropped} in all, {} queued at most)",
+                dropped - said,
+                AUDIT.limit_now()
             );
             said = dropped;
         }
@@ -9372,6 +9601,16 @@ pub fn start<S: Storage + 'static>(
             }
         }
     }
+    // souls#7956: timers a checkpoint carried on nodes since gone (a restart once left their index empty, so a later
+    // remove left them behind) are cleared once, named, as the world starts; the audit then finds none.
+    let orphans = world.clear_orphan_timers();
+    for (timer, node) in &orphans {
+        eprintln!(
+            "worldd: timer-orphan-cleared: timer {} on {}, a node not in the zone, cleared as the world starts",
+            replica::world_model::show(*timer),
+            replica::world_model::show(*node)
+        );
+    }
     // One already answered keeps its saved answer: it is set aside, never answered twice.
     pending_setdowns.retain(|_, p| {
         let kept = matches!(sequences.seen(&p.key, p.sequence), Seen::Kept(_));
@@ -9656,6 +9895,11 @@ pub fn start<S: Storage + 'static>(
     ));
     let (kinds, library) = (Arc::clone(&rules.kinds), acts::library()?);
     let mut role_parts = crate::parts::Parts::read(&rules.kinds);
+    // #7911: the timed places and role exits of the world's entries, and of the roles a creator defined.
+    let mut entry_ends = crate::entry_ends::Ends::read(&rules.kinds);
+    entry_ends.extend(&replica::rules::json::Value::Obj(
+        crate::activity_kinds::definitions(world.tree()),
+    ));
     // #7320: the activity kinds the world's definitions make at the start, every revision's: one an undo takes away
     // is withdrawn.
     let defined_kinds: BTreeSet<Name> =
@@ -9820,7 +10064,8 @@ pub fn start<S: Storage + 'static>(
             }
         })
         .map_err(io)?;
-    let (audit_out, audit_in) = sync_channel(AUDIT_LINES);
+    let (audit_out, audit_in) = sync_channel(cfg.audit_lines);
+    AUDIT.limit(cfg.audit_lines);
     thread::Builder::new()
         .name("audit".into())
         .spawn(move || print_audit(audit_in))
@@ -9994,6 +10239,7 @@ pub fn start<S: Storage + 'static>(
         inputs: Vec::new(),
         outstanding: 0,
         auditor: Auditor::new(),
+        tally: Tally::default(),
         audit: cfg.audit,
         audit_out,
         faults: 0,
@@ -10032,6 +10278,7 @@ pub fn start<S: Storage + 'static>(
         presence: Vec::new(),
         scheduled_inputs: BTreeMap::new(),
         role_parts: (role_parts, part_beats, crate::parts::Kept::default()),
+        entry_ends: (entry_ends, crate::entry_ends::Kept::default()),
     };
     let lockstep = cfg.lockstep;
     let thread_beat = Arc::clone(&beat);

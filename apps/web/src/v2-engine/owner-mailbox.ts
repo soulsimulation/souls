@@ -367,19 +367,32 @@ export class BoxSocket implements Sock {
   onText: ((t: string) => void) | null = null;
   onOpen: ((open: boolean) => void) | null = null;
   private ws: WebSocket | null = null;
+  /** A socket is open or being opened (#8060: `early` begins one before `start`). */
+  private live = false;
   private open = false;
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly backoff = new Backoff();
-  private token: string;
-  private expires: number;
+  private token = '';
+  private expires = 0;
+  /** #8060: the view token while it is still being asked for (`early`); null once it is in hand. */
+  private coming: Promise<unknown> | null = null;
   private readonly url: string;
   private readonly renew: () => Promise<{ token: string; expires: number }>;
   constructor(url: string, g: { token: string; expires: number }, renew: () => Promise<{ token: string; expires: number }>) {
     this.url = url; this.token = g.token; this.expires = g.expires; this.renew = renew;
   }
+  /** #8060: a socket opened while the directory is still answering for its view token (1.5 s on soul.game): it connects
+   *  and says hello now, and signs in the moment `asked` gives the token, so the connection and the hello are not
+   *  waited for after it. `asked` failing stops it. → the socket, to `attach` once the token is in hand */
+  static early(url: string, asked: Promise<{ token: string; expires: number }>, renew: () => Promise<{ token: string; expires: number }>): BoxSocket {
+    const s = new BoxSocket(url, { token: '', expires: 0 }, renew);
+    s.coming = asked.then((g) => { s.token = g.token; s.expires = g.expires; s.coming = null; }, () => s.stop());
+    void s.connect();
+    return s;
+  }
   start(): void {
-    if (this.stopped) return;
+    if (this.stopped || this.live) return;   // #8060: opened early, it signs in on its own
     if (Date.now() < this.expires * 1000 - 1000) return void this.connect();
     this.renew().then((g) => ((this.token = g.token), (this.expires = g.expires), this.connect()), () => this.again());
   }
@@ -388,8 +401,9 @@ export class BoxSocket implements Sock {
     if (!this.stopped) this.timer = setTimeout(() => whenVisible(() => this.start()), this.backoff.next());
   }
   private async connect(): Promise<void> {
+    this.live = true;
     const { encode, decode } = await import('cborg');
-    if (this.stopped) return;
+    if (this.stopped) return void (this.live = false);
     const ws = new WebSocket(this.url);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
@@ -397,11 +411,16 @@ export class BoxSocket implements Sock {
     ws.onopen = () => ws.send(encode(new Map<number, unknown>([[1, PROTOCOL], [2, new Uint8Array(0)]])));
     ws.onmessage = (ev) => {
       if (typeof ev.data === 'string') return void this.onText?.(ev.data);
-      if (step === 0) return void ((step = 1), ws.send(encode(new Map([[1, this.token]]))));
+      if (step === 0) {
+        step = 1;
+        // #8060: an early socket signs in once its token has come
+        const signIn = () => { if (this.ws === ws && ws.readyState === 1) ws.send(encode(new Map([[1, this.token]]))); };
+        return void (this.coming ? this.coming.then(signIn) : signIn());
+      }
       const m = decode(new Uint8Array(ev.data as ArrayBuffer), { useMaps: true }) as Map<number, unknown>;
       if (step === 1 && m.get(4) === 'view.started') { step = 2; this.open = true; this.backoff.reset(); this.onOpen?.(true); this.renewLater(encode); }
     };
-    ws.onclose = () => { this.open = false; this.ws = null; this.onOpen?.(false); this.again(); };
+    ws.onclose = () => { this.open = false; this.live = false; this.ws = null; this.onOpen?.(false); this.again(); };
     ws.onerror = () => ws.close();
   }
   private renewLater(encode: (v: unknown) => Uint8Array<ArrayBuffer>): void {
@@ -598,8 +617,13 @@ export function useV2AccountState(world: string | null = v2WorldName()): V2Accou
 }
 /** Cached rows are navbar display only; account controls use useV2AccountState directly. */
 export function useV2AccountSouls(world: string | null = v2WorldName()): readonly V2AccountSoul[] {
+  return useV2AccountList(world).souls;
+}
+/** #7892: the navbar's rows, and whether they are the directory's answer for this sign-in (`ready`) rather than this
+ *  browser's kept copy or a list still loading: only an answer says which Souls are newly the person's. */
+export function useV2AccountList(world: string | null = v2WorldName()): { souls: readonly V2AccountSoul[]; ready: boolean } {
   const s = useSession(), state = useV2AccountState(world);
-  return state.status === 'ready' ? state.souls : keptAccountSouls(world, s);
+  return state.status === 'ready' ? { souls: state.souls, ready: true } : { souls: keptAccountSouls(world, s), ready: false };
 }
 /** First day (28 Nov): this page approved `soulId`. The owned lists are asked again, and its box starts now: its body
  *  arrives some seconds later (about 28 s on soul.game), by when the gateway has said whether its agent is connected,

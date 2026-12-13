@@ -17,7 +17,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   restarts a world. Only a clock with no tick for 15 s is wedged: exit 86, `tick-stalled`, and a restart. The
   auditor's fault lines (`worldd: audit: Fault { … }`) are printed on their own thread, so a slow journal never holds
   the clock on them; lines its queue has no room for are dropped and said (`worldd: audit: N fault lines dropped`),
-  and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped.
+  and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped. A fault that
+  stands is one line a pass for each fault name, the first found, ending `(N <name> this pass; also on <two more
+  nodes>)` when there were more (souls#7956). Timers a checkpoint carried on nodes since gone are cleared once as
+  the world starts, one line each: `worldd: timer-orphan-cleared: timer <id> on <node>, a node not in the zone, …`.
 - **A sunk body** (#5916). After each tick the world checks that no body on the open ground stands below what it
   stands on (the terrain, or the top of ground cover or of a low box): one more than 10 mm below is named once in
   the journal (`worldd: walk.body-sunk: <body> at (x, y, z) µm, <n> µm below what it stands on`) and counted in
@@ -176,12 +179,18 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   this world still running beside a newer one (on this machine or another). The fenced one never writes over it
   and stops backing up for good; its viewers are unaffected. Stop the instance that should not be running. If the
   fenced one is the one that should run (the other is gone for good), unfence it: stop it, remove its confirmed and
-  tried heads, and start it; its backup learns the store's head again and writes over it.
+  tried heads, and start it; its backup learns the store's head again and writes over it. Use the planned-stop
+  wrapper so the gateway cannot wake the world while the spool is being repaired.
 
   ```sh
-  sudo systemctl stop worldd@<world>
-  sudo find /var/lib/souls/worlds/worlds/<world>/stream-backup \( -name head.confirmed -o -name head.tried \) -delete
-  sudo systemctl start worldd@<world>
+  bash v2/tools/ops/world-stop.sh <world>
+  ```
+
+  With the world stopped, remove the files named `head.confirmed` and `head.tried` from that world's
+  `stream-backup/` folder. Then start it again.
+
+  ```sh
+  bash v2/tools/ops/world-start.sh <world>
   ```
 
   A spool with no confirmed head, or one written for another store (the stream's store moved to another bucket), is

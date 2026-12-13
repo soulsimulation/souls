@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
 import { changelogAnchors, releaseAnchor } from '../../world-launcher/feed.mjs';
+import { ARRIVAL_CATCH_MS } from '../../../apps/web/src/arrival-catching.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -57,6 +58,24 @@ export function walkBackMiss(day, reads, { nowDay = Infinity, eventful = false }
 
 /** The world day of a tick (50 ms) of world time. */
 export const dayOfTick = (tick) => Math.floor((tick * TICK_US) / DAY_US);
+
+/** #8042: how long the load step waits, from the first moment drawn, for the pill to read Live. A cold arrival says
+ *  Catching up until its picture is at now, and never longer than ARRIVAL_CATCH_MS of drawing (arrival-catching.ts); the
+ *  slack covers the page's own first-draw stamp, a little after ours. Release 0.184 read the pill once, 3 s after the
+ *  first moment, and failed a world that reached Live later in the same run. */
+export const LIVE_WAIT_MS = ARRIVAL_CATCH_MS + 5000;
+
+/** How far a moved world's tick (world time, 50 ms each, since the epoch) is behind `nowMs`, in seconds. */
+export const lagS = (tick, nowMs) => (nowMs - (tick * TICK_US) / 1000) / 1000;
+
+/** The load step's arrival line: how long after the first moment the pill read Live (or that it never did within the
+ *  wait), with the last drawn tick and how far it was behind the runner's clock then. `v` the last look ({pill, tick}),
+ *  `waitedMs` since the first moment, `nowMs` the clock when `v` was read. */
+export function arrivalLine(v, waitedMs, nowMs) {
+  const at = v?.tick != null ? `last drawn tick ${v.tick}, ${lagS(v.tick, nowMs).toFixed(1)} s behind` : 'no tick drawn';
+  const s = (waitedMs / 1000).toFixed(1);
+  return v?.pill === 'Live' ? `Live ${s} s after the first moment (${at})` : `not Live ${s} s after the first moment: the pill reads "${v?.pill ?? ''}" (${at})`;
+}
 
 /** A step's held day-index errors (`held`: [{path, line}], a 404 and its console line), settled at the step's end against
  *  the world's reads: the lines that still count. `eventful(base, day)` reads whether the day had a public event. */
@@ -344,18 +363,22 @@ async function walkWorld(browser, origin, slug, dir) {
     return `tick ${before.tick} -> ${landed.tick} (${back.toFixed(1)} s); clock ${landed.clock}; pill "${landed.pill}"`;
   };
 
+  let arrival = null;
   const load = await step('load', async () => {
     await page.goto(`${origin}/w/${slug}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
     if (!await until(async () => (await view()).tick != null, 60000)) fail('no moment drawn in 60 s');
-    await sleep(3000);
-    return `presentation ${(await view()).pres}`;
+    // #8042: wait for the viewer's Live within the arrival bound, not a fixed pause; the Live step judges what is shown
+    const t0 = Date.now();
+    const v = await until(async () => { const x = await view(); return x.pill === 'Live' ? x : null; }, LIVE_WAIT_MS) ?? await view();
+    arrival = arrivalLine(v, Date.now() - t0, Date.now());
+    return `presentation ${v.pres}; ${arrival}`;
   });
   loadFailed = !load.ok;
   await step('Live', async () => {
     const extra = await headerTime();
     if (extra.some((t) => /back|link|start|live|pause|play|preview|×|range|moment/i.test(t))) fail(`time controls in the header: ${extra.join(', ')}`);
     const pill = (await view()).pill;
-    if (pill !== 'Live') fail(`the pill reads "${pill}", not "Live"`);
+    if (pill !== 'Live') fail(`the pill reads "${pill}", not "Live"${arrival ? ` (load: ${arrival})` : ''}`);
     await openPanel();
     const shown = await panel.locator('button').allTextContents();
     if (await panel.locator('input[aria-label="Preview hour"]').count()) fail('the panel still has the time-of-day preview');

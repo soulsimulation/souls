@@ -1048,6 +1048,19 @@ pub fn slot_spot(slots: &Value, n: u64, taken: &[Vec3]) -> Option<(Vec3, Quat)> 
         .map(|o| (o, turn))
 }
 
+/// How many things slot `n` of a thing whose slots field (`F_SLOTS`) is `slots` holds: its row's sixth value (the
+/// entry's `most`, else 1); `None` when the slot is not in the field.
+pub fn slot_most(slots: &Value, n: u64) -> Option<u64> {
+    let r = row(slots)
+        .iter()
+        .map(row)
+        .find(|r| r.first().and_then(int) == i64::try_from(n).ok())?;
+    r.get(5)
+        .and_then(int)
+        .and_then(|m| u64::try_from(m).ok())
+        .or(Some(1))
+}
+
 /// Every place of slot `n` as [`slot_spot`] gives one (offsets from the slot's point, µm), with the turn what it holds
 /// is given; `None` when the slot is not in the field. Whether the slot names places or hangs: its row is longer than
 /// six values.
@@ -2992,6 +3005,24 @@ mod turned {
                 ([mm(x0), mm(z0), mm(x1), mm(z1)], mm(s.y0), mm(s.y1))
             })
             .collect()
+    }
+
+    /// #7893: Eden's washing lines (`most` 3) each held two linens in their one slot, and the auditor, which knew only
+    /// a seat's places, named `slot-over-full` on every pass. A thing slot holds what its slots row says.
+    #[test]
+    fn a_thing_slot_holds_its_rows_most() {
+        let u = Value::Uint;
+        let slots = Value::Array(vec![
+            Value::Array(vec![u(1), u(0), u(1500), u(0), u(0), u(3)]),
+            Value::Array(vec![u(2), u(0), u(65), u(0)]),
+        ]);
+        assert_eq!(slot_most(&slots, 1), Some(3));
+        assert_eq!(
+            slot_most(&slots, 2),
+            Some(1),
+            "a row with no capacity holds one"
+        );
+        assert_eq!(slot_most(&slots, 3), None, "a slot the field does not have");
     }
 
     #[test]
