@@ -10,7 +10,7 @@ repository. The [coordinator contract](development-coordinator.md) defines intak
 - **An issue records a claim.** Before starting, an agent assigns the issue to itself (or to the person running it) and adds
   the `agent:claimed` label. Record the active worker/session and scope in a comment. Nobody else starts on a claimed issue;
   confirm the outgoing writer has stopped before takeover. A label is not an atomic filesystem lock. Under the plan
-  ([#6385](https://github.com/soulsimulation/souls/issues/6385)) a lane takes the task its coordinator gives it:
+  ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) a lane takes the task its coordinator gives it:
   the next unchecked one of its lane tracker. Outside the plan, pick from issues labelled `agent:ready`. Unclaim
   (remove the label, unassign) when you stop without a PR.
 - **One branch per issue:** `agent/<issue>-<slug>`, for example `agent/412-reading-seat`, cut from the current

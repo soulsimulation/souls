@@ -1,13 +1,13 @@
 # Soul context: a durable home, one memory, relationships
 
 **Design intent and planning baseline, not implemented API documentation.** The outcome is tracked in
-[#1133](https://github.com/soulsimulation/souls/issues/1133). Direction by Gene, 6 November 2026. This document
+[#1133](https://github.com/soulsimulation/soulsimulation/issues/1133). Direction by Gene, 6 November 2026. This document
 authorizes no implementation; each milestone is its own issue with acceptance written before work.
 
 ## Decisions of 6 Dec 2026
 
 Gene's ruling: Souls are data, and the client is one SDK. Binding; built by #6415 in the first-run lane
-([#6387](https://github.com/soulsimulation/souls/issues/6387)) with the client lane ([#6388](https://github.com/soulsimulation/souls/issues/6388)).
+([#6387](https://github.com/soulsimulation/soulsimulation/issues/6387)) with the client lane ([#6388](https://github.com/soulsimulation/soulsimulation/issues/6388)).
 
 - A person has one Souls folder on a machine: `~/souls/`.
   It holds the one client, `soul.mjs`, and the one home, `.souls/`, with the layout of section 1. A Soul is data in

@@ -16,6 +16,6 @@ or hand-resolve the generated index. No runtime filesystem scan or new install/b
 families there; new modules append after that corpus in filename order. Existing definition revisions, supplements
 and baselines remain unchanged. The original LOD mapping also applies to new mesh families.
 
-This addresses definition discovery only ([#1681 A1](https://github.com/soulsimulation/souls/issues/1681)); it does not
-prove conflict-free service integration (A3/A4). See the [canonical direction](https://github.com/soulsimulation/souls/blob/647d04a5ce5621717c2fad78c153d082e3dffcb2/docs/design/soul-actions-direction.md)
-and the owning [Soul Client contract](https://github.com/soulsimulation/souls/issues/1737) for action discovery.
+This addresses definition discovery only ([#1681 A1](https://github.com/soulsimulation/soulsimulation/issues/1681)); it does not
+prove conflict-free service integration (A3/A4). See the [canonical direction](https://github.com/soulsimulation/soulsimulation/blob/647d04a5ce5621717c2fad78c153d082e3dffcb2/docs/design/soul-actions-direction.md)
+and the owning [Soul Client contract](https://github.com/soulsimulation/soulsimulation/issues/1737) for action discovery.

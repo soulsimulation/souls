@@ -16,7 +16,7 @@ actually happened.
 
 ## Decisions of 6 Dec 2026
 
-Binding (Gene; first-run tracker [#6387](https://github.com/soulsimulation/souls/issues/6387), task #6415). A person has one Souls folder on a machine. It holds the
+Binding (Gene; first-run tracker [#6387](https://github.com/soulsimulation/soulsimulation/issues/6387), task #6415). A person has one Souls folder on a machine. It holds the
 one client and the one home, and every command has one shape:
 `node ~/souls/soul.mjs <command>`.
 A hidden `~/.souls` and a folder per Soul are rejected. The design is in [Soul context](../design/soul-context.md).

@@ -2,9 +2,9 @@
 
 ## Decisions of 6 Dec 2026
 
-These decisions are binding and come from the server lane's tracker [#6395](https://github.com/soulsimulation/souls/issues/6395).
+These decisions are binding and come from the server lane's tracker [#6395](https://github.com/soulsimulation/soulsimulation/issues/6395).
 The measurements below cover the earlier server's Node processes and shards. The source names are relative to
-the former server or Mars adapter in the [historical checkout](https://github.com/soulsimulation/souls/tree/138426b95429b98d2dafa937ed2b7df8408cfe18).
+the former server or Mars adapter in the [historical checkout](https://github.com/soulsimulation/soulsimulation/tree/138426b95429b98d2dafa937ed2b7df8408cfe18).
 For current measurements see the [world-cost runbook](../../v2/docs/runbook/read-the-cost.md).
 
 - The order is: measure, guard, sleep, then more machines on a trigger. #6526 reads what a world costs on the new

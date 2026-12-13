@@ -362,7 +362,7 @@ test('proofHostProblem: the proof CDN, GitHub attachments and SIM_PROOF_PUBLIC_U
   no(`${VIDEO}?x=1`, /query/); no(`${VIDEO}#t=3`, /fragment/);
   no(VIDEO.replace('https:', 'http:'), /not https/);
   // GitHub releases, any repository, are no longer proof hosts
-  for (const u of ['https://github.com/soulsimulation/souls/releases/download/proofs-7/pr-7.desktop.mp4', 'https://github.com/o/r/releases/download/proofs/x.mp4', 'https://github.com/o/r/blob/main/x.mp4'])
+  for (const u of ['https://github.com/soulsimulation/soulsimulation/releases/download/proofs-7/pr-7.desktop.mp4', 'https://github.com/o/r/releases/download/proofs/x.mp4', 'https://github.com/o/r/blob/main/x.mp4'])
     no(u, /no longer proof hosts/);
   assert.deepEqual(allowedProofLinks([VIDEO, 'https://evil.test/a.mp4']).ok, [VIDEO]);
 });
