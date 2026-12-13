@@ -30,6 +30,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
 import { worldArrived } from '../lib/arrival.mjs';
+import { browsersPath, launchArgs } from '../lib/platform.mjs';
 import { TEMPLATE, MAP, DRESS_AT, SIZE, applyPlan, plansIn, presetsFor, viewsOf } from '../eden-showcase/showcase.mjs';
 import { lineFor, commandFrom } from '../join-once/join-once.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
@@ -173,9 +174,10 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
 }
 
 /** One browser on the product page; per scenario a page with a fixed camera, loaded while the seats find and join. */
-async function browserFor(page, log) {
+export async function browserFor(page, log) {
   const chromium = createRequire(resolve(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
-  const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
+  browsersPath();  // finds this machine's Playwright browsers
+  const args = [...launchArgs().args, '--autoplay-policy=no-user-gesture-required'];
   const browser = await chromium.launch({ channel: 'chromium', args }).catch(() => chromium.launch({ args }));
   const open = (camera) => {
     const sounds = [];
