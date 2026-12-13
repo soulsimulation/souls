@@ -653,8 +653,19 @@ export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: numb
   return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end } : null;
 }
 
-/** #8127: a gesture the world starts on its own beat, because the body does it as a member of an activity (`onBeat`). */
-export type BeatGesture = Gesture & { onBeat?: true };
+/** #8127: a gesture the world starts on its own beat, because the body does it as a member of an activity (`onBeat`);
+ *  `recorded`: the end its record gave, before it was held to the beat (`heldToBeat`). */
+export type BeatGesture = Gesture & { onBeat?: true; recorded?: number };
+/** #8127: the world's beat in world µs: 120 a minute from world time 0 (`Tempo::per_minute(0, 0, 120)`, replica). The
+ *  stream names no tempo; a member's move starts only on a tick that crossed a whole beat (worldd `answers.rs`). */
+export const BEAT_US = 500_000;
+/** #8127: a member's move held to the next whole beat after its record's end, the soonest the world can start it again:
+ *  so a member between two repeats (jumping jacks: 4.2 s a set, one every 4.5 s) goes on in step with the others instead
+ *  of dropping to rest for the rest of the beat. The record's own end is kept: a run that ends before it (the body
+ *  left) cuts the move there, as for any other. */
+export function heldToBeat(g: Gesture): BeatGesture {
+  return { ...g, onBeat: true, recorded: g.end, end: Math.ceil(g.end / BEAT_US) * BEAT_US };
+}
 /** #8127: how long past its end a member's move is still said to be on the beat, µs: past the crossfade out of it, and
  *  the beat at most until the world repeats it. */
 const ON_BEAT_TAIL = 1_000_000;

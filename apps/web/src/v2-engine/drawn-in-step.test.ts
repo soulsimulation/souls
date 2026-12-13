@@ -109,6 +109,15 @@ test('#8127: an exercise class is in lockstep: every member the same move at the
       for (const id of six) { assert.equal(drawn.get(id)!.activity, 'jumping-jacks'); assert.ok(apart(drawn.get(id)!.whole, first.whole) < SAME, `${id}: ${apart(drawn.get(id)!.whole, first.whole)} m from b.1`); }
       assert.ok(apart(drawn.get('b.7')!.whole, first.whole) > 0.02, 'the body alone keeps its own phase');
     }
+    // Between two sets (4.2 s each, one every 4.5 s) a member who joined on another beat is still in step with the rest,
+    // and so it is when the world also ends each set's run as it finishes.
+    const odd = cycles(six, 'a1.5', (id) => (id === 'b.6' ? T0 + 2_000_000 : T0 + HALF), 4_500_000, 'jumping_jacks').filter((m) => m.start < T0 + 30_000_000);
+    const sets = Object.fromEntries(Array.from({ length: 20 }, (_, n) => [n, { runEnds: odd.filter((m) => m.ends[1] >= T0 + n * HALF && m.ends[1] < T0 + (n + 1) * HALF).map((m) => ({ body: m.body, at: m.ends[1], run: m.run, how: 'done' })) }]));
+    for (const at of [T0 + 6_250_000, T0 + 6_400_000]) {
+      const drawn = await page(bodies, odd, at, 0, sets), first = drawn.get('b.1')!;
+      assert.equal(drawn.get('b.6')!.activity, 'jumping-jacks', `b.6 between its sets at ${at - T0} µs`);
+      assert.ok(apart(drawn.get('b.6')!.whole, first.whole) < SAME, `b.6 between its sets: ${apart(drawn.get('b.6')!.whole, first.whole)} m from b.1`);
+    }
   } finally { setHumanGround(null); }
 });
 
