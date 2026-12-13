@@ -148,7 +148,7 @@ UNITS=${RELEASE_UNITS:-/etc/systemd/system}
 export WORLDS_ROOT
 # The artifacts of a release, by their names under builds/<hash>/; worldd's hash is its build (O1, O7). directoryd,
 # origin.tar and units.tar (souls-directory.service, souls-origin.service, souls-watch-look.service, souls-mcp.service,
-# souls-host.service: the placement step lays the last) are the directory,
+# souls-host.service and souls-usage's service and timer: the placement step lays the last three) are the directory,
 # the viewers' origin and the watcher's look (watch.tar, M10 #5490: its unit runs it as souls, which cannot read the
 # production checkout, so each release refreshes this copy).
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
@@ -238,7 +238,8 @@ bundle() {
   mkdir -p "$out/units"
   cp "$(dirname "$0")/../units/souls-directory.service" "$(dirname "$0")/../units/souls-origin.service" \
     "$(dirname "$0")/../units/souls-watch-look.service" "$(dirname "$0")/../units/souls-mcp.service" \
-    "$(dirname "$0")/../units/souls-host.service" "$out/units/"
+    "$(dirname "$0")/../units/souls-host.service" "$(dirname "$0")/../units/souls-usage.service" \
+    "$(dirname "$0")/../units/souls-usage.timer" "$out/units/"
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
@@ -1606,6 +1607,22 @@ placement() {
     mv "$UNITS/.souls-host.service.new" "$UNITS/souls-host.service"
     systemctl daemon-reload
     echo "placement: souls-host.service's unit is the release's"
+  fi
+  # The day's usage counts (#8161): its two units as the release carries them, and its timer enabled and started, so
+  # each release keeps the daily file running (its scripts come with ops/, renamed in below). A failure only warns.
+  local laid=()
+  for t in souls-usage.service souls-usage.timer; do
+    if [ -f "$rel/units/$t" ] && ! cmp -s "$rel/units/$t" "$UNITS/$t"; then
+      if install -m 644 "$rel/units/$t" "$UNITS/.$t.new" && mv "$UNITS/.$t.new" "$UNITS/$t"; then laid+=("$t"); else echo "warn: release.usage-unit: $t not laid"; fi
+    fi
+  done
+  if [ ${#laid[@]} -gt 0 ]; then
+    systemctl daemon-reload || true
+    echo "placement: ${laid[*]}: the release's units"
+  fi
+  if [ -f "$UNITS/souls-usage.timer" ] && ! systemctl is-active --quiet souls-usage.timer 2> /dev/null; then
+    systemctl enable --now --quiet souls-usage.timer && echo "placement: souls-usage.timer enabled and started" \
+      || echo "warn: release.usage-timer: souls-usage.timer did not start (journalctl -u souls-usage.timer)"
   fi
   # A host agent that was never started is started now; one that does not come up stops the release, nothing renamed.
   if ! systemctl is-active --quiet souls-host.service 2> /dev/null && ! systemctl is-failed --quiet souls-host.service 2> /dev/null; then
