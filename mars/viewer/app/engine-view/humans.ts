@@ -1338,6 +1338,8 @@ export class HumanViews {
         if (fit.k !== 0 && !v.bench) h.quaternion.premultiply(_tilt.setFromAxisAngle(_axis.set(-s, 0, c), Math.atan(fit.k))); }
       else { h.rotation.z = -(Math.PI / 2 - act.lying.raise) * tilt; h.position.y += 0.06 * tilt; }
     } else if (act && act.hop > 0 && b.sitW === 0) h.position.y += act.hop;
+    // a standing body pitched forward about its feet (a yoga flow's plank and dogs), still a standing posture
+    if (act?.pitch && !act.lying && b.sitW === 0) h.rotation.z = -act.pitch;
     // leisure: a rider moves with the swing or the see-saw plank they sit on (play-motion.ts); the scenery seat follows
     if (act?.ride) { const seat = playSeatAt(act.ride.kind, h.position.x, h.position.z); if (seat) rideSeat(h, seat, act.ride.angle); }
     // clips: Run replaces Walk while running; Wave / Interact / Idle_Neutral take Idle's share
@@ -1529,10 +1531,10 @@ export class HumanViews {
     // airborne frames keep their own contacts until the standing settle takes over.
     const freeStandingContacts = freeContactBody && postureKind(v.activity,v.base)==='stand' && !GAIT_ACTS.has(v.activity)
       && !water && !waterFrom && !lib.water && !gait && !posed && !runFallback && !gripping && !hasHands && !warmW
-      && !act?.hop && !act?.feetOut && !act?.lying && !pn?.flat && !pn?.tilt && lib.rise===undefined && !clipBody;
+      && !act?.hop && !act?.feetOut && !act?.lying && !act?.pitch && !pn?.flat && !pn?.tilt && lib.rise===undefined && !clipBody;
     const footFit = !water && !waterFrom && !lib.water && sitW <= 0 && !gait && !fp?.feet && !posed && !runFallback && !gripping && !hasHands && (freeStandingContacts || ['idle', 'walk', 'run', 'jog'].includes(v.activity) || recordedPress && v.activity === 'operate');
     const freeFootFit = !water && !waterFrom && !lib.water && freeBody && sitW <= 0 && !gait && !posed && !runFallback && !gripping && !hasHands
-      && !lib.posture && !lib.still && !act?.lying && !act?.ride && !act?.pairedContact && !v.handHold && !v.rps && !v.propWanted;
+      && !lib.posture && !lib.still && !act?.lying && !act?.pitch && !act?.ride && !act?.pairedContact && !v.handHold && !v.rps && !v.propWanted;
     const carryFeet = carryIdle && hasHands && freeBody && sitW === 0 && !water && !waterFrom && !lib.water && !gait && !fp && !runFallback
       && !lib.posture && !lib.still && !act?.lying && !v.handHold && !v.rps && !v.partner && !v.propWanted && !v.shore;
     const handGame = handGameActive(v) && freeBody && sitW === 0 && !hasHands && !gripping;
@@ -1621,6 +1623,7 @@ export class HumanViews {
       }
       else {
         if (act.feetOut > 0 && sitW === 0 && v.legs.length >= 2) activityLegs(v, act.feetOut);
+        if (act.pitch && sitW === 0 && v.legs.length >= 2) frontLegs(v, h, lieFloor, smooth(act.pitch / 0.35));
         if (act.lean) bendTorso(v.spine, act.lean);
         if (act.side) turn(v.spine.abdomen, _fwd, act.side);
       }
@@ -1816,13 +1819,16 @@ export class HumanViews {
       const fingerBase=act.handW?v.arms.map(arm=>[...arm.fingers,...arm.thumb].map(o=>({o,q:o.quaternion.clone()}))):null;
       closeHands(v, v.arms.map((_, i) => !targets[i] ? 0 : (act.curl ? act.curl[armSide(v, i) === 'left' ? 0 : 1] : 0.6) * (act.handWeights?.[armSide(v, i) === 'left' ? 0 : 1] ?? 1)));
       fingerBase?.forEach((bones,i)=>{const k=act.handW![armSide(v,i)==='left'?0:1];for(const b of bones)b.o.quaternion.slerpQuaternions(b.q,b.o.quaternion.clone(),k);});
-      if (act.lying?.face === 'front') v.arms.forEach((arm, i) => {
+      if (act.lying?.face === 'front' || act.pitch) v.arms.forEach((arm, i) => {
         const target = targets[i]; if (!target) return;
-        curlHand(arm, 0);
         const support = groundUnder(target.x, target.z, lieFloor);
+        // pitched standing (yoga): only a hand down at the ground lies flat on it
+        const flat = act.lying ? tilt : 1 - smooth((target.y - support - .06) / .2);
+        if (flat <= 0) return;
+        curlHand(arm, 0);
         target.y = Math.max(target.y, support + .04);
         for (let n = 0; n < 3; n++) {
-          flatHand(v, arm, target, support, tilt, V().copy(_right).multiplyScalar(-arm.side * .6).addScaledVector(UP, -.5).addScaledVector(_fwd, -.2));
+          flatHand(v, arm, target, support, flat, V().copy(_right).multiplyScalar(-arm.side * .6).addScaledVector(UP, -.5).addScaledVector(_fwd, -.2));
           h.updateMatrixWorld(true);
         }
       });
