@@ -7,7 +7,7 @@ command prints one line of JSON; `phase: "done"` is success, `phase: "refused"` 
 **6 Dec 2026.** This walkthrough drives the released client as it is today: one folder for each Soul, with a copy
 of the client in each. That is decided against: a person has one Souls folder and one client for all their Souls
 ([Soul context](../design/soul-context.md), first-run tracker
-[#6387](https://github.com/soulsimulation/souls/issues/6387)). Steps 1 to 3 change when #6415 and #6418 ship; until
+[#6387](https://github.com/soulsimulation/soulsimulation/issues/6387)). Steps 1 to 3 change when #6415 and #6418 ship; until
 then run it as written.
 
 You can drive the same steps through your agent instead: open Claude Code in folder `a` and say what you want ("offer

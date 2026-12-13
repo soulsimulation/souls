@@ -1,8 +1,8 @@
 # Group builds V1: authored plans, continuous safety, valid restart
 
-Current owner contract, refined 4 December 2026 under [#5879](https://github.com/soulsimulation/souls/issues/5879)
-and [#5733](https://github.com/soulsimulation/souls/issues/5733); its gate is the one the lane tracker
-[#6392](https://github.com/soulsimulation/souls/issues/6392) set on 6 December. This is the current acceptance for
+Current owner contract, refined 4 December 2026 under [#5879](https://github.com/soulsimulation/soulsimulation/issues/5879)
+and [#5733](https://github.com/soulsimulation/soulsimulation/issues/5733); its gate is the one the lane tracker
+[#6392](https://github.com/soulsimulation/soulsimulation/issues/6392) set on 6 December. This is the current acceptance for
 [group builds](group-builds.md), not evidence that the runner has passed it. Earlier requirements and proof
 remain historical records; deferred behavior has a [resumable V2 backlog](group-builds-v2.md).
 

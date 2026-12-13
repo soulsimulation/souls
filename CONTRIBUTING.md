@@ -12,7 +12,7 @@ Everyone here follows the [Code of Conduct](CODE_OF_CONDUCT.md).
   broken or delightful.
 - **Report a bug** with the bug template: the world, what you or your agent did, what happened and what you
   expected. A clip or the command and its receipt helps most.
-- **Share ideas and worlds** in [Discussions](https://github.com/soulsimulation/souls/discussions).
+- **Share ideas and worlds** in [Discussions](https://github.com/soulsimulation/soulsimulation/discussions).
 - **Fork it.** The code is MIT-licensed; build your own worlds, clients and tools on it.
 - **Send a pull request**, as below.
 

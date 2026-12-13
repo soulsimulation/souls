@@ -2,10 +2,10 @@
 
 This unimplemented proposal describes the former Mars world engine. For the current engine see
 [space and movement](../../v2/docs/tranche/N-space-and-movement.md). The proposal drew on
-[#1367's diagnosis](https://github.com/soulsimulation/souls/issues/1367#issuecomment-6812140110) and PRs
-[#2001](https://github.com/soulsimulation/souls/pull/2001), [#2152](https://github.com/soulsimulation/souls/pull/2152),
-[#2117](https://github.com/soulsimulation/souls/pull/2117), [#2171](https://github.com/soulsimulation/souls/pull/2171) and
-[#1453](https://github.com/soulsimulation/souls/pull/1453). Code read at `2cb175540`; walk.ts is
+[#1367's diagnosis](https://github.com/soulsimulation/soulsimulation/issues/1367#issuecomment-6812140110) and PRs
+[#2001](https://github.com/soulsimulation/soulsimulation/pull/2001), [#2152](https://github.com/soulsimulation/soulsimulation/pull/2152),
+[#2117](https://github.com/soulsimulation/soulsimulation/pull/2117), [#2171](https://github.com/soulsimulation/soulsimulation/pull/2171) and
+[#1453](https://github.com/soulsimulation/soulsimulation/pull/1453). Code read at `2cb175540`; walk.ts is
 `mars/viewer/engine/locomotion/walk.ts`.
 
 ## 1. Why bounding waits can't reach 0
@@ -65,8 +65,8 @@ Head-on meetings cannot form (cause B); the queue stands off the foot (causes A 
 - **A wider stair foot by design:** flights two bodies wide with a forecourt at each end, narrow ends refused at god
   admission. Cost: a def revision and conformance supplement per stair kind and a rebuild of authored stairs; ladders
   and narrow god-built stairs still freeze, and a wide flight still needs passing rules. Good for new content only.
-- **Passing on the flight** ([#1722](https://github.com/soulsimulation/souls/issues/1722),
-  [#1723](https://github.com/soulsimulation/souls/pull/1723) `stair-pass/1`): once a head-on meeting forms, a waiter
+- **Passing on the flight** ([#1722](https://github.com/soulsimulation/soulsimulation/issues/1722),
+  [#1723](https://github.com/soulsimulation/soulsimulation/pull/1723) `stair-pass/1`): once a head-on meeting forms, a waiter
   steps aside or a climber backs down. Cost: a 3 h rebase and counted run; its playtest had no head-on episode to
   score. It fixes cause B after it forms, needs landing room and leaves the foot queue. Under the lease it is
   containment only.

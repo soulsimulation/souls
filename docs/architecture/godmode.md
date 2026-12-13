@@ -11,7 +11,7 @@ Its source is `src/creator/souls-god.mjs` in [soulsimulation/soul](https://githu
 
 ## Decisions of 6 Dec 2026
 
-Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/souls/issues/6390).
+Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/soulsimulation/issues/6390).
 
 - God mode is judged by capability, and it is separate from making a Soul: nothing in it pairs, casts or wakes a
   Soul.

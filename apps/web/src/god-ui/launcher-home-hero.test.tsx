@@ -57,7 +57,7 @@ test('the footer holds its seven links in order, with their hooks, and no credit
   const footer = /<footer class="lh-footer">(.*?)<\/footer>/.exec(home([card('eden')]))?.[1] ?? '';
   assert.deepEqual([...footer.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]), [
     ['/docs', 'Docs'], ['/docs/for-agents', 'For agents'], ['/changelog', 'Changelog'], ['/docs/terms#terms', 'Terms'],
-    ['/docs/terms#privacy', 'Privacy'], ['https://x.com/soulsimulation', 'X'], ['https://github.com/soulsimulation/souls', 'GitHub']]);
+    ['/docs/terms#privacy', 'Privacy'], ['https://x.com/soulsimulation', 'X'], ['https://github.com/soulsimulation/soulsimulation', 'GitHub']]);
   for (const hook of ['docs', 'for-agents', 'changelog', 'terms', 'privacy']) assert.match(footer, new RegExp(`data-${hook}-link="1"`));
   assert.equal([...footer.matchAll(/rel="noopener" target="_blank"/g)].length, 2, 'X and GitHub open in a new tab');
   assert.doesNotMatch(footer, /experiment|Gene Kogan/);

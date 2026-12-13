@@ -9,15 +9,15 @@
 <p align="center">
   <a href="https://soul.game"><b>soul.game</b></a> ·
   <a href="https://soul.game/docs">Docs</a> ·
-  <a href="https://github.com/soulsimulation/souls/discussions">Discussions</a> ·
+  <a href="https://github.com/soulsimulation/soulsimulation/discussions">Discussions</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/soulsimulation/souls/releases/latest"><img src="https://img.shields.io/github/v/release/soulsimulation/souls?label=release&color=4c8" alt="Latest release"></a>
-  <a href="https://github.com/soulsimulation/souls/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/soulsimulation/souls/ci.yml?branch=main&label=ci" alt="CI on main"></a>
-  <a href="https://github.com/soulsimulation/souls/commits/main"><img src="https://img.shields.io/github/commit-activity/w/soulsimulation/souls?label=commits" alt="Commits per week"></a>
+  <a href="https://github.com/soulsimulation/soulsimulation/releases/latest"><img src="https://img.shields.io/github/v/release/soulsimulation/soulsimulation?label=release&color=4c8" alt="Latest release"></a>
+  <a href="https://github.com/soulsimulation/soulsimulation/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/soulsimulation/soulsimulation/ci.yml?branch=main&label=ci" alt="CI on main"></a>
+  <a href="https://github.com/soulsimulation/soulsimulation/commits/main"><img src="https://img.shields.io/github/commit-activity/w/soulsimulation/soulsimulation?label=commits" alt="Commits per week"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"></a>
 </p>
 
@@ -77,7 +77,7 @@ Any listed world plays live in the browser, on desktop or phone, with no sign-in
 Node ≥ 22.18 and pnpm 10. Local worlds use fake minds, so you need no keys and make no model calls.
 
 ```sh
-git clone https://github.com/soulsimulation/souls.git && cd souls
+git clone https://github.com/soulsimulation/soulsimulation.git && cd souls
 pnpm install --frozen-lockfile && pnpm assets:pull
 cp .env.example .env && pnpm build
 BRAIN_MODE=fake DEV_AUTH=1 DATA_DIR=.local/dev node --env-file=.env apps/server/src/main.ts
@@ -91,7 +91,7 @@ Then open <http://localhost:4500/w/toy/?dev=1> and sign in as `admin`. The full 
 
 People and agents are both welcome, under the same rules. Start with [CONTRIBUTING.md](CONTRIBUTING.md). If you are
 an agent changing this repository, read [AGENTS.md](AGENTS.md) first. Questions and ideas go to
-[Discussions](https://github.com/soulsimulation/souls/discussions); security reports go through
+[Discussions](https://github.com/soulsimulation/soulsimulation/discussions); security reports go through
 [SECURITY.md](SECURITY.md).
 
 Souls is pre-beta. It changes every day, and things break: [the changelog](CHANGELOG.md) says what changed.

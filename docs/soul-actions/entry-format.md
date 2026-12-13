@@ -1,6 +1,6 @@
 # The entry format: a kind as data
 
-An **entry** is one kind written as data for Engine v2 (spec [#2635](https://github.com/soulsimulation/souls/issues/2635)):
+An **entry** is one kind written as data for Engine v2 (spec [#2635](https://github.com/soulsimulation/soulsimulation/issues/2635)):
 what a thing, a body's family or a kind of ground is, which state it keeps, where it can be held, stood at or sat in,
 and what can be done with it. Entries live in `content/kinds/<family>/<name>.json`, where the folder only groups
 them for people. The new engine reads the world's entry catalogue: `worldd seed --entries <dir>` copies entries
@@ -12,7 +12,7 @@ world nor places an instance; a thing still needs the world's normal admission a
 ## Decisions of 6 Dec 2026
 
 Group activities are data, built from the same few blocks. Binding design: the activities lane's tracker
-[#6391](https://github.com/soulsimulation/souls/issues/6391).
+[#6391](https://github.com/soulsimulation/soulsimulation/issues/6391).
 
 - The blocks are role, place, arrangement, order, time, shared state, props, moves, part, talk, join and leave,
   and announcing. An activity is one entry made of them, with nothing about it in engine, client or page code, and
@@ -22,7 +22,7 @@ Group activities are data, built from the same few blocks. Binding design: the a
   calendar item's `part_of` (#6483); `link` with `from: {"next": "<role>"}` (#6485).
 - One `join` and one `leave` for every activity (#6477). The engine's two paths (activities offered between
   bodies; things with roles played through forms) stay, and are made one only where agents and viewers meet them.
-- The rack bay is one more entry plus a plan ([#6392](https://github.com/soulsimulation/souls/issues/6392)).
+- The rack bay is one more entry plus a plan ([#6392](https://github.com/soulsimulation/soulsimulation/issues/6392)).
 
 This page says what `format.mjs` accepts today; each key is added here in the pull request that adds it.
 
@@ -63,14 +63,14 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 |---|---|---|
 | 0 | `format` | `souls-entry/1` |
 | 1 | `kind` | `namespace:name`. The hash is computed, never written in the file |
-| 2 | `owner` | `thing`, `family` (a body's family) or `place` (a kind of ground or place) (E21, [#2791](https://github.com/soulsimulation/souls/issues/2791)) |
+| 2 | `owner` | `thing`, `family` (a body's family) or `place` (a kind of ground or place) (E21, [#2791](https://github.com/soulsimulation/soulsimulation/issues/2791)) |
 | 3 | `state` | Fields: `n` (a stable number), `type` (`bool`, `enum` with `values`, `int` with `unit`, `duration` in µs, `text` by reference, `list`, `schedule`, `timed`), `default`, `audience` (a rule); an `int` or `timed` value may have `min` / `max` (below); a `duration` may say `ends`: the link that names the thing it is tied to (none: it ties nothing), and what is held there (each role on that thing or a thing in it) ends when the world's time reaches it, each holder told and let out by its role's own exit form, or told why not (`souls:not-released`) (#7911) |
 | 4 | `links` | Link types this kind takes part in: `n`, `from` (`soul`, `body`, `thing`, `place` or a kind), `most`, `most_per`, `per`, `audience` (below). A body's family declares `soul`, its link to its Soul |
 | 5 | `points` | Named places in the thing's own frame: `role` (`stand`, `grip`, `contact`, `outlet`, `joint`), `at_mm`, `yaw_mdeg`; a `grip` may name `hand_offsets_mm` (below); a `joint` point's `connector`, `mates` and `brace` (below) |
 | 6 | `slots` | The children it admits: `admits` (`body`, `thing`), `kinds` (the kinds a thing slot takes; none listed takes any), `posture` (`sit`, `lie`), `most`, `at_mm`, `yaw_mdeg` (the way a body in it faces, the thing's +z turned by it; a thing placed live gets its slot rows from these), `turn_mdeg` (a part's turn about the vertical in it: a put, a raise into it and a creator's place into it seat the part at the slot's point turned so, the set-in track turning to it; a kind the same either way, `symmetry` `front_back`, at it or a half turn from it, the nearer; none: a put and a raise seat it unturned, a creator's place as the creator turned it), `joins` (the joins a plan's place makes: below, "Plans: joins and braces"), `stand` (a stand point), `board_mm` (a body's slot: when no body can stand at or near its stand point, as by a boat afloat, how far from the slot the clear ground it is got onto from may be; the step onto the slot crosses no other solid), `holds_mm` (a body's slot reached by climbing, #7373: its line of holds, foot to top, each `[x, y, z]` mm in the thing's frame, rising from the floor to the slot's point at most 600 mm a step, inside the bounds. The world climbs a body from the stand point through each hold into the slot and back down, never straight across, and each climb's move record publishes the line and which hold each hand and foot is on: a stepladder's steps, a bunk's ladder, a climbing frame's rungs; the slot's height is then not limited by standing reach, its lowest hold's is), `grips_mm` (such a slot's line's grips, #7525: points only the hands hold, `[x, y, z]` mm as a hold, inside the bounds and at least 150 mm from the line the feet take, the stand point, each hold and the slot's point; a ladder's rails above its top rung, a bunk's guard rail. A climbing hand takes the highest free hold or grip in its reach over the feet, so the hands hold on at the top; nearer the feet's line it is refused `kind.grip-in-path`, and with no point the feet take 600 to 1400 mm below it and within 500 mm across, `kind.grip-out-of-reach`), `fits_mm`, `places_mm` (a thing's slot whose `most` is above one, #7748: a place for each thing it admits, `most` of them, each `[x, y, z]` mm in the thing's frame, no two the same; what a creator places into it stands at the first free one, so things held together are drawn apart. A thing slot of several with a point and no places is refused `kind.slot-one-point`), `hang` (a thing's slot: `true` when what it holds hangs from its place, a cloth on a line: by its shorter side, the longer of the width and depth in `fits_mm` hanging down, its top edge at the place), `apart_mm` (a body's slot whose `most` is above one: how far apart its places are on their grid round its point, never nearer than a body's clearance diameter, 560 mm; a body handed into such a slot standing takes the free place nearest it, and a form's walk to it goes to the walker's own place, #5883), `arrange` (a body's slot whose `most` is above one: how its places stand, `{"shape", "apart_mm", "row_mm", "facing"}`, below), and for a row of places `row`, `place`, `end` (below) |
 | 7 | `geometry` | `bounds_mm`: [width, height, depth], the box every point and slot lies in (below); `solids_mm` (optional): the thing's own walk boxes, `[[cx, cz, hx, hz, yaw_mdeg, y0, y1]]` in its frame, given to what is placed of it in place of one box its bounds' size, so a thing with gaps (a rack frame's two posts) is walked through as one seeded from a model is; a kind with `stairs` and no `solids_mm` gets no box, as a seeded one has none (its ways are how it is walked); one with `floors` or `ladders` and no stair keeps its bounds box where its floors do not cover it from above; `floors`, `stairs`, `ladders` (optional): what a thing of it is walked on and up (below); `under` (optional, E107): `"boxed"`, the default, gives a thing with a seat, a surface or a bunk slot between a step and a body's height one more walk box, its legs' whole span up to that slot, so nobody stands inside a bench or a table; `"open"` never gives it one, for a thing whose slots hold parts that bodies work among (a rack's bay, frames and beams, a frame stand). The ground reads it from the thing (engine field 105, written where its solids and slots are), never from its kind's name |
 | 8 | `forms` | What can be done with it (below) |
-| 9 | `closed` | The fields and children that take the container's audience until it is opened (SA-F8, [#2849](https://github.com/soulsimulation/souls/issues/2849)) |
+| 9 | `closed` | The fields and children that take the container's audience until it is opened (SA-F8, [#2849](https://github.com/soulsimulation/soulsimulation/issues/2849)) |
 | 10 | (referenced kinds) | Engine v2 T3's table of the kinds this one names, written by the encoder, never in the file |
 | 11 | `children` | Kinds it holds as child nodes, `{kind, most}`: a sign-up sheet's slots, a board's squares (below) |
 | 13 | `vehicle` | A thing a Soul sits in or on and steers (below) |
@@ -143,9 +143,9 @@ The chosen act's authoritative receipt or refusal determines what actually happe
 
 Not defined yet, and refused with the name of the task that adds it: `reactions` (SA-F15, section 12).
 
-**How it moves and how long it lasts loose** (sections 18 and 19, SA-F10, [#2882](https://github.com/soulsimulation/souls/issues/2882)).
+**How it moves and how long it lasts loose** (sections 18 and 19, SA-F10, [#2882](https://github.com/soulsimulation/soulsimulation/issues/2882)).
 Every kind of thing states both. `motion.how` is one closed list, shared with Engine v2 E5
-([#2778](https://github.com/soulsimulation/souls/issues/2778)): `one_hand` and `two_hands` are carried (a cup; a chair),
+([#2778](https://github.com/soulsimulation/soulsimulation/issues/2778)): `one_hand` and `two_hands` are carried (a cup; a chair),
 `pushed_by_one` (a sofa) and `wheeled` (a wheelbarrow, a bicycle) are pushed by one Soul, `two_souls` (a bed, a long table)
 by two (Engine v2 B9), `fixed` does not move. `moveBy(entry, {act, souls})` answers carry and push: a refusal names how the kind
 moves (`moves_by`: "eden:sofa is pushed_by_one: it moves that way, not carried") or how many Souls it takes (`souls`).
@@ -193,10 +193,10 @@ the next tick when the search is quick), and one whose way has not come back by 
 `carry-way-late`. A way found is said to the carry's audience at the lift (`souls:carry-way`, each pose where the front
 and the back carriers stand), and the carriers walk it.
 
-Who holds which grip ([#5067](https://github.com/soulsimulation/souls/issues/5067)) is the carry's own rule: the two
+Who holds which grip ([#5067](https://github.com/soulsimulation/soulsimulation/issues/5067)) is the carry's own rule: the two
 outermost grips go to the front and the back (the back the one at the carry's back as the load is held); each side
 carriers hold the grips between them in order along the load, the pairing whose farthest side is least far and then nearest in sum, a tie to the grip nearer the
-carry's back (E202, [#7604](https://github.com/soulsimulation/souls/issues/7604)), so a side beside a grip holds
+carry's back (E202, [#7604](https://github.com/soulsimulation/soulsimulation/issues/7604)), so a side beside a grip holds
 that grip whichever end the lift was opened from and in whatever order the sides joined, and a crew standing off the
 load's middle by more than half a grip's pitch has each side one grip along rather than one side left with the far grip. It is kept on the carry's node (its field 6) and said to its
 audience each time it changes (`souls:carry-grips`): `{1: carry, 2: load, 3: phase, 4: since µs, 5?: until µs, 6:
@@ -223,7 +223,7 @@ its front and its back at its edge on the line they stand on (a rack frame's pos
 and 1.2 m up it: for the 2.4 m rack frame `[±609.5, 900, 0]` and `[±609.5, 1200, 0]` mm in its own frame, 1.05 m and
 1.35 m above the ground. Held standing once seated or raised (`souls:held`, two holders for a rack frame:
 `hold_crew` 2), each holder holds its own end of the part, in its own plane, as it is held when carried standing (End
-goal E209, [#5460](https://github.com/soulsimulation/souls/issues/5460)): both hands on that end's outer edge,
+goal E209, [#5460](https://github.com/soulsimulation/soulsimulation/issues/5460)): both hands on that end's outer edge,
 `[±609.5, 1050, 0]` and `[±609.5, 1350, 0]` mm for the rack frame; the world walks each round that end to stand 0.35 m
 beyond it, in the part's plane, facing it. So a frame two bays share is held from beside its ends, and no holder
 stands where a part joining its faces goes. A load is carried with its end grips 1.05 m above its carriers' feet, where a standing body holds a load (E210): its middle that much less how far those grips are above it as it is held (a generator or a pallet, gripped at its skid, 1.54 m and 1.525 m; a beam, a sheet, a 2x4 or a frame laid flat 1.05 m), never with its lowest side under 50 mm; a load whose top would then be above 2.1 m (a stair flight, gripped at its foot) is carried with its middle at 1.05 m. A part taken where its origin is (a beam taken by `part take`, its origin its
@@ -316,7 +316,7 @@ a quarter turn; an upright, whose length is its y, is laid flat). The carry itse
 `content/kinds/construction/carry.json`: its two roles (`front`, `back`) make it an activity kind in a served world, and
 its first slot admitting a `thing` is where the load rides.
 `loose` is how long a loose thing lasts once nobody holds or owns it, Engine v2 F10
-([#2773](https://github.com/soulsimulation/souls/issues/2773)): `{"ever": true}` or `{"us": <whole microseconds above zero>}`;
+([#2773](https://github.com/soulsimulation/soulsimulation/issues/2773)): `{"ever": true}` or `{"us": <whole microseconds above zero>}`;
 owned, or in a slot, a thing lasts. Both are meaning, so covered by the hash; a body's family says neither.
 **The six things any thing allows** (go to, look at, point at, touch, lean on, wait by) are forms of the body's own entry
 (`content/kinds/body/humanoid.json`, SA-G3) that take any thing; a kind writes none of them. A kind forbids one by name in an
@@ -324,8 +324,8 @@ area's `forbids`: leaning is `lean`, the others are `go_to`, `look_at`, `point`,
 (`content/kinds/street/railing.json` forbids leaning; `allowsBase(entry, form)` answers `forbidden` with the name and the area).
 Cases are data: `tools/entry/cases/motion.json` and `packages/form-rules/cases/base.json` (a lamp post with no forms).
 
-**Where to put it** (SA-F11, [#2883](https://github.com/soulsimulation/souls/issues/2883); one list with Engine v2 E2
-[#2709](https://github.com/soulsimulation/souls/issues/2709) and E4 [#2772](https://github.com/soulsimulation/souls/issues/2772)).
+**Where to put it** (SA-F11, [#2883](https://github.com/soulsimulation/soulsimulation/issues/2883); one list with Engine v2 E2
+[#2709](https://github.com/soulsimulation/soulsimulation/issues/2709) and E4 [#2772](https://github.com/soulsimulation/soulsimulation/issues/2772)).
 A `put` step may carry `place` instead of a `slot`: `{"at": word, "anchor": {"arg": ...}, "facing": ...}`. The words are one closed
 list in `packages/form-rules/placements.json`, which the format reads and nothing else repeats: `on`, `in`, `here`, `next_to`,
 `in_front_of`, `behind`, `against`, `facing`, `middle` (of this room). The anchor is an argument of type thing, named or described
@@ -339,9 +339,9 @@ refusal has a `code` (`no_front`, `no_anchor`, `fixed`, `unsaid`, `self`, `unkno
 the kind. The spot is the engine's choice, recorded (E4); whether it is free and legal is the world's answer. Cases:
 `tools/entry/cases/placements.json`.
 
-**Areas** (section 16, SA-D6, [#2861](https://github.com/soulsimulation/souls/issues/2861)). Engine v2 E3
-([#2777](https://github.com/soulsimulation/souls/issues/2777)) finds where a body can sit, lie, stand or lean from a
-kind's surfaces and shape, and E4 ([#2772](https://github.com/soulsimulation/souls/issues/2772)) lets a thing be set
+**Areas** (section 16, SA-D6, [#2861](https://github.com/soulsimulation/soulsimulation/issues/2861)). Engine v2 E3
+([#2777](https://github.com/soulsimulation/soulsimulation/issues/2777)) finds where a body can sit, lie, stand or lean from a
+kind's surfaces and shape, and E4 ([#2772](https://github.com/soulsimulation/soulsimulation/issues/2772)) lets a thing be set
 down on any surface, so most kinds write no area. E3 reads a declared area first, then surfaces, then shape; the spot
 a body or thing gets is the engine's choice. An area is a name and any of: `allows` (a posture, `sit`, `lie`, `stand`
 or `lean`, to where: `on` the thing or on its `edge`), `forbids` (postures, by name), `takes` (kinds of thing that may
@@ -354,8 +354,8 @@ lying on it and sitting on its edge; a piano forbids lying on it and seats its p
 no area (a body sits on the ground, SA-G3), and a thing that hangs uses a hang slot (SA-D3). Cases are data
 (`tools/entry/cases/areas.json`). Section 16 is meaning, so covered by the hash.
 
-**An activity** (section 17, SA-G1a, [#2872](https://github.com/soulsimulation/souls/issues/2872); Engine v2 B5,
-[#2724](https://github.com/soulsimulation/souls/issues/2724)). A group activity (a lecture, a supper) is a node Souls enter.
+**An activity** (section 17, SA-G1a, [#2872](https://github.com/soulsimulation/soulsimulation/issues/2872); Engine v2 B5,
+[#2724](https://github.com/soulsimulation/soulsimulation/issues/2724)). A group activity (a lecture, a supper) is a node Souls enter.
 Its kind is an ordinary entry plus `roles`:
 
 ```json
@@ -408,7 +408,7 @@ leaves, the follower acts on its own, or the order ends (`follow`).
 Starting, leaving and ending are SA-G1b's and B5's; the rules are `packages/form-rules/src/activity.ts`. Section 17 is
 meaning, so covered by the hash.
 
-**Vehicles and rides** (SA-F14, [#2884](https://github.com/soulsimulation/souls/issues/2884)). A kind says what a vehicle
+**Vehicles and rides** (SA-F14, [#2884](https://github.com/soulsimulation/soulsimulation/issues/2884)). A kind says what a vehicle
 is, never how the engine moves it. `vehicle`: `drive` (a slot admitting one body, posture `sit`: the drive seat; every
 other body slot is a passenger seat), `steer` (a form of this kind, `who` is `holder`, with a `move` step: whoever holds
 the drive seat steers), `speed_mm_s` (whole millimetres per second above zero), `ground` (`level`: ground without doors,
@@ -435,9 +435,9 @@ refused `boarding-frame-away`; a form that sits is refused before any walk while
 when the next is back). A trip ends when the seats next come to a stop: the fields its `start` form `set` (a bool or a
 whole number, such as `under_way`) go back to their defaults, so a ride set off once is boarded again. A kind is a
 vehicle or a ride, not both. Eden's own are in `content/kinds/vehicles/` and `content/kinds/rides/`
-(SA-X33, [#2923](https://github.com/soulsimulation/souls/issues/2923)). Sections 13 and 14 are meaning, so covered by the hash.
+(SA-X33, [#2923](https://github.com/soulsimulation/soulsimulation/issues/2923)). Sections 13 and 14 are meaning, so covered by the hash.
 
-**Stock** (section 15, SA-F12, [#2851](https://github.com/soulsimulation/souls/issues/2851)). What a bookshelf, a
+**Stock** (section 15, SA-F12, [#2851](https://github.com/soulsimulation/soulsimulation/issues/2851)). What a bookshelf, a
 wardrobe, a fridge or a stall is known to hold, made real when someone reaches for it. A stock is
 `{kind, count, take, carries}`: the kind it yields; `count`, an `int` state field in unit `count` with `min` 0
 and a `max` (so it runs out; its default is how many a copy starts with); `take`, the form that takes one; optional
@@ -445,7 +445,7 @@ and a `max` (so it runs out; its default is how many a copy starts with); `take`
 supplies (a book's title and first page). The take form is checked: it is a Soul's act that needs the count `at_least` 1 (an empty
 stock refuses) and a free hand, and its one `create` makes the kind into `actor_hand`; it never sets the count. The engine
 lowers the count by one in the same batch as the make (`takeStock` shows the batch: a `create` and a `set` with `by` -1; the
-engine binds the take as the make, then the stock's count by -1, [#6369](https://github.com/soulsimulation/souls/issues/6369)),
+engine binds the take as the make, then the stock's count by -1, [#6369](https://github.com/soulsimulation/soulsimulation/issues/6369)),
 so each take leaves one fewer and nothing is made from nothing. A world's stock file starts each copy at its row's `count`.
 A stock fills again only by a form, never by a key (a `refill` key is refused): its take arms a world form by the `timer`
 change, and that form sets the count; arming it again moves its time, so it comes a fixed time after the last take (the
@@ -453,15 +453,15 @@ market stall's `restock`, 600 s). A take from an empty stock is refused by its n
 take; buying, lending and debts are not here. A kind whose contents are
 closed lists `count` in `closed.fields` and shows its stock only once opened (`stockOf` answers `null` until then; a shelf
 or a stall is always open). The cases are `packages/form-rules/cases/stock/stock.json`. On the new engine
-([#4837](https://github.com/soulsimulation/souls/issues/4837)) a world seeded with its stock file
+([#4837](https://github.com/soulsimulation/soulsimulation/issues/4837)) a world seeded with its stock file
 (`worldd seed --stock content/worlds/<world>/stock.json`, `v2/crates/worldd/src/stock.rs`) works out each container's
 pile from its stock row and draw; a take gives the thing it makes the carried fields of the row at the top of the pile,
 as references to the library row's words, which the world serves beside the record as public words, and the count
 falls by one (#6369). Eden's own storage
-(`content/kinds/storage/`, SA-X26 [#2916](https://github.com/soulsimulation/souls/issues/2916)) names each stock's take form `take`. Section 15 is meaning, so covered by the hash.
+(`content/kinds/storage/`, SA-X26 [#2916](https://github.com/soulsimulation/soulsimulation/issues/2916)) names each stock's take form `take`. Section 15 is meaning, so covered by the hash.
 
 **Links, children and lists.** Who belongs, who owns and whose turn it is are links (contract T2,
-[#2641](https://github.com/soulsimulation/souls/issues/2641)), each found from either end. A link type is declared on
+[#2641](https://github.com/soulsimulation/soulsimulation/issues/2641)), each found from either end. A link type is declared on
 the kind at one end: `from` says what may be at the other end (`soul`, `body`, `thing` or a kind), `most` how many
 `from` ends one of these takes (a slot has one signer; a lecture one speaker), `most_per` how many of these one `from`
 end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `most_per` is counted among the things of
@@ -473,25 +473,25 @@ the sheet (`content/kinds/signup/`). What a thing admits is a check at commit by
 
 A body's family declares the link type `soul` (`from: "soul"`, `most` 1): a body's link to its Soul (contract T2). A
 link declared `from: "soul"` on a thing (an owner, a speaker) has a Soul at its end while the actor is a body, so who-may
-follows the acting body's `soul` link (SA-F7a, [#2848](https://github.com/soulsimulation/souls/issues/2848)). Only a
+follows the acting body's `soul` link (SA-F7a, [#2848](https://github.com/soulsimulation/soulsimulation/issues/2848)). Only a
 body's family declares it.
 
 **Bounds and timed values.** `min` / `max`: whole bounds of an `int` field (or a timed value); an amount moved never
 takes it past them. A `transfer` fills to `max` and draws down to `min`. A `timed` field is a value that changes with
-time (SA-F5a, [#2845](https://github.com/soulsimulation/souls/issues/2845)): `unit` (a whole-number unit: `count`, `mm`,
+time (SA-F5a, [#2845](https://github.com/soulsimulation/soulsimulation/issues/2845)): `unit` (a whole-number unit: `count`, `mm`,
 `g`, `mg`, `mC` or `permille`, or `us` for a countdown), and a default
 of three whole numbers, `{"value", "per_s", "set_us"}`: the value in that unit, its rate in that unit per second, and the
 world time it was set, in microseconds. A thing a creator places or a form's `create` makes has each timed field of
 its kind written at the make: the default's value and rate, set at the make's time, so it counts from when it was made,
-never from world time zero ([#6371](https://github.com/soulsimulation/souls/issues/6371)); a field the make sets itself
+never from world time zero ([#6371](https://github.com/soulsimulation/soulsimulation/issues/6371)); a field the make sets itself
 keeps the make's value. A kind a creator defines in the world follows the same rule, its defaults read from its record
-as the world holds it ([#6780](https://github.com/soulsimulation/souls/issues/6780)). A slow process takes a small unit so its rate stays a whole number a second:
+as the world holds it ([#6780](https://github.com/soulsimulation/soulsimulation/issues/6780)). A slow process takes a small unit so its rate stays a whole number a second:
 the planter's water (SA-V4a) is in mg and dries at 15 mg a second (54 g an hour), and its stages come from timers a
 world day apart. A range need reads it at the state's time; the arithmetic is
 `packages/form-rules/README.md` ("A timed value").
 
 A `list` field holds a short bounded list of small records: `most` (required, 1 to 100, so it stays in tens: it is set
-whole on every change, Engine v2 F11, [#2774](https://github.com/soulsimulation/souls/issues/2774)), `of` (one to eight
+whole on every change, Engine v2 F11, [#2774](https://github.com/soulsimulation/soulsimulation/issues/2774)), `of` (one to eight
 named fields, each `bool`, `enum`, `int` or `duration`; never text and never an id, so a Soul cannot be inside a
 record), an optional `key` (a field of the record; the rules add, remove or set one item by it) and an empty default.
 A form's `set` may write a list whole from a literal list of its records (#7333): `{"change": "set", "field": "pieces",
@@ -500,7 +500,7 @@ with the same `key`; `[]` clears it. A chess table's `begin` sets out its pieces
 `stateAtMax(entry)` counts a kind's state with every list full and every child kind at its bound; the check gate uses
 it rather than the empty default.
 
-**Schedules are data** (SA-F16, [#2854](https://github.com/soulsimulation/souls/issues/2854); feeds Engine v2 E7, R15).
+**Schedules are data** (SA-F16, [#2854](https://github.com/soulsimulation/soulsimulation/issues/2854); feeds Engine v2 E7, R15).
 Every "when" the world knows is a state field of type `schedule`, never part of a form: `{"n", "type": "schedule",
 "most": 1 to 100, "default": [entries], "audience"}`. An entry is `{"repeat": "once", "from_us", "to_us"}` (two world
 times, whole microseconds) or `{"repeat": "weekly", "days": ["mon", ...], "from_us", "to_us"}` (one to seven different
@@ -522,18 +522,18 @@ list (`AUDIENCE_RULES` in `tools/entry/format.mjs`): `{"rule": "everyone"}`, `{"
 the Soul whose turn it is) and `{"rule": "creator"}` (the world's creator). A rule names a link type, never a Soul.
 A kind may add a `closed` section (9), `{"audience": rule, "fields": ["stock"]}`: the fields it names, and its
 children, take the container's own audience until it is opened (Engine v2 E22,
-[#2792](https://github.com/soulsimulation/souls/issues/2792)); those fields declare no audience of their own, and the
+[#2792](https://github.com/soulsimulation/soulsimulation/issues/2792)); those fields declare no audience of their own, and the
 rules (`@souls/form-rules`) read a need on one with the container's audience.
 Delivering to viewers is the new engine's view tier. Point and slot names share one namespace, so a form's argument of type
 `part` or `slot` can name "the top drawer" or "the left seat" and one form serves every part.
 
-**Points, slots and the thing's own frame** (SA-D3, [#2855](https://github.com/soulsimulation/souls/issues/2855);
+**Points, slots and the thing's own frame** (SA-D3, [#2855](https://github.com/soulsimulation/soulsimulation/issues/2855);
 feeds Engine v2 K3, E2, E3 and B3). Every place is whole millimetres in the thing's own frame: the origin at the centre
 of its footprint on the ground, x to its right, y up, z to its front. `bounds_mm` is [width, height, depth], so x runs
 from -width/2 to width/2, y from 0 to height, z from -depth/2 to depth/2. A point is a name, a `role` (`grip`, `contact`
 for a button or switch, `outlet` for a spout, `stand` for where a body stands, `joint` for a connector), a position and
 an optional `yaw_mdeg`. A `joint` point is where a part joins another (Engine v2 B17,
-[#3338](https://github.com/soulsimulation/souls/issues/3338)): it names its `connector` kind and the kind it `mates`
+[#3338](https://github.com/soulsimulation/soulsimulation/issues/3338)): it names its `connector` kind and the kind it `mates`
 with (a rack beam's `beam_end` mates with an upright's `beam_seat`); no other point names either. The joint itself is a
 link (section 4), never a parent: a beam seated between two uprights is a child of its bay
 (`content/kinds/construction/`). The kind that declares the joining link bears on the kind it names, which stands; a
@@ -543,7 +543,7 @@ link names a beam, a sheet whose link names the joist, a tread whose link names 
 is held by its crew or joined to enough held-up parts of the kinds its link names; a joint to any other kind holds
 nothing up (a sheet joined to a beam rests on nothing), and a part with something resting on it is not taken out
 (`support.none`, naming what would be left). A standing part stands while its crew holds it, or once it is braced
-(End goal E201, [#5423](https://github.com/soulsimulation/souls/issues/5423)): every brace its kind's join points name
+(End goal E201, [#5423](https://github.com/soulsimulation/soulsimulation/issues/5423)): every brace its kind's join points name
 is joined at `brace_levels` or more different heights. A join counts for the brace of the join point it mates on the
 standing part (the plan's `its` or `own`, below), at that point's own height, when the part joined there is also joined
 to another standing part of the assembly, whichever one; joins are counted over all the parts joined there, so a frame
@@ -551,8 +551,8 @@ two bays share is braced by either bay, or by a low beam from one and a high bea
 names no brace stands only while held; a joint between places the plan does not list together braces nothing. A part
 with a body on it, in a standing place it gives or on a floor it holds, is not taken out either (`part.stood-on`).
 
-**Plans: joins and braces** (End goal E301, [#5431](https://github.com/soulsimulation/souls/issues/5431); design E101,
-[#5415](https://github.com/soulsimulation/souls/issues/5415#issuecomment-7249327304)). An assembly is one thing made from
+**Plans: joins and braces** (End goal E301, [#5431](https://github.com/soulsimulation/soulsimulation/issues/5431); design E101,
+[#5415](https://github.com/soulsimulation/soulsimulation/issues/5415#issuecomment-7249327304)). An assembly is one thing made from
 a plan, a kind whose slots are its places. Three keys say how its parts join; the support rule reads all three (E201,
 above), from the world's entries by name. What an empty place waits on (`F_WAITS`) is judged with its plan's joins.
 A put into a place, and a creator's place into one, makes every joint the plan lists between that place and a filled
@@ -619,8 +619,8 @@ A shape tagged `beat` (#6220, the dance floor and the dance hall) keeps time on 
 is true: its `wheel` part turns once every 8 s and its `light` parts pulse once every half-second beat, both a pure
 function of world time (`apps/web/src/gen-mesh/vocab-look.ts` `beatAt`); when `playing` is false they rest.
 
-**The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/souls/issues/2850); Engine v2 F8
-[#2823](https://github.com/soulsimulation/souls/issues/2823), T9 [#2663](https://github.com/soulsimulation/souls/issues/2663)).
+**The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/soulsimulation/issues/2850); Engine v2 F8
+[#2823](https://github.com/soulsimulation/soulsimulation/issues/2823), T9 [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)).
 A form may carry one `hatch`, for the rare thing no declared form can say (whether a chess move is legal, which step of a
 lamp's pattern is lit). It is not a section: it is a key of the form, so the kind's hash covers it. It holds no code:
 
@@ -691,7 +691,7 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   placement words below, chosen when the form is done; a `put` step's `place.at` may be such an argument). A `slot` or `thing` may
   be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, one kind or a list of
   them, `in`: `this`, `here`, `parent` or `held`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
-  `last`), the same closed list as Engine v2 E2 ([#2709](https://github.com/soulsimulation/souls/issues/2709)).
+  `last`), the same closed list as Engine v2 E2 ([#2709](https://github.com/soulsimulation/soulsimulation/issues/2709)).
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
   link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.
@@ -776,16 +776,16 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   record of it for viewers at its start and every 15 s (a viewer who comes in mid-dance draws it from the next), each
   planned to the latest it can end, and the run's end says where it stopped), `take`, `put`, `use_held`,
   `wait` (`us`), `settle` (`posture`, `sit` or `lie`: a ground posture taken where the body stands, with no slot;
-  SA-G3, [#2875](https://github.com/soulsimulation/souls/issues/2875)). A form that starts with a `take` naming no
+  SA-G3, [#2875](https://github.com/soulsimulation/soulsimulation/issues/2875)). A form that starts with a `take` naming no
   move (a cup's `take`) first walks to its thing, unless the body is already within reach; the hand step of a `take`
   or `put` naming no move lands only with its thing within reach of the body, else the run ends `out-of-reach` with
-  nothing moved ([#4086](https://github.com/soulsimulation/souls/issues/4086)).
+  nothing moved ([#4086](https://github.com/soulsimulation/soulsimulation/issues/4086)).
 - **A timer is named by the form it starts.** Starting a timer replaces the thing's pending timer for the same form
   (Engine v2 T6 rule 15: the engine clears it, a clear being "fired or cancelled"; T5: it is due at a world time in
   microseconds). A crank lamp put out early and lit again goes dark at its new time, not by the earlier timer. A
   timer effect with `"keep_pending": true` instead keeps a pending timer of its form and sets none; with none pending
   it sets one. Watering a planter arms its growth steps this way, so watering again never moves the next step later
-  ([#6372](https://github.com/soulsimulation/souls/issues/6372)). Its event is written either way. The
+  ([#6372](https://github.com/soulsimulation/soulsimulation/issues/6372)). Its event is written either way. The
   timer's form still checks its own needs when it fires.
 - **effects**, each a generic change plus a named event (contract T6): `set`, `reparent` (the actor, this thing or a
   `thing` argument, into a slot, the actor's hand or `here`, loose in the actor's place: holding is a change of
@@ -812,7 +812,7 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   boil; the timer's form needs the heat at the boil, so it reads boiled at that microsecond and not before. A `set` on
   an `int` field may give `by` (signed, never 0) instead of `to`: it adds to the value, within the field's bounds, for a
   count or an amount used up that nothing balances. A cup's `sip` lowers its `water` by 50 and raises its `sips` by 1.
-- **transfer** (SA-F2b, [#2844](https://github.com/soulsimulation/souls/issues/2844)): `{"change": "transfer", "field",
+- **transfer** (SA-F2b, [#2844](https://github.com/soulsimulation/soulsimulation/issues/2844)): `{"change": "transfer", "field",
   "from", "into", "amount", "event"}`. `field` is an `int` field of this kind, and of the same name and unit at the other
   end; `from` and `into` are each `"this"` or a `thing` argument; `amount` is a whole number above zero, a `count`
   argument, or `"room"` (fill to the target's `max`, so a field filled to the brim here has a `max`). It moves the least of
@@ -822,12 +822,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   {"arg": "green"}}`. It is two `set`s on the one thing that still sum to zero; to move a field's whole value, ask for
   its `max` (it moves what is there).
   The other end may instead be a **`timed` field**, or a field in a **finer unit of the same quantity** (grams into
-  milligrams, the only pair today), [#7264](https://github.com/soulsimulation/souls/issues/7264): a watering can's
+  milligrams, the only pair today), [#7264](https://github.com/soulsimulation/soulsimulation/issues/7264): a watering can's
   `water` (g) poured into a planter's `water` (mg, drying at its rate). The timed value is read at the act's time, its
   room is its `max` less that, and it is written with what landed and its rate kept, set at that time; the amount lands
   times the units' scale, and `"room"` is counted in the source's unit, rounded down. Its two `set`s carry no `by`. A
   timed field is never a transfer's source.
-- **draw** (SA-F13, [#2852](https://github.com/soulsimulation/souls/issues/2852)): an outcome nobody chose.
+- **draw** (SA-F13, [#2852](https://github.com/soulsimulation/soulsimulation/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
   number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole
   number below the total and passes it in as data; with no draw the answer is unknown and lists the whole table. A
@@ -901,9 +901,9 @@ not prove visible contact.
   declared places supply the members' approach stands. Do not substitute a link-only form for consent.
 - Each Soul's approach and seating follow authoritative engine movement. A form's effects link and set the parent;
   they do not let the page move the body. Anything needing another Soul's yes uses an offer with an expiry
-  (Engine v2 E8, [#2779](https://github.com/soulsimulation/souls/issues/2779)).
+  (Engine v2 E8, [#2779](https://github.com/soulsimulation/soulsimulation/issues/2779)).
 - **Leaving is a form** too: the one that unlinks one role from the actor, and moves the actor out of its place by
-  its own `reparent` (SA-G1b, [#2873](https://github.com/soulsimulation/souls/issues/2873)). The role's `need` is its
+  its own `reparent` (SA-G1b, [#2873](https://github.com/soulsimulation/soulsimulation/issues/2873)). The role's `need` is its
   rule for leaving. A `required` role leaving ends the activity. A `replaceable` one re-opens its place: its link
   and its slot are free for the next Soul. An `optional` one changes nothing. A one-off activity also ends when its
   last member leaves.
@@ -1017,8 +1017,8 @@ on the page.
 ## A move
 
 A form's `move` step names a move and a point; moves are their own data in `content/moves/<name>.json`
-(SA-D4, [#2856](https://github.com/soulsimulation/souls/issues/2856); feeds Engine v2 B2, [#2681](https://github.com/soulsimulation/souls/issues/2681),
-and T9, [#2663](https://github.com/soulsimulation/souls/issues/2663)). `souls-move/1`: `claims` and `blocks` (resource
+(SA-D4, [#2856](https://github.com/soulsimulation/soulsimulation/issues/2856); feeds Engine v2 B2, [#2681](https://github.com/soulsimulation/soulsimulation/issues/2681),
+and T9, [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)). `souls-move/1`: `claims` and `blocks` (resource
 classes `locomotion`, `manipulator`, `gaze`, `voice`, never anatomy), `cancels_on` (`claim_taken`, `out_of_reach`),
 `effector` (`hand`, `held_point` or `aim`), `reach_mm` (whole millimetres: at most 700 for contact, or 20000
 for `aim`) and `phases` in whole microseconds:
@@ -1036,15 +1036,15 @@ one-hand move takes a hand that holds a thing when one does, never an empty one 
 empty hands are given (a form that needs a thing in the hand), the first free, as before; the record names that hand, so the page draws the move on it and the thing
 held moves with it. Contact is the one instant at the end of start-up; a phase
 includes its start and excludes its end. A key or unit in ticks is refused. `press` goes to a point; `slide` goes to a
-point and then to a second one. Five more hand moves share that shape (SA-D4b, [#2857](https://github.com/soulsimulation/souls/issues/2857)):
+point and then to a second one. Five more hand moves share that shape (SA-D4b, [#2857](https://github.com/soulsimulation/soulsimulation/issues/2857)):
 `swing` (a hinged leaf pushed through its arc), `stroke` (a hand drawn along a line), `tug` (a handle drawn down) and
 `knock` and `lock` (one contact, like `press`, with their own timing). The middle phase of the first three is named
 `slide_us` and is the same straight path; an arc or a rotation is the viewer's to draw. `turn` grips a thing and
 holds there while it turns over in place (a sand timer): its middle phase keeps the hand on the grip (the record's
-second point is the grip). A rope pull is a `tug`. `pour` (SA-D5a, [#2858](https://github.com/soulsimulation/souls/issues/2858)) has the effector
+second point is the grip). A rope pull is a `tug`. `pour` (SA-D5a, [#2858](https://github.com/soulsimulation/soulsimulation/issues/2858)) has the effector
 `held_point`: a named point of the thing in the hand (a spout), so the reach is measured from it. Its `pour_us` is a
 contact window after start-up (a move slides or pours, not both); the record adds `effector_mm`, the point's offset from
-the hand, and the hand is placed so the point stays on `contact_mm` (the target's rim) for the window. `effectorAt` gives that point. `consume` (SA-D5c, [#2860](https://github.com/soulsimulation/souls/issues/2860)) is a sip or a bite: the same effector, a window `consume_us` per `count` in the record at the body's mouth point (`contact_mm`), claiming the hand and the mouth (`voice`) and leaving the gaze free. `strike` and `pump` (SA-D5b, [#2859](https://github.com/soulsimulation/souls/issues/2859)) are the same shape with the effector at the tool's head (a hammer's face, a pump's nozzle): a window `strike_us` per blow or `pump_us` per stroke, `count` of them in the record, claiming the hand only. `craft` is hand work at a point in front
+the hand, and the hand is placed so the point stays on `contact_mm` (the target's rim) for the window. `effectorAt` gives that point. `consume` (SA-D5c, [#2860](https://github.com/soulsimulation/soulsimulation/issues/2860)) is a sip or a bite: the same effector, a window `consume_us` per `count` in the record at the body's mouth point (`contact_mm`), claiming the hand and the mouth (`voice`) and leaving the gaze free. `strike` and `pump` (SA-D5b, [#2859](https://github.com/soulsimulation/soulsimulation/issues/2859)) are the same shape with the effector at the tool's head (a hammer's face, a pump's nozzle): a window `strike_us` per blow or `pump_us` per stroke, `count` of them in the record, claiming the hand only. `craft` is hand work at a point in front
 of the body (carving, weaving, sewing, drilling, honing): slide-shaped, its `slide_us` is the working spell across a
 small span from `contact_mm` to `to_mm`, claiming the hands by class (`manipulator`). Each hand has its own record; the
 small repeated strokes inside the span are the viewer's to draw, and a longer spell is the step repeated.
@@ -1057,7 +1057,7 @@ node --test tools/entry/move.test.mjs      # acceptance, with cases in tools/ent
 `tools/entry/pose.mjs` gives the hand's position in whole millimetres at any time from a move, a record
 (`start_us`, `from_mm`, `contact_mm`, and `to_mm` for a slide) and a time. It has no imports and uses whole-number
 arithmetic only (easing in permille; a position is rounded to the nearest millimetre, halves away from zero, Engine v2's
-rule for positions, T4 [#2971](https://github.com/soulsimulation/souls/issues/2971); progress, a count, rounds down), so Node and a browser build give the same position. It does not check reach or
+rule for positions, T4 [#2971](https://github.com/soulsimulation/soulsimulation/issues/2971); progress, a count, rounds down), so Node and a browser build give the same position. It does not check reach or
 move the thing's frame into the world's: the caller passes world positions. This is the authoring diagnostic's
 pose helper, not the page's rig. The native move loader accepts `hand` and `held_point` as its held-resource effector,
 and `aim` as a non-contact target ([Move::from_entry](../../v2/crates/replica/src/moves.rs)). That declaration and a
@@ -1066,7 +1066,7 @@ hand feeds, still need their stream-to-page integration and final-draw validatio
 
 ### How a move is drawn
 
-The page draws a move from its drawing file, `content/draws/<move>.json` ([#6486](https://github.com/soulsimulation/souls/issues/6486)):
+The page draws a move from its drawing file, `content/draws/<move>.json` ([#6486](https://github.com/soulsimulation/soulsimulation/issues/6486)):
 page data beside the catalog, read by no engine, so it changes without a new move hash or a world upgrade. It is one of
 
 - `{"pose": "<id>", "whole_body": bool, "loop": bool, "seated_ok": bool, "pair": bool}`: a pose the page already has,

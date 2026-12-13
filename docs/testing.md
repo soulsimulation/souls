@@ -392,15 +392,15 @@ commands, which need a core plan there, and `settled`. Viewer arms above 2,000 a
 - **If they race.** A narrow job's gate sees only its own CPUs, and a wide run leaves some of them nearly idle (most of
   the world's cores), so a narrow job can start during a wide run. Both then run on shared cores and neither timing
   counts; repeat the wide run. For a gate run, keep narrow jobs off those four: remove their `souls-timed` label for the
-  run and add it back after (`gh api -X DELETE repos/soulsimulation/souls/actions/runners/<id>/labels/souls-timed`, then
-  `gh api -X POST repos/soulsimulation/souls/actions/runners/<id>/labels -f 'labels[]=souls-timed'`; the ids come from
-  `gh api repos/soulsimulation/souls/actions/runners`).
+  run and add it back after (`gh api -X DELETE repos/soulsimulation/soulsimulation/actions/runners/<id>/labels/souls-timed`, then
+  `gh api -X POST repos/soulsimulation/soulsimulation/actions/runners/<id>/labels -f 'labels[]=souls-timed'`; the ids come from
+  `gh api repos/soulsimulation/soulsimulation/actions/runners`).
 - **Set up or change it** with `tools/ci/setup-runners.sh --count 1 --prefix souls-wide --label souls-wide --cpus-from
   souls-timed-3,souls-timed-4,souls-timed-5,souls-timed-6`, run as root on the host. Run it with `--dry-run` first: that
   prints the CPUs it read from each instance and every step, and changes nothing.
 - **Remove it.** On the host, in its install directory: `sudo ./svc.sh stop && sudo ./svc.sh uninstall`. Then delete its
   `<unit>.d` drop-in under `/etc/systemd/system`, run `sudo systemctl daemon-reload` and delete the directory. Finally,
-  delete the runner on GitHub (`gh api -X DELETE repos/soulsimulation/souls/actions/runners/<id>`).
+  delete the runner on GitHub (`gh api -X DELETE repos/soulsimulation/soulsimulation/actions/runners/<id>`).
 
 ## Remote gate
 

@@ -75,7 +75,7 @@ test('third attempt requires fresh independent evidence-bound review and is the 
 });
 function continuation(f, {current,relocations=[],maximum=4}={}) {
   const file=join(f.root,'continuation.json'),value={schema:'owned-proof-continuation/1',authorizer:'/test/coordinator',
-    grant:'https://github.com/soulsimulation/souls/issues/4379#issuecomment-1',at:new Date(f.now()).toISOString(),owner:f.o.owner,
+    grant:'https://github.com/soulsimulation/soulsimulation/issues/4379#issuecomment-1',at:new Date(f.now()).toISOString(),owner:f.o.owner,
     ledger:{file:f.o.ledger,hash:createHash('sha256').update(readFileSync(f.o.ledger)).digest('hex')},cycle:f.o.cycle,
     current:current??{product:f.identity(f.product),tool:f.identity(f.root)},importedBudget:null,
     slot:{arm:f.o.arm,repeat:f.o.repeat,maxTotalAttempts:maximum},relocations,

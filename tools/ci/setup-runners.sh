@@ -6,7 +6,7 @@
 # the user, packages and runner download are reused. Nothing here names a host, user or address: pass them in.
 #
 #   sudo bash tools/ci/setup-runners.sh --token <registration token> [--count 4] [--user <runner user>] \
-#        [--label souls-ci] [--prefix souls-ci] [--repo soulsimulation/souls] [--root /opt] [--version <x.y.z>] [--no-playwright] \
+#        [--label souls-ci] [--prefix souls-ci] [--repo soulsimulation/soulsimulation] [--root /opt] [--version <x.y.z>] [--no-playwright] \
 #        [--cpus <list> | --cpus-from <instance>,<instance>,...] [--dry-run]
 #
 # --cpus pins the instances' services to those CPUs (systemd CPUAffinity=, a drop-in; "0-5,24-29"). --cpus-from takes the
@@ -21,7 +21,7 @@
 # One instance runs one job at a time, so --count is the number of parallel heavy CI legs the host takes on.
 set -euo pipefail
 
-TOKEN="" COUNT=4 RUNNER_USER="ci-runner" LABEL="souls-ci" PREFIX="souls-ci" REPO="soulsimulation/souls" ROOT="/opt" VERSION="" PLAYWRIGHT=1
+TOKEN="" COUNT=4 RUNNER_USER="ci-runner" LABEL="souls-ci" PREFIX="souls-ci" REPO="soulsimulation/soulsimulation" ROOT="/opt" VERSION="" PLAYWRIGHT=1
 CPUS_ARG="" CPUS_FROM="" DRY=0
 # The Playwright the repository locks (pnpm-lock.yaml); its install-deps knows each supported OS's package names.
 PLAYWRIGHT_VERSION="1.64.1"

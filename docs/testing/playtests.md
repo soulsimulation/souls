@@ -341,7 +341,7 @@ Each run's `cpuSplit` records the plan and each group's busy share of its own CP
 (`eval-load/n<souls>-r<repeat>/server/world.log`), and `eval-load.log` names a world that exited on its own (exit code,
 signal) and its resident memory every 30 s.
 
-**`eval-load` with 100 to 500 agents: `--raw-from <k>` ([#2509](https://github.com/soulsimulation/souls/issues/2509)).** Souls 1 to k − 1 run the real client, with `serve` and a CLI call per command. Souls k and above are raw-HTTP Souls in the harness's own process:
+**`eval-load` with 100 to 500 agents: `--raw-from <k>` ([#2509](https://github.com/soulsimulation/soulsimulation/issues/2509)).** Souls 1 to k − 1 run the real client, with `serve` and a CLI call per command. Souls k and above are raw-HTTP Souls in the harness's own process:
 - each joins from its own documentation-range address, 8 at a time;
 - it reads the catalog and live picture once;
 - it acts by catalog id with the client's retry rules (`tools/bench/capacity/meetup/client-soul.mjs`), reading each act's receipt once;

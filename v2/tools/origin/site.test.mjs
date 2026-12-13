@@ -241,7 +241,7 @@ async function ownerFixture(t, factory = createOrigin) {
   const data = join(dir, `ops-${requests.length}-${authority.address().port}`); mkdirSync(data);
   const { projectRecords } = await import('../../../tools/world-launcher/owner-overview-data.mjs');
   const snapshot = projectRecords({ observedAt: new Date().toISOString(), issues: [{ number: 3578,
-    title: 'PRIVATE SNAPSHOT SENTINEL', url: 'https://github.com/soulsimulation/souls/issues/3578',
+    title: 'PRIVATE SNAPSHOT SENTINEL', url: 'https://github.com/soulsimulation/soulsimulation/issues/3578',
     state: 'OPEN', updatedAt: new Date().toISOString(), assignees: [], comments: [], labels: [] }] });
   const file = join(data, 'owner-overview.json'); writeFileSync(file, JSON.stringify(snapshot));
   const { server: origin } = factory(join(dir, 'views'), { data, auth: env });

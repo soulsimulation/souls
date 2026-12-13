@@ -12,7 +12,7 @@ const key=s=>`${s.arm}:${s.repeat}`;
 export function assertContinuationAuthority({continuationAuthority,ledgerFile,owner,cycle,current,importedBudget,arm,repeat,source,now=Date.now()}){
  if(!continuationAuthority)return undefined;
  const pin={file:resolve(continuationAuthority.file),hash:continuationAuthority.hash},a=readPinned(pin.file,pin.hash);
- need(a.schema==='owned-proof-continuation/1'&&a.authorizer&&a.authorizer!==owner&&/^https:\/\/github\.com\/soulsimulation\/souls\/issues\/\d+#issuecomment-\d+$/.test(a.grant),'continuation-grant');
+ need(a.schema==='owned-proof-continuation/1'&&a.authorizer&&a.authorizer!==owner&&/^https:\/\/github\.com\/soulsimulation\/(?:souls|soulsimulation)\/issues\/\d+#issuecomment-\d+$/.test(a.grant),'continuation-grant');
  need(Number.isFinite(Date.parse(a.at))&&Date.parse(a.at)<=now+1000,'continuation-time');
  need(a.owner===owner&&same(a.cycle,cycle)&&same(a.current,current),'continuation-source-or-plan');
  need(existsSync(ledgerFile)&&resolve(a.ledger?.file??'')===resolve(ledgerFile)&&hash(readFileSync(ledgerFile))===a.ledger.hash,'continuation-ledger');

@@ -19,7 +19,7 @@ work is split), finish the authorized outcome without routine milestone pauses, 
 substantial scope expansion. Use a supported
 goal for sustained execution or a durable checkpoint when unavailable; neither changes proof or approval requirements.
 
-Under the plan ([#6385](https://github.com/soulsimulation/souls/issues/6385)), work is cut into **task issues**
+Under the plan ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)), work is cut into **task issues**
 ([template](../../.github/ISSUE_TEMPLATE/task.yml)), listed in order on each lane's tracker.
 Each is written before dispatch: what is decided (binding), acceptance items, the files it expects to touch,
 what is not in it, and a ceiling in agent-hours. One lane works one task and stops.

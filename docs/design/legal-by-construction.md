@@ -1,7 +1,7 @@
 # Legal by construction (historical design)
 
 **A design note for a yes or no. Nothing here is built.** Issue
-[#1983](https://github.com/soulsimulation/souls/issues/1983), under [#1959](https://github.com/soulsimulation/souls/issues/1959).
+[#1983](https://github.com/soulsimulation/soulsimulation/issues/1983), under [#1959](https://github.com/soulsimulation/soulsimulation/issues/1959).
 Code read at `6e68020db`; the old server and its Mars adapter named below were deleted with #2839 (read them at that
 commit). The new engine refuses an edit that would cut a Soul off (`v2/crates/sim/src/edit/safety/mod.rs`).
 
@@ -49,7 +49,7 @@ order named Souls off a site, as an ordinary walk that is itself refused when it
 - **Tasks:** 1a preview a world-edit on a copy and measure it (3 h); 1b refuse in `commitBatch` under a rules
   version (4 h); 1c the god client shows the refusal (1 h).
 
-**Sealed in, and the two moves that stay ([#2188](https://github.com/soulsimulation/souls/issues/2188)).** The preview
+**Sealed in, and the two moves that stay ([#2188](https://github.com/soulsimulation/soulsimulation/issues/2188)).** The preview
 judges each body by the geometry round it, and the walk-out planner sees only what an edit lands on. So under
 legal-edits/1 the last wall of a ring closed 15 m from a Soul was accepted, and nav-connect/1 then stepped her out.
 - **legal-edits/2** (a rules event adopted after legal-edits/1, at the end of the boot chain) refuses such an edit
@@ -77,11 +77,11 @@ legal-edits/1 the last wall of a ring closed 15 m from a Soul was accepted, and 
 **Today.** "May this stand here" has eight answers: the invariant (radius less 3 cm), the step guard (the same),
 `placeClearV1`, `applyWorldEditV1` (0.9 of the radius), `standableNearV1` (radius plus 12 cm), arrival search (0.8 m
 from anyone), walkout landing, and the carry and carrier checks. A body set down where the invariant rejects it halted Eden
-([#1325](https://github.com/soulsimulation/souls/issues/1325)).
+([#1325](https://github.com/soulsimulation/soulsimulation/issues/1325)).
 
 **Change.** One `legalAt(rt, entity, pose)` in `runtime/legal.ts`. Each invariant becomes "every entity is legal where
 it is". Admission and placement call it, and may want more room, never less. Objects inside solids become an
-invariant ([#1411](https://github.com/soulsimulation/souls/issues/1411), from `runtime/solid-overlaps.ts`).
+invariant ([#1411](https://github.com/soulsimulation/soulsimulation/issues/1411), from `runtime/solid-overlaps.ts`).
 
 - **Touches:** `runtime/invariants.ts`, `static-step.ts`, `solid-overlaps.ts`, `engine.ts`, `arrival-search.ts`,
   `carry/validate.ts`, `vehicles/carrier.ts`, `items/actions.ts`.
@@ -124,7 +124,7 @@ writes outside it.
   refused tick. Proposed bar: busy Eden tick p50 up at most 10%.
 - **Proof:** a fuzz of every mover: each tick ends legal or exactly as it began; replay hashes agree;
   `refuse.test.ts` and `hold-settle.test.ts` carried over. Playtest: the 14-Soul bench that halted in
-  [#1120](https://github.com/soulsimulation/souls/issues/1120), and a construction scene; bar 0 rewinds, 0 halts.
+  [#1120](https://github.com/soulsimulation/soulsimulation/issues/1120), and a construction scene; bar 0 rewinds, 0 halts.
 - **Tasks:** 4a journal and completeness test, no behaviour change, measured (4 h); 4b roll back and re-run under a
   rules version (4 h); 4c refusal reasons for construction, vehicle and carry rules (3 h); 4d retire the pose copy
   (2 h).

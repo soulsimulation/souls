@@ -14,7 +14,7 @@ release. A **lane** is one agent working: it takes the tranches' tasks one at a 
 tranche. An **area** owns a set of files and contracts and keeps a tracker. In the plan's issues, footers and
 trackers, the word "lane" names an area: read "Lane: engine" as "area: engine".
 
-- **The plan** is [#6385](https://github.com/soulsimulation/souls/issues/6385). It names the areas, the order
+- **The plan** is [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385). It names the areas, the order
   across them, the rules for files that several areas change, the hour ladder and what is parked.
 - **The tranches** are on the board (below): thirteen, each with its goal, its checks, its tasks, the release it
   rides and its ETA. A task belongs to one tranche. A task filed later joins the tranche whose goal it serves.
@@ -27,17 +27,17 @@ trackers, the word "lane" names an area: read "Lane: engine" as "area: engine".
 
 | Area | Tracker | Tier |
 |---|---|---|
-| First run | [#6387](https://github.com/soulsimulation/souls/issues/6387) | 1 |
-| Client package | [#6388](https://github.com/soulsimulation/souls/issues/6388) | 1 |
-| Engine: bodies, walking, correctness | [#6394](https://github.com/soulsimulation/souls/issues/6394) | 1 |
-| World model and search | [#6389](https://github.com/soulsimulation/souls/issues/6389) | 1 |
-| Broadcast and the page | [#6393](https://github.com/soulsimulation/souls/issues/6393) | 2 |
-| God capability | [#6390](https://github.com/soulsimulation/souls/issues/6390) | 2 |
-| Server: health, scaling, cost | [#6395](https://github.com/soulsimulation/souls/issues/6395) | 2 |
-| Group activities as data | [#6391](https://github.com/soulsimulation/souls/issues/6391) | 2 |
-| Rack bay demo | [#6392](https://github.com/soulsimulation/souls/issues/6392) | 2 |
-| Release, front door and checks | [#6386](https://github.com/soulsimulation/souls/issues/6386) | the service lane that ships the others |
-| Intent to screen | [#6396](https://github.com/soulsimulation/souls/issues/6396) | a measuring tranche: its tasks run in any free slot |
+| First run | [#6387](https://github.com/soulsimulation/soulsimulation/issues/6387) | 1 |
+| Client package | [#6388](https://github.com/soulsimulation/soulsimulation/issues/6388) | 1 |
+| Engine: bodies, walking, correctness | [#6394](https://github.com/soulsimulation/soulsimulation/issues/6394) | 1 |
+| World model and search | [#6389](https://github.com/soulsimulation/soulsimulation/issues/6389) | 1 |
+| Broadcast and the page | [#6393](https://github.com/soulsimulation/soulsimulation/issues/6393) | 2 |
+| God capability | [#6390](https://github.com/soulsimulation/soulsimulation/issues/6390) | 2 |
+| Server: health, scaling, cost | [#6395](https://github.com/soulsimulation/soulsimulation/issues/6395) | 2 |
+| Group activities as data | [#6391](https://github.com/soulsimulation/soulsimulation/issues/6391) | 2 |
+| Rack bay demo | [#6392](https://github.com/soulsimulation/soulsimulation/issues/6392) | 2 |
+| Release, front door and checks | [#6386](https://github.com/soulsimulation/soulsimulation/issues/6386) | the service lane that ships the others |
+| Intent to screen | [#6396](https://github.com/soulsimulation/soulsimulation/issues/6396) | a measuring tranche: its tasks run in any free slot |
 
 ## Start or resume
 
