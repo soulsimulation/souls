@@ -40,6 +40,25 @@ test('domains: sim.eden.art and souls.game are the old domains; GET and HEAD may
   assert.deepEqual(r.seen.map((s) => s.split(' ')[2].replace(/^(https:\/\/[^/]+).*/, '$1')).filter((v, i, a) => a.indexOf(v) === i), ['https://sim.eden.art', 'https://souls.game']);
 });
 
+test('domains: a transport failure gets one more attempt and a permanent failure fails the check', async () => {
+  const old = 'https://souls.game', url = `${old}/w/x/v1/front-check`;
+  const good = site({ ours: [old] });
+  for (const permanent of [false, true]) {
+    let calls = 0;
+    const fetchImpl = (at, init) => {
+      if (at === url && (++calls === 1 || permanent)) throw new TypeError('fetch failed');
+      return good(at, init);
+    };
+    const result = await frontCheck({ old: [old], points: ['domains'], retryMs: 1, fetchImpl });
+    assert.equal(calls, 2);
+    assert.equal(result.pass, !permanent);
+    assert.deepEqual(result.requests.find((r) => r.url === url), {
+      method: 'POST', url, attempts: 2, status: permanent ? null : 308,
+    });
+    if (permanent) assert.match(result.problems[0], /fetch failed after 2 attempts/);
+  }
+});
+
 test('domains: a POST that is not redirected, or a 302, is a problem when the answers are our front door\'s', async () => {
   const r = await check(site({ redirect: { 'POST https://souls.game': 0, 'GET https://sim.eden.art': 302 }, ours: ['https://souls.game', 'https://sim.eden.art'] }), ['domains']);
   assert.equal(r.problems.length, 2);
@@ -130,17 +149,14 @@ test('agents: a world whose front-door line is missing passes as relayed; world.
   assert.match(r.problems[0], /^agents: \/w\/hamlet\/v2\/kinds answered 404 world\.new-engine from today/);
 });
 
-test('agents: --worlds overrides the list; a 5xx is asked again once, and a second 5xx or no answer is a problem', async () => {
-  let calls = 0;
-  const flaky = world({ gateway: (slug, path) => (path === 'kinds' && calls++ === 0 ? stamped(503, { refused: 'starting' }, 'v2') : null) });
-  const once = await frontCheck({ points: ['agents'], worlds: ['eden'], retryMs: 1, fetchImpl: flaky.fetchImpl });
-  assert.deepEqual(once.problems, []);
-  assert.equal(flaky.asked.filter((a) => a === 'GET /w/eden/v2/kinds').length, 2);
-  assert.ok(!flaky.asked.includes('GET /__sim/worlds.json'));
+test('agents: --worlds overrides the list, a 5xx is final, and no answer uses two attempts', async () => {
   const down = world({ gateway: (slug, path) => (path === 'entries' ? stamped(502, null, 'v2') : path === 'ws' ? (() => { throw Error('socket hang up'); })() : null) });
   const r = await frontCheck({ points: ['agents'], worlds: ['eden'], retryMs: 1, fetchImpl: down.fetchImpl });
   assert.equal(r.problems.length, 2);
-  assert.match(r.problems.join('\n'), /\/w\/eden\/v2\/ws: no answer \(socket hang up\)/);
+  assert.ok(!down.asked.includes('GET /__sim/worlds.json'));
+  assert.equal(down.asked.filter((a) => a === 'GET /w/eden/v2/entries').length, 1);
+  assert.equal(down.asked.filter((a) => a === 'GET /w/eden/v2/ws').length, 2);
+  assert.match(r.problems.join('\n'), /\/w\/eden\/v2\/ws: no answer \(socket hang up after 2 attempts\)/);
   assert.match(r.problems.join('\n'), /\/w\/eden\/v2\/entries answered 502/);
 });
 
@@ -161,6 +177,13 @@ test("agents: a missing upload-list route fails even when individual upload path
 test("files: every name in soulClient.files answers 200 and skill.md names the client's version", async () => {
   assert.deepEqual((await frontCheck({ v2: 'eden', points: ['files'], fetchImpl: world().fetchImpl })).problems, []);
   const base = world().fetchImpl;
+  let configAttempts = 0;
+  const recovered = await frontCheck({ v2: 'eden', points: ['files'], retryMs: 1, fetchImpl: (url, init) => {
+    if (new URL(url).pathname.endsWith('/v1/config') && ++configAttempts === 1) throw new TypeError('fetch failed');
+    return base(url, init);
+  } });
+  assert.equal(recovered.pass, true);
+  assert.equal(recovered.requests[0].attempts, 2);
   const gone = await frontCheck({ v2: 'eden', points: ['files'], fetchImpl: (url, init) => (new URL(url).pathname === '/w/eden/soul.mjs' ? newEngine() : base(url, init)) });
   assert.match(gone.problems.join('\n'), /\/w\/eden\/soul\.mjs answered 404 from today, want 200/);
   const old = await frontCheck({ v2: 'eden', points: ['files'], fetchImpl: world({ skill: '0.3.9' }).fetchImpl });
