@@ -1805,6 +1805,9 @@ mod view_token_reads_tests {
         reads: AtomicUsize,
         /// Reads of the list's own object (#7591).
         lists: AtomicUsize,
+        /// Reads in flight now, and the most at once (#8068).
+        reading: AtomicUsize,
+        most_reading: AtomicUsize,
     }
 
     const READ: Duration = Duration::from_millis(140);
@@ -1815,7 +1818,10 @@ mod view_token_reads_tests {
             if key == crate::worlds::list::KEY {
                 self.lists.fetch_add(1, Ordering::SeqCst);
             }
+            let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most_reading.fetch_max(now, Ordering::SeqCst);
             std::thread::sleep(READ);
+            self.reading.fetch_sub(1, Ordering::SeqCst);
             self.objects.get(key)
         }
         fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
@@ -1835,6 +1841,8 @@ mod view_token_reads_tests {
             objects: Memory::default(),
             reads: AtomicUsize::new(0),
             lists: AtomicUsize::new(0),
+            reading: AtomicUsize::new(0),
+            most_reading: AtomicUsize::new(0),
         }));
         let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
         let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
@@ -1914,6 +1922,125 @@ mod view_token_reads_tests {
             2,
             "the list, and the account's one world's record"
         );
+    }
+
+    /// #8068: a view token for an account that owns worlds, on a list of a generous production size (2,000 rows; the
+    /// account owns ten of them, as a creator with no world limit may). Its worlds' name records are read side by side
+    /// and kept (a record never changes for its lineage), so the first exchange costs the list and one round of
+    /// record reads, and every later one the list alone.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // The exchange's time on a bucket of the measured speed is wall time.
+    fn i8068_a_view_token_on_a_production_sized_list_reads_its_worlds_records_once() {
+        let bucket: &'static Bucket = Box::leak(Box::new(Bucket {
+            objects: Memory::default(),
+            reads: AtomicUsize::new(0),
+            lists: AtomicUsize::new(0),
+            reading: AtomicUsize::new(0),
+            most_reading: AtomicUsize::new(0),
+        }));
+        let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
+        let creator = super::super::view::grant_text("creator", a.principal);
+        accounts.own(&a.account, &creator, None).unwrap();
+        const ROWS: u16 = 2000;
+        const OWNED: u16 = 10;
+        let mut rows = Vec::new();
+        for n in 0..ROWS {
+            let id = |k: u8| {
+                let mut s = [k; 16];
+                s[..2].copy_from_slice(&n.to_be_bytes());
+                s
+            };
+            let record = NameRecord {
+                name: format!("world-{n}"),
+                lineage: id(1),
+                zone: Id::new(Scope(id(2)), 1).unwrap(),
+                // Every 200th world is the account's; the rest another creator's each.
+                creator: if n % (ROWS / OWNED) == 0 {
+                    a.principal
+                } else {
+                    Id::new(Scope(id(3)), 0).unwrap()
+                },
+                source: [8; 16],
+            };
+            bucket
+                .objects
+                .put(
+                    &NameRecord::key(&record.name),
+                    &record.to_bytes().unwrap(),
+                    When::Absent,
+                )
+                .unwrap();
+            rows.push(json!({"name": record.name, "label": format!("A world {n}"), "template": "eden-2026",
+                "lineage": to_hex(&record.lineage), "zone": principal_text(record.zone),
+                "creator": principal_text(record.creator), "made": 1_790_000_000 + u64::from(n),
+                "machine": "m1", "ready": true, "welcome": "Welcome, walk in and look around."}));
+        }
+        let list = serde_json::to_vec(&json!({ "worlds": rows })).unwrap();
+        bucket
+            .objects
+            .put(crate::worlds::list::KEY, &list, When::Absent)
+            .unwrap();
+        let store: &'static (dyn ObjectStore + Send + Sync) = bucket;
+        let app = App {
+            store: accounts,
+            verifier: None,
+            test_sign_in: true,
+            view_key: Some(ViewKey::new(&[1; 32])),
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(store, Name::new("fixture").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let request = Request {
+            method: "POST".into(),
+            path: "/v1/account/view-token".into(),
+            bearer: None,
+            soul: None,
+            creator: None,
+            body: json!({"name": "first"}).to_string().into_bytes(),
+        };
+        let exchange = |which: &str| {
+            let before = bucket.reads.load(Ordering::SeqCst);
+            let started = Instant::now();
+            let (status, body, _) = route(&request, &app);
+            let took = started.elapsed();
+            let reads = bucket.reads.load(Ordering::SeqCst) - before;
+            let most = bucket.most_reading.swap(0, Ordering::SeqCst);
+            eprintln!(
+                "#8068 view token, {which}: {} rows ({} KB list), {OWNED} owned, {reads} bucket reads, at most {} at \
+                 once, {:.3} s ({:.1} ms besides the bucket's {:.0} ms a round)",
+                ROWS,
+                list.len() / 1024,
+                most,
+                took.as_secs_f64(),
+                // The list's read, then the records' reads in rounds of `most` at once.
+                took.saturating_sub(READ * (1 + (reads - 1).div_ceil(most.max(1))) as u32)
+                    .as_secs_f64()
+                    * 1e3,
+                READ.as_secs_f64() * 1e3,
+            );
+            assert_eq!(status, 200);
+            assert_eq!(body["owned"], json!([{"grant": creator, "follow": null}]));
+            (reads, most)
+        };
+        let (first, together) = exchange("first");
+        assert_eq!(
+            first,
+            1 + OWNED as usize,
+            "the list, and each owned world's record"
+        );
+        assert!(
+            together > 1,
+            "the owned worlds' records are read side by side, not one after another"
+        );
+        let (again, _) = exchange("again");
+        assert_eq!(again, 1, "the list alone: the records are kept");
     }
 
     /// #7591 review: one creator's world whose ownership cannot be read (no name record: a torn or bad row) drops that
@@ -2000,6 +2127,8 @@ mod view_token_reads_tests {
             objects: Memory::default(),
             reads: AtomicUsize::new(0),
             lists: AtomicUsize::new(0),
+            reading: AtomicUsize::new(0),
+            most_reading: AtomicUsize::new(0),
         }));
         let accounts = Store::open(std::path::Path::new(":memory:")).unwrap();
         let a = accounts.sign_in(TEST_ISSUER, "first", 0).unwrap();
