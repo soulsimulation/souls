@@ -107,15 +107,15 @@ export const LOOK_FROM_WORDS = { height: 1.9, hair: 'bob', hair1: 'auburn', faci
 export const CLIMB = 'climb:barn-ladder';
 
 /** #7516, #8017: the world the God Mode row opens, from the directory's answer to the test person's own worlds (`mine`:
- *  {status, body}). The look's world when it owns that one, else the standing world kept for the look, else any of its
- *  own; the look's world when the list is not served (a local world, whose creator the test person is). Owning none is
- *  a missing fixture, not a release defect. → {at, owned} | {unproved} */
+ *  {status, body}): the standing world kept for the look, by its name. Without it, the look's world when the test person
+ *  owns that one (a local world) or the list is not served; never another world of its own, which a check left behind.
+ *  Owning neither is a missing fixture, not a release defect. → {at, owned} | {unproved} */
 export function godWorld(world, mine) {
   const listed = mine?.status === 200 && Array.isArray(mine.body?.worlds);
   if (!listed) return { at: world, owned: false };
   const own = mine.body.worlds.map((w) => w?.name).filter((n) => typeof n === 'string');
-  if (!own.length) return { unproved: 'the test person owns no world' };
-  return { at: own.includes(world) ? world : own.includes(STANDING_WORLD) ? STANDING_WORLD : own[0], owned: true };
+  const at = [STANDING_WORLD, world].find((n) => own.includes(n));
+  return at ? { at, owned: true } : { unproved: `the test person owns no world${own.length ? ` named ${STANDING_WORLD}` : ''}` };
 }
 
 /** Whether any Soul in `b` stands at least `metres` (on the ground plane) from where it stood in `a`, or changed what
