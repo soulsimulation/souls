@@ -283,7 +283,8 @@ pub struct Worlds<S: Store> {
     cache: Mutex<Option<(String, Vec<Json>)>>,
     /// The name records read, by world name (#8068). A record is written once and never changed, and is removed only
     /// after its row (rule 10, which drops it here too), so one kept here is used for a row of its own
-    /// lineage without reading it again; a row of another lineage (the name taken again) reads it again.
+    /// lineage without reading it again; a row of another lineage (the name taken again) reads it again. A record changed
+    /// by hand in the store is seen after the directory restarts.
     records: Mutex<BTreeMap<String, NameRecord>>,
     pub templates: BTreeMap<String, Template>,
     pub limits: Limits,
