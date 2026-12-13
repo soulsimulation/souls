@@ -1,0 +1,13 @@
+{
+  "schema": "souls-named-batch/1",
+  "world": "eden-2026",
+  "issue": 8135,
+  "note": "A panel needs a place of its own (#8135): the lecture with slides has one speaker's place, so the conference programme's panel could not be held there. A panel table, its four seats and its moderator's, stands in Commons Field (place-field) in front of the first row of the crowd showcase's benches and facing them, 4 m from the nearest, so whoever comes sits down to listen. Adds one thing only.",
+  "counts": { "place": 1 },
+  "views": [
+    { "name": "panel-table", "from": [-5.5, 3.2, -19], "at": [-10, 0.8, -8], "fov": 55 }
+  ],
+  "ops": [
+    { "op": "place", "name": "showcase-conference-panel-table", "kind": "eden:panel_table", "in": "place-field", "at": [-10, 0, -9], "yaw": 3.1416, "title": "Panel table" }
+  ]
+}

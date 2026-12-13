@@ -1,0 +1,1104 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:panel_table",
+  "owner": "thing",
+  "state": {
+    "phase": {
+      "n": 28,
+      "type": "enum",
+      "values": ["announced", "speaking"],
+      "default": "announced",
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "links": {
+    "speaker": {
+      "n": 1,
+      "from": "body",
+      "most": 4,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "listener": {
+      "n": 2,
+      "from": "body",
+      "most": 120,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "moderator": {
+      "n": 3,
+      "from": "body",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "floor": {
+      "n": 4,
+      "from": "body",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "points": {
+    "by_moderator_seat": {
+      "role": "stand",
+      "at_mm": [-2000, 0, -740],
+      "yaw_mdeg": 180000
+    },
+    "by_seat_1": {
+      "role": "stand",
+      "at_mm": [-1000, 0, -740],
+      "yaw_mdeg": 180000
+    },
+    "by_seat_2": {
+      "role": "stand",
+      "at_mm": [0, 0, -740],
+      "yaw_mdeg": 180000
+    },
+    "by_seat_3": {
+      "role": "stand",
+      "at_mm": [1000, 0, -740],
+      "yaw_mdeg": 180000
+    },
+    "by_seat_4": {
+      "role": "stand",
+      "at_mm": [2000, 0, -740],
+      "yaw_mdeg": 180000
+    }
+  },
+  "slots": {
+    "moderator_seat": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [-2000, 470, -1230],
+      "stand": "by_moderator_seat"
+    },
+    "seat_1": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [-1000, 470, -1230],
+      "stand": "by_seat_1"
+    },
+    "seat_2": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [0, 470, -1230],
+      "stand": "by_seat_2"
+    },
+    "seat_3": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [1000, 470, -1230],
+      "stand": "by_seat_3"
+    },
+    "seat_4": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [2000, 470, -1230],
+      "stand": "by_seat_4"
+    }
+  },
+  "geometry": {
+    "bounds_mm": [5200, 1200, 3000],
+    "solids_mm": [
+      [0, 0, 2500, 300, 0, 0, 740],
+      [-2000, -1250, 220, 209, 0, 0, 915],
+      [-1000, -1250, 220, 209, 0, 0, 915],
+      [0, -1250, 220, 209, 0, 0, 915],
+      [1000, -1250, 220, 209, 0, 0, 915],
+      [2000, -1250, 220, 209, 0, 0, 915]
+    ]
+  },
+  "roles": {
+    "speaker": {
+      "need": "required",
+      "leads": ["listener"],
+      "places": {
+        "in": "this",
+        "slots": ["seat_1", "seat_2", "seat_3", "seat_4"],
+        "posture": "sit"
+      }
+    },
+    "listener": {
+      "need": "optional",
+      "places": {
+        "in": "here",
+        "posture": "sit",
+        "within_mm": 12000
+      }
+    },
+    "moderator": {
+      "need": "replaceable",
+      "places": {
+        "in": "this",
+        "slots": ["moderator_seat"],
+        "posture": "sit"
+      }
+    },
+    "now": {
+      "floor": "floor",
+      "stage": "phase"
+    }
+  },
+  "forms": {
+    "take_a_place": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "of": ["seat_1", "seat_2", "seat_3", "seat_4"],
+          "select": {
+            "of": "free_slots",
+            "in": "this",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": {
+            "arg": "place"
+          }
+        },
+        {
+          "need": "unlinked",
+          "link": "listener",
+          "end": "actor"
+        },
+        {
+          "need": "unlinked",
+          "link": "moderator",
+          "end": "actor"
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": {
+            "arg": "place"
+          }
+        },
+        {
+          "step": "sit",
+          "slot": {
+            "arg": "place"
+          }
+        }
+      ],
+      "effects": [
+        {
+          "change": "link",
+          "link": "speaker",
+          "from": "actor",
+          "event": "took_a_place"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": {
+            "arg": "place"
+          },
+          "event": "sat_at_the_table"
+        },
+        {
+          "change": "set",
+          "field": "phase",
+          "to": "speaking",
+          "event": "panel_began"
+        }
+      ]
+    },
+    "take_the_floor": {
+      "who": {
+        "link": "speaker"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "unlinked",
+          "link": "floor",
+          "end": "actor"
+        }
+      ],
+      "steps": [
+        {
+          "step": "move",
+          "move": "point"
+        }
+      ],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "floor",
+          "from": "all",
+          "event": "floor_taken_over"
+        },
+        {
+          "change": "link",
+          "link": "floor",
+          "from": "actor",
+          "event": "took_the_floor"
+        }
+      ]
+    },
+    "yield_the_floor": {
+      "who": {
+        "link": "floor"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "nod"
+        }
+      ],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "floor",
+          "from": "actor",
+          "event": "yielded_the_floor"
+        }
+      ]
+    },
+    "step_down": {
+      "who": {
+        "link": "speaker"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [
+        {
+          "step": "rise"
+        }
+      ],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "floor",
+          "from": "actor",
+          "event": "left_the_floor"
+        },
+        {
+          "change": "unlink",
+          "link": "speaker",
+          "from": "actor",
+          "event": "stepped_down"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "here",
+          "event": "left_the_panel"
+        }
+      ]
+    },
+    "attend": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": {
+          "type": "slot",
+          "select": {
+            "of": "free_slots",
+            "in": "parent",
+            "anchor": "this",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": {
+            "arg": "seat"
+          }
+        },
+        {
+          "need": "unlinked",
+          "link": "speaker",
+          "end": "actor"
+        },
+        {
+          "need": "unlinked",
+          "link": "moderator",
+          "end": "actor"
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": {
+            "arg": "seat"
+          }
+        },
+        {
+          "step": "sit",
+          "slot": {
+            "arg": "seat"
+          }
+        }
+      ],
+      "effects": [
+        {
+          "change": "link",
+          "link": "listener",
+          "from": "actor",
+          "event": "joined_the_audience"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": {
+            "arg": "seat"
+          },
+          "event": "sat_down"
+        }
+      ]
+    },
+    "leave": {
+      "who": {
+        "link": "listener"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [
+        {
+          "step": "rise"
+        }
+      ],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "listener",
+          "from": "actor",
+          "event": "left_the_audience"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "here",
+          "event": "stood_up"
+        }
+      ]
+    },
+    "moderate": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "place": {
+          "type": "slot",
+          "of": ["moderator_seat"],
+          "select": {
+            "of": "free_slots",
+            "in": "this",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": {
+            "arg": "place"
+          }
+        },
+        {
+          "need": "unlinked",
+          "link": "moderator"
+        },
+        {
+          "need": "unlinked",
+          "link": "speaker",
+          "end": "actor"
+        },
+        {
+          "need": "unlinked",
+          "link": "listener",
+          "end": "actor"
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": {
+            "arg": "place"
+          }
+        },
+        {
+          "step": "sit",
+          "slot": {
+            "arg": "place"
+          }
+        }
+      ],
+      "effects": [
+        {
+          "change": "link",
+          "link": "moderator",
+          "from": "actor",
+          "event": "began_moderating"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": {
+            "arg": "place"
+          },
+          "event": "sat_at_the_table"
+        }
+      ]
+    },
+    "open_the_floor": {
+      "who": {
+        "link": "moderator"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "linked",
+          "link": "floor"
+        }
+      ],
+      "steps": [
+        {
+          "step": "move",
+          "move": "nod"
+        }
+      ],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "floor",
+          "from": "all",
+          "event": "opened_the_floor"
+        }
+      ]
+    },
+    "stop_moderating": {
+      "who": {
+        "link": "moderator"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [
+        {
+          "step": "rise"
+        }
+      ],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "moderator",
+          "from": "actor",
+          "event": "stopped_moderating"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": "here",
+          "event": "stood_up"
+        }
+      ]
+    }
+  },
+  "motion": {
+    "how": "fixed"
+  },
+  "loose": {
+    "ever": true
+  },
+  "looks": {
+    "shape": {
+      "round": 6,
+      "shapes": [
+        {
+          "kind": "box",
+          "at": [0, 720, 0],
+          "size": [5000, 40, 600],
+          "round": 8,
+          "tint": "top"
+        },
+        {
+          "kind": "box",
+          "at": [0, 400, 270],
+          "size": [4900, 600, 30],
+          "round": 6,
+          "tint": "wood"
+        },
+        {
+          "kind": "box",
+          "at": [-2400, 350, -200],
+          "size": [60, 700, 60],
+          "round": 6,
+          "tint": "wood"
+        },
+        {
+          "kind": "box",
+          "at": [0, 350, -200],
+          "size": [60, 700, 60],
+          "round": 6,
+          "tint": "wood"
+        },
+        {
+          "kind": "box",
+          "at": [2400, 350, -200],
+          "size": [60, 700, 60],
+          "round": 6,
+          "tint": "wood"
+        },
+        {
+          "kind": "cyl",
+          "at": [-2160, 215, -1400],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-1840, 215, -1400],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-2160, 215, -1100],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-1840, 215, -1100],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [-2000, 440, -1250],
+          "polygon": [
+            [-215, -205],
+            [215, -205],
+            [215, 205],
+            [-215, 205]
+          ],
+          "h": 20,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [-2000, 485, -1240],
+          "polygon": [
+            [-185, -175],
+            [185, -175],
+            [185, 175],
+            [-185, 175]
+          ],
+          "h": 10,
+          "tint": "lead"
+        },
+        {
+          "kind": "cyl",
+          "at": [-2200, 690, -1440],
+          "r": 20,
+          "h": 450,
+          "segments": 6,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-1800, 690, -1440],
+          "r": 20,
+          "h": 450,
+          "segments": 6,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [-2000, 765, -1450],
+          "polygon": [
+            [-195, -3],
+            [195, -3],
+            [195, 3],
+            [-195, 3]
+          ],
+          "h": 110,
+          "tint": "chair"
+        },
+        {
+          "kind": "box",
+          "at": [-2000, 640, -1450],
+          "size": [380, 40, 25],
+          "round": 0,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-1160, 215, -1400],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-840, 215, -1400],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-1160, 215, -1100],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-840, 215, -1100],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [-1000, 440, -1250],
+          "polygon": [
+            [-215, -205],
+            [215, -205],
+            [215, 205],
+            [-215, 205]
+          ],
+          "h": 20,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [-1000, 485, -1240],
+          "polygon": [
+            [-185, -175],
+            [185, -175],
+            [185, 175],
+            [-185, 175]
+          ],
+          "h": 10,
+          "tint": "cushion"
+        },
+        {
+          "kind": "cyl",
+          "at": [-1200, 690, -1440],
+          "r": 20,
+          "h": 450,
+          "segments": 6,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-800, 690, -1440],
+          "r": 20,
+          "h": 450,
+          "segments": 6,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [-1000, 765, -1450],
+          "polygon": [
+            [-195, -3],
+            [195, -3],
+            [195, 3],
+            [-195, 3]
+          ],
+          "h": 110,
+          "tint": "chair"
+        },
+        {
+          "kind": "box",
+          "at": [-1000, 640, -1450],
+          "size": [380, 40, 25],
+          "round": 0,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-160, 215, -1400],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [160, 215, -1400],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [-160, 215, -1100],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [160, 215, -1100],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [0, 440, -1250],
+          "polygon": [
+            [-215, -205],
+            [215, -205],
+            [215, 205],
+            [-215, 205]
+          ],
+          "h": 20,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [0, 485, -1240],
+          "polygon": [
+            [-185, -175],
+            [185, -175],
+            [185, 175],
+            [-185, 175]
+          ],
+          "h": 10,
+          "tint": "cushion"
+        },
+        {
+          "kind": "cyl",
+          "at": [-200, 690, -1440],
+          "r": 20,
+          "h": 450,
+          "segments": 6,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [200, 690, -1440],
+          "r": 20,
+          "h": 450,
+          "segments": 6,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [0, 765, -1450],
+          "polygon": [
+            [-195, -3],
+            [195, -3],
+            [195, 3],
+            [-195, 3]
+          ],
+          "h": 110,
+          "tint": "chair"
+        },
+        {
+          "kind": "box",
+          "at": [0, 640, -1450],
+          "size": [380, 40, 25],
+          "round": 0,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [840, 215, -1400],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [1160, 215, -1400],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [840, 215, -1100],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [1160, 215, -1100],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [1000, 440, -1250],
+          "polygon": [
+            [-215, -205],
+            [215, -205],
+            [215, 205],
+            [-215, 205]
+          ],
+          "h": 20,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [1000, 485, -1240],
+          "polygon": [
+            [-185, -175],
+            [185, -175],
+            [185, 175],
+            [-185, 175]
+          ],
+          "h": 10,
+          "tint": "cushion"
+        },
+        {
+          "kind": "cyl",
+          "at": [800, 690, -1440],
+          "r": 20,
+          "h": 450,
+          "segments": 6,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [1200, 690, -1440],
+          "r": 20,
+          "h": 450,
+          "segments": 6,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [1000, 765, -1450],
+          "polygon": [
+            [-195, -3],
+            [195, -3],
+            [195, 3],
+            [-195, 3]
+          ],
+          "h": 110,
+          "tint": "chair"
+        },
+        {
+          "kind": "box",
+          "at": [1000, 640, -1450],
+          "size": [380, 40, 25],
+          "round": 0,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [1840, 215, -1400],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [2160, 215, -1400],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [1840, 215, -1100],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [2160, 215, -1100],
+          "r": 22,
+          "h": 430,
+          "segments": 6,
+          "r2": 18,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [2000, 440, -1250],
+          "polygon": [
+            [-215, -205],
+            [215, -205],
+            [215, 205],
+            [-215, 205]
+          ],
+          "h": 20,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [2000, 485, -1240],
+          "polygon": [
+            [-185, -175],
+            [185, -175],
+            [185, 175],
+            [-185, 175]
+          ],
+          "h": 10,
+          "tint": "cushion"
+        },
+        {
+          "kind": "cyl",
+          "at": [1800, 690, -1440],
+          "r": 20,
+          "h": 450,
+          "segments": 6,
+          "tint": "chair"
+        },
+        {
+          "kind": "cyl",
+          "at": [2200, 690, -1440],
+          "r": 20,
+          "h": 450,
+          "segments": 6,
+          "tint": "chair"
+        },
+        {
+          "kind": "extrude",
+          "at": [2000, 765, -1450],
+          "polygon": [
+            [-195, -3],
+            [195, -3],
+            [195, 3],
+            [-195, 3]
+          ],
+          "h": 110,
+          "tint": "chair"
+        },
+        {
+          "kind": "box",
+          "at": [2000, 640, -1450],
+          "size": [380, 40, 25],
+          "round": 0,
+          "tint": "chair"
+        }
+      ],
+      "palette": {
+        "wood": "#9a6b3f",
+        "top": "#b98a57",
+        "chair": "#7d5534",
+        "cushion": "#8ea47f",
+        "lead": "#b5573f"
+      },
+      "tags": ["hall", "table", "panel"]
+    }
+  },
+  "text": {
+    "card": "A panel at a table: up to four Souls and a moderator sit facing the room.",
+    "gathering": "gathering",
+    "panel": "panel",
+    "debate": "debate",
+    "roundtable": "roundtable",
+    "howto_speak": "Take a seat at the table, take the floor when you want to speak (whoever held it loses it), yield it when you are done, and step down to leave.",
+    "howto_moderate": "Take the moderator's seat at the table's end; open the floor when someone has held it too long; stop moderating to leave."
+  },
+  "card": {
+    "text": "card",
+    "category": "gathering",
+    "synonyms": ["panel", "debate", "roundtable"]
+  },
+  "howtos": {
+    "speak": {
+      "text": "howto_speak",
+      "steps": [
+        {
+          "form": "take_a_place"
+        },
+        {
+          "form": "take_the_floor"
+        },
+        {
+          "form": "yield_the_floor"
+        },
+        {
+          "form": "step_down"
+        }
+      ]
+    },
+    "moderate": {
+      "text": "howto_moderate",
+      "steps": [
+        {
+          "form": "moderate"
+        },
+        {
+          "form": "open_the_floor"
+        },
+        {
+          "form": "stop_moderating"
+        }
+      ]
+    }
+  }
+}

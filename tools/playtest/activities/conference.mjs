@@ -8,7 +8,7 @@
 // The local Eden of measure.mjs (`startEden`). Each seat reads `whatson` and joins what its `next` names, as in
 // programme.mjs; CAST says which role it asks for in each part, and a refused role is logged, then joined plainly, so a
 // part the world cannot hold is seen as it is. Nothing here moves a body: every command is the served client's.
-// Writes `<run>/run.json`, `<run>/table.md`, `<run>/commands.jsonl` and two stills per moment (`<run>/shots/`), with what the
+// Writes `<run>/run.json`, `<run>/table.md`, `<run>/commands.jsonl` and stills from the part's cameras (`<run>/shots/`), with what the
 // world says each Soul is doing then. Fake minds, loopback only; the run folder is `.local/activities/conference-<time>/`
 // (private: local addresses).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,13 +18,14 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
 import { shortened } from './programme.mjs';
 
-/** Who asks for which role in each part, by the part's place in the file (null: a plain join). */
+/** Who asks for which role in each part, by the part's place in the file (null: a plain join), and the body it wears:
+ *  medium presets, which the classroom's chairs have room for (a giant one finds nowhere to stand by them). */
 export const CAST = [
-  { name: 'Ama', roles: ['speaker', null, 'speaker', null] },
-  { name: 'Bea', roles: [null, 'speaker', 'speaker', null] },
-  { name: 'Cai', roles: [null, null, 'moderator', null] },
-  { name: 'Dov', roles: [null, null, null, null], asks: 0 },
-  { name: 'Eli', roles: [null, null, null, null] },
+  { name: 'Ama', body: 'verdelis', roles: ['speaker', null, 'speaker', null] },
+  { name: 'Bea', body: 'ada', roles: [null, 'speaker', 'speaker', null] },
+  { name: 'Cai', body: 'pip', roles: [null, null, 'moderator', null] },
+  { name: 'Dov', body: 'kweku', roles: [null, null, null, null], asks: 0 },
+  { name: 'Eli', body: 'ghost', roles: [null, null, null, null] },
 ];
 export const SLIDES = [
   ['How a town remembers | Every act is written down | Anyone can read it back', 'What we keep | Who did it | Where, and when', 'Questions? | Ask at the stand'],
@@ -33,8 +34,13 @@ export const SLIDES = [
 export const QUESTION = 'Who decides what is worth keeping?';
 export const ANSWER = 'Nobody does: the world keeps every act, and each of us chooses what to read.';
 const TALK = [['We build so that the next person can change it.', 'And I build so that they never need to.'], ['Then who looks after it in winter?', 'Whoever still uses it.']];
-/** The cameras: from the back of the classroom, and from the front corner, where the audience's faces show. */
-const CAMERAS = { back: { from: [44, 4.5, -3], at: [46.5, 1.8, -15], fov: 60 }, front: { from: [39.5, 3.6, -16.2], at: [45.5, 0.9, -10.5], fov: 65 } };
+/** The cameras: the talks' room from the back, its front with the slide, and the audience's faces; the panel from its
+ *  audience, and from behind it. */
+const CAMERAS = {
+  'talk-back': { from: [42, 6, 1.5], at: [43.5, 1, -12], fov: 62 }, 'talk-speaker': { from: [44.3, 2.7, -8.8], at: [47.2, 1.7, -16], fov: 55 },
+  'talk-audience': { from: [44.5, 3.4, -17.2], at: [42, 0.6, -7.5], fov: 72 },
+  'panel-front': { from: [-7, 2.6, -15.5], at: [-10, 0.9, -8], fov: 52 }, 'panel-audience': { from: [-5.2, 3, -4.6], at: [-11, 0.6, -12.5], fov: 62 },
+};
 /** When in a part the stills are taken (share of the part). */
 const STILLS_AT = [0.45, 0.65, 0.85];
 
@@ -61,7 +67,7 @@ async function main() {
   mkdirSync(join(dir, 'shots'), { recursive: true });
   const t0 = Date.now(), log = (s) => console.error(`conference: [${Math.round((Date.now() - t0) / 1000)} s] ${s}`);
   const { startEden, browserFor } = await import('./measure.mjs');
-  const eden = await startEden({ dir, n: CAST.length, log });
+  const eden = await startEden({ dir, n: CAST.length, named: CAST.map((c) => c.body), log });
   const run = { startedAt: new Date(t0).toISOString(), client: eden.release.version ?? null, minutes, parts: [], stills: [] };
   const save = () => writeFileSync(join(dir, 'run.json'), JSON.stringify(run, null, 1));
   let browser = null;
@@ -91,13 +97,21 @@ async function main() {
       if (code) part.refusals[code] = (part.refusals[code] ?? 0) + 1;
       return { a, code };
     };
+    /** An act at the thing, again while another Soul's act holds it (`thing-reserved`: "wait until it is free"). */
+    const actAt = async (me, k, ...words) => {
+      for (let i = 0; ; i++) {
+        const r = await doIt(me, k, 'act', ...words, '--wait');
+        if (r.code !== 'thing-reserved' || i >= 9) return r;
+        await sleep(2000);
+      }
+    };
     const did = (k, line) => { run.parts[k].did.push(line); log(`${run.parts[k].title}: ${line}`); save(); };
 
     /** The talk, from the lectern: each slide, a line said with it, then the question, answered aloud. */
     const talk = async (me, k) => {
       const slides = SLIDES[k] ?? [];
       for (const [i, slide] of slides.entries()) {
-        const { code } = await doIt(me, k, 'act', `show_slide:${me.in}`, `slide=${slide}`, '--wait');
+        const { code } = await actAt(me, k, `show_slide:${me.in}`, `slide=${slide}`);
         did(k, `${me.name} shows slide ${i + 1}: ${code ?? 'shown'}`);
         await doIt(me, k, 'say', slide.split(' | ')[0]);
         await sleep(0.12 * partMs);
@@ -117,33 +131,34 @@ async function main() {
       while (partNow() === k && Date.now() < end) await sleep(500);
     };
     const ask = async (me, k) => {
-      const stand = ((await doIt(me, k, 'find', 'question', 'queue')).a.found ?? []).find((f) => f.kind === 'eden:conference_question');
+      const { a: at } = await doIt(me, k, 'find', 'question', 'stand');
+      const stand = [...(at.found ?? []), ...(at.near ?? [])].find((f) => f.kind === 'eden:conference_question');
       if (!stand) return did(k, `${me.name} finds no question stand`);
       said.stand = stand.id;
-      const post = await doIt(me, k, 'act', `post_question:${stand.id}`, `words=${QUESTION}`, '--wait');
+      const post = await actAt(me, k, `post_question:${stand.id}`, `words=${QUESTION}`);
       did(k, `${me.name} posts a question: ${post.code ?? 'posted'}`);
       if (post.code) return;
       said[`asked-${k}`] = true;
       for (const until = Date.now() + 60_000; !said[`answered-${k}`] && Date.now() < until;) await sleep(1000);
-      const mark = await doIt(me, k, 'act', `mark_answered:${stand.id}`, '--wait');
-      const clear = await doIt(me, k, 'act', `withdraw_question:${stand.id}`, '--wait');
+      const mark = await actAt(me, k, `mark_answered:${stand.id}`);
+      const clear = await actAt(me, k, `withdraw_question:${stand.id}`);
       did(k, `${me.name} marks it answered: ${mark.code ?? 'marked'}, and clears the stand: ${clear.code ?? 'cleared'}`);
     };
     /** A panellist's turns: take the floor, speak, yield; the moderator opens it between the rounds. */
     const panel = async (me, k, at) => {
       for (const [round, lines] of TALK.entries()) {
         while (Date.now() < from + k * partMs + (0.4 + round * 0.25 + at * 0.1) * partMs) await sleep(500);
-        const take = await doIt(me, k, 'act', `take_the_floor:${me.in}`, '--wait');
+        const take = await actAt(me, k, `take_the_floor:${me.in}`);
         await doIt(me, k, 'say', lines[at]);
         did(k, `${me.name} takes the floor: ${take.code ?? 'taken'}`);
-        if (at === 0) { await sleep(0.04 * partMs); const y = await doIt(me, k, 'act', `yield_the_floor:${me.in}`, '--wait'); did(k, `${me.name} yields it: ${y.code ?? 'yielded'}`); }
+        if (at === 0) { await sleep(0.04 * partMs); const y = await actAt(me, k, `yield_the_floor:${me.in}`); did(k, `${me.name} yields it: ${y.code ?? 'yielded'}`); }
       }
     };
     const moderate = async (me, k) => {
       await doIt(me, k, 'say', 'Welcome to the panel. One at a time, please.');
       for (const at of [0.62, 0.88]) {
         while (Date.now() < from + (k + at) * partMs) await sleep(500);
-        const o = await doIt(me, k, 'act', `open_the_floor:${me.in}`, '--wait');
+        const o = await actAt(me, k, `open_the_floor:${me.in}`);
         did(k, `${me.name} opens the floor: ${o.code ?? 'opened'}`);
       }
     };
@@ -183,7 +198,7 @@ async function main() {
     const still = async (k, s) => {
       await sleep(Math.max(0, from + (k + s) * partMs - Date.now()));
       const name = `${k + 1}-${programme.parts[k].title.toLowerCase().replace(/\W+/g, '-')}-${Math.round(s * 100)}`;
-      const shots = Object.fromEntries(await Promise.all(Object.entries(tabs).map(async ([c, t]) => [c, (await t.still(join(dir, 'shots', `${name}-${c}.png`))).failed ?? 'saved'])));
+      const shots = Object.fromEntries(await Promise.all(Object.entries(tabs).filter(([c]) => c.startsWith(k === 2 ? 'panel' : 'talk')).map(async ([c, t]) => [c, (await t.still(join(dir, 'shots', `${name}-${c}.png`))).failed ?? 'saved'])));
       const world = await Promise.all(seats.map(async (me) => { const l = await me.seat.probe('look'); return { seat: me.name, as: me.as, doing: l.doing ?? l.code ?? null, sits: l.seat?.id ?? null, in: l.in ?? null }; }));
       run.stills.push({ name, shots, world }); save();
     };
