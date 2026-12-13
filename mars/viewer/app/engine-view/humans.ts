@@ -2157,7 +2157,7 @@ export class HumanViews {
       // This private evaluator is never attached to the world and never loads appearances, props or network assets.
       const evaluator = new HumanViews(false);evaluator.templates=[v.rig.template];
       const old=evaluator.make(h.name,snap,from,undefined,undefined,true);
-      Object.assign(old,{prev:snap,cur:snap,activity:from,base:fromBase??from,since:age,prevAct:before?.from,prevBase:before?.fromBase,prevDuration:before?.fromAge,postureChange:before,
+      Object.assign(old,{prev:snap,cur:snap,activity:from,onBeat:v.onBeat,base:fromBase??from,since:age,prevAct:before?.from,prevBase:before?.fromBase,prevDuration:before?.fromAge,postureChange:before,
         restAge:REST_ACTS.has(from)?age:undefined,restFrom:REST_ACTS.has(from)&&age!==undefined?boundary-age:undefined});
       try {
         evaluator.pose(old,1,undefined,true);
@@ -2288,12 +2288,12 @@ export class HumanViews {
     const engineHands = !!(b.hands.left || b.hands.right);
     const sh = v.shore, buoyant = sh?.mode === 'buoyant';
     const water = !engineHands && sh && buoyant ? (v.activity === 'swim' ? 'swim' as const : v.activity === 'tread' ? 'tread' as const : undefined) : undefined;
-    const phaseId = v.onBeat === v.activity ? WORLD_BEAT : v.partner && v.partner < v.rig.holder.name ? v.partner : v.rig.holder.name;
-    const one = (pick: LibraryPick | null, since: number | undefined, phase = v.sleepPose?.standingFraction): LibOne | null => {
+    const phaseOf = (activity: string) => v.onBeat === activity ? WORLD_BEAT : v.partner && v.partner < v.rig.holder.name ? v.partner : v.rig.holder.name, phaseId = phaseOf(v.activity);
+    const one = (pick: LibraryPick | null, since: number | undefined, phase = v.sleepPose?.standingFraction, id = phaseId): LibOne | null => {
       if (!pick || (engineHands && pick.body !== 'seat' && pick.body !== 'ground-seat')) return null;
       const clip = pickClip(pick, v.rig.holder.name), act = libAction(v.rig, clip);
       if (!act) return null;
-      return { pick, act, clip, time: clipTime(pick, act.getClip().duration, t, phaseId, since, phase) };
+      return { pick, act, clip, time: clipTime(pick, act.getClip().duration, t, id, since, phase) };
     };
     // posture-transition.ts: a change of posture with no phase of its own in the record is drawn over the next second;
     // getting up from the back or lying down on it is LayToIdle by phase in place of the activity's own frame
@@ -2306,7 +2306,7 @@ export class HumanViews {
     out.cur = one(libraryPick({ ...ctx(v.activity, v.base, !!v.groundSeat), ...(v.sleepPose ? { sleep: v.sleepPose.standingFraction } : {}), ...(water ? { water } : {}) }), v.since);
     if (v.since !== undefined && v.since < CLIP_FADE && v.prevAct !== undefined && v.prevAct !== v.activity) {
       out.fade = smooth(v.since / CLIP_FADE);
-      out.prev = one(libraryPick(ctx(v.prevAct, v.prevBase ?? 'idle', v.prevAct === 'sit-ground')), undefined);
+      out.prev = one(libraryPick(ctx(v.prevAct, v.prevBase ?? 'idle', v.prevAct === 'sit-ground')), undefined, undefined, phaseOf(v.prevAct));
     }
     const body = out.cur?.pick.body;
     out.sleep = !!(out.cur && body === 'lie' && v.sleepPose);
