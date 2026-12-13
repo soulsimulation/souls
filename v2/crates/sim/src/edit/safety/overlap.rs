@@ -107,11 +107,7 @@ impl Overlap {
                     false => format!(" for {}", name(f.node)),
                 };
                 let within = f.parent.map(|p| format!(" in {}", name(p)));
-                format!(
-                    "free spot{who}: {}{}",
-                    m(f.at),
-                    within.unwrap_or_default()
-                )
+                format!("free spot{who}: {}{}", m(f.at), within.unwrap_or_default())
             }
             None => format!("no free spot within {} m", SPOT_REACH / 1_000_000),
         };
@@ -219,7 +215,11 @@ pub fn overlaps(
             _ => {}
         }
     }
-    let bb = bounds(new.iter().map(|(_, s)| s).chain(tops.iter().map(|(_, s, _)| s)));
+    let bb = bounds(
+        new.iter()
+            .map(|(_, s)| s)
+            .chain(tops.iter().map(|(_, s, _)| s)),
+    );
     let mut found: BTreeMap<(Id, Id), Overlap> = BTreeMap::new();
     let mut meet = |thing: Id, other: Id, at: [i64; 3]| {
         // Within one moved subtree only a pair whose places relative to each other the change sets.
@@ -1104,7 +1104,13 @@ mod tests {
         names_both(r, "the edit's place 1", &show(names[&1]));
     }
 
-    fn plain_place(name: u64, kind: &Name, ground: Id, at: [i64; 3], f: BTreeMap<u64, Value>) -> Op {
+    fn plain_place(
+        name: u64,
+        kind: &Name,
+        ground: Id,
+        at: [i64; 3],
+        f: BTreeMap<u64, Value>,
+    ) -> Op {
         place(name, kind, Ref::Node(ground), None, at, f)
     }
 

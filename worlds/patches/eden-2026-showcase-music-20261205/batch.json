@@ -5,7 +5,7 @@
  "ops": [
   {"op": "move", "node": "int-music-room/gallery-bench", "room": "gallery", "from": [-3.085, 0, 0], "from_r": 1.571, "at": [-2.3, 0, 0.585], "r": 3.1416},
   {"op": "place", "name": "showcase-music-piano", "kind": "eden:piano", "in": "int-music-room/Hall", "at": [2.98, 0, -0.2], "yaw": -1.5708, "title": "Piano"},
-  {"op": "place", "name": "showcase-music-piano-bench", "kind": "eden:piano_bench", "in": "int-music-room/Hall", "at": [2.33, 0, -0.2], "yaw": -1.5708, "title": "Piano bench"},
+  {"op": "place", "name": "showcase-music-piano-bench", "kind": "eden:piano_bench", "in": "int-music-room/Hall", "at": [2.27, 0, -0.2], "yaw": -1.5708, "title": "Piano bench"},
   {"op": "place", "name": "showcase-music-box-table", "kind": "eden:table", "in": "int-music-room/Hall", "at": [-2.15, 0, -1.065], "title": "Music table"},
   {"op": "place", "name": "showcase-music-melody-box", "kind": "eden:melody_box", "in": "showcase-music-box-table", "at": [-0.3, 0.735, 0], "title": "Melody box"},
   {"op": "place", "name": "showcase-music-rhythm-box", "kind": "eden:rhythm_box", "in": "showcase-music-box-table", "at": [0.3, 0.735, 0], "title": "Rhythm box"},

@@ -12,7 +12,7 @@
     {"op": "place", "name": "showcase-makers-carving", "kind": "eden:wood_carving_bench", "in": "eden-barn-1/Barn", "at": [-3.3, 0, -1.2], "yaw": 1.5708, "title": "Wood carving bench"},
     {"op": "place", "name": "showcase-makers-blank-1", "kind": "eden:wooden_blank", "on": "showcase-makers-carving", "title": "Wooden blank"},
     {"op": "place", "name": "showcase-makers-blank-2", "kind": "eden:wooden_blank", "in": "barn-craft-table", "at": [-1.0, 0.76, 0], "title": "Wooden blank"},
-    {"op": "place", "name": "showcase-makers-blank-3", "kind": "eden:wooden_blank", "in": "barn-craft-table", "at": [-0.6, 0.76, 0], "title": "Wooden blank"},
+    {"op": "place", "name": "showcase-makers-blank-3", "kind": "eden:wooden_blank", "in": "barn-craft-table", "at": [-0.2, 0.76, 0], "title": "Wooden blank"},
     {"op": "place", "name": "showcase-makers-leather", "kind": "eden:leatherworking_bench", "in": "eden-barn-1/Barn", "at": [-4.2, 0, 3.45], "yaw": 3.1416, "title": "Leatherworking bench"},
     {"op": "place", "name": "showcase-makers-candles", "kind": "eden:candle_mold_bench", "in": "eden-barn-1/Barn", "at": [-2.8, 0, 3.55], "yaw": 3.1416, "title": "Candle mould bench"},
     {"op": "place", "name": "showcase-makers-folding", "kind": "eden:folding_desk", "in": "eden-barn-1/Barn", "at": [1.15, 0, -3.45], "yaw": 0, "title": "Paper folding desk"},
