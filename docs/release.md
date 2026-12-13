@@ -209,6 +209,8 @@ not, with the test person signed in by the look's ticket. Its stills are the run
 summary; look at the stills. `gh workflow run first-day.yml --ref main` runs it alone; `-f what=post-check` runs
 [`tools/release/post-check.mjs`](../tools/release/post-check.mjs) (Eden, then a new world, made and archived), and
 `-f what=approve -f names=<Name>,<Name>` approves those pending Soul cards for a run whose Souls are the test person's.
+`-f what=film` and `-f what=rack-bay` run a shoot ([`tools/playtest/films`](../tools/playtest/films/README.md)) or the
+rack-bay stage with the test person as the world's owner (#8029; worlds that stay: the coordinator's yes first).
 No check signs in by hand or keeps a signed-in browser profile: the ticket's key never leaves GitHub. The naive agent
 needs the repository secret `CLAUDE_CODE_OAUTH_TOKEN`; without it the walk says `not set up`. A check
 leaves no world running that was not running before the release: every world holds about 1.9 GB from its start, even
