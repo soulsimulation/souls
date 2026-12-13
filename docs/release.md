@@ -39,8 +39,8 @@ service and data names stay `sim-*`. Every listed world runs the engine's `world
 - **No required gate receipt.** The input `gate` defaults to `report`: the job `receipts` is skipped and nothing
   waits for a Modal gate receipt. `gate=required` restores the old check ([accepted exceptions](#accepted-exceptions)).
 - **The nightly.** A release is main at a green nightly (`ci.yml`'s daily full-scope run on main, 06:23 UTC), or its
-  summary says why not. `release-v2.yml`'s preflight prints the last completed daily run's result, commit and age; a
-  real run stops when it is not `success` or is over 36 hours old, unless `-f nightly_red_reason=<why>` is given, and
+  summary says why not. `release-v2.yml`'s preflight prints the last completed full run's result, commit and age (the
+  daily one, or one by hand with no PR; scheduled runs that stood down for it are skipped and counted, #8017); a real run stops when it is not `success` or is over 36 hours old, unless `-f nightly_red_reason=<why>` is given, and
   that reason is then the first line of the summary (a dry run says what a real run would do and goes on; #6397).
 - **The checks at the head.** `v2/tools/ops/release/release.sh checks` refuses a head where `ci-ok`, the seven v2
   CI legs, `scrub-guard` or `gitleaks` has not passed. The merge queue's green `ci` run at the head counts, so a
@@ -189,7 +189,7 @@ one table, a row per step with its seconds; a failed step fails the job by name,
   climbs Eden's ladder and the page has it on the holds (#7454); a click on God in a world the test person owns is timed
   from the click to a usable panel, as `tools/god-skill/e2e/god-open-time.mjs` times it, against #7516's bar: the
   standing world `release-look` the test person keeps for it (`STANDING_WORLD` in `tools/release/made-worlds.mjs`, which
-  no clean-up archives), and `unproved` when the test person owns no world (#8017). Each runs
+  no clean-up archives), never another of its worlds, and `unproved` when the test person does not own it (#8017). Each runs
   whatever the walk and the others gave (skipped only with no sign-in or no Soul in the world); a failed one is a
   warning and fails nothing: these are open issues' checks, not the release's. Together they add about 2 minutes to
   the look (at most about 8). #6535's kept words (a whisper to a stopped Soul, read in `pending` ten minutes later) is
