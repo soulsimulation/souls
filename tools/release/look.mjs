@@ -2,8 +2,10 @@
 // The release's look at the real address (#7383): what a release owner used to do by hand after every deploy, run by
 // the release itself (release.yml's job `look`). Two parts, each a list of steps with its seconds:
 //
-//   look       signed out, headless Chromium: the home page draws, a world draws (the pill says Live and the stream
-//              advances), a Soul moves on it, and Sign in's first step answers (the provider's form opens). Read-only.
+//   look       signed out, headless Chromium: the home page draws, the world is up (its public stream reaches now,
+//              #8040: a look that starts while the release restarts the worlds waits for it, on its own clock, before
+//              it times the draw), a world draws (the pill says Live and the stream advances), a Soul moves on it, and
+//              Sign in's first step answers (the provider's form opens). Read-only.
 //   first day  signed in as the marked test person: a fake agent (the served client, `BRAIN_MODE=fake`, no model)
 //              pairs a new Soul, the page's own Approve button approves it, the Soul is seen on the page, it is told to
 //              walk and the page sees it move, and it is retired at the end (also when a step failed).
@@ -29,7 +31,8 @@
 // Every row is a public line: no address beyond the origin, no id, no token. Run tools/proof/publication.mjs anyway.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isMain } from '../lib/is-main.mjs';
 import { godOpenOk, godOpenTakes } from '../god-skill/e2e/god-open-time.mjs';
@@ -43,7 +46,54 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (t0) => Math.round((Date.now() - t0) / 100) / 10;
 
 /** How long each step may take, in seconds. */
-export const LIMITS = { home: 30, world: 120, soulMoves: 30, signIn: 20, pair: 60, approve: 60, see: 120, instruct: 90, remove: 30, look: 60, climb: 150, climbDrawn: 30, god: 60 };
+export const LIMITS = { home: 30, start: 180, world: 120, soulMoves: 30, signIn: 20, pair: 60, approve: 60, see: 120, instruct: 90, remove: 30, look: 60, climb: 150, climbDrawn: 30, god: 60 };
+/** #8040: how far (s) a world's public stream may lag now and the world still be up: it publishes its pointer every
+ *  half second and the address keeps one a second; a world stopped or starting left its last one behind. */
+export const STREAM_BEHIND_S = 10;
+
+/** #8040: how far (s) the world's public stream pointer is behind now: the later of the world time its newest part
+ *  ends at (field 4) and the world time it says it is still until (field 7, `quiet_until`: a still world's present, an
+ *  asleep world's next due change), against the world time now from its anchor (fields 5 and 6, world time against
+ *  wall time). `p`: the pointer's numbered fields (replica::stream::Pointer) as a Map; `nowMs`: wall time. Negative is
+ *  ahead (asleep until a due change). → seconds, or null when it is not a pointer. */
+export function streamBehind(p, nowMs) {
+  const n = (k) => (p?.get?.(k) === undefined ? null : Number(p.get(k)));
+  const [to, quiet, world, wall] = [n(4), n(7), n(5), n(6)];
+  if (!Number.isFinite(world) || !Number.isFinite(wall)) return null;
+  const reach = Math.max(...[to, quiet].filter(Number.isFinite));
+  if (!Number.isFinite(reach)) return null;
+  const now = world + (nowMs - wall) * 1000;
+  return Math.round((now - reach) / 1e5) / 10;
+}
+
+/** #8040: waits, at most `ms`, for the world `world` to be up from the outside, as the release left it: its bootstrap
+ *  (`/w/<world>/v1/bootstrap`) names its public stream, and the stream's pointer, written by the world itself, reaches
+ *  now (streamBehind ≤ STREAM_BEHIND_S). Before it, the look timed a world the release was still restarting against
+ *  the draw's own limit. `request`: fetch; `decode`: CBOR bytes → value (maps kept as Maps).
+ *  → {up: true, behind} | {up: false, why} (the last thing seen) */
+export async function worldUp({ origin, world, ms, every = 2000, request = fetch, decode, now = Date.now }) {
+  let why = 'not asked';
+  const once = async () => {
+    const page = `${origin}/w/${world}/`;
+    const b = await request(`${page}v1/bootstrap`, { signal: AbortSignal.timeout(10_000) });
+    if (b.status !== 200) { why = `its bootstrap answered ${b.status}`; return null; }
+    const stream = (await b.json().catch(() => null))?.stream;
+    if (typeof stream !== 'string') { why = 'its bootstrap names no stream'; return null; }
+    const r = await request(new URL(`${stream.replace(/\/?$/, '/')}pointer`, page).href, { signal: AbortSignal.timeout(10_000), cache: 'no-store' });
+    if (r.status !== 200) { why = `its stream's pointer answered ${r.status}`; return null; }
+    let behind = null;
+    try { behind = streamBehind(decode(new Uint8Array(await r.arrayBuffer()), { useMaps: true }), now()); } catch { /* not a pointer */ }
+    if (behind === null) { why = 'its stream\'s pointer is not one'; return null; }
+    if (behind > STREAM_BEHIND_S) { why = `its stream stops ${behind} s ago`; return null; }
+    return { up: true, behind };
+  };
+  const got = await until(async () => once().catch((e) => { why = String(e?.cause?.code ?? e?.message ?? e).split('\n')[0].slice(0, 120); return null; }), ms, every);
+  return got ?? { up: false, why };
+}
+
+/** The page's CBOR reader (apps/web's cborg), for the stream pointer. */
+const cbor = () => import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'apps', 'web', 'node_modules', 'cborg', 'cborg.js')).href).then((m) => m.decode);
+
 /** The test Soul's name: one word, so a page or an agent never reads it as two. */
 export const SOUL_NAME = 'Lookout';
 /** Where the test Soul is told to walk, in order; a refusal's own `try` is followed once, as an agent would. */
@@ -199,6 +249,11 @@ export async function look({ origin, world, browser, out, log = console.log }) {
       await shot('look-home');
       const worlds = await page.locator('[data-world]').count();
       return n ? ['pass', `its hero and ${worlds} worlds listed`] : ['fail', `no hero or no world listed in ${LIMITS.home} s`];
+    });
+    // #8040: the world's start on its own clock (LIMITS.start), before the draw's (LIMITS.world) begins
+    await step('look', `the world is up (/w/${world}/)`, async () => {
+      const w = await worldUp({ origin, world, ms: LIMITS.start * 1000, decode: await cbor() });
+      return w.up ? ['pass', `its public stream reaches now (${Math.max(0, w.behind)} s behind)`] : ['fail', `not up in ${LIMITS.start} s: ${w.why}`];
     });
     let live = false;
     await step('look', `a world draws (/w/${world}/)`, async () => {

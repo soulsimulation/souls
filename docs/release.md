@@ -173,8 +173,10 @@ The release looks at the real address itself, after every deploy and in every dr
 ([`tools/release/look.mjs`](../tools/release/look.mjs), #7383), in headless Chromium on a `souls-timed` runner's GPU (#7960: the hosted runner's software drawing spent most of its time to Live linking shaders). Its summary is
 one table, a row per step with its seconds; a failed step fails the job by name, and publish waits for it.
 
-- **Signed out:** the home page draws (its hero and the listed worlds), a world draws (`/w/eden/` says Live and its
-  stream advances), a Soul moves on it, and Sign in's first step answers (the provider's form opens). A world whose
+- **Signed out:** the home page draws (its hero and the listed worlds), the world is up (#8040: its public stream's
+  pointer, written by the world itself, reaches now; the look waits up to 180 s for it, its own row and seconds, so a
+  look that starts while the release restarts the worlds does not spend the draw's time on the start), a world draws
+  (`/w/eden/` says Live within 120 s and its stream advances), a Soul moves on it, and Sign in's first step answers (the provider's form opens). A world whose
   Souls all stand still makes "a Soul moves" `unproved`, not failed: the first day's walk is then the check.
 - **Signed in, the scripted first day:** the marked test person is signed in with a one-time sign-in token from the
   provider (Clerk's `POST /v1/sign_in_tokens`; no password, no mail). A fake agent (the client the world serves,
