@@ -598,6 +598,9 @@ jobs:
       # caddy for run.sh and the front door: the pinned release, checked against its published checksums.
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Pair against the standalone local world
+        timeout-minutes: 5
+        run: node v2/tools/dev/pair.smoke.mjs
       - name: Local smoke
         timeout-minutes: 15
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci
