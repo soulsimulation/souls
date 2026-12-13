@@ -32,8 +32,9 @@
 //!     change places or moves one of them below the subtree's top (a board placed in a frame placed with it), not
 //!     when it moves the whole subtree as it stands (a table moved with what rests on it).
 //! - **A free spot.** The refusal names the nearest spot found at the same height where the thing the change moves
-//!   stands clear of every other thing ([`free_spot`], within [`SPOT_REACH`]), or that there is none so near. It
-//!   reads things only: the ground and the bodies there are judged when the edit is sent.
+//!   stands clear of every other thing ([`free_spot`], within [`SPOT_REACH`]), or that there is none so near. The spot
+//!   is in the thing's parent, as the edit that stands it there gives it. It reads things only: the ground and the
+//!   bodies there are judged when the edit is sent.
 //! - **One pass.** The other things are read in one walk down from the open ground carrying each node's place; a node
 //!   whose rows cannot reach the new boxes' bounds is not read further. Carried things (in a slot with no point) are
 //!   left out with what they hold.
@@ -66,15 +67,24 @@ pub const SPOT_REACH: i64 = 5_000_000;
 /// A thing the change would stand through another: the thing it places or moves, the thing it would go through, where
 /// their boxes meet (the middle of the overlap, the open ground's frame, µm: x, y, z), and, when both are in slots of
 /// one parent, the types of the links between them (a joint, when the kinds declare one: [`Overlap::joined`]). `free`:
-/// the node of the change to stand elsewhere (the thing, or the one the change placed or moved it with) and the spot
-/// for its origin where nothing is in its way, in the same frame; none when none is near.
+/// where one of the two could stand instead, when a spot is near.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlap {
     pub thing: Id,
     pub other: Id,
     pub at: [i64; 3],
     pub links: Vec<String>,
-    pub free: Option<(Id, [i64; 3])>,
+    pub free: Option<Free>,
+}
+
+/// A spot where nothing is in a thing's way ([`free_spot`]): the node of the change to stand there (the thing, or the
+/// one the change placed or moved it with) and its origin there in its parent's frame, µm (x, y, z), as an edit gives
+/// it. `parent`: that parent, none when it is the open ground.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Free {
+    pub node: Id,
+    pub parent: Option<Id>,
+    pub at: [i64; 3],
 }
 
 impl Overlap {
@@ -90,9 +100,19 @@ impl Overlap {
             format!("({x}, {y}, {z}) m")
         };
         let (thing, other) = (name(self.thing), name(self.other));
-        let free = match self.free {
-            Some((id, at)) if id == self.thing => format!("free spot: {}", m(at)),
-            Some((id, at)) => format!("free spot for {}: {}", name(id), m(at)),
+        let free = match &self.free {
+            Some(f) => {
+                let who = match f.node == self.thing {
+                    true => String::new(),
+                    false => format!(" for {}", name(f.node)),
+                };
+                let within = f.parent.map(|p| format!(" in {}", name(p)));
+                format!(
+                    "free spot{who}: {}{}",
+                    m(f.at),
+                    within.unwrap_or_default()
+                )
+            }
             None => format!("no free spot within {} m", SPOT_REACH / 1_000_000),
         };
         format!(
@@ -280,7 +300,7 @@ pub fn overlaps(
         if who == other || holds(&after, who, other) {
             who = mover(other);
         }
-        let free = free_spot(&after, ga, who).map(|at| (who, at));
+        let free = free_spot(&after, ga, who);
         if let Some(o) = found.get_mut(&k) {
             o.free = free;
         }
@@ -354,13 +374,17 @@ const WAYS: [[i64; 2]; 16] = [
 ];
 
 /// The nearest spot found for the origin of node `id` (with all it holds, turned as it is, at its own height) where
-/// its boxes and tops on legs stand through no other thing's, in the open ground's frame, µm, on whole centimetres
-/// (as the refusal prints it): tried [`WAYS`] round at every 100 mm to 1 m, then every 250 mm to [`SPOT_REACH`]. What
+/// its boxes and tops on legs stand through no other thing's: in its parent's frame, on whole centimetres (as the
+/// refusal prints it), tried [`WAYS`] round at every 100 mm to 1 m, then every 250 mm to [`SPOT_REACH`]. What
 /// holds it counts too (the spot is never in a wall of its room), but for the parts of those it stands in as it is.
 /// None when there is none, or it has no box.
-fn free_spot(tree: &Tree, ga: Handle, id: Id) -> Option<[i64; 3]> {
+fn free_spot(tree: &Tree, ga: Handle, id: Id) -> Option<Free> {
     let h = tree.handle(id)?;
     let origin = xform_to(tree, h, ga).ok()?.pos;
+    // Its parent's place in the open ground's frame, and its own origin there.
+    let up = tree.handle(tree.node(h)?.parent()?)?;
+    let frame = xform_to(tree, up, ga).ok()?;
+    let local = xform_to(tree, h, up).ok()?.pos;
     let (mut own, mut tops) = (Vec::new(), Vec::new());
     let mut mine = BTreeSet::new();
     let mut stack = vec![h];
@@ -419,9 +443,14 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id) -> Option<[i64; 3]> {
     let cm = |v: i64| (v + 5_000).div_euclid(10_000) * 10_000;
     for r in steps {
         for [x, z] in WAYS {
-            let (x, z) = (cm(origin.x + r * x / 1000), cm(origin.z + r * z / 1000));
-            if clear(x - origin.x, z - origin.z) {
-                return Some([x, origin.y, z]);
+            let (x, z) = (cm(local.x + r * x / 1000), cm(local.z + r * z / 1000));
+            let to = frame.point(Vec3::new(x, local.y, z)).ok()?;
+            if clear(to.x - origin.x, to.z - origin.z) {
+                return Some(Free {
+                    node: id,
+                    parent: (up != ga).then(|| tree.node(up).map(|n| n.id())).flatten(),
+                    at: [x, local.y, z],
+                });
             }
         }
     }
@@ -1199,7 +1228,7 @@ mod tests {
         let at = [-30_000, 0, -30_000];
         let ops = |at| vec![plain_place(1, &kind, ground, at, notice())];
         let p = plan(checked(ops(at)), &copy, Some(ground)).expect("planned");
-        let (_, spot) = p.overlaps[0].free.expect("a free spot");
+        let spot = p.overlaps[0].free.as_ref().expect("a free spot").at;
         let r = planned(&mut copy, ground, ops(at)).expect_err("refused");
         let m = |v: i64| format!("{:.2}", v as f64 / 1e6);
         assert!(
@@ -1220,6 +1249,39 @@ mod tests {
         // The table reaches 0.5 m and the notice 25 mm from their middles along z.
         assert_eq!(spot, [-30 * M, 0, -29_400_000], "the nearest way out");
         planned(&mut copy, ground, ops(spot.map(|v| v / 1000)))
+            .unwrap_or_else(|r| panic!("at the free spot: {}: {}", r.name, r.detail));
+    }
+
+    /// In a turned parent the free spot is in that parent's frame, named, as the edit that uses it gives it.
+    #[test]
+    fn a_free_spot_in_a_turned_parent_is_in_its_frame() {
+        let (mut copy, ground, _, _, kind) = world();
+        let small = || fields(&[&[0, 0, 200, 100, 0, 0, 300]], &[]);
+        // A room with no box of its own, turned by an eighth of a turn, with one thing in it.
+        let mut room = plain_place(1, &kind, ground, [-36_000, 0, -30_000], fields(&[], &[]));
+        let Op::Place { at, .. } = &mut room else {
+            unreachable!()
+        };
+        at.orientation = Quat::from_yaw_mdeg(45_000).expect("a turn");
+        let inside = |n, parent, at| place(n, &kind, parent, None, at, small());
+        let names = planned(
+            &mut copy,
+            ground,
+            vec![room, inside(2, Ref::New(1), [1_000, 0, 0])],
+        )
+        .unwrap_or_else(|r| panic!("the room: {}: {}", r.name, r.detail));
+        let room = Ref::Node(names[&1]);
+        let ops = |at| vec![inside(1, room, at)];
+        let p = plan(checked(ops([1_000, 0, 50])), &copy, Some(ground)).expect("planned");
+        let free = p.overlaps[0].free.clone().expect("a free spot");
+        assert_eq!(free.parent, Some(names[&1]), "in the room");
+        let r = planned(&mut copy, ground, ops([1_000, 0, 50])).expect_err("refused");
+        assert!(
+            r.detail.ends_with(&format!(" m in {}", show(names[&1]))),
+            "{}",
+            r.detail
+        );
+        planned(&mut copy, ground, ops(free.at.map(|v| v / 1000)))
             .unwrap_or_else(|r| panic!("at the free spot: {}: {}", r.name, r.detail));
     }
 }

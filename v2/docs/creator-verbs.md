@@ -13,7 +13,7 @@ rule (BUILDSAFE): an edit that would bury a Soul, cut it off or change what it u
 (`edit.would-bury`, `edit.would-cut-off`, `edit.in-use`), never repaired after the fact. A seat placed or moved with its stand point in a doorway's or a stair's clearance, where no walk
 ends, has its stand point adjusted on the post-edit map. When no legal endpoint lies within reach of that final stand point, the edit is
 refused `edit.place-in-passage` (#7820), naming the seat and its slot. A thing whose solid would stand through
-another thing's is refused `edit.overlaps-thing` (#8001), naming both. How it fits together:
+another thing's is refused `edit.overlaps-thing` (#8001), naming both and a free spot; a batch is judged on its final state. How it fits together:
 [God mode](../../docs/architecture/godmode.md).
 
 ## Seat and session

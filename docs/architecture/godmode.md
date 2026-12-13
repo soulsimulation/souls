@@ -90,10 +90,11 @@ the edit's planned version, with every moving body as the controller holds it th
 `edit.terrain-under-soul`.
 
 A thing placed, moved or reshaped so that its solid stands through another thing's solid (a notice through a table,
-or between a table's legs through its top) is refused `edit.overlaps-thing`, naming both and where they meet (#8001,
-`sim::edit::safety::overlaps`). Set aside, by published facts only: what holds a thing in its slots, parts of one
-assembly linked by a joint the world's kinds declare, and a thing resting on another's top. A Soul's set-down is
-judged by the same rule.
+or between a table's legs through its top) is refused `edit.overlaps-thing`, naming both, where they meet and a free
+spot near by (#8001, `sim::edit::safety::overlaps`). An edit is judged on the world as all of its operations leave it.
+Set aside, by published facts only: what a thing stands in or on (its parent and theirs, in a slot or not), a thing
+under 5 cm tall, a pair that stood through each other before the edit, parts of one assembly linked by a joint the
+world's kinds declare, and a thing resting on another's top. A Soul's set-down is judged by the same rule.
 
 ## Uploads
 

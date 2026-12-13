@@ -77,8 +77,9 @@ If nothing fits, tell your human what the world said.
 - **`edit.kind-unknown`.** The world has no such kind. `find <words>` for one it has.
 - **`edit.would-bury`, `edit.would-cut-off` or `edit.in-use`.** A Soul is there, would be shut in, or is using it.
   The edit is refused, never forced: build elsewhere, or wait.
-- **`edit.overlaps-thing`.** The thing would stand through another thing (both are named, with where they meet). Move
-  it clear, or put it in one of the other thing's slots. A thing on a top touches it and is placed.
+- **`edit.overlaps-thing`.** The thing would stand through another thing. Both are named, with where they meet and a free
+  spot near by: use that spot, or put it in the other thing (`--in` or `--on` it). A thing on a top touches it and is
+  placed, and a thing under 5 cm tall is never in the way.
 - **It looks wrong.** `look <name or id> --out <file.png>`, open the picture, then `undo`, or fix it with another edit.
 - **Souls can't use something.** A thing is used only as its kind offers. A thing with no offer is scenery.
 - **An upload was refused.** The answer names what was over its budget. Reduce the file and send it again. See

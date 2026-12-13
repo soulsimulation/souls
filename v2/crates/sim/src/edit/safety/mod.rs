@@ -55,7 +55,7 @@
 mod tests;
 
 mod overlap;
-pub use overlap::{OVERLAPS, Overlap, TOUCH, overlaps, refused};
+pub use overlap::{Free, LOW, OVERLAPS, Overlap, SPOT_REACH, TOUCH, overlaps, refused};
 
 use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::Solid;
