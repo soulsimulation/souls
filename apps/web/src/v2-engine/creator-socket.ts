@@ -296,7 +296,11 @@ export class V2Creator {
       if (!place) return { creator: false as const, refused: 'no-gateway' };
       // #7516: a browser this world's owner used before asks the exchange at once (one round trip less before God Mode
       // knows its owner); anyone else is first checked against the directory's view, as before
-      if (!asksExchangeFirst(godHint(), pageSession()) && !(await mayCreate(place))) return { creator: false as const, refused: 'not-the-creator' };
+      const hinted = asksExchangeFirst(godHint(), pageSession());
+      // #8060: and its box's socket starts now, beside the exchange, so God Mode knows whether the agent is connected
+      // as soon as the directory's view token comes, not a socket's connection after the exchange has answered
+      if (hinted) void this.mailbox().ready.catch(() => {});
+      if (!hinted && !(await mayCreate(place))) return { creator: false as const, refused: 'not-the-creator' };
       try {
         const got = await creatorToken(place);
         this.exchanged = { at: Date.now(), got };
@@ -410,11 +414,14 @@ export class V2Creator {
     this.box ??= new V2OwnerMailbox(async (self) => {
       const place = placeNow(this.stream);
       if (!place) throw new Error('This world\'s mailbox is not reachable from this page.');
-      const renew = () => viewToken(place);
-      const g = await renew();
+      const renew = () => viewToken(place), asked = renew();
+      // #8060: the box's socket connects and says hello while the directory answers for the view token (1.5 s on
+      // soul.game), so the gateway's word on the agent comes one round trip after the token, not after five
+      const sock = BoxSocket.early(place.gateway, asked, renew);
+      const g = await asked;
       const own = creatorGrant(g.owned);
-      if (!own) throw new Error('You are not this world\'s creator.');
-      self.attach(new MailBox(), new BoxSocket(place.gateway, g, renew), own);
+      if (!own) { sock.stop(); throw new Error('You are not this world\'s creator.'); }
+      self.attach(new MailBox(), sock, own);
     });
     return this.box;
   }
