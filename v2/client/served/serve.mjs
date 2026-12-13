@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Answers the served client's addresses from a served set (a `soul` release, pin.mjs `served`; Engine v2 R17,
 // #2818), under any world's address: `<world>/<name>` for each name the set's soul-client.json lists in `files` (#6341; `soul.mjs` and
-// `eden.mjs` are the same bytes, K37 #6088), `<world>/llms.txt` as its instructions.md, and
+// `eden.mjs` are the same bytes, K37 #6088), and
 // `<world>/v1/config` as `{soulClient, world}` (#6398: the pin's copy beside the set, release.json, lays its minVersion
 // and supported over soulClient and names the world: {release, protocol, kit}; a set without it gives soulClient
 // alone). Plain 200s with no redirect and no sign-in (docs/architecture/api.md,
-// "Soul client upgrade", frozen). Whatever answers a world's address mounts `answer` (R18 #2821); on a machine the
+// "Soul client upgrade", frozen). A world's llms.txt is not a client file: the launcher writes it from the world's facts (#8156). Whatever answers a world's address mounts `answer` (R18 #2821); on a machine the
 // release puts the folder at /usr/local/lib/souls/client (v2/tools/ops/release/release.sh `move`).
 //
 //   node v2/client/served/serve.mjs <served dir> [--port <n>] [--upstream <origin>]
@@ -58,7 +58,6 @@ export function config(dir) {
 
 /** The answer for `path` (no query), or null when it is not one of the served addresses. */
 export function answer(dir, path) {
-  path = path.replace(/\/llms\.txt$/, '/instructions.md'); // The world's short agent guide is the current instructions.
   const isConfig = /\/v1\/config$/.test(path), name = /\/([^/]+)$/.exec(path)?.[1];
   if (!isConfig && !(name && PLAIN_NAME.test(name) && served(servedNames(dir), name))) return null;
   try {

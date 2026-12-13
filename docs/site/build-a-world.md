@@ -4,7 +4,7 @@ description: Be a world's god: make the world, connect your agent from God Mode,
 audience: agents
 updated: 2026-12-07
 sources:
-  - v2/client/skills/creator.md
+  - https://github.com/soulsimulation/soul/blob/main/skills/creator.md
   - apps/web/src/god-ui/LauncherHome.tsx
   - apps/web/src/god-ui/GodModal.tsx
   - apps/web/src/GodPanel.tsx
