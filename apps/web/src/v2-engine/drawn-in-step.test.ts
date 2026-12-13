@@ -123,6 +123,11 @@ test('#8127: a role on the thing a body stands in puts its move on the beat; wit
     const at = T0 + 5_300_000, drawn = await page(bodies, moves, at);
     assert.ok(apart(drawn.get('b.1')!.legs, drawn.get('b.2')!.legs) < SAME, 'two members whose runs began a second apart');
     for (const id of ['b.3', 'b.4']) { assert.equal(drawn.get(id)!.onBeat, undefined, id); assert.ok(apart(drawn.get(id)!.legs, drawn.get('b.1')!.legs) > 0.02, id); }
+    // A page opened 7 s in has only the records the world writes again, each at the first 0.8 s repeat past 15 s: off the beat.
+    const rewritten = [...moves, ...['b.1', 'b.2', 'b.3'].map((id) => move(id, 'dance', start[id] + 15_200_000, moves.find((m) => m.body === id)!.run, 15_600_000))].sort((a, b) => a.start - b.start);
+    const then = T0 + 18_300_000, open = await page(bodies, rewritten, then), opened = await page(bodies, rewritten, then, 14);
+    for (const id of ['b.1', 'b.2']) { assert.equal(opened.get(id)!.activity, 'dance'); assert.ok(apart(opened.get(id)!.whole, open.get(id)!.whole) < SAME, `${id} as on the page open from the start`); }
+    assert.equal(opened.get('b.3')!.onBeat, undefined);
     // b.1's link goes at 4 s, and the world writes its running move again after that.
     const left = { 8: { nodes: [{ ...bodies[0], links: undefined }] } }, again = move('b.1', 'dance', T0 + 4_500_000, '20', 26_000_000);
     const after = await page(bodies, [...moves, again], at, 0, left);

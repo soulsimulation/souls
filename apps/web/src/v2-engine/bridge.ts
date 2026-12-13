@@ -2,7 +2,7 @@
 // (v2/web/src/source/worker.ts: the stream's pointer and parts, played on the replica's WASM in a worker), keeps the
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
-import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, BEAT_US, type BeatGesture, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
+import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type BeatGesture, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
@@ -437,12 +437,13 @@ export class V2Bridge {
 
   /** #8127: whether the world started this move on its own beat because the body is a member of something: its run is an
    *  activity's node (`<hex>.<n>`; a form's run is a plain number), or the body has a role (a kind's own public link) on
-   *  the thing it stands in and the record starts on a whole beat. A run once so stays so, its record written again after
+   *  the thing it stands in. Never by the record's start: the world writes a long move's record again at a repeat, off
+   *  the beat, and a page opened midway has only that one. A run once so stays so, its record written again after
    *  the body left the role included. */
   private memberMove(m: { body: string; start: number; run?: string }, before: readonly BeatGesture[]): boolean {
     if (m.run?.includes('.') || (m.run !== undefined && before.some((g) => g.run === m.run && g.onBeat))) return true;
     const n = this.nodes.get(m.body);
-    return m.start % BEAT_US === 0 && !!n?.parent && !!n.links?.some(([type, thing]) => thing === n.parent && !type.startsWith('souls:'));
+    return !!n?.parent && !!n.links?.some(([type, thing]) => thing === n.parent && !type.startsWith('souls:'));
   }
 
   /** `t` (world time µs): a node on a course is where its course has it then (K4); without, where it was placed. */

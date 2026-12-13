@@ -655,9 +655,6 @@ export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: numb
 
 /** #8127: a gesture the world starts on its own beat, because the body does it as a member of an activity (`onBeat`). */
 export type BeatGesture = Gesture & { onBeat?: true };
-/** #8127: the world's beat in world µs: 120 a minute from world time 0 (`Tempo::per_minute(0, 0, 120)`, replica). The
- *  stream names no tempo; the `start` of a member's move record is always a whole beat. */
-export const BEAT_US = 500_000;
 /** #8127: how long past its end a member's move is still said to be on the beat, µs: past the crossfade out of it, and
  *  the beat at most until the world repeats it. */
 const ON_BEAT_TAIL = 1_000_000;
