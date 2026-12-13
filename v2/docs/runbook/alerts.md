@@ -359,6 +359,49 @@ restart by hand hides the cause.
 | `... at quit: <refusal>` | the client's background process did not end | the client's release (it ended with the runner) |
 | `Souls recovered: the canary Soul acts on production again (...)` | a good run after a told failure, with its two times | nothing |
 
+## The hourly check
+
+The canary reuses a paired Soul; nothing else tries what a new person does first. The hourly check (#8113,
+`v2/tools/ops/watch/door.mjs`) does, once an hour, from the watcher's workflow:
+
+- **sign-in:** the marked test person signs in to Eden's page by a one-time ticket (`tools/release/test-person.mjs`, as
+  `first-day.yml` does), and the directory gives that sign-in its view token;
+- **pairing:** a new Soul's pairing request is made at the directory, its poll says it waits, and it is withdrawn
+  (`/v1/pair/decline`), every time, also when a step after the request failed. Nothing is approved, so no Soul is
+  made. A request whose answer was lost is asked again with `replaces`, which refuses the first `superseded`;
+- **each listed world** (the public list only): its bootstrap names its stream, the stream's pointer is served, and its
+  gateway answers the hello and the view token (`view.started`, or `token.refused` where the test person owns no
+  Soul). A view socket watches and never acts, and wakes no world.
+
+**When.** Each scheduled watch run keeps the time of the last ask in its state (`door.asked_at`) and, once 58 minutes
+have passed, asks GitHub for one run of `watch.yml` in mode `door` (its own concurrency line, `watch-door`). So it holds
+whether runs come every five minutes or GitHub drops some, and a check that hangs or fails is its own red run, never
+a late or red watch run. `gh workflow run watch.yml --ref main -f mode=door` runs one now.
+
+**The test person is shared** with the release's look and the first-day walk (concurrency group `test-person`). The
+check does not join that group (a queued run there would replace a waiting walk): while a run of `release.yml` or
+`first-day.yml` is in progress it skips the sign-in and pairing for that hour, and its line says so; a skip is not a
+failure. It never signs the test person out (its own browser session simply ends), and changes no Soul or world of
+it. The listed worlds are read either way, without a view token when there is none.
+
+**Messages.** Two failed checks in a row send one message through the watcher's sink, the first good check after them
+one more, for each subject: the sign-in and pairing, each listed world, and the list itself. A world that leaves the
+list is forgotten without a word. Each run's job summary has the day's table (`door.mjs --day`, from `door.jsonl`,
+eight days in the Actions cache `door-state-*`); a day of it is what #8113's A2 asks for.
+
+| message | what failed | where to look |
+|---|---|---|
+| `- a new person cannot get in: sign-in: the provider refused a sign-in token (...)` | the ticket was not minted | the provider's key and the test person's id in the `production` environment |
+| `... sign-in: still signed out after 30 s` or `the provider's script did not load` | the page's sign-in | the page's sign-in on the real address, as a person tries it |
+| `... sign-in: the directory's view token answered <n>` | signed in at the provider, refused by the directory | the directory's sign-in (`/v1/account/*` behind the front door) |
+| `... pairing request: the directory answered ...` or `its poll answered ...` | a new Soul cannot ask to pair | the directory's pairing routes (`/v1/pair/*`) |
+| `... withdraw: the decline answered ...` | the request was left waiting (it only shows to the runner's address, and expires) | the directory's decline |
+| `- <world>: its bootstrap answered <n>`, `its stream's pointer ...`, `its gateway ...` | that listed world cannot be watched or reached | the front door's routes for the world, its gateway, the watcher's own messages for it |
+| `- the public world list could not be read` | `/__sim/worlds.json` | the launcher |
+
+Without `CLERK_SECRET_KEY` and `SIM_FIRST_DAY_USER` (the `production` environment's) the job prints
+`door: not configured` and ends green. **Checks:** `node --test v2/tools/ops/watch/door.test.mjs` (stand-ins only).
+
 ## The proof run
 
 `node v2/tools/ops/watch/drill.mjs --dir <empty folder>`, about 8 minutes on any machine: two test instances with

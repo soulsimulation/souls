@@ -353,7 +353,9 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
     }
   }
   const last = { at: t, seen, sent: msgs, delivered, daily: posted, silent_ms: quiet.gaps.reduce((n, g) => n + g.to - g.from, 0) };
-  return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), runs, ...(delivered ? {} : { silent: quiet.gaps }), last };
+  // `door`: when the hourly check (door.mjs, #8113) was last asked for, carried for door.mjs `due`
+  return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), runs, ...(delivered ? {} : { silent: quiet.gaps }), last,
+    ...(state.door ? { door: state.door } : {}) };
 }
 
 /** One world's day: its share of time up (null when it was stopped or asleep all day), restarts, ticks on time

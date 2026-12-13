@@ -4,7 +4,7 @@
 //
 // The ticket is a one-time sign-in token from the provider (Clerk's Backend API, `POST /v1/sign_in_tokens`), minted
 // with CLERK_SECRET_KEY for SIM_FIRST_DAY_USER (the test person's provider user id). Both live in GitHub's `production`
-// environment and are read only by a job there (release.yml's look, first-day.yml): the key never reaches a
+// environment and are read only by a job there (release.yml's look, first-day.yml, watch.yml's hourly check): the key never reaches a
 // workstation. Neither is ever printed, and an error never carries the key.
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
