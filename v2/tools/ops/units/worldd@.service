@@ -2,9 +2,9 @@
 # <lineage hex>-<zone scope hex>-<zone counter>. Runbook: v2/docs/runbook/world-restarting.md.
 #
 # No start limit, no breaker. Every failure, a missing build included, is retried, the delay growing from 100 ms to
-# 29 s (supervisor's RESTART_* constants), for ever, except a launch refused for good (#7783, exit 76: the directory
-# holds no record of the world, or its archive guard refuses it): held, its reason in the restart record and the
-# watcher's look, never left looping. Never a CPU quota: it throttles the
+# 29 s (supervisor's RESTART_* constants), for ever, except a launch refused for good (exit 76: the directory holds no
+# record of the world, or its archive guard refuses it, #7783; or the kernel killed it for memory three times within
+# 30 minutes, #8105): held, its reason in the restart record and the watcher's look, never left looping. Never a CPU quota: it throttles the
 # clock and slows world time; CPUWeight shares the processor instead. Limits per world go in a drop-in,
 # worldd@<world>.service.d/limits.conf.
 

@@ -9,7 +9,8 @@
 // `down`, `stalled`, `lag`, `restart-loop`). A check failing on all three looks is down; passing on all three, up;
 // anything else keeps what it was. A deploy's restart heals inside 20 s, so it sends nothing; a planned stop and a
 // sleeping world are healthy in the look itself. One message per change of state: the run's new troubles in one, its
-// recoveries in another, nothing while a check stays down. A message that fails to send is sent again next run (the
+// recoveries in another, nothing while a check stays down, but for a world in trouble that is then held: that is told
+// once too, with its reason (#8105), since no restart follows. A message that fails to send is sent again next run (the
 // change is only recorded once delivered). It reports; it restarts nothing.
 //
 // Memory (M10, #5490), judged here from the look's numbers so a drill can lower a threshold without touching the
@@ -269,8 +270,9 @@ export async function looks(instances, { sleep = (ms) => new Promise((r) => setT
 export function transitions(prev, seen, instances, now) {
   const checks = { ...prev }, down = [], up = [];
   const reachable = (inst) => seen[`instance ${inst}`]?.every((v) => v === null);
+  const held = (v) => typeof v === 'string' && v.startsWith('held: ');
   for (const [name, vals] of Object.entries(seen)) {
-    if (vals.every((v) => typeof v === 'string') && !checks[name]) {
+    if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)))) {
       checks[name] = { since: now, reason: vals[LOOKS - 1] };
       down.push(`- ${name}: ${vals[LOOKS - 1]}${name.startsWith('late ticks') ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}`);
     } else if (vals.every((v) => v === null) && checks[name]) {
@@ -365,7 +367,7 @@ function dayRow(w, label, ticks, example) {
     planned_s: d?.planned_s ?? null, complete: d?.complete ?? false, ticks: ticks?.ticks ?? 0, over: ticks?.over ?? 0,
     on_time: ticks?.ticks > 0 ? 1 - ticks.over / ticks.ticks : null,
     held_bytes: num(w.held_bytes) ?? num(w.unit?.anon_bytes), cap_bytes: num(w.unit?.max_bytes),
-    cost: num(w.cost_usd_day), example_price: example === true };
+    held: w.trouble === 'held' ? w.detail : null, cost: num(w.cost_usd_day), example_price: example === true };
 }
 
 /** One instance's day: its machine (`services` seen down, `disk`, `room`) and one row per world. */
@@ -376,7 +378,7 @@ export function dailyRows(body, names, ticksOf, down, opts = {}) {
 
 const atLeast = (r) => (r.complete ? '' : 'at least ');
 const reasonsOf = (r) => Object.entries(r.reasons).map(([how, n]) => `${how} x${n}`).join(', ');
-const perfect = (r) => r.up === 1 && r.unplanned === 0 && r.complete && (r.on_time == null || r.on_time >= ON_TIME);
+const perfect = (r) => !r.held && r.up === 1 && r.unplanned === 0 && r.complete && (r.on_time == null || r.on_time >= ON_TIME);
 const upPct = (x) => pct(Math.floor(x * 1e4) / 1e4, 2);   // rounded down: a world with any time down never reads 100.00 %
 const upOf = (r) => (r.up != null ? upPct(r.up) : r.unplanned == null ? 'no record' : 'stopped or asleep all day');
 const memOf = (r) => (r.held_bytes == null ? '-' : `${mb(r.held_bytes)}${r.cap_bytes ? ` of ${mb(r.cap_bytes)} (${pct(r.held_bytes / r.cap_bytes)})` : ', no cap'}`);
@@ -409,7 +411,7 @@ export function dailyMessage(instances, bodies, kept, daily, t, opts = {}) {
         planned: w.planned ?? 0, planned_s: w.planned_s ?? 0, ticks: w.ticks, over: w.over, complete: w.complete };
     }
   }
-  const line = (r) => `- ${r.world}: up ${upOf(r)}; unplanned ${atLeast(r)}${r.unplanned ?? '-'}${r.unplanned ? ` (${reasonsOf(r)})` : ''}; `
+  const line = (r) => `- ${r.world}: ${r.held ? `${r.held}, not restarted; ` : ''}up ${upOf(r)}; unplanned ${atLeast(r)}${r.unplanned ?? '-'}${r.unplanned ? ` (${reasonsOf(r)})` : ''}; `
     + `planned ${r.planned ?? '-'}${r.planned ? ` (${r.planned_s} s)` : ''}; ticks on time ${r.on_time == null ? '-' : pct(r.on_time, 2)}; `
     + `memory ${memOf(r)}; asleep ${r.asleep == null ? '-' : pct(r.asleep)}; dollars ${dollarsOf(r)}`;
   const week = {};
@@ -437,14 +439,16 @@ export function dailyMessage(instances, bodies, kept, daily, t, opts = {}) {
  *  since each world's process started (one look has no last run to take a difference from). */
 export function dailyMarkdown(inst, body, names, opts = {}) {
   const down = Array.isArray(body.services) ? body.services.filter((s) => !s.active).map((s) => publicUnit(s.unit, names)) : null;
+  // A hold's reason can name a world (`record-missing: …`): the table is public, so it names none by its id.
+  const held = (w) => w.held && scrubAddresses([...names].reduce((s, [id, name]) => s.replaceAll(id, name), w.held));
   const r = dailyRows(body, names, (w) => (Number.isFinite(w.ticks?.count) ? { ticks: w.ticks.count, over: w.ticks.over_budget ?? 0 } : null), down, opts);
   return [`## ${inst}: the 24 h to ${new Date(body.at_unix_ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`, '',
     `services down now: ${down == null ? 'not read (no systemctl)' : down.length ? down.join(', ') : 'none'}; `
       + `disk ${r.disk ? `${gb(r.disk.free_bytes)} GB free of ${gb(r.disk.total_bytes)} GB` : 'not read'}; `
       + `${r.room == null ? 'room not known (no cap)' : `room for ${r.room} more world${r.room === 1 ? '' : 's'}`}`, '',
-    table(['world', 'up', 'unplanned', 'reasons', 'planned', 'planned s', 'ticks on time (since start)', 'memory', 'asleep', 'dollars', 'record'],
+    table(['world', 'up', 'unplanned', 'reasons', 'planned', 'planned s', 'ticks on time (since start)', 'memory', 'asleep', 'dollars', 'record', 'held'],
       r.worlds.map((w) => [w.world, upOf(w), w.unplanned == null ? null : `${atLeast(w)}${w.unplanned}`, reasonsOf(w) || null, w.planned, w.planned_s,
-        w.on_time == null ? null : pct(w.on_time, 2), memOf(w), w.asleep == null ? null : pct(w.asleep), dollarsOf(w), w.complete ? 'complete' : 'cut: at least'])), ''].join('\n');
+        w.on_time == null ? null : pct(w.on_time, 2), memOf(w), w.asleep == null ? null : pct(w.asleep), dollarsOf(w), w.complete ? 'complete' : 'cut: at least', held(w)])), ''].join('\n');
 }
 
 export const ISSUE_TITLE = 'Souls watcher';

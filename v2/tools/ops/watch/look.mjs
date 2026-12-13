@@ -15,8 +15,9 @@
 //   `stalled`      its health file was rewritten between two reads PAUSE_MS apart and no tick was counted;
 //   `lag`          a queue's oldest item is older than the declared bound (`--lag-bound-ms`, default LAG_BOUND_MS);
 //   `restart-loop` the supervisor's own verdict: five starts in five minutes and not serving.
-// A world the supervisor holds (`held`, #7783: the launcher refused it for good, so it is not restarted) is in trouble
-// too, `held`, with the launcher's reason, until an operator starts it again.
+// A world the supervisor holds (`held`: the launcher refused it for good, #7783, or it was killed for memory three times
+// within 30 minutes, #8105, so it is not restarted) is in trouble too, `held`, with the launcher's reason, until an
+// operator starts it again, whatever the alarm record says of it.
 // Memory (M10, #5490), numbers the watcher judges: the anonymous bytes of the Engine v2 programs' slice (`--cgroup`,
 // default /sys/fs/cgroup/souls.slice: `memory.stat` anon) against its cap (`memory.max`), the slice's kill counter
 // (`memory.events` oom_kill, which counts every kill below it and never goes back), and for each world its own
@@ -189,17 +190,22 @@ export function record(root, world) {
 /** A run the record has no end for: the machine stopped without stopping its worlds, or the end could not be written. */
 export const NO_END = 'no end recorded';
 
+/** Whether a record's event is the launcher holding the world (`exit held: <why>`). */
+const heldExit = (e) => e?.what === 'exit' && e.how.startsWith('held: ');
+
 /** The starts nobody planned, oldest first: `[{ended_ms, started_ms, how}]`, `how` as the supervisor wrote it
  *  (`tick-stalled (exited 86)`, `disk-failed (exited 87)`, `oom-kill (killed KILL)`, `signal (dumped SEGV)`, ...).
  *  A start is judged by how the run before it ended. The supervisor writes `stop` for an end that is no failure (a
  *  release's or an operator's stop) and `asleep` for a sleep (exit 75), whose next start is the wake. One planned stop is written as
  *  an exit: a world that takes over TimeoutStopSec to stop is killed (`timeout (killed KILL)`). Once a run has served,
  *  only a stop's time-out gives that (a frozen one is `watchdog`), so it counts only for a run known never to have
- *  served. A record's first start is never counted: nothing says how the run before it ended. */
+ *  served. A start after the launcher held the world is an operator's, or a reboot's that it refuses again: never
+ *  counted (#8105). A record's first start is never counted: nothing says how the run before it ended. */
 export function unplanned(events) {
   return events.flatMap((e, i) => {
     const before = events[i - 1];
     if (e.what !== 'start' || !before || before.what === 'stop' || before.what === 'asleep') return [];
+    if (heldExit(before)) return [];
     if (before.what !== 'exit') return [{ ended_ms: null, started_ms: e.at, how: NO_END }];
     if (before.how === 'timeout (killed KILL)' && events[i - 2]?.what !== 'start') return [];
     return [{ ended_ms: before.at, started_ms: e.at, how: before.how }];
@@ -211,7 +217,7 @@ export function unplanned(events) {
  *  or `asleep`; asleep from an `asleep` to the next start (#6377 writes it; before that a sleep is a `stop`, so its
  *  time is stopped); stopped from a `stop`, or an exit unplanned() judges planned, to the next start, and before the
  *  record's first line when the record is not full (the world was not there yet). A start's way to its `ready`, and a
- *  run after an unplanned end, are in none of them: that is the time down. `planned` counts the starts after a stop
+ *  run after an unplanned end or while the world is held, are in none of them: that is the time down. `planned` counts the starts after a stop
  *  (a release's, an operator's; a wake is not one), `planned_s` their seconds from the stop to the next `ready` (or
  *  to `now`); `unplanned` and `reasons` are unplanned()'s, its verdict taken as it is. `complete` is false when the
  *  record is full and begins inside the day: it may have dropped lines, so counts are "at least" and the time before
@@ -236,11 +242,11 @@ export function daily(events, now) {
     if (e.what === 'ready') state = 'up';
     else if (e.what === 'stop') state = 'stopped';
     else if (e.what === 'asleep') state = 'asleep';
-    else if (e.what === 'exit') state = next?.what === 'start' && !unplannedAt.has(next.at) ? 'stopped' : 'down';
+    else if (e.what === 'exit') state = next?.what === 'start' && !unplannedAt.has(next.at) && !heldExit(e) ? 'stopped' : 'down';
     else {
       state = 'starting';
       const before = events[i - 1];
-      if (before && before.what !== 'asleep' && !unplannedAt.has(e.at) && e.at > from && e.at <= now) {
+      if (before && before.what !== 'asleep' && !heldExit(before) && !unplannedAt.has(e.at) && e.at > from && e.at <= now) {
         out.planned += 1;
         plannedMs += Math.min(events.slice(i + 1).find((r) => r.what === 'ready')?.at ?? now, now) - before.at;
       }
@@ -309,7 +315,7 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   const named = names(routes), cost = costDay(root, t, prices);
   const rows = all.map((world) => {
     const sup = json(join(root, 'health', `${world}.json`));
-    const state = sleeping.has(world) ? 'asleep' : (sup?.state ?? 'unknown');
+    const state = sleeping.has(world) && sup?.state !== 'held' ? 'asleep' : (sup?.state ?? 'unknown');
     const awake = AWAKE.has(state), live = awake ? healthFile(root, world) : null, mem = live?.memory;
     const row = { world, name: named.get(world) ?? null, state, trouble: null, detail: null,
       oom_kill: field(join(cgroup, `worldd@${world}.service`, 'memory.events'), 'oom_kill'), ...restarts(root, world, t),
