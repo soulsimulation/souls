@@ -10,8 +10,9 @@ tracker; at least six lanes, more as far as processor, memory, `ci` and testing 
 users) before Horizon 2; a free slot goes to the lane whose next task has the highest leverage. Never idle while a
 task can be started, and do not slow down for the weekly usage quota. Implementers are Opus; use Fable only for
 design, consequential decisions and the reads a task marks.
-Release only for a significant upgrade or a critical fix (a core path broken on the live site), about once a day in
-the morning EST, never because a lane finished: [release cadence](../../docs/process/development-coordinator.md#release-cadence).
+Release in the trains the plan names, plus critical fixes (a core path broken on the live site ships its proven fix
+at once), at most two releases a day, never because a lane finished. A task ends at merge; you tick its box on the
+train's proof issue, with evidence: [release cadence](../../docs/process/development-coordinator.md#release-cadence).
 Before any implementation starts, send Gene one preflight message with every decision and everything you will need
 from him later. After that bring him only high-level priorities, spend, anything on production and what only he can
 do, as one inbox item each with a recommendation and what happens if he says nothing. Decide engineering questions
