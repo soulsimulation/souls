@@ -15,6 +15,9 @@
 #   approve         the owner's hand at pairing for a run on the real site whose Souls are the test person's (#6428's
 #                   day run): Approve on each pending Soul card named in `names`, for up to `minutes`
 #                   (tools/release/approve-pairs.mjs).
+#   retire-leftovers  retires every live Soul the test person owns, through the page's own Retire, and lists them
+#                   (tools/release/retire-leftovers.mjs, #8080): what a stopped walk or run left in a world. A production
+#                   change that cannot be undone: by hand only, with no release's look, film or day run using a Soul.
 #   post-check      tools/release/post-check.mjs eden, then newworld (a world made and archived), signed in by ticket.
 #   standing-world  makes the release look's standing world (#8017: release-look) once, through New World, and keeps it.
 #                   A production change: dispatch it only with the coordinator's yes.
@@ -26,7 +29,7 @@
 #                   build a bay and take it down, recorded; the artifact holds report.json and the clip.
 #                   film and rack-bay make worlds on the site, which stay: dispatch them only with the coordinator's yes.
 #
-#   gh workflow run first-day.yml --ref main [-f what=walk|approve|post-check|standing-world|film|rack-bay]
+#   gh workflow run first-day.yml --ref main [-f what=walk|approve|retire-leftovers|post-check|standing-world|film|rack-bay]
 #     [-f names=Ada,Bram] [-f args='--scenes racks4,shade --front-only --generator-first']
 #   gh run download <run id> -n first-day-film-<run id>-1      (the films, once the run has ended)
 #
@@ -37,9 +40,9 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: walk (the naive-agent first day), approve (pending Soul cards by name), post-check, or standing-world (#8017; production change)
+        description: walk (the naive-agent first day), approve (pending Soul cards by name), retire-leftovers (every live Soul of the test person, for good), post-check, or standing-world (#8017; production change)
         type: choice
-        options: [walk, approve, post-check, standing-world, film, rack-bay]
+        options: [walk, approve, retire-leftovers, post-check, standing-world, film, rack-bay]
         default: walk
       names:
         description: 'approve: the Soul names to approve, comma-separated'
@@ -184,6 +187,20 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           { echo '### Approve'; tail -1 "$PER_RUN/out/approve.log"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      # by hand only: the event's own input, which a called run (the release's, itself a dispatch) does not have
+      - name: Retire the test person's leftover Souls
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.what == 'retire-leftovers'
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+        run: |
+          export HOME="$PER_RUN/home"
+          set +e
+          node tools/release/retire-leftovers.mjs --site "$SIM_ORIGIN" --out "$PER_RUN/out/raw" | tee "$PER_RUN/out/retire.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          { echo '### Retire leftovers'; sed 's/^/- /' "$PER_RUN/out/retire.log"; [ "$rc" = 0 ] || echo "**FAILED** (see the job's log)"; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       - name: Post-checks, or the standing world
         if: env.WHAT == 'post-check' || env.WHAT == 'standing-world'
