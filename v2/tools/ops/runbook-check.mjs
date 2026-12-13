@@ -11,6 +11,7 @@ import { isMain } from '../../../tools/lib/is-main.mjs';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const OPS = 'v2/tools/ops/';
 const INSTALLED_OPS = '/usr/local/lib/souls/ops/';
+const INSTALLED_WATCH = '/usr/local/lib/souls/watch/watch/';   // install.sh watch
 const PROGRAM_SOURCES = new Map([
   ['/usr/local/lib/souls/supervisor', 'v2/crates/supervisor/src/main.rs'],
   ['v2/target/release/ops', 'v2/tools/ops/src/main.rs'],
@@ -32,7 +33,7 @@ function commands(text) {
 export function problems(c, { index = false, page = '' } = {}) {
   const why = [];
   const [program, subcommand] = c.replace(/^(?:[A-Z_]+=\S+\s+)+/, '').replace(/^(?:bash|node)\s+/, '').split(/\s+/);
-  const script = !index && program.startsWith(INSTALLED_OPS) ? OPS + program.slice(INSTALLED_OPS.length) : program;
+  const script = index ? program : program.replace(INSTALLED_OPS, OPS).replace(INSTALLED_WATCH, `${OPS}watch/`);
   if (script.startsWith(OPS) && /\.(?:sh|mjs)$/.test(script) && !script.split('/').includes('..')) {
     if (!existsSync(join(ROOT, script))) why.push(`missing script ${script}`);
   } else if (!index && PROGRAM_SOURCES.has(program)) {

@@ -57,6 +57,10 @@
 // `--restarts` prints each world's unplanned starts since a time (a release's), and their reasons, and exits: it opens
 // no port, writes nothing and reads only the records under `<root>/health` (a copy of that folder will do), the names
 // of `<root>`'s world folders, and the routes.
+// The watcher's last success (#8104): at its end a good watch run sends `POST /ops/watch` with the token, and the look writes
+// the time to `<root>/watch-success.json`. `GET /ops/watch?last` answers `{"last_success_ms", "now_ms"}` (null: none
+// yet) from that file alone, without a look and without a token, so a check on this machine (beat.mjs hear) and one
+// anywhere else (#8112) read the same time; it says nothing about any world.
 // With WATCH_TOKEN set, a look needs `Authorization: Bearer $WATCH_TOKEN`. The answer carries world ids and trouble
 // codes only: no Soul, account, token or words.
 // is-main.mjs is the ops folder's copy of tools/lib's (byte for byte): the release installs this look with it (install.sh watch).
@@ -334,15 +338,29 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
     disk: disk(root, statfs), tasks: sliceTasks(cgroup), cost: { day: cost.day, example_price: cost.example_price }, worlds: rows };
 }
 
-/** A server for the look alone. */
-export function serve({ root, alarms, lagBoundMs, cgroup, routes, mark, token = process.env.WATCH_TOKEN, pause, systemctl, statfs }) {
+const SUCCESS = 'watch-success.json';
+
+/** A server for the look, and for the time of the watcher's last success. */
+export function serve({ root, alarms, lagBoundMs, cgroup, routes, mark, token = process.env.WATCH_TOKEN, now = Date.now, pause, systemctl, statfs }) {
   return createServer(async (req, res) => {
     const send = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(body));
     };
-    if (new URL(req.url, 'http://x').pathname !== PATH || req.method !== 'GET') return send(404, { error: 'not-found' });
+    const url = new URL(req.url, 'http://x');
+    if (url.pathname !== PATH || !['GET', 'POST'].includes(req.method)) return send(404, { error: 'not-found' });
+    if (req.method === 'GET' && url.searchParams.has('last')) {
+      return send(200, { last_success_ms: json(join(root, SUCCESS))?.at_unix_ms ?? null, now_ms: now() });
+    }
+    // A write always needs the token: a look with none configured records nothing.
+    if (req.method === 'POST' && !token) return send(401, { error: 'not-the-watcher' });
     if (token && req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'not-the-watcher' });
+    if (req.method === 'POST') {
+      req.resume();   // the time is this machine's own; nothing is read from the request
+      const at = now(), tmp = join(root, `${SUCCESS}.tmp`);
+      try { writeFileSync(tmp, JSON.stringify({ at_unix_ms: at })); renameSync(tmp, join(root, SUCCESS)); } catch { return send(500, { error: 'not-written' }); }
+      return send(200, { last_success_ms: at });
+    }
     send(200, await look(root, { alarms, lagBoundMs, cgroup, routes, mark, pause, systemctl, statfs }));
   });
 }

@@ -598,6 +598,10 @@ watch_files() {
   mkdir -p "$out/watch" "$out/health" "$out/cost"
   cp "$HERE/is-main.mjs" "$out/"
   cp "$HERE/watch/look.mjs" "$out/watch/"
+  # The watch timer (#8104): carried beside the look; beat.sh, run once by the operator, lays its units and starts them.
+  mkdir -p "$out/units"
+  cp "$HERE/watch/beat.mjs" "$HERE/watch/beat.sh" "$HERE/watch/watch.mjs" "$out/watch/"
+  cp "$HERE"/units/souls-watch-ask.* "$HERE"/units/souls-watch-hear.* "$out/units/"
   cp "$HERE/health/read.mjs" "$out/health/"
   # Yesterday's dollars (#6588): the look prices the meter's day file with the meter's own code and prices.
   cp "$HERE/cost/cost.mjs" "$HERE/cost/prices.json" "$out/cost/"
