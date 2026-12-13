@@ -49,11 +49,15 @@
 //!     its words. The public writer ([`PublicWriter`]) given the importer's name dictionary also writes the words of
 //!     the place names its public nodes reference (import-eden's field 4, a SHA-256 of the words; #3574) as
 //!     `[hash, words]` rows: the baseline's for its state, a part's for the nodes its records create, each checked
-//!     against its hash (#3571's rule). A text file is derived from the store, not exact (W7, #2826): a removal after
-//!     it was written takes the removed references' rows out of it ([`purge_text`], `worldd::removal`), and a text
-//!     file written again from the recovery chain on a start is written without them, replacing what the disk holds
-//!     when it differs ([`PublicWriter`]'s `text_again`), so a restart never brings removed words back and never
-//!     refuses a purged file as `stream-immutable`. Parts, baselines and their recovery objects are never changed.
+//!     against its hash (#3571's rule). A public part's text holds only the words a reader of its generation does not
+//!     hold yet (#7986): the baseline's text holds its state's, and a part's those of references new to the state (or
+//!     back in it, or restored), and of its records; a writer started again writes its first part's whole. A reader
+//!     keeps the words of the generation's files it has read. A text file is derived from the store, not exact (W7,
+//!     #2826): a removal after it was written takes the removed references' rows out of it ([`purge_text`],
+//!     `worldd::removal`), and a text file written again from the recovery chain on a start is written without them,
+//!     replacing what the disk holds when it differs ([`PublicWriter`]'s `text_again`), so a restart never brings
+//!     removed words back and never refuses a purged file as `stream-immutable`. Parts, baselines and their recovery
+//!     objects are never changed.
 //! 11. **A still world says so** (V5b, #3460). [`follow`] is handed the world's clock and tells the writer the world's
 //!     time now ([`Writer::idle`]) after each frame, and at least every 20 ms without one. Once a stretch's time has
 //!     passed, with [`SETTLE_US`] more for its last records to be synced, the open stretch is written, so a burst after a
@@ -1446,6 +1450,16 @@ pub struct PublicWriter<S> {
         BTreeMap<Id, std::collections::BTreeSet<Id>>,
         std::collections::BTreeSet<Id>,
     )>,
+    /// #7986: the references of the published state whose words a reader of this generation already holds, from its
+    /// baseline's text or a part's since: a part's text holds the words of the others only. `None` (a writer reopened
+    /// mid-generation) until a part writes the whole table again.
+    held: Option<std::collections::BTreeSet<Id>>,
+    /// #7986: the redaction list's entries ([`Store::list_entries`]) when `held` was worked out. A list changed since,
+    /// even by a hide and its restore with no part between, makes `held` unknown: a reader may have lost words a
+    /// purge took out of the files, so the next part writes the whole table again.
+    held_at: Option<usize>,
+    /// The entries the last part's words were worked out at, for `held_at` once the part is written.
+    cut_at: Option<usize>,
     /// Where [`PublicWriter::idle`] last found the published state equal to the source's: the source's version and
     /// the published version and part count then (#3603). While all three stand nothing new can be public, so the
     /// whole tree is not projected again: on full Eden one projection is about 170 ms, and idle runs every 20 ms.
@@ -2644,6 +2658,9 @@ impl<S: ObjectStore> PublicWriter<S> {
             gone: std::collections::BTreeSet::new(),
             whole_cuts: 0,
             refs: None,
+            held: None,
+            held_at: None,
+            cut_at: None,
             still_at: None,
             counted_at: None,
             asleep: None,
@@ -2865,10 +2882,13 @@ impl<S: ObjectStore> PublicWriter<S> {
                 (6, legacy),
                 (7, Value::Array(legacy_files)),
                 (8, Value::Bytes(legacy_header)),
-                (
-                    9,
-                    Value::Bytes(w.put(&w.words(w.player.state(), w.player.state())?)?),
-                ),
+                (9, {
+                    let at = w.text.as_ref().map(|s| s.list_entries());
+                    let (words, held) = w.words_held(w.player.state(), w.player.state())?;
+                    w.held = Some(held);
+                    w.held_at = at;
+                    Value::Bytes(w.put(&words)?)
+                }),
             ]);
             if w.hides {
                 seed.insert(17, Value::Uint(1));
@@ -2910,7 +2930,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         Ok(w)
     }
     /// The words file of a cut (#3799): the references of the state after it and of its records, as
-    /// [`PublicWriter::words`] finds them in the two whole, each node row's kept from the last cut that set it.
+    /// `replica::audience::references` finds them in the two whole, each node row's kept from the last cut that set it;
+    /// of those, only the ones a reader does not hold yet (#7986), and with them what a reader holds after the cut.
     /// `whole_delta`, with a whole `after`: the rows of `after` that differ from the published state (the context's
     /// delta), so the index of the published state is brought up to date from them rather than rebuilt (#4192).
     fn words_after(
@@ -2918,10 +2939,10 @@ impl<S: ObjectStore> PublicWriter<S> {
         after: Option<&Value>,
         delta: Option<&Value>,
         whole_delta: Option<&Value>,
-    ) -> R<Vec<u8>> {
+    ) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
         if self.text.is_none() {
             // No text store: no reference words to keep, but a part's own place names are still published (#3574).
-            return self.words_of(
+            return self.words_read(
                 std::collections::BTreeSet::new(),
                 &Value::Array(self.records.clone()),
             );
@@ -3061,32 +3082,67 @@ impl<S: ObjectStore> PublicWriter<S> {
         let Some((_, rows, rest)) = &self.refs else {
             unreachable!("kept above")
         };
-        let mut all = rest.clone();
-        all.extend(rows.values().flatten().copied());
+        let mut state = rest.clone();
+        state.extend(rows.values().flatten().copied());
+        // #7986: only the words a reader of this generation does not hold yet: the state's references that are not
+        // held (new to the state, back in it, or restored after a removal), and those of the records. Held are those
+        // the baseline's text or a part since wrote and the state still names; unknown, the whole table, as before.
+        let at = self.text.as_ref().map(|store| store.list_entries());
+        self.cut_at = at;
+        let list = self.text.as_ref().map(|store| store.redactions());
+        let held = self.held.as_ref().filter(|_| self.held_at == at).map(|h| {
+            h.iter()
+                .filter(|r| state.contains(r) && !list.as_ref().is_some_and(|l| l.contains(**r)))
+                .copied()
+                .collect::<std::collections::BTreeSet<Id>>()
+        });
+        let mut want: std::collections::BTreeSet<Id> = match &held {
+            Some(h) => state.difference(h).copied().collect(),
+            None => state.clone(),
+        };
+        let mut said = std::collections::BTreeSet::new();
         for r in &self.records {
-            refs_into(r, &mut all);
+            refs_into(r, &mut said);
         }
+        want.extend(
+            said.into_iter()
+                .filter(|r| !held.as_ref().is_some_and(|h| h.contains(r))),
+        );
         // A part's names are those its own records create; the baseline's text holds the rest (#3574). The records
         // are lent to the value the names are read from, never copied (#5282).
         let records = Value::Array(std::mem::take(&mut self.records));
-        let words = self.words_of(all, &records);
+        let words = self.words_read(want, &records);
         let Value::Array(records) = records else {
             unreachable!("made above")
         };
         self.records = records;
-        words
+        let (words, written) = words?;
+        let mut held = held.unwrap_or_default();
+        held.extend(written.into_iter().filter(|r| state.contains(r)));
+        Ok((words, held))
     }
-    fn words(&self, value: &Value, named: &Value) -> R<Vec<u8>> {
-        self.words_of(replica::audience::references(value), named)
+    /// A whole state's words (a baseline's text), and the references among them a reader then holds (#7986).
+    fn words_held(
+        &self,
+        value: &Value,
+        named: &Value,
+    ) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
+        self.words_read(replica::audience::references(value), named)
     }
-    fn words_of(&self, refs: std::collections::BTreeSet<Id>, named: &Value) -> R<Vec<u8>> {
+    /// The words of `refs` the public audience can read, then the place names `named` creates; and the references
+    /// whose words it holds.
+    fn words_read(
+        &self,
+        refs: std::collections::BTreeSet<Id>,
+        named: &Value,
+    ) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
+        let mut written = std::collections::BTreeSet::new();
         let words = if let Some(store) = &self.text {
             refs.into_iter()
                 .filter_map(|r| {
-                    store
-                        .read(r, &[])
-                        .ok()
-                        .map(|w| Value::Array(vec![r.to_value(), Value::Bytes(w)]))
+                    let w = store.read(r, &[]).ok()?;
+                    written.insert(r);
+                    Some(Value::Array(vec![r.to_value(), Value::Bytes(w)]))
                 })
                 .collect()
         } else {
@@ -3098,7 +3154,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 Value::Array(vec![Value::Bytes(key.to_vec()), Value::Bytes(text)])
             }));
         }
-        wire(Value::Array(words))
+        Ok((wire(Value::Array(words))?, written))
     }
     fn generation_dir(&self) -> PathBuf {
         self.dir
@@ -3222,13 +3278,14 @@ impl<S: ObjectStore> PublicWriter<S> {
         let hides = self.hides;
         // A new generation's baseline text holds every public name, as the first baseline's does (#3574). The state
         // is lent to the words and the baseline, copied once at most (#6012).
+        let at = self.text.as_ref().map(|s| s.list_entries());
         let (baseline, words) = if switch {
             let state = shown(
                 &self.header,
                 Some(&self.closed_kinds),
                 self.canonical.tree(),
             )?;
-            let words = self.words(&state, &state)?;
+            let words = self.words_held(&state, &state)?;
             let baseline = replica::stream::public::baseline_from_projection(
                 &self.header,
                 state,
@@ -3236,9 +3293,10 @@ impl<S: ObjectStore> PublicWriter<S> {
             )?;
             (baseline, words)
         } else {
-            let words = self.words(self.player.state(), self.player.state())?;
+            let words = self.words_held(self.player.state(), self.player.state())?;
             (self.generation_baseline()?, words)
         };
+        let (words, held) = words;
         let text = self.put(&words)?;
         let closed_at = crate::answers::now();
         let record = self.put(&wire(Value::Map(BTreeMap::from([
@@ -3284,6 +3342,19 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.seed = seed_hash;
         self.closed.insert(0, (record, closed_at));
         self.next_generation_with(&baseline, player, text, switch)?;
+        // #7986: the new baseline's text holds every reference of its state a reader can read. A viewer that crosses
+        // over at a hand-off reads no new baseline: it holds what it held of the old generation, and only what the new
+        // state still names is kept as held (unknown stays unknown).
+        if crosses {
+            self.held = self
+                .held
+                .take()
+                .filter(|_| self.held_at == at)
+                .map(|old| old.intersection(&held).copied().collect());
+        } else {
+            self.held = Some(held);
+        }
+        self.held_at = at;
         self.send(Op::Immutable(
             self.generation_dir().join("baseline"),
             baseline,
@@ -4858,7 +4929,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         };
         lap.mark(2);
         // The part's words first, read from the deltas the context then takes, never copied (#5282).
-        let text = self.words_after(after.as_ref(), delta.as_ref(), whole_delta.as_ref())?;
+        let (text, held) =
+            self.words_after(after.as_ref(), delta.as_ref(), whole_delta.as_ref())?;
         lap.mark(5);
         let cut_delta = match (after.is_some(), whole_delta, delta) {
             (true, whole, _) => whole.expect("a whole cut has its delta"),
@@ -4958,6 +5030,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         });
         files.durable = self.cursor;
         self.send(Op::Part(Box::new(files)))?;
+        // #7986: what the part's text gave a reader, held from now on (a cut that failed before here wrote none)
+        self.held = Some(held);
+        self.held_at = self.cut_at;
         lap.mark(8);
         if let Some(began) = began {
             let wall = trace::now_ms();
