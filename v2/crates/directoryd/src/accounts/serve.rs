@@ -2575,13 +2575,7 @@ mod request_log_tests {
         // 17 gateways, each reading once a second, for two minutes
         for second in 0..120 {
             for _ in 0..17 {
-                lines.extend(log.line(
-                    "GET",
-                    "/v1/mailbox/open",
-                    200,
-                    EMPTY_READ,
-                    1_000 + second,
-                ));
+                lines.extend(log.line("GET", "/v1/mailbox/open", 200, EMPTY_READ, 1_000 + second));
             }
         }
         assert_eq!(
@@ -2599,7 +2593,8 @@ mod request_log_tests {
             "a read that finds a message is logged"
         );
         assert_eq!(
-            log.line("GET", "/v1/mailbox/open", 401, "mailbox-key", 1_120).as_deref(),
+            log.line("GET", "/v1/mailbox/open", 401, "mailbox-key", 1_120)
+                .as_deref(),
             Some("directoryd: GET /v1/mailbox/open 401 mailbox-key\n"),
             "a refused read is logged"
         );
