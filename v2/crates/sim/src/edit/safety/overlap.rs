@@ -34,10 +34,14 @@
 //! - **A free spot.** The refusal names the nearest spot found at the same height where the thing the change moves
 //!   stands clear of every other thing ([`free_spot`], within [`SPOT_REACH`]), or that there is none so near. The spot
 //!   is in the thing's parent, as the edit that stands it there gives it. It reads things only: the ground and the
-//!   bodies there are judged when the edit is sent.
+//!   bodies there are judged when the edit is sent. It is searched only when an overlap is found, for the first pair
+//!   of each set of link types between the two (none included): whether a pair is joined depends only on that set, so
+//!   the pair [`refused`] names was searched for. All the searches of one change share [`SEARCH_TESTS`] box tests;
+//!   past them the refusal says the search stopped, never that there is no spot.
 //! - **One pass.** The other things are read in one walk down from the open ground carrying each node's place; a node
-//!   whose rows cannot reach the new boxes' bounds is not read further. Carried things (in a slot with no point) are
-//!   left out with what they hold.
+//!   whose rows cannot reach the new boxes' bounds (a tilted row's height counted as plan reach) has its own boxes
+//!   left unread, though what it holds is still walked. A box whose plan bounds miss the new boxes' is not tested.
+//!   Carried things (in a slot with no point) are left out with what they hold.
 //! - **A set-down** is judged by the same rule: it is refused only where the thing would rest inside another's box.
 //!
 //! Not here: a body (the safety rule's bury), the ground itself, or overlaps that stood before the change.
@@ -64,10 +68,14 @@ pub const LOW: i64 = 50_000;
 /// How far from where a thing would stand a free spot is looked for, µm (5 m).
 pub const SPOT_REACH: i64 = 5_000_000;
 
+/// How many box tests the free-spot searches of one change may make together, at most.
+pub const SEARCH_TESTS: u64 = 2_000_000;
+
 /// A thing the change would stand through another: the thing it places or moves, the thing it would go through, where
 /// their boxes meet (the middle of the overlap, the open ground's frame, µm: x, y, z), and, when both are in slots of
 /// one parent, the types of the links between them (a joint, when the kinds declare one: [`Overlap::joined`]). `free`:
-/// where one of the two could stand instead, when a spot is near.
+/// where one of the two could stand instead, when a spot is near. `stopped`: the search for one reached
+/// [`SEARCH_TESTS`] first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlap {
     pub thing: Id,
@@ -75,6 +83,7 @@ pub struct Overlap {
     pub at: [i64; 3],
     pub links: Vec<String>,
     pub free: Option<Free>,
+    pub stopped: bool,
 }
 
 /// A spot where nothing is in a thing's way ([`free_spot`]): the node of the change to stand there (the thing, or the
@@ -108,6 +117,9 @@ impl Overlap {
                 };
                 let within = f.parent.map(|p| format!(" in {}", name(p)));
                 format!("free spot{who}: {}{}", m(f.at), within.unwrap_or_default())
+            }
+            None if self.stopped => {
+                format!("the search for a free spot stopped after {SEARCH_TESTS} box tests")
             }
             None => format!("no free spot within {} m", SPOT_REACH / 1_000_000),
         };
@@ -244,13 +256,14 @@ pub fn overlaps(
                 at,
                 links: links(&after, thing, other),
                 free: None,
+                stopped: false,
             },
         );
     };
     // Every other thing near them: its own boxes, and its top on legs (the box the ground draws under it,
     // `scene::under_top`).
     near(&after, ga, bb, |other, own, top| {
-        for o in own {
+        for o in own.iter().filter(|o| meets(&plan_bounds(&o.ring), &bb)) {
             for (thing, s) in new.iter().filter(|(t, _)| *t != other) {
                 if let Some(p) = through(s, o) {
                     meet(*thing, other, p);
@@ -275,15 +288,17 @@ pub fn overlaps(
             }
         }
     });
-    // One pair is refused: the first with no link, or the first whose links are no joint. Only those two are given a
-    // free spot, so a whole assembly's joined parts cost no search.
-    let first = |linked: bool| {
-        found
-            .iter()
-            .find(|(_, o)| o.links.is_empty() != linked)
-            .map(|(k, _)| *k)
-    };
-    for k in [first(false), first(true)].into_iter().flatten() {
+    // One pair is refused: the first whose links are no joint in the world's kinds. Joined or not goes by a pair's set
+    // of link types alone, so the first pair of each set is given a free spot, and the refused pair is one of them: a
+    // whole assembly's joined parts cost one search.
+    let mut sets = BTreeSet::new();
+    let firsts: Vec<(Id, Id)> = found
+        .iter()
+        .filter(|(_, o)| sets.insert(o.links.clone()))
+        .map(|(k, _)| *k)
+        .collect();
+    let mut budget = SEARCH_TESTS;
+    for k in firsts {
         let (thing, other) = (found[&k].thing, found[&k].other);
         // What the change places or moves that holds the thing (or is it); where that holds both, the other's.
         let mover = |id: Id| {
@@ -300,9 +315,10 @@ pub fn overlaps(
         if who == other || holds(&after, who, other) {
             who = mover(other);
         }
-        let free = free_spot(&after, ga, who);
+        let free = free_spot(&after, ga, who, &mut budget);
         if let Some(o) = found.get_mut(&k) {
-            o.free = free;
+            o.stopped = free.is_err();
+            o.free = free.unwrap_or(None);
         }
     }
     Ok(found.into_values().collect())
@@ -377,20 +393,35 @@ const WAYS: [[i64; 2]; 16] = [
 /// its boxes and tops on legs stand through no other thing's: in its parent's frame, on whole centimetres (as the
 /// refusal prints it), tried [`WAYS`] round at every 100 mm to 1 m, then every 250 mm to [`SPOT_REACH`]. What
 /// holds it counts too (the spot is never in a wall of its room), but for the parts of those it stands in as it is.
-/// None when there is none, or it has no box.
-fn free_spot(tree: &Tree, ga: Handle, id: Id) -> Option<Free> {
-    let h = tree.handle(id)?;
-    let origin = xform_to(tree, h, ga).ok()?.pos;
+/// None when there is none, or it has no box; refused (`Err`) when the box tests left in `budget` ran out first.
+fn free_spot(tree: &Tree, ga: Handle, id: Id, budget: &mut u64) -> Result<Option<Free>, ()> {
+    let Some(h) = tree.handle(id) else {
+        return Ok(None);
+    };
+    let Ok(origin) = xform_to(tree, h, ga).map(|x| x.pos) else {
+        return Ok(None);
+    };
     // Its parent's place in the open ground's frame, and its own origin there.
-    let up = tree.handle(tree.node(h)?.parent()?)?;
-    let frame = xform_to(tree, up, ga).ok()?;
-    let local = xform_to(tree, h, up).ok()?.pos;
+    let Some(up) = tree
+        .node(h)
+        .and_then(|n| n.parent())
+        .and_then(|p| tree.handle(p))
+    else {
+        return Ok(None);
+    };
+    let (Ok(frame), Ok(local)) = (xform_to(tree, up, ga), xform_to(tree, h, up).map(|x| x.pos))
+    else {
+        return Ok(None);
+    };
     let (mut own, mut tops) = (Vec::new(), Vec::new());
     let mut mine = BTreeSet::new();
     let mut stack = vec![h];
     while let Some(at) = stack.pop() {
         stack.extend(tree.children(at).unwrap_or(&[]).iter().copied());
-        mine.insert(tree.node(at)?.id());
+        let Some(n) = tree.node(at) else {
+            return Ok(None);
+        };
+        mine.insert(n.id());
         if carried(tree, at) && at != h {
             continue;
         }
@@ -402,7 +433,7 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id) -> Option<Free> {
         );
     }
     if own.is_empty() && tops.is_empty() {
-        return None;
+        return Ok(None);
     }
     let b = bounds(own.iter().chain(tops.iter().map(|(s, _)| s)));
     let wide = [
@@ -425,18 +456,43 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id) -> Option<Free> {
             other_tops.push((under.clone(), *y));
         }
     });
-    let clear = |dx: i64, dz: i64| {
+    // Each box test spends one of `budget`; one with none left stops the search.
+    let mut spend = || match budget.checked_sub(1) {
+        Some(b) => {
+            *budget = b;
+            Ok(())
+        }
+        None => Err(()),
+    };
+    let mut clear = |dx: i64, dz: i64| -> Result<bool, ()> {
         let at = |s: &Solid| Solid {
             ring: s.ring.map(|p| [p[0] + dx, p[1] + dz]),
             ..s.clone()
         };
-        own.iter().map(at).all(|s| {
-            others.iter().all(|o| through(&s, o).is_none())
-                && other_tops.iter().all(|(u, y)| crosses(&s, u, *y).is_none())
-        }) && tops.iter().all(|(u, y)| {
+        for s in own.iter().map(at) {
+            for o in &others {
+                spend()?;
+                if through(&s, o).is_some() {
+                    return Ok(false);
+                }
+            }
+            for (u, y) in &other_tops {
+                spend()?;
+                if crosses(&s, u, *y).is_some() {
+                    return Ok(false);
+                }
+            }
+        }
+        for (u, y) in &tops {
             let u = at(u);
-            others.iter().all(|o| crosses(o, &u, *y).is_none())
-        })
+            for o in &others {
+                spend()?;
+                if crosses(o, &u, *y).is_some() {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     };
     let steps = (1..=10).map(|k| k * 100_000);
     let steps = steps.chain((5..).map(|k| k * 250_000).take_while(|r| *r <= SPOT_REACH));
@@ -444,17 +500,19 @@ fn free_spot(tree: &Tree, ga: Handle, id: Id) -> Option<Free> {
     for r in steps {
         for [x, z] in WAYS {
             let (x, z) = (cm(local.x + r * x / 1000), cm(local.z + r * z / 1000));
-            let to = frame.point(Vec3::new(x, local.y, z)).ok()?;
-            if clear(to.x - origin.x, to.z - origin.z) {
-                return Some(Free {
+            let Ok(to) = frame.point(Vec3::new(x, local.y, z)) else {
+                return Ok(None);
+            };
+            if clear(to.x - origin.x, to.z - origin.z)? {
+                return Ok(Some(Free {
                     node: id,
                     parent: (up != ga).then(|| tree.node(up).map(|n| n.id())).flatten(),
                     at: [x, local.y, z],
-                });
+                }));
             }
         }
     }
-    None
+    Ok(None)
 }
 
 /// The top of node `h` on its legs, where `x` places it in the open ground's frame: the plan of the box the ground puts
@@ -483,8 +541,9 @@ fn crosses(s: &Solid, under: &Solid, top: i64) -> Option<[i64; 3]> {
     (s.y0 < top - TOUCH && s.y1 > top + TOUCH).then(|| through(s, under))?
 }
 
-/// How far a node's boxes (N1's rows: `[cx, cz, hx, hz, ..]`, mm) reach from its origin on the plan, µm, at most:
-/// none when it has no row.
+/// How far a node's boxes (N1's rows: `[cx, cz, hx, hz, yaw, y0, y1]`, mm) reach from its origin on the plan, µm, at
+/// most, however the node is turned: a tilted node's height lies on the plan, so the farther of `y0` and `y1` counts
+/// too. None when it has no row.
 fn reach(v: &Value) -> Option<i64> {
     let Value::Array(rows) = v else { return None };
     let n = |v: Option<&Value>| match v {
@@ -494,12 +553,16 @@ fn reach(v: &Value) -> Option<i64> {
     };
     rows.iter()
         .filter_map(|r| match r {
-            Value::Array(r) => Some(
-                (0..4)
-                    .map(|k| n(r.get(k)).unwrap_or(i64::MAX / 8))
-                    .fold(0i64, |a, b| a.saturating_add(b))
-                    .saturating_mul(1000),
-            ),
+            Value::Array(r) => {
+                let part = |k: usize| n(r.get(k)).unwrap_or(i64::MAX / 8);
+                Some(
+                    (0..4)
+                        .map(part)
+                        .chain([part(5).max(part(6))])
+                        .fold(0i64, |a, b| a.saturating_add(b))
+                        .saturating_mul(1000),
+                )
+            }
             _ => None,
         })
         .max()
@@ -569,6 +632,11 @@ fn stood_through(tree: &Tree, ground: Handle, a: Id, b: Id) -> bool {
         || over(&sb, &ta)
 }
 
+/// Whether plan bounds `a` and `b` (`[x0, z0, x1, z1]`) overlap.
+fn meets(a: &[i64; 4], b: &[i64; 4]) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
 fn plan_bounds(ring: &[[i64; 2]; 4]) -> [i64; 4] {
     let mut b = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
     for p in ring {
@@ -587,6 +655,10 @@ fn plan_bounds(ring: &[[i64; 2]; 4]) -> [i64; 4] {
 fn through(a: &Solid, b: &Solid) -> Option<[i64; 3]> {
     let (y0, y1) = (a.y0.max(b.y0), a.y1.min(b.y1));
     if y1 - y0 <= TOUCH {
+        return None;
+    }
+    let (ab, bb) = (plan_bounds(&a.ring), plan_bounds(&b.ring));
+    if !meets(&ab, &bb) {
         return None;
     }
     for ring in [&a.ring, &b.ring] {
@@ -616,7 +688,6 @@ fn through(a: &Solid, b: &Solid) -> Option<[i64; 3]> {
             }
         }
     }
-    let (ab, bb) = (plan_bounds(&a.ring), plan_bounds(&b.ring));
     let (x0, z0, x1, z1) = (
         ab[0].max(bb[0]),
         ab[1].max(bb[1]),
@@ -1191,6 +1262,7 @@ mod tests {
         let (mut copy, ground, table, crate_, _) = world();
         let (t, c) = ([-28_000, 0, -30_000], [-30_000, 0, -30_000]);
         let r = planned(&mut copy, ground, vec![moved(table, t)]);
+        assert_eq!(r.as_ref().err().and_then(|r| r.op), Some(0), "at the move");
         names_both(r, &show(table), &show(crate_));
         planned(&mut copy, ground, vec![moved(table, t), moved(crate_, c)])
             .unwrap_or_else(|r| panic!("changed places: {}: {}", r.name, r.detail));
@@ -1289,5 +1361,105 @@ mod tests {
         );
         planned(&mut copy, ground, ops(free.at.map(|v| v / 1000)))
             .unwrap_or_else(|r| panic!("at the free spot: {}: {}", r.name, r.detail));
+    }
+
+    /// A post 2.4 m tall laid on the ground by a quarter turn about +z lies along -x: a notice placed across its far
+    /// end, 2.3 m from its origin, goes through it, though the post's rows reach only 50 mm from it on the level.
+    #[test]
+    fn a_thing_across_the_far_end_of_a_lying_post_is_refused() {
+        let (mut copy, ground, _, _, kind) = world();
+        let [w, _, y, _] = Quat::from_yaw_mdeg(90_000).unwrap().parts();
+        let mut post = plain_place(
+            1,
+            &kind,
+            ground,
+            [-40_000, 100, -34_000],
+            fields(&[&[0, 0, 50, 50, 0, 0, 2400]], &[]),
+        );
+        let Op::Place { at, .. } = &mut post else {
+            unreachable!()
+        };
+        at.orientation = Quat::new(w, 0, 0, y).expect("a quarter turn about +z");
+        let names = planned(&mut copy, ground, vec![post])
+            .unwrap_or_else(|r| panic!("the post: {}: {}", r.name, r.detail));
+        let r = planned(
+            &mut copy,
+            ground,
+            vec![plain_place(
+                1,
+                &kind,
+                ground,
+                [-42_300, 0, -34_000],
+                notice(),
+            )],
+        );
+        names_both(r, "the edit's place 1", &show(names[&1]));
+    }
+
+    /// The review's three parts: two parts joined by a joint through each other, and a third through one of them,
+    /// linked to it by a type that joins nothing. The pair refused is the linked, unjoined one, and its free spot is
+    /// one a search found.
+    #[test]
+    fn the_pair_refused_behind_a_joined_pair_was_searched() {
+        let (copy, ground, _, _, kind) = world();
+        let frame = fields(&[], &[&[1, -500, 0, 0], &[2, 500, 0, 0], &[3, 1500, 0, 0]]);
+        let board = || fields(&[&[0, 0, 600, 50, 0, 0, 60]], &[]);
+        let link = |name, ty: &str, a, b| Op::Link {
+            name,
+            ty: Name::new(ty).unwrap(),
+            ends: [Ref::New(a), Ref::New(b)],
+            owner: End::First,
+            field: 0,
+            row: Vec::new(),
+            door: None,
+            bare: true,
+        };
+        let ops = vec![
+            plain_place(1, &kind, ground, [-34_000, 0, -30_000], frame),
+            place(2, &kind, Ref::New(1), Some(1), [0, 0, 0], board()),
+            place(3, &kind, Ref::New(1), Some(2), [0, 0, 0], board()),
+            place(4, &kind, Ref::New(1), Some(3), [0, 0, 0], board()),
+            link(5, "test:joint", 2, 3),
+            link(6, "test:other", 3, 4),
+        ];
+        let p = plan(checked(ops), &copy, Some(ground)).expect("planned");
+        assert_eq!(p.overlaps.len(), 2, "{:?}", p.overlaps);
+        let o = refused(&p.overlaps, |t| t == "test:joint").expect("one refused");
+        assert_eq!(o.links, ["test:other"], "the unjoined pair");
+        assert!(!o.stopped, "searched to its end");
+        // Before, only the first linked pair (the joined one) was searched, and this one read "no free spot".
+        assert!(
+            o.free.is_some(),
+            "a free spot from its own search: {}",
+            o.text()
+        );
+        assert!(o.text().contains("; free spot"), "{}", o.text());
+    }
+
+    /// A search that reached its cap says so, never that there is no spot.
+    #[test]
+    fn a_search_stopped_at_its_cap_says_so() {
+        let id = |n| Id::new(Scope([0xa1; 16]), n).unwrap();
+        let mut o = Overlap {
+            thing: id(1),
+            other: id(2),
+            at: [0, 0, 0],
+            links: Vec::new(),
+            free: None,
+            stopped: true,
+        };
+        assert!(
+            o.text().ends_with(&format!(
+                "; the search for a free spot stopped after {SEARCH_TESTS} box tests"
+            )),
+            "{}",
+            o.text()
+        );
+        o.stopped = false;
+        assert!(
+            o.text().ends_with("; no free spot within 5 m"),
+            "{}",
+            o.text()
+        );
     }
 }

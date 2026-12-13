@@ -449,11 +449,24 @@ pub fn commit_guarded_classes(
     if let Some(o) = safety::refused(&planned.overlaps, |t| structure.joint(t)) {
         // A thing the edit places has no id until it commits: it is named by its op.
         let new = |id: Id| planned.placed.get(&id).copied();
-        let op = [o.thing, o.other].into_iter().find_map(new).and_then(|n| {
-            planned.checked.edit.ops.iter().position(
-                |op| matches!(op, Op::Place { name, .. } | Op::Doorway { name, .. } if *name == n),
-            )
-        });
+        // The op that places one of the two, or else the first that moves one of them.
+        let ops = &planned.checked.edit.ops;
+        let pair = [o.thing, o.other];
+        let op = pair
+            .into_iter()
+            .find_map(new)
+            .and_then(|n| {
+                ops.iter().position(
+                    |op| matches!(op, Op::Place { name, .. } | Op::Doorway { name, .. } if *name == n),
+                )
+            })
+            .or_else(|| {
+                ops.iter().position(|op| match op {
+                    Op::Move { node: Ref::Node(id), .. } => pair.contains(id),
+                    Op::Move { node: Ref::New(n), .. } => pair.iter().any(|id| new(*id) == Some(*n)),
+                    _ => false,
+                })
+            });
         return Err(Refused {
             op,
             name: safety::OVERLAPS,
