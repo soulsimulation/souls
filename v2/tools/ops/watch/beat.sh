@@ -48,7 +48,7 @@ case "${1:-}" in
     private "$TOKEN_FILE"
     if [ -e "$WEBHOOK_FILE" ]; then private "$WEBHOOK_FILE"; fi
     # A look from before #8104 cannot keep the time, so every run would be told as missing.
-    curl -fsS -m 10 "$LOOK" 2> /dev/null | grep -q '"last_success_ms"' ||
+    [[ $(curl -fsS -m 10 "$LOOK" 2> /dev/null || true) == *'"last_success_ms"'* ]] ||
       refuse "beat.look: the look does not give the watch's last success; move the machine to a release that has #8104 first"
     for u in souls-watch-ask souls-watch-hear; do
       sed "s|@@TOKEN_FILE@@|$TOKEN_FILE|" "$HERE/../units/$u.service" > "$UNITS/$u.service"

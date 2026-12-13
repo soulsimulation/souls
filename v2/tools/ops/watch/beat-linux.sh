@@ -41,7 +41,11 @@ for u in ask hear; do
   printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nExecStart=\nExecStart=%s --api http://127.0.0.1:8099%s\n' "$exec" "$late" > "$U/souls-watch-$u.service.d/rehearsal.conf"
   printf '[Timer]\nOnCalendar=\nOnCalendar=*:*:0/%s\n' "$every" > "$U/souls-watch-$u.timer.d/rehearsal.conf"
 done
-sleep 2
+for url in "http://127.0.0.1:8091/ops/watch?last" http://127.0.0.1:8099/; do
+  for _ in $(seq 30); do curl -s -o /dev/null -m 2 "$url" && continue 2; sleep 1; done
+  no "nothing answers at $url after 30 s"
+done
+: > "$D/runs"
 
 bash "$BEAT" install
 systemd-analyze verify "$U/souls-watch-ask.service" "$U/souls-watch-ask.timer" "$U/souls-watch-hear.service" "$U/souls-watch-hear.timer"
