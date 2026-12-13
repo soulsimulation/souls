@@ -14,7 +14,7 @@ import { StreamLife, streamNotice } from './stream-health.ts';
 import { EdgeLog, setKindFields, WorldState, type LayerLike } from './world-state.ts';
 import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
 import { loadCanonicalAppearance } from './canonical-appearance.ts';
-import { buildTakesClicks, setBuildNodes, watchHeader } from './creator-build.ts';
+import { WorldFound, buildTakesClicks, setBuildFound, setBuildNodes, watchHeader } from './creator-build.ts';
 import { entryLooks, SceneFromStream } from './source/stream-scene.ts';
 import { oldViews } from './source/scene-offer.ts';
 import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_PLANS, KIND_STATE_URL } from './source/kind-bounds.ts';
@@ -67,6 +67,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       .then(value => { if (!stopped && value) kinds.appearances(value.rows); })
       .catch(error => console.warn('v2 canonical appearance:', error));
     setBuildNodes(() => kinds.seen); // 0.133 item 6: the creator panel's Build places, moves and removes from what the stream shows
+    const found = new WorldFound(); setBuildFound(() => found.found); // #8060: a fresh build is one after the world as found
     // K1 (0.135): a carried load moves with its carry's samples; construction parts draw from their own entries
     // W2: every content kind's bounds, for a placed thing no library def draws (stream-scene.ts entryLooks)
     const looks = entryLooks(KIND_BOUNDS, KIND_PLANS);
@@ -122,7 +123,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       // time to Live: the reader the page's first phase started (early-stream.ts), with all it has read so far, else a new one
       // #5006: Build's catalogue reads the kinds the world pins from the header the reader reads (creator-build.ts)
       const read = streamReadUrl(stream, PAGE_CONFIG, location.search);
-      bridge.start(read, () => watchHeader(fromStream.watch(parts.watch(kinds.watch(world.watch(watchCameraStream((claimEarlyReader(read, replica) as unknown as Worker | null) ?? makeReader(replica)))))), new URL(read, location.href).href));
+      bridge.start(read, () => watchHeader(fromStream.watch(parts.watch(kinds.watch(found.watch(world.watch(watchCameraStream((claimEarlyReader(read, replica) as unknown as Worker | null) ?? makeReader(replica))))))), new URL(read, location.href).href));
       // #6359: the reader pauses once the page has been hidden 30 s, and reads at once when it is shown; a pause the page
       // asked for is no stall, so the stream's life clock is held while it lasts and starts again from the return
       if (pausesWhenHidden(location.search)) unwatchHidden = watchHidden(document, () => { paused = true; bridge?.hidden(true); }, () => {
@@ -193,7 +194,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const now = [st.takes, said, st.ticker, st.edge, st.streamNotice, lastSouls, lastEntities, st.kernel];
       if (now.some((x, i) => x !== shown[i])) { shown = now; force((n) => n + 1); }
     }, 200);
-    return () => { stopped = true; clearInterval(t); unwatchHidden?.(); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); releaseHeldKinds(); forgetAllText(); };
+    return () => { stopped = true; clearInterval(t); unwatchHidden?.(); setCarryPage(null); setNativeBodyEntities(new Map()); bridge?.stop(); members?.stop(); setV2History(null); setBuildNodes(null); setBuildFound(null); releaseHeldKinds(); forgetAllText(); };
   }, [stream]);
   return s.current;
 }
