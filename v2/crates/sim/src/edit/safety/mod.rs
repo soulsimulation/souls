@@ -54,6 +54,9 @@
 #[cfg(test)]
 mod tests;
 
+mod overlap;
+pub use overlap::{Free, LOW, OVERLAPS, Overlap, SPOT_REACH, TOUCH, overlaps, refused};
+
 use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::Solid;
 use crate::ground::Versions;
