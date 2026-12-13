@@ -66,12 +66,15 @@
 //! Not here: re-routing on edits (G3), other walkers as cost, who may pass (F6), a gait's speed as cost (a route is
 //! the shortest, not the quickest), walking a shore link (the walk's,
 //! `crate::walk::town`, #3225, reading [`Map::shore`]). Ground
-//! cover (Eden's footpaths, lawns, shores and piers) needs nothing here: N3 cuts it as open ground.
+//! cover (Eden's footpaths, lawns, shores and piers) needs nothing here: N3 cuts it as open ground. A walkway's line is
+//! kept beside the map as a graph ([`walkways`], #6525) that the planner may send an open-ground walk along; the
+//! search here stays the shortest.
 
 // The repeat rule (K12, v2/clippy.toml): the distance and patch maps are lookups on the search's hot path, never
 // iterated, so their order reaches no route.
 #![allow(clippy::disallowed_types)]
 
+pub mod walkways;
 pub mod way;
 
 use crate::gaits::Ground;
@@ -406,6 +409,9 @@ pub struct Map {
     /// Each piece's part for a body with hands ([`Map::parts`]), found on first need and dropped when the map changes
     /// ([`Map::replace`], [`Map::replace_squares`]): [`Map::may_reach`] (#4072).
     hands_parts: std::sync::OnceLock<Vec<u32>>,
+    /// The open ground's walkways as this map's dry ground holds them ([`Map::walkways`], #6525), built on first need
+    /// and dropped when the map changes, as the parts for a body with hands are.
+    walkways: std::sync::OnceLock<Arc<walkways::Walkways>>,
 }
 
 /// What a search writes as it goes (N17b, #3255): its working state, and the lines it measured that the map had not
@@ -731,6 +737,7 @@ impl Map {
             meets_elsewhere: 0,
             scratch: Scratch::default(),
             hands_parts: std::sync::OnceLock::new(),
+            walkways: std::sync::OnceLock::new(),
         };
         let mut ground_meets = Vec::new();
         // The open ground, square by square, and each piece's stretches along its square's edges.
@@ -909,6 +916,7 @@ impl Map {
         version: &dyn Fn(Id) -> u64,
     ) {
         self.hands_parts = std::sync::OnceLock::new();
+        self.walkways = std::sync::OnceLock::new();
         let bs: Vec<&Building> = bs.into_iter().collect();
         for b in &bs {
             self.take_off(b.thing);
@@ -1008,6 +1016,7 @@ impl Map {
         link_of: &dyn Fn(Id) -> Option<Link>,
     ) -> Result<(), String> {
         self.hands_parts = std::sync::OnceLock::new();
+        self.walkways = std::sync::OnceLock::new();
         let set: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
         let keys: Vec<(i32, i32)> = set.iter().copied().collect();
         let again = self.check_squares(ground, &keys, link_of)?;

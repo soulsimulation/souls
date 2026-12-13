@@ -83,6 +83,9 @@ pub const LEAN: i64 = 2;
 pub const AT_LINK: i64 = 50_000;
 /// A walk's goal is reached within this, µm.
 pub const AT_GOAL: i64 = 300_000;
+/// A point on the way (a leg with no link that is not the last) that a body at rest stands nearer than the walker is
+/// passed within this, µm: the walker aims at the next, so a body on the point never holds it there (#6525).
+pub const ON_THE_WAY: i64 = 1_000_000;
 /// A walker without leave marks itself waiting for a narrow link within this of its near end, µm.
 pub const MARK: i64 = 3_000_000;
 /// A walker without leave stands within this of a narrow link's near end, µm.
@@ -728,12 +731,28 @@ impl Skill for Route {
                 }
             }
         }
-        // A point on the way (a leg with no link that is not the last, E10 #2781) is passed without stopping.
+        // A body a level above or below (on a stair over it) is not in its way (#4215).
+        let near: Vec<Near> = match host.ask(&Ask::Near { radius: RANGE }) {
+            Some(Answer::Near(n)) => n
+                .into_iter()
+                .filter(|n| (n.position.y - p.y).abs() < LEVEL)
+                .collect(),
+            _ => Vec::new(),
+        };
+        // A point on the way (a leg with no link that is not the last, E10 #2781) is passed without stopping: within
+        // AT_GOAL, or within [`ON_THE_WAY`] when a body at rest stands nearer it than the walker (#6525: a body on the
+        // point never holds the walk there).
         let mut leg = leg;
-        while leg.link.is_none()
-            && self.leg + 1 < self.legs.len()
-            && len([leg.to.x - p.x, leg.to.z - p.z]) <= AT_GOAL
-        {
+        while leg.link.is_none() && self.leg + 1 < self.legs.len() && {
+            let gap = len([leg.to.x - p.x, leg.to.z - p.z]);
+            gap <= AT_GOAL
+                || gap <= ON_THE_WAY
+                    && near.iter().any(|n| {
+                        n.velocity.x == 0
+                            && n.velocity.z == 0
+                            && len([leg.to.x - n.position.x, leg.to.z - n.position.z]) < gap
+                    })
+        } {
             self.leg += 1;
             leg = self.legs[self.leg];
         }
@@ -752,14 +771,6 @@ impl Skill for Route {
             || leg
                 .link
                 .is_some_and(|l| gap < KEEP && coming(&*host, l, leg.to));
-        // A body a level above or below (on a stair over it) is not in its way (#4215).
-        let near: Vec<Near> = match host.ask(&Ask::Near { radius: RANGE }) {
-            Some(Answer::Near(n)) => n
-                .into_iter()
-                .filter(|n| (n.position.y - p.y).abs() < LEVEL)
-                .collect(),
-            _ => Vec::new(),
-        };
         // A wide link whose mouth is crowded is taken in turns too (A2-4): the walker marks itself waiting for it, and
         // from the next tick its owner keeps its turns.
         let crowded = leg.link.is_some()

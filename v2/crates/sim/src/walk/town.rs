@@ -3772,6 +3772,22 @@ impl MapRef<'_> {
             MapRef::Shared(m, sc) => m.walked_in(sc, r, from, to),
         }
     }
+
+    /// [`Map::by_walkways`] (#6525).
+    fn by_walkways(
+        &mut self,
+        tree: &Tree,
+        open: Id,
+        has: Mask,
+        ends: (Spot, Spot),
+        route: &Route,
+        shortest: u64,
+    ) -> Result<crate::routes::walkways::ByWalkways, &'static str> {
+        match self {
+            MapRef::Own(m) => m.by_walkways(tree, open, has, ends, route, shortest),
+            MapRef::Shared(m, sc) => m.by_walkways_in(sc, tree, open, has, ends, route, shortest),
+        }
+    }
 }
 
 struct ClassGrounds<'a>(BTreeMap<Size, Grounds<'a>>);
@@ -4304,14 +4320,29 @@ fn plan_on(
         });
         (on, at) = (b.floor, b.middle());
     }
+    let mut walked_mm = map.walked(&route, from, to);
+    let mut length_mm = route.length;
+    // An open-ground walk may follow the walkways (#6525): its via points are legs with no link, passed on the way.
+    if wet.is_none()
+        && let Ok(by) = map.by_walkways(tree, open, has, (from, to), &route, walked_mm)
+    {
+        for p in by.via {
+            legs.push(Leg {
+                to: Vec3::new(p.at[0] * 1000, p.at[1] * 1000, p.at[2] * 1000),
+                link: None,
+            });
+        }
+        // The squares the walk crosses, in its order (G3: an edit on one replans it).
+        squares = by.squares;
+        (walked_mm, length_mm) = (by.walked, by.length);
+    }
     legs.push(Leg {
         to: goal,
         link: None,
     });
-    let walked_mm = map.walked(&route, from, to);
     let metrics = RouteMetrics {
         walked_mm,
-        length_mm: route.length,
+        length_mm,
         links: route
             .hops
             .iter()

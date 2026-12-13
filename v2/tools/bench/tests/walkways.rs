@@ -24,6 +24,12 @@
 //!   walkway (what a Follow shot shows). Then the content each would still need for a share: the off-walkway metres of
 //!   the walks as they would go, counted in 4 m squares, the busiest squares first, a square standing for 4 m of path.
 //!
+//! - **The engine's rule** (#6525, as built: `Map::by_walkways`): each ask as the world plans it, its walkways the
+//!   engine's own (`sim::routes::walkways`, open ground only); the line is each stretch between its via points walked
+//!   as today's. Printed: the share, how many walks take the walkways, W/S (the world's measure) at p50, p99 and max of
+//!   those and p99 of all, and how many walks are at least half on a walkway. Asserted: A1 (at least twice today's
+//!   share) and A2 (none over 1.3, 99 in 100 within 1.25).
+//!
 //! `cargo test -p bench --release --test walkways -- --ignored --nocapture` from `v2/`.
 
 use import_eden::json::{self, Json};
@@ -259,6 +265,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
 
     // The walkways, by their entry, each its own line and width.
     let mut ways: Vec<Way> = Vec::new();
+    let mut kinds: Vec<String> = Vec::new();
     let mut by_kind: BTreeMap<String, (usize, f64)> = BTreeMap::new();
     let (mut own_width, mut params_width) = (0, 0);
     for &id in im.nodes.values() {
@@ -309,6 +316,7 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         e.1 += length(&line);
         let in_graph =
             std::env::var("WALKWAYS_GRAPH").as_deref() != Ok("open") || kind == "eden:footpath";
+        kinds.push(kind.clone());
         ways.push(Way {
             line,
             half: width / 2.0,
@@ -428,6 +436,41 @@ fn how_much_of_a_walk_follows_edens_walkways() {
 
     let index = Ways::new(&ways);
 
+    // The engine's own walkways (#6525): its build time, and how many of its points lie on a pier's or a bridge's line
+    // (the decision keeps them out: only the open ground's walkways).
+    #[allow(clippy::disallowed_methods)]
+    let t0 = std::time::Instant::now();
+    let engine_ways = map.walkways(&im.tree, ground);
+    #[allow(clippy::disallowed_methods)]
+    let built = t0.elapsed();
+    let decks = engine_ways
+        .points()
+        .iter()
+        .filter(|p| {
+            let q = [p[0] as f64, p[1] as f64];
+            ways.iter().zip(&kinds).any(|(y, k)| {
+                k != "eden:footpath" && y.line.windows(2).any(|s| seg_d(q, s[0], s[1]) <= y.half)
+            })
+        })
+        .count();
+    let (points, joins) = engine_ways.counts();
+    let parts = engine_ways.parts();
+    let mut sizes: BTreeMap<u32, usize> = BTreeMap::new();
+    for p in &parts {
+        *sizes.entry(*p).or_default() += 1;
+    }
+    let mut sizes: Vec<usize> = sizes.into_values().collect();
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    eprintln!(
+        "engine walkways: {} joined parts, the largest {:?}",
+        sizes.len(),
+        &sizes[..sizes.len().min(12)]
+    );
+    eprintln!(
+        "engine walkways: {points} points, {joins} joins, built in {} ms; points on a pier's or a bridge's deck {decks}",
+        built.as_millis()
+    );
+
     // The asks.
     let mut seed = Seed(6524);
     let (mut tries, mut linked) = (0, 0);
@@ -437,8 +480,15 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         today: Vec<P>,
         /// The way by the graph for each arm ([`ARMS`]): W, W on walkway, the line.
         graph: Vec<GraphWay>,
+        /// The engine's walk: its length and length on walkway as drawn here, the world's W over S, and whether it
+        /// takes the walkways.
+        engine: (f64, f64, f64, bool),
+        /// Why the engine kept today's route, if it did.
+        why: &'static str,
     }
     let mut asks: Vec<Ask> = Vec::new();
+    let mut why_not: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut shown_misses = 0;
     let mut no_entry = [0usize; ARMS.len()];
     let (mut off_ground, mut stretch_linked) = (0, 0);
     let mut starts: Vec<f64> = Vec::new();
@@ -570,11 +620,86 @@ fn how_much_of_a_walk_follows_edens_walkways() {
             made.insert((entry, exit), got.clone());
             graph.push(got);
         }
+        // The engine's rule, as the world plans the walk.
+        let mut why: &'static str = "";
+        let engine = (|| {
+            let r = map.route(&im.tree, a, b, HANDS).ok()?;
+            let shortest = map.walked(&r, a, b);
+            let by = match map.by_walkways(&im.tree, ground, HANDS, (a, b), &r, shortest) {
+                Ok(by) => by,
+                Err(w) => {
+                    *why_not.entry(w).or_default() += 1;
+                    why = w;
+                    return None;
+                }
+            };
+            let stops: Vec<Spot> = [a]
+                .into_iter()
+                .chain(by.via.iter().copied())
+                .chain([b])
+                .collect();
+            let mut line: Vec<P> = Vec::new();
+            for w in stops.windows(2) {
+                line.extend(walk(&mut map, &im.tree, ground, w[0], w[1])?);
+            }
+            let (w, w_on) = on_ways(&line, &index);
+            Some((w, w_on, by.walked as f64 / shortest as f64, true))
+        })()
+        .unwrap_or((s, s_on, 1.0, false));
+        if why == "walkways-mostly-off"
+            && shown_misses < 8
+            && let Some((gw, gon, _)) = &graph[6]
+            && *gw <= 1.25 * s
+            && *gon >= 0.5 * *gw
+            && let Some(points) = engine_ways.best([a.at[0], a.at[2]], [b.at[0], b.at[2]])
+        {
+            shown_misses += 1;
+            let mut stops = vec![a];
+            for p in &points {
+                if let Some(sp) = map.spot(ground, Vec3::new(p[0] * 1000, 0, p[1] * 1000)) {
+                    stops.push(sp);
+                }
+            }
+            stops.push(b);
+            let mut line: Vec<P> = Vec::new();
+            for w in stops.windows(2) {
+                line.extend(walk(&mut map, &im.tree, ground, w[0], w[1]).unwrap_or_default());
+            }
+            let (ew, eon) = on_ways(&line, &index);
+            let along: f64 = points
+                .windows(2)
+                .map(|w| {
+                    d(
+                        [w[0][0] as f64, w[0][1] as f64],
+                        [w[1][0] as f64, w[1][1] as f64],
+                    )
+                })
+                .sum();
+            eprintln!(
+                "miss: S {:.1} m; B3 W {:.1} on {:.1}; engine via {} (on {:.1} m from the start, off {:.1} m from the goal, {along:.0} m along), drawn W {:.1} on {:.1}",
+                s / 1000.0,
+                gw / 1000.0,
+                gon / 1000.0,
+                points.len(),
+                d(xz(&a), [points[0][0] as f64, points[0][1] as f64]) / 1000.0,
+                d(
+                    xz(&b),
+                    [
+                        points[points.len() - 1][0] as f64,
+                        points[points.len() - 1][1] as f64
+                    ]
+                ) / 1000.0,
+                ew / 1000.0,
+                eon / 1000.0,
+            );
+        }
         asks.push(Ask {
             s,
             s_on,
             today,
             graph,
+            engine,
+            why,
         });
     }
     eprintln!(
@@ -615,6 +740,69 @@ fn how_much_of_a_walk_follows_edens_walkways() {
         starts[starts.len() / 4] / 1000.0,
         starts[starts.len() * 3 / 4] / 1000.0
     );
+    // The engine's rule (#6525).
+    {
+        let (mut w, mut w_on, mut half) = (0.0, 0.0, 0);
+        let (mut taken, mut ratios): (Vec<f64>, Vec<f64>) = (vec![], vec![]);
+        for a in &asks {
+            let (ew, eon, ratio, took) = a.engine;
+            w += ew;
+            w_on += eon;
+            half += usize::from(eon >= 0.5 * ew);
+            ratios.push(ratio);
+            if took {
+                taken.push(ratio);
+            }
+        }
+        ratios.sort_by(f64::total_cmp);
+        taken.sort_by(f64::total_cmp);
+        let q = |v: &[f64], p: usize| {
+            v.get((v.len() * p / 100).min(v.len().saturating_sub(1)))
+                .copied()
+                .unwrap_or(f64::NAN)
+        };
+        let share = 100.0 * w_on / w;
+        eprintln!(
+            "engine (Map::by_walkways): {share:.1} % of walked metres on walkways (today {:.1} %); {} of {} take the walkways; W/S of those p50 {:.3}, p99 {:.3}, max {:.3}; all p99 {:.3}; {:.1} km walked ({:+.1} %); walks at least half on walkways {half}",
+            100.0 * on / all,
+            taken.len(),
+            asks.len(),
+            q(&taken, 50),
+            q(&taken, 99),
+            taken.last().copied().unwrap_or(1.0),
+            q(&ratios, 99),
+            w / 1e6,
+            100.0 * (w / all - 1.0),
+        );
+        eprintln!("engine: why a walk keeps today's route: {why_not:?}");
+        let mut missed: BTreeMap<&str, usize> = BTreeMap::new();
+        for a in &asks {
+            let b3 = a.graph[6]
+                .as_ref()
+                .is_some_and(|(w, w_on, _)| *w <= 1.25 * a.s && *w_on >= 0.5 * *w);
+            if b3 && !a.engine.3 {
+                *missed
+                    .entry(if a.why.is_empty() {
+                        "no-route-drawn"
+                    } else {
+                        a.why
+                    })
+                    .or_default() += 1;
+            }
+        }
+        eprintln!(
+            "engine: walks the measure's B3 takes and the engine does not, by why: {missed:?}"
+        );
+        assert!(
+            share >= 2.0 * 100.0 * on / all,
+            "A1: at least twice today's share"
+        );
+        assert!(
+            ratios.last().copied().unwrap_or(1.0) <= 1.3,
+            "A2: none over 1.3"
+        );
+        assert!(q(&ratios, 99) <= 1.25, "A2: 99 in 100 within 1.25");
+    }
     // The walk each ask makes under an arm and a bound: the graph's when taken, else today's.
     let chosen = |arm: usize, bound: f64| -> Vec<(&[P], f64, f64, bool)> {
         asks.iter()

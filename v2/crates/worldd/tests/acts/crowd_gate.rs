@@ -2338,3 +2338,59 @@ fn place_classes_after_a_building_moves() {
         .to_json();
     assert_eq!(fact.to_json().to_json(), fresh, "as a start would judge it");
 }
+
+/// #6525: a walk across the commons from its north-west corner to the south lawn, served, by a body of each class. It
+/// goes by the west footpath, through points on the way (legs with no link); the ladder takes a point passed as a leg
+/// done, so each walk arrives (before, each was ended `goal-unreachable` some 20 s in, measured from the first point).
+#[test]
+#[ignore = "needs Eden's facts"]
+fn a_walk_across_the_commons_by_the_footpath_arrives() {
+    let e = eden();
+    for k in [0usize, 5, 10] {
+        let s = serve_eden(&e, 11, 0, "commons");
+        let mut tx = Sender {
+            s: &s,
+            seq: vec![0; 11],
+            orders: Vec::new(),
+        };
+        let a = Vec3::new(-23_000_000, 0, -22_000_000);
+        let b = Vec3::new(-16_000_000, 0, 62_000_000);
+        tx.send(
+            1,
+            k,
+            Verb::Walk,
+            "start".into(),
+            Some(s.ground),
+            point(a),
+            None,
+        );
+        for t in 1..=1_200 {
+            run_to(&s.run, t);
+            tx.read(t);
+        }
+        tx.send(
+            1_201,
+            k,
+            Verb::Walk,
+            "lawn".into(),
+            Some(s.ground),
+            point(b),
+            None,
+        );
+        for t in 1_201..=3_200 {
+            run_to(&s.run, t);
+            tx.read(t);
+        }
+        let answered: Vec<_> = tx.orders.drain(..).map(|o| (o.place, o.answered)).collect();
+        drop(tx);
+        s.run.world.stop();
+        for (place, answered) in answered {
+            let class = class_of(k).name();
+            println!("{class} body {k}: {place} answered {answered:?}");
+            assert!(
+                matches!(answered, Some((_, Ok(())))),
+                "{class} body to {place}: {answered:?}"
+            );
+        }
+    }
+}
