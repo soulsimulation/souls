@@ -419,7 +419,7 @@ export class V2Creator {
       // soul.game), so the gateway's word on the agent comes one round trip after the token, not after five
       const sock = BoxSocket.early(place.gateway, asked, renew);
       const g = await asked;
-      const own = creatorGrant(g.owned);
+      const w = await this.who(), own = creatorGrant(g.owned, w.creator ? w.grant : null);   // #8069: this world's grant
       if (!own) { sock.stop(); throw new Error('You are not this world\'s creator.'); }
       self.attach(new MailBox(), sock, own);
     });
@@ -449,8 +449,12 @@ export const prayerRefusal = (name: string) => ({
 } as Record<string, string>)[name] ?? (name === CLOSED ? refusalText(CLOSED) : `Refused: ${name}`);
 
 /** The creator's grant among a view token's grants (directoryd `view.rs`: `creator-<scope hex>-<counter>`): the box the
- *  creator's agent reads (gatewayd `mailbox.rs`: a Soul's, or a world's creator's). */
-export const creatorGrant = (owned: readonly { grant: string }[]): string | null => owned.find((o) => /^creator-[0-9a-f]{32}-\d+$/.test(o.grant))?.grant ?? null;
+ *  creator's agent reads (gatewayd `mailbox.rs`: a Soul's, or a world's creator's). With `world`, this page's world's
+ *  grant as its gateway's exchange named it (`who`), that grant alone, if the view holds it: an account can hold several
+ *  creator grants, and the first may be another world's (#8069). Without it, any creator grant (`mayCreate`'s check). */
+export const creatorGrant = (owned: readonly { grant: string }[], world?: string | null): string | null => world === undefined
+  ? owned.find((o) => /^creator-[0-9a-f]{32}-\d+$/.test(o.grant))?.grant ?? null
+  : owned.some((o) => o.grant === world) ? world : null;
 
 /** The old command log's ticket for the box's newest message (god-store.ts `Ticket`). */
 export function ticketOf(inbox: AgentInbox): { id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt: number; reply?: string; outcome?: 'done' | 'failed' | 'withdrawn' } | null {
