@@ -17,10 +17,10 @@ active release head; lanes and the repo steward don't deploy.
 
 ## When to release
 
-Release on demand: whenever main holds something a person would see or use and no release is running. The target
-is main to live in under an hour. Batch what is ready, but never hold finished work for a later slot. There is no
-daily slot or nightly gate: the release's own checks and the look on the real address are the gate. With zero users,
-a restarted world costs nothing; a release that breaks a core path is switched back and fixed the same hour. See
+Releases go in the trains that the plan ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) names,
+plus critical fixes: a core path broken live ships its proven fix at once. At most two releases a day. The release's
+own checks and the look on the real address are the gate; a release that breaks a core path is switched back and
+fixed the same hour. What a train must show on soul.game is the list of boxes on its proof issue. See
 [release cadence](process/development-coordinator.md#release-cadence).
 
 ## Current production topology
