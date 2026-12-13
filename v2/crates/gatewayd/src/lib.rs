@@ -147,8 +147,9 @@ pub struct Gateway {
     pub mailbox: std::sync::OnceLock<mailbox::Mailbox>,
     /// The sockets' calls to that mailbox in flight, at most [`mailbox::GATEWAY_CALLS`], and the frames refused (#6585).
     pub mailbox_calls: mailbox::Calls,
-    /// Woken when a page's message was put (#7156): the open messages are read at once, not at the next [`mailbox::POLL`].
-    pub mailbox_put: tokio::sync::Notify,
+    /// Woken when a page's message was put (#7156) and when a socket signs in: the open messages are read at once, not
+    /// at the next [`mailbox::POLL`].
+    pub mailbox_wake: tokio::sync::Notify,
     /// The world's creator and the directory that checks sessions (`--creator`), set once at start; off if unset.
     pub exchange: std::sync::OnceLock<creator::Exchange>,
     /// The world's kind entries for its clients (`--entries`, #3760); unset, `GET /v2/entries` answers 404.
@@ -444,7 +445,7 @@ impl Gateway {
             view_key: std::sync::OnceLock::new(),
             mailbox: std::sync::OnceLock::new(),
             mailbox_calls: mailbox::Calls::default(),
-            mailbox_put: tokio::sync::Notify::new(),
+            mailbox_wake: tokio::sync::Notify::new(),
             exchange: std::sync::OnceLock::new(),
             entries: std::sync::OnceLock::new(),
             helpers: Mutex::new(BTreeMap::new()),
@@ -526,6 +527,9 @@ impl Gateway {
         }
         let newest = if shared(grant) { 0 } else { held.newest };
         self.agents_changed(&mut hub);
+        // The open messages are read now for the socket signed in, not at the next poll (none is made while no socket
+        // is signed in).
+        self.mailbox_wake.notify_one();
         let held = hub.held(grant.key());
         let (outcome, replay) = match cursor {
             None => (resume::STARTED, Vec::new()),
