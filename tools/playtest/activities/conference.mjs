@@ -21,9 +21,9 @@ import { shortened } from './programme.mjs';
 /** Who asks for which role in each part, by the part's place in the file (null: a plain join), and the body it wears:
  *  medium presets, which the classroom's chairs have room for (a giant one finds nowhere to stand by them). */
 export const CAST = [
-  { name: 'Ama', body: 'verdelis', roles: ['speaker', null, 'speaker', null] },
+  { name: 'Ama', body: 'pip', roles: ['speaker', null, 'speaker', null] },
   { name: 'Bea', body: 'ada', roles: [null, 'speaker', 'speaker', null] },
-  { name: 'Cai', body: 'pip', roles: [null, null, 'moderator', null] },
+  { name: 'Cai', body: 'verdelis', roles: [null, null, 'moderator', 'cook'] },
   { name: 'Dov', body: 'kweku', roles: [null, null, null, null], asks: 0 },
   { name: 'Eli', body: 'ghost', roles: [null, null, null, null] },
 ];
@@ -101,7 +101,7 @@ async function main() {
     const actAt = async (me, k, ...words) => {
       for (let i = 0; ; i++) {
         const r = await doIt(me, k, 'act', ...words, '--wait');
-        if (r.code !== 'thing-reserved' || i >= 9) return r;
+        if (r.code !== 'thing-reserved' || i >= 19) return r;
         await sleep(2000);
       }
     };
@@ -131,7 +131,7 @@ async function main() {
       while (partNow() === k && Date.now() < end) await sleep(500);
     };
     const ask = async (me, k) => {
-      const { a: at } = await doIt(me, k, 'find', 'question', 'stand');
+      const { a: at } = await doIt(me, k, 'find', 'conference', 'question');
       const stand = [...(at.found ?? []), ...(at.near ?? [])].find((f) => f.kind === 'eden:conference_question');
       if (!stand) return did(k, `${me.name} finds no question stand`);
       said.stand = stand.id;
@@ -170,6 +170,8 @@ async function main() {
         const k = partNow();
         me.seat.scenario = programme.parts[k].title;
         const role = me.roles[k];
+        // a talk that ends stands its audience up and out of it: a seat that is up on its feet joins again
+        if (me.in && /^standing/.test((await doIt(me, k, 'look')).a.doing ?? '')) Object.assign(me, { in: null, asked: null, as: null, toGo: null });
         const { a: on } = await doIt(me, k, 'whatson');
         for (const words of moveFor(me, on.next, role)) {
           let { a, code } = await doIt(me, k, ...words);
