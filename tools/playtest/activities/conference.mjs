@@ -39,7 +39,7 @@ const TALK = [['We build so that the next person can change it.', 'And I build s
 const CAMERAS = {
   'talk-back': { from: [42, 6, 1.5], at: [43.5, 1, -12], fov: 62 }, 'talk-speaker': { from: [44.3, 2.7, -8.8], at: [47.2, 1.7, -16], fov: 55 },
   'talk-audience': { from: [44.5, 3.4, -17.2], at: [42, 0.6, -7.5], fov: 72 },
-  'panel-front': { from: [-8.4, 2.3, -13.4], at: [-10, 0.8, -8.5], fov: 52 }, 'panel-side': { from: [-3.2, 2.7, -11.4], at: [-11, 0.5, -10.9], fov: 62 }, 'panel-audience': { from: [-5.2, 3, -4.6], at: [-11, 0.6, -12.5], fov: 62 },
+  'panel-front': { from: [-12.4, 2.3, -13.4], at: [-14, 0.8, -8.5], fov: 52 }, 'panel-side': { from: [-7.2, 2.9, -9.6], at: [-13.6, 0.4, -11.2], fov: 62 }, 'panel-audience': { from: [-10.2, 3, -4.6], at: [-14, 0.6, -12.5], fov: 62 },
 };
 /** When in a part the stills are taken (share of the part). */
 const STILLS_AT = [0.45, 0.65, 0.85];
@@ -119,7 +119,9 @@ async function main() {
       said[`open-${k}`] = true;
       for (const until = Date.now() + 0.25 * partMs; CAST.some((c) => c.asks === k) && !said[`asked-${k}`] && Date.now() < until;) await sleep(1000);
       if (said[`asked-${k}`]) {
-        const { a } = await doIt(me, k, 'inspect', said.stand);
+        // the stand as this seat's client holds it can be a moment behind the asker's receipt
+        let { a } = await doIt(me, k, 'inspect', said.stand);
+        for (let i = 0; !a.state?.words && i < 8; i++) { await sleep(1000); ({ a } = await doIt(me, k, 'inspect', said.stand)); }
         const { code } = await doIt(me, k, 'say', ANSWER);
         did(k, `${me.name} reads "${a.state?.words ?? '(no words)'}" at the stand and answers: ${code ?? 'said'}`);
         said[`answered-${k}`] = !code;
