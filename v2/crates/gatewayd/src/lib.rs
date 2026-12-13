@@ -607,6 +607,14 @@ impl Gateway {
         self.agents_changed(&mut hub);
     }
 
+    /// Whether any grant holds an open socket here now: the mailbox is read only then ([`mailbox::run`]).
+    pub fn agents_signed_in(&self) -> bool {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        hub.grants
+            .values()
+            .any(|h| h.sessions.values().any(|l| !l.frames.is_closed()))
+    }
+
     fn agents_changed(&self, hub: &mut Hub) {
         let Some(tell) = self.agents.get() else {
             return;
