@@ -66,7 +66,7 @@
 // the issue opened by the first message; GH_TOKEN and GITHUB_REPOSITORY from the environment). An issue is public, so
 // that sink is `public`: a run names each world as publicNames() does (`--world-list`), and every message it sends
 // loses world ids, addresses and absolute paths (publicText(), scrubAddresses()).
-import { isMain } from '../../../../tools/lib/is-main.mjs';
+import { isMain } from '../is-main.mjs';   // the ops folder's copy: the release installs this file too, for beat.mjs's sinks
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { KEPT_LINES, STARTS_WINDOW_MS } from './look.mjs';
 import { money } from '../cost/cost.mjs';
@@ -290,8 +290,8 @@ export function transitions(prev, seen, instances, now) {
   return { down, up, checks };
 }
 
-const span = (ms) => { const m = Math.round(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
-const when = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+export const span = (ms) => { const m = Math.round(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+export const when = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 
 /** The watcher's own silence (#6527): silence is never health. A gap over SILENT_MS since the last run is told by the
  *  next run (`gaps`, kept until delivered), and the daily line says how the watcher ran since the last one (`runs`:
