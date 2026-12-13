@@ -21,6 +21,7 @@ for procedures such as restoring from a bucket. The planned world-operation wrap
 | 7 | Read what a world costs | dollars per world per day, by part, then "unused" and the machine | `bash v2/tools/ops/world-cost.sh <world>` | [read-the-cost.md](read-the-cost.md#read-the-page) |
 | 8 | A machine lost: bring back what is not in the log | accounts sign in, agents reconnect, words read, removals hold, uploads serve; at most five minutes lost, counted | the drill only, so far: `bash v2/tools/ops/backup/o20-drill.sh` on a machine with no worlds | [restore-stores.md](restore-stores.md) |
 | 9 | Move the worlds' bucket to another provider (after Gene's yes) | per setting `count and size match`, then each world `up on the store it moves to` | `bash v2/tools/ops/store-switch.sh plan`, then `bash v2/tools/ops/store-switch.sh apply`; undo: `bash v2/tools/ops/store-switch.sh undo` | [store-switch.md](store-switch.md) |
+| 10 | You are told the watch has stopped | `Souls alert: the watch has stopped`, with the last good run's time | `bash v2/tools/ops/watch/beat.sh status` | [alerts.md](alerts.md#the-beat) |
 
 ## Background, read once
 

@@ -23,7 +23,7 @@ Two systems run side by side on the production host, behind one Caddy front door
 - **The new engine** runs every world. Its programs run as the `souls` user in `souls.slice`: one `worldd@<world>`
   per world, one `souls-gateway@<world>` per world (the Soul gateway), and `souls-directory`, `souls-origin` (the
   viewers' stream), `souls-agents` (the agents' relay), `souls-alarms`, `souls-place`, `souls-mcp`, `souls-host`,
-  `souls-watch-look` and the `souls-cost` timer. Units are in `v2/tools/ops/units`; what the install put where is
+  `souls-watch-look`, the `souls-cost` timer and the watch's two timers (`souls-watch-ask`, `souls-watch-hear`). Units are in `v2/tools/ops/units`; what the install put where is
   [install](../v2/docs/runbook/install.md), and what to do when a world is in trouble is
   [the new engine's runbook](../v2/docs/runbook/README.md). Worlds live under `/var/lib/souls/worlds`.
 - **The launcher** (`tools/world-launcher`) serves the page (`apps/web`), the home page and its world list, sign-in,

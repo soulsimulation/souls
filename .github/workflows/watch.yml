@@ -24,6 +24,10 @@
 # The scheduled run posts one daily message at its first run on or after 07:00 UTC (#6527): its log says `"daily":1`.
 # A run more than 30 min after the last one says so first (one message, and `"silent_min"` in its log): the schedule is
 # GitHub's, and GitHub drops scheduled runs when it is busy.
+# GitHub keeps that schedule about twice a day, so a timer on the world machine asks for a run every five minutes (#8104,
+# v2/tools/ops/watch/beat.mjs, the runbook's "The beat"). Each good run ends by having the look write down the time, which
+# that machine and any other can read (`GET /ops/watch?last`). When there is none for 15 minutes the machine asks for a run
+# in mode `silent`, and in mode `back` when they return (`since`: the last good run): each sends that one message, nothing else.
 # `facts`, `restarts` and `daily` send nothing and change nothing; a world is named by its slug only when the public world list
 # has it, any other is `unlisted-<n>`.
 #
@@ -41,20 +45,21 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: watch (as scheduled), test (one test message), facts (the look's numbers), restarts (since a time), daily (the day's table)
+        description: watch (as scheduled), test (one test message), facts (the look's numbers), restarts (since a time), daily (the day's table), silent and back (the machine's timer tells that no run succeeded since a time, and that one did again)
         type: choice
-        options: [watch, test, facts, restarts, daily]
+        options: [watch, test, facts, restarts, daily, silent, back]
         default: watch
       since:
-        description: For restarts, an ISO time (2026-12-01T00:00:00Z)
+        description: For restarts, silent and back, an ISO time (2026-12-01T00:00:00Z)
         type: string
         default: ''
 permissions:
   contents: read
   actions: write
   issues: write
+# `silent` and `back` have their own line: a newer waiting run replaces an older one, and these are said once.
 concurrency:
-  group: watch
+  group: ${{ contains(fromJSON('["silent","back"]'), inputs.mode) && 'watch-beat' || 'watch' }}
   cancel-in-progress: false
 jobs:
   watch:
@@ -76,7 +81,7 @@ jobs:
             tools/lib
       # WATCH_TOKEN reaches the later steps only through $GITHUB_ENV, masked; no step below names it.
       - name: The look's token
-        if: env.MODE != 'test'
+        if: env.MODE != 'test' && env.MODE != 'silent' && env.MODE != 'back'
         env:
           WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -91,7 +96,7 @@ jobs:
         run: |
           if [ -n "$WATCH_DISCORD_WEBHOOK" ]; then sink=discord-webhook; else sink=github-issue; fi
           echo "sink=$sink" >> "$GITHUB_OUTPUT"
-          if [ "$MODE" != test ] && [ -z "${WATCH_TOKEN:-}" ]; then
+          if [[ "$MODE" != @(test|silent|back) ]] && [ -z "${WATCH_TOKEN:-}" ]; then
             echo "watcher: not configured"
             echo "watcher: not configured (no look token: neither the repository secret WATCH_TOKEN nor the host's watch env file)" >> "$GITHUB_STEP_SUMMARY"
             echo "ok=false" >> "$GITHUB_OUTPUT"
@@ -126,6 +131,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/state.json
           key: watch-state-${{ github.run_id }}
+      - name: Record the success
+        if: steps.watch.outcome == 'success'
+        run: node v2/tools/ops/watch/beat.mjs record --instances "$INSTANCES"
       - name: Delete the older states
         if: steps.watch.outcome == 'success'
         env:
@@ -143,6 +151,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SINK: ${{ steps.cfg.outputs.sink }}
         run: node v2/tools/ops/watch/watch.mjs --test --sink "$SINK"
+      - name: The beat's message
+        if: steps.cfg.outputs.ok == 'true' && (env.MODE == 'silent' || env.MODE == 'back')
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          SINK: ${{ steps.cfg.outputs.sink }}
+          SINCE: ${{ inputs.since }}
+        run: node v2/tools/ops/watch/beat.mjs tell --mode "$MODE" --since "$SINCE" --sink "$SINK"
       - name: Facts
         if: steps.cfg.outputs.ok == 'true' && env.MODE == 'facts'
         shell: bash # -o pipefail: the table is in the log too, and a failed look still fails the step
