@@ -1,6 +1,7 @@
 // What the person does and what they expect to SEE: the first-day playbook's steps 1-8 (.claude/skills/first-day/SKILL.md)
 // and the explore phase, plain requests a newcomer makes in Eden. Places are Eden's (worlds/templates/eden-2026.json),
-// in metres on the ground (x, z), for the explicit "it went there" check; the vision judge decides by eye.
+// in metres on the ground (x, z), for the explicit "it went there" check; the vision judge decides by eye. `simple`: one
+// sit, one walk to a named place or one say (the scorecard's commands per simple errand, #8121).
 
 export const PLAYBOOK = [
   { id: 'S1', title: 'Home page', expect: 'The home page explains what Souls is and shows Eden (a picture or a link to enter it).', limitSec: 10, severity: 'blocker' },
@@ -13,12 +14,12 @@ export const PLAYBOOK = [
   { id: 'S6b', title: 'Soul link in a new tab', expect: 'Opening the Soul\'s #soul/<id> link in a new tab puts the camera on that Soul with its card open.', limitSec: 15, severity: 'major' },
   // #8054: a Soul arrives in the quad beside the fountain, so a walk there moves it 0.6 m: S7a asks for the one of two
   // named places farther from where the Soul stands (`farPlace`)
-  { id: 'S7a', title: 'Walk to a named place', places: [
+  { id: 'S7a', simple: true, title: 'Walk to a named place', places: [
     { title: 'Walk to the fountain', ask: 'Walk to the fountain.', expect: 'The Soul walks over to the stone fountain and stands beside it.', near: [-12, -97] },
     { title: 'Walk to the campfire', ask: 'Walk to the campfire.', expect: 'The Soul walks over to the campfire and stands beside it.', near: [24, -7] },
   ], checks: ['moved', 'near'], limitSec: 15, severity: 'major' },
-  { id: 'S7b', title: 'Say hello', ask: 'Say hello to whoever is near.', expect: 'Words such as "hello" appear in a speech bubble above the Soul.', checks: ['spoke'], limitSec: 15, severity: 'major' },
-  { id: 'S7c', title: 'Sit on a bench', ask: 'Sit on a bench.', expect: 'The Soul is sitting on a bench (seated posture, on the seat, not standing or floating).', checks: ['seated'], limitSec: 15, severity: 'major' },
+  { id: 'S7b', simple: true, title: 'Say hello', ask: 'Say hello to whoever is near.', expect: 'Words such as "hello" appear in a speech bubble above the Soul.', checks: ['spoke'], limitSec: 15, severity: 'major' },
+  { id: 'S7c', simple: true, title: 'Sit on a bench', ask: 'Sit on a bench.', expect: 'The Soul is sitting on a bench (seated posture, on the seat, not standing or floating).', checks: ['seated'], limitSec: 15, severity: 'major' },
   { id: 'S8', title: 'Reload and come back', expect: 'After a reload the Soul is still yours, still named, and still where it was.', limitSec: 20, severity: 'blocker' },
   // the World path (#6411): a person who makes a world; no Soul in it
   { id: 'W1', title: 'New world', expect: 'From the home page, + New world makes a world and opens it: a 3D world is drawn and the time pill says Live.', limitSec: 180, severity: 'major' },
@@ -27,16 +28,16 @@ export const PLAYBOOK = [
 ];
 
 export const EXPLORE = [
-  { id: 'E1', ask: 'Walk to the fountain.', expect: 'The Soul walks to the stone fountain in the campus quad and stands next to it, facing it.', near: [-12, -97], checks: ['moved', 'near', 'facing'] },
-  { id: 'E2', ask: 'Go to the fire and sit by it.', expect: 'The Soul walks to the campfire and sits on a bench or log beside it.', near: [24, -7], checks: ['moved', 'near', 'seated'] },
+  { id: 'E1', simple: true, ask: 'Walk to the fountain.', expect: 'The Soul walks to the stone fountain in the campus quad and stands next to it, facing it.', near: [-12, -97], checks: ['moved', 'near', 'facing'] },
+  { id: 'E2', simple: true, ask: 'Go to the fire and sit by it.', expect: 'The Soul walks to the campfire and sits on a bench or log beside it.', near: [24, -7], checks: ['moved', 'near', 'seated'] },
   { id: 'E3', ask: 'Light the campfire, wait until it burns, then put it out.', expect: 'Flames appear, then go out.', near: [24, -7], checks: ['near'] },
   // the balloon flies for minutes after the agent's reply: E4 and the ask after it wait up to 5 min for it to settle
   { id: 'E4', ask: 'Ride a hot air balloon.', expect: 'The Soul gets into a hot air balloon basket and the balloon rises with it.', checks: ['moved', 'rose'], settleSec: 300 },
   { id: 'E5', ask: 'Take a book and read it.', expect: 'The Soul holds a book in its hand and reads it (looking at the open book).', checks: ['held'] },
-  { id: 'E6', ask: 'Sit in an armchair.', expect: 'The Soul is sitting in an armchair (seated, in the chair).', checks: ['moved', 'seated'] },
+  { id: 'E6', simple: true, ask: 'Sit in an armchair.', expect: 'The Soul is sitting in an armchair (seated, in the chair).', checks: ['moved', 'seated'] },
   { id: 'E7', ask: 'Dance for a minute.', expect: 'The Soul dances (moving its body to a rhythm) and keeps dancing for about a minute.', checks: ['activity'], watchSec: 70 },
   { id: 'E8', ask: 'Exercise.', expect: 'The Soul exercises: at the outdoor gym (pull-up bar, dumbbells, mat) or doing a visible workout.', checks: ['activity'] },
-  { id: 'E9', ask: 'Say hello to someone.', expect: 'The Soul greets another Soul nearby: a speech bubble with a greeting, ideally facing them.', checks: ['spoke'] },
+  { id: 'E9', simple: true, ask: 'Say hello to someone.', expect: 'The Soul greets another Soul nearby: a speech bubble with a greeting, ideally facing them.', checks: ['spoke'] },
   { id: 'E10', ask: 'Go explore the town.', expect: 'The Soul walks off through the town, clearly a long way from where it started.', checks: ['moved', 'far'] },
   { id: 'E11', ask: 'Look around a building.', expect: 'The Soul walks to a building and goes inside or around it.', checks: ['moved'] },
 ];

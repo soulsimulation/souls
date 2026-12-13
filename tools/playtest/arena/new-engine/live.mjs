@@ -56,12 +56,19 @@ export const kickoffText = (name) => `Your Soul ${name} lives in this folder; it
 /** An owner's message as `listen --follow` prints it, handed over as a finished background task's output. */
 export const messageText = (m) => `[background task] node ${COMMAND} ${COMMAND === 'soul.mjs' ? 'next' : 'listen --follow'} printed:\n${JSON.stringify({ kind: 'owner-message', id: m.id, text: m.text })}`;
 
-/** The commands that write: to the world (an act, words, a touch, a give, a calendar entry) or to the owner (`ack`). */
-const WRITES = new Set(['act', 'say', 'shout', 'whisper', 'converse', 'together', 'give', 'set-down', 'stop', 'pray', 'now', 'ack']);
+/** The commands that write: to the world (an act, words, a touch, a give, a join, a plan, a calendar entry) or to the
+ *  owner (`ack`). */
+const WRITES = new Set(['act', 'say', 'shout', 'whisper', 'converse', 'together', 'give', 'set-down', 'stop', 'pray', 'now', 'ack',
+  'join', 'leave', 'walk', 'follow', 'lie', 'wear', 'carry', 'part', 'first']);
+/** The same words asking only to be told: `together kinds`, `carry list`, `first --why`. */
+const READS = { converse: ['list'], together: ['kinds'], give: ['kinds'], carry: ['list'], part: ['list'], first: ['--why'] };
 export function isIntent(words) {
   const [w0, w1] = words;
-  if (WRITES.has(w0)) return !(w0 === 'converse' && ['list'].includes(w1));
+  if (WRITES.has(w0)) return !READS[w0]?.includes(w1 ?? (w0 === 'converse' ? 'list' : undefined));
   if (w0 === 'calendar') return ['add', 'interest', 'not-coming'].includes(w1);
+  if (w0 === 'plan') return w1 !== undefined && !['list', 'go', 'stop'].includes(w1);
+  if (w0 === 'object') return words[2] !== undefined && !words[2].startsWith('--');
+  if (w0 === 'look') return w1 === 'set';
   return false;
 }
 /** How one intent ended: `done` (the world's end), `sent` (taken, not waited for), or `refused` with its cause. */
