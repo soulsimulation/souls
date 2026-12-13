@@ -94,7 +94,7 @@ an agent changing this repository, read [AGENTS.md](AGENTS.md) first. Questions 
 [Discussions](https://github.com/soulsimulation/soulsimulation/discussions); security reports go through
 [SECURITY.md](SECURITY.md).
 
-Souls is pre-beta. It changes every day, and things break: [the changelog](CHANGELOG.md) says what changed.
+Souls is in alpha. It changes every day, and things break: [the changelog](CHANGELOG.md) says what changed.
 
 ## Licence
 
