@@ -4,6 +4,7 @@ import {gameContact,type RecordedGame} from './recorded-games.ts';
 import {rowingStroke} from './rowing-motion.ts';
 import {seesawAngle, swingAngle} from './play-motion.ts';
 import {storytellingPose} from './storytelling-pose.ts';
+import {WORLD_BEAT} from './clip-library.ts';
 import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
 // Body activities (ACTIVITIES-v1, Core `mars:pose_v1`) as a cosmetic, random-access renderer layer: hand goals
 // relative to each shoulder, whole-body layouts (sitting on the ground, lying on the back), procedural cycles for
@@ -63,7 +64,7 @@ export function pressWeight(p: FormPress, seconds: number): number {
   return p.cut !== undefined && t >= p.cut ? at(p.cut)*(1-ease((t-p.cut)/(p.end-p.contact))) : at(t);
 }
 
-export type FrameOpts = { groundSeat?: boolean; since?: number; gap?: number;instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
+export type FrameOpts = { /** #8127: drawn over a library clip, which keeps the legs and the torso: only the arms. */ overClip?: boolean; groundSeat?: boolean; since?: number; gap?: number;instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
   /** Entry 36: whom a singer sings along with (her voice and the head/breath motion follow its sung notes), and, after
    *  her singing ended, the seconds since (the hand lets go of the mic and the pose eases out). */
   accompanist?: Accompanist | null; released?: number; priorAge?:number;
@@ -187,8 +188,15 @@ function keyed(f: ActivityFrame, d: KeyedDrawing, since: number): ActivityFrame 
   return f;
 }
 
+/** #8127: how much faster a member of an activity does a rhythmic pose than a body alone, so that its cycle is a whole
+ *  number of the world's beats (0.5 s): a dance's 4, a jumping jack's 2, a jump's 4, a clap's 1. */
+const ON_BEAT: Readonly<Record<string, number>> = { dance: 1 / 0.95, 'jumping-jacks': 1 / 1.15, jump: 1 / 0.9, clap: 2 / 2.2 };
+/** #8127: the styles dancers on one beat are spread over, by body: 0 the dance clip's own arms, 1 arms high, 2 arms low. */
+export const danceStyle = (id: string): 0 | 1 | 2 => Math.floor(idPhase(id) * 3) as 0 | 1 | 2;
+
+/** `id`: whose phase the pose has; WORLD_BEAT for a member of an activity (`opts.actorId` is then the body). */
 export function activityFrame(activity: string, base: string, seconds: number, id: string, opts: FrameOpts = {}): ActivityFrame | null {
-  const ph = idPhase(id), t = seconds + ph * 7, seated = base === 'sit' || base === 'sit-ground';
+  const inStep = id === WORLD_BEAT, ph = inStep ? 0 : idPhase(id), t = inStep ? seconds * (ON_BEAT[activity] ?? 1) : seconds + ph * 7, seated = base === 'sit' || base === 'sit-ground';
   const gap = Math.max(0.3, Math.min(1.6, opts.gap ?? GAP[activity] ?? 0.9)), mid = gap / 2;
   const since = opts.since ?? ((seconds + ph * 7) % 5), env = (a: number, b: number) => S(Math.max(0, Math.min(1, since / a))) * (1 - S(Math.min(1, Math.max(0, since - b) / 0.5)));
   const f: ActivityFrame = { hands: null, feetOut: 0, hop: 0, lean: 0, side: 0, lying: null, look: 0 };
@@ -368,7 +376,10 @@ export function activityFrame(activity: string, base: string, seconds: number, i
       f.hands = [[0.02, 0.05, 0.62], [0.02, 0.05, 0.62]]; f.side = 0.28 * k; return f; }
     case 'yoga': { const k = S(Math.min(1, tri(t * 0.12) * 1.6));
       f.hands = [[0.12, -0.12, -0.3 + 0.9 * k], [0.12, -0.12, -0.3 + 0.9 * k]]; f.feetOut = 0.18 * (1 - k) + 0.02; return f; }
-    case 'dance': { const b = Math.sin(t * Math.PI * 2 * 0.95), c = Math.cos(t * Math.PI * 0.95), style = Math.floor(ph * 3);
+    case 'dance': { const b = Math.sin(t * Math.PI * 2 * 0.95), c = Math.cos(t * Math.PI * 0.95), style = danceStyle(opts.actorId ?? id);
+      if (opts.overClip) { const k = S(Math.min(1, since / 0.4)), up = style === 1; f.handW = [k, k];
+        f.hands = up ? [[0.12, 0.22 + 0.12 * c, 0.42 + 0.12 * b], [0.12, 0.22 - 0.12 * c, 0.42 + 0.12 * b]] : [[0.3, 0.06 + 0.1 * c, -0.22 + 0.14 * b], [0.3, 0.06 - 0.1 * c, -0.22 - 0.14 * b]];
+        return f; }
       const hi = style === 0 ? 0.35 : style === 1 ? 0.05 : 0.2;
       f.hands = [[0.2, 0.2 + 0.1 * c, hi * 0.6 + 0.25 * b], [0.2, 0.2 - 0.1 * c, hi * 0.6 - 0.25 * b]];
       f.hop = 0.035 * Math.abs(b); f.side = 0.12 * c; f.feetOut = 0.12; return f; }
