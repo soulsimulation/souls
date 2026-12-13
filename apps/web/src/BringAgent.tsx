@@ -5,6 +5,7 @@ import {agentOnboarding,soulNameOk,SOUL_NAME_MAX} from './auth-ui.ts';
 import {windowCode} from './god-ui/join-api.ts';
 import './BringAgent.css';
 import {copyText,manualCopyHint} from './clipboard.ts';
+import {countEvent} from './visitor-counts.ts';
 import {CHAT_APP_DOOR,ChatAppDoor} from './ChatAppDoor.tsx';
 const NEW_SOUL_ICON=<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.75" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>;
 /** VF3: the "New Soul" button (top right of the Eden viewer) and its "Bring a new Soul to Eden" dialog. Opens on #join, so the link itself can be shared. */
@@ -42,8 +43,10 @@ export function NewSoulDialog({worldUrl,worldName,code=null,onClose}:{worldUrl:s
  closeRef.current=onClose;
  const {world,instructionsUrl,name,text}=agentOnboarding(worldUrl,worldName,code,soulName);
  const nameRefused=!!soulName.trim()&&!soulNameOk(soulName);
+ // #8161: counted once each time it opens, and each Copy press (fixed names, nothing of the line or the Soul)
+ useEffect(()=>{countEvent('new soul opened');},[]);
  useEffect(()=>{const prior=document.activeElement as HTMLElement|null;modal.current?.querySelector<HTMLButtonElement>('.primary')?.focus();const k=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();closeRef.current();}if(e.key==='Tab'){const nodes=[...modal.current?.querySelectorAll<HTMLElement>('button,a[href],input')??[]];const first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}};addEventListener('keydown',k);return()=>{removeEventListener('keydown',k);if(prior?.isConnected&&prior.getClientRects().length)prior.focus();else document.querySelector<HTMLElement>('.account-avatar,.account-sign-in')?.focus();};},[]);
- const copy=async()=>{if(await copyText(text)){setNote('Copied.');return;}if(prompt.current){const range=document.createRange();range.selectNodeContents(prompt.current);const selection=getSelection();selection?.removeAllRanges();selection?.addRange(range);}setNote(manualCopyHint);};
+ const copy=async()=>{countEvent('agent line copied');if(await copyText(text)){setNote('Copied.');return;}if(prompt.current){const range=document.createRange();range.selectNodeContents(prompt.current);const selection=getSelection();selection?.removeAllRanges();selection?.addRange(range);}setNote(manualCopyHint);};
  return <div className="bring-agent-scrim" role="presentation" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
   <section ref={modal} className="bring-agent" role="dialog" aria-modal="true" aria-labelledby="bring-agent-title" data-new-soul-dialog="1">
    <button type="button" className="bring-agent-close" aria-label="Close" onClick={onClose}>×</button>

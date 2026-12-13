@@ -15,6 +15,8 @@ Counting is cookieless and sends nothing personal.
 | `enter world <slug>` | event, once the arrival card is gone (or the first live frame is drawn) |
 | `soul paired` | event, once per approval of a Soul for an agent |
 | `god connected` | event, when a world's god is approved |
+| `new soul opened` | event, each time the New Soul dialog opens (#8161) |
+| `agent line copied` | event, each press of Copy on the line for an agent: the New Soul dialog's, or the home page's line that points to the for-agents page (#8161) |
 
 A count never carries a query string, a hash fragment, a Soul id, a pairing or window code, or a token. Events have
 fixed names. Each request goes out with `sendBeacon`, falling back to an image with `referrerPolicy = 'no-referrer'`.

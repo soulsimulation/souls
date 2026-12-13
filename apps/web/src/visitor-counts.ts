@@ -3,8 +3,10 @@
 // sends GoatCounter's own count requests (https://<code>.goatcounter.com/count?p=…, what its count.js sends) itself, so
 // the page grows by well under 1 KB and runs no third-party code. Cookieless and nothing personal: a world page counts as
 // /w/<slug> (never a query string, hash, Soul id, code or token), the world list as /, a referrer as its origin only,
-// the screen as its width (GoatCounter's phone/tablet/desktop split). Three events, counts only: "enter world <slug>"
-// (the arrival card went), "soul paired" (a Soul approved for an agent, once per approval), "god connected" (a world's god approved).
+// the screen as its width (GoatCounter's phone/tablet/desktop split). Five events, counts only: "enter world <slug>"
+// (the arrival card went), "soul paired" (a Soul approved for an agent, once per approval), "god connected" (a world's god
+// approved), "new soul opened" (the New Soul dialog opened) and "agent line copied" (Copy pressed on the line for an agent:
+// the New Soul dialog's or the home page's for-agents line; #8161).
 // Off: on local and private hosts (dev, tests, e2e), under automation (navigator.webdriver: every Playwright walk, the
 // release probe, poster, stall and cdn-walk of ship.sh), on ?shot looks, in a browser that set localStorage
 // skipgc=t (GoatCounter's own opt-out), and in a build with SIM_GOATCOUNTER=off (vite.config.ts; a code or a full
@@ -81,7 +83,7 @@ function send(url: string) {
   try { const img = new Image(); img.referrerPolicy = 'no-referrer'; img.src = url; } catch { /* never breaks the page */ }
 }
 
-export type CountedEvent = 'soul paired' | 'god connected';
+export type CountedEvent = 'soul paired' | 'god connected' | 'new soul opened' | 'agent line copied';
 /** Count one event (a fixed name: no ids ever). */
 export function countEvent(name: CountedEvent | `enter world ${string}`) {
   const at = counting(); if (at) send(countUrl(at, { path: name, title: name, width, event: true }));
