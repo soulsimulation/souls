@@ -161,3 +161,34 @@ export function thingIds(page) {
 export function godConnected(page) {
   return page.evaluate(() => { const p = document.querySelector('[data-god-panel]'); return !!p && !p.hasAttribute('data-gateway'); }).catch(() => false);
 }
+
+/** #8054: puts the camera on the things `ids` (W3's placed thing), so the still shows it and not a busy scene: their
+ *  middle, from the world's model (the entity layer's `worldPose`, else the shown take), looked at from about 12 m (more
+ *  for a spread batch) along the camera's current heading, as God Mode's own fly-to does (apps/web/src/god-ui/camera.ts).
+ *  It moves only the person's camera. → {at: [x, y, z], span} or null when no thing of `ids` has a place on the page. */
+export function cameraOnThings(page, ids) {
+  return page.evaluate((ids) => {
+    const e = window.__soulsEntity ?? window.__simEntity;
+    const m = e?.layer?.model, frame = (() => { try { return e?.transportFrame?.()?.entities ?? {}; } catch { return {}; } })();
+    const points = [];
+    for (const id of ids) {
+      let p = null;
+      try { const ent = m?.entities?.get?.(id); if (ent) { const w = m.worldPose(ent); if (Number.isFinite(w?.x)) p = [w.x, w.y, w.z]; } } catch { /* not in the model */ }
+      if (!p && Array.isArray(frame[id]?.p)) p = frame[id].p;
+      if (p) points.push(p);
+    }
+    if (!points.length) return null;
+    const lo = [0, 1, 2].map((k) => Math.min(...points.map((p) => p[k]))), hi = [0, 1, 2].map((k) => Math.max(...points.map((p) => p[k])));
+    const at = [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2), span = Math.max(hi[0] - lo[0], hi[2] - lo[2]);
+    const camera = e?.camera, controls = e?.controls;
+    if (!camera || !controls?.target) return { at, span, moved: false };
+    const dir = camera.position.clone().sub(controls.target);
+    if (dir.lengthSq() < 1e-6) dir.set(-0.6, 0.5, 0.7);
+    dir.normalize();
+    if (dir.y < 0.35) { dir.y = 0.35; dir.normalize(); }
+    controls.target.set(at[0], at[1] + 0.5, at[2]);
+    camera.position.copy(controls.target).addScaledVector(dir, Math.max(12, span * 1.6 + 8));
+    camera.lookAt(controls.target); controls.update?.();
+    return { at, span, moved: true };
+  }, ids).catch(() => null);
+}
