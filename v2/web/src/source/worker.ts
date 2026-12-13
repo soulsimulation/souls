@@ -39,6 +39,8 @@ async function get(url: URL): Promise<Uint8Array | null> {
  *  wait before the second (then twice it before the third); how long such a read may take, then and later. */
 const WORDS_TRIES = 3;
 const WORDS_RETRY_MS = 250;
+/** #7986: a world that has written no part for this long is still: it writes one each half second while anything moves. */
+const STILL_MS = 1000;
 const WORDS_MS = 5000;
 const LATE_MS = 90_000;
 
@@ -130,9 +132,11 @@ async function run(stream: URL) {
   let quiet: number | null = null;
   const words = new Map<string, string>();
   /** #7986: the known nodes that name words the page does not hold (lost, late or hidden), and whether any words have
-   *  come since those were last looked at: a node whose words came is said again with the next part (`filled`). */
+   *  come since those were last looked at: a node whose words came is said again with the next part (`filled`), or at once in a still world. */
   const lacking = new Map<string, string[]>();
   let came = false;
+  /** When a part was last played, by this page's clock. */
+  let playedAt = -Infinity;
   const known = new Map<string, NodeRec>();
   let drawn = new Set<string>();
   const text = new TextDecoder();
@@ -162,7 +166,7 @@ async function run(stream: URL) {
     let b = await first.catch(() => null);
     for (let k = 1; !b && k < tries && !late.failing; k++) {
       await new Promise((resolve) => setTimeout(resolve, WORDS_RETRY_MS * k));
-      b = (await readWords(url, WORDS_MS)) ?? null;
+      b = await readWords(url, WORDS_MS);
     }
     if (!b) late.add(url);
     return b;
@@ -250,6 +254,7 @@ async function run(stream: URL) {
       version = JSON.parse(player.playDeferred(bytes)).version;
       addWords(await wordsFile(path(p, `${n}.text`), said, 1));
       any = true;
+      playedAt = performance.now();
     }
     if (!any) return false;
     player.verify();
@@ -279,6 +284,7 @@ async function run(stream: URL) {
     const played = JSON.parse(n < (p.newest ?? n) ? player.playDeferred(bytes) : player.play(bytes));
     const changed = query(new Map<number, unknown>([[1, 5], [2, version]])) as [IdValue, number][];
     version = played.version;
+    playedAt = performance.now();
     const { nodes, removed } = readChanged(
       changed.map(([id]) => id), key,
       (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
@@ -365,6 +371,12 @@ async function run(stream: URL) {
         }
         if (!(await playOne(ptr))) break;
         if (Number(player.next()) > (ptr.newest ?? -1)) tell();
+      }
+      // #7986: a world that writes no part (none for STILL_MS) has none to say late words with: the page shows the whole
+      // picture again with them, as a baseline does. While parts come a part says them, so nothing in motion is cut.
+      if (came && performance.now() - playedAt >= STILL_MS && Number(player.next()) > (ptr.newest ?? -1)) {
+        const nodes = filled(new Set()).length ? (decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec) : [];
+        if (nodes.length) { resolveWords(nodes); showAll(nodes); }
       }
     } catch (e) { post({ t: 'error', message: String((e as Error)?.stack ?? e) }); }
     finally { busy = false; }

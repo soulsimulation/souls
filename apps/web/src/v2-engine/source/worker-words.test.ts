@@ -51,7 +51,8 @@ export class StreamPlayer {
   snapshot() { const s = globalThis.__snapshot; return typeof s === 'function' ? s(this.last) : s; }
   samples() { return '[]'; }
   events() { return globalThis.__events(this.last); }
-  publicHash() { return ''; }
+  publicHash() { return 'state'; }
+  cross() { this.n = 0; }
   free() {}
 }
 `);
@@ -207,21 +208,21 @@ test('a part words read refused once is read again before its part is shown', as
 
 // #7986, the reader's half: a part's words file holds only the words new to a reader, so the page must get each one it
 // needs, but never wait for one or go back for one. A stand-in stream whose words reads answer as each test says.
-type Answer = Uint8Array | 'cut' | number;
+type Answer = Uint8Array | 'cut' | 'down' | number;
 const enc = (rows: [unknown, string][]) => encode(rows.map(([ref, w]) => [ref, new TextEncoder().encode(w)]));
 /** A 200 whose body breaks off after its first bytes. */
 const cutBody = () => { let sent = false; return new Response(new ReadableStream({ pull(c) { if (sent) c.error(new TypeError('terminated')); else { sent = true; c.enqueue(new Uint8Array([0x81])); } } })); };
 let streams = 0;
 
 /** Plays a stream whose Soul has the name `nameAt(part)` and changes in the parts `changes` says. `textOf` answers
- *  `<n>.text` and `baseline.text` (n = -1) at its `ask`th read. `run` moves the stream on and looks at what was posted. */
+ *  `<n>.text`, `baseline.text` (n = -1) and that of the generation it crosses to (n = -2) at its `ask`th read. `run` moves the stream on and looks at what was posted. */
 async function stream(o: {
-  first: number; nameAt: (n: number) => unknown; changes: (n: number) => boolean; textOf: (n: number, ask: number) => Answer;
-}, run: (s: { parts: PartRec[]; errors: string[]; shown: () => string | null | undefined; snapshots: () => number; newest: (n: number) => void;
+  first: number | null; nameAt: (n: number) => unknown; changes: (n: number) => boolean; textOf: (n: number, ask: number) => Answer;
+}, run: (s: { parts: PartRec[]; errors: string[]; shown: () => string | null | undefined; snapshots: () => number; newest: (n: number) => void; cross: () => void;
   until: (what: () => boolean, ms?: number) => Promise<boolean>; asks: Map<number, number>; }) => Promise<void>) {
   const g = globalThis as unknown as Record<string, unknown>;
   const node = (n: number) => new Map<number, unknown>([[1, SOUL], [2, 'body'], [6, new Map([[30, new Map([[21, o.nameAt(n)]])]])]]);
-  let newest = o.first, snapshots = 0, shown: string | null | undefined;
+  let newest = o.first, crossed = false, snapshots = 0, shown: string | null | undefined;
   g.__query = (q: Uint8Array, last: number) => {
     const m = decode(q, { useMaps: true }) as Map<number, unknown>;
     if (m.get(1) === 5) return encode(o.changes(last) ? [[SOUL, 0]] : []);
@@ -231,13 +232,18 @@ async function stream(o: {
   g.__snapshot = (last: number) => encode([node(last)]);
   g.__events = () => encode([]);
   const baseline = encode(new Map([[3, new Map([[1, 0]])], [99, new Map([[1, ++streams]])]]));
-  const generation = createHash('sha256').update(baseline).digest('hex');
-  const pointer = () => JSON.stringify({ newest, newestTo: (newest + 1) * PERIOD_US, period: PERIOD_US, anchorWorld: (newest + 1) * PERIOD_US, anchorWallMs: Date.now(), header: 'h', baseline: generation, generation });
+  const generation = createHash('sha256').update(baseline).digest('hex'), second = 'e'.repeat(64);
+  const pointer = () => {
+    const to = ((newest ?? -1) + 1) * PERIOD_US, id = crossed ? second : generation;
+    return JSON.stringify({ newest: crossed ? null : newest, newestTo: to, period: PERIOD_US, anchorWorld: to, anchorWallMs: Date.now(), header: 'h', baseline: id, generation: id,
+      ...(crossed ? { legacyNext: newest! + 1, legacyVersion: newest! + 1, legacyHash: 'state', handoffFrom: generation } : {}) });
+  };
   const g0 = `/a/b/c/d/g/${generation}/`, asks = new Map<number, number>();
   const words = (n: number) => {
     const ask = (asks.get(n) ?? 0) + 1;
     asks.set(n, ask);
     const a = o.textOf(n, ask);
+    if (a === 'down') throw new TypeError('fetch failed');
     return a === 'cut' ? cutBody() : typeof a === 'number' ? new Response(null, { status: a }) : new Response(a as BodyInit);
   };
   const parts: PartRec[] = [], errors: string[] = [], polls: (() => Promise<void>)[] = [];
@@ -251,7 +257,8 @@ async function stream(o: {
       if (path === `${g0}baseline`) return new Response(baseline as BodyInit);
       const f = path.startsWith(g0) ? path.slice(g0.length) : '';
       if (f === 'baseline.text') return words(-1);
-      if (!/^\d+(\.text)?$/.test(f) || Number.parseInt(f, 10) > newest) return new Response(null, { status: 404 });
+      if (path === `/a/b/c/d/g/${second}/baseline.text`) return words(-2);
+      if (!/^\d+(\.text)?$/.test(f) || Number.parseInt(f, 10) > (newest ?? -1)) return new Response(null, { status: 404 });
       return f.endsWith('.text') ? words(Number.parseInt(f, 10)) : new Response(f);
     }) as typeof fetch;
     (globalThis as { setInterval: unknown }).setInterval = (fn: () => Promise<void>) => (polls.push(fn), 1);
@@ -268,7 +275,7 @@ async function stream(o: {
     (g.self as { onmessage: (e: unknown) => void }).onmessage({ data: { stream: 'https://stream.example.invalid/a/b/c/d/' } });
     polling = (async () => { while (on) { await polls[0]?.(); await new Promise((r) => setTimeout(r, 10)); } })();
     const until = async (what: () => boolean, ms = 6000) => { const end = Date.now() + ms; while (!what() && Date.now() < end) await new Promise((r) => setTimeout(r, 5)); return what(); };
-    await run({ parts, errors, shown: () => shown, snapshots: () => snapshots, newest: (n) => { newest = n; }, until, asks });
+    await run({ parts, errors, shown: () => shown, snapshots: () => snapshots, newest: (n) => { newest = n; }, cross: () => { crossed = true; }, until, asks });
   } finally {
     on = false;
     await polling;
@@ -311,7 +318,7 @@ for (const [how, bad] of [['always answers 503', 503], ['is not there', 404], ['
       await new Promise((r) => setTimeout(r, 20));
       s.newest(9);
       assert.ok(await s.until(() => s.parts.at(-1)?.number === 9));
-      assert.equal(s.parts.at(-1)?.nodes[0]?.name, 'Wren', 'the next part has the name, though its Soul did not change in it');
+      assert.equal(s.shown(), 'Wren', 'the page has the name, though its Soul did not change in a part');
     });
   });
 
@@ -349,5 +356,37 @@ test("#7986 a baseline's words refused once are read again before its picture is
   });
   await stream({ first: 2, nameAt: () => NAME, changes: () => false, textOf: (n) => (n !== -1 ? NONE : 503) }, async (s) => {
     assert.ok(await s.until(() => s.parts.at(-1)?.number === 2, 3000), 'live without them');
+  });
+});
+
+for (const [what, first] of [['that has written no part', null], ['that has gone still', 2]] as const) {
+  test(`#7986 a still world ${what}: its baseline's words fail three times by the network, and its names are shown when they come, with no part`, async () => {
+    await stream({ first, nameAt: () => NAME, changes: () => false, textOf: (n, ask) => (n !== -1 ? NONE : ask <= 3 ? 'down' : ORIEL) }, async (s) => {
+      assert.ok(await s.until(() => s.shown() === 'Oriel', 5000), `the name is shown (shown: ${s.shown()}, asked ${s.asks.get(-1)} times)`);
+      assert.deepEqual(s.parts.map((p) => p.number), first === null ? [] : [0, 1, 2], 'no part was needed');
+      const was = s.snapshots();
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(s.snapshots(), was, 'shown once, not again and again');
+    });
+  });
+}
+
+test('#7986 a world that goes on writing parts is never shown whole again for late words: they come with a part', async () => {
+  await stream({ first: 2, ...renamedAt(1), textOf: (n, ask) => (n === -1 ? ORIEL : n !== 1 ? NONE : ask <= 4 ? 503 : enc([[WREN, 'Wren']])) }, async (s) => {
+    let newest = 2;
+    assert.ok(await s.until(() => { if (s.parts.at(-1)?.number === newest) s.newest(++newest); return s.shown() === 'Wren'; }));
+    assert.equal(s.snapshots(), 1, 'the baseline only');
+  });
+});
+
+test('#7986 a words file that is never there is made good at a hand-off, by the new baseline\'s words', async () => {
+  await stream({ first: 3, ...renamedAt(1), textOf: (n) => (n === -2 ? enc([[WREN, 'Wren']]) : n === -1 ? ORIEL : n === 1 ? 404 : NONE) }, async (s) => {
+    const random = Math.random;
+    Math.random = () => 0.02; // short waits
+    try {
+      assert.ok(await s.until(() => s.asks.get(1)! >= 12, 8000), `asked for again as long as its generation lasts (${s.asks.get(1)})`);
+      s.cross();
+      assert.ok(await s.until(() => s.shown() === 'Wren'), `shown: ${s.shown()}`);
+    } finally { Math.random = random; }
   });
 });

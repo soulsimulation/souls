@@ -1,21 +1,20 @@
 // #7986: a part's words file holds only the words new to a reader, so one that is lost is not repaired by a later part.
 // Playing never waits for it: a file that could not be had is kept here and asked for again, one read at a time and after
-// a wait that grows while reads fail (backoffMs, at most 10 s), and its words are handed on when they come.
+// a wait that grows while reads fail (backoffMs, at most 10 s), and its words are handed on when they come. It is asked for
+// as long as its generation lasts: the reader clears the queue at a new baseline, whose words hold all its state names.
 import { backoffMs } from './backoff.ts';
 
-/** How often a file that is not there (404) is asked for again: a generation that ended takes its files with it. */
-const GONE_TRIES = 6;
 /** How long to wait between looks while `paused`. */
 const PAUSED_MS = 1000;
 
-type Late = { url: URL; tries: number; gone: number };
+type Late = { url: URL; tries: number };
 
-/** One read of a words file, the body included: its bytes, null when it is not there, undefined when it was not had. */
-export const readWords = async (url: URL, limitMs: number): Promise<Uint8Array | null | undefined> => {
+/** One read of a words file, the body included: its bytes, or null when they were not had whole. */
+export const readWords = async (url: URL, limitMs: number): Promise<Uint8Array | null> => {
   try {
     const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(limitMs) });
-    return res.ok ? new Uint8Array(await res.arrayBuffer()) : res.status === 404 ? null : undefined;
-  } catch { return undefined; }
+    return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+  } catch { return null; }
 };
 
 export class LateWords {
@@ -30,7 +29,7 @@ export class LateWords {
   get size() { return this.files.size; }
   /** Whether reads keep failing: a part then waits for one read of its words, not several. */
   get failing() { return this.fails >= 3; }
-  add(url: URL) { if (!this.files.has(url.href)) this.files.set(url.href, { url, tries: 0, gone: 0 }); this.ask(); }
+  add(url: URL) { if (!this.files.has(url.href)) this.files.set(url.href, { url, tries: 0 }); this.ask(); }
   clear() { this.files.clear(); this.fails = 0; }
   private ask() {
     if (this.timer !== null || this.reading || !this.files.size) return;
@@ -49,8 +48,8 @@ export class LateWords {
     this.reading = false;
     if (this.files.get(name) === late) {
       late.tries++;
-      if (b) try { this.got(b); } catch { b = undefined; } // not whole: asked for again
-      if (b) { this.fails = 0; this.files.delete(name); } else { this.fails++; if (b === null && ++late.gone >= GONE_TRIES) this.files.delete(name); }
+      if (b) try { this.got(b); } catch { b = null; } // not whole: asked for again
+      if (b) { this.fails = 0; this.files.delete(name); } else this.fails++;
     }
     this.ask();
   }
