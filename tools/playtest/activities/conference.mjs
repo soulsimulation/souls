@@ -173,7 +173,8 @@ async function main() {
         const { a: on } = await doIt(me, k, 'whatson');
         for (const words of moveFor(me, on.next, role)) {
           let { a, code } = await doIt(me, k, ...words);
-          if (words[0] !== 'join') { if (!code) Object.assign(me, { in: null, asked: null, as: null, toGo: null }); continue; }
+          // not-joined: the world or the client had taken it out already
+          if (words[0] !== 'join') { if (!code || code === 'not-joined') Object.assign(me, { in: null, asked: null, as: null, toGo: null }); continue; }
           const note = (r, c, ans) => { const row = { seat: me.name, role: r, code: c, as: ans.role ?? null, detail: c ? ans.detail ?? ans.says ?? null : null }; if (!run.parts[k].joins.some((j) => JSON.stringify(j) === JSON.stringify(row))) run.parts[k].joins.push(row); };
           note(role, code, a);
           // a role the thing does not offer, or has no place left for: the plain join, so the seat still takes part
