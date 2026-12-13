@@ -145,7 +145,7 @@ import { makeHandoff } from './handoff.mjs';
 import { MicroCache, launcherFlood, listenTimeoutMs, refusalBody, requestClass, short, soulCeilings } from './flood.mjs';
 import { readLive, serveMetrics } from './metrics.mjs';   // lane L7
 import { readAlertProblems } from './telemetry/alerts.mjs';   // #2541
-import { defaultSiteLog, newEngineClock, withInlineConfig, withWorldClock, withWorldMeta } from './page-meta.mjs';
+import { defaultSiteLog, newEngineClock, soulPathId, withInlineConfig, withWorldClock, withWorldMeta } from './page-meta.mjs';
 import { addressKey, forwardedAddress } from './address-key.mjs';
 import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel } from './worldops.mjs';
 import { isUnlisted, publicWorlds } from './listing.mjs';
@@ -337,6 +337,13 @@ export async function openLauncher(cfg = {}) {
     if (own && !vetoed(own.sha, worldModeration(w.routeOnly ? null : w))) return { thumbnail: `${B}/__sim/thumbs/${w.slug}/${own.sha}.jpg`, thumbnailSource: 'drawn' };
     const c = moved(w) ? shots.cover(w.slug) : null;
     return c ? { thumbnail: `${wp(w.slug)}${c}`, thumbnailSource: 'place' } : pastTemplate(t, (w.routeOnly ? null : cutover?.publishedPlaces(w)?.places)?.length ?? 0); };
+  /** #8158: a world page's card: its own title and links, its cover as the picture (the owner's, else the launcher's
+   *  drawn 1280×720 JPEG; else the build's own card), and on a shared Soul's path (`/soul/<id>`) that Soul's. */
+  const pageMeta = (w, slug, rest) => {
+    const t = thumbView(w), image = t.thumbnail && (t.thumbnailSource === 'owner' || t.thumbnailSource === 'drawn')
+      ? { url: `${publicOrigin}${t.thumbnail}`, ...(t.thumbnailSource === 'drawn' ? { width: 1280, height: 720 } : {}) } : null;
+    return { name: w.name ?? slug, url: `${publicOrigin}${wp(slug)}/`, image, soul: soulPathId(rest) };
+  };
   const marsWebDir = cfg.marsWebDir ?? (existsSync(join(root, '.lane/mars-web')) ? join(root, '.lane/mars-web') : undefined);
   const log = cfg.log ?? ((s) => console.log(`[launcher] ${s}`));
   const flood = process.env.SIM_FLOOD === '0' ? () => null : launcherFlood({ log, limits: cfg.floodLimits });   // P2 coarse ceiling, see flood.mjs
@@ -917,13 +924,12 @@ export async function openLauncher(cfg = {}) {
    *  stream's (cutover.mjs handle, `cold`). */
   function routeOnlyPage(req, res, w, rest) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
-    if (!(rest === '/' || rest === '/index.html' || pageAsk(req, rest))) return false;
+    if (!(rest === '/' || rest === '/index.html' || soulPathId(rest) || pageAsk(req, rest))) return false;
     const stream = cutover?.v2Stream(w);
     if (!stream) return false;
     let html; try { html = readFileSync(join(webDir, 'index.html'), 'utf8'); } catch { return false; }
-    const base = `${publicOrigin}${wp(w.slug)}`;
     // 27 Nov: with the world's clock, so its first frame has the world's light (the old world server wrote it too)
-    const body = Buffer.from(withWorldClock(withInlineConfig(withWorldMeta(html, { name: w.name ?? w.slug, url: `${base}/` }), movedConfig(w)), newEngineClock()));
+    const body = Buffer.from(withWorldClock(withInlineConfig(withWorldMeta(html, pageMeta(w, w.slug, rest)), movedConfig(w)), newEngineClock()));
     const head = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-length': String(body.length), 'x-souls-engine': 'new' };
     res.writeHead(200, w.routeOnly ? { ...head, ...(isUnlisted(w) ? { 'x-robots-tag': NOINDEX } : {}) } : robotsOf(w.slug, head)).end(req.method === 'HEAD' ? undefined : body);
     return true;
@@ -1250,9 +1256,9 @@ export async function openLauncher(cfg = {}) {
     const head = { 'x-sim-cache': 'unloaded' };
     if (rest.startsWith('/assets/')) { const f = inside(webDir, rest); if (f && serveFile(res, f, 'public, max-age=31536000, immutable', req)) return true; return false; }
     if (rest === '/manifest.webmanifest') return serveFile(res, join(webDir, 'manifest.webmanifest'), 'public, max-age=3600', req);
-    if (filesOnly || !(rest === '/' || rest === '/index.html' || pageAsk(req, rest))) return false;
+    if (filesOnly || !(rest === '/' || rest === '/index.html' || soulPathId(rest) || pageAsk(req, rest))) return false;
     let html; try { html = readFileSync(join(webDir, 'index.html'), 'utf8'); } catch { return false; }
-    const body = Buffer.from(withWorldMeta(html, { name: w.name ?? slug, url: `${publicOrigin}${wp(slug)}/` }));
+    const body = Buffer.from(withWorldMeta(html, pageMeta(w, slug, rest)));
     res.writeHead(200, robotsOf(slug, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-length': String(body.length), ...head })).end(req.method === 'HEAD' ? undefined : body);
     return true;
   }
@@ -1561,6 +1567,8 @@ export async function openLauncher(cfg = {}) {
       if (req.method === 'POST' && edgeRest === '/v1/world/context/views') { await noPictures(req, res, slug, w); return; }
       json(res, 404, { ok: false, code: 'world.new-engine', slug, message: 'This world runs on the new engine; this old route is not served for it.' }, { 'cache-control': 'no-store' }); return;
     }
+    // #8158: a shared Soul's path is the launcher's page (its card; the old world serves no such path)
+    if (soulPathId(edgeRest) && worldPage(req, res, slug, w, edgeRest)) return;
     if (crawler ? pool.status(slug).status !== 'running' : unloadStill && !k0?.child && !k0?.adopted) {
       // #4561: a visitor's page of a routed world is never the bare one (its /v1/config is the new client's: "There is no
       // world at this address"); with no old views published it loads the world (above: published, the launcher's page)
