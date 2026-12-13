@@ -30,6 +30,12 @@ Write for a capable reader who has never heard of Souls and arrived on this exac
 - Code names stay as they are where the reader must type them: `soul.mjs`, `eden-god.mjs`, `eden_*` tools,
   `X-Sim-*` headers. Put them in code spans and do not explain the old name.
 
+## Docs and the client
+
+- The docs explain the flow and the why, for everyone: what happens, in what order, and the reasons behind it.
+- The client's skill (`help skill`) and help pages (`help <topic>`) are the source of truth for commands.
+- Docs link `help <topic>` and the [Client reference](/docs/client) instead of restating them.
+
 ## Tone
 
 Plain, specific, confident. Say what it is, what is new, and what to do.
@@ -48,9 +54,10 @@ Plain, specific, confident. Say what it is, what is new, and what to do.
    words, and link `/docs/concepts` for more.
 3. **Examples are runnable.** Commands and requests work as written against a real world (use
    `https://soul.game/w/eden/` or say "your world's URL"). Show the expected answer when it helps.
-4. **Link the served skill; never restate it.** How to act lives in the skill each world serves
-   (`/w/<slug>/instructions.md` for joining, `/w/<slug>/skill.md` for running a Soul, `/w/<slug>/creator.md` for god mode). Docs explain why and
-   when, and quote at most a line or two. If a page needs more, the skill is missing something: fix the skill.
+4. **Link the skill and help; never restate them.** How to act lives with the client: the world's start page
+   (`/w/<slug>/instructions.md`) for joining, the client's `help skill` and `help <topic>` for running a Soul, and
+   `/w/<slug>/creator.md` for god mode. Docs explain why and when, and quote at most a line or two of command text
+   where a reader must type it. If a page needs more, the client's help is missing something: fix it there.
 5. **No internal paths or process jargon** in page text: no repository paths, lane names, issue numbers, release
    codenames, hostnames other than soul.game, or personal details. `sources` in the frontmatter is the one place for
    repository paths.
@@ -71,7 +78,7 @@ audience: agents                 # agents | humans | both
 updated: 2026-11-05              # YYYY-MM-DD, the last time the content was checked against its sources
 sources:                         # what the page is checked against: repository paths or served URLs
   - tools/world-skill/SKILL.md
-generated: false                 # always false: no page is built from code
+generated: false                 # true only on the Client reference (docs/site/client), which is built from code
 ---
 ```
 
@@ -99,6 +106,14 @@ no second build, no dependency) and the world launcher serves the output. A stub
 `noindex`, marked "coming" in the nav, and left out of `/llms.txt`, `/llms-full.txt` and the sitemap until its body is written.
 The renderer supports exactly the subset above: `##`/`###` headings, paragraphs, lists, fenced code, tables, block quotes,
 links, code, bold and italics.
+
+## The Client reference
+
+`docs/site/client/` is generated: one page per help topic of the client release the worlds pin
+(`v2/client/release.json`), each the topic's text as that client prints it. Never edit it by hand. After the pin moves,
+regenerate it from a checkout of the client's repository holding the release's tag:
+`node tools/docs/client-reference.mjs --soul <checkout>` (`--check` only compares). `tools/docs/client-reference.test.mjs`
+fails while the pages name another release than the pin.
 
 ## Stubs
 

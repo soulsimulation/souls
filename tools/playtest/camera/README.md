@@ -1,6 +1,6 @@
 # Frozen camera comparison protocol
 
-CAM-01, part of [#4907](https://github.com/soulsimulation/souls/issues/4907). Protocol `cam01/1` freezes the
+CAM-01, part of [#4907](https://github.com/soulsimulation/soulsimulation/issues/4907). Protocol `cam01/1` freezes the
 acceptance targets in [budgets.json](budgets.json) and the fixture recipes, seeds and run cells in
 [scenarios.json](scenarios.json). These files define acceptance, not measured performance or executable fixtures.
 CAM-05 supplies the comparison runner, evidence manifest, served-page E2E and frame extraction. Product camera

@@ -1,8 +1,8 @@
-# Voluntary physical coordination and reusable construction
+# Voluntary physical coordination and reusable construction (historical design)
 
-**Design intent and planning baseline, not implemented API documentation.**
-The outcome is tracked in [#560](https://github.com/soulsimulation/souls/issues/560), a workstream of the
-[controllability umbrella #623](https://github.com/soulsimulation/souls/issues/623) and its
+For the current engine's joined construction and recovery contract, see [Group builds V1](../architecture/group-builds-v1.md).
+The outcome is tracked in [#560](https://github.com/soulsimulation/soulsimulation/issues/560), a workstream of the
+[controllability umbrella #623](https://github.com/soulsimulation/soulsimulation/issues/623) and its
 [agency-quality design](agency-quality.md). Mars College 2027 is the first
 application; the mechanics, material packs and procedures must work in other compatible worlds.
 This plan extends Soul Actions after accepted entries 1–44. It authorizes no implementation or deployment.
@@ -13,7 +13,7 @@ six-volunteer rack bay are useful milestones; neither completes this program.
 
 ## Decisions of 6 Dec 2026
 
-Binding, from the rack lane's tracker [#6392](https://github.com/soulsimulation/souls/issues/6392) and the activities lane's [#6391](https://github.com/soulsimulation/souls/issues/6391).
+Binding, from the rack lane's tracker [#6392](https://github.com/soulsimulation/soulsimulation/issues/6392) and the activities lane's [#6391](https://github.com/soulsimulation/soulsimulation/issues/6391).
 
 - The gate for joined building is one demo: four ordinary Souls, each driven by its owner's agent through the
   released client, build a 13-place rack bay on soul.game, twice, on two fresh sites, with one uncut clip of the
@@ -138,7 +138,7 @@ Maintain one authority for poses, reciprocal connections and support. Scene pare
 is supported by two uprights. Rendering and persistent entity adapters observe the same state; avoid overlaying
 a duplicate static campus mesh on dynamic materials. Project progress cannot independently declare completion.
 
-The first of these is built: `rack-bay@1`, `rack-bay-build@1` and persistent projects ([soul actions](../architecture/soul-actions.md)).
+The first of these is built: `rack-bay@1`, `rack-bay-build@1` and persistent projects (on the old engine, deleted with #2839; on the new engine a kind is an entry in `content/kinds`, [entry format](../soul-actions/entry-format.md)).
 
 Floors and stairs become navigable at actual installation and lose that affordance on safe removal. Temporary
 bracing/held support counts only while present; protect occupants during disassembly. Reverse dependencies recover
@@ -147,7 +147,7 @@ accounting. Quantities and provenance survive extraction, transport, installatio
 
 ## Authentic Lab recovery
 
-[#561](https://github.com/soulsimulation/souls/issues/561) must enumerate the final published selector, special
+[#561](https://github.com/soulsimulation/soulsimulation/issues/561) must enumerate the final published selector, special
 `scenarioByName` routes, imported families, native construction scenarios, later source and relevant branch reports.
 Every manifest row needs identifier/source revision, behavior, required materials/primitives, current disposition,
 migration work and acceptance fixture. Distinguish construction, support capability, reusable activity, showcase
@@ -176,14 +176,13 @@ and is a discovery source, never a wholesale upgrade. Full refs and original rep
 research archive; the original source lineage is not assumed available in a clean public checkout. The inventory
 issue must publish sanitized provenance/fixtures needed by future workers before assigning recovery work.
 
-**The manifest (PC01, [#680](https://github.com/soulsimulation/souls/issues/680)).**
+**The manifest (PC01, [#680](https://github.com/soulsimulation/soulsimulation/issues/680)).**
 [`physical-coordination-manifest.json`](physical-coordination-manifest.json) is the finite inventory, pinned to
 `main` `df69a3ca`. It has:
 
 - one row for each of the 68 Lab selector ids;
 - one row for the hidden `raise-cancel-proof` route;
-- 15 rows for native primitives and generated builds;
-- 4 rows for server surfaces;
+- 14 rows for native primitives and generated builds;
 - 14 rows for asset needs.
 
 Each row names:
@@ -194,7 +193,7 @@ Each row names:
 - its in-tree evidence;
 - the PC issue that owns the remaining work.
 
-Per-scenario Lab proof grades stay in `mars/viewer/deploy/scenario-coverage.json`.
+The Lab proof grades listed in the manifest are historical.
 
 The two historical failures are recorded in the tree with their exact causes. Their rows stay `unresolved`.
 - **Kitchen** stops at `carry.path-occupied`.
@@ -203,11 +202,10 @@ The two historical failures are recorded in the tree with their exact causes. Th
 Both causes come from `FULL_RED` in `mars/viewer/engine/test/year-build-houses.test.ts`.
 
 The candidate refs above are not objects in this repository, so the manifest lists each one as a missing-source
-blocker, with the PCs it blocks. Check the manifest after a pnpm install:
-`node tools/physical-manifest/check.mjs`. The check (with `node --test tools/physical-manifest/check.test.mjs`) fails
-in either case:
+blocker, with the PCs it blocks. After a pnpm install, run `node tools/physical-manifest/check.mjs`. CI runs
+`node --test tools/physical-manifest/check.test.mjs` in the `soul-tools` job. The check reports:
 - a selector id is missing or extra;
-- a source path, catalog id or library def does not exist.
+- a source or research path, catalog id or library def does not exist;
 - the pinned source or a reachable research baseline is not a commit in this repository, or a ref listed as missing
   is in fact present (`git cat-file`, failing closed).
 
@@ -236,12 +234,12 @@ and a correctly refused unsupported case.
 
 | Family | Representative and reuse | Execution issue / existing scope |
 |---|---|---|
-| Moving together | Beam, differently shaped table/load, supported larger crew | [#564](https://github.com/soulsimulation/souls/issues/564); shared-load portion of #434 |
-| Partner movement | Partner dance, arm-in-arm or supported paired exercise | [#567](https://github.com/soulsimulation/souls/issues/567); #441 and existing dance/hand-holding |
-| Performance | Small ensemble with real audio, then stage gesture/movement cues | [#568](https://github.com/soulsimulation/souls/issues/568); #431 |
-| Shared tools | Two-person saw with real outputs, then supported crank/hoist role variation | [#569](https://github.com/soulsimulation/souls/issues/569); stock/repair foundations |
-| Joint preparation | Canopy from pieces, then tent or shared-setting setup/clearance | [#570](https://github.com/soulsimulation/souls/issues/570); #383/#427/#434/#437 |
-| Games | Real two-/three-player passing/catching and a bounded passing-and-scoring team game | [#571](https://github.com/soulsimulation/souls/issues/571); #440/#439/#425 |
+| Moving together | Beam, differently shaped table/load, supported larger crew | [#564](https://github.com/soulsimulation/soulsimulation/issues/564); shared-load portion of #434 |
+| Partner movement | Partner dance, arm-in-arm or supported paired exercise | [#567](https://github.com/soulsimulation/soulsimulation/issues/567); #441 and existing dance/hand-holding |
+| Performance | Small ensemble with real audio, then stage gesture/movement cues | [#568](https://github.com/soulsimulation/soulsimulation/issues/568); #431 |
+| Shared tools | Two-person saw with real outputs, then supported crank/hoist role variation | [#569](https://github.com/soulsimulation/soulsimulation/issues/569); stock/repair foundations |
+| Joint preparation | Canopy from pieces, then tent or shared-setting setup/clearance | [#570](https://github.com/soulsimulation/soulsimulation/issues/570); #383/#427/#434/#437 |
+| Games | Real two-/three-player passing/catching and a bounded passing-and-scoring team game | [#571](https://github.com/soulsimulation/soulsimulation/issues/571); #440/#439/#425 |
 
 Sports use authoritative object motion and independently chosen player actions, not a prerecorded match. Soccer,
 moving tennis, full basketball and other sports remain later roadmap outcomes; a pass does not complete them.
@@ -262,8 +260,8 @@ report the actual resource preventing another action. After release/reconnect, r
 intention without resuming cancelled work. Persistent assembly progress never implies indefinite crew authority.
 
 An agent discovers and joins a shared operation through the same strict offers as any other action. `act` takes
-offered ids only ([CTRL-1, #1093](https://github.com/soulsimulation/souls/issues/1093)); `resolve "<words>"` returns
-candidate ids and never acts. `inspect <id>` ([#1094](https://github.com/soulsimulation/souls/issues/1094)) is the discovery
+offered ids only ([CTRL-1, #1093](https://github.com/soulsimulation/soulsimulation/issues/1093)); `resolve "<words>"` returns
+candidate ids and never acts. `inspect <id>` ([#1094](https://github.com/soulsimulation/soulsimulation/issues/1094)) is the discovery
 path for an operation: its template, revision, load, destination, roles with holders and readiness, phase, and this
 Soul's own offers with their parameter schemas. No session, role or next step has to be read from prose, and a Soul Run
 cast sends offered ids too.
@@ -293,8 +291,8 @@ source/environment and retained failed attempts. No new suite/gate merely to rel
 
 ## Delivery order and work boundaries
 
-The [umbrella](https://github.com/soulsimulation/souls/issues/623) owns phase priority, shared contracts and the
-coordinator handoff; the [physical epic](https://github.com/soulsimulation/souls/issues/560) holds PC01–PC48 and their
+The [umbrella](https://github.com/soulsimulation/soulsimulation/issues/623) owns phase priority, shared contracts and the
+coordinator handoff; the [physical epic](https://github.com/soulsimulation/soulsimulation/issues/560) holds PC01–PC48 and their
 scope parents. The following graph replaces the earlier coarse graph that appeared to require all structural
 and navigation work before a ground carry. It expresses capability dependencies, not a parallel worker plan.
 

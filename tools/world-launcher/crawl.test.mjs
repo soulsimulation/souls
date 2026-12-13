@@ -1,10 +1,10 @@
 // #894: robots.txt, sitemap.xml and the noindex rules, unit and through a real launcher with stand-in worlds.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CRAWLERS, NOINDEX, robotsTxt, sitemapXml } from './crawl.mjs';
+import { CRAWLERS, NOINDEX, SECURITY_CONTACT, SITE_REDIRECTS, faviconAsset, robotsTxt, securityTxt, sitemapXml } from './crawl.mjs';
 import { openLauncher } from './launcher.mjs';
 import { standIn } from './stand-in.mjs';
 import { testPort } from '../lib/test-port.ts';
@@ -32,11 +32,31 @@ test('sitemap.xml: sitemaps.org 0.9, absolute locs on the public origin, home, c
   assert.ok(x.trimEnd().endsWith('</urlset>'));
 });
 
+// #8160: the addresses people and tools try first
+test('security.txt: SECURITY.md\'s contact, an expiry a year out, English, its canonical address', () => {
+  const now = Date.UTC(2026, 11, 13), t = securityTxt({ origin: 'https://soul.game', now });
+  assert.ok(readFileSync(new URL('../../SECURITY.md', import.meta.url), 'utf8').includes(SECURITY_CONTACT), 'the contact is the one SECURITY.md names');
+  assert.match(t, new RegExp(`^Contact: ${SECURITY_CONTACT.replace(/[.?]/g, '\\$&')}$`, 'm'));
+  assert.match(t, /^Expires: 2027-12-13T00:00:00\.000Z$/m);
+  assert.match(t, /^Preferred-Languages: en$/m);
+  assert.match(t, /^Canonical: https:\/\/soul\.game\/\.well-known\/security\.txt$/m);
+  assert.match(securityTxt({ origin: 'https://x.test', base: '/worlds', now }), /^Canonical: https:\/\/x\.test\/worlds\/\.well-known\/security\.txt$/m);
+});
+
+test('terms and privacy go to their docs sections; the favicon is the built 32 px icon', () => {
+  assert.deepEqual({ ...SITE_REDIRECTS }, { '/terms': '/docs/terms#terms', '/privacy': '/docs/terms#privacy' });
+  const page = readFileSync(new URL('../../docs/site/terms.md', import.meta.url), 'utf8');
+  assert.match(page, /^## Terms$/m); assert.match(page, /^## Privacy$/m);
+  assert.equal(faviconAsset(['index-a.js', 'sim-icon-180-0123456789.png', 'sim-icon-32-abcdef0123.png']), 'sim-icon-32-abcdef0123.png');
+  assert.equal(faviconAsset(['sim-icon-320-abcdef0123.png', 'sim-icon-32-x.png']), null);
+});
+
 const PORT = Number(process.env.CRAWL_TEST_PORT ?? await testPort(7)), RANGE = [PORT + 1, PORT + 6];
 const dir = mkdtempSync(join(tmpdir(), 'launcher-crawl-test-'));
 const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
 writeFileSync(join(templatesDir, 'plain.json'), JSON.stringify({ schema: 'genesis/1', name: 'Plain', description: 'x', batches: [] }));
 const webDir = join(dir, 'web'); mkdirSync(webDir); writeFileSync(join(webDir, 'index.html'), '<!doctype html><title>Souls</title>'); writeFileSync(join(webDir, 'changelog.html'), '<!doctype html>'); writeFileSync(join(webDir, 'llms.txt'), '# Souls\n');
+const ICON = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]); mkdirSync(join(webDir, 'assets')); writeFileSync(join(webDir, 'assets', 'sim-icon-32-0123456789.png'), ICON); writeFileSync(join(webDir, 'assets', 'sim-icon-180-0123456789.png'), 'x');
 const born = join(dir, 'born.mjs');
 writeFileSync(born, `import { DatabaseSync } from 'node:sqlite'; import { join } from 'node:path';
 const db = new DatabaseSync(join(process.env.DATA_DIR, 'sim.db')); db.exec('CREATE TABLE IF NOT EXISTS world_meta_v1 (world_id TEXT PRIMARY KEY, body TEXT)');
@@ -91,4 +111,15 @@ test('through the launcher: robots and sitemap answered without a world, a liste
   assert.equal((await post('/__sim/op/set-unlisted', { slug: 'garden', unlisted: true })).status, 200);
   assert.deepEqual(await locs(), ['/', '/changelog', '/w/hidden-garden/']);
   assert.equal((await api('/w/garden/v1/config')).headers.get('x-robots-tag'), NOINDEX);
+});
+
+test('through the launcher (#8160): /terms and /privacy redirect, /favicon.ico is the icon, security.txt answers, never a world', async () => {
+  for (const [p, to] of [['/terms', '/docs/terms#terms'], ['/privacy', '/docs/terms#privacy']]) {
+    const r = await api(p, { redirect: 'manual' }); assert.equal(r.status, 302, p); assert.equal(r.headers.get('location'), to, p);
+  }
+  let r = await api('/favicon.ico'); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), ICON);
+  r = await api('/.well-known/security.txt'); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /^text\/plain/);
+  const t = await r.text(); assert.ok(t.includes(`Contact: ${SECURITY_CONTACT}\n`), t);
+  const exp = Date.parse(/^Expires: (.+)$/m.exec(t)[1]); assert.ok(Math.abs(exp - Date.now() - 365 * 86_400_000) < 60_000, t);
 });

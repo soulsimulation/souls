@@ -1,6 +1,6 @@
 # The director: several Souls from one long-lived session
 
-**Design for the Soul client tranche ([#6050](https://github.com/soulsimulation/souls/issues/6050)), lane D,
+**Design for the Soul client tranche ([#6050](https://github.com/soulsimulation/soulsimulation/issues/6050)), lane D,
 5 December 2026.** It settles how one owner keeps about five Souls alive in one world for days or weeks from a
 single agent session, and films what they do. It authorizes no work by itself: tasks K51 to K62 build it, each its
 own issue (section 12). Read from the code on main `1e93336b1`; where this page and the code differ, the code wins

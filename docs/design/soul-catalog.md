@@ -1,7 +1,7 @@
 # The Soul catalog: what a row is, and how a creator's names reach it
 
-**Design for the Soul client tranche ([#6050](https://github.com/soulsimulation/souls/issues/6050), task K01,
-[#6051](https://github.com/soulsimulation/souls/issues/6051)), 5 December 2026.** It settles the data model the
+**Design for the Soul client tranche ([#6050](https://github.com/soulsimulation/soulsimulation/issues/6050), task K01,
+[#6051](https://github.com/soulsimulation/soulsimulation/issues/6051)), 5 December 2026.** It settles the data model the
 build tasks K07 to K19 build against. It authorizes no work by itself: each task is its own issue. Read from the code
 on main `45a7c9a1c`; where this page and the code differ, the code wins and this page is fixed.
 
@@ -11,7 +11,7 @@ of the world, held by its background process (the daemon). The **catalog** is th
 
 ## Decisions of 6 Dec 2026
 
-Binding, from the search lane's tracker [#6389](https://github.com/soulsimulation/souls/issues/6389). They add to this page; they withdraw nothing in it.
+Binding, from the search lane's tracker [#6389](https://github.com/soulsimulation/soulsimulation/issues/6389). They add to this page; they withdraw nothing in it.
 
 - Three layers of names meet in one search space: the world's own words for a kind and its parts; the god's labels
   for things and places; and the conventions of the god's agent ("also called", "used for", the place path).

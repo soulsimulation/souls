@@ -98,7 +98,7 @@ prerequisites until the applicable extension is proved.
 Desired: a storage stand supplies actual authored physical support for an upright part after every Soul leaves.
 A stand that holds frames is storage, not an assembly: the structure rule on main is unchanged (an assembly is a
 kind whose places admit a standing kind and a bearing one; tracker #6392, decision 6).
-[#6137](https://github.com/soulsimulation/souls/issues/6137) retains the original seating and N19 fixtures and
+[#6137](https://github.com/soulsimulation/soulsimulation/issues/6137) retains the original seating and N19 fixtures and
 their failing CI. Drawn storage geometry alone does not establish the engine's support facts. Resume with a
 bounded general support contract, real contacts and stability, admitted removal/return, restart and unsupported
 negative controls. Do not exempt a kind from Structure checks or invent holders.

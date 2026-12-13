@@ -173,8 +173,10 @@ The release looks at the real address itself, after every deploy and in every dr
 ([`tools/release/look.mjs`](../tools/release/look.mjs), #7383), in headless Chromium on a `souls-timed` runner's GPU (#7960: the hosted runner's software drawing spent most of its time to Live linking shaders). Its summary is
 one table, a row per step with its seconds; a failed step fails the job by name, and publish waits for it.
 
-- **Signed out:** the home page draws (its hero and the listed worlds), a world draws (`/w/eden/` says Live and its
-  stream advances), a Soul moves on it, and Sign in's first step answers (the provider's form opens). A world whose
+- **Signed out:** the home page draws (its hero and the listed worlds), the world is up (#8040: its public stream's
+  pointer, written by the world itself, reaches now; the look waits up to 180 s for it, its own row and seconds, so a
+  look that starts while the release restarts the worlds does not spend the draw's time on the start), a world draws
+  (`/w/eden/` says Live within 120 s and its stream advances), a Soul moves on it, and Sign in's first step answers (the provider's form opens). A world whose
   Souls all stand still makes "a Soul moves" `unproved`, not failed: the first day's walk is then the check.
 - **Signed in, the scripted first day:** the marked test person is signed in with a one-time sign-in token from the
   provider (Clerk's `POST /v1/sign_in_tokens`; no password, no mail). A fake agent (the client the world serves,
@@ -185,7 +187,9 @@ one table, a row per step with its seconds; a failed step fails the job by name,
 - **Issue checks, in the same sign-in** (#7741), each under its issue number in the table and on one line below the
   verdict: the Soul's look is set from words through the served client and the page draws it changed (#7548); the Soul
   climbs Eden's ladder and the page has it on the holds (#7454); a click on God in a world the test person owns is timed
-  from the click to a usable panel, as `tools/god-skill/e2e/god-open-time.mjs` times it, against #7516's bar. Each runs
+  from the click to a usable panel, as `tools/god-skill/e2e/god-open-time.mjs` times it, against #7516's bar: the
+  standing world `release-look` the test person keeps for it (`STANDING_WORLD` in `tools/release/made-worlds.mjs`, which
+  no clean-up archives), and `unproved` when the test person owns no world (#8017). Each runs
   whatever the walk and the others gave (skipped only with no sign-in or no Soul in the world); a failed one is a
   warning and fails nothing: these are open issues' checks, not the release's. Together they add about 2 minutes to
   the look (at most about 8). #6535's kept words (a whisper to a stopped Soul, read in `pending` ten minutes later) is
@@ -195,24 +199,31 @@ one table, a row per step with its seconds; a failed step fails the job by name,
   `SIM_ORIGIN`), and fails with each step named.
 
 By hand: `node tools/release/look.mjs [--origin <url>] [--out <dir>] [--first-day ticket | --first-day
-test-person:<name>]` (the second is a local world's dev sign-in).
+test-person:<name>]` (the first only where the key is, a job in the production environment; the second is a local
+world's dev sign-in). The standing world of #8017 is made once by `gh workflow run first-day.yml --ref main -f
+what=standing-world` (a production change: the coordinator's yes first).
 
 ## Post-checks
 
-The naive-agent first day below stays the release owner's: a fresh agent that knows nothing of this repository, which
-the look's fake agent is not. After the workflow ships, the release owner looks at the real address in Playwright's Chromium with the signed-in
-test profile ([`tools/release/post-check.mjs`](../tools/release/post-check.mjs); look at every screenshot), then walks
-the first day there (`node tools/first-day/first-day.mjs --site https://soul.game --profile <profile>`). A check
+The naive-agent first day is the release's own now (#8027): a real ship runs `first-day.yml` after its look (job
+`first-day`, which gates nothing), a fresh agent that knows nothing of this repository, which the look's fake agent is
+not, with the test person signed in by the look's ticket. Its stills are the run's artifact and its verdict the run's
+summary; look at the stills. `gh workflow run first-day.yml --ref main` runs it alone; `-f what=post-check` runs
+[`tools/release/post-check.mjs`](../tools/release/post-check.mjs) (Eden, then a new world, made and archived), and
+`-f what=approve -f names=<Name>,<Name>` approves those pending Soul cards for a run whose Souls are the test person's.
+`-f what=film` and `-f what=rack-bay` run a shoot ([`tools/playtest/films`](../tools/playtest/films/README.md)) or the
+rack-bay stage with the test person as the world's owner (#8029; worlds that stay: the coordinator's yes first).
+No check signs in by hand or keeps a signed-in browser profile: the ticket's key never leaves GitHub. The naive agent
+needs the repository secret `CLAUDE_CODE_OAUTH_TOKEN`; without it the walk says `not set up`. A check
 leaves no world running that was not running before the release: every world holds about 1.9 GB from its start, even
 empty, and on 28 Nov the five a post-check or a first-day run had made and only unlisted (walk-0148 to walk-0151,
 fd-god-a) were 9.5 GB of the 19.9 GB the worlds held, until the memory limit ended a world every 35 s (#5492).
 
 0. **Before the release**, the worlds running on the machine: `tools/release/running-worlds.mjs`, run there as root
    (`node - list` with this checkout's copy on its input), into `.local/release-<v>/worlds-before.json`.
-1. **Eden:** `node tools/release/post-check.mjs eden .local/release-<v>/post`: the home page, Eden draws, God Mode
-   for the signed-in profile, stream requests 200.
-2. **New world, God Mode for its maker:** `node tools/release/post-check.mjs newworld .local/release-<v>/post
-   walk-<v>`: made from the home page's New world (Eden village), it draws, its maker sees God Mode; then the check
+1. **Eden:** `post-check.mjs eden` (`what: post-check`): the home page, Eden draws, God Mode for the test person,
+   stream requests 200.
+2. **New world, God Mode for its maker:** `post-check.mjs newworld <out> walk-<run>` (`what: post-check`): made from the home page's New world (Eden village), it draws, its maker sees God Mode; then the check
    **archives the world it made**, also when a step failed, and passes only when the directory says `archived` and the
    world is off the account's list. The archive is the creator's own (`POST /v1/worlds/archive`, as God Mode's Forsake
    world sends it), carried out by the placement oneshot [`v2/tools/ops/archive-world.mjs`](../v2/tools/ops/archive-world.mjs):

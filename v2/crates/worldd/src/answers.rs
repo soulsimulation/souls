@@ -6845,8 +6845,9 @@ impl Clock {
         for (id, run) in self.forms.started_late() {
             self.form_started(id, run, now);
         }
-        // A leave whose every exit spot is taken waits, never refused (#7472): its receipt names why, with the words of
-        // what is in the way, and its act is due by its intent's expiry.
+        // A leave whose every exit spot is taken is taken at once, never refused (#7472, #7973): its role let go, its
+        // receipt names why its step out waits, with the words of what is in the way and what follows, and its act is
+        // due a tick after that wait's bound (`sim::forms::WAY_OUT_WAIT`), or by its step out once a spot clears.
         for (id, run, words) in self.forms.waits() {
             if !self.open.contains_key(&id) {
                 continue;

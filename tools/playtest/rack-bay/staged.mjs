@@ -15,16 +15,14 @@
 //      the old page is recorded (launch-video/capture.mjs) from a fixed camera on the yard
 //   6. a report: commands, refusals, time, the world, the clip. Every daemon this started is ended; the world stays.
 //
-// On soul.game (after the release that carries the live-placed stand fix, #4733, and the Mars look, #4730):
+// On a real site the owner is the marked test person, signed in by a one-time ticket (tools/release/test-person.mjs,
+// #8027) in a headless Chromium with no profile; nothing ever waits for a person to sign in. The ticket's key lives in
+// GitHub's production environment only, so a real-site run is a dispatch of the first-day workflow:
 //
-//   node tools/playtest/rack-bay/staged.mjs --site https://soul.game [--name "Rack bay staged"] [--record 300]
+//   gh workflow run first-day.yml --ref main -f what=rack-bay [-f args='--name "Rack bay staged" --record 300']
 //
-//   The owner is whoever is signed in to the site in the browser window this opens: a browser profile of its own,
-//   kept at .local/rack-bay-staged/owner-profile (--profile), opened with Playwright's Chromium, never installed
-//   Chrome (as tools/first-day opens its profiles), so the first run waits up to 10 minutes for you to sign in there
-//   as the world's owner (sign-in is never typed by this script) and later runs are already signed in. Each
-//   owner request is made in that page, with its own session token (Clerk's), as the page's own buttons make them.
-//   The window may be minimised; do not close it until the run ends.
+//   which runs `node tools/playtest/rack-bay/staged.mjs --site <the site> --dir <run> <args>` and keeps report.json and
+//   the clip as the run's artifact. Run by hand without CLERK_SECRET_KEY and SIM_FIRST_DAY_USER it stops at once.
 //
 // Locally, the same steps against the prod-like stack (tools/playtest/arena/new-engine/old-page.mjs --create: run.sh's
 // programs, the launcher, the production front door with this run's addresses), the owner the test person Ada:
@@ -40,10 +38,11 @@
 // (mode 600) and are never printed. Exit 0 when the bay was built and taken down with 0 refused.
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
+import { setupMissing, signInByTicket } from '../../release/test-person.mjs';
+import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
 import { AT, CAMERA, buildAndTakeDown, findIds, runner, stageLive } from './rack-bay.mjs';
 
 export const TEMPLATE = 'mars-camp';
@@ -51,6 +50,8 @@ export const LABELS = ['ada', 'bo', 'cy', 'di'];
 /** The live yard's offset from the template's (metres south): the template's own yard may stand as plain things. */
 export const LIVE_SOUTH = 6;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** How a run on a real site is started: in GitHub, where the test person's key is. */
+export const DISPATCH = '.github/workflows/first-day.yml, what: rack-bay or film';
 
 /** The yard and the camera `dz` metres south. */
 export function southOf(dz, at = AT, camera = CAMERA) {
@@ -75,34 +76,27 @@ export function creatorGrantOf(owned) {
 
 // ------------------------------------------------------------------------------------------------ the owner
 
-/** The owner on a real site: the person signed in in a browser profile of its own. Each request is made in the page
- *  with a fresh session token, as the page's own requests are. → {post(path, body), owned(), close()} */
-export async function browserOwner(site, profile, log) {
-  const { chromium } = createRequire(join(REPO_ROOT, 'apps/web/package.json'))('@playwright/test');
-  mkdirSync(profile, { recursive: true });
-  const open = (o) => chromium.launchPersistentContext(profile, { headless: false, viewport: { width: 1100, height: 800 }, ...o });
-  // Playwright's Chromium only, as tools/first-day opens its profiles: installed Chrome keeps cookies under another
-  // keychain key, cannot read a Chromium profile's sign-in, and rewrites its cookies, signing the owner out
-  const context = await open({});
-  const page = context.pages()[0] ?? await context.newPage();
-  await page.goto(site, { waitUntil: 'domcontentloaded' });
-  const signedIn = () => page.evaluate(async () => !!(await window.Clerk?.session?.getToken?.().catch(() => null)));
-  if (!(await signedIn().catch(() => false))) {
-    log('sign in as the world\'s owner in the browser window this opened (waiting up to 10 minutes)');
-    for (const end = Date.now() + 600_000; !(await signedIn().catch(() => false));) {
-      if (Date.now() > end) { await context.close(); throw new Error('no one signed in to the owner window in 10 minutes'); }
-      await sleep(2000);
-    }
-  }
-  await page.goto(site, { waitUntil: 'domcontentloaded' });
-  for (let i = 0; i < 60 && !(await signedIn().catch(() => false)); i++) await sleep(500);
-  const post = (path, body = {}) => page.evaluate(async ([path, body]) => {
-    const token = await window.Clerk.session.getToken({ skipCache: true });
-    const r = await fetch(path, { method: 'POST', credentials: 'omit', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    let b = null; try { b = await r.json(); } catch { /* not JSON */ }
-    return { status: r.status, body: b ?? {} };
-  }, [path, body]);
-  return { post, owned: async () => (await post('/v1/account/view-token')).body.owned, close: () => context.close() };
+/** The owner on a real site: the marked test person, signed in by a one-time ticket (tools/release/test-person.mjs,
+ *  #8027) in a headless Chromium with no profile. Nothing waits for a person to sign in: without the key (it lives in
+ *  GitHub's production environment only) this refuses at once and names where it runs. Each request is made in the
+ *  page with a fresh session token, as the page's own requests are. → {post(path, body), owned(), close()} */
+export async function ticketOwner(site, log = () => {}, env = process.env) {
+  const missing = setupMissing(env);
+  if (missing.length) throw new Error(`the owner is the test person, signed in by ticket, and ${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not set: run this in GitHub (${DISPATCH})`);
+  const browser = await chromium().launch(launchOptions(['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'], env));
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 1100, height: 800 }, locale: 'en-US' })).newPage();
+    const why = await signInByTicket(page, `${site.replace(/\/$/, '')}/`, { env });
+    if (why) throw new Error(`the test person's ticket sign-in failed: ${why}`);
+    log('the owner: the test person, signed in by ticket');
+    const post = (path, body = {}) => page.evaluate(async ([path, body]) => {
+      const token = await window.Clerk.session.getToken({ skipCache: true });
+      const r = await fetch(path, { method: 'POST', credentials: 'omit', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      let b = null; try { b = await r.json(); } catch { /* not JSON */ }
+      return { status: r.status, body: b ?? {} };
+    }, [path, body]);
+    return { post, owned: async () => (await post('/v1/account/view-token')).body.owned, close: () => browser.close() };
+  } catch (e) { await browser.close().catch(() => {}); throw e; }
 }
 
 /** The owner on the local stack: the test person, signed in as the launcher's dev sign-in and the directory's test
@@ -274,7 +268,7 @@ export async function staged({ site, owner, dir, name, record = 300, size = '128
 async function main() {
   const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
   const local = argv.includes('--local'), site = opt('site', null);
-  if (!local && !/^https:\/\//.test(site ?? '')) { console.error('usage: staged.mjs --site https://soul.game [--name n] [--record s] [--dir d] [--profile p] [--listed] | --local [--record s]'); process.exit(2); }
+  if (!local && !/^https:\/\//.test(site ?? '')) { console.error('usage: staged.mjs --site https://soul.game [--name n] [--record s] [--dir d] [--listed] (in GitHub: the owner signs in by ticket) | --local [--record s]'); process.exit(2); }
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const dir = resolve(opt('dir', join(REPO_ROOT, '.local/rack-bay-staged', stamp)));
   mkdirSync(dir, { recursive: true });
@@ -285,7 +279,7 @@ async function main() {
       const { startOldPage } = await import('../arena/new-engine/old-page.mjs');
       stack = await startOldPage({ template: `worlds/templates/${TEMPLATE}.json`, dir: join(dir, 'stack'), create: true, history: false, marsWeb: opt('mars-web', undefined), log });
       owner = testOwner(stack.base);
-    } else owner = await browserOwner(site, resolve(opt('profile', join(REPO_ROOT, '.local/rack-bay-staged/owner-profile'))), log);
+    } else owner = await ticketOwner(site, log);
     report = await staged({ site: local ? stack.base : site, owner, dir, name: opt('name', `Rack bay ${stamp.slice(4, 8)}`), record: Number(opt('record', 300)),
       size: opt('size', '1280x720'), hour: opt('hour', '12:00'), listed: argv.includes('--listed'), log });
   } finally { await owner?.close(); await stack?.stop(); }

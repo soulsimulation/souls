@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AT, CAMERA } from './rack-bay.mjs';
-import { LIVE_SOUTH, creatorGrantOf, jsonLines, southOf } from './staged.mjs';
+import { DISPATCH, LIVE_SOUTH, creatorGrantOf, jsonLines, southOf, ticketOwner } from './staged.mjs';
 
 test('the live yard and the camera move south together, nothing else changes', () => {
   const { at, camera } = southOf(LIVE_SOUTH);
@@ -21,4 +21,9 @@ test("the owner's one creator grant, and a refusal by reason otherwise", () => {
 
 test("a command's JSON lines, whatever else it printed", () => {
   assert.deepEqual(jsonLines('installing\n{"step":"approve","code":"AB12"}\nnot json\n{"ok":true}\n'), [{ step: 'approve', code: 'AB12' }, { ok: true }]);
+});
+
+test('the owner on a real site is the test person by ticket: without the key it stops at once and names where it runs', async () => {
+  await assert.rejects(ticketOwner('https://soul.game', () => {}, {}), (e) => /CLERK_SECRET_KEY and SIM_FIRST_DAY_USER are not set/.test(e.message) && e.message.includes(DISPATCH));
+  await assert.rejects(ticketOwner('https://soul.game', () => {}, { CLERK_SECRET_KEY: 'x' }), /SIM_FIRST_DAY_USER is not set/);
 });

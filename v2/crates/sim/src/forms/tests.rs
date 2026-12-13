@@ -4834,10 +4834,12 @@ fn i7472_a_leave_with_every_exit_spot_taken_waits_named_and_steps_out_once_one_c
         panic!("named once: {waits:?}")
     };
     assert_eq!((*r, why.name), (run, super::WAY_OUT_BLOCKED));
-    assert_eq!(
-        b.forms.due(run),
-        Some(intent(body, 1).expiry),
-        "due by its expiry"
+    // #7973: due a bounded wait after it began, well before its intent's expiry
+    let due = b.forms.due(run).expect("running");
+    let walk = super::WAY_OUT_WAIT;
+    assert!(
+        (asked + walk..=asked + walk + 1_000_000).contains(&due) && due < intent(body, 1).expiry,
+        "due its bounded wait on: {due}"
     );
     let slots = b.slots.as_ref().expect("slots");
     assert_eq!(
@@ -4871,6 +4873,536 @@ fn i7472_a_leave_with_every_exit_spot_taken_waits_named_and_steps_out_once_one_c
     let p = b.c.body(body).expect("a body").pose.position;
     assert_eq!((p.x, p.z), (stand.x, stand.z), "at the stand point");
     assert!(b.forms.waits.is_empty(), "named once");
+    b.clean();
+}
+
+/// The floor `fixture(1)` cut back to a strip 10 to 30 m behind the benches (#7472): every stand point, every point
+/// out along an exit and any floor a body could climb out to are off it. The whole floor is given back.
+fn shut_the_way(b: &mut Bench) -> Surface {
+    let whole = b.surfaces.remove(&fixture(1)).expect("the floor");
+    let corners = vec![
+        [-30_000, 0, -30_000],
+        [30_000, 0, -30_000],
+        [30_000, 0, -10_000],
+        [-30_000, 0, -10_000],
+    ];
+    b.surfaces.insert(
+        fixture(1),
+        Surface::new(
+            fixture(1),
+            vec![Piece {
+                outline: vec![corners.clone()],
+                vertices: corners,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: crate::gaits::Ground::Dry,
+            }],
+        ),
+    );
+    whole
+}
+
+/// #7973: a leave whose way out never clears (as a solid set down across it never does) is taken at once and ends. A
+/// body standing in a place, in a seat of one place (a bench's) and in a seat of several (a dance floor's, where the
+/// world keeps its dancers moving), asks to leave, the leave a role's (a link effect, then the actor handed `here`),
+/// with the intent expiry a client sends when it names none (2^53 - 1 µs, some 285 years). Its link effect is written
+/// at once, before any step out; the leave waits named, due a tick after `WAY_OUT_WAIT`, not its expiry; once that
+/// passes it ends `done`, its words the reason, the body still standing held in its place, nothing moved, `here` not
+/// written. Asked again once the way is open, a leave steps it out.
+#[test]
+fn i7973_a_leave_whose_way_stays_shut_lets_go_at_once_and_ends_done_in_place() {
+    use skills::form_runner::{Effect, Step};
+    const NO_EXPIRY: Micros = 9_007_199_254_740_991;
+    let (b1, body1, chair1, slot1) = {
+        let (b, body, chair, slot, _) = seat_bench();
+        (b, body, chair, slot)
+    };
+    let (b2, body2, chair2, slot2) = {
+        let (b, floor, [s1, _, _], [ada, _, _, _]) = three_spots();
+        (b, ada, floor, s1)
+    };
+    for (what, mut b, body, thing, slot) in [
+        ("a bench's place", b1, body1, chair1, slot1),
+        ("a place of several", b2, body2, chair2, slot2),
+    ] {
+        let into = Step::Sit {
+            slot,
+            lie: false,
+            stand: true,
+            on: None,
+        };
+        b.steps(body, thing, vec![into], intent(body, 0), Limits::default())
+            .expect("started");
+        b.run(b.now + 30_000_000);
+        assert!(
+            b.forms.ended.iter().all(|e| e.how.as_str() == "done"),
+            "{what}: {:?}",
+            b.forms.ended
+        );
+        b.forms.ended.clear();
+        let whole = shut_the_way(&mut b);
+        let held = b.c.body(body).expect("a body").pose;
+        let written = effect_entries(&b.forms.out).len();
+        b.look();
+        let asked = b.now;
+        let leave = |n: u64| Intent {
+            expiry: NO_EXPIRY,
+            ..intent(body, n)
+        };
+        // a role's link let go, a link made, a field set, and the body's own move `here` (#7973 second read)
+        let effects = vec![
+            Effect::Unlink {
+                ty: Name::new("test:member").expect("a name"),
+                soul: true,
+                all: false,
+                to: None,
+            },
+            Effect::Link {
+                ty: Name::new("test:left").expect("a name"),
+                soul: false,
+                most: None,
+                next: None,
+            },
+            Effect::Set {
+                field: 1,
+                to: replica::encode::Value::Uint(1),
+            },
+            Effect::Here,
+        ];
+        let left = {
+            let (mut w, forms) = b.world();
+            forms.start(
+                &mut w,
+                body,
+                thing,
+                leave(1),
+                vec![Step::Rise],
+                effects.clone(),
+                Limits::default(),
+                asked,
+            )
+        };
+        let Ok(Asked::Started(run)) = left else {
+            panic!("{what}: accepted: {left:?}")
+        };
+        b.run(asked + 5_000_000);
+        let waits = std::mem::take(&mut b.forms.waits);
+        assert!(
+            matches!(waits.as_slice(), [(r, why)] if *r == run && why.name == super::WAY_OUT_BLOCKED),
+            "{what}: waits named: {waits:?}"
+        );
+        println!("#7973 {what}: waits: {}", waits[0].1.detail);
+        let early = effect_entries(&b.forms.out).len() - written;
+        println!("#7973 {what}: written at once: {early}");
+        assert_eq!(
+            early, 3,
+            "{what}: its unlink, link and set written at once, `here` not"
+        );
+        let due = b.forms.due(run).expect("running");
+        let wait = super::WAY_OUT_WAIT;
+        assert!(
+            (asked + wait..=asked + wait + 1_000_000).contains(&due),
+            "{what}: due its bounded wait on, not its expiry: {due}"
+        );
+        b.run(asked + wait + 15_000_000);
+        let [e] = b.forms.ended.as_slice() else {
+            panic!("{what}: ended once: {:?}", b.forms.ended)
+        };
+        println!(
+            "#7973 {what}: the leave ended {} after {} µs: {:?}",
+            e.how.as_str(),
+            e.at - asked,
+            e.why
+        );
+        assert_eq!((e.run, e.how.as_str()), (run, "done"), "{what}");
+        assert!(
+            e.why
+                .as_deref()
+                .is_some_and(|w| w.starts_with(super::WAY_OUT_BLOCKED)),
+            "{what}: the reason kept: {:?}",
+            e.why
+        );
+        assert!(e.at < due, "{what}: by its wait's end, before its deadline");
+        assert_eq!(
+            effect_entries(&b.forms.out).len(),
+            written + 3,
+            "{what}: nothing more written"
+        );
+        let slots = b.slots.as_ref().expect("slots");
+        assert_eq!(
+            slots.holder_in(thing, slot),
+            Some(body),
+            "{what}: kept in its place"
+        );
+        let now = b.c.body(body).expect("a body").pose;
+        assert_eq!(
+            (now.position, now.support),
+            (held.position, held.support),
+            "{what}: nothing moved"
+        );
+        assert!(b.forms.waits.is_empty(), "{what}: named once");
+        // the way open again, a leave asked again steps it out
+        b.forms.ended.clear();
+        b.surfaces.insert(fixture(1), whole);
+        b.look();
+        let again = b.now;
+        let left = {
+            let (mut w, forms) = b.world();
+            forms.start(
+                &mut w,
+                body,
+                thing,
+                leave(2),
+                vec![Step::Rise],
+                vec![Effect::Here],
+                Limits::default(),
+                again,
+            )
+        };
+        assert!(matches!(left, Ok(Asked::Started(_))), "{what}: {left:?}");
+        b.run(again + 15_000_000);
+        assert!(
+            b.forms.ended.iter().any(|e| e.how.as_str() == "done"),
+            "{what}: {:?}",
+            b.forms.ended
+        );
+        let slots = b.slots.as_ref().expect("slots");
+        assert_eq!(
+            slots.holder_in(thing, slot),
+            None,
+            "{what}: out of its place"
+        );
+        b.clean();
+    }
+}
+
+/// #7973 second read: a leave that walks on after its rise (a lecture's `step_down`, a wardrobe's `step_out`) and
+/// whose way clears late in the wait is due again by every step it has left, not the rise's alone, and ends `done`.
+#[test]
+fn i7973_a_leave_that_walks_on_after_a_late_clearing_ends_done() {
+    use skills::form_runner::{Effect, Step};
+    let (mut b, body, chair, slot, stand) = seat_bench();
+    let into = Step::Sit {
+        slot,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    b.steps(body, chair, vec![into], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    b.forms.ended.clear();
+    let whole = shut_the_way(&mut b);
+    b.look();
+    let asked = b.now;
+    // walk on to a point 3 m past the chair's stand point, the chair at the floor's origin
+    b.snap
+        .things
+        .insert(chair, (Vec3::ZERO, std::collections::BTreeMap::new()));
+    let off = Vec3::new(stand.x + 3_000_000, stand.y, stand.z);
+    let walk = Step::WalkTo {
+        point: Name::new("away").expect("a name"),
+        at: off,
+        on: None,
+        approach: false,
+        face: None,
+    };
+    let left = {
+        let (mut w, forms) = b.world();
+        forms.start(
+            &mut w,
+            body,
+            chair,
+            Intent {
+                expiry: 9_007_199_254_740_991, // a client's unbounded expiry
+                ..intent(body, 1)
+            },
+            vec![Step::Rise, walk],
+            vec![Effect::Here],
+            Limits::default(),
+            asked,
+        )
+    };
+    let Ok(Asked::Started(run)) = left else {
+        panic!("accepted: {left:?}")
+    };
+    let wait = super::WAY_OUT_WAIT;
+    b.run(asked + wait - 1_000_000);
+    assert!(
+        b.forms.ended.is_empty(),
+        "still waiting: {:?}",
+        b.forms.ended
+    );
+    b.surfaces.insert(fixture(1), whole);
+    let cleared = b.now;
+    b.run(cleared + 2 * TICK);
+    let due = b.forms.due(run).expect("still running: stepping out");
+    let rise = super::span(&[Step::Rise], &Limits::default());
+    println!(
+        "#7973: cleared {} µs into the wait; due {} µs on (the rise alone {rise})",
+        cleared - asked,
+        due - cleared
+    );
+    assert!(due - cleared > rise, "due by its rise and its walk on");
+    b.run(cleared + 120_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    println!(
+        "#7973: the leave with a walk on ended {} after {} µs: {:?}",
+        e.how.as_str(),
+        e.at - cleared,
+        e.why
+    );
+    assert_eq!((e.run, e.how.as_str()), (run, "done"));
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(slots.holder_in(chair, slot), None, "out of its place");
+    b.clean();
+}
+
+/// A chair seat's body standing in its place, its way out shut, asked a leave with a link, a set and `here` (#7973
+/// third read): the run, and the effects written before it.
+fn shut_leave(b: &mut Bench, body: Id, chair: Id, slot: u64) -> (super::RunId, usize) {
+    use skills::form_runner::{Effect, Step};
+    let into = Step::Sit {
+        slot,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    b.steps(body, chair, vec![into], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    b.forms.ended.clear();
+    let _ = shut_the_way(b);
+    let written = effect_entries(&b.forms.out).len();
+    b.look();
+    let asked = b.now;
+    let left = {
+        let (mut w, forms) = b.world();
+        forms.start(
+            &mut w,
+            body,
+            chair,
+            intent(body, 1),
+            vec![Step::Rise],
+            vec![
+                Effect::Link {
+                    ty: Name::new("test:left").expect("a name"),
+                    soul: false,
+                    most: None,
+                    next: None,
+                },
+                Effect::Set {
+                    field: 1,
+                    to: Value::Uint(1),
+                },
+                Effect::Here,
+            ],
+            Limits::default(),
+            asked,
+        )
+    };
+    let Ok(Asked::Started(run)) = left else {
+        panic!("accepted: {left:?}")
+    };
+    (run, written)
+}
+
+/// #7973 third read: a body with a thing in its hand  whose way out is shut takes the early path: its link and
+/// field are written at once, the held_thing stays in its hand, and the leave ends `done` in place at the bound. A body a
+/// running skill holds by a hand (a load carried with others) writes nothing early and ends `way-out-blocked`.
+#[test]
+fn i7973_a_thing_in_hand_lets_go_early_a_held_hand_waits_to_step_out() {
+    use replica::bodies::{SkillShape, Want};
+    use replica::world_model::{Draft, plain};
+    let wait = super::WAY_OUT_WAIT;
+    // a thing in its hand
+    let (mut b, body, chair, slot, _) = seat_bench();
+    let kinds = parse_kinds(KINDS).expect("kinds");
+    let full = |p: &str| -> String {
+        kinds
+            .keys()
+            .find(|k| plain(k) == p)
+            .expect("a kind")
+            .clone()
+    };
+    let hand = crate::slots::hands::hands(&family())
+        .first()
+        .expect("a hand")
+        .slot;
+    let (root, held_thing) = (b.mint.mint().expect("id"), b.mint.mint().expect("id"));
+    let mut in_hand = tree_node(held_thing, full("souls:crate"), Some(body));
+    in_hand.slot = Some(hand);
+    b.tree = Tree::load(&Draft {
+        kinds: kinds.clone(),
+        souls: Default::default(),
+        audiences: BTreeMap::new(),
+        nodes: vec![
+            tree_node(root, full("souls:place"), None),
+            tree_node(body, full("souls:body"), Some(root)),
+            in_hand,
+            tree_node(chair, full("souls:crate"), Some(root)),
+        ],
+        links: Vec::new(),
+    })
+    .expect("loads")
+    .0;
+    let (run, written) = shut_leave(&mut b, body, chair, slot);
+    b.run(b.now + 5_000_000);
+    let early = effect_entries(&b.forms.out).len() - written;
+    println!("#7973 a thing in hand: written at once: {early}");
+    assert_eq!(early, 2, "its link and field written at once, `here` not");
+    b.run(b.now + wait + 15_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("ended once: {:?}", b.forms.ended)
+    };
+    println!(
+        "#7973 a thing in hand: ended {}: {:?}",
+        e.how.as_str(),
+        e.why
+    );
+    assert_eq!((e.run, e.how.as_str()), (run, "done"));
+    let t = &b.tree;
+    let n = t
+        .node(t.handle(held_thing).expect("the thing"))
+        .expect("the thing");
+    assert_eq!(
+        (n.parent(), n.slot()),
+        (Some(body), Some(hand)),
+        "still in hand"
+    );
+    assert_eq!(
+        b.slots.as_ref().expect("slots").holder_in(chair, slot),
+        Some(body),
+        "in its place"
+    );
+    b.clean();
+
+    // a running skill holds a hand
+    let (mut b, body, chair, slot, _) = seat_bench();
+    let carry = SkillShape {
+        name: Name::new("test:carry").expect("a name"),
+        claims: vec![Want::One(Class::Manipulator)],
+        blocks: Vec::new(),
+        cancelled_by: Vec::new(),
+    };
+    let held = b.c.claim(body, &carry).expect("a hand held");
+    let (run, written) = shut_leave(&mut b, body, chair, slot);
+    b.run(b.now + 5_000_000);
+    assert_eq!(
+        effect_entries(&b.forms.out).len(),
+        written,
+        "a held hand: nothing written early"
+    );
+    let waits = std::mem::take(&mut b.forms.waits);
+    println!("#7973 a held hand: waits: {waits:?}");
+    b.run(b.now + wait + 15_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("ended once: {:?}", b.forms.ended)
+    };
+    println!("#7973 a held hand: ended {}: {:?}", e.how.as_str(), e.why);
+    assert_eq!((e.run, e.how.as_str()), (run, super::WAY_OUT_BLOCKED));
+    assert_eq!(
+        effect_entries(&b.forms.out).len(),
+        written,
+        "nothing written"
+    );
+    let _ = b.c.release(body, held);
+    b.clean();
+}
+
+/// #7973: a way out that clears late in the wait (a second before [`super::WAY_OUT_WAIT`]) still steps the body out:
+/// the act is due again by the span of every step it has left from then (here the rise alone), and the leave ends
+/// `done` with every effect written, its link at once and `here` as the body steps out.
+#[test]
+fn i7973_a_way_that_clears_late_in_the_wait_still_steps_out_done() {
+    use skills::form_runner::{Effect, Step};
+    let (mut b, body, chair, slot, _) = seat_bench();
+    let into = Step::Sit {
+        slot,
+        lie: false,
+        stand: true,
+        on: None,
+    };
+    b.steps(body, chair, vec![into], intent(body, 0), Limits::default())
+        .expect("started");
+    b.run(30_000_000);
+    b.forms.ended.clear();
+    let whole = shut_the_way(&mut b);
+    let written = effect_entries(&b.forms.out).len();
+    b.look();
+    let asked = b.now;
+    let left = {
+        let (mut w, forms) = b.world();
+        forms.start(
+            &mut w,
+            body,
+            chair,
+            intent(body, 1),
+            vec![Step::Rise],
+            vec![
+                Effect::Link {
+                    ty: Name::new("test:left").expect("a name"),
+                    soul: false,
+                    most: None,
+                    next: None,
+                },
+                Effect::Here,
+            ],
+            Limits::default(),
+            asked,
+        )
+    };
+    let Ok(Asked::Started(run)) = left else {
+        panic!("accepted: {left:?}")
+    };
+    let wait = super::WAY_OUT_WAIT;
+    b.run(asked + wait - 1_000_000);
+    assert!(
+        b.forms.ended.is_empty(),
+        "still waiting: {:?}",
+        b.forms.ended
+    );
+    assert_eq!(
+        effect_entries(&b.forms.out).len(),
+        written + 1,
+        "its link at once"
+    );
+    b.forms.late.clear();
+    b.surfaces.insert(fixture(1), whole);
+    let cleared = b.now;
+    b.run(cleared + 2 * TICK);
+    let due = b.forms.due(run).expect("still running: stepping out");
+    println!(
+        "#7973: cleared {} µs into the wait; due {} µs on",
+        cleared - asked,
+        due - cleared
+    );
+    assert!(
+        due > asked + wait + 1_000_000,
+        "due again by the rise from when it cleared"
+    );
+    assert_eq!(b.forms.late, vec![run], "its deadline published again");
+    b.run(cleared + 30_000_000);
+    let [e] = b.forms.ended.as_slice() else {
+        panic!("{:?}", b.forms.ended)
+    };
+    println!(
+        "#7973: the late leave ended {} after {} µs",
+        e.how.as_str(),
+        e.at - cleared
+    );
+    assert_eq!(
+        (e.run, e.how.as_str(), e.why.as_deref()),
+        (run, "done", None)
+    );
+    assert_eq!(
+        effect_entries(&b.forms.out).len(),
+        written + 2,
+        "`here` written as it steps out"
+    );
+    let slots = b.slots.as_ref().expect("slots");
+    assert_eq!(slots.holder_in(chair, slot), None, "out of its place");
     b.clean();
 }
 

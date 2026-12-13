@@ -159,6 +159,16 @@ test('the command box puts the creator\'s words in the creator\'s mailbox, the b
   assert.deepEqual(ticketOf(inbox), { id: 'm_1', text: 'Put a well by the square', state: 'sent', sentAt: ticketOf(inbox)!.sentAt }, 'the command log\'s row');
 });
 
+test('#8069: an account that created two worlds holds two creator grants; God Mode on each uses that world\'s own', () => {
+  const first = `creator-${'3c'.repeat(16)}-0`, second = `creator-${'4d'.repeat(16)}-0`;
+  const owned = [{ grant: `soul-${SCOPE}-2` }, { grant: first }, { grant: second }];
+  assert.equal(creatorGrant(owned), first, 'without the world: the first, which was the bug on the second world');
+  assert.equal(creatorGrant(owned, first), first, 'the page on the first world: its grant');
+  assert.equal(creatorGrant(owned, second), second, 'the page on the second world: its grant, not the first');
+  assert.equal(creatorGrant(owned, null), null, 'the exchange said not this world\'s creator: no box, refused');
+  assert.equal(creatorGrant([{ grant: first }], second), null, 'a grant the view does not hold: no box, refused');
+});
+
 test('the exchange is asked only for an account the directory lists a creator grant for (first day: no 404 on Eden)', async () => {
   const place = { directory: 'http://localhost:5960', gateway: 'ws://localhost:5960/w/eden/v2/ws', session: { page: true } } as never;
   const owning = (...grants: string[]) => async () => ({ owned: grants.map((grant) => ({ grant })) });

@@ -353,6 +353,8 @@ export class NewFollow {
   noteCut(ago: number): void { this.planner.noteCut(this.t - Math.max(0, ago)); }
   /** #7980: the view from `eye` is covered near the lens: the planner takes the subject from elsewhere. */
   screened(eye: Vec3): void { this.planner.screened(this.t, eye); }
+  /** #7991: the places the subject filmed now is not filmed from (FollowPlanner.avoiding). */
+  avoiding(places: readonly Vec3[]): void { this.planner.avoiding(places); }
 
   /** C21: a scene's turn (Broadcast) has no ride bounds and no room goal (`subject` sets both as a side effect). */
   asScene(): void { this.space.own = []; this.interior.goal = null; }

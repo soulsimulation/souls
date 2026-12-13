@@ -91,7 +91,7 @@ export async function waitFor({ repo, sha, context, run, want, timeoutMs, maxAge
 }
 
 export const isSha = (s) => /^[0-9a-f]{40}$/.test(String(s ?? ''));
-export const defaultRepo = () => process.env.GITHUB_REPOSITORY || 'soulsimulation/souls';
+export const defaultRepo = () => process.env.GITHUB_REPOSITORY || 'soulsimulation/soulsimulation';
 
 if (isMain(import.meta.url)) {
   const [cmd, sha, context, ...rest] = process.argv.slice(2);

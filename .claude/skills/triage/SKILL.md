@@ -48,7 +48,7 @@ maintainer or the reporter closes.
 | Label | Choose |
 |---|---|
 | `type:*` | `type:bug` (behaves wrong), `type:feature` (new capability), `type:perf`, `type:docs`, `type:question`, as they exist |
-| `area:*` | the part of the product: match against existing `area:` labels by the paths the fix would touch (`apps/server`, `apps/web`, `packages/*`, `mars/`, `tools/`, `worlds/`, `docs/`) |
+| `area:*` | the part of the product: match against existing `area:` labels by the paths the fix would touch (`v2/`, `apps/web`, `packages/*`, `mars/`, `tools/`, `worlds/`, `docs/`) |
 | `tier:T0..T4` | the proof the fix will need, per `docs/process/PROOF-POLICY.yml`: T0 docs/tools only; T1 contained logic with focused tests; T2 a user-visible journey (needs a clip); T3 Soul/mind behavior, multi-actor or world-semantics changes (needs a scenario playtest and maintainer sign-off); T4 release-only. When in doubt, the higher tier |
 | `agent:ready` | clear expected vs. actual (or a clear spec), reproducible or obviously located, tier T2 or lower, no product decision, no secrets/infra/deploy/spend involved |
 | `needs:gene` | needs the maintainer: a product or design decision, T3+ sign-off, security, infra or deploy, anything touching accounts or payments, or genuinely ambiguous scope |

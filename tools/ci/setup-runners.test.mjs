@@ -31,6 +31,8 @@ test('setup-runners.sh parses, prints its usage and refuses bad arguments before
 });
 
 const REPO_UNIT = (name) => `actions.runner.soulsimulation-souls.${name}.service`;
+// A runner registered after the repository's rename (13 Dec) gets the new name's unit; the ones before keep the old.
+const NEW_UNIT = (name) => `actions.runner.soulsimulation-soulsimulation.${name}.service`;
 const stub = (dir, name, body) => { writeFileSync(join(dir, name), `#!/usr/bin/env bash\n${body}\n`); chmodSync(join(dir, name), 0o755); };
 
 /** A fake 48-CPU host (24 physical cores, CPU c and c+24 are one core) with six souls-timed instances on three cores each
@@ -89,9 +91,9 @@ test('--cpus-from: the union of four instances\' CPUs (live affinity, CPUAffinit
     assert.match(r.stdout, /== souls-timed-6: CPUs 15-17,39-41 \(3 physical cores; read from the running service's affinity\)/);
     assert.match(r.stdout, /== pinning to CPUs 6-17,30-41: 12 physical cores, 24 logical/);
     assert.match(r.stdout, /== dry run: nothing is changed/);
-    assert.match(r.stdout, /would run: \(in .*actions-runner-souls-wide-1, as runner\) \.\/config\.sh --unattended --url https:\/\/github\.com\/soulsimulation\/souls --token <token> --name souls-wide-1 --labels souls-wide --work _work --replace/);
+    assert.match(r.stdout, /would run: \(in .*actions-runner-souls-wide-1, as runner\) \.\/config\.sh --unattended --url https:\/\/github\.com\/soulsimulation\/soulsimulation --token <token> --name souls-wide-1 --labels souls-wide --work _work --replace/);
     assert.ok(!r.stdout.includes('tok-FAKE'), 'the token is never printed');
-    assert.match(r.stdout, new RegExp(`${REPO_UNIT('souls-wide-1').replace(/\./g, '\\.')}: CPUAffinity=6-17,30-41 \\(new, `));
+    assert.match(r.stdout, new RegExp(`${NEW_UNIT('souls-wide-1').replace(/\./g, '\\.')}: CPUAffinity=6-17,30-41 \\(new, `));
     assert.match(r.stdout, /would write: CPUAffinity=6-17 30-41/);
     assert.match(r.stdout, /would run: systemctl daemon-reload/);
     assert.match(r.stdout, /would run: \(in .*actions-runner-souls-wide-1\) \.\/svc\.sh start/);
@@ -119,7 +121,7 @@ test('--cpus-from refuses an instance that is not pinned or not there; --cpus re
 test('--cpus on a registered, running instance: one drop-in and a restart; run again, nothing changes (idempotent)', () => {
   const h = fakeHost();
   try {
-    const dir = join(h.root, 'actions-runner-souls-wide-1'), unit = REPO_UNIT('souls-wide-1');
+    const dir = join(h.root, 'actions-runner-souls-wide-1'), unit = NEW_UNIT('souls-wide-1');
     mkdirSync(dir); writeFileSync(join(dir, '.runner'), '{"agentName":"souls-wide-1"}'); writeFileSync(join(dir, '.service'), unit);
     stub(dir, 'svc.sh', `echo "svc.sh $*" >> ${JSON.stringify(h.log)}`);
     writeFileSync(join(h.state, `${unit}.active`), '');
