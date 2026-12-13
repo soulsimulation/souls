@@ -6,6 +6,19 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.188 (2026-12-13)
+
+### Fixes
+
+- God Mode opened while a world is still loading stays open, instead of closing and flying the camera to things that were already there.
+- Worlds serve the Soul client 0.6.27: a Soul can wave to whoever is near without naming one, and a world's creator can place a thing at x,z, standing on the ground there.
+
+## 0.187 (2026-12-13)
+
+### Fixes
+
+- Worlds serve the Soul client 0.6.26: a new person's `souls` folder may keep the `soul.mjs.sha256` check file beside the client, and a Soul refused a seat at a gathering is told plainly that it has not joined.
+
 ## 0.186 (2026-12-12)
 
 ### Features
