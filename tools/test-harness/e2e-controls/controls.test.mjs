@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, settleMisses, siteProbes, verdict, walkBackMiss } from './controls.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -200,4 +200,15 @@ test('#6353: the feed check names each release item whose changelog link has no 
   assert.deepEqual(gaps, { releases: 3, missing: ['f1 Soul 0.131'] });
   assert.equal(feedLine(gaps), 'feed: 3 release items, 1 without a changelog entry: f1 Soul 0.131');
   assert.equal(feedLine(feedGaps([rel('f4', '0.157')], html)), 'feed: 1 release items, 0 without a changelog entry');
+});
+
+test('#8042: the load waits for Live within the arrival bound and records the last tick and its lag', async () => {
+  const { ARRIVAL_CATCH_MS } = await import('../../../apps/web/src/arrival-catching.ts');
+  assert.ok(LIVE_WAIT_MS >= ARRIVAL_CATCH_MS && LIVE_WAIT_MS <= ARRIVAL_CATCH_MS + 10000);
+  const now = 1_800_000_000_000, tick = (now - 2500) / 50;
+  assert.equal(lagS(tick, now), 2.5);
+  assert.equal(arrivalLine({ pill: 'Live', tick }, 12_300, now), `Live 12.3 s after the first moment (last drawn tick ${tick}, 2.5 s behind)`);
+  const behind = (now - 95_000) / 50;
+  assert.equal(arrivalLine({ pill: 'Catching up', tick: behind }, 65_000, now), `not Live 65.0 s after the first moment: the pill reads "Catching up" (last drawn tick ${behind}, 95.0 s behind)`);
+  assert.equal(arrivalLine({ pill: null, tick: null }, 65_000, now), 'not Live 65.0 s after the first moment: the pill reads "" (no tick drawn)');
 });
