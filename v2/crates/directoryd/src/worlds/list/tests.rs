@@ -2237,3 +2237,57 @@ fn t7105_a_create_sends_its_records_with_the_request_and_when_rule_10_may_end_it
         "the same click asked again"
     );
 }
+
+/// #8068: a creator's worlds' name records are read once and kept; a name taken again by another world (another
+/// lineage) is read again, so the kept record never answers for a world it is not.
+#[test]
+fn i8068_a_kept_name_record_answers_only_for_its_own_lineage() {
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    import(&store, person(1), 3, 1_000);
+    let w = worlds(&store, &gets, forks);
+    let mine = w.created_by(person(1)).unwrap();
+    assert_eq!(mine.len(), 3);
+    gets.store(0, Ordering::SeqCst);
+    assert_eq!(w.created_by(person(1)).unwrap(), mine);
+    assert_eq!(gets.load(Ordering::SeqCst), 1, "the list alone");
+    // `imp-1` ends and its name is taken by another creator's world, of another lineage.
+    let o = store.get(KEY).unwrap().unwrap();
+    let mut v: Json = serde_json::from_slice(&o.bytes).unwrap();
+    v["worlds"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|r| r["name"] != "imp-1");
+    store
+        .put(KEY, v.to_string().as_bytes(), When::Is(&o.etag))
+        .unwrap();
+    store.delete(&NameRecord::key("imp-1")).unwrap();
+    register::register(
+        &store,
+        &register::Imported {
+            name: "imp-1",
+            label: "Cy",
+            lineage: [0x77; 16],
+            zone: Id::new(Scope([0x77; 16]), 1).expect("an id"),
+            creator: person(2),
+            now: 2_000,
+        },
+    )
+    .expect("registered");
+    gets.store(0, Ordering::SeqCst);
+    assert_eq!(w.created_by(person(1)).unwrap().len(), 2);
+    assert_eq!(gets.load(Ordering::SeqCst), 1, "the list alone");
+    assert_eq!(
+        w.created_by(person(2)).unwrap(),
+        vec![to_hex(&[0x77; 16])],
+        "the new world's own record, read again"
+    );
+    assert_eq!(
+        gets.load(Ordering::SeqCst),
+        3,
+        "the list, and the new record"
+    );
+}
