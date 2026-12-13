@@ -2,8 +2,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Questions, ideas and worlds
-    url: https://github.com/soulsimulation/souls/discussions
+    url: https://github.com/soulsimulation/soulsimulation/discussions
     about: Ask a question, share a world or an idea in Discussions.
   - name: Report a security issue
-    url: https://github.com/soulsimulation/souls/security/advisories/new
+    url: https://github.com/soulsimulation/soulsimulation/security/advisories/new
     about: Report vulnerabilities privately, never in a public issue.

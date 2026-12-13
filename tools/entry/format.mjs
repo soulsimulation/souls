@@ -369,10 +369,11 @@ function section(entry, key, err) {
 }
 
 // A card is the line a search ranks a kind on: its purpose (its length is the check's rule), one category word,
-// synonyms, and its named parts (#6449). All are words, so all are named by reference to the text table.
+// synonyms, its common name (#8036: what a thing of the kind is called in plain words when it has no title), and its
+// named parts (#6449). All are words, so all are named by reference to the text table.
 function card(c, text, points, slots, err) {
   if (!isObj(c)) { err('card', 'an object'); return; }
-  only(c, ['text', 'category', 'synonyms', 'parts'], 'card', err);
+  only(c, ['text', 'category', 'synonyms', 'name', 'parts'], 'card', err);
   if (!(typeof c.text === 'string' && c.text in text)) err('card.text', 'names an entry of the text table');
   if (c.category !== undefined) {
     if (!(typeof c.category === 'string' && c.category in text)) err('card.category', 'names an entry of the text table (one word)');
@@ -381,6 +382,10 @@ function card(c, text, points, slots, err) {
   if (c.synonyms !== undefined) {
     if (!Array.isArray(c.synonyms) || c.synonyms.length === 0) err('card.synonyms', 'a list of names of the text table');
     else c.synonyms.forEach((k, i) => { if (!(typeof k === 'string' && k in text)) err(`card.synonyms.${i}`, 'names an entry of the text table (the words themselves are not written here)'); });
+  }
+  if (c.name !== undefined) {
+    if (!(typeof c.name === 'string' && c.name in text)) err('card.name', 'names an entry of the text table (the words themselves are not written here)');
+    else { const n = text[c.name].trim().split(/\s+/).length; if (n > 3) err('card.name', `one to three words: its text entry has ${n}`); }
   }
   // A named part ("the pool table's break end") is words for one point or slot of the kind, never a node.
   if (c.parts !== undefined) {

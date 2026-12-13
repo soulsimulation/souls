@@ -19,7 +19,7 @@ work is split), finish the authorized outcome without routine milestone pauses, 
 substantial scope expansion. Use a supported
 goal for sustained execution or a durable checkpoint when unavailable; neither changes proof or approval requirements.
 
-Under the plan ([#6385](https://github.com/soulsimulation/souls/issues/6385)), work is cut into **task issues**
+Under the plan ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)), work is cut into **task issues**
 ([template](../../.github/ISSUE_TEMPLATE/task.yml)), listed in order on each lane's tracker.
 Each is written before dispatch: what is decided (binding), acceptance items, the files it expects to touch,
 what is not in it, and a ceiling in agent-hours. One lane works one task and stops.
@@ -92,9 +92,8 @@ its jobs from the changed paths with the release gate's `--scope auto` map (`.gi
 and package tests, typecheck and the web build, the `apps/web` unit suite (`V4-web`), the `tools/world-launcher` unit
 tests (`V3-launcher-unit`) and the `tools/client-eval` tests (`V3-client-cli`). Pushes to
 `main` and manual runs run every job, which is the evidence the merge train needs for non-strict landing. The browser
-walks and the full gate stay with the release. Server and launcher test files take free ports from
-`tools/lib/test-port.ts`, so they can run beside other jobs and local processes on one host. Server discovery includes every nested `.test.ts` under
-`apps/server/src`; two deterministic shards plus the dedicated latency job cover that inventory exactly once.
+walks and the full gate stay with the release. Launcher test files take free ports from
+`tools/lib/test-port.ts`, so they can run beside other jobs and local processes on one host.
 The `proof-check` bot keeps one comment
 up to date with the tier, the CI run at the head, and its advice on the journal entry; `proof-ok` itself never
 fails ([PR body](agent-workflow.md#pr-body)). The `claude-review`

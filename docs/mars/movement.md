@@ -116,7 +116,7 @@ timeout could change that; it does not settle the blocked actions, and `execute`
 
 ## Stall releases upstairs
 
-The edge stall guard (`apps/server/src/edge/ledger/stall-guard.ts`) releases a body whose hold stopped making progress
+The old server's edge stall guard (`edge/ledger/stall-guard.ts`, deleted with it, #2839) released a body whose hold stopped making progress
 (engine `stallReleaseV1`, folded from the logged `edge-stop`). Upstairs, body-step-guard/1 stands it on the nearest clear
 spot of its own floor within 2 m. With nothing clear there it used to stand the body where it was, which for a walk stuck
 cancelling mid-flight is off any floor (#447: the next tick faulted `collision.human-static`). Under

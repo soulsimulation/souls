@@ -6,7 +6,8 @@ The existing finite placement initializer installs a root-owned restart fence, s
 
 ## Operator command
 
-On the installed Souls machine, an authenticated root operator runs:
+On the installed Souls machine, an authenticated root operator runs the following commands. Use the exact
+name listed by the first command for `<world-name>`.
 
 ```sh
 node /usr/local/lib/souls/ops/archive-world.mjs list

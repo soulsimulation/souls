@@ -11,7 +11,7 @@ Its source is `src/creator/souls-god.mjs` in [soulsimulation/soul](https://githu
 
 ## Decisions of 6 Dec 2026
 
-Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/souls/issues/6390).
+Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/soulsimulation/issues/6390).
 
 - God mode is judged by capability, and it is separate from making a Soul: nothing in it pairs, casts or wakes a
   Soul.
@@ -139,7 +139,7 @@ alone. `build district` lays out plots to claim.
 
 **Retired.** Before the new engine, a god's agent downloaded `<world>/god/eden-god.mjs` and `<world>/god/SKILL.md`
 (`tools/god-skill`), paired through `/v1/god/pair/*`, kept its token in `./.eden-god.json`, and edited through the
-world server's `/v1/god/*` routes (`apps/server/src/god/`: `act`, `dryrun`, `preview`, `undo`, `env`, `assets`,
-`look`, `prayers`) on worlds run by the old launcher (`tools/world-launcher`), with a local tour from
+old world server's `/v1/god/*` routes (`act`, `dryrun`, `preview`, `undo`, `env`, `assets`, `look`,
+`prayers`) on worlds run by the old launcher (`tools/world-launcher`), with a local tour from
 `launcher.mjs`. A world on the new engine serves none of it: `<world>/god/SKILL.md` answers `404 world.new-engine`
-and `/v1/god/status` answers `404 not-found`. That code leaves with the old engine; do not extend it.
+and `/v1/god/status` answers `404 not-found`. That code was deleted with the old server (#2839).

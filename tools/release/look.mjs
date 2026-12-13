@@ -2,8 +2,10 @@
 // The release's look at the real address (#7383): what a release owner used to do by hand after every deploy, run by
 // the release itself (release.yml's job `look`). Two parts, each a list of steps with its seconds:
 //
-//   look       signed out, headless Chromium: the home page draws, a world draws (the pill says Live and the stream
-//              advances), a Soul moves on it, and Sign in's first step answers (the provider's form opens). Read-only.
+//   look       signed out, headless Chromium: the home page draws, the world is up (its public stream reaches now,
+//              #8040: a look that starts while the release restarts the worlds waits for it, on its own clock, before
+//              it times the draw), a world draws (the pill says Live and the stream advances), a Soul moves on it, and
+//              Sign in's first step answers (the provider's form opens). Read-only.
 //   first day  signed in as the marked test person: a fake agent (the served client, `BRAIN_MODE=fake`, no model)
 //              pairs a new Soul, the page's own Approve button approves it, the Soul is seen on the page, it is told to
 //              walk and the page sees it move, and it is retired at the end (also when a step failed).
@@ -29,17 +31,69 @@
 // Every row is a public line: no address beyond the origin, no id, no token. Run tools/proof/publication.mjs anyway.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isMain } from '../lib/is-main.mjs';
 import { godOpenOk, godOpenTakes } from '../god-skill/e2e/god-open-time.mjs';
+import { STANDING_WORLD } from './made-worlds.mjs';
 import { chromium, launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
+import { setupMissing, mintTicket, askProvider, useTicket, retireNamed } from './test-person.mjs';
+
+export { setupMissing, mintTicket, askProvider };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (t0) => Math.round((Date.now() - t0) / 100) / 10;
 
 /** How long each step may take, in seconds. */
-export const LIMITS = { home: 30, world: 120, soulMoves: 30, signIn: 20, pair: 60, approve: 60, see: 120, instruct: 90, remove: 30, look: 60, climb: 150, climbDrawn: 30, god: 60 };
+export const LIMITS = { home: 30, start: 180, world: 120, soulMoves: 30, signIn: 20, pair: 60, approve: 60, see: 120, instruct: 90, remove: 30, look: 60, climb: 150, climbDrawn: 30, god: 60 };
+/** #8040: how far (s) a world's public stream may lag now and the world still be up: it publishes its pointer every
+ *  half second and the address keeps one a second; a world stopped or starting left its last one behind. */
+export const STREAM_BEHIND_S = 10;
+
+/** #8040: how far (s) the world's public stream pointer is behind now: the later of the world time its newest part
+ *  ends at (field 4) and the world time it says it is still until (field 7, `quiet_until`: a still world's present, an
+ *  asleep world's next due change), against the world time now from its anchor (fields 5 and 6, world time against
+ *  wall time). `p`: the pointer's numbered fields (replica::stream::Pointer) as a Map; `nowMs`: wall time. Negative is
+ *  ahead (asleep until a due change). → seconds, or null when it is not a pointer. */
+export function streamBehind(p, nowMs) {
+  const n = (k) => (p?.get?.(k) === undefined ? null : Number(p.get(k)));
+  const [to, quiet, world, wall] = [n(4), n(7), n(5), n(6)];
+  if (!Number.isFinite(world) || !Number.isFinite(wall)) return null;
+  const reach = Math.max(...[to, quiet].filter(Number.isFinite));
+  if (!Number.isFinite(reach)) return null;
+  const now = world + (nowMs - wall) * 1000;
+  return Math.round((now - reach) / 1e5) / 10;
+}
+
+/** #8040: waits, at most `ms`, for the world `world` to be up from the outside, as the release left it: its bootstrap
+ *  (`/w/<world>/v1/bootstrap`) names its public stream, and the stream's pointer, written by the world itself, reaches
+ *  now (streamBehind ≤ STREAM_BEHIND_S). Before it, the look timed a world the release was still restarting against
+ *  the draw's own limit. `request`: fetch; `decode`: CBOR bytes → value (maps kept as Maps).
+ *  → {up: true, behind} | {up: false, why} (the last thing seen) */
+export async function worldUp({ origin, world, ms, every = 2000, request = fetch, decode, now = Date.now }) {
+  let why = 'not asked';
+  const once = async () => {
+    const page = `${origin}/w/${world}/`;
+    const b = await request(`${page}v1/bootstrap`, { signal: AbortSignal.timeout(10_000) });
+    if (b.status !== 200) { why = `its bootstrap answered ${b.status}`; return null; }
+    const stream = (await b.json().catch(() => null))?.stream;
+    if (typeof stream !== 'string') { why = 'its bootstrap names no stream'; return null; }
+    const r = await request(new URL(`${stream.replace(/\/?$/, '/')}pointer`, page).href, { signal: AbortSignal.timeout(10_000), cache: 'no-store' });
+    if (r.status !== 200) { why = `its stream's pointer answered ${r.status}`; return null; }
+    let behind = null;
+    try { behind = streamBehind(decode(new Uint8Array(await r.arrayBuffer()), { useMaps: true }), now()); } catch { /* not a pointer */ }
+    if (behind === null) { why = 'its stream\'s pointer is not one'; return null; }
+    if (behind > STREAM_BEHIND_S) { why = `its stream stops ${behind} s ago`; return null; }
+    return { up: true, behind };
+  };
+  const got = await until(async () => once().catch((e) => { why = String(e?.cause?.code ?? e?.message ?? e).split('\n')[0].slice(0, 120); return null; }), ms, every);
+  return got ?? { up: false, why };
+}
+
+/** The page's CBOR reader (apps/web's cborg), for the stream pointer. */
+const cbor = () => import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'apps', 'web', 'node_modules', 'cborg', 'cborg.js')).href).then((m) => m.decode);
+
 /** The test Soul's name: one word, so a page or an agent never reads it as two. */
 export const SOUL_NAME = 'Lookout';
 /** Where the test Soul is told to walk, in order; a refusal's own `try` is followed once, as an agent would. */
@@ -52,20 +106,16 @@ export const LOOK_FROM_WORDS = { height: 1.9, hair: 'bob', hair1: 'auburn', faci
 /** #7454: Eden's ladder, climbed to its top (its entry's form `climb`). */
 export const CLIMB = 'climb:barn-ladder';
 
-/** The environment names a ticket sign-in needs that are not set. */
-export function setupMissing(env = process.env) {
-  return ['CLERK_SECRET_KEY', 'SIM_FIRST_DAY_USER'].filter((k) => !env[k]);
-}
-
-/** A one-time sign-in token for the test person (Clerk Backend API). Its errors never carry the key. */
-export async function mintTicket({ secret, user, request = fetch, seconds = 600 }) {
-  const r = await request('https://api.clerk.com/v1/sign_in_tokens', {
-    method: 'POST', headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ user_id: user, expires_in_seconds: seconds }),
-  });
-  const body = await r.json().catch(() => null);
-  if (!r.ok || typeof body?.token !== 'string') throw new Error(`the provider refused a sign-in token (${r.status}${body?.errors?.[0]?.code ? ` ${body.errors[0].code}` : ''})`);
-  return body.token;
+/** #7516, #8017: the world the God Mode row opens, from the directory's answer to the test person's own worlds (`mine`:
+ *  {status, body}). The look's world when it owns that one, else the standing world kept for the look, else any of its
+ *  own; the look's world when the list is not served (a local world, whose creator the test person is). Owning none is
+ *  a missing fixture, not a release defect. → {at, owned} | {unproved} */
+export function godWorld(world, mine) {
+  const listed = mine?.status === 200 && Array.isArray(mine.body?.worlds);
+  if (!listed) return { at: world, owned: false };
+  const own = mine.body.worlds.map((w) => w?.name).filter((n) => typeof n === 'string');
+  if (!own.length) return { unproved: 'the test person owns no world' };
+  return { at: own.includes(world) ? world : own.includes(STANDING_WORLD) ? STANDING_WORLD : own[0], owned: true };
 }
 
 /** Whether any Soul in `b` stands at least `metres` (on the ground plane) from where it stood in `a`, or changed what
@@ -200,6 +250,11 @@ export async function look({ origin, world, browser, out, log = console.log }) {
       const worlds = await page.locator('[data-world]').count();
       return n ? ['pass', `its hero and ${worlds} worlds listed`] : ['fail', `no hero or no world listed in ${LIMITS.home} s`];
     });
+    // #8040: the world's start on its own clock (LIMITS.start), before the draw's (LIMITS.world) begins
+    await step('look', `the world is up (/w/${world}/)`, async () => {
+      const w = await worldUp({ origin, world, ms: LIMITS.start * 1000, decode: await cbor() });
+      return w.up ? ['pass', `its public stream reaches now (${Math.max(0, w.behind)} s behind)`] : ['fail', `not up in ${LIMITS.start} s: ${w.why}`];
+    });
     let live = false;
     await step('look', `a world draws (/w/${world}/)`, async () => {
       const r = await page.goto(`${origin}/w/${world}/`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
@@ -251,23 +306,6 @@ export function approveAt(code, doc = document) {
   return i >= 0 ? { i, of: buttons.length } : null;
 }
 
-/** #2516: a world page loads the provider's script only when a sign-in is asked for, so a visitor's page never has
- *  `window.Clerk` (the release look of 0.160 waited 30 s for it). Ask as a person does: the page's Sign in, and its own
- *  dialog's Sign in when it shows one; once the script has loaded, its sign-in form is closed again, so the ticket
- *  signs in instead. → whether the script loaded within `ms`. */
-export async function askProvider(page, ms = 30_000) {
-  const loaded = (within) => until(() => page.evaluate(() => !!window.Clerk?.loaded), within);
-  await page.locator('.account-sign-in').first().click({ force: true, timeout: 15_000 });
-  let ok = await loaded(Math.min(10_000, ms));
-  if (!ok) {
-    const again = page.locator('[role=dialog] button:has-text("Sign in"), dialog button:has-text("Sign in")').first();
-    if (await again.count().catch(() => 0)) await again.click({ timeout: 5000 }).catch(() => {});
-    ok = await loaded(ms);
-  }
-  if (ok) await page.evaluate(() => window.Clerk.closeSignIn?.()).catch(() => {});
-  return !!ok;
-}
-
 /** The scripted first day, signed in as the test person. `signIn`: {kind: 'ticket', ticket} | {kind: 'test-person', name}.
  *  → rows */
 export async function firstDay({ origin, world, browser, signIn, out, log = console.log, installHome }) {
@@ -305,17 +343,8 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
         page.once('dialog', (d) => d.accept(signIn.name).catch(() => {}));
         await page.locator('.account-sign-in').first().click({ force: true, timeout: 15_000 });
       } else {
-        if (!await askProvider(page)) return ['fail', 'the provider\'s script did not load in 30 s'];
-        const err = await page.evaluate(async (ticket) => {
-          try {
-            const s = await window.Clerk.client.signIn.create({ strategy: 'ticket', ticket });
-            if (s.status !== 'complete') return `the sign-in is ${s.status}`;
-            await window.Clerk.setActive({ session: s.createdSessionId });
-            return null;
-          } catch (e) { return String(e?.errors?.[0]?.code ?? e?.message ?? e).slice(0, 120); }
-        }, signIn.ticket);
-        if (err) return ['fail', `the provider refused the ticket: ${err}`];
-        await page.reload({ waitUntil: 'domcontentloaded' });
+        const why = await useTicket(page, signIn.ticket);
+        if (why) return ['fail', why];
       }
       const ok = await page.waitForSelector('summary.account-avatar', { timeout: 30_000 }).then(() => true, () => false);
       signedIn = ok;
@@ -417,18 +446,16 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
         : ['fail', `${a.sent.split(':')[0]} sent; the page never had ${SOUL_NAME} on the holds in ${LIMITS.climb} s${why}`];
     });
     await check(7516, 'God Mode opens: click to usable, timed', signedIn, async () => {
-      // a world the test person owns (the directory's list of its own worlds), the look's world when it owns that one or
-      // the list is not served (a local world, whose creator the test person is)
-      const mine = await account('/v1/worlds/mine', {});
-      const own = Array.isArray(mine.body?.worlds) ? mine.body.worlds.map((w) => w?.name).filter((n) => typeof n === 'string') : [];
-      const at = own.includes(world) || !own.length ? world : own[0];
+      const pick = godWorld(world, await account('/v1/worlds/mine', {}));
+      if (pick.unproved) return ['unproved', pick.unproved];
+      const at = pick.at;
       let takes;
       const ms = (v) => (v === null ? 'never' : `${v} ms`);
       const said = (t) => `${t.kind} shown ${ms(t.shownMs)}, usable ${ms(t.usableMs)}`;
       try { takes = await godOpenTakes(ctx, `${origin}/w/${at}/`, { repeats: 2, waitMs: LIMITS.god * 1000 }); } catch (e) {
         const before = e?.takes?.length ? `${e.takes.map(said).join('; ')}; then ` : '';
         if (!String(e?.message).startsWith('god-open.no-button')) return ['fail', `/w/${at}/: ${before}${String(e?.message ?? e).split('\n')[0].slice(0, 120)}`];
-        return ['fail', `/w/${at}/: no God button in ${LIMITS.god} s (${own.length ? 'a world the test person owns' : `the directory lists no world of the test person's (${mine.status}), so its own world was not tried`})`];
+        return ['fail', `/w/${at}/: no God button in ${LIMITS.god} s (${pick.owned ? 'a world the test person owns' : 'the directory serves no list of its own worlds'})`];
       }
       const slowest = takes.flatMap((t) => t.requests).sort((a, b) => b.endMs - b.startMs - (a.endMs - a.startMs))[0];
       const note = `/w/${at}/: ${takes.map(said).join('; ')}`
@@ -448,15 +475,7 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       try {
         // its own request, when no Approve answered it, is declined: left waiting, its card was the next look's first
         // card and that look's own request waited behind it (#7446)
-        const declined = (await account('/v1/pair/decline', { code })).status === 200;
-        const listed = await account('/v1/account/souls', {});
-        const rows2 = Array.isArray(listed.body?.souls) ? listed.body.souls.filter((r) => r.name === SOUL_NAME) : [];
-        let retired = 0;
-        for (const r of rows2) if ((await account('/v1/account/souls/retire', { soul: r.soul, confirm: true })).status === 200) retired++;
-        const left = await account('/v1/account/souls', {});
-        const still = Array.isArray(left.body?.souls) ? left.body.souls.filter((r) => r.name === SOUL_NAME).length : null;
-        result = still === 0 ? 'pass' : 'fail';
-        note = (still === 0 ? `retired ${retired}; the account lists no ${SOUL_NAME}` : `retired ${retired}; ${still ?? 'unknown'} left on the account`) + (declined ? '; its unanswered request declined' : '');
+        ({ result, note } = await retireNamed(account, SOUL_NAME, { code }));
       } catch (e) { result = 'fail'; note = String(e?.message ?? e).split('\n')[0].slice(0, 200); }
       await home.cli('quit').catch(() => {});
     }

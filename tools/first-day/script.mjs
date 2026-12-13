@@ -11,7 +11,12 @@ export const PLAYBOOK = [
   { id: 'S5', title: 'Approval card on the page', expect: 'An approval card appears on the Eden page that is already open, showing the same code the agent printed.', limitSec: 10, severity: 'major' },
   { id: 'S6', title: 'Approve: the Soul arrives', expect: 'After approval the Soul stands in the world, the camera goes to it, it has a name, it is under your Souls in the navbar, and its card shows it connected.', limitSec: 30, severity: 'blocker' },
   { id: 'S6b', title: 'Soul link in a new tab', expect: 'Opening the Soul\'s #soul/<id> link in a new tab puts the camera on that Soul with its card open.', limitSec: 15, severity: 'major' },
-  { id: 'S7a', title: 'Walk to the fountain', ask: 'Walk to the fountain.', expect: 'The Soul walks over to the stone fountain and stands beside it.', near: [-12, -97], checks: ['moved', 'near'], limitSec: 15, severity: 'major' },
+  // #8054: a Soul arrives in the quad beside the fountain, so a walk there moves it 0.6 m: S7a asks for the one of two
+  // named places farther from where the Soul stands (`farPlace`)
+  { id: 'S7a', title: 'Walk to a named place', places: [
+    { title: 'Walk to the fountain', ask: 'Walk to the fountain.', expect: 'The Soul walks over to the stone fountain and stands beside it.', near: [-12, -97] },
+    { title: 'Walk to the campfire', ask: 'Walk to the campfire.', expect: 'The Soul walks over to the campfire and stands beside it.', near: [24, -7] },
+  ], checks: ['moved', 'near'], limitSec: 15, severity: 'major' },
   { id: 'S7b', title: 'Say hello', ask: 'Say hello to whoever is near.', expect: 'Words such as "hello" appear in a speech bubble above the Soul.', checks: ['spoke'], limitSec: 15, severity: 'major' },
   { id: 'S7c', title: 'Sit on a bench', ask: 'Sit on a bench.', expect: 'The Soul is sitting on a bench (seated posture, on the seat, not standing or floating).', checks: ['seated'], limitSec: 15, severity: 'major' },
   { id: 'S8', title: 'Reload and come back', expect: 'After a reload the Soul is still yours, still named, and still where it was.', limitSec: 20, severity: 'blocker' },
@@ -35,6 +40,16 @@ export const EXPLORE = [
   { id: 'E10', ask: 'Go explore the town.', expect: 'The Soul walks off through the town, clearly a long way from where it started.', checks: ['moved', 'far'] },
   { id: 'E11', ask: 'Look around a building.', expect: 'The Soul walks to a building and goes inside or around it.', checks: ['moved'] },
 ];
+
+/** A step with `places`, asked for the one farther from `at` (the Soul's position, [x, y, z]; the first place when
+ *  there is none). → the step with that place's title, ask, expect and near */
+export function farPlace(step, at) {
+  const { places, ...rest } = step;
+  if (!places?.length) return step;
+  const far = (q) => (at ? Math.hypot(q.near[0] - at[0], q.near[1] - at[2]) : 0);
+  const pick = places.reduce((a, b) => (far(b) > far(a) ? b : a));
+  return { ...rest, ...pick };
+}
 
 /** The name a newcomer gives their Soul when the agent asks. */
 export const SOUL_NAME = 'Juniper';

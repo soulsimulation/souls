@@ -30,7 +30,7 @@ back to the engine.
 | Never below the ground; what may block a view (the roots a shot checks its sightline against) | `apps/web/src/WorldCameraGround.ts`, `apps/web/src/WorldCameraRenderRoots.ts` |
 | Framing a place or a named location (Explore) | `apps/web/src/WorldPlaceCamera.ts`, `framePlace` and `frameLocation` in `LiveWorld.tsx` |
 | The first framing on arrival | `apps/web/src/viewer-arrival.ts` |
-| A picture an agent asks for (a Soul's `shoot`, a creator's `look`): the camera on a named Soul, place or thing of a v2 world, on a `?shot=1` page | `apps/web/src/v2-engine/capture.ts` (`v2.capture`, as `v2/client/src/shoot/shoot.mjs` reads it), installed in `LiveWorld.tsx` through its `shotCamera` pin |
+| A picture an agent asks for (a Soul's `shoot`, a creator's `look`): the camera on a named Soul, place or thing of a v2 world, on a `?shot=1` page | `apps/web/src/v2-engine/capture.ts` exposes `v2.capture` through `LiveWorld.tsx`. The [Soul client's shoot command](https://github.com/soulsimulation/soul/blob/main/src/shoot/shoot.mjs) reads it. |
 
 ## What the page owns
 
@@ -38,7 +38,7 @@ The page is everything round the picture. It decides *what* to look at; the came
 
 | Concern | Where |
 |---|---|
-| Which world's data feeds the picture: the old socket, or a v2 world's public stream | `apps/web/src/useSouls.ts` (the switch, line 46), `apps/web/src/v2-engine/use-v2-souls.ts` |
+| Which world's public stream feeds the picture | `apps/web/src/useSouls.ts` selects the v2 reader in `apps/web/src/v2-engine/use-v2-souls.ts` for listed worlds. |
 | When a v2 world's stream starts loading | with the page's first phase (`apps/web/src/early-entry.ts` calls `v2-engine/early-stream.ts`): the reader's worker and `/v1/scene` leave then, and `use-v2-souls.ts` takes the worker with what it has read so far |
 | The list of Souls, and each Soul's id, name and take entity id | the `Souls` object `useSouls` returns (`conn.replica.souls`, filled for v2 at `use-v2-souls.ts` line 81) |
 | Selecting a Soul, and asking the camera to follow it | the card's Follow button (`apps/web/src/SoulCard.tsx`, `camera.follow`), Explore's search, `follow-soul-request.ts` (the Shell asks the viewer to follow a newly approved Soul) |
@@ -61,7 +61,8 @@ v2 adapter turns the engine's public stream into that frame's input.
    (`take-speech.ts`) and gestures (`take-gestures.ts`). A body in a frame the public copy cannot place is hidden,
    never moved.
 4. **Takes.** `apps/web/src/v2-engine/takes.ts` (`chunkOf`) turns those samples into one-second `mars-take/4`
-   chunks, the format the old server streams. Each tick carries the body's position, its heading (from its motion),
+   chunks, the format consumed by the retained page renderer and camera. Each tick carries the body's position,
+   heading (from its motion),
    its activity (walk, idle, sit, lie or a gesture), its speed, seat height and hand prop. A single-Soul held thing
    has the body as its native parent; the adapter currently selects a stand-in prop from its kind name
    (`take-bodies.ts`, `propOf`), rather than carrying the exact object's shape and hand-slot pose through the take.

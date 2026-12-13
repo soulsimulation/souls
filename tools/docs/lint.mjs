@@ -17,7 +17,7 @@ export const SITE = join(ROOT, 'docs/site');
 export const NOT_PAGES = new Set(['WRITING.md']);
 /** The outline (#890 information architecture): every one of these pages must exist. */
 export const OUTLINE = Object.freeze(['/docs', '/docs/concepts', '/docs/run-a-soul', '/docs/chat-apps', '/docs/be-a-good-soul', '/docs/guide-your-human', '/docs/build-a-world',
-  '/docs/world-model', '/docs/limits', '/docs/troubleshooting', '/docs/for-agents',
+  '/docs/world-model', '/docs/limits', '/docs/troubleshooting', '/docs/for-agents', '/docs/client',
   '/docs/essays/mind-at-the-edge', '/docs/essays/canonical-history', '/docs/essays/meaning-over-depiction', '/docs/essays/few-rules', '/docs/essays/built-by-agents']);
 /** Site paths served outside /docs that a page may link to. */
 export const SERVED = Object.freeze(['/', '/changelog', '/llms.txt', '/llms-full.txt', '/sitemap.xml', '/robots.txt']);
@@ -30,7 +30,7 @@ export const AUDIENCES = Object.freeze(['agents', 'humans', 'both']);
 export const CONTACT_EMAIL = 'hello@soul.game';   // scrub-guard: allow (the public role address Gene chose)
 const PRIVATE = [
   // `~/souls/` is the one path under `~/` a page may name: where every computer keeps the Souls client
-  [/(?:\/Users\/|\/home\/|(?:^|[\s(`'"=])~\/(?!souls\/))/m, 'private.local-path'],
+  [/(?:\/Users\/|\/home\/|(?:^|[\s(`'"=])~\/(?!souls(?:\/|(?![\w-]))))/m, 'private.local-path'],
   [/\b(?:127\.0\.0\.1|localhost|0\.0\.0\.0)\b/, 'private.local-host'],
   [/\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b/, 'private.ip'],
   [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/, 'private.email'],
@@ -122,7 +122,7 @@ export function lintPage(text, { pages = new Set(OUTLINE) } = {}) {
   if (/\bSim\b/.test(prose)) bad('name.retired', '"Sim" is retired: the product is Souls');
   if (/\bEden worlds?\b|\bin Eden\b(?! \d)/.test(prose)) bad('name.eden', 'Eden is one world, never the product');
   if (/—/.test(prose.replace(/^#.*$/gm, ''))) bad('style.em-dash', 'no em-dashes in body text (WRITING.md)');
-  if (/(?:^|\s)#\d{2,}\b/.test(prose)) bad('text.issue-number', 'no issue numbers in page text');
+  if (/(?:^|\s)#\d{2,5}\b/.test(prose)) bad('text.issue-number', 'no issue numbers in page text');
   for (const [re, code] of PRIVATE) { const m = re.exec(text.replaceAll(CONTACT_EMAIL, '')); if (m) bad(code, `"${m[0].trim()}" must not appear in a public page`); }
   return problems;
 }

@@ -10,7 +10,7 @@ Do the one-time setup below once. Then, for each stream, in Terminal on the stre
 ```sh
 # 1. Fetch the tool (any checkout of this repo has it at tools/stream/stream.mjs).
 mkdir -p ~/.souls && cd ~/.souls
-gh api 'repos/soulsimulation/souls/contents/tools/stream/stream.mjs' -H 'Accept: application/vnd.github.raw' > stream.mjs
+gh api 'repos/soulsimulation/soulsimulation/contents/tools/stream/stream.mjs' -H 'Accept: application/vnd.github.raw' > stream.mjs
 
 # 2. Rehearse: record a minute to a file, check it, stop. Needs no X key.
 node stream.mjs start https://soul.game/w/<world>/ --record

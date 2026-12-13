@@ -15,16 +15,21 @@ Run it yourself (the coordinator), or give it whole to one subagent. Do not spli
 
 - **Target:** production `https://soul.game` after a deploy, or the local prod-like stack before a release
   (`tools/playtest/arena/new-engine/old-page.mjs`, then the same steps against its address). Both must pass.
-- **The owner:** a dedicated test person's account, already signed in inside the in-app browser pane's own profile
-  (Gene signs it in once; the session persists). Never type a password, never use Gene's own account or Chrome.
-  If the pane is signed out, stop and ask Gene to sign the test person in again: that is the only thing he does.
+- **On soul.game it runs in GitHub:** every real release runs it after its look (release.yml's job `first-day`), and
+  `gh workflow run first-day.yml --ref main` runs it by itself. Read the verdict in the run's summary and look at the
+  stills in its artifact yourself.
+- **The owner:** the marked test person, signed in by a one-time ticket (`tools/release/test-person.mjs`, the same
+  sign-in as the release look; the key stays in GitHub's production environment). No one ever signs in by hand for
+  this walk, and no browser profile is kept signed in. Locally the page's dev sign-in names the test person. Never use
+  Gene's own account or Chrome. Its Souls are retired and its worlds archived at the end of every walk.
 - **The naive agent:** a fresh Claude Code session that has never seen this repository:
   - an empty folder outside this repository's checkout, e.g. `mktemp -d` under the scratchpad;
   - a home folder of its own: `HOME` is a new empty folder (so `~/souls` is the walk's, never yours, and the agent's
     first command finds no client), and the app's sign-in comes through `CLAUDE_CONFIG_DIR` pointed at your
     configuration; its working folder is inside that home;
-  - its sign-in: where the keychain cannot store a login, export `CLAUDE_CODE_OAUTH_TOKEN` (the long-lived token
-    `claude setup-token` prints) before the walk; it passes to the agent and is cut from every log, transcript and
+  - its model sign-in: in GitHub the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (the long-lived token
+    `claude setup-token` prints; without it the job says `not set up`); on a workstation whose keychain cannot store a
+    login, export the same before the walk. It passes to the agent and is cut from every log, transcript and
     report. The walk's first log line names the route it found (`sign-in: token` or `sign-in: config folder`), never the token;
   - `claude -p --setting-sources project --permission-mode default --permission-prompt-tool mcp__person__answer
     --output-format stream-json --verbose` run in that folder, so no hooks, plugins, user settings or this repo's
@@ -50,7 +55,7 @@ screenshot and the exact text on the screen; do not work around it and carry on 
 |---|---|---|
 | 1 | Open `https://soul.game/` in a fresh tab, storage cleared, signed out. | The home page explains Souls and shows Eden, within 10 s. |
 | 2 | Click Eden. | The world draws, Live, Souls moving or resting, within 15 s. No error banner. |
-| 3 | Sign in as the test person (the pane's saved session), then click **New Soul**. Also try New Soul signed out first. | Signed out: a clear sign-in step, no dead end. Signed in: a prompt to copy, in plain words. |
+| 3 | Sign in as the test person (the ticket on soul.game, the dev sign-in locally), then click **New Soul**. Also try New Soul signed out first. | Signed out: a clear sign-in step, no dead end. Signed in: a prompt to copy, in plain words. |
 | 4 | Paste that prompt, and only that prompt, as the naive agent's first message. Let it work. Answer only its own questions, the way a new person would ("yes", "go ahead"); click Yes on each dialog its app shows. If it asks you to change a permission, do exactly what it says through its own words, once. | The agent gets to "approve your Soul" without you opening a terminal or running a command yourself. Record every refusal by a safety check, verbatim. |
 | 5 | Watch the Eden page you already have open from the paste on. The card may come while the agent's command still runs (`pair --wait`). | The approval card appears **on that page**, naming the Soul. Having to open a separate link is a FAIL (note it, then use the link to continue). |
 | 6 | Approve. If the agent has ended its turn and waits for you, tell it "I approved it." (a typed reply, counted); if its command was still running, type nothing. Then send nothing until the Soul has moved and acted on its own (or 5 minutes have passed): those are the clocks. | Within 30 s: the Soul stands in the world, the page tells you it is arriving until it does, the camera goes to it, it has a name (or the page or agent asks for one), and it is under **your Souls** in the navbar. Its `#soul/<id>` link, opened in a new tab, puts the camera on it. |

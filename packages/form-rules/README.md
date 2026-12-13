@@ -1,14 +1,14 @@
 # @souls/form-rules
 
-What a form needs, decided from plain data (Soul Actions SA-F2, [#2843](https://github.com/soulsimulation/souls/issues/2843)),
-what it does, as generic changes plus named events (SA-F2b, [#2844](https://github.com/soulsimulation/souls/issues/2844)),
-the value of a field that changes with time (SA-F5a, [#2845](https://github.com/soulsimulation/souls/issues/2845)),
-who may do a form, as a test on links (SA-F7a, [#2848](https://github.com/soulsimulation/souls/issues/2848)),
-how a thing reacts, by rules on its kind (SA-F15, [#2853](https://github.com/soulsimulation/souls/issues/2853)),
-and where a Soul entering a role of an activity is placed (SA-G1a, [#2872](https://github.com/soulsimulation/souls/issues/2872)).
+What a form needs, decided from plain data (Soul Actions SA-F2, [#2843](https://github.com/soulsimulation/soulsimulation/issues/2843)),
+what it does, as generic changes plus named events (SA-F2b, [#2844](https://github.com/soulsimulation/soulsimulation/issues/2844)),
+the value of a field that changes with time (SA-F5a, [#2845](https://github.com/soulsimulation/soulsimulation/issues/2845)),
+who may do a form, as a test on links (SA-F7a, [#2848](https://github.com/soulsimulation/soulsimulation/issues/2848)),
+how a thing reacts, by rules on its kind (SA-F15, [#2853](https://github.com/soulsimulation/soulsimulation/issues/2853)),
+and where a Soul entering a role of an activity is placed (SA-G1a, [#2872](https://github.com/soulsimulation/soulsimulation/issues/2872)).
 `decide(input)` answers whether a form of a kind written in the [entry format](../../docs/soul-actions/entry-format.md)
 can be done now. Nothing in today's server or client calls it yet; Engine v2's shared rules (R2,
-[#2685](https://github.com/soulsimulation/souls/issues/2685)) write it again and run the same cases.
+[#2685](https://github.com/soulsimulation/soulsimulation/issues/2685)) write it again and run the same cases.
 
 ```sh
 node --test packages/form-rules/src/*.test.ts        # every case in cases/, cases/effects/, cases/timed/, cases/who/, cases/react/ and cases/activity/, plus the library's own checks
@@ -159,7 +159,7 @@ engine's, except of the form's own `who` link (`not_linked`: the world refuses s
 the role's ends on the thing are in joining order, and an actor who holds no such role is refused `not_linked`. Effects are worked out in order on a copy, so a later one sees an earlier one; one that cannot be
 done refuses the whole form with `{verdict: "no", reason, effect, detail}`.
 
-A stock's take (an entry's `stock` section names the form, [#2851](https://github.com/soulsimulation/souls/issues/2851))
+A stock's take (an entry's `stock` section names the form, [#2851](https://github.com/soulsimulation/soulsimulation/issues/2851))
 is one event: its `create` into `actor_hand`, marked `stock: <name>` (and `carries`, the text fields the thing
 carries by reference), and a `set` of the count with `by: -1`. The make is the other side of that `by`, so `apply`
 counts it and the event balances. A take from an empty stock is refused `empty`, and from a container whose `closed`
@@ -197,12 +197,12 @@ with its receipt, which must change nothing.
 A field of type `timed` changes by itself with time (a kettle heats, a candle burns down) and is stored as three whole
 numbers, `{value, per_s, set_us}`: its value when it was set, its rate per second in the field's unit, and the world
 time it was set, in microseconds. Nothing is written between events; Engine v2's F5
-([#2770](https://github.com/soulsimulation/souls/issues/2770)) settles and rewrites the three on any change and runs
+([#2770](https://github.com/soulsimulation/soulsimulation/issues/2770)) settles and rewrites the three on any change and runs
 the same cases.
 
 - `valueAt(def, stored, now_us)`: the value plus `per_s x (now_us - set_us) / 1,000,000`, truncated toward zero (whole
   units accrued, so rising and falling behave alike), held within the field's `min` and `max`. The rounding of a
-  falling value is F5's ([#2770](https://github.com/soulsimulation/souls/issues/2770)) to settle: a floor instead of
+  falling value is F5's ([#2770](https://github.com/soulsimulation/soulsimulation/issues/2770)) to settle: a floor instead of
   truncating the change would read one unit lower for a falling value mid-step (a candle 1 mm shorter after 1 us).
 - `crossing(def, stored, {at_least | at_most: level}, from_us)`: the first whole microsecond at or after `from_us` at
   which that value meets the level, so the crossing is rounded up and a need on the field turns from no to yes at
@@ -222,7 +222,7 @@ time (or `null`). The `timed` type is not in the entry format yet; its cases use
 
 `whoMay(input)` takes the same input as `decide` and answers whether the actor may do the form at all; a commit asks
 it before the needs. A form's `who` is one of a closed list (`WHO`), shared with Engine v2 F6
-([#2771](https://github.com/soulsimulation/souls/issues/2771)), and every test is on links or holding, never on a field:
+([#2771](https://github.com/soulsimulation/soulsimulation/issues/2771)), and every test is on links or holding, never on a field:
 
 - `anyone`, the default. Owning does not lock: only a form whose `who` names the owner link does.
 - `holder`: the thing is in one of the actor's hands (holding is a parent), or the actor sits in the body slot its
@@ -249,7 +249,7 @@ case. Its three examples, a private workbench, a chess move and a lecture speech
 A kind may carry `reactions`: named rules, each `{"when": <trigger>, "do": [<effect>, ...]}`, that answer what
 happens to a thing, or to a thing linked to it, with no Soul acting. The trigger and the effects come from two closed
 lists in [`src/reactions.json`](src/reactions.json), the one file shared with Engine v2 E18
-([#2788](https://github.com/soulsimulation/souls/issues/2788)), which runs them.
+([#2788](https://github.com/soulsimulation/soulsimulation/issues/2788)), which runs them.
 
 - **Triggers** (`when.on`): `changed` (a `field` of this thing), `linked_changed` (a `field` of a thing at the other
   end of a `link`), `support_changed` (a `field` of the thing it rests on, or it comes to rest on a thing where that
@@ -287,7 +287,7 @@ switch and its lamps, a street lamp, a kettle on a stove, a shop, a chiming door
 ## An activity
 
 An activity kind carries a `roles` section (proposed for the format on
-[#2842](https://github.com/soulsimulation/souls/issues/2842); the format page's "An activity" section says what it
+[#2842](https://github.com/soulsimulation/soulsimulation/issues/2842); the format page's "An activity" section says what it
 holds). `place(input)` takes a rule case's input whose act is an entering form of the activity: the form that links a
 role to the actor and puts the actor into a slot argument. It returns `{verdict: "yes", role, place, args}`, with the
 first free place by the role's rule filled into the argument, or `{verdict: "no", reason: "no_free_place", role,
@@ -333,7 +333,7 @@ out to its place, so removing the activity removes no body. Cases are in `cases/
 
 ### Between two Souls
 
-A pair (SA-G4, [#2876](https://github.com/soulsimulation/souls/issues/2876)) is an activity of two required roles with
+A pair (SA-G4, [#2876](https://github.com/soulsimulation/soulsimulation/issues/2876)) is an activity of two required roles with
 a `pair` section (see the format page): give, hug, handshake, high five, dance and push the swing. `pairOf(entry,
 moves)` answers whether a kind is one, or `{bad, detail}` naming the first thing wrong: the accepting form is allowed
 only to the invited Soul and needs the asker's role linked and the countdown above 0; the asker offers by a form
@@ -347,7 +347,7 @@ names a body that is neither the actor nor a member.
 
 ## Looks
 
-`looks(input)` in `src/looks.ts` (SA-D1a, [#2885](https://github.com/soulsimulation/souls/issues/2885)) turns a kind's
+`looks(input)` in `src/looks.ts` (SA-D1a, [#2885](https://github.com/soulsimulation/soulsimulation/issues/2885)) turns a kind's
 looks table, a state and the time since it changed into where each part of its model is: rotate and slide in whole
 millidegrees and millimetres, scale and glow in permille, show, tint, and pick by choice. The table is written in
 [the entry format](../../docs/soul-actions/entry-format.md#the-looks-table); `checkTable` names what is wrong with one.
@@ -356,7 +356,7 @@ them and `node packages/form-rules/bin/looks-browser-check.mjs` checks Node agai
 calls it for a def whose `make.args.looks_table` carries a table (`apps/web/src/gen-mesh/vocab-look.ts`); the wiring is
 thrown away when Engine v2 draws things (V17, V8), the table and the function carry over.
 
-A row may follow a timed field (below; SA-D1b, [#2886](https://github.com/soulsimulation/souls/issues/2886)): the
+A row may follow a timed field (below; SA-D1b, [#2886](https://github.com/soulsimulation/soulsimulation/issues/2886)): the
 state holds its three stored numbers and `looks({..., now_us, fields})` reads it with `valueAt` at the viewer's world
 time, so a level rises on screen with nothing sent after the record (a viewer behind the set time draws it as set).
 The page sets its world clock with `setLooksClock` (`vocab-look.ts`) and places such parts again each frame.
@@ -366,12 +366,12 @@ The page sets its world clock with `setLooksClock` (`vocab-look.ts`) and places 
 A field of type `timed` changes by itself with time (a kettle heats, a candle burns down) and is stored as three whole
 numbers, `{value, per_s, set_us}`: its value when it was set, its rate per second in the field's unit, and the world
 time it was set, in microseconds. Nothing is written between events; Engine v2's F5
-([#2770](https://github.com/soulsimulation/souls/issues/2770)) settles and rewrites the three on any change and runs
+([#2770](https://github.com/soulsimulation/soulsimulation/issues/2770)) settles and rewrites the three on any change and runs
 the same cases.
 
 - `valueAt(def, stored, now_us)`: the value plus `per_s x (now_us - set_us) / 1,000,000`, truncated toward zero (whole
   units accrued, so rising and falling behave alike), held within the field's `min` and `max`. The rounding of a
-  falling value is F5's ([#2770](https://github.com/soulsimulation/souls/issues/2770)) to settle: a floor instead of
+  falling value is F5's ([#2770](https://github.com/soulsimulation/soulsimulation/issues/2770)) to settle: a floor instead of
   truncating the change would read one unit lower for a falling value mid-step (a candle 1 mm shorter after 1 us).
 - `crossing(def, stored, {at_least | at_most: level}, from_us)`: the first whole microsecond at or after `from_us` at
   which that value meets the level, so the crossing is rounded up and a need on the field turns from no to yes at

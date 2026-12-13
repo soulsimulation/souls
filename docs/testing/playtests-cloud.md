@@ -72,7 +72,8 @@ ImageMagick is installed with apt when no image tool exists. Codex is optional: 
 
 `tools/playtest/lib/platform.mjs` holds the platform differences:
 
-- Playwright comes from `PLAYTEST_PLAYWRIGHT_PKG`, then the global `playwright`, then `<server-root>/mars/viewer`.
+- Playwright comes from `PLAYTEST_PLAYWRIGHT_PKG`, then global module locations, then `apps/web/package.json` in the
+  server checkout or the playtest tools' checkout, in that order.
 - Chromium on macOS uses the scenario's GPU setting. On Linux it always runs headless SwiftShader with
   `--no-sandbox --disable-dev-shm-usage`.
 - The memory gate reads `vm_stat` on macOS and `MemAvailable` on Linux.

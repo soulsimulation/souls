@@ -72,7 +72,7 @@
       "steps": [],
       "effects": [
         { "change": "unlink", "link": "dark", "from": "actor", "event": "left_dark" },
-        { "change": "set", "field": "phase", "to": "waiting", "event": "game_over" }
+        { "change": "set", "field": "phase", "to": "waiting", "event": "waiting_for_players" }
       ]
     },
     "leave_light": {
@@ -82,7 +82,7 @@
       "steps": [],
       "effects": [
         { "change": "unlink", "link": "light", "from": "actor", "event": "left_light" },
-        { "change": "set", "field": "phase", "to": "waiting", "event": "game_over" }
+        { "change": "set", "field": "phase", "to": "waiting", "event": "waiting_for_players" }
       ]
     },
     "pack_up": {

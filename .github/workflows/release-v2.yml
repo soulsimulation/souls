@@ -400,7 +400,7 @@ jobs:
         run: bash v2/tools/ops/release/release.sh remote news "$SHA" "$VERSION" "$SIM_ORIGIN/changelog#v$VERSION" "$DATE" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !inputs.dry_run && !inputs.called }}
-        with: { ref: main, fetch-depth: 0, path: main }
+        with: { ref: main, fetch-depth: 0, path: main, token: "${{ secrets.MERGE_TRAIN_TOKEN || github.token }}" }   # #8053: pushes the tag and changelog branch
       - name: Tag, GitHub Release and changelog (each once; release.yml's publish when called)
         if: ${{ !inputs.dry_run && !inputs.called }}
         working-directory: main

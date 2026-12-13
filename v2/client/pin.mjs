@@ -206,7 +206,7 @@ export function previousRelease(pin = readPin(), { ask = ghLines, read = readRel
   return r;
 }
 
-export const SOULS = 'soulsimulation/souls';
+export const SOULS = 'soulsimulation/soulsimulation';
 export const SITE_CONFIG = '/w/eden/v1/config';
 const cmp = (a, b) => {
   const x = a.split('.').map(Number), y = b.split('.').map(Number);

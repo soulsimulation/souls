@@ -5,6 +5,8 @@ file. Keep it short: every rule here binds; detail lives in the linked docs.
 
 ## What this is
 
+This repository is `soulsimulation/soulsimulation` (renamed from `soulsimulation/souls` on 13 Dec 2026; GitHub redirects the old name). The product keeps its name: Souls.
+
 Souls, the engine and web app behind soul.game: persistent worlds, Souls driven by their owners' own agents at the
 edge, and god mode for world creators. The engine is `v2/` (`worldd`, `gatewayd`, `directoryd`); the site is the
 launcher (`tools/world-launcher`). `mars/` still holds the page's renderer (its invariants:
