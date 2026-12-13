@@ -39,7 +39,7 @@ const TALK = [['We build so that the next person can change it.', 'And I build s
 const CAMERAS = {
   'talk-back': { from: [42, 6, 1.5], at: [43.5, 1, -12], fov: 62 }, 'talk-speaker': { from: [44.3, 2.7, -8.8], at: [47.2, 1.7, -16], fov: 55 },
   'talk-audience': { from: [44.5, 3.4, -17.2], at: [42, 0.6, -7.5], fov: 72 },
-  'panel-front': { from: [-7, 2.6, -15.5], at: [-10, 0.9, -8], fov: 52 }, 'panel-audience': { from: [-5.2, 3, -4.6], at: [-11, 0.6, -12.5], fov: 62 },
+  'panel-front': { from: [-8.4, 2.3, -13.4], at: [-10, 0.8, -8.5], fov: 52 }, 'panel-side': { from: [-3.2, 2.7, -11.4], at: [-11, 0.5, -10.9], fov: 62 }, 'panel-audience': { from: [-5.2, 3, -4.6], at: [-11, 0.6, -12.5], fov: 62 },
 };
 /** When in a part the stills are taken (share of the part). */
 const STILLS_AT = [0.45, 0.65, 0.85];
