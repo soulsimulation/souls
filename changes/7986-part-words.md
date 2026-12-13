@@ -1,4 +1,4 @@
 ---
 type: perf
 ---
-Each part of a world's public stream now carries only the words new to it, not the whole table of words again, so a page that stays on a world downloads far less. A join wave packs the joined words once, not once per page.
+Each part of a world's public stream now carries only the words new to it, not the whole table again, so the stream's files are far smaller; a name or a sign whose words come late appears on an open page when they arrive.

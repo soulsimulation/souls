@@ -59,6 +59,8 @@ test('#6359: a minute hidden reads nothing; on return the pointer is read at onc
     if (path === '/a/headers/h') return 'header';
     if (path === `${g}baseline`) return baseline;
     const n = path.startsWith(g) ? path.slice(g.length) : '';
+    // #7986: the writer puts a words file beside its baseline and every part: here they hold none
+    if (n === 'baseline.text' || (/^\d+\.text$/.test(n) && Number.parseInt(n, 10) <= written)) return encode([]);
     return /^\d+$/.test(n) && Number(n) <= written ? n : null;
   };
   const errors: string[] = [], polls: (() => Promise<void>)[] = [], posted: string[] = [];

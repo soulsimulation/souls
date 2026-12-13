@@ -17,6 +17,7 @@ import { readChanged } from './changed.ts';
 import { skyFields } from './sky-record.ts';
 import { defaultFamilyOf } from './family-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
+import { LateWords, readWords } from './late-words.ts';
 import { fieldsOf } from './kinds-state.ts';
 import { courseLeaves, coursePlaces, type CoursePlaces } from '../course-samples.ts';
 import { unreadFormat } from '../stream-format.ts';
@@ -58,6 +59,8 @@ let wake: (() => void) | null = null;
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 type IdValue = [Uint8Array, number];
+/** The id a `key` was made of. */
+const idOf = (k: string): IdValue => { const [tag, n] = k.split('.') as [string, string]; return [Uint8Array.from(tag.match(/../g) ?? [], (x) => parseInt(x, 16)), Number(n)]; };
 const rows = (v: unknown) => (v as unknown[][] | undefined)?.map((r) => r.map(num));
 
 /** How long a pointer or part read may take before it is given up (25 Nov): a read that never answers would hold the
@@ -66,8 +69,8 @@ const READ_MS = 5000;
 /** #6354: how long a baseline or its words may take: the largest (about 9 MB) at 1 Mbit/s is about 72 s, and this stays
  *  under the page's 120 s first-load limit (stream-health.ts). A read given up is a failed try like any other. */
 const BASELINE_MS = 90_000;
-/** #7986: how many times a part's words are read before they are given up, and the wait before the second (then twice
- *  it before the third). */
+/** #7986: how many times words are read before the page goes on without them (late-words.ts then asks for them), and the
+ *  wait before the second (then twice it before the third). All of it takes no longer than READ_MS. */
 const WORDS_TRIES = 3;
 const WORDS_RETRY_MS = 250;
 
@@ -220,8 +223,6 @@ async function run(stream: URL) {
   let ptr = readPtr(first) as StreamPointer;
   let player: StreamPlayer;
   let active: string | undefined;
-  /** #7986: a part was played without its words: the next poll puts the generation's baseline in place again. */
-  let again = false;
   let version = 0;
   let busy = false;
   let quiet: number | null = null;
@@ -231,6 +232,10 @@ async function run(stream: URL) {
   /** The words each known node names (name, description, place name): the only ones a later part may need again. */
   const named = new Map<string, string[]>();
   let wordsKept = 0;
+  /** #7986: the known nodes that name words the page does not hold (lost, late or hidden), and whether any words have
+   *  come since those were last looked at: a node whose words came is said again with the next part (`filled`). */
+  const lacking = new Map<string, string[]>();
+  let came = false;
   const letWordsGo = () => {
     if (words.size <= Math.max(WORDS_SPARE, 2 * wordsKept)) return;
     const keep = new Set<string>();
@@ -244,7 +249,7 @@ async function run(stream: URL) {
   const path = (p: StreamPointer, file: string) => p.generation ? `g/${p.generation}/${file}` : file;
   const addWords = (b: Uint8Array | null) => {
     if (!b) return;
-    for (const [id, w] of decode(b, { useMaps: true }) as [IdValue | Uint8Array, Uint8Array][]) words.set(id instanceof Uint8Array ? nameKey(id) : key(id), text.decode(w));
+    for (const [id, w] of decode(b, { useMaps: true }) as [IdValue | Uint8Array, Uint8Array][]) came = true, words.set(id instanceof Uint8Array ? nameKey(id) : key(id), text.decode(w));
   };
   // A part's file (`suffix` '') or its words ('.text'), with the next AHEAD up to `upTo` (the newest the pointer names)
   // already asked for. `undefined`: it was to come in a joined object and did not, so it is read on its own (#5239).
@@ -254,7 +259,6 @@ async function run(stream: URL) {
   // used to leave one part a poll after an outage). A file that is not there (404: a part with no words) is kept, as
   // before, so it is asked for once, not again with every later part's read ahead.
   let partRead = false;
-  const lostReads = new Set<string>();
   const partFile = (p: StreamPointer, n: number, suffix: string, upTo = p.newest ?? n): Promise<Uint8Array | null> => {
     const ahead = refused || (fails > 0 && !partRead) ? 1 : AHEAD;
     for (let k = n; k < n + ahead && k <= upTo; k++) {
@@ -263,31 +267,31 @@ async function run(stream: URL) {
       let lost = false;
       const read = get(new URL(file, stream), READ_MS, () => { lost = true; }).catch(() => null);
       fetching.set(file, read);
-      void read.then((b) => { if (b) partRead = true; else if (lost) { lostReads.add(file); if (fetching.get(file) === read) fetching.delete(file); } });
+      void read.then((b) => { if (b) partRead = true; else if (lost && fetching.get(file) === read) fetching.delete(file); });
     }
     const file = path(p, `${n}${suffix}`);
-    const bytes = fetching.get(file) ?? get(new URL(file, stream), READ_MS, () => lostReads.add(file));
+    const bytes = fetching.get(file) ?? get(new URL(file, stream), READ_MS);
     fetching.delete(file);
     return bytes.then((b) => (b === undefined ? partFile(p, n, suffix, upTo) : b));
   };
-  // #7986: a part's words file holds only the words new to a reader, so one that is lost is lost for the session (a
-  // later part no longer repeats the whole table). A words read that is refused or does not answer is read again,
-  // WORDS_TRIES in all, before its part is shown; `false`: still not had. A 404 is a part with no words: null.
-  const wordsFile = async (p: StreamPointer, n: number, upTo?: number): Promise<Uint8Array | null | false> => {
-    const file = path(p, `${n}.text`);
-    lostReads.delete(file);
-    const first = await partFile(p, n, '.text', upTo).catch(() => (lostReads.add(file), null));
-    if (first) return first;
-    if (!lostReads.delete(file)) return null;
-    for (let k = 1; k <= WORDS_TRIES; k++) {
-      let lost = false;
-      const b = await get(new URL(file, stream), READ_MS, () => { lost = true; }).catch(() => { lost = true; return null; });
-      if (b) return b;
-      if (!lost) return null;
-      if (k < WORDS_TRIES) await new Promise((resolve) => setTimeout(resolve, WORDS_RETRY_MS * k));
+  // #7986: a part's words file holds only the words new to a reader, so a lost one is not repaired by a later part. It is
+  // lost unless its bytes came whole: the writer puts one beside every part before the pointer names the part, so one
+  // that is not there (404) is lost too. It is read again at once, `tries` in all and only while such reads do not keep failing,
+  // and then left to `late`: the page plays on without it.
+  const late = new LateWords((b) => addWords(b), BASELINE_MS, () => hidden);
+  const wordsFile = async (file: string, first: Promise<Uint8Array | null>, tries: number): Promise<Uint8Array | null> => {
+    const url = new URL(file, stream), began = performance.now();
+    let b = await first.catch(() => null);
+    for (let k = 1; !b && k < tries && !late.failing; k++) {
+      await new Promise((resolve) => setTimeout(resolve, WORDS_RETRY_MS * k));
+      const left = READ_MS - (performance.now() - began);
+      if (left <= 0) break;
+      b = (await readWords(url, Math.ceil(left))) ?? null;
     }
-    return false;
+    if (!b) late.add(url);
+    return b;
   };
+  const partWords = (p: StreamPointer, n: number, tries: number, upTo?: number) => wordsFile(path(p, `${n}.text`), partFile(p, n, '.text', upTo), tries);
   // #5239: a page that has just put a generation's first picture in place asks for its parts and their words joined
   // (joined.ts), and each is played as it comes, as if it had been asked for alone. What does not come, or comes wrong,
   // is read on its own; so is everything from an origin that joins nothing (a 404, not asked again).
@@ -335,6 +339,8 @@ async function run(stream: URL) {
       // #7986: and its text fields' (a board's, a sign's): a part that changes the node no longer carries their words
       const refs = [r.name, r.description, r.placeName, r.aliases, r.what, ...Object.values(r.texts ?? {})].filter((x): x is string => !!x);
       if (refs.length) named.set(r.id, refs); else named.delete(r.id);
+      const lacks = refs.filter((x) => !words.has(x));
+      if (lacks.length) lacking.set(r.id, lacks); else lacking.delete(r.id);
       if (r.name) r.name = words.get(r.name) ?? null;
       if (r.description) r.description = words.get(r.description) ?? null;
       if (r.placeName) r.placeName = words.get(r.placeName) ?? null;
@@ -368,7 +374,7 @@ async function run(stream: URL) {
   };
   const onCourse = () => [...coursed].filter(id => drawn.has(id)).map(id => known.get(id)!);
   const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>) => {
-    for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); named.delete(id); }
+    for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); named.delete(id); lacking.delete(id); }
     for (const node of nodes) {
       unhang(known.get(node.id));
       known.set(node.id, node);
@@ -416,7 +422,7 @@ async function run(stream: URL) {
     if (unread !== null) { post({ t: 'format', format: unread }); throw new Error(`stream-format ${unread}`); }
   };
   const install = async (p: StreamPointer) => {
-    // #4898: a baseline's words are asked for beside it. A failed read is thrown where they are used.
+    // #4898: a baseline's words are asked for beside it. #7986: if they cannot be had the picture is shown without them.
     const said = /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream), BASELINE_MS) : null;
     said?.catch(() => {});
     const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS);
@@ -435,7 +441,8 @@ async function run(stream: URL) {
       const baselineRecord = decode(baseline, { useMaps: true }) as Map<number, unknown>;
       nextVersion = num((baselineRecord.get(3) as Map<number, unknown>).get(1));
       if (p.legacyHash && nextPlayer.publicHash() !== p.legacyHash) throw new Error('stream-handoff-baseline');
-      addWords(await said);
+      late.clear(); // this baseline's words hold all its state names
+      if (said) addWords(await wordsFile(path(p, 'baseline.text'), said, WORDS_TRIES));
       nodes = (decode(nextPlayer.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec);
     } catch (error) { nextPlayer.free(); throw error; }
     const previous = player;
@@ -461,11 +468,11 @@ async function run(stream: URL) {
     let any = false;
     while (Number(player.next()) <= last) {
       const n = Number(player.next());
-      const [bytes, said] = await Promise.all([partFile(p, n, ''), wordsFile(p, n, last)]);
-      // #7986: a part whose words could not be had is not played: the next poll reads both again
-      if (!bytes || said === false) break;
+      const said = partFile(p, n, '.text', last).catch(() => null);
+      const bytes = await partFile(p, n, '');
+      if (!bytes) break;
       version = JSON.parse(player.playDeferred(bytes)).version;
-      addWords(said || null);
+      addWords(await wordsFile(path(p, `${n}.text`), said, 1));
       any = true;
       if (performance.now() - saidAt >= CATCHING_MS) { saidAt = performance.now(); post({ t: 'catching', behind: (p.newest ?? n) - n }); }
     }
@@ -475,6 +482,19 @@ async function run(stream: URL) {
     resolveWords(nodes);
     showAll(nodes);
     return true;
+  };
+  // #7986: the nodes whose words came since they were last said, but those the part itself says, as they are now.
+  const filled = (said: Set<string>): NodeRec[] => {
+    if (!came) return [];
+    came = false;
+    const ids = [...lacking].filter(([id, refs]) => !said.has(id) && refs.some((x) => words.has(x))).map(([id]) => idOf(id));
+    if (!ids.length) return [];
+    const now = readChanged(ids, key,
+      (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
+      () => new Map((decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
+      nodeRec, many);
+    for (const id of now.removed) lacking.delete(id);
+    return now.nodes;
   };
   const playOne = async (p: StreamPointer): Promise<boolean> => {
     const n = Number(player.next());
@@ -519,13 +539,12 @@ async function run(stream: URL) {
     // N8 (28 Nov): its words through the read ahead, as a catch-up's are: read one part at a time, they were 4.8 of the
     // 10 to 12 s a cold Verdelis Eden took to reach now (44 parts, each naming a word none had given). Not needed, the
     // read ahead's is let go.
-    if (refs.some(r => !words.has(r))) {
-      const got = await wordsFile(p, n);
-      // #7986: played, and its words still not had: the page starts the generation again from its baseline (as a viewer
-      // further behind does), which reads every part's words again, rather than show it without them for good.
-      if (got === false) { again = true; throw new Error(`stream-words-lost ${n}`); }
-      addWords(got);
-    } else fetching.delete(path(p, `${n}.text`));
+    // #7986: while a known node lacks words, each part's are read, not waited for: a part may bring those of a node it
+    // does not change (words restored after a hide).
+    if (refs.some(r => !words.has(r))) addWords(await partWords(p, n, WORDS_TRIES));
+    else if (lacking.size) void partWords(p, n, 1).then(addWords).catch((e) => post({ t: 'error', message: String((e as Error)?.stack ?? e) }));
+    else fetching.delete(path(p, `${n}.text`));
+    nodes.push(...filled(new Set([...removed, ...nodes.map(r => r.id)])));
     for (const x of said) if (!x.private) x.words = words.get(x.ref) ?? null;
     resolveWords(nodes);
     let carryChanges:PartRec['carryChanges']=[],carryError:string|undefined;
@@ -594,8 +613,7 @@ async function run(stream: URL) {
       const latest = b ? readPtr(b) as StreamPointer : ptr;
       // #7644: a newer part than the last read named, for when the next is due
       if (b && latest.generation === ptr.generation && latest.newest !== null && (ptr.newest === null || latest.newest > ptr.newest)) due.arrived(latest, Date.now());
-      if (again) { await install(latest); again = false; }
-      else if (latest.generation !== active) {
+      if (latest.generation !== active) {
         // #3825: the handoff names the generation it closes (none for the legacy stream). A viewer on it drains it and
         // crosses over; one further behind starts again from the newest baseline, as a new viewer does.
         const handoff = latest.legacyNext !== undefined && latest.legacyVersion !== undefined && !!latest.legacyHash && latest.handoffFrom === active;
@@ -616,6 +634,8 @@ async function run(stream: URL) {
             const head = await fetch(new URL(path(latest, 'baseline'), stream), { headers: { Range: 'bytes=0-15' }, cache: 'no-store' }).then((r) => (r.ok ? r.arrayBuffer() : null), () => null);
             if (head) refuseFormat(new Uint8Array(head));
             player.cross(latest.generation!, latest.legacyHash!); active = latest.generation;
+            // #7986: words still missing are in the new baseline's, which holds all its state names
+            if (late.size) { late.clear(); late.add(new URL(path(latest, 'baseline.text'), stream)); }
           } else await install(latest);
         } else if (!latest.generation) throw new Error('stream-generation-gap');
         else await install(latest);

@@ -3,7 +3,7 @@
 // with a text file beside each part; the page's worker (worker.ts, with the WASM replica from v2/tools/ci.sh) plays
 // that stream and hands on each said sentence with its words, and a body's name and description, within the stream's
 // lag. Only the worker's fetch is served from the stream's folder here, as V2 would serve it; no browser. #7986: each
-// part's words file answers 503 the first time it is asked for (a part's words are only those new to a reader, so one
+// part's words file is refused, or breaks off in its body, the first time it is asked for (a part's words are only those new to a reader, so one
 // lost would be lost for good): the worker reads it again before it shows the part.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -51,7 +51,9 @@ globalThis.fetch = (async (input: string | URL) => {
   fetched.push(url.pathname);
   if (/\/\d+\.text$/.test(url.pathname) && existsSync(file) && !refusedOnce.has(url.pathname)) {
     refusedOnce.add(url.pathname);
-    return new Response(null, { status: 503 });
+    // every other one answers 200 and then breaks off in its body
+    if (refusedOnce.size % 2) return new Response(null, { status: 503 });
+    return new Response(new ReadableStream({ pull(c) { c.error(new TypeError('terminated')); } }));
   }
   if (!file.startsWith(www) || !existsSync(file)) return new Response(null, { status: 404 });
   return new Response(readFileSync(file));
