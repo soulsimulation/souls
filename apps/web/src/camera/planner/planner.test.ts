@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BLOCKED, SpaceMap } from '../space-map/space-map.ts';
 import { SpaceWorkerState } from '../space-map/space-map.worker.ts';
 import type { MapNode } from '../space-map/inputs.ts';
-import { FollowPlanner, type Pose, type View } from './planner.ts';
+import { FollowPlanner, opensWide, TUNING, type Pose, type View } from './planner.ts';
 import { ViewRoses } from '../space-map/rose.ts';
 import { OwnSpace } from '../rides.ts';
 import { BAND, candidates, CLOSE, DEG, faceOf, inFront, judge, kindOf, sideAlong, sideOf, wrap, type Space } from './shots.ts';
@@ -45,6 +45,14 @@ function input(walk: Walk, t: number, known = 1, extra: Partial<SubjectIn> = {})
 }
 
 type Frame = Pose & { t: number; p: Vec3 };
+/** #5837: a planner whose Follow of `a` starts at a moment whose opening takes the high wide, or one that does not. */
+function opener(space: Space, wide: boolean, own = false): FollowPlanner {
+  const planner = new FollowPlanner(space);
+  let at = 0;
+  while (opensWide('a', at) !== wide) at++;
+  planner.viewer = { at, own };
+  return planner;
+}
 /** Run the planner at 60 frames a second; the view handed in is the last pose it gave. */
 function run(space: Space, walk: Walk, seconds: number, start: View, planner = new FollowPlanner(space), extra: (t: number) => Partial<SubjectIn> = () => ({})): { frames: Frame[]; planner: FollowPlanner } {
   const frames: Frame[] = [], dt = 1 / 60;
@@ -507,7 +515,7 @@ test('a subject that goes nowhere is held, not copied', () => {
 
 test('the high wide opens on a subject where it has a view, comes down by a move, and is no answer to a cut view', () => {
   const space = rosed(mapOf()), far: View = { eye: [-80, 30, 60], look: [0, 1, 0], fov: 45, aspect: 16 / 9 };
-  const { frames } = run(space, along([[0, 0], [60, 0]]), 20, far);
+  const { frames } = run(space, along([[0, 0], [60, 0]]), 20, far, opener(space, true));
   assert.equal(frames[0].shot, 'wide'); assert.ok(frames[0].high && heightOver(frames[0]) > BAND.high);
   assert.ok(down(frames[0]) < 25 * DEG, 'a wide, not an overhead view');
   assert.equal(frames.filter((f) => f.cut && f.t > 0).length, 0, 'it comes down by a move of its own');
@@ -515,9 +523,55 @@ test('the high wide opens on a subject where it has a view, comes down by a move
   assert.ok(climb(frames) < 0.5, `climb ${climb(frames)}`);
   // between walls there is no view to open on
   const street = rosed(mapOf(box('n', 20, -3, 40, 0.5, 9), box('s', 20, 3, 40, 0.5, 9)));
-  assert.notEqual(run(street, along([[0, 0], [60, 0]]), 2, far).frames[0].shot, 'wide');
+  assert.notEqual(run(street, along([[0, 0], [60, 0]]), 2, far, opener(street, true)).frames[0].shot, 'wide');
   // and it is never among the candidates of an ordinary decision
   assert.ok(!candidates(subjectOf(still, 2), 45, 16 / 9, {}).some((c) => c.high));
+});
+
+test('about one Follow opening in three takes the high wide, the same for the same body and moment (#5837)', () => {
+  const space = rosed(mapOf()), far: View = { eye: [-80, 30, 60], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, walk = along([[0, 0], [60, 0]]);
+  const open = (id: string, at: number, seed = 0) => {
+    const planner = new FollowPlanner(space, null, null, seed), i = input(walk, 0);
+    planner.viewer = { at, own: false };
+    return planner.update(7, 1 / 60, { ...i, members: [{ ...i.members[0], id }] }, far);
+  };
+  const all = Array.from({ length: 30 }, (_, i) => ({ id: `a${i % 5}`, at: 1000 + 37 * i })), poses = all.map((o) => open(o.id, o.at));
+  const wides = poses.filter((p) => p.shot === 'wide');
+  assert.ok(wides.length >= 5 && wides.length <= 15, `${wides.length} of 30`);
+  for (const p of poses) {
+    assert.ok(p.cut, 'an opening is cut to');
+    assert.equal(p.high, p.shot === 'wide');
+    if (p.shot !== 'wide') assert.ok(p.eye[1] <= BAND.high + 0.05 && Math.hypot(p.eye[0], p.eye[2]) < 12, `eye level and near: ${p.eye}`);
+  }
+  // another page (its own seed, another clock, a frame later in the same second) opens the same way
+  all.forEach((o, i) => assert.equal(open(o.id, o.at + 0.4, i + 1).shot === 'wide', poses[i].shot === 'wide'));
+});
+
+test('the first Follow of your own Soul never opens on the high wide; later ones are as any other (#5837)', () => {
+  const space = rosed(mapOf()), far: View = { eye: [-80, 30, 60], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, i = input(along([[0, 0], [60, 0]]), 0);
+  for (let at = 0; at < 60; at++) {
+    const planner = new FollowPlanner(space), follow = (id: string, own: boolean, x = 0) => { planner.viewer = { at, own }; return planner.update(0, 1 / 60, { ...i, members: [{ ...i.members[0], id, p: [x, 0, 0], future: [] }] }, far); };
+    const first = follow('mine', true);
+    assert.ok(first.shot !== 'wide' && !first.high && first.cut, `second ${at}: ${first.shot}`);
+    // carried far off in the same Follow: still its first
+    assert.notEqual(follow('mine', true, 300).shot, 'wide');
+    planner.reset();
+    assert.equal(follow('mine', true).shot === 'wide', opensWide('mine', at), 'the second Follow');
+    planner.reset();
+    assert.equal(follow('other', false).shot === 'wide', opensWide('other', at), "another's Soul");
+    planner.reset();
+    assert.notEqual(follow('mine2', true).shot, 'wide', 'the first Follow of a second Soul of yours');
+  }
+});
+
+test('the choice of opening is Follow\'s alone: a scene and Broadcast\'s set-down open as they did (#5837)', () => {
+  const space = rosed(mapOf()), far: View = { eye: [-80, 30, 60], look: [0, 1, 0], fov: 45, aspect: 16 / 9 }, walk = along([[0, 0], [60, 0]]);
+  for (let at = 0; at < 12; at++) {
+    const at0 = () => { const planner = new FollowPlanner(space); planner.viewer = { at, own: true }; return planner; };
+    assert.equal(filmScene(space, circle, 0.1, VIEW, { wide: true, planner: at0() }).frames[0].shot, 'wide');
+    assert.notEqual(run(space, walk, 0.1, far, at0(), () => ({ direct: true })).frames[0].shot, 'wide');
+  }
+  assert.equal(TUNING.wideOneIn, 3);
 });
 
 test('the line of action has two sides, whichever way along it the subject goes', () => {
@@ -646,7 +700,7 @@ test('a subject set down by Broadcast opens at eye level; Follow still opens on 
   assert.notEqual(direct[0].shot, 'wide'); assert.ok(!direct[0].high && heightOver(direct[0]) <= BAND.high + 0.05, `height ${heightOver(direct[0])}`);
   assert.ok(direct.every((f) => !f.high), 'never on a high wide');
   assert.equal(direct.filter((f) => f.cut).length, 1, 'one cut, to the shot');
-  assert.equal(run(space, walk, 2, far).frames[0].shot, 'wide');
+  assert.equal(run(space, walk, 2, far, opener(space, true)).frames[0].shot, 'wide');
 });
 
 test('Broadcast: a new lead whose Souls are all in the frame already is moved to, never cut to (#5771)', () => {
