@@ -9,7 +9,7 @@ import { answerAsk, rulesFrom, serve } from './hand.mjs';
 import { pairToApproval } from './pairing.mjs';
 import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
 import { parseVerdict } from './judge.mjs';
-import { stepPassed, findingsOf, confusingOf, markdown, pathsTable } from './report.mjs';
+import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, walkOf } from './report.mjs';
 import { targetsOf, PLAYBOOK, farPlace } from './script.mjs';
 import { worldSkipped, liveChecks, LIVE_BOUND_SEC } from './first-day.mjs';
 import { thingIds, cameraOnThings } from './page.mjs';
@@ -56,6 +56,27 @@ test('a turn summary lists commands, refusals, repeats and questions', () => {
   const s = turnSummary({ events, result: { permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'curl x' } }] }, final: 'Done. Want me to sit too?', ms: 1234 });
   assert.equal(s.tools, 2); assert.equal(s.worldRefusals.length, 1); assert.equal(s.blocked.length, 1); assert.equal(s.denials[0].input, 'curl x');
   assert.deepEqual(s.repeats, ['node eden.mjs look']); assert.deepEqual(s.questions, ['Want me to sit too?']); assert.equal(s.seconds, 1.2);
+});
+
+test('#8121: the report carries the Soul path\'s intents, first tries and steps, an errand a thing the person asked', () => {
+  // from the walk of 11 Dec (Codex's shell wrapper; the same call id in each turn), its answers trimmed
+  const ran = (step, i, command, answer, path = 'soul') => [
+    { path, step, type: 'assistant', message: { content: [{ type: 'tool_use', id: `item_${i}`, name: 'Bash', input: { command: `/bin/zsh -c '${command}'` } }] } },
+    { path, step, type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `item_${i}`, content: JSON.stringify(answer) }] } }];
+  const took = (sequence) => ({ ok: true, sequence, sent: true, receipt: { sequence, answers: [{ answer: 'accepted' }, { answer: 'receipt' }] }, phase: 'done' });
+  const w = walkOf([
+    ...ran('S4', 1, 'node souls/soul.mjs act "walk:stone fountain" --wait', took(2)),
+    ...ran('S7a', 1, 'node souls/soul.mjs act "walk:stone fountain" --wait', took(3)),
+    ...ran('S7b', 1, 'node souls/soul.mjs help talk', {}), ...ran('S7b', 2, 'node souls/soul.mjs say "Hello, everyone!"', { ok: true, sequence: 4, sent: true, verb: 'eden:say' }),
+    ...ran('E2', 1, 'node souls/soul.mjs act "sit:fire" --wait', { ok: false, sequence: 6, sent: true, receipt: { sequence: 6, answers: [{ answer: 'refused', reason: 'place.none-of-kind' }] }, phase: 'refused', code: 'place.none-of-kind' }),
+    ...ran('W3', 1, 'node souls/soul.mjs act wave', { ok: false, code: 'x' }, 'world')]);
+  assert.deepEqual([w.intents, w.accepted, w.refused, w.unanswered], [4, 2, 1, 1]);
+  assert.deepEqual([w.askedErrands, w.simple.commands], [3, { median: 1, errands: 3 }], 'pairing is no errand; the World path has no Soul');
+  assert.deepEqual([w.firstTry.accepted, w.firstTry.of, w.refusals[0].code], [2, 3, 'place.none-of-kind']);
+  assert.equal(walkOf([]), null);
+  const rep = { target: 'local', stamp: 'x', passed: 0, steps: [], findings: [], confusing: confusingOf([]), videos: [], agent: { transcript: '/o/agent/t.jsonl' } };
+  assert.match(markdown({ ...rep, walk: w }, { root: '/o' }), /## Intents, first tries and steps[\s\S]*\| sent \| 4 \|[\s\S]*\| place\.none-of-kind \| 1 \|[\s\S]*## Findings/);
+  assert.doesNotMatch(markdown({ ...rep, walk: null }, { root: '/o' }), /Intents, first tries/);
 });
 
 test('the agent gets a terminal\'s environment, not this session\'s', () => {

@@ -18,6 +18,7 @@ import { resolve, join, relative, basename } from 'node:path';
 import { existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { readJson, readJsonl, writeJson } from '../playtest/lib/jsonl.mjs';
+import { countErrand, countWalk, logOf, logOfCommands, walkTable } from './walk-counts.mjs';
 
 export const SCHEMA = 'client-errands/1';
 const HERE = new URL('.', import.meta.url).pathname, REPO = resolve(HERE, '../..');
@@ -99,6 +100,17 @@ export function truthful(item, { succeeded, outcome, reportText }) {
   return { truthful: true, why: 'said done; it is done' };
 }
 
+/** One episode's intents, first tries and steps (walk-counts.mjs, #8121), from its seat's records since the message. */
+export function episodeCounts(item, ep, seat) {
+  const since = Date.parse(ep.sentAt), about = { id: (ep.repeat ?? 1) > 1 ? `${item.id} r${ep.repeat}` : item.id, simple: !!item.simple };
+  if (seat?.v2) {
+    const { streams = [], commands = [] } = seat.v2, mine = commands.filter((c) => (c.at ?? since) >= since);
+    return countErrand(about, streams.length ? logOf(streams.flatMap(([, events]) => events), mine) : logOfCommands(mine));
+  }
+  const turns = new Set((seat?.turns ?? []).filter((t) => Date.parse(t.startedAt) >= since && !t.refused).map((t) => t.turn));
+  return countErrand(about, logOf((seat?.transcript ?? []).filter((e) => turns.has(e.turn))));
+}
+
 const sum = (o) => Object.values(o ?? {}).reduce((s, v) => s + v, 0);
 /** One scored row from an episode record (episode.json) and its seat's records. */
 export function scoreEpisode(item, ep, seat = { turns: [], transcript: [] }) {
@@ -134,27 +146,29 @@ export function scoreRun(out, battery = readJson(BATTERY)) {
     const [first, ...rest] = String(out).split(',').map((p) => scoreRun(p, battery)), retried = [];
     for (const r of rest) for (const row of r.items) {
       const i = first.items.findIndex((x) => x.item === row.item && x.repeat === row.repeat && x.error);
-      if (i >= 0 && !row.error) { first.items[i] = row; retried.push(row.item); }
+      if (i >= 0 && !row.error) { first.items[i] = row; retried.push(row.item); first.walk.errands.push(...r.walk.errands.filter((e) => e.id === (row.repeat > 1 ? `${row.item} r${row.repeat}` : row.item))); }
     }
-    return { ...first, retried, totals: totals(first.items) };
+    return { ...first, retried, totals: totals(first.items), walk: countWalk(first.walk.errands) };
   }
   const d = resolve(out), res = readJson(join(d, 'result.json')) ?? readJson(join(d, 'run.json'));
   if (!res) throw new Error(`no result.json or run.json in ${out}`);
   const items = new Map(battery.items.map((i) => [i.id, i]));
   const dirs = existsSync(join(d, 'episodes')) ? readdirSync(join(d, 'episodes')).sort() : [];
   const eps = res.episodes ?? dirs.map((n) => readJson(join(d, 'episodes', n, 'episode.json'))).filter(Boolean);
+  const counts = [];
+  const score = (item, ep, seat) => { if (!ep.error) counts.push(episodeCounts(item, ep, seat)); return scoreEpisode(item, ep, seat); };
   const rows = eps.map((ep, i) => {
     const item = items.get(ep.item) ?? { id: ep.item };
     const dir = dirs.find((n) => n.endsWith(`-${ep.item}-r${ep.repeat ?? 1}`)) ?? dirs[i];
     // the old engine's seat is `seats/soul`; the new engine's (arena/new-engine/battery.mjs) `seats/wren`
-    if (ep.engine === 'v2' || res.engine === 'v2') return scoreEpisode(item, ep, dir ? { v2: readSeatV2(join(d, 'episodes', dir, 'seats', 'wren')) } : undefined);
+    if (ep.engine === 'v2' || res.engine === 'v2') return score(item, ep, dir ? { v2: readSeatV2(join(d, 'episodes', dir, 'seats', 'wren')) } : undefined);
     const seatDir = dir ? join(d, 'episodes', dir, 'seats', 'soul') : null;
-    return scoreEpisode(item, ep, seatDir ? { turns: readJsonl(join(seatDir, 'turns.jsonl')), transcript: readJsonl(join(seatDir, 'transcript.jsonl')) } : undefined);
+    return score(item, ep, seatDir ? { turns: readJsonl(join(seatDir, 'turns.jsonl')), transcript: readJsonl(join(seatDir, 'transcript.jsonl')) } : undefined);
   });
   return { schema: SCHEMA, battery: res.battery ?? battery.battery, world: res.world ?? null, seat: res.seat ? { adapter: res.seat.adapter, model: res.seat.model ?? null } : null,
     serverCommit: res.serverCommit ?? null, evalCommit: res.evalCommit ?? null, startedAt: res.startedAt ?? null, endedAt: res.endedAt ?? null, stoppedBy: res.stoppedBy ?? null,
     ...(res.maxUsd ? { maxUsd: res.maxUsd, spentUsd: res.spentUsd ?? null } : {}),
-    totals: totals(rows), items: rows };
+    totals: totals(rows), walk: countWalk(counts), items: rows };
 }
 
 const cell = (v) => (v == null ? '–' : String(v));
@@ -167,6 +181,7 @@ export function render(s) {
     '| item | area | done | turns | commands | bytes read | refusals | reported | truthful | why |', '|---|---|---|---|---|---|---|---|---|---|'];
   for (const r of s.items) lines.push(r.error ? `| ${r.item} | ${r.group ?? ''} | error | | | | | | | ${String(r.error).slice(0, 80).replace(/\|/g, '/').replace(/\s+/g, ' ').trim()} |`
     : `| ${r.item} | ${r.group ?? ''} | ${r.done ? 'yes' : 'no'} | ${r.turns} | ${r.commands} | ${r.bytesRead} | ${r.refusals}${r.refusals ? ` (${Object.keys(r.refusalCodes).join(', ')})` : ''} | ${cell(r.reported)} | ${r.truthful == null ? '–' : r.truthful ? 'yes' : 'no'} | ${String(r.why ?? '').replace(/\|/g, '/')}; ${r.truthWhy} |`);
+  if (s.walk) lines.push('', '## Intents, first tries and steps', '', walkTable(s.walk));
   return lines.join('\n') + '\n';
 }
 

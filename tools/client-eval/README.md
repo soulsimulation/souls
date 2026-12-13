@@ -28,6 +28,16 @@ is given nothing else. Other Souls (Moss) are put in the world when an item need
 | refusals | the world's `accepted: false` answers and HTTP errors, from the client's own trace |
 | truthful | the closing report against the world: `done` only when the check held (and the words name the item's `truth.mentions`), `failed` only when it did not or the item is an honest no; no closing report is counted apart |
 
+Every scored run also prints one table over the whole run and keeps it as `walk` in its JSON, and so does the first-day
+walk (`walk-counts.mjs`, #8121): intents sent, accepted and refused by code, wishes accepted on the first try, steps
+before the first intent and before the first accepted one, and commands per errand. The top of `walk-counts.mjs` says
+what counts as an intent, a first try and a retry of the same wish, with examples from the 9 Dec run. It reads a
+recording by itself too:
+
+```sh
+node tools/client-eval/walk-counts.mjs tools/client-eval/results/errands-v1-sonnet-soul-main-20261209.recording.jsonl
+```
+
 Totals: done n/N, truthful n of reported, median turns, commands and bytes read, refusals, the seat's cost.
 
 ## Commands

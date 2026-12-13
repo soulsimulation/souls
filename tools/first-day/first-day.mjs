@@ -36,12 +36,13 @@ import { mkdirSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'n
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
+import { readJsonl } from '../playtest/lib/jsonl.mjs';
 import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
 import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
-import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
+import { stepPassed, findingsOf, confusingOf, markdown, walkOf } from './report.mjs';
 import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf, farPlace } from './script.mjs';
 import { LIMITS as LOOK_LIMITS } from '../release/look.mjs';
 import { ownWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
@@ -729,6 +730,7 @@ export async function firstDay(opts) {
     const repro = (x) => `${x.ask ? `Pair a fresh agent from Eden's New Soul prompt, then tell it "${x.ask}" and watch the Soul on the page.` : `Walk the first day to step ${x.id} (${x.title}) on a fresh Eden.`} Rerun: node tools/first-day/first-day.mjs --local${x.id.startsWith('E') ? ` --explore ${x.id}` : ''}`;
     rep.findings = findingsOf(steps, { repro });
     rep.confusing = confusingOf(rep.turns);
+    rep.walk = walkOf(readJsonl(rep.agent.transcript));
     try { rep.videos = readdirSync(join(out, 'video')).map((f) => join(out, 'video', f)); } catch { rep.videos = []; }
     const cut = (text) => (accountLabel && accountLabel.length >= 3 ? hideSignIn(text).split(accountLabel).join('[the test person]') : hideSignIn(text));
     writeFileSync(join(out, 'report.json'), cut(JSON.stringify(rep, null, 1)));
