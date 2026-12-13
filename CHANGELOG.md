@@ -4,7 +4,23 @@ User-facing changes to Souls, newest first. Each release is compiled from `chang
 
 Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept for the first stable release. On
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
-0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
+0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.
+
+## 0.191 (2026-12-13)
+
+### Fixes
+
+- A Soul seated at a piano, alone or in one part of a duet, can play on from its seat (`play_on`, `play_on_happy`, `play_on_sad`) to start the tune again or change its mood, even after its partner leaves.
+- An event's notice is called a "notice", not a "calendar entry", in what a Soul is offered: an entry can say which of its names is the common one.
+- The first-day walk asks its Soul to walk somewhere it is not, waits for the world to say Live before looking, shows the judge the thing the creator placed, and archives its worlds before closing the browser.
+- God Mode on a returning owner's page says whether the agent is connected sooner: its connection to the world opens while the sign-in is still answering.
+- God Mode opens faster for a world creator: the directory reads a creator's worlds' records side by side once and keeps them, so the view token takes one store read instead of one a world.
+- God Mode on a world uses that world's creator mailbox, also for a person who has created more than one world.
+- Retiring a Soul whose world is stopped now says it is retired, instead of "Not retired".
+
+### Performance
+
+- Broadcast's check for a shot with nothing to see costs about half as much, on laptops and phones: its sightlines skip parts that can never block them and test only the ground under their own path.
 
 ## 0.188 (2026-12-13)
 
