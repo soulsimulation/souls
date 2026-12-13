@@ -97,6 +97,11 @@ export const IDLE_VARIANTS = ['Idle_LookAround_Loop', 'Idle_FoldArms_Loop'] as c
 /** Seconds a library clip takes to blend in after its activity starts (and the previous one out). */
 export const CLIP_FADE = 0.35;
 
+/** #8127: in place of a body's id, the phase of a member of an activity: the world's own clock, so every member is at the
+ *  same point of the same move whenever it joined or the page opened. The world's beat is half a second of that clock
+ *  (120 a minute from world time 0, replica/src/time.rs) and it starts members' moves on it; Dance_Loop is two beats. */
+export const WORLD_BEAT = '';
+
 const hash = (id: string, salt: number) => { let h = 2166136261 ^ salt; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); return (h >>> 0) / 4294967296; };
 
 /** Which clip of a pick a person plays (alternatives per id). */
@@ -105,7 +110,8 @@ export function pickClip(p: LibraryPick, id: string): string {
 }
 
 /**
- * Clip time (s) for a pick. `seconds`: take time (loops; phase per id, or per pair `phaseId` so partners move in step);
+ * Clip time (s) for a pick. `seconds`: take time (loops; phase per id, or per pair `phaseId` so partners move in step, or
+ * WORLD_BEAT: none, so an activity's members do);
  * `since`: seconds since the activity began (one-shots; undefined = long ago: the end pose); `phase`: 0–1.
  */
 export function clipTime(p: LibraryPick, duration: number, seconds: number, phaseId: string, since: number | undefined, phase?: number): number {
@@ -116,6 +122,6 @@ export function clipTime(p: LibraryPick, duration: number, seconds: number, phas
   else if (p.mode === 'once') {
     const rate = p.fit ? d / p.fit : (p.rate ?? 1);
     t = since === undefined ? d : Math.min(d, Math.max(0, since * rate));
-  } else t = ((seconds * (p.rate ?? 1) + hash(phaseId, 3) * d) % d + d) % d;
+  } else t = ((seconds * (p.rate ?? 1) + (phaseId === WORLD_BEAT ? 0 : hash(phaseId, 3) * d)) % d + d) % d;
   return p.reverse ? d - t : t;
 }
