@@ -86,8 +86,8 @@ jobs:
           hash=$(cut -d' ' -f1 "$k/souls-kit-$VERSION.sha256")
           printf 'World kit %s for the `soul` client, built from %s.\n\nsouls-kit-%s.tar.gz sha256 `%s`\n\nContents and compatibility: docs/design/soul-repository.md, section 3.\n' \
             "$VERSION" "$SHA" "$VERSION" "$hash" > "$k/notes.md"
-          # --latest=false: a kit never takes the latest-release place from a Souls release
-          gh release create "kit-$VERSION" --target "$SHA" --latest=false --title "World kit $VERSION" --notes-file "$k/notes.md" \
+          # --latest=false and --prerelease: a kit never takes the latest-release place from a Souls release
+          gh release create "kit-$VERSION" --target "$SHA" --latest=false --prerelease --title "World kit $VERSION" --notes-file "$k/notes.md" \
             "$k/souls-kit-$VERSION.tar.gz" "$k/souls-kit-$VERSION.sha256" "$k/kit.json"
           echo "Published kit-$VERSION: sha256 $hash" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
