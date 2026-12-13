@@ -113,5 +113,5 @@ check "world-start.sh lets it go and it serves" "$(unit "$LEAKS") $(state "$LEAK
 echo leak > "$WORLDS_ROOT/worlds/$LEAKS/does"
 until_ '[ "$(state "$LEAKS")" = held ]' 120 || true
 check "still leaking: held again after three more kills" "$(count "$LEAKS" 'exit oom-kill ') $(state "$LEAKS")" "6 held"
-check "the neighbour's process all the while" "$(prop "$RUNS" MainPID)" "$pid"
+check "the neighbour's process through the second hold" "$(prop "$RUNS" MainPID)" "$pid"
 exit $FAIL

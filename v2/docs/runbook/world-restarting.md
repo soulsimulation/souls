@@ -288,7 +288,7 @@ processor time from every other world for as long as it looped, so its next laun
   until it is let go.
 - **Let it go:** `bash v2/tools/ops/world-start.sh <world>`. It clears the hold (`supervisor unhold <world>`, the line
   `unheld` in the record) and starts the world; its kills are counted afresh, so one that still leaks is held again
-  after three more. A release leaves a held world on the build it had (`left as it is: not serving before the move`):
+  after three more. On a machine without these scripts: `supervisor unhold <world>`, then `systemctl start worldd@<world>`. A release leaves a held world on the build it had (`left as it is: not serving before the move`):
   to bring it back on a newer build, pin that build first (`supervisor pin <world> <hash>`).
 
 `v2/tools/ops/o1-hold.sh` runs all of this under a real systemd, as an unprivileged user on Linux.
