@@ -1,0 +1,348 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:piano's play on (#8035): a Soul already seated at the piano as a player, alone at the bench or in one part of a duet, plays on from its seat at a tune by mood, the piano silent or already playing; one that is not a player has no play on.",
+ "cases": [
+  {
+   "name": "piano_play_on_alone_at_the_bench",
+   "act": {
+    "this": "p1",
+    "form": "play_on"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "player": [
+        "b1"
+       ]
+      },
+      "fields": {
+       "music": "calm"
+      },
+      "slots": {
+       "bench": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_play_on_in_a_duet_left_silent",
+   "act": {
+    "this": "p1",
+    "form": "play_on"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "primo": [
+        "b1"
+       ],
+       "player": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "treble": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_play_on_not_a_player",
+   "act": {
+    "this": "p1",
+    "form": "play_on"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0
+   }
+  },
+  {
+   "name": "piano_play_on_happy_alone_at_the_bench",
+   "act": {
+    "this": "p1",
+    "form": "play_on_happy"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "player": [
+        "b1"
+       ]
+      },
+      "fields": {
+       "music": "calm"
+      },
+      "slots": {
+       "bench": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_play_on_happy_in_a_duet_left_silent",
+   "act": {
+    "this": "p1",
+    "form": "play_on_happy"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "primo": [
+        "b1"
+       ],
+       "player": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "treble": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_play_on_happy_not_a_player",
+   "act": {
+    "this": "p1",
+    "form": "play_on_happy"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0
+   }
+  },
+  {
+   "name": "piano_play_on_sad_alone_at_the_bench",
+   "act": {
+    "this": "p1",
+    "form": "play_on_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "player": [
+        "b1"
+       ]
+      },
+      "fields": {
+       "music": "calm"
+      },
+      "slots": {
+       "bench": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_play_on_sad_in_a_duet_left_silent",
+   "act": {
+    "this": "p1",
+    "form": "play_on_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano",
+      "links": {
+       "primo": [
+        "b1"
+       ],
+       "player": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "treble": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "piano_play_on_sad_not_a_player",
+   "act": {
+    "this": "p1",
+    "form": "play_on_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "p1": {
+      "kind": "eden:piano"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0
+   }
+  }
+ ]
+}
