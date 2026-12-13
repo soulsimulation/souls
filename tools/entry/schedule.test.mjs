@@ -46,6 +46,7 @@ test('A2: a calendar entry validates, its words by reference, interest as a link
   assert.equal(entry.state.words.type, 'text');
   assert.equal(entry.links.interested.from, 'soul');
   assert.deepEqual(entry.forms.show_interest.effects.map(e => e.change), ['link']);
+  assert.equal(entry.text[entry.card.name], 'notice', '#8036: one untitled is called a notice, not a calendar entry');
   const a = structuredClone(entry); a.forms.post.effects[1].to = 'Come to the lecture';
   refused(a, 'forms.post.effects.1.to', 'inline words');
   const b = structuredClone(entry); b.state.words.default = 'Lecture at noon';
