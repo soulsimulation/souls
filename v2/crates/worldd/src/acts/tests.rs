@@ -2977,4 +2977,18 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
         at(&s("", "this"), true),
         "k: any thing in it is told only within reach; next: walk to it, then ask again"
     );
+    // measured from the thing acted on (a cord's board, a filter's carafe): standing near one is no help
+    let from_it = |kind: &str| {
+        format!(
+            r#"{{ "of": "things", "kind": "{kind}", "in": "here", "anchor": "this", "order": "nearest", "rank": 1 }}"#
+        )
+    };
+    assert_eq!(
+        at(&from_it("t:sink"), false),
+        "k: no t:sink within 20 m of it; next: bring it within 20 m of one"
+    );
+    assert_eq!(
+        at(&from_it("t:letter"), false),
+        "k: no t:letter within 20 m of it; next: bring one within 20 m of it"
+    );
 }

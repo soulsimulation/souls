@@ -2505,7 +2505,8 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 /// What a thing argument's selector found none of, and the next step, in words (#8185): the selector's own kind or
 /// kinds by their ids (`kind`, one or a list; none is any thing) and its set (`in`), as `letter: no eden:letter in
 /// hand or within 20 m; next: take one, or stand within 20 m of one`. A `here` set over kinds whose entries in
-/// `kinds` offer no take (a sink) is said without the hand and the take. `far`: the words of an act refused
+/// `kinds` offer no take (a sink) is said without the hand and the take. One measured from the thing itself
+/// (`anchor: this`, a cord's board) says which of the two to bring to the other. `far`: the words of an act refused
 /// `out-of-reach` before the selector is told (a far act never shows what a hiding place holds).
 fn sought(key: &str, select: &Json, kinds: &Json, far: bool) -> String {
     let ids: Vec<&str> = match select.get("kind") {
@@ -2540,6 +2541,15 @@ fn sought(key: &str, select: &Json, kinds: &Json, far: bool) -> String {
     let m = HERE_REACH_MM / 1000;
     let (place, next) = match select.get("in").and_then(Json::str) {
         Some("held") => ("in hand".to_owned(), format!("take {one} first")),
+        // Measured from the thing acted on, not the body: one of the two is brought to the other, never walked to.
+        Some("here") if select.get("anchor").and_then(Json::str) == Some("this") => (
+            format!("within {m} m of it"),
+            if any || ids.iter().any(|k| takes(k)) {
+                format!("bring {one} within {m} m of it")
+            } else {
+                format!("bring it within {m} m of one")
+            },
+        ),
         Some("here") if any || ids.iter().any(|k| takes(k)) => (
             format!("in hand or within {m} m"),
             format!("take {one}, or stand within {m} m of {some}"),
