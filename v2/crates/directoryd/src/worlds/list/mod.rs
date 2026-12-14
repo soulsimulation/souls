@@ -207,6 +207,10 @@ pub struct Ask {
     pub name: String,
     pub template: String,
     pub label: String,
+    /// The world's time zone (#8253), an IANA name its creator chose: put on its row ([`TIME_ZONE`]) from its
+    /// create, so it starts on it the first time. Not part of the click's identity: a retry of the click keeps the
+    /// first ask's.
+    pub time_zone: Option<String>,
 }
 
 /// What the starter is asked to start: G9's fork of `template` as the world `name`, under `lineage`, through its
@@ -876,6 +880,16 @@ impl<S: Store> Worlds<S> {
                 "a create carries the page's key for the click, 1 to 64 bytes",
             );
         }
+        if ask
+            .time_zone
+            .as_deref()
+            .is_some_and(|z| !is_time_zone_name(z))
+        {
+            return refuse(
+                "time-zone-invalid",
+                ask.time_zone.clone().unwrap_or_default(),
+            );
+        }
         let label = ask.label.trim();
         if label.is_empty() || label.chars().count() > 40 {
             return refuse(
@@ -963,6 +977,9 @@ impl<S: Store> Worlds<S> {
                     "lineage": to_hex(&lineage), "zone": principal_text(template.zone),
                     "creator": who, "made": now, "ready": false,
                 }});
+                if let Some(z) = &ask.time_zone {
+                    value["row"][TIME_ZONE] = json!(z);
+                }
                 // Where it runs (#6591), written once, at placement. A row that names no machine is on this one.
                 if let Some(machine) = machine
                     && self.hosts.as_ref().is_some_and(|h| h.here != machine)
@@ -1317,7 +1334,8 @@ pub fn is_time_zone_name(z: &str) -> bool {
 }
 
 /// The time zone the row of the world `lineage`/`zone` names (#8253), read as [`creator_of`] reads its creator: `None`
-/// when no row is listed for it or it names none.
+/// when no row is listed for it or it names none. Given as the row holds it: whether it is a zone is the world's tz
+/// database's to say.
 pub fn time_zone_of<S: Store>(store: &S, lineage: &[u8; 16], zone: Id) -> R<Option<String>> {
     let (_, rows) = read_rows(store)?;
     let (l, z) = (to_hex(lineage), principal_text(zone));
@@ -1328,7 +1346,6 @@ pub fn time_zone_of<S: Store>(store: &S, lineage: &[u8; 16], zone: Id) -> R<Opti
                 && r.get("zone").and_then(Json::as_str) == Some(&z)
         })
         .and_then(|r| r.get(TIME_ZONE).and_then(Json::as_str))
-        .filter(|t| is_time_zone_name(t))
         .map(str::to_owned))
 }
 

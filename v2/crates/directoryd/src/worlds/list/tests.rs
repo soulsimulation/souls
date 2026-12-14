@@ -67,6 +67,7 @@ fn ask(key: &str, name: &str, label: &str) -> Ask {
         name: name.into(),
         template: "eden-2026".into(),
         label: label.into(),
+        time_zone: None,
     }
 }
 
@@ -2420,6 +2421,17 @@ fn n8253_a_worlds_time_zone_reaches_its_row_by_the_operators_direct_route_alone(
         settings("test:Bea", "Asia/Tokyo"),
         (403, json!({"refused": "not-the-creator"}))
     );
+    // A bad zone is refused before anything is written: the switch beside it is not set either.
+    let (status, _) = call(
+        &addr,
+        "POST",
+        "/v1/worlds/settings",
+        Some("test:Bea"),
+        &json!({"world": "imp-1", "unlisted": true, "time_zone": "bad zone"}),
+    );
+    assert_eq!(status, 400);
+    let (_, rows) = read_rows(store).expect("rows");
+    assert_eq!(rows[0].get("unlisted"), None, "nothing written");
     assert_eq!(read().as_deref(), Some("Europe/Lisbon"));
 }
 
@@ -2456,4 +2468,49 @@ fn n8253_the_creator_sets_the_worlds_time_zone_and_nobody_else() {
             "time-zone-invalid"
         );
     }
+}
+
+/// #8253: a New world's zone rides in its create, so its row names it from the start and the world starts on it the
+/// first time; a name that is not a zone name is refused and makes nothing.
+#[test]
+fn n8253_a_new_worlds_zone_is_on_its_row_from_its_create() {
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let w = worlds(&store, &gets, forks.clone());
+    let bad = Ask {
+        time_zone: Some("../zoneinfo".into()),
+        ..ask("k0", "lisbon-lab", "Lisbon Lab")
+    };
+    assert_eq!(
+        w.create(&bad, person(1), 0, 10 * DAY)
+            .expect_err("bad")
+            .name,
+        "time-zone-invalid"
+    );
+    assert_eq!(forks.load(Ordering::SeqCst), 0, "nothing made");
+    let good = Ask {
+        time_zone: Some("Europe/Lisbon".into()),
+        ..ask("k1", "lisbon-lab", "Lisbon Lab")
+    };
+    w.create(&good, person(1), 0, 10 * DAY).expect("made");
+    let (_, rows) = read_rows(&store).expect("rows");
+    let row = rows
+        .iter()
+        .find(|r| r["name"] == "lisbon-lab")
+        .expect("its row");
+    assert_eq!(row[TIME_ZONE], "Europe/Lisbon");
+    let (lineage, zone) = (
+        from_hex(row["lineage"].as_str().unwrap()).unwrap(),
+        crate::accounts::principal_from_text(row["zone"].as_str().unwrap()).unwrap(),
+    );
+    let lineage: [u8; 16] = lineage.try_into().unwrap();
+    assert_eq!(
+        time_zone_of(&store, &lineage, zone)
+            .expect("read")
+            .as_deref(),
+        Some("Europe/Lisbon")
+    );
 }

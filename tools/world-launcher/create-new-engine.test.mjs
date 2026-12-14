@@ -355,15 +355,16 @@ test('26 Nov: a created world\'s creator unlists and lists it as an old world\'s
   assert.equal((await listed())?.name, 'Mars Lab', 'back on the list');
 });
 
-test('#8253: each world the new engine runs is given its registry time zone on its directory row, directly, once', async t => {
+test('#8253: each world the new engine runs is given its registry time zone on its directory row, directly, once; a New world names it in its create', async t => {
   const { base, stub, create } = await fixture(t, { dir: { edenZone: 'America/Los_Angeles', starting: 0 } });
   for (let i = 0; i < 100 && !stub.zones.length; i++) await sleep(20);
   assert.deepEqual(stub.zones, [{ world: 'eden', time_zone: 'America/Los_Angeles', fill: true, forwarded: null }], 'at the launcher\'s start, from this machine, as a fill');
   // the list read again gives nothing again
   await fetch(`${base}/__sim/worlds.json`); await sleep(100);
   assert.equal(stub.zones.length, 1, 'once per world and zone');
-  // a New world on the new engine: its chosen zone, given once it is made (read at its next start)
+  // a New world on the new engine: its chosen zone rides in the directory's create, so its row names it from the start
   const made = await create({ name: 'Willow Hollow', template: 'hello-hamlet', godName: 'Ada', timeZone: 'Europe/Lisbon' }, 'Bearer dev:ada');
   assert.equal(made.status, 201, JSON.stringify(made.body));
-  assert.deepEqual(stub.zones.slice(1), [{ world: 'willow-hollow', time_zone: 'Europe/Lisbon', fill: false, forwarded: null }]);
+  assert.deepEqual(stub.asks.map((a) => a.time_zone), ['Europe/Lisbon']);
+  assert.equal(stub.zones.length, 1, 'no separate ask for it');
 });

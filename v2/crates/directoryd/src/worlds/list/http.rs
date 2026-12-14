@@ -149,11 +149,12 @@ pub fn settings(req: &Request, app: &App) -> Answer {
             Err(code) => return (400, json!({"refused": code}), format!("{note} {code}")),
         },
     };
-    // #8253: the world's time zone, read by the world at its next start (a string sets it, null clears it).
+    // #8253: the world's time zone, read by the world at its next start (a string sets it, null clears it). Checked
+    // before anything is written: a bad one changes none of the other settings either.
     let zone = match body.get("time_zone") {
         None => None,
         Some(Value::Null) => Some(None),
-        Some(Value::String(z)) => Some(Some(z.as_str())),
+        Some(Value::String(z)) if super::is_time_zone_name(z) => Some(Some(z.as_str())),
         Some(_) => return (400, json!({"refused": "time-zone-invalid"}), note),
     };
     let set = worlds
@@ -224,6 +225,11 @@ pub fn route(req: &Request, app: &App) -> Answer {
         name: field("name"),
         template: field("template"),
         label: field("label"),
+        time_zone: body
+            .get("time_zone")
+            .and_then(Value::as_str)
+            .filter(|z| !z.is_empty())
+            .map(str::to_owned),
     };
     let note = format!("account#{}", correlate(&account.account));
     match worlds.create_for(&ask, account.principal, &account.account, made, now()) {
@@ -241,6 +247,7 @@ pub fn route(req: &Request, app: &App) -> Answer {
         Err(e) => {
             let status = match e.name {
                 "store-unreachable" | "start-failed" | "world-starting" => 503,
+                "time-zone-invalid" => 400,
                 _ => 409,
             };
             // A failed start's detail is the machine's (its paths): it stays in the machine's own log.
