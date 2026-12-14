@@ -152,6 +152,9 @@ export type ActivityFrame = {
    *  (a hand on a fixed thing at a set height: the mic stand's grip), and each arm's blend weight toward its goal (the
    *  arm eases from the base posture to the goal and back) and how far its fingers close. */
   rootHands?: [HandGoal | null, HandGoal | null]; handW?: [number, number]; curl?: [number, number];
+  /** A standing body pitched forward about its feet (rad, 0 upright, π/2 face down): a yoga flow walking out to a plank
+   *  and back without a change of posture. The feet stay on their point; hands near the ground lie flat on it. */
+  pitch?: number;
 };
 const S = (x: number) => x * x * (3 - 2 * x);
 const tri = (x: number) => 1 - Math.abs(((x % 2) + 2) % 2 - 1); // 0..1..0 over 2
@@ -406,8 +409,7 @@ export function activityFrame(activity: string, base: string, seconds: number, i
       f.hands = [[0.15, 0.2, -0.2 + 0.7 * up], [0.15, 0.2, -0.2 + 0.7 * up]]; f.hop = 0.32 * up * up; return f; }
     case 'stretch': { const k = S(tri(t * 0.2)) * 2 - 1;
       f.hands = [[0.02, 0.05, 0.62], [0.02, 0.05, 0.62]]; f.side = 0.28 * k; return f; }
-    case 'yoga': { const k = S(Math.min(1, tri(t * 0.12) * 1.6));
-      f.hands = [[0.12, -0.12, -0.3 + 0.9 * k], [0.12, -0.12, -0.3 + 0.9 * k]]; f.feetOut = 0.18 * (1 - k) + 0.02; return f; }
+    case 'yoga': return yogaFrame(f, t);
     case 'dance': { const b = Math.sin(t * Math.PI * 2 * 0.95), c = Math.cos(t * Math.PI * 0.95), style = danceStyle(opts.actorId ?? id);
       if (opts.overClip) { const k = S(Math.min(1, since / 0.4)), up = style === 1; f.handW = [k, k];
         f.hands = up ? [[0.12, 0.22 + 0.12 * c, 0.42 + 0.12 * b], [0.12, 0.22 - 0.12 * c, 0.42 + 0.12 * b]] : [[0.3, 0.06 + 0.1 * c, -0.22 + 0.14 * b], [0.3, 0.06 - 0.1 * c, -0.22 - 0.14 * b]];
@@ -417,6 +419,42 @@ export function activityFrame(activity: string, base: string, seconds: number, i
       f.hop = 0.035 * Math.abs(b); f.side = 0.12 * c; f.feetOut = 0.12; return f; }
     default: return null;
   }
+}
+
+/** One yoga shape: whole-body pitch about the feet, torso bend (+ forward), both hands' goal from the shoulder (as
+ *  HandGoal, mirrored), feet apart, head pitch. */
+type YogaShape = { pitch: number; lean: number; hands: HandGoal; feetOut: number; look: number };
+const yoga = (pitch: number, lean: number, hands: HandGoal, look = 0, feetOut = 0.02): YogaShape => ({ pitch, lean, hands, feetOut, look });
+const FLAT = Math.PI / 2;
+const Y = {
+  prayer: yoga(0, 0, [0.2, -0.16, -0.2], 0.05),
+  salute: yoga(0, -0.15, [0.02, 0.02, 0.66], -0.25),
+  fold: yoga(0, 1.45, [0.2, -0.02, -1.1], 0.3),
+  half: yoga(0, 0.7, [0.15, 0, -0.6], -0.15),
+  walk: yoga(0.6, 1.5, [0.3, 0, -0.9], 0.2),
+  plank: yoga(FLAT - 0.4, 0, [0.02, 0.07, -0.62]),
+  chaturanga: yoga(FLAT - 0.12, 0, [-0.14, 0.09, -0.3]),
+  updog: yoga(FLAT - 0.22, -0.75, [-0.04, 0.08, -0.7], -0.3),
+  downdog: yoga(FLAT - 1.05, 2.0, [0.4, 0.06, -0.45], 0.2),
+  open: yoga(0, 0, [0.12, -0.12, -0.3], 0, 0.2),
+  reach: yoga(0, 0, [0.12, -0.12, 0.6], 0, 0.02),
+};
+/** A sun salutation (vinyasa) and then the standing reach, on a loop: [shape, seconds held, seconds moving to the next].
+ *  The body stays on its point: it walks its hands out to the plank and back in rather than stepping its feet. */
+const YOGA_FLOW: readonly (readonly [YogaShape, number, number])[] = [
+  [Y.prayer, 2, 1.6], [Y.salute, 1.5, 2], [Y.fold, 2.5, 1.4], [Y.half, 1.5, 1.4], [Y.fold, 0.6, 1.6], [Y.walk, 0.2, 1.4],
+  [Y.plank, 2, 1.4], [Y.chaturanga, 1.2, 1.4], [Y.updog, 2.5, 1.8], [Y.downdog, 6, 1.6], [Y.walk, 0.2, 1.4],
+  [Y.half, 1.5, 1.4], [Y.fold, 1, 2], [Y.salute, 1.5, 1.8], [Y.prayer, 2, 1.6],
+  [Y.open, 1, 5], [Y.reach, 6, 5], [Y.open, 1, 1.6],
+];
+const YOGA_LENGTH = YOGA_FLOW.reduce((n, [, hold, move]) => n + hold + move, 0);
+function yogaFrame(f: ActivityFrame, t: number): ActivityFrame {
+  let u = ((t % YOGA_LENGTH) + YOGA_LENGTH) % YOGA_LENGTH, i = 0;
+  while (u >= YOGA_FLOW[i][1] + YOGA_FLOW[i][2]) { u -= YOGA_FLOW[i][1] + YOGA_FLOW[i][2]; i++; }
+  const [a, hold, move] = YOGA_FLOW[i], b = YOGA_FLOW[(i + 1) % YOGA_FLOW.length][0], k = S(Math.max(0, Math.min(1, (u - hold) / move)));
+  const mix = (x: number, y: number) => x + (y - x) * k, hand: HandGoal = [mix(a.hands[0], b.hands[0]), mix(a.hands[1], b.hands[1]), mix(a.hands[2], b.hands[2])];
+  f.hands = [hand, hand]; f.pitch = mix(a.pitch, b.pitch); f.lean = mix(a.lean, b.lean); f.feetOut = mix(a.feetOut, b.feetOut); f.look = mix(a.look, b.look);
+  return f;
 }
 
 // ---------------------------------------------------------------- props (shared geometry/materials, one small mesh group per person)
