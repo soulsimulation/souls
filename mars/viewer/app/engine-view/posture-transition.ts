@@ -198,5 +198,6 @@ export function blendFrames(prev: ActivityFrame | null, cur: ActivityFrame | nul
     feetOut: mix(prev?.feetOut, cur?.feetOut), hop: mix(prev?.hop, cur?.hop), lean: mix(prev?.lean, cur?.lean), side: mix(prev?.side, cur?.side), look: mix(prev?.look, cur?.look) };
   if (prev?.mouth !== undefined || cur?.mouth !== undefined) out.mouth = mix(prev?.mouth, cur?.mouth);
   if (prev?.lookYaw !== undefined || cur?.lookYaw !== undefined) out.lookYaw = mix(prev?.lookYaw, cur?.lookYaw);
+  if (prev?.pitch !== undefined || cur?.pitch !== undefined) out.pitch = mix(prev?.pitch, cur?.pitch);
   return out;
 }

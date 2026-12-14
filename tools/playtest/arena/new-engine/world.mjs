@@ -4,7 +4,8 @@
 // apps/server; arena/provision.mjs and tools/god-skill/dev-world.mjs start their worlds here (#7780).
 //
 //   startWorld({ template, dir, port, history }) → { kind: 'v2', base, page, world, directory, gateway, dir, pid, facts }
-//   stopWorld(world) stops run.sh, which stops everything it started.
+//   stopWorld(world) stops run.sh, which stops everything it started. A signal that ends the process through a served
+//   run (lib/served-run.mjs) stops it too, since the runner's own `finally` does not run then.
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -13,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { sleep } from '../../lib/clock.mjs';
+import { stopsOnInterrupt } from '../../lib/served-run.mjs';
 
 export const RUN_SH = join(REPO_ROOT, 'v2/tools/dev/run.sh');
 const EXPORT = join(REPO_ROOT, 'v2/tools/import-eden/export/export.ts');
@@ -126,6 +128,8 @@ export async function startWorld({ template = null, facts = null, bodies = null,
   let child, out;
   try { out = openSync(log ?? join(dir, 'run.log'), 'a'); child = spawn('bash', [join(checkout, 'v2/tools/dev/run.sh'), ...runArgs({ dir: runDir, port, facts, bodies, stock: stockFor(template, checkout) })], { cwd: checkout, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', out], detached: true }); } finally { if (out !== undefined) closeSync(out); }
   if (link) child.on('exit', () => unlinkLink(link));
+  // a signal that ends the process through a served run skips the runner's `finally`, so its world is stopped then (#8262)
+  child.on('exit', stopsOnInterrupt(() => stopWorld({ pid: child.pid, link })));
   let spawnError; child.once('error', e => { spawnError = e; });
   try { onSpawn?.(child, { processGroup: true }); } catch (error) { await stopWorld({ pid: child.pid, link, graceMs: 1000 }); throw error; }
   let text = '';

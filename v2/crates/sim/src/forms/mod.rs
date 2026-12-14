@@ -690,6 +690,7 @@ fn only_there(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
 /// unlink of the actor's own, or the actor left where it stands (`here`). It holds at most the slot the body is in,
 /// never the whole thing. An unlink that passes the actor's link on (`to`, #6485: a leaver's turn) counts: it writes
 /// one link of the thing's to another member, and holding the whole thing for it would let a leave wait on another run.
+/// So does a removal of what the actor itself holds of a kind (#8219: a hand of cards laid down as its player leaves).
 fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
     use form_runner::Effect as E;
     !long
@@ -698,7 +699,10 @@ fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) ->
         && effects.iter().all(|e| {
             matches!(
                 e,
-                E::Link { next: None, .. } | E::Unlink { all: false, .. } | E::Here
+                E::Link { next: None, .. }
+                    | E::Unlink { all: false, .. }
+                    | E::Here
+                    | E::RemoveHeld { .. }
             )
         })
 }
@@ -3992,7 +3996,18 @@ pub fn may(
                 .iter()
                 .map(|e| names(*e).unwrap_or_else(|| show(*e)))
                 .collect();
-            let words = who_may::sentence(&who, seen.then_some(named.as_slice()));
+            // #8186: a vehicle's holder is also whoever sits in its drive slot ([`drives`]): named by that slot, so
+            // the way to hold it is plain (a sit there), never only "whoever holds it".
+            let drive = entry
+                .get("vehicle")
+                .and_then(|v| v.get("drive"))
+                .and_then(replica::rules::json::Value::str);
+            let words = match (&who, drive) {
+                (Who::Holder, Some(s)) => {
+                    format!("whoever sits in its {s}, where it is driven from, or has it in hand")
+                }
+                _ => who_may::sentence(&who, seen.then_some(named.as_slice())),
+            };
             refuse("not-permitted", format!("who may: {words}"))
         }
     }

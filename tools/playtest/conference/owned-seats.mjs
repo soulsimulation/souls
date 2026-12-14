@@ -154,6 +154,7 @@ export async function pairConferenceSeat({ recipe, paths, bundle, label, name, s
   requireConferenceRecipe(recipe);
   assert(/^[a-z][a-z0-9-]{0,31}$/.test(label), 'conference-proof synthetic seat label');
   const folder = join(paths.data, 'seats', label), home = join(folder, '.souls'); mkdirSync(folder, { recursive: true });
+  // client-home: its resident is handed to the caller (recipe.registerClient), which ends it
   const env = seatEnv(home, recipe.pkg), seat = { label, folder, home, env, soul: null, body: null };
   const { command, clientRoot } = await conferenceServedSource({ recipe, paths, bundle, seat, signal });
   let resolveApproval;
@@ -244,6 +245,7 @@ export async function pairConferenceCreator({ recipe, paths, bundle, signal }) {
   assert(/^[0-9a-f]{32}-[0-9]+$/.test(principal), 'conference-proof public boot creator principal malformed');
   const label = 'conference-creator', folder = join(paths.data, 'seats', label), home = join(folder, '.souls');
   mkdirSync(folder, { recursive: true });
+  // client-home: its resident is handed to the caller (recipe.registerClient), which ends it
   const seat = { label, folder, home, env: seatEnv(home, recipe.pkg), soul: null };
   const { command, clientRoot } = await conferenceServedSource({ recipe, paths, bundle, seat, signal });
   assert.equal(hash(readFileSync(join(clientRoot, 'src/creator/souls-god.mjs'))), hash(readFileSync(join(await referenceSrc(recipe), 'creator/souls-god.mjs'))),

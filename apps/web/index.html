@@ -2,6 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- #8158: a shared Soul's link is <world>/soul/<id> (soul-link.ts publicSoulLink), so it has its own card; before
+         anything reads the address, the page becomes <world>/#soul/<id>, the page's own link to that Soul. -->
+    <script id="soul-path">(function(){try{var m=/^(.*\/w\/[a-z][a-z0-9-]{0,31})\/soul\/([^\/]+)\/?$/.exec(location.pathname);if(m)history.replaceState(history.state,'',m[1]+'/'+location.search+'#soul/'+m[2])}catch(e){}})()</script>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#fafaf7" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#101110" media="(prefers-color-scheme: dark)" />

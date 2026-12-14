@@ -130,7 +130,7 @@ import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync, constan
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { FORK_SLUGS, RESERVED, Registry, SLUG_RE, cachedTemplates, isTimeZone, listNewEngineTemplates, readWorkersOf, slugFor, worldHeapMb, worldIdOf } from './registry.mjs';
+import { FORK_SLUGS, NEW_ENGINE_TITLES, RESERVED, Registry, SLUG_RE, cachedTemplates, isTimeZone, listNewEngineTemplates, readWorkersOf, slugFor, worldHeapMb, worldIdOf } from './registry.mjs';
 import { ChildPool, PSS_EVERY_MS, UNLOADED, compileCacheDir, worldState } from './children.mjs';
 import { canonicalRequest } from './world-urls.mjs';
 import { DIRECTORY_WORLD_ROUTES, cutoverFence, routeOnlyId, searchPlaces, searchText, withV2Stream } from './cutover.mjs';
@@ -146,12 +146,13 @@ import { makeHandoff } from './handoff.mjs';
 import { MicroCache, launcherFlood, listenTimeoutMs, refusalBody, requestClass, short, soulCeilings } from './flood.mjs';
 import { readLive, serveMetrics } from './metrics.mjs';   // lane L7
 import { readAlertProblems } from './telemetry/alerts.mjs';   // #2541
-import { defaultSiteLog, newEngineClock, withInlineConfig, withWorldClock, withWorldMeta } from './page-meta.mjs';
+import { defaultSiteLog, newEngineClock, soulPathId, withInlineConfig, withWorldClock, withWorldMeta } from './page-meta.mjs';
+import { soulNames } from './soul-names.mjs';
 import { addressKey, forwardedAddress } from './address-key.mjs';
 import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel } from './worldops.mjs';
 import { isUnlisted, publicWorlds } from './listing.mjs';
 import { NOINDEX, SITE_REDIRECTS, faviconAsset, robotsTxt, securityTxt, sitemapXml } from './crawl.mjs';
-import { siteLlmsTxt } from './mcp-card.mjs';
+import { siteLlmsTxt, worldLlmsTxt } from './mcp-card.mjs';
 import { opSoul, opSetTest } from './op-souls.mjs';
 import { accountSouls, directorySouls, soulPhoto } from './my-souls.mjs';
 import { THUMB, THUMB_CACHE, THUMB_PATH, adminVetoes, clearThumbnail, intakeThumbnail, pruneThumbnails, rateRefusal, templateThumbs, thumbnailFile, thumbnailOf, thumbnailRate, writeThumbnail } from './thumbnail.mjs';
@@ -338,6 +339,28 @@ export async function openLauncher(cfg = {}) {
     if (own && !vetoed(own.sha, worldModeration(w.routeOnly ? null : w))) return { thumbnail: `${B}/__sim/thumbs/${w.slug}/${own.sha}.jpg`, thumbnailSource: 'drawn' };
     const c = moved(w) ? shots.cover(w.slug) : null;
     return c ? { thumbnail: `${wp(w.slug)}${c}`, thumbnailSource: 'place' } : pastTemplate(t, (w.routeOnly ? null : cutover?.publishedPlaces(w)?.places)?.length ?? 0); };
+  /** #8158: a world page's card: its own title and links, its cover as the picture (the owner's, else the launcher's
+   *  drawn 1280×720 JPEG; else the build's own card), and on a shared Soul's path (`/soul/<id>`) that Soul's. */
+  const pageMeta = (w, slug, rest) => {
+    const t = thumbView(w), image = t.thumbnail && (t.thumbnailSource === 'owner' || t.thumbnailSource === 'drawn')
+      ? { url: `${publicOrigin}${t.thumbnail}`, ...(t.thumbnailSource === 'drawn' ? { width: 1280, height: 720 } : {}) } : null;
+    return { name: w.name ?? slug, url: `${publicOrigin}${wp(slug)}/`, image, soul: soulPathId(rest) };
+  };
+  /** #8167: a shared Soul's card names it: the name its world publishes to every viewer, read from the world's public
+   *  stream where a viewer reads it, at the public origin (`soulNamesOrigin` names another, a test's stand-in), within
+   *  a fixed bound (soul-names.mjs), else none ("A Soul in <world>"). Answers `meta` with `soulName` when one was read. */
+  const namesReader = soulNames({ log: (s) => log(s), ...cfg.soulNames });
+  const withSoulName = async (w, meta) => {
+    const stream = cutover?.v2Stream(w);
+    const soulName = stream ? await namesReader.nameOf(new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, meta.soul, cutover.replicaFiles(w)) : null;
+    return soulName ? { ...meta, soulName } : meta;
+  };
+  /** A world page (`html` of `meta`): at once, or on a Soul's path once its name is read or the bound has passed. */
+  const sendPage = (req, res, w, meta, render, head) => {
+    const send = (m) => { const body = Buffer.from(render(m)); res.writeHead(200, { ...head, 'content-length': String(body.length) }).end(req.method === 'HEAD' ? undefined : body); };
+    if (!meta.soul) return send(meta);
+    void withSoulName(w, meta).then(send, () => send(meta)).catch(() => { if (!res.headersSent) res.writeHead(500).end(); });
+  };
   const marsWebDir = cfg.marsWebDir ?? (existsSync(join(root, '.lane/mars-web')) ? join(root, '.lane/mars-web') : undefined);
   const log = cfg.log ?? ((s) => console.log(`[launcher] ${s}`));
   const flood = process.env.SIM_FLOOD === '0' ? () => null : launcherFlood({ log, limits: cfg.floodLimits });   // P2 coarse ceiling, see flood.mjs
@@ -523,6 +546,8 @@ export async function openLauncher(cfg = {}) {
     const twin = registry.worlds.some((x) => x !== w && sameName(x.name, w.name)), v2 = moved(w);
     return { nameTag: twin ? w.slug : null, claimable: w.claimable !== false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name, basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template, templateName: t?.name ?? (w.template === 'empty' ? 'Empty plain' : w.template), createdAt: w.createdAt, owner: w.owner ?? null, god: s?.god ?? w.god ?? false, entities: v2 ? null : s?.entities ?? w.entities ?? null, seq: v2 ? null : s?.seq ?? w.seq ?? null, souls: soulsOf(w), activities: activitiesOf(w), timeZone: w.timeZone ?? null, godName: (s?.god ?? w.god) ? (w.godName ?? null) : null, ...thumbView(w), status: st.status, state: stateOf(w.slug), restarts: st.restarts ?? 0, ...(v2 ? { ...v2Status(w), engine: 'new' } : {}) };   // #2233 A3: state; status kept for old readers; D2b: a moved world is on the new engine, as a world with no old twin: #6381 its status its gateway's, its seq none (the registry's is the old engine's)
   };
+  /** #8156: a template's one-line description: the plain one the New world dialog shows, else its genesis file's. */
+  const templateDescription = (id) => (id ? NEW_ENGINE_TITLES[id]?.description || templateList({ all: true }).find((t) => t.id === id)?.description || '' : '');
   async function worldsJson() {
     // D2: the directory names the worlds with no old twin, and counts the Souls in every world the new engine runs; the
     // list waits for it only until it has answered once
@@ -890,11 +915,33 @@ export async function openLauncher(cfg = {}) {
           directory.rows = new Map(j.worlds.filter((x) => typeof x?.name === 'string').map((x) => [x.name, x]));
           for (const [name, row] of was) if (!directory.rows.has(name)) directory.rows.set(name, { ...row, unlisted: true });
           directory.answered = true;
+          giveTimeZones();
         }, () => {})
         .finally(() => { directory.at = Date.now(); directory.asking = null; });
     }
     return directory.asking ?? Promise.resolve();
   }
+  // #8253: the engine learns each world's time zone from its directory row, read at the world's start. Every world the
+  // new engine runs gets the zone this registry holds by the directory's operator route (direct from this machine,
+  // never through the proxy): at the launcher's start and whenever it reads the directory's list, as a fill (a row that
+  // already names a zone, a creator's own choice, keeps it). Once per world and zone in a run; an unreachable or failing
+  // directory is asked again at the next read. A New world on the new engine names its zone in its create.
+  const zonesGiven = new Map();
+  function giveTimeZone(world, timeZone) {
+    if (!world || !isTimeZone(timeZone) || zonesGiven.get(world) === timeZone) return Promise.resolve();
+    zonesGiven.set(world, timeZone);
+    return fetch(`${directoryUrl}/v1/worlds/operator/time-zone`, { method: 'POST', signal: AbortSignal.timeout(3000),
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ world, time_zone: timeZone, fill: true }) })
+      .then(async (r) => {
+        if (r.ok) return;
+        if (r.status >= 500) zonesGiven.delete(world);
+        log(`${world}: its time zone ${timeZone} was not given to the directory: ${(await r.json().catch(() => ({}))).refused ?? r.status}`);
+      }, () => { zonesGiven.delete(world); });
+  }
+  function giveTimeZones() {
+    for (const w of registry.worlds) if (moved(w) && w.timeZone) void giveTimeZone(cutover?.v2World(w) ?? w.slug, w.timeZone);
+  }
+  giveTimeZones();
   function routeOnlyWorld(slug) {
     if (!slug || !SLUG_RE.test(slug) || registry.resolveSlug(slug) || !cutover?.routeOnly().includes(slug)) return null;
     void directoryWorlds();   // (at most every 10 s; this answer uses what the directory last said)
@@ -938,15 +985,14 @@ export async function openLauncher(cfg = {}) {
    *  stream's (cutover.mjs handle, `cold`). */
   function routeOnlyPage(req, res, w, rest) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
-    if (!(rest === '/' || rest === '/index.html' || pageAsk(req, rest))) return false;
+    if (!(rest === '/' || rest === '/index.html' || soulPathId(rest) || pageAsk(req, rest))) return false;
     const stream = cutover?.v2Stream(w);
     if (!stream) return false;
     let html; try { html = readFileSync(join(webDir, 'index.html'), 'utf8'); } catch { return false; }
-    const base = `${publicOrigin}${wp(w.slug)}`;
     // 27 Nov: with the world's clock, so its first frame has the world's light (the old world server wrote it too)
-    const body = Buffer.from(withWorldClock(withInlineConfig(withWorldMeta(html, { name: w.name ?? w.slug, url: `${base}/` }), movedConfig(w)), newEngineClock()));
-    const head = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-length': String(body.length), 'x-souls-engine': 'new' };
-    res.writeHead(200, w.routeOnly ? { ...head, ...(isUnlisted(w) ? { 'x-robots-tag': NOINDEX } : {}) } : robotsOf(w.slug, head)).end(req.method === 'HEAD' ? undefined : body);
+    const config = movedConfig(w), head = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-souls-engine': 'new' };
+    sendPage(req, res, w, pageMeta(w, w.slug, rest), (meta) => withWorldClock(withInlineConfig(withWorldMeta(html, meta), config), newEngineClock()),
+      w.routeOnly ? { ...head, ...(isUnlisted(w) ? { 'x-robots-tag': NOINDEX } : {}) } : robotsOf(w.slug, head));
     return true;
   }
   /** 24 Nov: the page's polled old reads of a moved world whose old process sleeps (oldCold), in the shapes the old
@@ -1059,7 +1105,7 @@ export async function openLauncher(cfg = {}) {
     let r = null, d = {};
     for (;;) {
       r = await fetch(`${directoryUrl}/v1/worlds`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ key, name: slug, template, label: name }), signal: AbortSignal.timeout(Math.max(1000, Math.min(20_000, until - Date.now()))) }).catch(() => null);
+        body: JSON.stringify({ key, name: slug, template, label: name, ...(isTimeZone(body?.timeZone) ? { time_zone: body.timeZone } : {}) }), signal: AbortSignal.timeout(Math.max(1000, Math.min(20_000, until - Date.now()))) }).catch(() => null);
       d = await r?.json().catch(() => ({})) ?? {};
       if (!transientAnswer(r, d) || until - Date.now() <= poll) break;
       await pause(poll);
@@ -1271,10 +1317,9 @@ export async function openLauncher(cfg = {}) {
     const head = { 'x-sim-cache': 'unloaded' };
     if (rest.startsWith('/assets/')) { const f = inside(webDir, rest); if (f && serveFile(res, f, 'public, max-age=31536000, immutable', req)) return true; return false; }
     if (rest === '/manifest.webmanifest') return serveFile(res, join(webDir, 'manifest.webmanifest'), 'public, max-age=3600', req);
-    if (filesOnly || !(rest === '/' || rest === '/index.html' || pageAsk(req, rest))) return false;
+    if (filesOnly || !(rest === '/' || rest === '/index.html' || soulPathId(rest) || pageAsk(req, rest))) return false;
     let html; try { html = readFileSync(join(webDir, 'index.html'), 'utf8'); } catch { return false; }
-    const body = Buffer.from(withWorldMeta(html, { name: w.name ?? slug, url: `${publicOrigin}${wp(slug)}/` }));
-    res.writeHead(200, robotsOf(slug, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-length': String(body.length), ...head })).end(req.method === 'HEAD' ? undefined : body);
+    sendPage(req, res, w, pageMeta(w, slug, rest), (meta) => withWorldMeta(html, meta), robotsOf(slug, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', ...head }));
     return true;
   }
   // ---------- #2299: still worlds leave memory (unloadStill; the contract is #2241's GET /__sim/still)
@@ -1418,7 +1463,7 @@ export async function openLauncher(cfg = {}) {
    *  listing or unlisting a world applies at once); a listed world's own headers pass unchanged. */
   /** #897: the site's docs index (the build's llms.txt plus every listed world's reader, from the registry per request); null when the web app is not built. */
   function siteIndex() { let idx; try { idx = readFileSync(join(webDir, 'llms.txt'), 'utf8'); } catch { return null; }
-    return siteLlmsTxt(idx, { origin: publicOrigin, base: B, worlds: publicWorlds(registry.worlds.filter((w) => !closing.has(w.slug))) }); }
+    return siteLlmsTxt(idx, { origin: publicOrigin, base: B, worlds: publicWorlds(registry.worlds.filter((w) => !closing.has(w.slug))).map((w) => ({ ...w, description: templateDescription(w.template) })) }); }
   /** #6198: the chat-app connector (soul's src/mcp/server.mjs) answers the site's MCP card and every world's /mcp; the
    *  front door routes them to it (v2/tools/ops/proxy). One that reaches this server anyway is not found here, and never
    *  reaches a world. */
@@ -1589,6 +1634,8 @@ export async function openLauncher(cfg = {}) {
       if (req.method === 'POST' && edgeRest === '/v1/world/context/views') { await noPictures(req, res, slug, w); return; }
       json(res, 404, { ok: false, code: 'world.new-engine', slug, message: 'This world runs on the new engine; this old route is not served for it.' }, { 'cache-control': 'no-store' }); return;
     }
+    // #8158: a shared Soul's path is the launcher's page (its card; the old world serves no such path)
+    if (soulPathId(edgeRest) && worldPage(req, res, slug, w, edgeRest)) return;
     if (crawler ? pool.status(slug).status !== 'running' : unloadStill && !k0?.child && !k0?.adopted) {
       // #4561: a visitor's page of a routed world is never the bare one (its /v1/config is the new client's: "There is no
       // world at this address"); with no old views published it loads the world (above: published, the launcher's page)
@@ -2145,7 +2192,19 @@ export async function openLauncher(cfg = {}) {
         if (path === `/w/${world}`) { res.writeHead(308, { location: `${wp(world)}/${url.search}` }).end(); return; }
         // #897: an unlisted world has no public reader (its page and skills still answer at their URLs)
         let plain = path; try { plain = decodeURIComponent(path); } catch { /* malformed: compared as sent */ }
-        if (plain === `/w/${world}/llms.txt` && (req.method === 'GET' || req.method === 'HEAD')) { const w = registry.get(world); if (w && isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return; } }
+        // #8156: a world's llms.txt is a short page about the world from the facts the world list gives (worldLlmsTxt),
+        // answered here for any world the launcher knows; it links the pairing script (instructions.md), never is it
+        if (plain === `/w/${world}/llms.txt` && (req.method === 'GET' || req.method === 'HEAD')) {
+          const w = registry.get(world) ?? routeOnlyWorld(world);
+          if (w && isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return; }
+          if (w) {
+            if (oldCold(w)) await directoryWorlds();   // its Soul count is the directory's (at most every 10 s)
+            const row = w.routeOnly ? describeRouteOnly(w) : describe(w);
+            res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-cache' })
+              .end(req.method === 'HEAD' ? undefined : worldLlmsTxt({ ...row, description: templateDescription(row.template) }, { origin: publicOrigin, base: B }));
+            return;
+          }
+        }
         // a world's site routes answer the relay above, never the public proxy
         if (path.startsWith(`/w/${world}/v1/site/`)) { json(res, 404, { ok: false, code: 'not-found' }); return; }
         await toWorld(req, res, world, url); return;

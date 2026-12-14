@@ -48,7 +48,9 @@ for (const r of releases) {
     assert.match(client.body.toString('utf8'), new RegExp(`^const VERSION = "${r.version.replaceAll('.', '\\.')}";$`, 'm'));
     assert.equal(answer(set, '/w/eden/eden.mjs.sha256').body.toString(), `${c.sha256}  eden.mjs\n`);
     assert.match(answer(set, '/w/eden/skill.md').body.toString(), /^name: souls$/m);
-    for (const name of ['creator.md', 'instructions.md', 'llms.txt', 'safety.md', 'replica.js', 'replica_bg.wasm']) assert.equal(answer(set, `/w/eden/${name}`)?.status, 200, name);
+    for (const name of ['creator.md', 'instructions.md', 'safety.md', 'replica.js', 'replica_bg.wasm']) assert.equal(answer(set, `/w/eden/${name}`)?.status, 200, name);
+    // #8156: a world's llms.txt is the launcher's page about the world, no longer a client file the set answers
+    assert.equal(answer(set, '/w/eden/llms.txt'), null);
     const config = JSON.parse(answer(set, '/w/eden/v1/config').body).soulClient;
     assert.deepEqual([config.version, config.sha256, config.minVersion], [r.version, c.sha256, pin.minVersion]);
   });
