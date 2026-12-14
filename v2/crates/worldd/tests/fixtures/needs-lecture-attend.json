@@ -1,6 +1,0 @@
-{
-  "about": "#8188: the act, state and asker of the form rules' attend_not_running_fixed_by_begin case (packages/form-rules/cases/lecture.json), for R2's own verdict in needs.rs",
-  "act": {"this": "l1", "form": "attend", "args": {"seat": {"node": "s1", "slot": "left"}}},
-  "state": {"actor": "b1", "nodes": {"l1": {"kind": "eden:lecture"}, "s1": {"kind": "eden:bench"}, "b1": {"hands": {}}}},
-  "asker": {"sees": ["public"]}
-}

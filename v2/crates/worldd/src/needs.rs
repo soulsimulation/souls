@@ -389,11 +389,14 @@ pub fn check(
         s.add(t);
     }
     let mut act_args = Vec::new();
+    // This thing and every thing argument: what a `take` fix may name.
+    let mut things = vec![node];
     for (name, a) in args {
         let v = match a {
             Arg::Name(n) => Value::s(n),
             Arg::Node(id) => {
                 s.add(*id);
+                things.push(*id);
                 Value::Str(key(*id))
             }
             // A slot of another thing is R2's `{node, slot}`, the slot by its name in that thing's entry (E14b).
@@ -504,12 +507,8 @@ pub fn check(
         ("moves".into(), Value::Obj(Vec::new())),
     ]);
     let asker = Value::object([("sees", Value::s("all"))]);
-    let verdict = decide_parts(
-        Some(&Value::Obj(by_kind)),
-        Some(&act),
-        Some(&state),
-        Some(&asker),
-    );
+    let by_kind = Value::Obj(by_kind);
+    let verdict = decide_parts(Some(&by_kind), Some(&act), Some(&state), Some(&asker));
     if verdict.get("verdict").and_then(Value::str) != Some("no") {
         return Ok(());
     }
@@ -535,24 +534,32 @@ pub fn check(
     let i = usize::try_from(i)
         .ok()
         .map(|i| index.and_then(|k| k.get(i).copied()).unwrap_or(i));
-    // Who holds a link of the thing, each by its short id (a Soul's, which the client names, #8188).
-    let taken_by = |link: &str| -> Vec<String> {
-        let Some(k) = tree.handle(node).and_then(|h| tree.node(h)) else {
-            return Vec::new();
-        };
-        let ty = replica::audience::link_type(link_kind(entry, k.kind().as_str()), link);
-        tree.links_at(node)
-            .iter()
-            .filter(|e| tree.ty(e).as_str() == ty)
-            .map(|e| replica::world_model::show(e.other))
-            .collect()
-    };
+    // The other body whose hand holds the thing a `take` fix names: its own to give, so no pick up is named.
+    let holder = verdict
+        .get("fix")
+        .and_then(|f| f.get("thing"))
+        .and_then(Value::str)
+        .and_then(|t| things.iter().find(|id| key(**id) == t))
+        .and_then(|id| {
+            let n = tree.node(tree.handle(*id)?)?;
+            let at = replica::pose::Frame {
+                node: n.parent()?,
+                slot: n.slot(),
+            };
+            sim::slots::hands::holder_other_than(&bodies?.runner.controller, at, body)
+        })
+        .map(replica::world_model::show);
     let detail = words(
         i.and_then(|i| needs.get(i)),
         reason,
         &verdict,
-        entry,
-        &taken_by,
+        &Asked {
+            entry,
+            act: &act,
+            state: &state,
+            kinds: [&by_kind, kinds],
+            holder,
+        },
     );
     // A body a seat holds is in the posture the hold keeps it in (its `posture`, stated above, #7274). A need of the
     // body's own posture that this one does not meet is the hold's to answer, as the hold refuses the legs of a move
@@ -645,64 +652,197 @@ fn wanted(w: Option<&Value>) -> String {
     }
 }
 
-/// What R2's fix for a refusal says to do next, as words: another form, with the arguments it needs given (R2's
-/// `takes`, their names), or a hand or walk step by the client's own command for it (`pick_up`, as the client's
-/// `take` step is asked).
-fn next(fix: Option<&Value>) -> Option<String> {
-    let fix = fix?;
-    if let Some(form) = fix.get("form").and_then(Value::str) {
-        let takes: Vec<String> = fix
-            .get("takes")
+/// Several names as words: "back left, back right and front left".
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    }
+}
+
+/// The act a refusal answers, and the world it was decided on, as [`words`] reads them: R2's own input.
+struct Asked<'a> {
+    entry: &'a Value,
+    act: &'a Value,
+    state: &'a Value,
+    /// The kinds by name: those R2 was given, then every one the world has.
+    kinds: [&'a Value; 2],
+    /// The other body holding the thing R2's `take` fix names, by its short id.
+    holder: Option<String>,
+}
+
+impl Asked<'_> {
+    fn node(&self, id: Option<&Value>) -> Option<&Value> {
+        self.state.get("nodes")?.get(id?.str()?)
+    }
+
+    fn is_this(&self, id: &Value) -> bool {
+        self.act.get("this") == Some(id)
+    }
+
+    /// Whether the actor is one of `ends`: R2's input states its own Soul as its body.
+    fn is_among(&self, ends: &[Value]) -> bool {
+        self.state
+            .get("actor")
+            .is_some_and(|me| ends.iter().any(|e| e == me))
+    }
+
+    /// The ends of a link of this thing, or what is in a slot of a thing.
+    fn ends(&self, id: Option<&Value>, map: &str, name: &str) -> &[Value] {
+        self.node(id)
+            .and_then(|n| n.get(map))
+            .and_then(|m| m.get(name))
             .and_then(Value::arr)
             .unwrap_or(&[])
-            .iter()
-            .filter_map(Value::str)
-            .map(|t| t.replace('_', " "))
-            .collect();
-        return Some(match takes.as_slice() {
-            [] => form.to_owned(),
-            [one] => format!("{form} (give its {one})"),
-            many => format!("{form} (give its {})", many.join(" and ")),
-        });
     }
-    let step = fix.get("step").and_then(Value::str)?;
-    let of = |k: &str| fix.get(k).map(said);
-    Some(match step {
-        "put" => "put down what you hold".to_owned(),
-        "take" => match (of("thing"), of("kind")) {
-            (Some(t), _) => format!("pick_up {t}"),
-            // A kind by its exact id, with no article, as every refusal names one.
-            (None, Some(k)) => format!("pick_up {k}"),
-            _ => "pick_up it".to_owned(),
-        },
-        "walk_to" => format!(
-            "walk to {}",
-            of("point")
-                .or_else(|| of("thing"))
-                .unwrap_or_else(|| "it".to_owned())
-        ),
-        other => other.replace('_', " "),
-    })
+
+    /// The actor's free hands and all its hands; `None` where they are not stated.
+    fn hands(&self) -> Option<(usize, usize)> {
+        let hands = self.node(self.state.get("actor"))?.get("hands")?.obj()?;
+        let free = hands.iter().filter(|(_, v)| matches!(v, Value::Null));
+        Some((free.count(), hands.len()))
+    }
+
+    /// The hands a thing of kind `kind` fills when held (its entry's `motion`; one where that is not said); `None` for
+    /// one no hand carries.
+    fn fills(&self, kind: &str) -> Option<usize> {
+        let how = self
+            .kinds
+            .iter()
+            .find_map(|k| k.get(kind))
+            .and_then(|e| e.get("motion"))
+            .and_then(|m| m.get("how"))
+            .and_then(Value::str);
+        match how {
+            None | Some("one_hand") => Some(1),
+            Some("two_hands") => Some(2),
+            Some(_) => None,
+        }
+    }
+
+    /// An argument's value as words: a slot by its name, and whose it is when not this thing's.
+    fn arg(&self, v: &Value) -> String {
+        match (v.get("node"), v.get("slot")) {
+            (Some(n), Some(slot)) if self.is_this(n) => said(slot),
+            (Some(n), Some(slot)) => format!("{} of {}", said(slot), said(n)),
+            _ => said(v),
+        }
+    }
+
+    /// What R2's fix for a refusal says to do next, as words: the same form with the arguments that differ, another
+    /// form with the arguments it needs given (R2's `takes`, their names), or a hand or walk step by the client's own
+    /// command for it (`pick_up`, as the client's `take` step is asked). None where that step would be refused in
+    /// turn: a thing in another's hand, or more hands than the body has.
+    fn next(&self, fix: Option<&Value>) -> Option<String> {
+        let fix = fix?;
+        if let Some(form) = fix.get("form").and_then(Value::str) {
+            let given = self.act.get("args");
+            let other: Vec<String> = fix
+                .get("args")
+                .and_then(Value::obj)
+                .unwrap_or(&[])
+                .iter()
+                .filter(|(k, v)| given.and_then(|g| g.get(k)) != Some(v))
+                .map(|(k, v)| format!("{k} {}", self.arg(v)))
+                .collect();
+            if !other.is_empty() {
+                return Some(format!("{form} with {}", listed(&other)));
+            }
+            let takes: Vec<String> = fix
+                .get("takes")
+                .and_then(Value::arr)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(Value::str)
+                .map(|t| t.replace('_', " "))
+                .collect();
+            return Some(match takes.as_slice() {
+                [] => form.to_owned(),
+                many => format!("{form} (give its {})", many.join(" and ")),
+            });
+        }
+        let step = fix.get("step").and_then(Value::str)?;
+        let of = |k: &str| fix.get(k).map(said);
+        Some(match step {
+            "put" => "put down what you hold".to_owned(),
+            "take" => {
+                if self.holder.is_some() {
+                    return None;
+                }
+                let thing = fix.get("thing");
+                let kind = fix
+                    .get("kind")
+                    .or_else(|| self.node(thing)?.get("kind"))
+                    .and_then(Value::str);
+                let fills = kind.map_or(Some(1), |k| self.fills(k))?;
+                // A kind by its exact id, with no article, as every refusal names one.
+                let take = format!(
+                    "pick_up {}",
+                    of("thing")
+                        .or_else(|| of("kind"))
+                        .unwrap_or_else(|| "it".to_owned())
+                );
+                match self.hands() {
+                    Some((_, all)) if all < fills => return None,
+                    Some((free, _)) if free < fills => {
+                        format!("put down what you hold, then {take}")
+                    }
+                    _ => take,
+                }
+            }
+            "walk_to" => format!(
+                "walk to {}",
+                of("point")
+                    .or_else(|| of("thing"))
+                    .unwrap_or_else(|| "it".to_owned())
+            ),
+            other => other.replace('_', " "),
+        })
+    }
 }
 
 /// An unmet need's refusal in words from the need (#8188): what is wrong, the kind's own words for it (its `says`, read
 /// from the entry's `text`), and the next step R2's fix names. Never the need's index or R2's JSON: an agent reads
 /// these words and acts on them. `need` is the form's need R2 refused (none: the form as a whole), `verdict` R2's,
-/// `taken_by` the short ids at the far ends of a link of the thing.
-fn words(
-    need: Option<&Value>,
-    reason: &str,
-    verdict: &Value,
-    entry: &Value,
-    taken_by: &dyn Fn(&str) -> Vec<String>,
-) -> String {
+/// `asked` the act and the world R2 decided it on.
+fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> String {
     let d = verdict.get("detail");
     let get = |k: &str| d.and_then(|d| d.get(k));
     let text = |k: &str| get(k).map(said).unwrap_or_default();
     let of_need = |k: &str| need.and_then(|n| n.get(k)).and_then(Value::str);
     let by_actor = of_need("end") == Some("actor");
     let link = text("link");
+    let this = asked.act.get("this");
+    // The place a slot need wants is the actor's own already: no other place is its next step.
+    let own_slot =
+        reason == "slot_taken" && asked.is_among(asked.ends(get("node"), "slots", &text("slot")));
     let mut out = match reason {
+        // Several fields of the thing read together (a `sum`, whose `found` is the total, or an `any`).
+        "field_differs" if get("fields").is_some() => {
+            let names: Vec<String> = get("fields")
+                .and_then(Value::arr)
+                .unwrap_or(&[])
+                .iter()
+                .map(|f| said(f).replace('_', " "))
+                .collect();
+            let (names, want) = (listed(&names), wanted(get("wanted")));
+            match get("found").and_then(Value::arr) {
+                Some(each) => format!(
+                    "its {names} are each {}; at least one must {want}",
+                    each.first().map(said).unwrap_or_default()
+                ),
+                None => format!(
+                    "its {names} together {} {}; they must {want}",
+                    if get("after_moves").is_some() {
+                        "would be"
+                    } else {
+                        "are"
+                    },
+                    text("found")
+                ),
+            }
+        }
         "field_differs" => {
             // Whose field: the place a need reads through a link, another thing by its id, else the thing's own.
             let (whose, it) = match (of_need("link"), get("node")) {
@@ -771,16 +911,47 @@ fn words(
             text("on")
         ),
         "already_linked" if by_actor => format!("you are already its {link}"),
-        "already_linked" => match taken_by(&link) {
-            ends if ends.is_empty() => format!("its {link} place is taken"),
-            ends => format!("its {link} place is taken by {}", ends.join(", ")),
+        "already_linked" => match asked.ends(this, "links", &link) {
+            [] => format!("its {link} place is taken"),
+            ends if asked.is_among(ends) => format!("you are already its {link}"),
+            ends => format!(
+                "its {link} place is taken by {}",
+                ends.iter().map(said).collect::<Vec<_>>().join(", ")
+            ),
         },
-        "slot_taken" => format!("its {} is taken", text("slot")),
-        "not_held" if get("thing").is_some() => format!("{} is not in your hand", text("thing")),
-        "not_held" => "it is not in your hand".to_owned(),
+        "slot_taken" => {
+            let whose = match get("node") {
+                Some(n) if !asked.is_this(n) => format!("{}'s", said(n)),
+                _ => "its".to_owned(),
+            };
+            if own_slot {
+                format!("you are already in {whose} {}", text("slot"))
+            } else {
+                format!("{whose} {} is taken", text("slot"))
+            }
+        }
+        "not_held" => {
+            let what = get("thing").map_or_else(|| "it".to_owned(), said);
+            match &asked.holder {
+                Some(h) => format!("{what} is not in your hand: {h} holds it"),
+                None => format!("{what} is not in your hand"),
+            }
+        }
         "not_holding_kind" => format!("you hold no {}", text("kind")),
         "in_hand" => format!("it is in the hand of {}", text("node")),
-        "no_free_hand" => "your hands are full".to_owned(),
+        // How many it takes and how many the body has free: one hand may be free where two are needed.
+        "no_free_hand" => {
+            let what = get("thing").map_or_else(|| "it".to_owned(), said);
+            let takes = match get("hands") {
+                Some(Value::Int(n)) if *n != 1 => format!("{n} free hands"),
+                _ => "a free hand".to_owned(),
+            };
+            let free = match asked.hands() {
+                Some((n, _)) if n > 0 => n.to_string(),
+                _ => "none".to_owned(),
+            };
+            format!("{what} takes {takes}; you have {free}")
+        }
         "hand_not_empty" => "your hands must be empty".to_owned(),
         _ => {
             let what = reason.replace('_', " ");
@@ -798,14 +969,17 @@ fn words(
         .and_then(Value::str)
         .filter(|_| !(reason == "not_linked" && of_need("need") == Some("state")));
     if let Some(key) = says {
-        let says = entry
+        let says = asked
+            .entry
             .get("text")
             .and_then(|t| t.get(key))
             .and_then(Value::str)
             .unwrap_or(key);
         out.push_str(&format!(": {says}"));
     }
-    if let Some(step) = next(verdict.get("fix")) {
+    if let Some(step) = asked.next(verdict.get("fix"))
+        && !own_slot
+    {
         out.push_str(&format!("; next: {step}"));
     }
     out
@@ -881,13 +1055,31 @@ mod tests {
         assert_eq!(link_kind(&none, "own:stand@2"), "own:stand");
     }
 
+    /// [`words`] for a verdict as it was recorded; `input` its `{act, state}`, where the words read them.
+    fn say(
+        need: Option<&Value>,
+        reason: &str,
+        verdict: &Value,
+        entry: &Value,
+        input: &Value,
+    ) -> String {
+        let none = Value::Null;
+        let asked = Asked {
+            entry,
+            act: input.get("act").unwrap_or(&none),
+            state: input.get("state").unwrap_or(&none),
+            kinds: [&none, &none],
+            holder: None,
+        };
+        words(need, reason, verdict, &asked)
+    }
+
     /// #8188: the refusals of the every-act sweep (#8123) that reached the agent as `need n (what) {json}`, each read
     /// again from R2's verdict as it was recorded: words from the need, the kind's own words for it, and the next
     /// step, never the index or the JSON.
     #[test]
-    fn i8188_a_needs_refusal_is_in_words() {
+    fn i8188_a_needs_refusal_is_in_say() {
         let p = |s: &str| replica::rules::json::parse(s).unwrap();
-        let none = |_: &str| Vec::new();
         let raw = |w: &str| w.contains("need ") || w.contains('{');
         // The piano's play_secondo by a Soul already its player: need 1, `unlinked` `player`, `end: actor`.
         let piano = p(r#"{"text": {"not_playing": "You are not playing it."}}"#);
@@ -896,15 +1088,18 @@ mod tests {
             r#"{"verdict": "no", "reason": "already_linked", "need": 1, "detail": {"link": "player", "count": 1},
               "fix": {"form": "leave_secondo"}}"#,
         );
-        let w = words(Some(&need), "already_linked", &verdict, &piano, &none);
+        let w = say(Some(&need), "already_linked", &verdict, &piano, &p("{}"));
         assert_eq!(w, "you are already its player; next: leave_secondo");
         // Its `secondo` taken by another: named by the short id the client resolves.
         let need = p(r#"{"need": "unlinked", "link": "secondo"}"#);
         let verdict = p(
             r#"{"verdict": "no", "reason": "already_linked", "need": 0, "detail": {"link": "secondo", "count": 1}}"#,
         );
-        let ada = |_: &str| vec!["a2:0".to_owned()];
-        let w = words(Some(&need), "already_linked", &verdict, &piano, &ada);
+        let ada = p(
+            r#"{"act": {"this": "t1"}, "state": {"actor": "b1", "nodes": {"t1": {"links": {
+              "secondo": ["a20123456789abcdef0123456789abcd:0"]}}}}}"#,
+        );
+        let w = say(Some(&need), "already_linked", &verdict, &piano, &ada);
         assert_eq!(w, "its secondo place is taken by a2:0");
         // The rain barrel's collect in no place: need 3, `state` `rain` through its `place` link, which ends nowhere.
         // Its `says` is about the rain's amount, so it is not said: the barrel is not waiting for rain.
@@ -918,7 +1113,7 @@ mod tests {
             r#"{"verdict": "no", "reason": "not_linked", "need": 3, "detail": {"link": "place", "count": 0},
               "fix": null, "says": "no_rain"}"#,
         );
-        let w = words(Some(&need), "not_linked", &verdict, &barrel, &none);
+        let w = say(Some(&need), "not_linked", &verdict, &barrel, &p("{}"));
         assert_eq!(w, "it has no place to read its rain from");
         assert!(!raw(&w));
         // The guitar's play_sad while it plays happy: need 2, `state` `music`.
@@ -926,7 +1121,7 @@ mod tests {
         let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 2,
               "detail": {"field": "music", "found": "happy", "wanted": {"is": "silent"}},
               "fix": {"form": "stop"}}"#);
-        let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
+        let w = say(Some(&need), "field_differs", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "its music is happy; it must be silent; next: stop");
         // A bass guitar not in hand (`held_by_actor`, an empty detail), and a yes-or-no field.
         let verdict = p(
@@ -934,22 +1129,22 @@ mod tests {
               "fix": {"step": "take", "thing": "0123456789abcdef0123456789abcdef:7"}}"#,
         );
         let need = p(r#"{"need": "held_by_actor"}"#);
-        let w = words(Some(&need), "not_held", &verdict, &p("{}"), &none);
+        let w = say(Some(&need), "not_held", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "it is not in your hand; next: pick_up 01:7");
         let need = p(r#"{"need": "state", "field": "covered", "is": false}"#);
         let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 1,
               "detail": {"field": "covered", "found": true, "wanted": {"is": false}}}"#);
-        let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
+        let w = say(Some(&need), "field_differs", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "it is covered; it must not be");
         // A reason with no words of its own keeps its detail, as words.
         let verdict = p(r#"{"verdict": "no", "reason": "no_room", "need": 0,
               "detail": {"from": "0123456789abcdef0123456789abcdef:7", "room": 3}}"#);
-        let w = words(
+        let w = say(
             Some(&p(r#"{"need": "room"}"#)),
             "no_room",
             &verdict,
             &p("{}"),
-            &none,
+            &p("{}"),
         );
         assert_eq!(w, "no room: from 01:7, room 3");
         // A kind named by its exact id: what is not held, and the take that would hold it.
@@ -958,52 +1153,95 @@ mod tests {
               "fix": {"step": "take", "kind": "lib:letter"}}"#,
         );
         let need = p(r#"{"need": "hand", "holding": "lib:letter"}"#);
-        let w = words(Some(&need), "not_holding_kind", &verdict, &p("{}"), &none);
+        let w = say(
+            Some(&need),
+            "not_holding_kind",
+            &verdict,
+            &p("{}"),
+            &p("{}"),
+        );
         assert_eq!(w, "you hold no lib:letter; next: pick_up lib:letter");
         // What the act would make so already holds (R2's `already`, #8183): said so, with nothing to do.
         let need = p(r#"{"need": "state", "field": "locked", "is": true}"#);
         let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 0,
               "detail": {"field": "locked", "found": false, "wanted": {"is": true}, "already": true}, "fix": null}"#);
-        let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
+        let w = say(Some(&need), "field_differs", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "it is already not locked; nothing needs doing");
         let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 0,
               "detail": {"field": "condition", "found": "whole", "wanted": {"is": "torn"}, "already": true}}"#);
-        let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
+        let w = say(Some(&need), "field_differs", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "its condition is already whole; nothing needs doing");
         let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 0,
               "detail": {"field": "page", "found": null, "wanted": {"not": null}, "already": true}}"#);
-        let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
+        let w = say(Some(&need), "field_differs", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "its page is already empty; nothing needs doing");
     }
 
-    /// #8188: a fix that is a form needing arguments names them, from R2's own verdict (its `takes`) on a real case:
-    /// attending a lecture not running is fixed by `begin`, which needs its topic.
+    /// #8188: R2's own verdict on real kinds, said as the agent reads it (`says` of each case, its `about` the rule).
     #[test]
-    fn i8188_a_fix_names_the_arguments_its_form_needs() {
+    fn i8188_real_verdicts_in_words() {
         let p = |s: &str| replica::rules::json::parse(s).unwrap();
-        let entry = p(include_str!(
-            "../../../../content/kinds/gathering/lecture.json"
-        ));
-        let parent = p(include_str!("../../../../content/kinds/seating/bench.json"));
-        // The act, state and asker of the form rules' `attend_not_running_fixed_by_begin` case.
-        let case = p(include_str!("../tests/fixtures/needs-lecture-attend.json"));
-        let name = |e: &Value| e.get("kind").and_then(Value::str).unwrap().to_owned();
-        let kinds = Value::Obj(vec![(name(&entry), entry.clone()), (name(&parent), parent)]);
-        let verdict = decide_parts(
-            Some(&kinds),
-            case.get("act"),
-            case.get("state"),
-            case.get("asker"),
+        let kinds = Value::Obj(
+            [
+                include_str!("../../../../content/kinds/food/marshmallow_skewer.json"),
+                include_str!("../../../../content/kinds/food/tea_caddy.json"),
+                include_str!("../../../../content/kinds/games/chess_table.json"),
+                include_str!("../../../../content/kinds/gathering/lecture.json"),
+                include_str!("../../../../content/kinds/kitchen/pot.json"),
+                include_str!("../../../../content/kinds/land/sand_garden.json"),
+                include_str!("../../../../content/kinds/music/guitar.json"),
+                include_str!("../../../../content/kinds/puzzles/abacus.json"),
+                include_str!("../../../../content/kinds/seating/bench.json"),
+                include_str!("../../../../content/kinds/seating/sofa.json"),
+                include_str!("../../../../content/kinds/storage/provision_rack.json"),
+                include_str!("../../../../content/kinds/body/humanoid.json"),
+                include_str!("../../../../content/kinds/water/pitcher.json"),
+                include_str!("../../../../content/kinds/water/rain_collector.json"),
+            ]
+            .iter()
+            .map(|e| p(e))
+            .map(|e| (e.get("kind").and_then(Value::str).unwrap().to_owned(), e))
+            .collect(),
         );
-        assert_eq!(
-            verdict.get("fix"),
-            Some(&p(r#"{"form": "begin", "takes": ["topic"]}"#))
-        );
-        let form = entry.get("forms").and_then(|f| f.get("attend")).unwrap();
-        let need = form.get("needs").and_then(Value::arr).map(|n| &n[0]);
-        let w = words(need, "field_differs", &verdict, &entry, &|_: &str| {
-            Vec::new()
-        });
-        assert!(w.ends_with("; next: begin (give its topic)"), "{w}");
+        let doc = p(include_str!("../tests/fixtures/needs-refusals.json"));
+        let mut wrong = Vec::new();
+        for case in doc.get("cases").and_then(Value::arr).unwrap() {
+            let (act, state) = (case.get("act").unwrap(), case.get("state").unwrap());
+            let asker = p(r#"{"sees": "all"}"#);
+            let verdict = decide_parts(Some(&kinds), Some(act), Some(state), Some(&asker));
+            let kind = state
+                .get("nodes")
+                .and_then(|n| n.get(act.get("this")?.str()?)?.get("kind")?.str());
+            let entry = kinds.get(kind.unwrap()).unwrap();
+            let form = act.get("form").and_then(Value::str).unwrap();
+            let needs = entry.get("forms").and_then(|f| f.get(form)?.get("needs"));
+            let need = match verdict.get("need") {
+                Some(Value::Int(i)) => needs
+                    .and_then(Value::arr)
+                    .and_then(|n| n.get(usize::try_from(*i).ok()?)),
+                _ => None,
+            };
+            let w = words(
+                need,
+                verdict.get("reason").and_then(Value::str).unwrap_or(""),
+                &verdict,
+                &Asked {
+                    entry,
+                    act,
+                    state,
+                    kinds: [&kinds, &kinds],
+                    holder: case.get("holder").map(said),
+                },
+            );
+            let says = case.get("says").and_then(Value::str).unwrap();
+            if w != says {
+                let about = case.get("about").and_then(Value::str).unwrap();
+                wrong.push(format!(
+                    "{about}\n  want {says}\n  got  {w}\n  {}",
+                    verdict.to_json()
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

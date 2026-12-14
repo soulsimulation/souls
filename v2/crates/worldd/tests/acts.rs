@@ -1974,6 +1974,10 @@ fn i3888_a_forms_needs_are_the_worlds_at_commit() {
             && !said.contains('{'),
         "who holds the place, by its short id: {said}"
     );
+    // Asked again by the one who holds it: its own place, not one taken by someone.
+    let own = a.act("test:play_at_end_a", Some(court()), none());
+    assert_eq!(own, Err("already_linked".to_owned()));
+    assert_eq!(a.detail().as_deref(), Some("you are already its end_a"));
     b.act("test:play_at_end_b", Some(court()), none())
         .expect("b takes end b");
     let thrown = a.act("test:throw_from_end_a_to_end_b", Some(court()), none());
