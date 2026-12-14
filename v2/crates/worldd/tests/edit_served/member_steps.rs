@@ -8,7 +8,7 @@ fn obj(v: &mut json::Value) -> &mut Vec<(String, json::Value)> {
         _ => panic!("an object"),
     }
 }
-fn set(v: &mut json::Value, key: &str, value: json::Value) {
+pub(super) fn set(v: &mut json::Value, key: &str, value: json::Value) {
     let o = obj(v);
     if let Some((_, old)) = o.iter_mut().find(|(k, _)| k == key) {
         *old = value;

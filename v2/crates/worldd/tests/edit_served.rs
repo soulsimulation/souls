@@ -3584,6 +3584,8 @@ mod edit_order;
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
 mod live_ground;
+#[path = "edit_served/member_frame.rs"]
+mod member_frame;
 #[path = "edit_served/member_steps.rs"]
 mod member_steps;
 #[path = "edit_served/member_unloaded.rs"]

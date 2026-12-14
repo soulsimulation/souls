@@ -64,9 +64,10 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
-        sha: "4141ae8c1a24a580d992361fa34818a431bca881898370b2780eaf3bdede09af",
+        sha: "586208b1200a3c61a06bbec43c4554f26b3c957f6f637338f4a723abf6c08104",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
-        expected_trace_sha: "74221b4ab56a5cac2b8582ff30685997c0f9ca9533cab0a7701dc2e39ddde672",
+        // #7765 adds member_stand_mm. Only the entry digest changed (was 4141ae8c, trace 74221b4a).
+        expected_trace_sha: "5bf3de848d9e97505356c10ff9b71609b39b94c87676158880d59c9bdef99bff",
     },
     Entry {
         label: "rack_upright_6m",

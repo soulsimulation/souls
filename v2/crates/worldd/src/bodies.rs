@@ -400,8 +400,8 @@ pub struct Bodies {
     /// steps back from, so it does not stand where the next Soul takes the slot.
     step_back: BTreeMap<Id, StepBack>,
     /// Each member's walk to its place in an activity (0.135 G3), by (activity, body): the walk, and the place it
-    /// goes to.
-    place_moves: BTreeMap<(Id, Id), (Id, Vec3)>,
+    /// goes to and whether the walk uses a membership join.
+    place_moves: BTreeMap<(Id, Id), (Id, Vec3, bool)>,
     /// Each member off its place after a walk there (#7044: it ended elsewhere, or could not start), by (activity,
     /// body), with that place: it waits where it stands until its activity's other place walks have ended, then walks
     /// again ([`Bodies::take_places`]).
@@ -3492,6 +3492,20 @@ impl Bodies {
         self.place_moves.keys().copied().collect()
     }
 
+    /// End a withdrawn place walk only while it still owns the body. Another order may have replaced it.
+    pub(crate) fn retain_place_walks(&mut self, keep: impl Fn(Id, Id, Option<Id>) -> bool) {
+        self.place_moves.retain(|&(a, body), (id, _, joined)| {
+            if keep(a, body, joined.then_some(*id)) {
+                return true;
+            }
+            if self.live.get(&body).is_some_and(|(i, _)| *i == *id) {
+                self.runner.end_order(body);
+                self.live.remove(&body);
+            }
+            false
+        });
+    }
+
     /// Members taking their places (0.135 G3, `sim::activity::places`): `(activity, body, Soul, node, place,
     /// facing)`, the place in `node`'s axes. Each walks there by the path every walk intent takes
     /// ([`Bodies::start`]), as its Soul's own, then turns to its facing; one already within 1 cm ([`skills::route::ON_SPOT`]) only turns. A seated
@@ -3523,19 +3537,7 @@ impl Bodies {
         todo: &[(Id, Id, Id, Id, Vec3, Quat)],
         joins: &BTreeMap<(Id, Id), Id>,
     ) -> (Taken, Vec<(Id, Id)>) {
-        let gone: Vec<((Id, Id), Id)> = self
-            .place_moves
-            .iter()
-            .filter(|((a, b), _)| !todo.iter().any(|t| (t.0, t.1) == (*a, *b)))
-            .map(|(k, (id, _))| (*k, *id))
-            .collect();
-        for ((a, body), id) in gone {
-            self.place_moves.remove(&(a, body));
-            if self.live.get(&body).is_some_and(|(i, _)| *i == id) {
-                self.runner.end_order(body);
-                self.live.remove(&body);
-            }
-        }
+        self.retain_place_walks(|a, b, _| todo.iter().any(|t| (t.0, t.1) == (a, b)));
         self.places_off
             .retain(|k, _| todo.iter().any(|t| (t.0, t.1) == *k));
         self.places_again
@@ -3558,7 +3560,7 @@ impl Bodies {
             // On it (`ON_SPOT`, where a walk to it ends): a member farther walks, so two members end at most twice that
             // off the distance their places keep (0.134 item 5, #7475), whatever order they came in.
             let mut on = gap <= i128::from(skills::route::ON_SPOT);
-            if let Some(&(id, goal)) = self.place_moves.get(&key) {
+            if let Some(&(id, goal, _)) = self.place_moves.get(&key) {
                 let live = self.live.get(&body).is_some_and(|(i, _)| *i == id);
                 if live || self.waiting.iter().any(|w| w.id == id) {
                     // Granted a spot off its place and no nearer it than the member stands: the walk ends here. One
@@ -3672,7 +3674,7 @@ impl Bodies {
             .filter(|id| self.walk_own(body, node, to, *id, activity).is_ok());
         match started {
             Some(id) => {
-                self.place_moves.insert(key, (id, to));
+                self.place_moves.insert(key, (id, to, by.is_some()));
                 walked.push(key);
             }
             None => {
@@ -4846,7 +4848,7 @@ mod taken_tests {
             if taken != Taken::default() {
                 break;
             }
-            walks.extend(b.place_moves.values().map(|(w, _)| *w));
+            walks.extend(b.place_moves.values().map(|(w, _, _)| *w));
             now += 50_000;
             b.step(now);
             farthest = farthest.max(flat(pos(&b, walker), place));
@@ -5106,7 +5108,7 @@ mod taken_tests {
                 let live: BTreeMap<Id, (Id, Vec3)> = b
                     .place_moves
                     .iter()
-                    .map(|((_, who), w)| (*who, *w))
+                    .map(|((_, who), &(id, goal, _))| (*who, (id, goal)))
                     .collect();
                 walks.retain(|who, (w, goal, began)| {
                     if live.get(who).is_some_and(|(l, _)| l == w) {
