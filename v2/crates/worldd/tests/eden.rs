@@ -9384,3 +9384,50 @@ fn i7375_a_soul_hides_in_a_wardrobe_out_of_another_souls_copy_and_steps_out() {
         "the seeker's copy holds the body again"
     );
 }
+
+/// #8275: born on the commons lawn, where a local world's Soul starts (`--at 0,0`, the errands battery's `field`), a
+/// Soul sits on the fire circle's bench 2 by the gateway's bare sit, and in another world on the street's bench 6, a
+/// seat 38 m past the fire circle the same way. Each walk was planned round the commons pavilion, and the line searched
+/// for on its way led through the pavilion's south side, which a walk crosses only as a leg of its own: it stopped
+/// there and ended `walk.blocked` ("the edge of the walked ground at (7.51, -2.48) m"). Each sit now ends done, the
+/// body logged in one of the bench's slots, on the world's test clock.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i8275_a_soul_from_the_commons_lawn_sits_on_benches_past_the_pavilion() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    let lineage = im.nodes["world"].scope();
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let mut failed = Vec::new();
+    // Fire-circle bench 2 (social-eden-fire-bench-2) and street bench 6 (street-bench-6).
+    for (what, today) in [("fire-circle bench 2", "e_a6f09bba"), ("street bench 6", "e_e082ae46")] {
+        let bench = im.nodes[today];
+        let (served, dir, _) = seed_and_serve(
+            &facts,
+            &format!("{root}/content/kinds"),
+            &[],
+            "0,0",
+            &format!("i8275-{today}"),
+            &[("WORLDD_TEST_CLOCK", "1")],
+        );
+        let mut clock = Clock::connect(&dir);
+        let mut soul = reconnect(&dir, 1, 0, lineage);
+        soul.act_clocked(&mut clock, JOIN, None).expect("born on the lawn");
+        let t0 = clock.tick;
+        let sat = soul.act_clocked(&mut clock, "eden:sit", Some(bench));
+        let seated = last_frames(&dir)
+            .values()
+            .any(|f| f.0 == bench && f.1.is_some());
+        let end = end_pose(&dir).map(|e| (e.1.x as f64 / 1e6, e.1.z as f64 / 1e6));
+        println!(
+            "I8275 {what} ({today}): sit {sat:?} after {:.1} s of world time, in its slot: {seated}, at {end:?}",
+            (clock.tick - t0) as f64 * 0.05
+        );
+        drop(served);
+        let _ = std::fs::remove_dir_all(&dir);
+        if sat.is_err() || !seated {
+            failed.push(format!("{what}: {sat:?}, seated {seated}, at {end:?}"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
