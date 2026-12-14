@@ -2,6 +2,15 @@
  "format": "souls-entry/1",
  "kind": "mars:carry",
  "owner": "thing",
+ "state": {
+  "member_steps": {
+   "n": 61,
+   "type": "enum",
+   "values": ["none", "assembly", "moves"],
+   "default": "assembly",
+   "audience": {"rule": "everyone"}
+  }
+ },
  "links": {
   "front": {
    "n": 1,

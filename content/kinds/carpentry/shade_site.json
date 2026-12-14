@@ -56,6 +56,9 @@
    ]
   }
  },
+ "children": {
+  "build": {"kind": "mars:carry_activity", "most": 1}
+ },
  "geometry": {
   "bounds_mm": [1900, 2030, 3100]
  },

@@ -3584,8 +3584,12 @@ mod edit_order;
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
 mod live_ground;
+#[path = "edit_served/member_bay.rs"]
+mod member_bay;
 #[path = "edit_served/member_frame.rs"]
 mod member_frame;
+#[path = "edit_served/member_shade.rs"]
+mod member_shade;
 #[path = "edit_served/member_steps.rs"]
 mod member_steps;
 #[path = "edit_served/member_unloaded.rs"]
@@ -5302,7 +5306,7 @@ async fn b20_a_running_world_refuses_a_part_left_hanging() {
     println!("{joined}");
     assert_eq!(
         joined,
-        "joined parts: bays [mars:deck_bay, mars:deck_row_2, mars:deck_row_3, mars:rack_bay], standing [mars:rack_upright, mars:rack_upright_12ft], \
+        "joined parts: bays [mars:deck_bay, mars:deck_row_2, mars:deck_row_3, mars:deck_single, mars:rack_bay], standing [mars:rack_upright, mars:rack_upright_12ft], \
          bearing [mars:deck_beam, mars:plywood_sheet, mars:rack_beam, mars:stair_flight, mars:two_by_four]"
     );
     s.line("listening ", 120);

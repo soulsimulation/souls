@@ -1,5 +1,5 @@
 //! A join starts a build and authorizes its member's walk. The plan still has its bearing places.
-use super::member_steps::{at_child, set, work};
+use super::member_steps::{at_child, set};
 use super::member_unloaded::{flat, step_points};
 use super::*;
 use replica::effects::Cause;
@@ -86,10 +86,6 @@ fn setup_stock(
         facts
     };
     let entries = d.join("entries");
-    let carry = entries.join("carry.json");
-    let mut e = json::parse(&std::fs::read_to_string(&carry).unwrap()).unwrap();
-    work(&mut e, "assembly");
-    std::fs::write(carry, e.to_json()).unwrap();
     let plan = entries.join(file);
     let mut e = json::parse(&std::fs::read_to_string(&plan).unwrap()).unwrap();
     set(

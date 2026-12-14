@@ -310,8 +310,8 @@ impl Yard {
     }
 
     /// The frame by six Souls: Souls 2 and 3 take frame 1 where it stands and put it in `upright_a`, Souls 4 and 5
-    /// frame 2 in `upright_b`, each pair staying to hold it (a 12 ft frame's hold crew is two, and it needs beams at two
-    /// heights on each column to stand). Souls 1 and 6 seat the 0.5 m beams from where they lie, 0.5 m outside their
+    /// frame 2 in `upright_b`. One holder suffices, but both stay until beams brace each column at two
+    /// heights. Souls 1 and 6 seat the 0.5 m beams from where they lie, 0.5 m outside their
     /// slots, then carry each 1.8 m beam in from 1 m outside its column and seat it; the holders let go.
     fn frame(&mut self) {
         let mut holds = Vec::new();
