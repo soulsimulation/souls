@@ -2962,6 +2962,7 @@ fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_it
             ("kinds", Json::Arr(a)) => {
                 a.push(kind("core-bed-area@1", "core:bed_area", "area"));
                 a.push(kind("core-crate@1", "core:crate", "point"));
+                a.push(kind("core-river@1", "core:river", "line"));
             }
             ("things", Json::Arr(a)) => {
                 a.push(
@@ -2970,6 +2971,26 @@ fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_it
                         "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "bed",
                         "worldShape": true, "shape": {{"area": {area}}}}}"#
                     ))
+                    .unwrap(),
+                );
+                // An L of 20 m by 20 m, its arm 4 m wide, at (-40..-20, 20..40) m; a river 2 m wide winding from
+                // (-40, -40) m to (-20, -40) m by (-30, -20) m.
+                a.push(
+                    parse(
+                        r#"{"id": "ell", "def": "core-bed-area@1", "ref": "core-bed-area@1", "parent": null,
+                        "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "ell",
+                        "worldShape": true, "shape": {"area": [[-40000, 20000], [-20000, 20000], [-20000, 24000],
+                        [-36000, 24000], [-36000, 40000], [-40000, 40000]]}}"#,
+                    )
+                    .unwrap(),
+                );
+                a.push(
+                    parse(
+                        r#"{"id": "river", "def": "core-river@1", "ref": "core-river@1", "parent": null,
+                        "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "river",
+                        "worldShape": true, "shape": {"path": [[-40000, -40000], [-30000, -20000], [-20000, -40000]],
+                        "width": 2000}}"#,
+                    )
                     .unwrap(),
                 );
                 a.push(
@@ -2985,10 +3006,12 @@ fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_it
         }
     }
     let imported = import_eden::load(&facts.to_json()).expect("the imported world");
-    let (ground, bed, crate_) = (
+    let (ground, bed, crate_, ell, river) = (
         imported.nodes["ground"],
         imported.nodes["drawn"],
         imported.nodes["crate"],
+        imported.nodes["ell"],
+        imported.nodes["river"],
     );
     let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
     let mut town =
@@ -3005,6 +3028,11 @@ fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_it
         (
             entry_key(crate_),
             parse(r#"{"geometry": {"bounds_mm": [400, 400, 400]}, "points": {"lid": {"at_mm": [0, 900, 0]}}}"#)
+                .unwrap(),
+        ),
+        (
+            entry_key(river),
+            parse(r#"{"geometry": {"bounds_mm": [20000, 500, 2000]}, "points": {"bank": {"at_mm": [0, 0, 0]}}}"#)
                 .unwrap(),
         ),
     ]);
@@ -3090,4 +3118,36 @@ fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_it
         let (near, _) = measure(&mut town, vec![there], &[(there.0, thing, p)])[0];
         assert!(near <= reach, "{p}: {near} µm from ({x}, {z})");
     }
+    // The reader's case: inside a drawn thing's bounding box, off its shape, the thing is not touched. In the L's box,
+    // 12 m from its arms (and 8.5 m from its soil, laid in the box's middle); inside the river's box, 10 m below its
+    // bend (4.5 m off its line, 3.5 m off its bank). On the L's arm, and a step from the river's bank, it is.
+    let (box_ell, on_ell, box_river, by_river) = (
+        on_ground(&town, 4, -24_000_000, 36_000_000),
+        on_ground(&town, 5, -38_000_000, 32_000_000),
+        on_ground(&town, 6, -30_000_000, -30_000_000),
+        on_ground(&town, 7, -25_000_000, -31_000_000),
+    );
+    let shape = measure(
+        &mut town,
+        vec![box_ell, on_ell, box_river, by_river],
+        &[
+            (box_ell.0, ell, "soil"),
+            (on_ell.0, ell, "soil"),
+            (box_river.0, river, "bank"),
+            (by_river.0, river, "bank"),
+        ],
+    );
+    println!("#8187 the L and the river: {shape:?}");
+    assert!(
+        shape[0].0 > 5_000_000,
+        "in the L's box, off it: {:?}",
+        shape[0]
+    );
+    assert_eq!(shape[1].0, 0, "on the L's arm");
+    assert!(
+        shape[2].0 > 2_500_000,
+        "in the river's box, off it: {:?}",
+        shape[2]
+    );
+    assert!(shape[3].0 <= reach, "a step from its bank: {:?}", shape[3]);
 }

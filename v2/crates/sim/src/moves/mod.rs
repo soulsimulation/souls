@@ -135,13 +135,16 @@ fn effector(mv: &Move, geo: &impl Reach, body: Id, limb: Option<&Name>) -> Effec
 }
 
 /// The reach check of `mv` from what it holds (`holds`, the hand first) to `target`, before any claim: `reach-unknown`,
-/// `out-of-reach`, or the thing it is made at from afar and its words (#5063).
+/// `out-of-reach`, or the thing it is made at from afar and its words (#5063). With `place`, an `out-of-reach` of a
+/// hand or a foot names where to stand to reach it ([`Reach::stand_within`], #8187): asked once, of the refusal that is
+/// answered; an aimed move (a look, a point, a wave) names none.
 fn measure(
     mv: &Move,
     geo: &impl Reach,
     body: Id,
     holds: &[Name],
     target: Id,
+    place: bool,
 ) -> R<Option<(Id, String)>> {
     let limb = holds.first();
     let reach_from = effector(mv, geo, body, limb);
@@ -170,15 +173,15 @@ fn measure(
     let thing = aimed.or((!at_arg).then_some(target));
     let aims = mv.effector == Effector::Aim;
     let seen = thing.filter(|&t| aims && d <= SIGHT && geo.seen(body, t));
-    // #8187: where to stand to reach it, asked only of a refusal, unless the world does not name the thing (in a
-    // closed container).
+    // #8187: where to stand to reach it, asked only of a refusal answered, of a move made with a hand or a foot, unless
+    // the world does not name the thing (in a closed container).
     let next = || match thing {
-        Some(_) => geo
+        Some(_) if place && !aims => geo
             .stand_within(body, target, &mv.contact, mv.reach)
             .map_or_else(String::new, |[x, z]| {
                 format!("; next: stand at ({}, {}) mm", x / 1000, z / 1000)
             }),
-        None => String::new(),
+        _ => String::new(),
     };
     let about = match aimed {
         Some(t) => format!("{mm} mm to {}, reach {reach} mm", show(t)),
@@ -505,7 +508,7 @@ impl Moves {
         // #5608: an empty hand, when the move is accepted with it; else today's hand, asked as before.
         let steered = to_empty(mv, geo, claims, body, target, &holds, empty).and_then(|s| {
             let h = claims.plan(Driver::MAX, &s).ok()?.holds;
-            let afar = measure(mv, geo, body, &h, target).ok()?;
+            let afar = measure(mv, geo, body, &h, target, false).ok()?;
             Some((s, h, afar))
         });
         let afar = match steered {
@@ -514,7 +517,7 @@ impl Moves {
                 holds = h;
                 afar
             }
-            None => measure(mv, geo, body, &holds, target)?,
+            None => measure(mv, geo, body, &holds, target, true)?,
         };
         let id = mint.mint().map_err(|e| Refusal {
             name: "id-counter-exhausted",

@@ -915,6 +915,8 @@ struct Standing {
     at: std::cell::Cell<[i64; 2]>,
     point: [i64; 2],
     stand: Option<[i64; 2]>,
+    /// How many times a place was asked for.
+    asked: std::cell::Cell<u32>,
 }
 
 impl Reach for Standing {
@@ -924,6 +926,7 @@ impl Reach for Standing {
     }
 
     fn stand_within(&self, _: Id, _: Id, _: &Name, _: i64) -> Option<[i64; 2]> {
+        self.asked.set(self.asked.get() + 1);
         self.stand
     }
 }
@@ -939,6 +942,7 @@ fn i8187_a_move_out_of_reach_names_a_place_to_stand_and_is_done_from_there() {
         at: std::cell::Cell::new([0, 0]),
         point: [3_000_000, -940_000],
         stand: Some([2_600_000, -700_000]),
+        asked: std::cell::Cell::new(0),
     };
     let start = |w: &mut World, geo: &Standing| {
         w.moves.start(
@@ -960,6 +964,7 @@ fn i8187_a_move_out_of_reach_names_a_place_to_stand_and_is_done_from_there() {
         "{}",
         r.detail
     );
+    assert_eq!(geo.asked.get(), 1, "a place asked for once");
     // From the place it names, the move is done.
     let [x, z] = geo.stand.expect("a place");
     geo.at.set([x, z]);
@@ -979,7 +984,35 @@ fn i8187_a_move_out_of_reach_names_a_place_to_stand_and_is_done_from_there() {
         at: std::cell::Cell::new([0, 0]),
         point: [3_000_000, 0],
         stand: None,
+        asked: std::cell::Cell::new(0),
     };
     let r = start(&mut world(), &none).expect_err("out of reach");
     assert!(!r.detail.contains("next:"), "{}", r.detail);
+    // An aimed move past its reach (a look 25 m off) names no place, and none is asked for: a place to stand is a
+    // hand's or a foot's, and its search is not run for a gesture.
+    let look = content_move("look");
+    let far = Standing {
+        at: std::cell::Cell::new([0, 0]),
+        point: [25_000_000, 0],
+        stand: Some([5_000_000, 0]),
+        asked: std::cell::Cell::new(0),
+    };
+    let mut w = world();
+    let r = w
+        .moves
+        .start(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &far,
+            w.body,
+            &look,
+            w.target,
+            0,
+        )
+        .expect_err("past sight");
+    println!("#8187 a look 25 m off: {}: {}", r.name, r.detail);
+    assert_eq!(r.name, "out-of-reach");
+    assert!(!r.detail.contains("next:"), "{}", r.detail);
+    assert_eq!(far.asked.get(), 0, "no place asked for");
 }
