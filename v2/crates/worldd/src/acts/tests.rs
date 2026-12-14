@@ -2213,6 +2213,43 @@ fn i8267_every_content_entry_loads_as_a_kind_with_its_fields() {
     assert!(left_out.is_empty(), "entries left out: {left_out:#?}");
 }
 
+/// #8267: an entry the kind format refuses is named once with the refusal, where it was left out without a word, and
+/// the entries beside it load: a world's own entry with a section the format does not read, and one whose field the
+/// loader refuses.
+#[test]
+fn i8267_an_entry_left_out_is_named_with_its_refusal() {
+    let entry = |text: &str| replica::rules::json::parse(text).unwrap();
+    let count = r#""state": {"left": {"n": 28, "type": "int", "min": 0, "max": 9, "default": 3, "unit": "g", "audience": {"rule": "everyone"}}}"#;
+    let (known, left_out) = loaded_and_left_out(&Json::object([
+        (
+            "x:unread",
+            entry(&format!(
+                r#"{{"format": "souls-entry/1", "kind": "x:unread", {count}, "tides": {{}}}}"#
+            )),
+        ),
+        (
+            "x:sack",
+            entry(&format!(
+                r#"{{"format": "souls-entry/1", "kind": "x:sack", "owner": "thing", {count}}}"#
+            )),
+        ),
+        (
+            "x:ownerless",
+            entry(r#"{"format": "souls-entry/1", "kind": "x:ownerless"}"#),
+        ),
+    ]));
+    println!("left out: {left_out:#?}");
+    let named: Vec<&str> = left_out.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        named,
+        ["x:unread", "x:ownerless"],
+        "one line for each left out"
+    );
+    assert!(left_out[0].1.contains("tides"), "{}", left_out[0].1);
+    assert!(left_out[1].1.contains("kind-owner"), "{}", left_out[1].1);
+    assert_eq!(known.admits().len(), 1, "the entry between them loads");
+}
+
 /// [`ranked_things`] as #5202 left it: a `here` set read from every node of the tree, each node's place walked to the
 /// root on every call. Kept only to show the cells rank the same list.
 fn ranked_by_scan(
