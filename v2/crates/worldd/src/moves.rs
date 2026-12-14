@@ -29,7 +29,7 @@ const OWN: [&str; 3] = [
 ];
 
 /// Every file of `content/moves`, by name. A test holds this list to the folder (`tests/content_moves.rs`).
-pub const CONTENT: [(&str, &str); 48] = [
+pub const CONTENT: [(&str, &str); 51] = [
     ("bow", include_str!("../../../../content/moves/bow.json")),
     (
         "cheer",
@@ -48,6 +48,7 @@ pub const CONTENT: [(&str, &str); 48] = [
         "dance",
         include_str!("../../../../content/moves/dance.json"),
     ),
+    ("dine", include_str!("../../../../content/moves/dine.json")),
     ("fill", include_str!("../../../../content/moves/fill.json")),
     (
         "fist_bump",
@@ -90,6 +91,7 @@ pub const CONTENT: [(&str, &str); 48] = [
         include_str!("../../../../content/moves/look_around.json"),
     ),
     ("nod", include_str!("../../../../content/moves/nod.json")),
+    ("pass", include_str!("../../../../content/moves/pass.json")),
     (
         "play_card",
         include_str!("../../../../content/moves/play_card.json"),
@@ -115,6 +117,10 @@ pub const CONTENT: [(&str, &str); 48] = [
     (
         "raise_glass",
         include_str!("../../../../content/moves/raise_glass.json"),
+    ),
+    (
+        "serve",
+        include_str!("../../../../content/moves/serve.json"),
     ),
     (
         "shake_head",

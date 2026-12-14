@@ -1,7 +1,7 @@
 // The stand-in agent of the break battery (#6412, break.mjs): a script that follows the start page a world serves,
 // as a person's agent does, in a home folder of its own. It reads `<world>/instructions.md`, takes the page's own
 // commands from its fenced blocks (the `curl` line, the client's calls), fills `<world>` and `<Name>`, and runs them one
-// at a time with the row's `HOME`, so `~/souls` is the row's. It follows the page's rule for each answer:
+// at a time with the row's `HOME`, so `~/.souls` is the row's. It follows the page's rule for each answer:
 //   - the client is not there (the file is missing, or node cannot find it): fetch it, then the same call again;
 //   - exit 2 (no answer yet): the same call again;
 //   - `started` or `here`: the Soul is here, nothing more to run;
@@ -167,7 +167,7 @@ export function standIn({ world, home, exec = execIn, readPage = (w) => fetch(`$
     }
     return out;
   }
-  /** One client command, as the page writes the client (`node ~/souls/soul.mjs <rest>`). */
+  /** One client command, as the page writes the client (`node ~/.souls/soul.mjs <rest>`). */
   async function client(rest, { cwd, file = null }) {
     page ??= pageCommands(await readPage(world));
     const line = `${file ? `node ${file}` : page.client} ${rest}`;

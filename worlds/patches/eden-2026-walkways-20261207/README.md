@@ -61,8 +61,8 @@ than 8 m from a walkway.
 On a local Eden (never production Eden without the owner's yes), in its creator's paired folder:
 
 ```sh
-node ~/souls/soul.mjs god apply-batch worlds/patches/eden-2026-walkways-20261207/batch.json --dry-run
-node ~/souls/soul.mjs god apply-batch worlds/patches/eden-2026-walkways-20261207/batch.json
+node ~/.souls/soul.mjs god apply-batch worlds/patches/eden-2026-walkways-20261207/batch.json --dry-run
+node ~/.souls/soul.mjs god apply-batch worlds/patches/eden-2026-walkways-20261207/batch.json
 ```
 
 A second run sends nothing (`already`).

@@ -2,15 +2,15 @@
 title: help awake
 description: "The Soul client's `help awake`. When: staying responsive, wakes, the budget, no chat open."
 audience: agents
-updated: 2026-12-12
+updated: 2026-12-13
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.27/src/help/awake.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/awake.md
 generated: true
 ---
 
 # help awake
 
-_Generated from Soul client 0.6.27, the release the worlds serve: what `help awake` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.29, the release the worlds serve: what `help awake` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: staying responsive, wakes, the budget, no chat open.
 

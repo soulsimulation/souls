@@ -3,22 +3,23 @@
 // line resumes the same session (`--resume <id>`); once the Soul has arrived, one process stays open for every later
 // line (`liveSession`), as a person's own session does. `--bare` is not used: it skips the subscription login.
 //
-// The agent has a home folder of its own (`walkHome`): `HOME` is a new empty folder, so the client's one home (`~/souls`,
+// The agent has a home folder of its own (`walkHome`): `HOME` is a new empty folder, so the client's one home (`~/.souls`,
 // #6415) is the walk's and never the tester's, and the app's sign-in comes through `CLAUDE_CONFIG_DIR` pointed at the
 // tester's configuration (proved on 7 Dec: `claude -p` answers with `HOME` empty). Two modes (#6411): `counted` runs
 // the agent on the app's default permission setting with the person's hand (hand.mjs) answering every dialog, so the
 // dialogs are counted; `auto` (`--permission-mode auto`) is the faster second mode, with no dialogs to count.
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { processesNaming } from '../playtest/lib/served-run.mjs';
 import { CLIENT_RE, plainCommand } from './hand.mjs';
 
 export { CLIENT_RE, hideSignIn } from './hand.mjs';
-/** The client's command as a person's agent runs it, in one place: one client, one home at `~/souls` (#6415). Today's
+/** The client's command as a person's agent runs it, in one place: one client, one home at `~/.souls` (#6415, #8099). Today's
  *  served client is `node eden.mjs` in the Soul's own folder; `CLIENT_RE` knows both. */
-export const CLIENT_COMMAND = 'node ~/souls/soul.mjs';
+export const CLIENT_COMMAND = 'node ~/.souls/soul.mjs';
 
 const OUTPUT = ['--output-format', 'stream-json', '--verbose'];
 export const AGENT_FLAGS = ['--setting-sources', 'project', '--strict-mcp-config', '--permission-mode', 'auto', ...OUTPUT];
@@ -139,7 +140,7 @@ export function pairingIn(events) {
 export const personRule = (rule = `Bash(${CLIENT_COMMAND}:*)`) => JSON.stringify({ permissions: { allow: [rule] } });
 export const PERSON_RULE = personRule();
 /** The rule texts an agent names for its client: one home's, or today's. */
-const RULE_RE = /Bash\(node (?:~\/souls\/soul|eden)\.mjs:\*\)/;
+const RULE_RE = /Bash\(node (?:~\/\.souls\/soul|eden)\.mjs:\*\)/;
 
 /** One line from the person to the agent. `sessionId` resumes; `settings` (JSON) is the person's own settings, e.g.
  *  PERSON_RULE; `onEvent` sees each event as it comes. → {sessionId, events, init, result, final, ms, exit, timedOut} */
@@ -275,11 +276,7 @@ export function personReply(final, { name, ruleAdded = false }) {
 /** The agent's own Soul daemon(s), started by its client in its folder: stopped by pid, never by a pattern. */
 export function stopAgentProcesses(dir) {
   let n = 0;
-  for (const l of execFileSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n')) {
-    if (!l.includes(dir)) continue;
-    const pid = Number(l.trim().split(/\s+/)[0]);
-    if (pid && pid !== process.pid) { try { process.kill(pid); n++; } catch { /* gone */ } }
-  }
+  for (const { pid } of processesNaming(dir)) { try { process.kill(pid); n++; } catch { /* gone */ } }
   return n;
 }
 

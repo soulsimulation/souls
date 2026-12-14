@@ -1,38 +1,84 @@
 {
   "format": "souls-activity/1",
   "kind": "eden:shared_meal",
-  "card": "A shared meal: one Soul cooks at the pot, others sit on seats near the table.",
+  "card": "A meal table: a cook serves from the pot; diners sit, eat and pass the bread.",
   "category": "gathering",
-  "synonyms": ["meal", "dinner"],
-  "geometry": { "bounds_mm": [900, 1000, 3000] },
+  "synonyms": ["meal", "dinner", "lunch", "eat", "serve"],
+  "geometry": {"bounds_mm": [900, 1000, 3000]},
+  "state": {
+    "served": {"n": 28, "type": "bool", "default": false, "audience": {"rule": "everyone"}},
+    "passed": {"n": 29, "type": "bool", "default": false, "audience": {"rule": "everyone"}}
+  },
+  "points": {"pot": {"role": "contact", "at_mm": [0, 950, -1110]}},
   "roles": {
     "cook": {
       "need": "required",
       "most": 1,
-      "places": { "in": "this", "slots": { "at_the_pot": { "at_mm": [0, 0, -1550], "stand": "by_the_pot" } } },
-      "join": { "events": { "link": "took_the_pot", "place": "stood_at_the_pot" } },
-      "leave": { "events": { "link": "stepped_away_from_the_pot", "place": "left_the_pot" } },
-      "howto": { "cook": "Take the pot and stay as long as you cook; step away from the pot to go." }
+      "places": {"in": "this", "slots": {"at_the_pot": {"at_mm": [0, 0, -1450], "stand": "by_the_pot"}}},
+      "join": {"events": {"link": "took_the_pot", "place": "stood_at_the_pot"}},
+      "leave": {"events": {"link": "stepped_away_from_the_pot", "place": "left_the_pot"}},
+      "howto": {"cook": "Take the pot, serve the meal, and stay as long as you cook; step away from the pot to go."},
+      "leads": ["diner"]
     },
     "diner": {
       "need": "optional",
       "most": 12,
-      "places": { "in": "here", "posture": "sit", "within_mm": 6000 },
-      "join": { "events": { "link": "sat_down_to_eat" } },
-      "leave": { "events": { "link": "left_the_table" } },
-      "howto": { "eat": "Sit down to eat on a seat near the table; leave the table to go." }
+      "places": {"in": "here", "posture": "sit", "within_mm": 6000},
+      "join": {"events": {"link": "sat_down_to_eat"}},
+      "leave": {"events": {"link": "left_the_table"}},
+      "howto": {
+        "eat": "Sit down at the table; once the cook serves, you eat, and you may pass the bread; leave the table to go."
+      },
+      "open": true,
+      "part": {"act": "dine", "while": {"field": "served", "is": true}, "on_beat": true}
+    }
+  },
+  "forms": {
+    "serve": {
+      "who": {"link": "cook"},
+      "starts": "act",
+      "needs": [{"need": "state", "field": "served", "is": false, "says": "already_served"}],
+      "steps": [{"step": "move", "move": "serve", "at": "pot"}],
+      "effects": [
+        {"change": "set", "field": "served", "to": true, "event": "meal_served"},
+        {"change": "timer", "form": "finish", "after_us": 120000000, "event": "meal_timed"}
+      ]
+    },
+    "pass": {
+      "who": {"link": "diner"},
+      "starts": "act",
+      "needs": [
+        {"need": "state", "field": "served", "is": true, "says": "not_served_yet"},
+        {"need": "state", "field": "passed", "is": false, "says": "already_passed"}
+      ],
+      "steps": [{"step": "move", "move": "pass"}],
+      "effects": [{"change": "set", "field": "passed", "to": true, "event": "bread_passed"}]
+    },
+    "finish": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [{"need": "state", "field": "served", "is": true}],
+      "steps": [],
+      "effects": [
+        {"change": "set", "field": "served", "to": false, "event": "meal_finished"},
+        {"change": "set", "field": "passed", "to": false, "event": "bread_returned"}
+      ]
     }
   },
   "looks": {
+    "table": [
+      {"part": "fill", "field": "served", "do": "show", "at": {"true": 1, "false": 0}, "over_us": 300000},
+      {"part": "drawer", "field": "passed", "do": "slide", "axis": "z", "at": {"true": 700, "false": 0}, "over_us": 1500000}
+    ],
     "shape": {
       "round": 0,
       "shapes": [
-        { "kind": "box", "at": [0, 735, 0], "size": [900, 40, 2400], "round": 8, "tint": "wood" },
-        { "kind": "box", "at": [-390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
-        { "kind": "box", "at": [390, 357, -1140], "size": [60, 715, 60], "tint": "wood" },
-        { "kind": "box", "at": [-390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
-        { "kind": "box", "at": [390, 357, 1140], "size": [60, 715, 60], "tint": "wood" },
-        { "kind": "box", "at": [0, 357, 0], "size": [120, 715, 2160], "tint": "wood" },
+        {"kind": "box", "at": [0, 735, 0], "size": [900, 40, 2400], "round": 8, "tint": "wood"},
+        {"kind": "box", "at": [-390, 357, -1140], "size": [60, 715, 60], "tint": "wood"},
+        {"kind": "box", "at": [390, 357, -1140], "size": [60, 715, 60], "tint": "wood"},
+        {"kind": "box", "at": [-390, 357, 1140], "size": [60, 715, 60], "tint": "wood"},
+        {"kind": "box", "at": [390, 357, 1140], "size": [60, 715, 60], "tint": "wood"},
+        {"kind": "box", "at": [0, 357, 0], "size": [120, 715, 2160], "tint": "wood"},
         {
           "kind": "lathe",
           "at": [0, 755, -950],
@@ -40,7 +86,7 @@
           "segments": 12,
           "tint": "iron"
         },
-        { "kind": "cyl", "at": [0, 930, -950], "r": 150, "h": 16, "segments": 12, "tint": "soup" },
+        {"kind": "cyl", "at": [0, 930, -950], "r": 150, "h": 16, "segments": 12, "tint": "soup"},
         {
           "kind": "lathe",
           "at": [-270, 755, -400],
@@ -48,7 +94,7 @@
           "segments": 10,
           "tint": "shell"
         },
-        { "kind": "cyl", "at": [-270, 805, -400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        {"kind": "cyl", "at": [-270, 805, -400], "r": 75, "h": 12, "segments": 10, "tint": "soup", "role": "fill"},
         {
           "kind": "lathe",
           "at": [270, 755, -400],
@@ -56,7 +102,7 @@
           "segments": 10,
           "tint": "shell"
         },
-        { "kind": "cyl", "at": [270, 805, -400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        {"kind": "cyl", "at": [270, 805, -400], "r": 75, "h": 12, "segments": 10, "tint": "soup", "role": "fill"},
         {
           "kind": "lathe",
           "at": [-270, 755, 400],
@@ -64,7 +110,7 @@
           "segments": 10,
           "tint": "shell"
         },
-        { "kind": "cyl", "at": [-270, 805, 400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
+        {"kind": "cyl", "at": [-270, 805, 400], "r": 75, "h": 12, "segments": 10, "tint": "soup", "role": "fill"},
         {
           "kind": "lathe",
           "at": [270, 755, 400],
@@ -72,11 +118,16 @@
           "segments": 10,
           "tint": "shell"
         },
-        { "kind": "cyl", "at": [270, 805, 400], "r": 75, "h": 12, "segments": 10, "tint": "soup" },
-        { "kind": "box", "at": [0, 800, 0], "size": [140, 90, 260], "round": 40, "tint": "bread" }
+        {"kind": "cyl", "at": [270, 805, 400], "r": 75, "h": 12, "segments": 10, "tint": "soup", "role": "fill"},
+        {"kind": "box", "at": [0, 800, 0], "size": [140, 90, 260], "round": 40, "tint": "bread", "role": "drawer"}
       ],
-      "palette": { "wood": "#8a6440", "iron": "#454b50", "soup": "#d88b3b", "shell": "#e7ddbd", "bread": "#c8934f" },
+      "palette": {"wood": "#8a6440", "iron": "#454b50", "soup": "#d88b3b", "shell": "#e7ddbd", "bread": "#c8934f"},
       "tags": ["food", "table", "meal"]
     }
+  },
+  "text": {
+    "already_served": "the meal is served already",
+    "not_served_yet": "the cook has not served yet",
+    "already_passed": "the bread has been passed already"
   }
 }

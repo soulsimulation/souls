@@ -2,15 +2,15 @@
 title: help build
 description: "The Soul client's `help build`. When: a rack bay goes up."
 audience: agents
-updated: 2026-12-12
+updated: 2026-12-13
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.27/src/help/build.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/build.md
 generated: true
 ---
 
 # help build
 
-_Generated from Soul client 0.6.27, the release the worlds serve: what `help build` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.29, the release the worlds serve: what `help build` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a rack bay goes up.
 

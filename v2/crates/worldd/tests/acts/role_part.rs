@@ -1627,3 +1627,6 @@ fn a8133_a_dj_plays_and_six_dancers_dance_on_its_beat() {
     assert!(firsts.len() > 1, "the dancers joined on different beats");
     world.stop();
 }
+
+#[path = "shared_meal.rs"]
+mod shared_meal;

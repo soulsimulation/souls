@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { startOldPage } from '../arena/new-engine/old-page.mjs';
+import { servedRun } from '../lib/served-run.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
 import { defOf } from '../../entry/look.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
@@ -209,16 +210,15 @@ export async function performParty({ seats, jukebox, mode = 'jukebox', record = 
   return { people: seats.length, jukebox: !jukebox ? 'not-present' : mode === 'silent' ? 'off-unfinished-approach' : 'switched-on-and-off', mode, dance: 'shared-beat', earlyDeparture: true, allLeft: true, soundProved: false, independentCollaborationProved: false, discovery, invitations, membership, continued, finalMembership: final.map((look, i) => ({ person: seats[i].label, in: look.in ?? [] })) };
 }
 
-async function pairServedSeat({ world, page, directory, index, record, register }) {
+async function pairServedSeat({ run, world, page, directory, index, record }) {
   const folder = join(directory, 'people', String(index));
   mkdirSync(folder, { recursive: true });
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' };
-  const seat = { label: names[index], body: null, cli: async (...words) => {
+  const seat = { label: names[index], body: null, cli: run.seat(env.SOULS_HOME, async (...words) => {
     const result = await exec(process.execPath, [join(directory, 'served-client.mjs'), ...words], { cwd: folder, env, timeout: 90000, maxBuffer: 8000000 });
     for (const line of result.stdout.trim().split('\n').reverse()) { try { return JSON.parse(line); } catch { /* pair prints its approval link too */ } }
     throw new Error('the served client returned no JSON answer');
-  } };
-  register(seat); // Even a partially paired home is cleaned up if later preparation fails.
+  }) };
   const pairing = await seat.cli('pair', page, '--name', names[index]);
   assert.equal(pairing.step, 'approve');
   const approved = await fetch(new URL('/v1/pair/approve', world.directory), {
@@ -226,6 +226,7 @@ async function pairServedSeat({ world, page, directory, index, record, register 
     body: JSON.stringify({ code: pairing.code, confirm: true, test_person: `party-owner-${index}` }),
   });
   assert.equal(approved.status, 200);
+  await seat.cli('start'); // #5335: pair returns at once; start waits for the approval and starts the client
   for (const until = Date.now() + 30000; Date.now() < until;) {
     const status = await seat.cli('status');
     if (status.connected && !status.syncing && status.body) { seat.body = status.body; record({ person: seat.label, status }); return seat; }
@@ -249,16 +250,18 @@ export async function rehearse({ directory, mode = 'jukebox', startFile = null, 
   writeFileSync(template, JSON.stringify(partyTemplate(JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/music/jukebox.json'), 'utf8')))));
   const facts = exportFacts(template, join(directory, 'facts.json'));
   let running;
-  const seats = [];
+  const seats = [], run = servedRun({ log: (l) => console.error(l) });  // #8220: every client and the world end with the run, however it ends
   try {
-    running = await startOldPage({ template, facts, dir: join(directory, 'page') });
+    const starting = startOldPage({ template, facts, dir: join(directory, 'page'), signal: run.signal });
+    run.onStop(() => starting.then((w) => w.stop(), () => {}));  // a start that fails has stopped what it started
+    running = await starting;
     report.page = running.page; save();
     const config = await (await fetch(running.page + 'v1/config')).json();
     const response = await fetch(running.page + 'eden.mjs');
     const client = Buffer.from(await response.arrayBuffer());
     assert.equal(response.status, 200); assert.equal(hash(client), config.soulClient.sha256, 'the downloaded client matches the served hash');
     writeFileSync(join(directory, 'served-client.mjs'), client); report.clientSHA256 = hash(client);
-    for (let index = 0; index < 5; index++) await pairServedSeat({ world: running.world, page: running.page, directory, index, record, register: (seat) => seats.push(seat) });
+    for (let index = 0; index < 5; index++) seats.push(await pairServedSeat({ run, world: running.world, page: running.page, directory, index, record }));
     const found = await seats[0].cli('find', 'party-jukebox');
     const jukebox = found.found.find((node) => node.kind === 'eden:jukebox')?.id;
     assert(jukebox, 'the served client sees the existing jukebox kind');
@@ -275,8 +278,7 @@ export async function rehearse({ directory, mode = 'jukebox', startFile = null, 
     return report;
   } catch (error) { report.failure = String(error.stack ?? error); save(); throw error; }
   finally {
-    await Promise.allSettled(seats.map((seat) => seat.cli('quit')));
-    if (running) await running.stop();
+    await run.stop();
     report.stopped = true; save();
   }
 }

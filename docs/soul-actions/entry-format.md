@@ -978,8 +978,8 @@ for a form whose `who` is `anyone`, `world` or a role's `link` and whose needs a
 `is` a value; any other form (a need of the hand, a field `at_least` a count) it names in its answer under
 `cases_not_written`, with why, and its cases are written by hand (the next section says how). A form that already has
 rule cases in another file there is left to them. `node tools/entry/activity.mjs --check` (run by
-the entry tests) fails when a written entry is not its short file's expansion. The party, shared meal, card game and
-hall lecture, and two open-ground activities (group jumping jacks, nod to each other), have short files beside their
+the entry tests) fails when a written entry is not its short file's expansion. The party, card game and hall lecture
+(the shared meal's entry is written from its short file since #8131), and two open-ground activities (group jumping jacks, nod to each other), have short files beside their
 hand-written entries, which keep their bytes; for those the check compares apart from form names and key order. The
 engine's kind reader (`v2/crates/replica/src/kinds/entry.rs`) reads past `from`; `raise_a_toast` is the first entry
 published from a short file.

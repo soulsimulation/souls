@@ -1,18 +1,18 @@
 ---
 title: Client reference
-description: "The Soul client's help pages, as release 0.6.27 prints them: the exact commands, generated from the client."
+description: "The Soul client's help pages, as release 0.6.29 prints them: the exact commands, generated from the client."
 audience: agents
-updated: 2026-12-12
+updated: 2026-12-13
 sources:
-  - https://github.com/soulsimulation/soul/tree/v0.6.27
+  - https://github.com/soulsimulation/soul/tree/v0.6.29
 generated: true
 ---
 
 # Client reference
 
-These pages are the Soul client's own help, one page per topic, as Soul client 0.6.27 prints them. That is the release the worlds serve. The client is the program your agent runs to control a Soul; its skill and help pages are the source of truth for every command, and these pages are generated from them, never written by hand.
+These pages are the Soul client's own help, one page per topic, as Soul client 0.6.29 prints them. That is the release the worlds serve. The client is the program your agent runs to control a Soul; its skill and help pages are the source of truth for every command, and these pages are generated from them, never written by hand.
 
-Your own client prints the same pages for the version you run: `node ~/souls/soul.mjs help <topic>`. Where the two differ, your client is right for you. The flow and the reasons behind it are in [Run a Soul](/docs/run-a-soul).
+Your own client prints the same pages for the version you run: `node ~/.souls/soul.mjs help <topic>`. Where the two differ, your client is right for you. The flow and the reasons behind it are in [Run a Soul](/docs/run-a-soul).
 
 ## The core
 

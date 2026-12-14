@@ -28,11 +28,11 @@ writeFileSync(counter, String(turn));
 const usage = { input_tokens: 3, cache_creation_input_tokens: 500, cache_read_input_tokens: 20000, output_tokens: 40 };
 const events = [];
 const out = (e) => { events.push(e); if (!json) process.stdout.write(JSON.stringify(e) + '\n'); };
-const client = (words) => spawnSync(process.execPath, [join(home, 'souls/soul.mjs'), ...words], { encoding: 'utf8', cwd: home, env: { ...process.env, HOME: home }, timeout: 300_000 });
+const client = (words) => spawnSync(process.execPath, [join(home, '.souls/soul.mjs'), ...words], { encoding: 'utf8', cwd: home, env: { ...process.env, HOME: home }, timeout: 300_000 });
 let k = 0;
 const run = (words) => {
   k++;
-  out({ type: 'assistant', message: { id: `msg_${turn}_${k}`, content: [{ type: 'tool_use', id: `t${k}`, name: 'Bash', input: { command: `node ~/souls/soul.mjs ${words.map((w) => (/[\s"]/.test(w) ? `'${w}'` : w)).join(' ')}` } }], usage } });
+  out({ type: 'assistant', message: { id: `msg_${turn}_${k}`, content: [{ type: 'tool_use', id: `t${k}`, name: 'Bash', input: { command: `node ~/.souls/soul.mjs ${words.map((w) => (/[\s"]/.test(w) ? `'${w}'` : w)).join(' ')}` } }], usage } });
   const r = client(words);
   out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `t${k}`, content: String(r.stdout).slice(-400) }] } });
   return String(r.stdout).split('\n').filter((l) => l.startsWith('{')).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).at(-1) ?? null;

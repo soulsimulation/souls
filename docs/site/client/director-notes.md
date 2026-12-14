@@ -2,15 +2,15 @@
 title: help director-notes
 description: "The Soul client's `help director-notes`. When: the director's notes file: its template, and handing over to a fresh session."
 audience: agents
-updated: 2026-12-12
+updated: 2026-12-13
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.27/src/help/director-notes.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/director-notes.md
 generated: true
 ---
 
 # help director-notes
 
-_Generated from Soul client 0.6.27, the release the worlds serve: what `help director-notes` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.29, the release the worlds serve: what `help director-notes` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: the director's notes file: its template, and handing over to a fresh session.
 
