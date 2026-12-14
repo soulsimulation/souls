@@ -8,8 +8,8 @@
 //      fresh process of the creator client, as an agent's shell runs them), so what it records here is ours alone;
 //   3. edit to drawn: the first edit reaching the world to the last new thing landed. One edit's things drop in one
 //      after another (#6519: starts spread over up to 2 s, 2.5 s each), so a thing in the page's entity layer is not yet
-//      one the owner sees standing. And edit to shown: drawn, God Mode closed and the camera at rest on it (a fresh
-//      build closes God Mode and flies the camera there, fresh-build.ts).
+//      one the owner sees standing. And edit to shown: drawn and the camera at rest on it (a fresh build flies the
+//      camera there, fresh-build.ts; #8254: God Mode stays open over it, with the command's ticket at Done).
 //
 //   node tools/god-skill/e2e/god-sentence-time.mjs <world page url> --home <creator's souls home> [--dev-name ada]
 //        [--storage <playwright storage state>] [--pair --directory <url> --gateway <ws url> [--approver Ada]]
@@ -86,29 +86,30 @@ export function takeTimes({ send, seen, commands = [], drawn = null, shown = nul
 }
 
 /** In the page: the entity layer's ids now, and a watch, each frame, for ids not among them (inLayer: the layer has the
- *  first; drawn: every one has landed from its drop-in); then for what the owner is shown: a fresh build closes God Mode and flies the camera to it
- *  (fresh-build.ts), so the build is shown once it is drawn, God Mode is closed and the camera has stopped (cameraAt). Epoch ms. */
+ *  first; drawn: every one has landed from its drop-in); then for what the owner is shown: a fresh build flies the camera
+ *  to it (fresh-build.ts), so the build is shown once it is drawn and the camera has stopped (cameraAt). God Mode stays
+ *  open (#8254): godClosed is when it closed, if anything closed it. Epoch ms. */
 function watchDrawn() {
   const w = /** @type {any} */ (window), ids = () => [...(w.__soulsEntity?.layer?.model?.entities?.keys?.() ?? [])];
   const before = new Set(ids()), now = () => performance.timeOrigin + performance.now(), start = performance.now();
   const seen = w.__sentenceDrawn = { id: null, kind: null, things: 0, inLayer: null, drawn: null, godClosed: null, cameraAt: null, shown: null };
-  let last = null, peak = 0, closedAt = 0;
+  let last = null, peak = 0, firstAt = 0;
   const frame = () => {
     const fresh = ids().filter((id) => !before.has(id));
     if (seen.inLayer === null) {
-      if (fresh.length) { const e = w.__soulsEntity.layer.model.entities.get(fresh[0]); Object.assign(seen, { id: fresh[0], kind: e?.def ?? e?.kind ?? null, inLayer: now() }); }
+      if (fresh.length) { const e = w.__soulsEntity.layer.model.entities.get(fresh[0]); Object.assign(seen, { id: fresh[0], kind: e?.def ?? e?.kind ?? null, inLayer: now() }); firstAt = performance.now(); }
     } else if (seen.drawn === null) {
       const landed = (id) => { const d = w.__soulsEntity.layer.drawn?.get?.(id); return !!d && performance.now() >= d.t0 + d.dur * 1000; };
       if (fresh.length && fresh.every(landed)) { seen.drawn = now(); seen.things = fresh.length; }
     }
-    if (seen.godClosed === null && !document.querySelector('dialog[data-god-modal][open]')) { seen.godClosed = now(); closedAt = performance.now(); }
+    if (seen.godClosed === null && !document.querySelector('dialog[data-god-modal][open]')) seen.godClosed = now();
     // the flight (camera.ts flyTo, eased in and out): its speed rises to a peak and falls back near zero as it arrives;
     // an idle camera's drift is far slower than that peak
     const p = w.__soulsEntity?.camera?.position, at = p ? [p.x, p.y, p.z] : null;
     const speed = at && last ? Math.hypot(at[0] - last[0], at[1] - last[1], at[2] - last[2]) : 0;
-    if (seen.godClosed !== null && seen.cameraAt === null) {
+    if (seen.inLayer !== null && seen.cameraAt === null) {
       peak = Math.max(peak, speed);
-      const arrived = peak > 0.05 ? speed < peak * 0.02 : performance.now() - closedAt > 300;   // no flight: it was in view
+      const arrived = peak > 0.05 ? speed < peak * 0.02 : performance.now() - firstAt > 1200;   // no flight: it was in view
       if (arrived) seen.cameraAt = now();
     }
     if (seen.shown === null && seen.cameraAt !== null && seen.drawn !== null) seen.shown = now();
@@ -216,7 +217,11 @@ export async function sentenceTakes(ctx, url, { home, sentence = SENTENCE, scrip
       await runGod(god, ['ack', mail.id, 'Built a cafe corner by the fountain.', '--close', 'done'], { home, pkg });
       const drawn = await tab.waitForFunction(() => /** @type {any} */ (window).__sentenceDrawn?.shown, null, { timeout: drawnMs })
         .then(() => tab.evaluate(() => /** @type {any} */ (window).__sentenceDrawn), async () => tab.evaluate(() => /** @type {any} */ (window).__sentenceDrawn));
-      if (shots) await tab.screenshot({ path: `${shots}-take${k + 1}.png` }).catch(() => {});
+      // the still: God Mode open over the build, the command's ticket at Done (#8254), once the page has polled it
+      if (shots) {
+        await tab.locator(`dialog[data-god-modal][open] [data-ticket="${mail.id}"][data-status="done"]`).waitFor({ timeout: 15_000 }).catch(() => log('the ticket did not show Done in 15 s'));
+        await tab.screenshot({ path: `${shots}-take${k + 1}.png` }).catch(() => {});
+      }
       // the world as it was before the take, so each take builds on the same ground
       // (a build left standing would be in the next take's picture, and would pass for its own)
       let restored = true;
