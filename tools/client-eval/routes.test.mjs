@@ -6,7 +6,7 @@ const BENCH = 'w-5730', CUP = 'w-10649', BEA = 'b-2';
 // Shapes as the pinned client (0.6.27) answers them on a local Eden.
 const reading = ({ seat = BENCH, held = [], findDoing = `sitting on bench-2`, by = 'Bea', cupParent = BEA, back = '0.7 m' } = {}) => ({
   observer: 'Ada',
-  own: { age: 700, place: { name: 'fire-circle' }, seat: seat ? { id: seat, name: 'bench-2' } : undefined, holding: held.length ? held : 'nothing', souls_near: [`Ada (${back})`] },
+  own: { age: 700, room: { name: 'ground 1' }, place: { name: 'fire-circle' }, seat: seat ? { id: seat, name: 'bench-2' } : undefined, holding: held.length ? held : 'nothing', souls_near: [`Ada (${back})`] },
   found: { age: 900, found: [{ id: BEA, name: 'Bea', kind: 'souls:body', parent: seat ?? 'w-1', in: 'bench-2, fire-circle, lawn', metres: 1, doing: findDoing }] },
   obs: { age: 800, souls_near: ['Bea (0.7 m)', 'Cal (21 m)'] },
   inspected: {
@@ -49,6 +49,11 @@ test('compare: each disagreement is caught', () => {
   assert.deepEqual(off(reading({ held, cupParent: 'w-8623', findDoing: 'sitting on bench-2 and holding cup' })), ['holding own~inspect']);
   assert.deepEqual(off(reading({ held: [{ id: CUP, name: 'The Breakfast Book' }], findDoing: 'sitting on bench-2 and holding cup' })), ['holding own~find', 'name own~inspect'], 'a held thing called by its title in one route and its name in another');
   assert.deepEqual(off(reading({ held })), ['holding own~find']);
+  const indoors = reading();
+  indoors.own.room = { name: 'Classroom' }; indoors.own.place = { name: 'meadow' }; indoors.found.found[0].in = 'chair-3, Classroom, school';
+  assert.deepEqual(off(indoors), [], 'find names the room, look the meadow the building stands in');
+  indoors.found.found[0].in = 'chair-3, Hall, school';
+  assert.deepEqual(off(indoors), ['place own~find']);
   assert.deepEqual(off({ observer: 'Ada', own: {}, found: { found: [] }, obs: {} }), ['found find']);
 });
 

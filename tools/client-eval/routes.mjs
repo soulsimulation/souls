@@ -14,7 +14,7 @@
 //   seat      own vs find, own vs inspect   the seat X is in (or none)
 //   holding   own vs find, own vs inspect   the things X holds (by name with find, by the holder's id with inspect)
 //   name      own vs inspect                what a held thing is called
-//   place     own vs find                   X's own place is among the places `find` puts it in
+//   place     own vs find                   X's own room or named place is among those `find` puts it in
 //   metres    find vs look                  O's distance to X, by O's find and by O's look (rounding allowed)
 //   between   look vs own                   O's distance to X by O's look, and X's to O by X's look
 //
@@ -107,10 +107,12 @@ export function compare(name, r) {
     push('holding', 'own~inspect', row.id, a.parent ?? null);
     push('name', 'own~inspect', heldNames.get(id) ?? null, a.name ?? null);
   }
-  const place = r.own?.place?.name;
-  if (place) {
-    const ins = String(row.in ?? '').split(/,\s*/);
-    push('place', 'own~find', place, ins.includes(place) ? place : row.in ?? null);
+  // `look` gives the room and the named place by outline; `find` the first three that hold the body (a seat, a room, a
+  // building). They agree when `find` names either.
+  const where = [r.own?.room?.name, r.own?.place?.name].filter(Boolean);
+  if (where.length) {
+    const ins = String(row.in ?? '').split(/,\s*/), hit = where.find((w) => ins.includes(w));
+    push('place', 'own~find', where.join(' / '), hit ? where.join(' / ') : row.in ?? null);
   }
   const looked = nearOf(r.obs).get(name);
   if (looked != null && row.metres != null) push('metres', 'find~look', Number(row.metres), looked, sameMetres(Number(row.metres), looked));
