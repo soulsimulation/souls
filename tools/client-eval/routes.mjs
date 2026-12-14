@@ -15,13 +15,17 @@
 //   seat      own vs find, own vs inspect   the seat X is in (or none)
 //   holding   own vs find, own vs inspect   the things X holds (by name with find, by the holder's id with inspect)
 //   name      own vs inspect                what a held thing is called
-//   place     own vs find                   X's own room or named place is among those `find` puts it in
-//   metres    find vs look                  O's distance to X, by O's find and by O's look (rounding allowed)
+//   room      own vs find                   indoors: X's room is among the places `find` puts it in
+//   place     own vs find                   outdoors: X's named place is among them
+//   metres    find vs look                  O's distance to X, by O's find and by O's look (within their rounding)
 //   between   look vs own                   O's distance to X by O's look, and X's to O by X's look
 //
-// A fact the routes disagree on is read again after the oldest copy's stated `age` (and a second more). One that
-// still disagrees is a defect (`lasting`); one that agrees then was a copy catching up (`settled`). The share that
-// agrees is S8.
+// Every route answers from a client's own copy of the world; none reads the world itself. What agrees is two clients'
+// copies and the views each gives of them, read while the Souls stand still. A route that does not answer is a `read`
+// row that disagrees. A fact the routes disagree on is read again after the oldest copy's stated `age` (and a second
+// more); one that still disagrees is a defect (`lasting`), one that agrees then was a copy catching up (`settled`). A
+// fact where both routes say nothing (no seat, empty hands) is listed but not counted. The share that agrees is S8.
+// The run fails (exit 1) on a lasting disagreement not already filed; filed ones (`known`) are listed.
 //
 //   node tools/client-eval/routes.mjs run --dir .local/<fresh> [--template worlds/templates/eden-2026.json]
 //     [--seats 8] [--minutes 10] [--every 10] [--out <table.json>] [--md <table.md>]
@@ -51,9 +55,12 @@ export function nearOf(look) {
   return m;
 }
 
-/** Two distances agree when they differ by at most the rounding the routes print with (0.6 m, or a tenth). */
-export const sameMetres = (a, b) => Math.abs(a - b) <= Math.max(0.6, 0.1 * Math.max(a, b));
-
+/** The step a distance is printed to: a decimal (`0.7`) is to the tenth, a whole number (`21`) to the metre. */
+const stepOf = (m) => (Number.isInteger(Number(m)) ? 1 : 0.1);
+/** Two printed distances agree when they differ by no more than their rounding: half of each one's step (and 5 cm
+ *  for the motion of a body standing still). `0.7` against `1` passes (0.3 within 0.55); `0.7` against `1.3` does not
+ *  (0.6 against 0.15); `21` against `23` does not (2 against 1.05). */
+export const sameMetres = (a, b) => Math.abs(a - b) <= (stepOf(a) + stepOf(b)) / 2 + 0.05;
 /** The Soul's own body among `find`'s rows: kind `souls:body`, its exact name. */
 export const bodyRow = (found, name) => (found?.found ?? []).find((r) => r?.kind === 'souls:body' && r.name === name) ?? null;
 
@@ -78,47 +85,61 @@ export function inspectOccupants(a) {
 
 const sorted = (xs) => [...xs].sort();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const nothing = (v) => v == null || (Array.isArray(v) && !v.length);
+/** An answer the client gave: `cli` never throws, it answers {ok: false, …} or {hang: true}. → null, or why not */
+export const failed = (a) => (a?.hang ? 'hang' : !a || a.ok === false ? a?.code ?? 'no answer' : null);
+/** An own `look` that is indoors: its room is a room, not the open ground. */
+const indoors = (look) => !!look?.room?.name && !/ground$/.test(String(look.room.kind ?? ''));
 
 /**
  * The facts two routes both state about Soul `name`, from one reading `r`:
  *   {own: X's look, found: O's find X, obs: O's look, observer: O's name, inspected: {id: inspect answer}}
- * → [{fact, routes, agree, said: [a, b], age}]
+ * → [{fact, routes, on, agree, empty, known, said: [a, b], age}]
+ * `on` is the thing a fact is about (a seat's or a held thing's id), so a second read matches the same fact. `empty`:
+ * both routes say nothing (no seat, empty hands); the share is counted without them. `known`: the disagreement is one
+ * already filed (#8198: a held thing named by its title in its holder's `look`, by its row name in `find` and `inspect`).
+ * A route that did not answer is a `read` row that disagrees, never a fact that agrees by saying nothing.
  */
 export function compare(name, r) {
   const out = [];
-  const row = bodyRow(r.found, name);
   const age = Math.max(Number(r.own?.age ?? 0), Number(r.found?.age ?? 0), Number(r.obs?.age ?? 0),
     ...Object.values(r.inspected ?? {}).map((a) => Number(a?.age ?? 0)));
-  const push = (fact, routes, a, b, agree = same(a, b)) => out.push({ fact, routes, agree, said: [a, b], age });
-  if (!row) { push('found', 'find', name, null, false); return out; }
+  const push = (fact, routes, a, b, { agree = same(a, b), on = null, known = null } = {}) =>
+    out.push({ fact, routes, on, agree, ...(agree && nothing(a) && nothing(b) ? { empty: true } : {}), ...(!agree && known ? { known } : {}), said: [a, b], age });
+  const down = [['own', r.own], ['find', r.found], ['look', r.obs]].filter(([, a]) => failed(a));
+  for (const [route, a] of down) push('read', route, 'an answer', failed(a), { agree: false });
+  if (down.length) return out;
+  const row = bodyRow(r.found, name);
+  if (!row) { push('found', 'find', name, null, { agree: false }); return out; }
   const says = findSays(row);
-  const ownSeat = r.own?.seat?.id ?? null;
+  const ownSeat = r.own.seat?.id ?? null;
   push('seat', 'own~find', ownSeat, says.seat);
   for (const id of new Set([ownSeat, says.seat].filter(Boolean))) {
     const a = r.inspected?.[id];
-    if (!a || a.ok === false) { push('seat', 'own~inspect', id === ownSeat ? name : null, a?.code ?? 'no answer', false); continue; }
-    push('seat', 'own~inspect', id === ownSeat ? name : null, inspectOccupants(a).includes(name) ? name : null);
+    if (failed(a)) { push('read', 'inspect', id, failed(a), { agree: false, on: id }); continue; }
+    push('seat', 'own~inspect', id === ownSeat ? name : null, inspectOccupants(a).includes(name) ? name : null, { on: id });
   }
-  const ownHeld = Array.isArray(r.own?.holding) ? r.own.holding : [];
-  push('holding', 'own~find', sorted(ownHeld.map((h) => h.name)), says.holding);
-  const heldNames = new Map(ownHeld.map((h) => [h.id, h.name]));
-  for (const id of heldIds(ownHeld)) {
-    const a = r.inspected?.[id];
-    if (!a || a.ok === false) { push('holding', 'own~inspect', row.id, a?.code ?? 'no answer', false); continue; }
-    push('holding', 'own~inspect', row.id, a.parent ?? null);
-    push('name', 'own~inspect', heldNames.get(id) ?? null, a.name ?? null);
+  const ownHeld = Array.isArray(r.own.holding) ? r.own.holding : [];
+  const rowNames = [];
+  for (const h of ownHeld) {
+    const a = r.inspected?.[h.id];
+    if (failed(a)) { push('read', 'inspect', h.id, failed(a), { agree: false, on: h.id }); continue; }
+    rowNames.push(a.name);
+    push('holding', 'own~inspect', row.id, a.parent ?? null, { on: h.id });
+    push('name', 'own~inspect', h.name ?? null, a.name ?? null, { on: h.id, known: a.parent === row.id ? '#8198' : null });
   }
-  // `look` gives the room and the named place by outline; `find` the first three that hold the body (a seat, a room, a
-  // building). They agree when `find` names either.
-  const where = [r.own?.room?.name, r.own?.place?.name].filter(Boolean);
-  if (where.length) {
-    const ins = String(row.in ?? '').split(/,\s*/), hit = where.find((w) => ins.includes(w));
-    push('place', 'own~find', where.join(' / '), hit ? where.join(' / ') : row.in ?? null);
-  }
+  // find names held things by their row names: when inspect's row names agree with find, only the title differs (#8198)
+  push('holding', 'own~find', sorted(ownHeld.map((h) => h.name)), says.holding, { known: same(sorted(rowNames), says.holding) ? '#8198' : null });
+  // `look` gives the room and the named place by outline; `find` the first three that hold the body (a seat, a room,
+  // a building). Indoors the room is compared; outdoors the named place. (Indoors `look`'s place is the outdoor area
+  // the building stands in, deeper than `find`'s three: no second route states it.)
+  const ins = String(row.in ?? '').split(/,\s*/);
+  if (indoors(r.own)) push('room', 'own~find', r.own.room.name, ins.includes(r.own.room.name) ? r.own.room.name : row.in ?? null);
+  else if (r.own.place?.name) push('place', 'own~find', r.own.place.name, ins.includes(r.own.place.name) ? r.own.place.name : row.in ?? null);
   const looked = nearOf(r.obs).get(name);
-  if (looked != null && row.metres != null) push('metres', 'find~look', Number(row.metres), looked, sameMetres(Number(row.metres), looked));
+  if (looked != null && row.metres != null) push('metres', 'find~look', Number(row.metres), looked, { agree: sameMetres(Number(row.metres), looked) });
   const back = nearOf(r.own).get(r.observer);
-  if (looked != null && back != null) push('between', 'look~own', looked, back, sameMetres(looked, back));
+  if (looked != null && back != null) push('between', 'look~own', looked, back, { agree: sameMetres(looked, back) });
   return out;
 }
 
@@ -126,35 +147,39 @@ export function compare(name, r) {
 export async function read(x, o) {
   const [own, found, obs] = await Promise.all([x.cli('look'), o.cli('find', x.name), o.cli('look')]);
   const row = bodyRow(found, x.name);
-  const ids = new Set([own?.seat?.id, findSays(row).seat, ...heldIds(own?.holding)].filter(Boolean));
+  const ids = new Set([own?.seat?.id, findSays(row).seat, ...heldIds(own?.holding)].filter((id) => typeof id === 'string'));
   const inspected = {};
   for (const id of ids) inspected[id] = await o.cli('inspect', id);
   return { own, found, obs, observer: o.name, inspected };
 }
 
-/** Counts per fact and route pair, the share agreeing first time and after the age's second read, the lasting ones. */
+/** Counts per fact and route pair, over the facts some route states (not `empty`): agreeing at once, settled after the
+ *  copies' age, lasting; of the lasting, those already filed (`known`). */
 export function summary(rows) {
   const by = {};
+  const said = rows.filter((r) => !r.empty);
   for (const r of rows) {
-    const k = `${r.fact} ${r.routes}`;
-    const b = (by[k] ??= { facts: 0, agree: 0, settled: 0, lasting: 0 });
+    const b = (by[`${r.fact} ${r.routes}`] ??= { facts: 0, empty: 0, agree: 0, settled: 0, lasting: 0, known: 0 });
+    if (r.empty) { b.empty++; continue; }
     b.facts++;
-    if (r.agree) b.agree++; else if (r.lasting) b.lasting++; else b.settled++;
+    if (r.agree) b.agree++; else if (!r.lasting) b.settled++; else { b.lasting++; if (r.known) b.known++; }
   }
-  const facts = rows.length, agree = rows.filter((r) => r.agree).length, lasting = rows.filter((r) => !r.agree && r.lasting).length;
+  const facts = said.length, agree = said.filter((r) => r.agree).length;
+  const lasting = said.filter((r) => !r.agree && r.lasting).length, known = said.filter((r) => !r.agree && r.lasting && r.known).length;
   const pct = (n) => (facts ? Math.round((1000 * n) / facts) / 10 : null);
-  return { facts, agree, agreePct: pct(agree), settled: facts - agree - lasting, lasting, agreeAfterAgePct: pct(facts - lasting), by };
+  return { facts, empty: rows.length - facts, agree, agreePct: pct(agree), settled: facts - agree - lasting, agreeAfterAgePct: pct(facts - lasting),
+    lasting, known, unknown: lasting - known, by };
 }
 
 export function markdown(rows, s = summary(rows)) {
-  const lines = [`| fact | routes | facts | agree | settled within the copy's age | lasting (defect) |`, '|---|---|---|---|---|---|'];
+  const lines = ['| fact | routes | stated | agree | settled within the copies\' age | lasting | of which filed | both said nothing (not counted) |', '|---|---|---|---|---|---|---|---|'];
   for (const [k, b] of Object.entries(s.by).sort()) {
     const [fact, routes] = k.split(' ');
-    lines.push(`| ${fact} | ${routes} | ${b.facts} | ${b.agree} | ${b.settled} | ${b.lasting} |`);
+    lines.push(`| ${fact} | ${routes} | ${b.facts} | ${b.agree} | ${b.settled} | ${b.lasting} | ${b.known} | ${b.empty} |`);
   }
-  lines.push(`| **all** | | **${s.facts}** | **${s.agree} (${s.agreePct} %)** | ${s.settled} | **${s.lasting}** |`);
+  lines.push(`| **all** | | **${s.facts}** | **${s.agree} (${s.agreePct} %)** | ${s.settled} | **${s.lasting}** | ${s.known} | ${s.empty} |`);
   const ex = new Map();
-  for (const r of rows.filter((r) => !r.agree && r.lasting)) { const k = `${r.fact} ${r.routes}`; if (!ex.has(k)) ex.set(k, r); }
+  for (const r of rows.filter((r) => !r.agree && r.lasting)) { const k = `${r.fact} ${r.routes}${r.known ? ` (${r.known})` : ''}`; if (!ex.has(k)) ex.set(k, r); }
   if (ex.size) {
     lines.push('', 'A lasting disagreement of each sort, as first seen:', '');
     for (const [k, r] of ex) lines.push(`- ${k}, ${r.soul} read by ${r.observer}: ${JSON.stringify(r.said[0])} against ${JSON.stringify(r.said[1])} (the copies' age ${r.age} ms)`);
@@ -196,6 +221,7 @@ async function placesFor(seat, log) {
   const seats = [...await ids('bench', 'sit'), ...await ids('chair', 'sit')];
   const things = [...await ids('cup', 'take'), ...await ids('book', 'take'), ...await ids('apple', 'take')];
   log(`${seats.length} seats and ${things.length} things to take`);
+  if (!seats.length || !things.length) throw new Error(`the world offered ${seats.length} seats and ${things.length} things to take near the first Soul: nothing to read`);
   return { seats, things };
 }
 
@@ -204,6 +230,7 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 8, minutes
   const { served } = await import(pathToFileURL(join(REPO_ROOT, 'v2/client/pin.mjs')).href);
   dir = resolve(dir);
   mkdirSync(dir, { recursive: true });
+  if (nSeats < 2 || nSeats > NAMES.length) throw new Error(`--seats: 2 to ${NAMES.length}`);
   const t0 = Date.now();
   const clientDir = join(dir, 'client');
   await served({ out: clientDir });
@@ -258,7 +285,7 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 8, minutes
           for (const f of facts) {
             const r = { sample: n, at_s: at, soul: x.name, observer: o.name, ...f };
             if (!f.agree) {
-              const later = again.find((g) => g.fact === f.fact && g.routes === f.routes);
+              const later = again.find((g) => g.fact === f.fact && g.routes === f.routes && g.on === f.on && (g.fact !== 'read' || g.said[0] === f.said[0]));
               r.lasting = !later || !later.agree;
               r.later = later?.said ?? null;
             }
@@ -267,7 +294,7 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 8, minutes
           }
         }));
         const s = summary(rows);
-        log(`reading ${n} at ${at} s (${pairs.length} Souls still): ${s.facts} facts, ${s.agreePct} % agree, ${s.lasting} lasting`);
+        log(`reading ${n} at ${at} s (${pairs.length} Souls still): ${s.facts} facts stated, ${s.agreePct} % agree, ${s.lasting} lasting (${s.known} filed)`);
         hold = false;
       }
     })();
@@ -291,11 +318,12 @@ if (isMain(import.meta.url)) {
       minutes: Number(opt('minutes') ?? 10), every: Number(opt('every') ?? 10), progress: (r) => appendFileSync(rowsFile, JSON.stringify(r) + '\n') });
     console.log(markdown(rows, s));
     console.log(`ran in ${Math.round(ms / 1000)} s`);
-    const commit = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
+    const commit = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
     const client = JSON.parse(readFileSync(join(REPO_ROOT, 'v2/client/release.json'), 'utf8')).version;
     if (opt('out')) writeFileSync(opt('out'), JSON.stringify({ schema: 'souls-routes/1', commit, date: new Date().toISOString().slice(0, 10), template: opt('template') ?? TEMPLATE, client, ran_s: Math.round(ms / 1000), summary: s, rows }, null, 2) + '\n');
     if (opt('md')) writeFileSync(opt('md'), markdown(rows, s));
-    process.exit(s.lasting ? 1 : 0);
+    // a disagreement already filed (#8198) is reported, not failed on: the run fails on a new one
+    process.exit(s.unknown ? 1 : 0);
   } else {
     console.error('usage: routes.mjs run --dir .local/<fresh> [--template <t>] [--seats 8] [--minutes 10] [--every 10] [--out t.json] [--md t.md]');
     process.exit(2);
