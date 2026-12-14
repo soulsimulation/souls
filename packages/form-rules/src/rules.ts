@@ -397,13 +397,15 @@ export function decide(input: Input): Verdict {
       // convention), never one a link's end does (lock the owner's own door), and with none the refusal says `already`.
       // One that takes arguments does something particular (a move from a square), never already done. Nor is a form the
       // world starts, nor one whose need another role's act brings back (the other side's move gives the turn): its
-      // effects hold only until then, so the actor waits, it is not done.
+      // effects hold only until then, so the actor waits, it is not done. Only such an act that could run now counts (its
+      // own needs here hold): a fetch at one's own end of a disc already there is done, whatever the other ends could do
+      // from another state.
       const scalar = (v: unknown) => v === null || typeof v !== 'object';
       const effects = form.effects ?? [];
       const othersTurn = typeof role === 'string' && sorted(entry.forms).some((name) => {
         const g = entry.forms![name];
         const by = g.who && typeof g.who === 'object' ? (g.who as { link?: unknown }).link : undefined;
-        return name !== act.form && g.starts === 'act' && typeof by === 'string' && by !== role && (g.effects ?? []).some(setMeets(true));
+        return name !== act.form && g.starts === 'act' && typeof by === 'string' && by !== role && fixReady(g) && (g.effects ?? []).some(setMeets(true));
       });
       const already = form.starts === 'act' && !othersTurn && !sorted(form.takes).length && effects.some((e) => e.change === 'set' && e.field === field) && effects.every((e) => {
         if (e.change === 'link' && e.from === 'actor') return isEnd(e.link) === true;
@@ -602,6 +604,8 @@ export function decide(input: Input): Verdict {
         if (Array.isArray(ends) && ends.includes(state.actor)) on.push(id);
       }
       if (on.length < def.most_per) return { ok: true };
+      // A relink to any end, not only the actor's, keeps the unlink from counting: the cautious choice, since where the
+      // link goes is not known here.
       const fix = on.includes(act.this) ? formFix((e, f, k) => e.change === 'unlink' && e.link === type && !relinks(f, k) && (e.from !== 'actor' || (!has(e, 'to') && on.length - 1 < (def.most_per as number)))) : null;
       return { ok: false, no: { verdict: 'no', reason: 'already_linked', need: i, detail: { link: type, most_per: def.most_per, on }, fix, read } };
     },
