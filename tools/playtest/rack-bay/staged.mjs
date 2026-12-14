@@ -105,7 +105,7 @@ export function testOwner(site, name = 'Ada') {
   const post = async (path, body = {}) => {
     const launcher = path.startsWith('/__sim/');
     const r = await fetch(new URL(path, site), { method: 'POST', headers: { 'content-type': 'application/json', ...(launcher ? { authorization: `Bearer dev:${name}` } : {}) },
-      body: JSON.stringify(launcher ? body : { ...body, test_person: name, name }) });
+      body: JSON.stringify(launcher ? body : { ...body, test_person: name, ...(path === '/v1/pair/approve' ? {} : { name }) }) });
     return { status: r.status, body: await r.json().catch(() => ({})) };
   };
   return { post, owned: async () => (await post('/v1/account/view-token')).body.owned, close: async () => {} };
