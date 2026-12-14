@@ -77,6 +77,15 @@ export function instrumentOf(kind: string | undefined): string | null {
   return null;
 }
 
+/** #8132: what a body playing a game holds while its `play_card` move runs at a thing of `kind`: a fan of cards at a
+ *  thing whose kind has cards (the card table), else null. A listed stand-in (as #8129's second point is): the world
+ *  holds no cards in the player's hand; the page draws them from the world's facts, the move that runs and the seat
+ *  it is made from. The world holding a real hand is a follow-up. */
+export function gameKitOf(kind: string | undefined): string | null {
+  if (!kind) return null;
+  return /card/.test(kind.split('@')[0].split(':').pop()!.toLowerCase()) ? 'cards' : null;
+}
+
 /** A change of what a body holds: world time (µs) and the prop, null when its hands are empty again. */
 export type Held = { at: number; prop: string | null };
 
