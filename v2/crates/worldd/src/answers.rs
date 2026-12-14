@@ -1722,6 +1722,9 @@ struct Open {
     intent: Value,
     waiters: Vec<Reply>,
     stamps: Stamps,
+    /// #8271: a creator's edit marked check only (`edit::wire::CHECK`): checked and judged as an edit is, answered
+    /// as its commit would answer it, and nothing written: no part, no history, no input record and no log row.
+    check: bool,
 }
 
 /// An answer to send once its tick is on the disk: to whom, its frame as logged, and its stamps (O4).
@@ -2906,6 +2909,29 @@ impl Clock {
         self.replies.push((waiters, frame, stamps));
     }
 
+    /// [`Clock::answered`], or with `check` (a check-only edit, #8271) to its asker alone: no log row and no kept
+    /// answer, so the log, a restart from it and a checkpoint stand as if it was never sent (a repeat is checked
+    /// again).
+    fn answered_as(
+        &mut self,
+        check: bool,
+        key: Vec<u8>,
+        sequence: u64,
+        id: Option<Id>,
+        intent: Option<Value>,
+        answer: &Answer,
+        (waiters, stamps): (Vec<Reply>, Stamps),
+    ) {
+        if !check {
+            return self.answered(key, sequence, id, intent, answer, (waiters, stamps));
+        }
+        if let Some(id) = id {
+            self.receipts.ended(id);
+        }
+        let frame = self.frame(answer);
+        self.replies.push((waiters, frame, stamps));
+    }
+
     /// Ends open act `id` with `answer`.
     fn end(&mut self, id: Id, answer: impl FnOnce(&Clock) -> Answer) {
         let Some(o) = self.open.remove(&id) else {
@@ -2927,7 +2953,8 @@ impl Clock {
             m.left_tick(id.counter());
         }
         let a = answer(self);
-        self.answered(
+        self.answered_as(
+            o.check,
             o.key,
             o.sequence,
             Some(id),
@@ -2977,6 +3004,9 @@ impl Clock {
             return;
         };
         let (actor, sequence) = (intent.actor, intent.sequence);
+        // #8271: a creator's edit marked check only: answered to its asker alone, refused or not ([`Clock::answered_as`]).
+        let check = intent.verb.as_str() == edit::wire::VERB
+            && edit::wire::check_only(&intent.parameters) == Ok(true);
         // Sent again while still open (a gateway's resend after a reconnect): answered once, to both.
         if let Some(id) = self.in_flight.get(&(key.clone(), sequence)) {
             if let Some(o) = self.open.get_mut(id) {
@@ -2996,7 +3026,7 @@ impl Clock {
         if let Some(soul) = self.unborn(&intent) {
             if intent.verb.as_str() == LEAVE {
                 let a = self.refusal(actor, sequence, "soul-not-embodied");
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
             }
             // A Soul its owner retired is never born again (W11b).
             if self
@@ -3005,7 +3035,7 @@ impl Clock {
                 .is_some_and(|(d, _)| d.retired.contains(&soul))
             {
                 let a = self.refusal(actor, sequence, "soul-retired");
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
             }
             // A join's look that is not one (#7565): refused by name, never dropped.
             if intent.verb.as_str() == JOIN
@@ -3013,7 +3043,7 @@ impl Clock {
                 && join_look(&intent.parameters).is_none()
             {
                 let a = self.refusal(actor, sequence, "look.malformed");
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
             }
             if let Some(l) = self.life.as_mut() {
                 let entry = l.entry;
@@ -3058,7 +3088,7 @@ impl Clock {
                 Ok(m) => members = m,
                 Err(reason) => {
                     let a = self.refusal(actor, sequence, reason);
-                    return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
                 }
             }
         }
@@ -3093,7 +3123,7 @@ impl Clock {
                 Ok(v) => v,
                 Err(reason) => {
                     let a = self.refusal(actor, sequence, reason);
-                    return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
                 }
             };
             // The edit is read from the intent as logged, so it holds the words' references, never their bytes.
@@ -3105,18 +3135,18 @@ impl Clock {
                     Ok(i) => intent = i,
                     Err(reason) => {
                         let a = self.refusal(actor, sequence, reason);
-                        return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                        return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
                     }
                 }
             }
         }
         if expired(intent.expiry, now) {
             let a = self.refusal(actor, sequence, "intent.expired");
-            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+            return self.answered_as(check, key, sequence, None, Some(value), &a, (vec![reply], stamps));
         }
         let Some(id) = Id::new(self.lineage, self.next_intent) else {
             let a = self.refusal(actor, sequence, "intent.ids-exhausted");
-            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+            return self.answered_as(check, key, sequence, None, Some(value), &a, (vec![reply], stamps));
         };
         // B16: an agent's act (never a reflex, #3764) wakes a body the wind-down holds, on this tick; the act then runs.
         if let (true, Ok(body)) = (intent.agent_act(), self.body_of(&intent))
@@ -3132,7 +3162,7 @@ impl Clock {
         {
             if unnamed {
                 let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
             }
             return self.leave(
                 soul,
@@ -3156,7 +3186,7 @@ impl Clock {
             if let Some(entry) = entry {
                 if unnamed && entry.is_ok() {
                     let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
-                    return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
                 }
                 let reason = match entry {
                     Ok(e) => {
@@ -3181,7 +3211,7 @@ impl Clock {
                     Some(r) => self.refusal(actor, sequence, r),
                 };
                 let id = matches!(a, Answer::Receipt { .. }).then_some(id);
-                return self.answered(key, sequence, id, Some(value), &a, (vec![reply], stamps));
+                return self.answered_as(check, key, sequence, id, Some(value), &a, (vec![reply], stamps));
             }
         }
         // #3705 (today's `stop`): a cancel naming an open act of the same actor ends it where the body stands, as its
@@ -3260,7 +3290,7 @@ impl Clock {
             })
         {
             let a = self.refused(actor, sequence, &r);
-            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+            return self.answered_as(check, key, sequence, None, Some(value), &a, (vec![reply], stamps));
         }
         // Standing orders are accepted once and recorded now; their later inputs and named ends are logged.
         if matches!(intent.kind(), Ok(Kind::Order)) || intent.verb.as_str() == "souls:cancel" {
@@ -3415,7 +3445,7 @@ impl Clock {
             Ok(t) => t,
             Err(reason) => {
                 let a = self.refusal(actor, sequence, reason);
-                return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+                return self.answered_as(check, key, sequence, None, Some(value), &a, (vec![reply], stamps));
             }
         };
         let form_args = if matches!(&taken, Taken::Form(a) if self.bodies.is_some() && a.spot.is_none())
@@ -3424,7 +3454,7 @@ impl Clock {
                 Ok(args) => args,
                 Err(reason) => {
                     let a = self.refusal(actor, sequence, reason);
-                    return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
                 }
             }
         } else {
@@ -3445,11 +3475,11 @@ impl Clock {
             (None, taken) => taken,
             (Some(Err(reason)), _) => {
                 let a = self.refusal(actor, sequence, reason);
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
             }
             (Some(Ok(_)), _) if self.edits.is_none() => {
                 let a = self.refusal(actor, sequence, "setdown-off");
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
             }
             (Some(Ok((thing, word, anchor))), Taken::Form(a)) => {
                 Taken::SetDown(crate::setdown::Ask {
@@ -3471,7 +3501,7 @@ impl Clock {
         };
         if unnamed {
             let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
-            return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
         let body = match &taken {
             Taken::Form(a) => a.body,
@@ -3498,16 +3528,19 @@ impl Clock {
         };
         if uses && self.private_to(&intent, actor, body) {
             let a = self.refusal(actor, sequence, "object.private");
-            return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
         self.next_intent += 1;
+        // #8271: a check-only edit leaves no input record either.
         // The recorder's input (K12): the intent by id and verb; its words, were there any, by reference only.
-        self.inputs.push(Input::Intent {
-            id,
-            soul: body,
-            verb: intent.verb.clone(),
-            words: None,
-        });
+        if !check {
+            self.inputs.push(Input::Intent {
+                id,
+                soul: body,
+                verb: intent.verb.clone(),
+                words: None,
+            });
+        }
         // A creator's edit, undo or redo is answered while its creator still waits (#6285, [`EDIT_ANSWERED_WITHIN`]).
         // A bulk edit (over the agents' frame limit, a landform) is waited for 120 s: it keeps the act's deadline.
         let edit =
@@ -3538,6 +3571,7 @@ impl Clock {
                 intent: value,
                 waiters: vec![reply],
                 stamps,
+                check,
             },
         );
         // #5373: a loaded carrier's walk that names its crew is kept until it starts, to lead the crew.
@@ -4360,7 +4394,7 @@ impl Clock {
                 keep(&mut checked);
                 continue;
             };
-            let (actor, sequence) = (o.actor, o.sequence);
+            let (actor, sequence, check) = (o.actor, o.sequence, o.check);
             if expired(o.expiry, now) {
                 keep(&mut checked);
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
@@ -4410,6 +4444,55 @@ impl Clock {
                 }
                 Ok(w) => (checked, w),
             };
+            // #8271: a check-only edit, judged by every guard below as its commit would be, and answered with what
+            // the commit would answer; nothing is written, installed or kept for an undo.
+            if check {
+                let mut checked = checked;
+                keep(&mut checked);
+                let judged = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
+                    if let Some(b) = &self.bodies {
+                        places.check(&b.slots, &b.runner.controller)?;
+                    }
+                    let current = self
+                        .bodies
+                        .as_ref()
+                        .map(|b| buildsafe::judged(souls.clone(), &buildsafe::moving(b)));
+                    let current_classes = self.bodies.as_ref().map(Bodies::classes);
+                    match (&self.bodies, &maps) {
+                        (Some(b), Some(maps)) => b.check_map_only(maps)?,
+                        (Some(_), None) => {
+                            return Err(Refused {
+                                op: None,
+                                name: "edit.map-unchecked",
+                                detail: "no walkers' map was prepared for the edit".into(),
+                            });
+                        }
+                        (None, _) => {}
+                    }
+                    sim::edit::check_guarded_classes(
+                        &self.replica,
+                        &mut reserved,
+                        &c,
+                        current.as_deref().unwrap_or(&souls),
+                        now,
+                        &self.structure,
+                        current_classes.as_ref().unwrap_or(&classes),
+                        &self.timed,
+                    )
+                });
+                self.steps.remove(&id);
+                match judged {
+                    Ok(names) => self.end(id, |_| Answer::Receipt {
+                        actor,
+                        sequence,
+                        intent: id,
+                        entries: Vec::new(),
+                        names,
+                    }),
+                    Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
+                }
+                continue;
+            }
             let committed = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
                 if let Some(b) = &self.bodies {
                     places.check(&b.slots, &b.runner.controller)?;
@@ -4673,6 +4756,7 @@ impl Clock {
                 intent: value,
                 waiters: vec![reply],
                 stamps,
+                check: false,
             },
         );
         if let Some(tx) = &self.edits
@@ -9816,6 +9900,7 @@ pub fn start<S: Storage + 'static>(
                 intent,
                 waiters: Vec::new(),
                 stamps: Stamps::default(),
+                check: false,
             },
         );
     }
@@ -13629,6 +13714,116 @@ mod tests {
             replica::ids::sha256(&b),
             "the same edits at the same ticks write the same log"
         );
+    }
+
+    /// #8271: a creator's edit marked check only is planned and judged as its edit is and answered as its commit
+    /// would answer it (a receipt naming the id it would mint, with no entries), and the log stays byte for byte as
+    /// it was: no part, no input record, no answer row. A Soul's check-only edit is refused as its edit is, and logs
+    /// nothing either. The same batch sent as an edit then commits, under its own receipt.
+    #[test]
+    fn a_check_only_edit_is_answered_as_its_commit_would_be_and_logs_nothing() {
+        use replica::edit::wire::{VERB, parameters, with_check};
+        use replica::edit::{Op, Ref, Spot};
+        use replica::pose::{Quat, Support, Vec3};
+        let store = Held::new(Vec::new());
+        let w = toggles::World::build(1, 0, 0);
+        let tree = w.replica.tree();
+        let room = tree
+            .children(tree.root())
+            .and_then(|c| c.first())
+            .and_then(|h| tree.node(*h))
+            .map(|n| n.id())
+            .expect("a room");
+        let kinds = toggles::kinds();
+        let item = kinds
+            .keys()
+            .find(|k| k.starts_with("souls:item@"))
+            .map(|k| Name::new(k).unwrap())
+            .unwrap();
+        let creator = Id::new(Scope([0xc8; 16]), 8271).unwrap();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.measures = false;
+        cfg.edits = Some(edit::World { creator, kinds });
+        let world = start(w.replica, toggles::rules(), store.clone(), cfg).unwrap();
+        let place = Op::Place {
+            name: 1,
+            kind: item,
+            parent: Ref::Node(room),
+            at: Spot {
+                slot: None,
+                position: Vec3::new(1_000_000, 0, 0),
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let intent = |actor: Actor, sequence: u64, check: bool| Intent {
+            actor,
+            verb: Name::new(VERB).unwrap(),
+            target: None,
+            parameters: with_check(parameters(std::slice::from_ref(&place)), check),
+            sequence,
+            basis: Version {
+                lineage: LINEAGE,
+                zone: Id::new(LINEAGE, 0).unwrap(),
+                epoch: 1,
+                sequence: 0,
+            }
+            .to_value(),
+            expiry: i64::MAX,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let run = |i: Intent, tick: i64| {
+            let rx = send(&world, &i);
+            let (done, ran) = channel();
+            world.events.send(Event::RunTo { tick, done }).unwrap();
+            ran.recv().unwrap();
+            answer(&rx)
+        };
+        let (done, ran) = channel();
+        world.events.send(Event::RunTo { tick: 1, done }).unwrap();
+        ran.recv().unwrap();
+        let before = store.bytes();
+        // Taken at one tick, judged at the next: the check's answer.
+        let checked = run(intent(Actor::Creator(creator), 1, true), 3);
+        let (kind, _, entries) = read(&checked);
+        assert_eq!(kind, 1, "a check-only edit the world would take is a receipt");
+        assert!(entries.is_empty(), "a check writes no entry");
+        let Value::Map(m) = decode(&checked).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        assert!(
+            matches!(a.get(&6), Some(Value::Map(n)) if n.contains_key(&1)),
+            "the check names the id the commit would mint: {a:?}"
+        );
+        let soul = Actor::Soul(Id::new(Scope([0xdd; 16]), 1).unwrap());
+        let refused = run(intent(soul, 1, true), 5);
+        assert_eq!(read(&refused).0, 2, "a Soul's check-only edit is refused");
+        assert_eq!(
+            read(&refused).1,
+            Value::Text(Name::new("edit.not-the-creator").unwrap())
+        );
+        assert_eq!(
+            replica::ids::sha256(&store.bytes()),
+            replica::ids::sha256(&before),
+            "a check-only edit, taken or refused, leaves the log byte for byte"
+        );
+        // The same batch as an edit: committed, under a receipt with its entries.
+        let placed = run(intent(Actor::Creator(creator), 2, false), 7);
+        let (kind, _, entries) = read(&placed);
+        assert_eq!(kind, 1, "the edit commits");
+        assert!(!entries.is_empty(), "the edit writes its entries");
+        assert_ne!(store.bytes(), before, "the edit is logged");
+        world.stop();
     }
 
     /// #3699: a creator's edit may carry words (an event's): the world keeps them in its text store for everyone and

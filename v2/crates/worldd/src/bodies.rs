@@ -832,6 +832,24 @@ impl Bodies {
         }
     }
 
+    /// #8271: what [`Self::commit_map`] checks before it installs anything, for a check-only edit: the map basis
+    /// and the rebinds it would certify.
+    pub(crate) fn check_map_only(
+        &self,
+        maps: &crate::buildsafe::PreparedMaps,
+    ) -> Result<(), replica::edit::Refused> {
+        self.check_map(maps)?;
+        self.runner
+            .controller
+            .certify_rebinds(&maps.rebinds)
+            .map(|_| ())
+            .map_err(|r| replica::edit::Refused {
+                op: None,
+                name: r.name,
+                detail: r.detail,
+            })
+    }
+
     /// Pairs the town transaction with the existing live edit write. Every input refusal leaves both unchanged.
     pub(crate) fn commit_map(
         &mut self,
