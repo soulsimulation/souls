@@ -99,8 +99,8 @@ node tools/client-eval/every-act.mjs table .local/every-act/eden.json --dir .loc
 
 `routes.mjs` checks that what a Soul reads about another Soul agrees across the routes that say it. On a local world
 (fake minds, the pinned client, the engine from the shared build) eight Souls sit, take and set down things, walk, and
-join and leave activities, by scripted commands. Every `--every` seconds they finish the act they are in and wait;
-then each Soul is read by its own `look`, by another Soul's `find <name>` and `look`, and by that Soul's `inspect` of
+join and leave activities, by scripted commands. Every `--every` seconds they stop starting acts, and each Soul that
+stands still within another `--every` seconds is read by its own `look`, by another Soul's `find <name>` and `look`, and by that Soul's `inspect` of
 every seat and held thing a route names. Each fact two routes both state (the seat, what is held and by whom, a held
 thing's name, the place, the distance between the two Souls) is compared. A disagreement is read again after the
 oldest copy's stated `age` and a second; one still there is a defect (`lasting`). The share that agrees is S8 on

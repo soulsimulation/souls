@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // What a Soul reads about another Soul, checked a second way (#8125, scorecard row S8 on #8122). On a local world of a
 // template (fake minds), eight Souls paired through the pinned client move, sit, take and set down things, and join
-// and leave activities, each by scripted commands (no model). Every `--every` seconds they all finish the act they are
-// in and wait; then, for each Soul X, a third Soul O (the next one) reads X the ways an agent can:
+// and leave activities, each by scripted commands (no model). Every `--every` seconds they stop starting acts; those
+// standing still within another `--every` seconds are read: for each such Soul X, a third Soul O (the next one, also
+// still) reads X the ways an agent can:
 //
 //   own     X's own `look`: its place, `seat`, `holding`, and the Souls near it
 //   find    O's `find <X's name>`: X's `parent`, `doing` ("sitting on …", "holding …"), `in`, `metres`
@@ -241,10 +242,12 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 8, minutes
       while (Date.now() < until) {
         await sleep(every * 1000);
         hold = true;
-        for (const t = Date.now() + 120_000; idle.size < seats.length && Date.now() < t;) await sleep(200);
-        const n = ++sample, at = Math.round((Date.now() - t0) / 1000);
-        await Promise.all(seats.map(async (x, i) => {
-          const o = seats[(i + 1) % seats.length];
+        // Souls still in an act after another `every` seconds (a long walk, a join walking to its place) sit this
+        // reading out: a Soul is read only while it and its reader stand still.
+        for (const t = Date.now() + every * 1000; idle.size < seats.length && Date.now() < t;) await sleep(200);
+        const still = new Set(idle), n = ++sample, at = Math.round((Date.now() - t0) / 1000);
+        const pairs = seats.map((x, i) => [x, seats[(i + 1) % seats.length]]).filter(([x, o]) => still.has(x.i) && still.has(o.i));
+        await Promise.all(pairs.map(async ([x, o]) => {
           const facts = compare(x.name, await read(x, o));
           const off = facts.filter((f) => !f.agree);
           let again = [];
@@ -264,7 +267,7 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 8, minutes
           }
         }));
         const s = summary(rows);
-        log(`reading ${n} at ${at} s: ${s.facts} facts, ${s.agreePct} % agree, ${s.lasting} lasting`);
+        log(`reading ${n} at ${at} s (${pairs.length} Souls still): ${s.facts} facts, ${s.agreePct} % agree, ${s.lasting} lasting`);
         hold = false;
       }
     })();
