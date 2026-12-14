@@ -562,11 +562,12 @@ jobs:
         env:
           LABEL: ${{ needs.preflight.outputs.label }}
         run: |
-          # Only result files that pass the publication check; ship.log and every raw log stay on the runner.
+          # Only result files that pass the publication check; ship.log and every other raw log stay on the runner.
+          # #8222: the CDN walk's log and JSON too (public page loads, no credentials), so a failed page can be read here
           out="$RUNNER_TEMP/ship/$LABEL" pub="$RUNNER_TEMP/public"; mkdir -p "$pub"
           # the probe's bar alone (counts, page paths, build ids), so a probe failure can be read from the artifact
           [ ! -f "$out/probe/report.json" ] || node -e 'const fs=require("fs");fs.writeFileSync(process.argv[2],JSON.stringify(JSON.parse(fs.readFileSync(process.argv[1])).bar,null,1)+"\n")' "$out/probe/report.json" "$out/probe-bar.json" || true
-          for f in STEPS.txt POSTLIVE.txt ship-result.json probe-bar.json walks-check.txt poster-check.txt stall-check.txt; do
+          for f in STEPS.txt POSTLIVE.txt ship-result.json probe-bar.json walks-check.txt poster-check.txt stall-check.txt cdn-walk.log cdn-walk/cdn-walk.json; do
             [ -f "$out/$f" ] || continue
             if node tools/proof/publication.mjs "$out/$f" > /dev/null 2>&1; then cp "$out/$f" "$pub/"; else echo "kept private: $f (publication check)"; fi
           done
