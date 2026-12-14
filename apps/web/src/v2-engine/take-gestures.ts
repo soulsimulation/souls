@@ -31,7 +31,9 @@ export const LOOP_HOLD = 700_000;
  *  activity id (null for a hold); the body it is aimed at, if any, and (0.134 B1's aimed moves) where its target stood
  *  when it began, world x and z in mm; whether it holds that body's hand. */
 /** The existing humanoid resource names, with the move’s authoritative phase times in world µs. */
-export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; end: number; cut?: number; current?: boolean };
+/** #8129: a move with a phase between its contact and its last (a slide, a turn, a tug) gives its press a `second` point:
+ *  the hand stays on the thing and reaches the second point at that phase's end, then lowers over the last phase. */
+export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean };
 export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle };
 
 export const isConsume = (name: string): boolean => name.slice(name.indexOf(':') + 1).split('@')[0] === 'consume';
@@ -116,12 +118,15 @@ export function gestureFrom(move: { name: string; start: number; ends: readonly 
   const end = activity && LOOPS.has(activity) ? last + LOOP_HOLD : last;
   const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
   const press: FormPress | undefined = activity === 'operate' && hands.length === 1 && move.ends.length >= 2 && move.ends[0] > move.start && last > move.ends[0]
-    ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', start: move.start, contact: move.ends[0], end: last } : undefined;
+    ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', start: move.start, contact: move.ends[0], ...(secondOf(move.ends) ? { second: secondOf(move.ends) } : {}), end: last } : undefined;
   const point: Gesture['point'] = activity === 'point' && hands.length === 1 && move.target && toward?.every(Number.isFinite)
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', ends: [...move.ends], ...(move.contact ? { contact: move.contact } : {}) } : undefined;
   const hand = hands.length === 1 ? hands[0] === 'souls:hand-left' ? 'left' : 'right' : undefined;
   return { ...(press ? { press } : {}), ...(point ? { point } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
 }
+
+/** The end of the phase before a move's last, when it has one after its contact (its ends are [contact, …, second, end]). */
+const secondOf = (ends: readonly number[]): number | undefined => ends.length >= 3 && ends.at(-2)! > ends[0] && ends.at(-1)! > ends.at(-2)! ? ends.at(-2) : undefined;
 
 /** Cosmetic named-target bearing only, metres/world µs. Retain the existing half-second point return. */
 export function pointAimAt(gestures: readonly Gesture[] | undefined, t: number) {

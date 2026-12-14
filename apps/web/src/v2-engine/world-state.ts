@@ -15,11 +15,12 @@
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
 import { forgetText, showText } from '../gen-mesh/kits/slide.ts';
+import { GROUND_PALETTES } from '@souls/ground';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
   tint?: [string, number][]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][];
-  texts?: Record<number, string | null> };
+  texts?: Record<number, string | null>; groundPalette?: string; tiles?: unknown };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 
 /** A content kind's state fields a look can read, by the entry's own name (`lit`, `on`, `open`, `fruit`): its field
@@ -206,10 +207,19 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
 /** The entity layer, the parts read here (WorldEntityLayer's model and diff sequence, private there, read as world-env.ts
  *  reads them). */
 type EntityLike = { id: string; def?: string; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
-export type LayerLike = { seq?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown }; resolvedDef?(ref: string): OldDef | undefined;
+export type LayerLike = { seq?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
   worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T } | null };
 export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number;
-  diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather: OldWeather } } };
+  diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string } } } };
+
+/** #8148: the open ground's palette as the layer's `state.ground.palette` names it (import-eden's field 103,
+ *  `souls:<palette>`, a creator's edit may set): one of the one list, or null for none (the layer's default). */
+export const groundPaletteOf = (n: { groundPalette?: string }): string | null => {
+  const p = n.groundPalette?.split(':').pop();
+  return p && GROUND_PALETTES.includes(p) ? p : null;
+};
+/** The open ground (a world's `*:ground`, the node holding its tiles), whose palette the page colours its ground by. */
+const isOpenGround = (n: NodeLike) => /:ground$/.test(n.kind.split('@')[0]) && n.tiles !== undefined;
 
 /** Whether the layer draws a thing at a place already: at the world's root there, to the millimetre and the milliradian. */
 const turnBetween = (a: number, b: number) => Math.abs(((a - b) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
@@ -244,7 +254,7 @@ function asDrawn(want: Record<string, boolean | number | string> | undefined, e:
  *  page's picture reaches it (light-diff-clock.ts), not seconds before the bodies around it. */
 export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyMap<string, Record<string, boolean | number | string>>, weather: OldWeather | null, at: number,
   ticks: ReadonlyMap<string, number> = new Map(), moved: ReadonlyMap<string, Placed> = new Map(), tilted: Set<string> = new Set(),
-  hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map()): WorldDiff | null {
+  hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map(), ground?: string | null): WorldDiff | null {
   const m = layer?.model, seq = layer?.seq;
   if (!m || typeof seq !== 'number') return null;
   const upserts: unknown[] = [], removes: string[] = [];
@@ -278,11 +288,18 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
     upserts.push(next);
     tick = Math.max(tick, ticks.get(id) ?? 0);
   }
-  const world = weather && !sameWeather(m.state?.weather, weather) ? { weather } : undefined;
-  if (world) tick = Math.max(tick, ticks.get('') ?? 0);
+  const sky = weather && !sameWeather(m.state?.weather, weather);
+  if (sky) tick = Math.max(tick, ticks.get('') ?? 0);
+  // #8148: the open ground's palette, once the stream has shown the ground; the layer redraws its ground when it changes
+  const floor = ground !== undefined && (m.state?.ground?.palette ?? null) !== ground;
+  if (floor) tick = Math.max(tick, ticks.get(GROUND) ?? 0);
+  const world = sky || floor ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}) } : undefined;
   if (!upserts.length && !removes.length && !world) return null;
   return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
 }
+
+/** The key of the open ground's palette in WorldState's ticks. */
+const GROUND = ':ground';
 
 /** What the v2 stream says of things' state and the weather, kept from the reader worker's messages. */
 export class WorldState {
@@ -310,6 +327,8 @@ export class WorldState {
   /** The sequence number of the last diff handed to the page: each is sent once (the layer applies the first of a seq). */
   private sent: number | null = null;
   weather: OldWeather | null = null;
+  /** #8148: the open ground's palette (null: none), once the stream has shown the open ground. */
+  ground: string | null | undefined = undefined;
 
   /** Listens to the reader worker beside the bridge (which takes its `onmessage`); returns it. */
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
@@ -332,6 +351,7 @@ export class WorldState {
       if (n.origin && n.pos && !n.origin.includes('/')) this.captured.set(n.id, n.origin);
       this.nodes.set(n.id, n);
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
+      if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
       const s = thingState(n);
       if (s) { this.things.set(n.origin, s); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
@@ -396,7 +416,7 @@ export class WorldState {
   /** The diff for the page's entity layer now, or null (see worldDiff). */
   diff(layer: LayerLike | null | undefined, at: number): WorldDiff | null {
     this.check(layer);
-    return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash);
+    return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, this.ground);
   }
 
   /** K5 (0.135): the moving frames as they stand at the time the page draws (take-parts.ts CarriedParts.frames): a
