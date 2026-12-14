@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:card_table's turn (#6485): a turn link of most 1 passed to the next player in joining order with `from: {\"next\": \"player\"}`, wrapping to the first; a player who left is not in the order. A player who leaves holding the turn passes it on (`leave` unlinks it with `to: {\"next\": \"player\"}`); the last one leaving holding it only takes it down, and the round is over. The engine runs the same rule on the story circle's shared cases (turns.json, v2/crates/sim/src/forms/links_tests.rs, from the replica's form-rules snapshot).",
+ "about": "eden:card_table's turn (#6485): a turn link of most 1 passed to the next player in joining order with `from: {\"next\": \"player\"}`, wrapping to the first; a player who left is not in the order. A player who leaves holding the turn passes it on (`leave` unlinks it with `to: {\"next\": \"player\"}`); the last one leaving holding it only takes it down, and the round is over. The engine runs the same rule on the story circle's shared cases (turns.json, v2/crates/sim/src/forms/links_tests.rs, from the replica's form-rules snapshot). A round (#8132): `deal` shuffles the pack back to 52, sets the pile to 0 and the phase to playing, clears the last winner and takes the turn; `play_card` (a move drawn holding cards) lowers the pack, raises the pile and puts the player's card on top (`top`, most 1, taken over); after four cards `play_card` is refused and the player whose card is on top takes the pile: `winner` is linked and the phase is over, with nobody holding the turn, so the next deal is open.",
  "cases": [
   {
    "name": "a1_four_play_one_card_each_in_joining_order_and_the_turn_comes_back_to_the_first",
@@ -181,6 +181,27 @@
       "verdict": "yes",
       "changes": [
        {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 52
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "phase",
+        "n": 29,
+        "to": "playing"
+       },
+       {
         "change": "link",
         "node": "t1",
         "link": "turn",
@@ -190,10 +211,36 @@
       ],
       "events": [
        {
-        "event": "eden:dealt",
+        "event": "eden:shuffled",
         "node": "t1",
         "changes": [
          0
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -217,6 +264,20 @@
         "to": 51
        },
        {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b3"
+       },
+       {
         "change": "unlink",
         "node": "t1",
         "link": "turn",
@@ -240,17 +301,36 @@
         ]
        },
        {
-        "event": "eden:turn_ended",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          1
         ]
        },
        {
-        "event": "eden:turn_passed",
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         4
         ]
        }
       ]
@@ -274,6 +354,27 @@
         "to": 50
        },
        {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 2
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b3"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
+       },
+       {
         "change": "unlink",
         "node": "t1",
         "link": "turn",
@@ -297,17 +398,38 @@
         ]
        },
        {
-        "event": "eden:turn_ended",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          1
         ]
        },
        {
-        "event": "eden:turn_passed",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         5
         ]
        }
       ]
@@ -329,6 +451,27 @@
         "field": "cards",
         "n": 28,
         "to": 49
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 3
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b4"
        },
        {
         "change": "unlink",
@@ -354,17 +497,38 @@
         ]
        },
        {
-        "event": "eden:turn_ended",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          1
         ]
        },
        {
-        "event": "eden:turn_passed",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         5
         ]
        }
       ]
@@ -386,6 +550,27 @@
         "field": "cards",
         "n": 28,
         "to": 48
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 4
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b4"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b2"
        },
        {
         "change": "unlink",
@@ -411,17 +596,38 @@
         ]
        },
        {
-        "event": "eden:turn_ended",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          1
         ]
        },
        {
-        "event": "eden:turn_passed",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         5
         ]
        }
       ]
@@ -432,7 +638,9 @@
     "t1": {
      "kind": "eden:card_table",
      "fields": {
-      "cards": 48
+      "cards": 48,
+      "pile": 4,
+      "phase": "playing"
      },
      "links": {
       "player": [
@@ -443,6 +651,9 @@
       ],
       "turn": [
        "b3"
+      ],
+      "top": [
+       "b2"
       ]
      },
      "slots": {
@@ -705,6 +916,27 @@
       "verdict": "yes",
       "changes": [
        {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 52
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "phase",
+        "n": 29,
+        "to": "playing"
+       },
+       {
         "change": "link",
         "node": "t1",
         "link": "turn",
@@ -714,10 +946,36 @@
       ],
       "events": [
        {
-        "event": "eden:dealt",
+        "event": "eden:shuffled",
         "node": "t1",
         "changes": [
          0
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -789,6 +1047,20 @@
         "to": 51
        },
        {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b3"
+       },
+       {
         "change": "unlink",
         "node": "t1",
         "link": "turn",
@@ -812,17 +1084,36 @@
         ]
        },
        {
-        "event": "eden:turn_ended",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          1
         ]
        },
        {
-        "event": "eden:turn_passed",
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         4
         ]
        }
       ]
@@ -844,6 +1135,27 @@
         "field": "cards",
         "n": 28,
         "to": 50
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 2
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b3"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
        },
        {
         "change": "unlink",
@@ -869,17 +1181,38 @@
         ]
        },
        {
-        "event": "eden:turn_ended",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          1
         ]
        },
        {
-        "event": "eden:turn_passed",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         5
         ]
        }
       ]
@@ -968,6 +1301,27 @@
         "to": 49
        },
        {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 3
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b3"
+       },
+       {
         "change": "unlink",
         "node": "t1",
         "link": "turn",
@@ -991,17 +1345,38 @@
         ]
        },
        {
-        "event": "eden:turn_ended",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          1
         ]
        },
        {
-        "event": "eden:turn_passed",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         5
         ]
        }
       ]
@@ -1025,6 +1400,27 @@
         "to": 48
        },
        {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 4
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b3"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
+       },
+       {
         "change": "unlink",
         "node": "t1",
         "link": "turn",
@@ -1048,17 +1444,38 @@
         ]
        },
        {
-        "event": "eden:turn_ended",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          1
         ]
        },
        {
-        "event": "eden:turn_passed",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         5
         ]
        }
       ]
@@ -1080,6 +1497,11 @@
    "after": {
     "t1": {
      "kind": "eden:card_table",
+     "fields": {
+      "cards": 48,
+      "pile": 4,
+      "phase": "playing"
+     },
      "links": {
       "player": [
        "b3",
@@ -1087,6 +1509,9 @@
       ],
       "turn": [
        "b3"
+      ],
+      "top": [
+       "b1"
       ]
      },
      "slots": {
@@ -1098,9 +1523,6 @@
       ],
       "west": [],
       "east": []
-     },
-     "fields": {
-      "cards": 48
      }
     }
    }
@@ -1254,6 +1676,27 @@
       "verdict": "yes",
       "changes": [
        {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 52
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "phase",
+        "n": 29,
+        "to": "playing"
+       },
+       {
         "change": "link",
         "node": "t1",
         "link": "turn",
@@ -1263,10 +1706,36 @@
       ],
       "events": [
        {
-        "event": "eden:dealt",
+        "event": "eden:shuffled",
         "node": "t1",
         "changes": [
          0
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -1452,6 +1921,27 @@
       "verdict": "yes",
       "changes": [
        {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 52
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "phase",
+        "n": 29,
+        "to": "playing"
+       },
+       {
         "change": "link",
         "node": "t1",
         "link": "turn",
@@ -1461,10 +1951,36 @@
       ],
       "events": [
        {
-        "event": "eden:dealt",
+        "event": "eden:shuffled",
         "node": "t1",
         "changes": [
          0
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -1474,6 +1990,11 @@
    "after": {
     "t1": {
      "kind": "eden:card_table",
+     "fields": {
+      "cards": 52,
+      "pile": 0,
+      "phase": "playing"
+     },
      "links": {
       "player": [
        "b2"
@@ -1578,6 +2099,27 @@
       "verdict": "yes",
       "changes": [
        {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 52
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "phase",
+        "n": 29,
+        "to": "playing"
+       },
+       {
         "change": "link",
         "node": "t1",
         "link": "turn",
@@ -1587,10 +2129,36 @@
       ],
       "events": [
        {
-        "event": "eden:dealt",
+        "event": "eden:shuffled",
         "node": "t1",
         "changes": [
          0
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -1612,6 +2180,20 @@
         "field": "cards",
         "n": 28,
         "to": 51
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b2"
        },
        {
         "change": "unlink",
@@ -1637,17 +2219,36 @@
         ]
        },
        {
-        "event": "eden:turn_ended",
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          1
         ]
        },
        {
-        "event": "eden:turn_passed",
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:played_a_card",
         "node": "t1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         4
         ]
        }
       ]
@@ -1670,7 +2271,9 @@
     "t1": {
      "kind": "eden:card_table",
      "fields": {
-      "cards": 51
+      "cards": 51,
+      "pile": 1,
+      "phase": "playing"
      },
      "links": {
       "player": [
@@ -1678,10 +2281,923 @@
       ],
       "turn": [
        "b2"
+      ],
+      "top": [
+       "b2"
       ]
      },
      "slots": {
       "west": [
+       "b2"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "a_round_of_four_the_card_on_top_takes_the_pile_and_wins_and_the_next_deal_clears_it",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "b4",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b4": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "cr1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b3"
+       },
+       {
+        "change": "reparent",
+        "node": "b3",
+        "to": {
+         "node": "t1",
+         "slot": "south"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "north"
+      }
+     },
+     "receipt": "cr2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "north"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "west"
+      }
+     },
+     "receipt": "cr3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b4"
+       },
+       {
+        "change": "reparent",
+        "node": "b4",
+        "to": {
+         "node": "t1",
+         "slot": "west"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "east"
+      }
+     },
+     "receipt": "cr4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "t1",
+         "slot": "east"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "cr5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 52
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "phase",
+        "n": 29,
+        "to": "playing"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shuffled",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "cr6",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 51
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 1
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b3"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "cr7",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 50
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 2
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b3"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b4"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         5
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b4",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "cr8",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 49
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 3
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b4"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b4"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         5
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "cr9",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 48
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 4
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b4"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b2"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:played_a_card",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:turn_ended",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       },
+       {
+        "event": "eden:turn_passed",
+        "node": "t1",
+        "changes": [
+         5
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b3",
+     "act": {
+      "this": "t1",
+      "form": "play_card"
+     },
+     "receipt": "cr10",
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 1,
+      "detail": {
+       "field": "pile",
+       "found": 4,
+       "wanted": {
+        "at_most": 3
+       }
+      }
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "take_the_pile"
+     },
+     "receipt": "cr11",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "winner",
+        "n": 4,
+        "end": "b2"
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "phase",
+        "n": 29,
+        "to": "over"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "top",
+        "n": 3,
+        "end": "b2"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:won_the_round",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:won_the_round",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:won_the_round",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:won_the_round",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "cr12",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 52
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "phase",
+        "n": 29,
+        "to": "playing"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "winner",
+        "n": 4,
+        "end": "b2"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shuffled",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "fields": {
+      "cards": 52,
+      "pile": 0,
+      "phase": "playing"
+     },
+     "links": {
+      "player": [
+       "b3",
+       "b1",
+       "b4",
+       "b2"
+      ],
+      "turn": [
+       "b1"
+      ],
+      "top": [],
+      "winner": []
+     },
+     "slots": {
+      "south": [
+       "b3"
+      ],
+      "north": [
+       "b1"
+      ],
+      "west": [
+       "b4"
+      ],
+      "east": [
        "b2"
       ]
      }

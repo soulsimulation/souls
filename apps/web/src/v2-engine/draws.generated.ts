@@ -23,6 +23,7 @@ export const DRAWS: Readonly<Record<string, Drawing>> = {
   "look": {"activity":"look","pose":"look","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "look_around": {"activity":"look-around","pose":"look-around","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "nod": {"activity":"nod","pose":"nod","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
+  "play_card": {"activity":"play-game","pose":"play-game","whole_body":false,"loop":true,"seated_ok":true,"pair":false,"hold":false},
   "play_music": {"activity":"play-music","pose":"play-music","whole_body":false,"loop":true,"seated_ok":true,"pair":false,"hold":false},
   "point": {"activity":"point","pose":"point","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "pour": {"activity":"clip:pour","clip":{"clip":"Farm_Watering","mode":"loop","body":"stand"},"whole_body":true,"loop":true,"seated_ok":false,"pair":false,"hold":false},
