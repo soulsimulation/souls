@@ -82,6 +82,7 @@ use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
 use crate::links::{
     Building, END_ON_EDGE, End, F_OPEN, Kind, Link, Open, floor_joins_on, ground_doors, shore_id,
 };
+use crate::slots::Rise;
 use replica::effects::Refusal;
 use replica::encode::Value;
 use replica::ids::Id;
@@ -91,7 +92,7 @@ use replica::tree::Tree;
 use replica::world_model::{plain, show};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// What a body has, and what a link needs: one bit each.
 pub type Mask = u8;
@@ -382,6 +383,9 @@ impl Route {
     }
 }
 
+/// The most rises' exits a map keeps ([`Map::rise_exit`]).
+const RISES_KEPT: usize = 4_096;
+
 /// The map of a world's walkable ground and links for one size class.
 #[derive(Clone)]
 pub struct Map {
@@ -406,6 +410,9 @@ pub struct Map {
     /// Each piece's part for a body with hands ([`Map::parts`]), found on first need and dropped when the map changes
     /// ([`Map::replace`], [`Map::replace_squares`]): [`Map::may_reach`] (#4072).
     hands_parts: std::sync::OnceLock<Vec<u32>>,
+    /// Whether each held place's rise asked of finds an exit on this map ([`Map::rise_exit`]), found on first need.
+    /// Shared by the maps cloned from this one, and a map that changes takes a new one, as it drops `hands_parts`.
+    rise_exits: Arc<Mutex<HashMap<(Rise, Mask), bool>>>,
 }
 
 /// What a search writes as it goes (N17b, #3255): its working state, and the lines it measured that the map had not
@@ -731,6 +738,7 @@ impl Map {
             meets_elsewhere: 0,
             scratch: Scratch::default(),
             hands_parts: std::sync::OnceLock::new(),
+            rise_exits: Arc::default(),
         };
         let mut ground_meets = Vec::new();
         // The open ground, square by square, and each piece's stretches along its square's edges.
@@ -909,6 +917,7 @@ impl Map {
         version: &dyn Fn(Id) -> u64,
     ) {
         self.hands_parts = std::sync::OnceLock::new();
+        self.rise_exits = Arc::default();
         let bs: Vec<&Building> = bs.into_iter().collect();
         for b in &bs {
             self.take_off(b.thing);
@@ -1008,6 +1017,7 @@ impl Map {
         link_of: &dyn Fn(Id) -> Option<Link>,
     ) -> Result<(), String> {
         self.hands_parts = std::sync::OnceLock::new();
+        self.rise_exits = Arc::default();
         let set: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
         let keys: Vec<(i32, i32)> = set.iter().copied().collect();
         let again = self.check_squares(ground, &keys, link_of)?;
@@ -1588,6 +1598,30 @@ impl Map {
     pub fn may_reach(&self, a: u32, b: u32) -> bool {
         let parts = self.hands_parts.get_or_init(|| self.parts(HANDS | CLIMB));
         parts.get(a as usize) == parts.get(b as usize)
+    }
+
+    /// Whether the rise `r` of a body with abilities `has` finds an exit on this map (#8000): `find`'s answer, which
+    /// must follow from the map, the rise and the abilities alone, asked once for the map as it stands. BUILDSAFE's
+    /// judge asks it of the map before each change, the town's own until the world changes: a rise with no exit there
+    /// searches every point of its bound once, not at every change judged. `find` runs with nothing locked.
+    pub(crate) fn rise_exit(&self, r: &Rise, has: Mask, find: impl FnOnce() -> bool) -> bool {
+        let key = (*r, has & ALL);
+        let kept = || {
+            self.rise_exits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        if let Some(&found) = kept().get(&key) {
+            return found;
+        }
+        let found = find();
+        let mut all = kept();
+        // A seat on something that moves asks from a new point each time: never more than this kept.
+        if all.len() >= RISES_KEPT {
+            all.clear();
+        }
+        all.insert(key, found);
+        found
     }
 
     /// Each link: its id, kind, whether a door stands in it, why it cannot be crossed if it cannot, and how many

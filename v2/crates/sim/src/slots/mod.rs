@@ -203,7 +203,7 @@ pub fn rise_search(
 /// moved by its own offset for one who stands in a place of several), its floor, how far round its stand point the rise
 /// looks ([`rise_bound`]) and whether it stands there. BUILDSAFE judges the exits of this rise on the ground after an
 /// edit ([`rise_search`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rise {
     pub thing: Id,
     pub slot: u64,

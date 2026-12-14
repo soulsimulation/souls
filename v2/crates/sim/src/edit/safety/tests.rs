@@ -1028,10 +1028,28 @@ fn a_soul_near_the_ground_but_off_it_is_judged_near_after_an_edit_far_away() {
     assert_eq!(v.iter().map(|u| u.name).collect::<Vec<_>>(), vec![BURIES]);
 }
 
+/// Where a body of the standard build held in slot 1 of `thing`, at `point` on `floor`, rises from: its stand point
+/// 0.9 m in front (+z).
+fn rise_at(thing: Id, point: Vec3, floor: Id) -> crate::slots::Rise {
+    crate::slots::Rise {
+        thing,
+        slot: 1,
+        height: 0,
+        stand: [0, 900 * MM],
+        point,
+        facing: Quat::IDENTITY,
+        floor,
+        bound: crate::slots::rise_bound(replica::kinds::sizes::Build::STANDARD),
+        stood: true,
+    }
+}
+
 /// #8000's cost, measured, not checked (run by hand: `cargo test --release -p sim --lib i8000_the_judges_cost --
 /// --ignored --nocapture`): the judge of one change (a load set down, a crew's landing: a box placed beside held
 /// places) with eight Souls held in places, four whose rises have an exit and four whose rises have none (the whole
-/// search runs, then the old rule), timed per judgement with the rises and without (the old rule alone).
+/// search runs, then the old rule). Each judgement is a new change's, on a new guard on the same town, as a world's
+/// edits are judged between two changes of its ground; the first finds the rises' exits before it and is also given
+/// alone. With the rises and without (the old rule alone).
 #[test]
 #[ignore = "a measurement, run by hand"]
 #[allow(clippy::disallowed_methods)] // it times the judge on the wall clock
@@ -1053,79 +1071,113 @@ fn i8000_the_judges_cost() {
         }
         held.push(Who {
             pose: in_slot(thing, 1),
-            rise: Some(crate::slots::Rise {
-                thing,
-                slot: 1,
-                height: 0,
-                stand: [0, 900 * MM],
-                point: at,
-                facing: Quat::IDENTITY,
-                floor: g,
-                bound: crate::slots::rise_bound(replica::kinds::sizes::Build::STANDARD),
-                stood: true,
-            }),
+            rise: Some(rise_at(thing, at, g)),
             ..standing(10 + k as u64, g, Vec3::ZERO)
         });
     }
     w.setup(setup);
     let from_tree: Vec<Who> = held.iter().map(|h| Who { rise: None, ..*h }).collect();
-    // The first two beside the places (their ground's square changes: every rise searched), the third 40 m off (the
-    // stamp pre-filter: none searched).
+    let load = solid(0, 0, 450, 450, 1_500);
+    // What is placed, where, and how many of the eight it cuts off: the last over one place's stand point, so that
+    // rise searches every point after the change too.
     let cases = [
-        (
-            "a load set down",
-            solid(0, 0, 450, 450, 1_500),
-            Vec3::new(-6 * M, 0, -7 * M),
-        ),
+        ("a load set down", load, Vec3::new(-6 * M, 0, -7 * M), 0),
         (
             "a crew's landing",
             solid(0, 0, 1_400, 60, 400),
             Vec3::new(-3 * M, 0, -7 * M),
+            0,
         ),
         (
             "a load set down 40 m off",
-            solid(0, 0, 450, 450, 1_500),
+            load,
             Vec3::new(-6 * M, 0, 30 * M),
+            0,
+        ),
+        (
+            "a load over a stand point, refused",
+            load,
+            Vec3::new(-6 * M, 0, -9_100 * MM),
+            1,
         ),
     ];
-    for (what, row, p) in cases {
+    for (what, row, p, cut) in cases {
         let change = w.new_box(on(g, p, surface(g)), &[row]).1;
-        let (_, v) = w.check(creator(), vec![change.clone()], &held);
-        assert_eq!(v, vec![], "{what}: clear of every place");
-        // The guard on the town, as the world's own edits, set-downs and landings are judged (`guard_on`).
-        let t = w.town();
         let part = w.part(creator(), vec![change]);
-        let (guard, _) =
-            check_on(&w.tree, &w.header, &part, &held, &Known::of(&t)).expect("checked");
-        let sides = guard.sides.as_ref().expect("sides");
-        let unchanged = held
-            .iter()
-            .filter(|h| h.rise.is_some_and(|r| sides.rise_unchanged(&r)))
-            .count();
-        let r = held[0].rise.expect("a rise");
-        let c = [r.point.x / 1000, (r.point.z + 900 * MM) / 1000];
-        println!(
-            "#8000 cost, {what}: {unchanged} of 8 rises' ground unchanged; stamps of the first {} -> {}",
-            sides.before.map.stamp(g, c, 400),
-            sides.after.map.stamp(g, c, 400)
-        );
+        // The guards on the town, as the world's own edits, set-downs and landings are judged (`guard_on`).
+        let t = w.town();
+        let known = Known::of(&t);
         for (how, bodies) in [("with rises", &held), ("old rule", &from_tree)] {
-            let mut us: Vec<u128> = (0..400)
+            let mut us: Vec<u128> = (0..200)
                 .map(|_| {
+                    let guard = guard_on(&w.tree, &w.header, &part, &known).expect("a guard");
                     let t = std::time::Instant::now();
-                    std::hint::black_box(guard.judge(bodies));
-                    t.elapsed().as_micros()
+                    let v = std::hint::black_box(guard.judge(bodies));
+                    let us = t.elapsed().as_micros();
+                    if bodies[0].rise.is_some() {
+                        assert_eq!(v.len(), cut, "{what}: {v:?}");
+                    }
+                    us
                 })
                 .collect();
+            let first = us[0];
             us.sort_unstable();
             println!(
-                "#8000 cost, {what}, 8 held, {how}: p50 {} us, p95 {} us, most {} us",
+                "#8000 cost, {what}, 8 held, {how}: first {first} us; p50 {} us, p95 {} us, most {} us",
                 us[us.len() / 2],
                 us[us.len() * 95 / 100],
                 us[us.len() - 1]
             );
         }
     }
+}
+
+#[test]
+fn i8000_a_rise_s_exits_before_are_found_once_on_each_map() {
+    // The town's map keeps what a rise found on it for every change judged on it, and never past a change of the
+    // ground. A held place with an exit: a crate set down clear of it is safe. Then a crate stands over its stand
+    // point (written by the world: the town installs it), and the rise has no exit before the next change, which is
+    // safe too: judged by the first map's answer it would be refused, its exit "lost" to a crate three metres off.
+    let mut w = world();
+    let g = w.ground;
+    let at = Vec3::new(-5 * M, 0, -10 * M);
+    let (stall, c) = w.new_holder(on(g, at, surface(g)));
+    w.setup(vec![c]);
+    let rise = rise_at(stall, at, g);
+    let held = Who {
+        pose: in_slot(stall, 1),
+        rise: Some(rise),
+        ..standing(1, g, Vec3::ZERO)
+    };
+    let mut t = w.town();
+    let kept = |t: &Town| {
+        t.map
+            .rise_exit(&rise, held.has, || panic!("searched again"))
+    };
+    let clear = |w: &mut W, x: i64| {
+        let p = Vec3::new(at.x + x * MM, 0, at.z + 900 * MM);
+        let c = w
+            .new_box(on(g, p, surface(g)), &[solid(0, 0, 450, 450, 1_500)])
+            .1;
+        w.part(creator(), vec![c])
+    };
+    for x in [3_000, -3_000] {
+        let p = clear(&mut w, x);
+        let (_, v) = check_on(&w.tree, &w.header, &p, &[held], &Known::of(&t)).expect("checked");
+        assert_eq!(v, vec![]);
+        assert!(kept(&t), "an exit, kept by the town's own map");
+    }
+    let over = clear(&mut w, 0);
+    let basis = t.basis();
+    let r = Town::rebuild(w.tree.frozen(), &w.header, g, &t.versions, &basis, &over)
+        .expect("the ground with the crate");
+    t.install(r, &over).expect("the crate stands");
+    w.tree.apply(&w.header, &over).expect("the crate stands");
+    w.next += over.effects.len() as u64;
+    let p = clear(&mut w, 3_000);
+    let (_, v) = check_on(&w.tree, &w.header, &p, &[held], &Known::of(&t)).expect("checked");
+    assert_eq!(v, vec![], "its place had no exit before this change");
+    assert!(!kept(&t), "found again on the changed map");
 }
 
 #[test]
@@ -1144,17 +1196,7 @@ fn i8000_a_rise_with_no_exit_before_is_judged_by_the_ground_by_its_thing() {
         )
         .1;
     w.setup(vec![c, over]);
-    let rise = crate::slots::Rise {
-        thing: stall,
-        slot: 1,
-        height: 0,
-        stand: [0, 900 * MM],
-        point: at,
-        facing: Quat::IDENTITY,
-        floor: g,
-        bound: crate::slots::rise_bound(replica::kinds::sizes::Build::STANDARD),
-        stood: true,
-    };
+    let rise = rise_at(stall, at, g);
     let held = Who {
         pose: in_slot(stall, 1),
         rise: Some(rise),
@@ -1192,17 +1234,7 @@ fn i8000_a_held_standing_place_is_judged_by_its_rises_exits() {
     let at = Vec3::new(-5 * M, 0, -10 * M);
     let (stall, c) = w.new_holder(on(g, at, surface(g)));
     w.setup(vec![c]);
-    let rise = crate::slots::Rise {
-        thing: stall,
-        slot: 1,
-        height: 0,
-        stand: [0, 900 * MM],
-        point: at,
-        facing: Quat::IDENTITY,
-        floor: g,
-        bound: crate::slots::rise_bound(replica::kinds::sizes::Build::STANDARD),
-        stood: true,
-    };
+    let rise = rise_at(stall, at, g);
     let held = Who {
         pose: in_slot(stall, 1),
         rise: Some(rise),

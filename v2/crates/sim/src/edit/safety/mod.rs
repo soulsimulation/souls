@@ -7,7 +7,8 @@
 //!   tree, cuts the ground and route map on both sides of it (N3, N4, N5) and keeps what the verdict needs. Then
 //!   [`Guard::judge`] gives the verdict for bodies as they stand: on the copy's bodies when the change is checked, and
 //!   again on the tick it commits, against the bodies as they are then, so a Soul that walked in after the check
-//!   still refuses it. Judging is lookups only (a spot on each map per body); no ground is cut on the tick.
+//!   still refuses it. Judging is lookups only (a spot on each map per body, and the points of a held place's rise:
+//!   before the change, once for each map and rise, [`crate::routes::Map`]); no ground is cut on the tick.
 //! - **Only what a change can affect** (G2b, #3488). In a zone with a town, [`guard_on`] takes the map before the
 //!   change from the town and cuts again only the squares and floors G3b's rebuild cuts again; [`guard`] cuts the
 //!   whole world on both sides and is the reference its verdicts are compared with.
@@ -149,20 +150,12 @@ impl Sides {
         rise_search(&from, r.bound, &holds).is_ok_and(|f| f.is_some())
     }
 
-    /// Whether the ground round rise `r` is the same after the change as before: its floor's stamp ([`Map::stamp`])
-    /// over its place, its stand point and its bound round it, with a box's margin, is unchanged and on the map. Then
-    /// no exit of its search, and no box on its step, can have changed, and the rise is not searched: its ground's way
-    /// out is judged as one read off the tree is. A god's edit, a load set down or a crew's landing far off a held
-    /// place costs no search for it.
-    fn rise_unchanged(&self, r: &Rise) -> bool {
-        let Ok(stand) = r.place_at().stand() else {
-            return false;
-        };
-        let off = (stand.x - r.point.x).abs().max((stand.z - r.point.z).abs());
-        let within = (off + r.bound) / 1000 + crate::ground::MARGIN;
-        let c = [stand.x.div_euclid(1000), stand.z.div_euclid(1000)];
-        let before = self.before.map.stamp(r.floor, c, within);
-        before != 0 && before == self.after.map.stamp(r.floor, c, within)
+    /// [`Sides::rise_exit`] on the map before the change, found once for each rise on that map: the town's own until the
+    /// world changes, whatever change is judged ([`Map::rise_exit`]).
+    fn rise_exit_before(&self, r: &Rise, has: Mask) -> bool {
+        self.before
+            .map
+            .rise_exit(r, has, || self.rise_exit(&self.before, r, has, false))
     }
 
     /// Whether the step from rise `r`'s place to `to` (its floor's frame) meets a box the change newly stands, by the
@@ -741,9 +734,7 @@ impl Guard {
         if let Some(slot) = frame.slot {
             // Held in a place the world's seats know: shut in when its rise had an exit before the change and has
             // none after it (#8000).
-            let rise = w
-                .rise
-                .filter(|r| !s.rise_unchanged(r) && s.rise_exit(&s.before, r, w.has, false));
+            let rise = w.rise.filter(|r| s.rise_exit_before(r, w.has));
             if let Some(r) = rise {
                 if !s.rise_exit(&s.after, &r, w.has, true) {
                     return Some(Unsafe {
