@@ -12,6 +12,7 @@ const M: i64 = 1_000_000;
 
 struct Case {
     w: Seeded,
+    socket: PathBuf,
     _process: Served,
     hand: Hand,
     actor: Actor,
@@ -65,6 +66,7 @@ impl Case {
         let ws = sign_in(&url, &tokens[0]).await;
         Self {
             w,
+            socket,
             _process: process,
             hand,
             actor,
@@ -145,7 +147,7 @@ impl Case {
         let sent = self.send(ops, false).await;
         refused_as(&sent, reason, what);
         refused_as(&checked, reason, what);
-        // A thing the batch places is named by the id its commit would mint, which is the intent's own.
+        // A thing the batch places is named by a reserved id, and the check and the edit each reserve their own.
         assert_eq!(
             minted(&checked.detail),
             minted(&sent.detail),
@@ -172,7 +174,11 @@ fn logged(w: &Seeded) -> Vec<Vec<u8>> {
             }
             let mut p = replica::effects::Part::read(&r).unwrap();
             p.rest.remove(&answers::BODIES);
-            (!p.effects.is_empty() || !p.rest.is_empty()).then(|| encode(&p.to_value()).unwrap())
+            (!p.effects.is_empty()
+                || p.rest
+                    .keys()
+                    .any(|k| *k != answers::TICK && *k != answers::STATE))
+            .then(|| encode(&p.to_value()).unwrap())
         })
         .collect()
 }
@@ -263,6 +269,29 @@ async fn a_check_only_edit_is_refused_as_the_edit_is_and_writes_nothing() {
     let placed = c.send(vec![table], false).await;
     assert_eq!(placed.kind, 1, "the table, sent: {placed:?}");
     assert!(!placed.entries.is_empty(), "the edit writes its entries");
+    // A Soul's check, from one with no body here yet: refused before the world gives it one.
+    let (before, log) = (served_copy(&c.w).0, logged(&c.w));
+    let mut unborn = Hand::new(&c.socket, &c.w, Id::new(c.hand.soul.scope(), 2).unwrap());
+    let ops = replica::edit::wire::parameters(&[c.crate_at(-44, 46, BTreeMap::new())]);
+    unborn.send_to(
+        replica::edit::wire::VERB,
+        None,
+        replica::edit::wire::with_check(ops, true),
+    );
+    let got = socket_end(&mut unborn.s);
+    refused_as(&got, "edit.not-the-creator", "a Soul's check");
+    let (after, _) = served_copy(&c.w);
+    assert_eq!(before.tree().to_state(), after.tree().to_state());
+    assert_eq!(log, logged(&c.w), "a Soul's check logs nothing");
+    // A check that carries words is refused by name: the text store would keep them.
+    let words = Value::Map(BTreeMap::from([(
+        23,
+        Value::Text(Name::new("hello").unwrap()),
+    )]));
+    let said = c.crate_at(-44, 46, BTreeMap::from([(200, words)]));
+    let got = c.send(vec![said], true).await;
+    refused_as(&got, "edit.check-has-words", "a check with words");
+    assert_eq!(log, logged(&c.w), "a check with words logs nothing");
     // Through a table's top: a box 1 m tall between its legs, clear of each (one wholly under the top, as the 0.6 m
     // crate, is taken).
     let post = Value::Array(vec![Value::Array(

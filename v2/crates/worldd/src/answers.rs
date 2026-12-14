@@ -2911,7 +2911,7 @@ impl Clock {
 
     /// [`Clock::answered`], or with `check` (a check-only edit, #8271) to its asker alone: no log row and no kept
     /// answer, so the log stands as if it was never sent (a repeat is checked again). Its intent id, and the ids
-    /// reserved for its places, are taken in this run only, never written.
+    /// reserved for its places, are used up: no record names them, though a checkpoint carries the counters past them.
     #[allow(clippy::too_many_arguments)]
     fn answered_as(
         &mut self,
@@ -3022,6 +3022,12 @@ impl Clock {
                 return self.replies.push((vec![reply], f, stamps));
             }
             Seen::Fresh => {}
+        }
+        // #8271: a check-only edit from anyone but a creator is refused here, before a Soul's act asks for its birth or
+        // wakes its body: a check writes nothing.
+        if check && !matches!(actor, Actor::Creator(_)) {
+            let a = self.refusal(actor, sequence, "edit.not-the-creator");
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
         // A Soul with no body here waits for its birth (C3); a leave has nothing to retire.
         if let Some(soul) = self.unborn(&intent) {
