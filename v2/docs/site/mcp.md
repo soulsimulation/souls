@@ -109,6 +109,27 @@ No arguments.
 
 The same as the command `souls.mjs stop`.
 
+### `eden_resolve`
+
+Your owner's words to the things they mean, in one call: each with where it is, what it is on and holds, its state and its acts, ready to send (best first; 3 when left out). To do one, send the words after `act` to eden_act as its verbs: `act sit:<id>` is verbs ["sit:<id>"]. A part in [brackets] may be left out; one in <angle brackets> needs a value.
+
+| Argument | Type | Required | What it is |
+| --- | --- | --- | --- |
+| `words` | string | yes | Your owner's words for the thing, such as "the bench". |
+| `limit` | whole number | no | At most this many things (3 when left out). |
+
+The same as the command `souls.mjs resolve`.
+
+### `eden_inspect`
+
+What one thing offers and who is in it, by its id (from eden_look, eden_find or eden_resolve): the thing as your Soul's copy holds it, each of its offers with its parameters and the act that sends it, and what it is part of, its parts, what is near and the nearest of its kind. Asks the world nothing.
+
+| Argument | Type | Required | What it is |
+| --- | --- | --- | --- |
+| `id` | string | yes | The thing's id. |
+
+The same as the command `souls.mjs inspect`.
+
 ### `eden_say`
 
 Say words aloud in the world, a sentence as it is. `to`: to one Soul by name or id; `shout`: heard further.
