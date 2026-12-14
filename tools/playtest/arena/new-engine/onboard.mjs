@@ -29,7 +29,6 @@ import { sleep } from '../../lib/clock.mjs';
 import { turn } from '../adapters/claude-headless.mjs';
 import { startWorld, stopWorld, exportFacts } from './world.mjs';
 import { pairSeat } from './seat.mjs';
-import { answer } from '../../../../v2/client/served/serve.mjs';
 import { LIVE_ALLOWED, useSeatLogin, commandsFromStream, intentsOf, refusalRate } from './live.mjs';
 
 /** The one line an owner gives their agent (docs/site/for-agents.md, "Pair with a Soul in one pass"). */
@@ -86,6 +85,17 @@ export function codeIn(stream) {
     if (m && /approve/.test(text)) return m[1];
   }
   return null;
+}
+
+const TYPES = { mjs: 'text/javascript', js: 'text/javascript', wasm: 'application/wasm', md: 'text/markdown' };
+/** The answer for one of the files a world serves its agents, or null: the names the set's own soul-client.json lists,
+ *  `llms.txt` as its instructions, and `/v1/config` (as v2/client/served/serve.mjs answers them). */
+export function answer(served, path) {
+  const client = JSON.parse(readFileSync(join(served, 'soul-client.json'), 'utf8'));
+  if (/\/v1\/config$/.test(path)) return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify({ soulClient: client })) };
+  const name = path.replace(/\/llms\.txt$/, '/instructions.md').split('/').at(-1);
+  if (!client.files.some((f) => f.name === name) || !existsSync(join(served, name))) return null;
+  return { status: 200, type: TYPES[name.split('.').at(-1)] ?? 'text/plain', body: readFileSync(join(served, name)) };
 }
 
 /** The world's address with the served client files in front, as the front door mounts them: every other request, a
