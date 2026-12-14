@@ -194,7 +194,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "phase", "found": "over", "wanted": {"is": "playing"}}, "fix": null, "says": "no_round", "read": [["t1/field/29", "over"]]}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "phase", "found": "over", "wanted": {"is": "playing"}}, "fix": {"form": "deal"}, "says": "no_round", "read": [["t1/field/29", "over"]]}
     }
   ]
 }

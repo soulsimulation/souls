@@ -163,6 +163,7 @@ test('#8123: a refusal is by a stated rule only when it names a way; today\'s `t
   // a state with no form that sets it; with one (fix), a rule
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'music', found: 'happy', wanted: { is: 'silent' } }, fix: null }] }).why, 'state-no-way');
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'on', found: 0, wanted: { is: true } }, fix: { form: 'switch_on' } }] }).result, 'refused');
+  assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'locked', found: false, wanted: { is: true }, already: true }, fix: null }] }).result, 'refused');
   // out of reach with no place to stand; a body's short id or a raw need with no way
   assert.equal(refused('out-of-reach', 'souls:press: 1721 mm to logs of fire (a-1), reach 600 mm', { act: 'add_fuel:a-1' }).why, 'reach-no-way');
   assert.equal(refused('not-permitted', 'who may: its player, a2:0', { act: 'play_primo:a-1' }).why, 'raw-words');

@@ -1,0 +1,2042 @@
+{
+  "format": "souls-form-cases/1",
+  "about": "eden:humanoid, the body itself (#8248): each of its own forms with every need met, and each need unmet in turn: a posture the form needs (bow, jump, dance and the workouts need standing; stand, sit_down, kneel, lie_down need not already being so) and empty hands (dance and the workouts). A lamp post stands for what a form faces or touches, a bench for a place to sit, kneel, lie or lean, a cup for a held thing.",
+  "cases": [
+    {
+      "name": "body_wave_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "wave",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_wave_at_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "wave_at",
+        "args": {
+          "toward": "lamp1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_bow_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "bow",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_bow_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "bow",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_bow_to_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "bow_to",
+        "args": {
+          "toward": "lamp1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_bow_to_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "bow_to",
+        "args": {
+          "toward": "lamp1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_clap_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "clap",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_cheer_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "cheer",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_toast_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "toast",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_shrug_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "shrug",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_nod_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "nod",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_nod_at_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "nod_at",
+        "args": {
+          "toward": "lamp1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_shake_head_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "shake_head",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_shake_head_at_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "shake_head_at",
+        "args": {
+          "toward": "lamp1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_stretch_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "stretch",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_jump_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "jump",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_jump_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "jump",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_dance_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "dance",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_dance_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "dance",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_dance_need_1_hand_unmet",
+      "act": {
+        "this": "b1",
+        "form": "dance",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": "cup1"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "hand_not_empty",
+        "need": 1
+      }
+    },
+    {
+      "name": "body_slump_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "slump",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_look_around_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "look_around",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_stand_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "stand",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_stand_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "stand",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "stand"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_sit_down_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "sit_down",
+        "args": {
+          "spot": "bench1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_sit_down_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "sit_down",
+        "args": {
+          "spot": "bench1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_kneel_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "kneel",
+        "args": {
+          "spot": "bench1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_kneel_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "kneel",
+        "args": {
+          "spot": "bench1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "kneel"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_lie_down_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "lie_down",
+        "args": {
+          "spot": "bench1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_lie_down_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "lie_down",
+        "args": {
+          "spot": "bench1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "lie"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_touch_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "touch",
+        "args": {
+          "target": "lamp1"
+        }
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_jumping_jacks_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "jumping_jacks",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_jumping_jacks_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "jumping_jacks",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_jumping_jacks_need_1_hand_unmet",
+      "act": {
+        "this": "b1",
+        "form": "jumping_jacks",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": "cup1"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "hand_not_empty",
+        "need": 1
+      }
+    },
+    {
+      "name": "body_yoga_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "yoga",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_yoga_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "yoga",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_push_ups_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "push_ups",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_push_ups_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "push_ups",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_push_ups_need_1_hand_unmet",
+      "act": {
+        "this": "b1",
+        "form": "push_ups",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": "cup1"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "hand_not_empty",
+        "need": 1
+      }
+    },
+    {
+      "name": "body_sit_ups_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "sit_ups",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_sit_ups_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "sit_ups",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_sit_ups_need_1_hand_unmet",
+      "act": {
+        "this": "b1",
+        "form": "sit_ups",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": "cup1"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "hand_not_empty",
+        "need": 1
+      }
+    },
+    {
+      "name": "body_exercise_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "exercise",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_exercise_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "exercise",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "body_exercise_need_1_hand_unmet",
+      "act": {
+        "this": "b1",
+        "form": "exercise",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": "cup1"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "hand_not_empty",
+        "need": 1
+      }
+    },
+    {
+      "name": "body_sing_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "sing",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_play_music_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "play_music",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_dine_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "dine",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_listen_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "listen",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_tell_story_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "tell_story",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_stargaze_every_need_met",
+      "act": {
+        "this": "b1",
+        "form": "stargaze",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "body_stargaze_need_0_state_unmet",
+      "act": {
+        "this": "b1",
+        "form": "stargaze",
+        "args": {}
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "fields": {
+              "posture": "sit"
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          },
+          "cup1": {
+            "kind": "eden:cup"
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    }
+  ]
+}

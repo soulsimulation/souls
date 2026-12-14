@@ -6495,7 +6495,7 @@ impl Engine {
         let bay = node(part).and_then(|n| n.parent());
         let mut out = Vec::new();
         for e in tree.links_of(ph).unwrap_or(&[]) {
-            if !s.joint(tree.ty(e).as_str()) {
+            if !s.joint_link(tree, e.link) {
                 continue;
             }
             let Some((_, ends, _, _)) = tree.link(e.link) else {
@@ -6528,7 +6528,7 @@ impl Engine {
         tree.links_of(ph)
             .unwrap_or(&[])
             .iter()
-            .filter(|e| s.joint(tree.ty(e).as_str()))
+            .filter(|e| s.joint_link(tree, e.link))
             .filter_map(|e| {
                 let (_, ends, owner, _) = tree.link(e.link)?;
                 let by = ends[usize::from(owner == replica::world_model::End::Second)];

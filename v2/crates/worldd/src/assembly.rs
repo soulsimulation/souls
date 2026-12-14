@@ -3409,9 +3409,10 @@ impl Assembly {
         }
         let mut joined = Vec::new();
         for other in joins {
-            s.mates(pk.as_str(), kind_of(tree, other)?.as_str())?;
+            let other_kind = kind_of(tree, other)?;
+            s.mates(pk.as_str(), other_kind.as_str())?;
             let ty = s
-                .joint_type()
+                .joint_type(pk.as_str(), other_kind.as_str())
                 .and_then(Name::new)
                 .ok_or_else(|| refusal("joint-undeclared", pk.as_str()))?;
             joined.push((ty, other));

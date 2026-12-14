@@ -66,6 +66,22 @@ export async function archiveWorld(page, world, { waitMs = 120_000, everyMs = 30
   return answer;
 }
 
+/** #8240: takes `world` off the public list, as its creator: the site's `POST /__sim/worlds/<world>/unlisted`
+ *  {unlisted: true} (the launcher sets the directory's row, `routeOnlyUnlisted`), which keeps it served at its address.
+ *  The standing world is unlisted when it is made, so the home page never shows it. → 'unlisted', or the refusal's code. */
+export async function unlistWorld(page, world, { clerkWaitMs = CLERK_WAIT_MS } = {}) {
+  return page.evaluate(async ({ path, waitMs }) => {
+    const until = Date.now() + waitMs;
+    while (!window.Clerk?.loaded && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
+    const token = await window.Clerk?.session?.getToken?.().catch(() => null);
+    if (!token) return 'signed-out';
+    const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ unlisted: true }), cache: 'no-store' });
+    const d = await res.json().catch(() => ({}));
+    return d.ok === true && d.unlisted === true ? 'unlisted' : typeof d.code === 'string' ? d.code : `http-${res.status}`;
+  }, { path: `/__sim/worlds/${encodeURIComponent(world)}/unlisted`, world, waitMs: clerkWaitMs });
+}
+
 /** The worlds in `after` that were not in `before`, in order; never the standing world (`STANDING_WORLD`). */
 export const madeSince = (before, after) => { const had = new Set(before); return after.filter((w) => !had.has(w) && w !== STANDING_WORLD); };
 
