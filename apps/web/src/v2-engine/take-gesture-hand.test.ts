@@ -85,7 +85,7 @@ test('each one-hand gesture recorded on the left is posed on the left arm; on th
 // hand_right), while the engine records an unaimed move on the first free hand, the left. Which hand the engine takes
 // for them is fixed on the engine's side, not here.
 const RIGHT_ARM_ALWAYS = new Set(['handshake', 'high-five', 'fist-bump']);
-test('every gesture the page draws on one arm follows the recorded hand (the point by its own aim), but the handshake, high-five and fist bump', () => {
+test('every gesture the page draws on one arm follows the recorded hand (the point by its own aim), but the handshake and high-five', () => {
   for (const activity of new Set(Object.values(GESTURES))) {
     const f = activityFrame(activity, 'idle', 1.2, 'v2_a', { since: 0.6 });
     const oneArm = !!f?.hands && !f.hands[0] && !!f.hands[1];
