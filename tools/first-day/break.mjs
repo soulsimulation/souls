@@ -7,7 +7,8 @@
 // page's state and the home's files; what the client said is kept as the text the owner would have seen. A failing
 // row is a finding with a drafted issue text (report.mjs). This battery fixes nothing.
 //
-//   node tools/first-day/break.mjs [--repo <checkout>] [--served <folder>] [--node18 <path to a Node 18>] [--only I1,S3]
+//   node tools/first-day/break.mjs [--repo <checkout>] [--served <folder>] [--node18 <path to a Node 18>] [--node20 <path to a Node 20>]
+//     [--only I1,S3]
 //     [--old-card-min <minutes, default 10.2; 0 leaves that row not-run>] [--no-second-world] [--headed] [--out <dir>]
 //     [--previous <x.y.z>] [--newer <folder>]
 //
@@ -151,13 +152,20 @@ export const ROWS = [
       const p = plain(s.text, /\bpair\b|ask again|new code/i), running = await b.running(a.home);
       return { saw: s.text, checks: [ck('plain-sentence', p.ok, `${card ? 'the old card was still on the page and was clicked' : 'the old card had left the page'}: ${p.detail}`), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
     } },
-  { id: 'R3', quality: 'Idiot-proof: refused', title: 'Run with Node 18', expect: 'One plain sentence naming the one thing to do (a newer Node); no card; nothing left running.',
+  // #8100: Node 20 too (the client's floor is 22.18): the served client refuses it first, in one line, before any card
+  { id: 'R3', quality: 'Idiot-proof: refused', title: 'Run with Node 18, and with Node 20', expect: 'One plain sentence naming the one thing to do (a newer Node, nodejs.org); no card; nothing left running.',
     run: async (b) => {
-      if (!b.node18) return { notRun: 'no Node 18 on this machine was named (--node18 <path>)' };
-      const name = b.name(), a = b.agent({ node: b.node18 }), cwd = a.folder('chat');
-      const r = await a.give({ name, cwd, again: 0, onAsked: async () => 'leave' });
-      const p = plain(r.text, /node/i), running = await b.running(a.home), card = await b.person.card({ name });
-      return { saw: r.text, checks: [ck('refused', r.exit !== 0 && !card, card ? 'a card came on the page' : `exit ${r.exit}`), ck('plain-sentence', p.ok, p.detail), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
+      const olds = [['18', b.node18], ['20', b.node20]].filter(([, node]) => node);
+      if (!olds.length) return { notRun: 'no Node 18 or Node 20 on this machine was named (--node18 <path>, --node20 <path>)' };
+      const saw = [], checks = [];
+      for (const [v, node] of olds) {
+        const name = b.name(), a = b.agent({ node }), cwd = a.folder(`chat-node${v}`);
+        const r = await a.give({ name, cwd, again: 0, onAsked: async () => 'leave' });
+        const p = plain(r.text, /nodejs\.org/i), running = await b.running(a.home), card = await b.person.card({ name });
+        saw.push(`Node ${v}: ${r.text}`);
+        checks.push(ck(`refused-node${v}`, r.exit !== 0 && !card, card ? 'a card came on the page' : `exit ${r.exit}`), ck(`plain-sentence-node${v}`, p.ok, p.detail), ck(`nothing-running-node${v}`, running === 0, `${running} process(es) of the home`));
+      }
+      return { saw: saw.join('\n'), checks };
     } },
   { id: 'R4', quality: 'Idiot-proof: refused', title: 'A fetched client with one byte changed', expect: 'One plain sentence naming the one thing to do (fetch it again); no card; nothing left running.',
     run: async (b) => {
@@ -508,7 +516,7 @@ async function previousSet({ out, repo, previous, served: test, pinned }) {
 
 /** The real bench: the local prod-like stack (two, for the other world), the served set under test put where the world
  *  serves it, the person's browser signed in as the local test person. */
-async function localBench({ out, repo, template, headed, node18, oldCardMin, served, previous = null, newer = null, second, log, onStarting = () => {} }) {
+async function localBench({ out, repo, template, headed, node18, node20 = null, oldCardMin, served, previous = null, newer = null, second, log, onStarting = () => {} }) {
   const { startStack } = await import('./first-day.mjs');
   const { walkHome, stopAgentProcesses } = await import('./agent.mjs');
   const { openBrowser, pageState, waitLive } = await import('./page.mjs');
@@ -564,7 +572,7 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
     const config = await fetch(`${sides[0].world}/v1/config`).then((r) => r.json()).catch(() => null);
     let n = 0;
     const bench = {
-      world: sides[0].world, person: sides[0].person, second: sides[1] ?? null, node18, oldCardMs: oldCardMin ? oldCardMin * 60_000 : 0, serve, sets, floor, news, owner: TEST_PERSON,
+      world: sides[0].world, person: sides[0].person, second: sides[1] ?? null, node18, node20, oldCardMs: oldCardMin ? oldCardMin * 60_000 : 0, serve, sets, floor, news, owner: TEST_PERSON,
       readsFloor: () => readFileSync(join(sets.test, 'soul.mjs')).includes('minVersion'),
       client: { version: config?.soulClient?.version ?? null, sha256: config?.soulClient?.sha256 ?? null, from: served ? 'a served set built from a soul checkout (--served)' : 'the pinned release' },
       name: () => NAMES[n++ % NAMES.length], now: Date.now, until: async (at) => { if (at > Date.now()) { log(`waiting ${Math.round((at - Date.now()) / 1000)} s for the old card`); await pause(at - Date.now()); } },
@@ -684,7 +692,7 @@ if (isMain(import.meta.url)) {
   try { build = execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
   let bench = null, starting = null;
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await (bench ? bench.close() : starting?.())?.catch(() => {}); process.exit(130); });
-  bench = await localBench({ out, repo, template: opt('template', 'worlds/templates/eden-2026.json'), headed: has('headed'), node18: opt('node18'), oldCardMin: Number(opt('old-card-min', 10.2)), served: opt('served'), previous: opt('previous'), newer: opt('newer'), second: !has('no-second-world'), log, onStarting: (stop) => { starting = stop; } });
+  bench = await localBench({ out, repo, template: opt('template', 'worlds/templates/eden-2026.json'), headed: has('headed'), node18: opt('node18'), node20: opt('node20'), oldCardMin: Number(opt('old-card-min', 10.2)), served: opt('served'), previous: opt('previous'), newer: opt('newer'), second: !has('no-second-world'), log, onStarting: (stop) => { starting = stop; } });
   const rep = await breakStart(bench, { only: opt('only')?.split(',') ?? null, log, stamp, build });
   if (rep.left) rep.left.souls = !had && existsSync(mine);
   writeFileSync(join(out, 'break.json'), JSON.stringify(rep, null, 1));

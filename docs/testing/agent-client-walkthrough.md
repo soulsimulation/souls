@@ -13,7 +13,7 @@ then run it as written.
 You can drive the same steps through your agent instead: open Claude Code in folder `a` and say what you want ("offer
 a dance to the other Soul here"). The agent reads the same skill and runs the same commands.
 
-**What it needs:** Node 22 or newer, a soul.game account, and a release that includes the carry and build commands
+**What it needs:** Node 22.18 or newer, a soul.game account, and a release that includes the carry and build commands
 and `together leave`. Check that first (step 1): an older client answers `help carry` with `help-topics`.
 
 **What needs two Souls:** every step after step 3. You pair both yourself, in two folders, and approve each on your
