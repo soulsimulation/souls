@@ -305,7 +305,7 @@
       "at_most": 0
      }
     },
-    "fix": null,
+    "fix": {"form": "filter"},
     "says": "not_yet_spent"
    }
   },

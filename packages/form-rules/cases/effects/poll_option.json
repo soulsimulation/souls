@@ -101,7 +101,9 @@
         "o1"
        ]
       },
-      "fix": null,
+      "fix": {
+       "form": "take_back"
+      },
       "says": "already_voted"
      }
     },

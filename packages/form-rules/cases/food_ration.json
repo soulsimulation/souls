@@ -28,7 +28,7 @@
       "act": {"this": "t1", "form": "open"},
       "state": {"actor": "b1", "nodes": {"t1": {"kind": "eden:ration_tin", "fields": {"open": true}}, "b1": {"hands": {"left": null, "right": null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "open", "found": true, "wanted": {"is": false}}, "fix": null}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "open", "found": true, "wanted": {"is": false}, "already": true}, "fix": null}
     },
     {
       "name": "ration_tin_open_hands_full",

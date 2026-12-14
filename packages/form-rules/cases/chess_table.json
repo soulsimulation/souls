@@ -178,7 +178,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field": "phase", "found": "playing", "wanted": {"not": "playing"}},
-        "fix": null,
+        "fix": {"form": "resign_white"},
         "read": [["c1/field/29", "playing"]]
       }
     },
@@ -291,7 +291,7 @@
         "reason": "field_differs",
         "need": 1,
         "detail": {"field": "turn", "found": "black", "wanted": {"is": "white"}},
-        "fix": {"form": "begin"},
+        "fix": null,
         "read": [["c1/field/29", "playing"], ["c1/field/28", "black"]]
       }
     },
@@ -501,7 +501,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field": "phase", "found": "playing", "wanted": {"not": "playing"}},
-        "fix": null,
+        "fix": {"form": "resign_white"},
         "read": [["c1/field/29", "playing"]]
       }
     },
@@ -543,7 +543,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field": "phase", "found": "playing", "wanted": {"not": "playing"}},
-        "fix": null,
+        "fix": {"form": "resign_black"},
         "read": [["c1/field/29", "playing"]]
       }
     }
