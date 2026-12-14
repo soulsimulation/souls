@@ -77,7 +77,7 @@
       "act": {"this":"r1","form":"finish"},
       "state": {"actor":"b1","nodes":{"r1":{"kind":"eden:reed_basket_frame","fields":{"reeds":0,"rust":8,"open":true}},"b1":{"hands":{"left":null,"right":null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict":"no","reason":"field_differs","need":1,"detail":{"field":"open","found":true,"wanted":{"is":false}},"fix":null,"says":"already_open"}
+      "expect": {"verdict":"no","reason":"field_differs","need":1,"detail":{"field":"open","found":true,"wanted":{"is":false},"already":true},"fix":null,"says":"already_open"}
     },
     {
       "name": "basket_finish_holding_something",

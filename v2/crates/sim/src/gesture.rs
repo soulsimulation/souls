@@ -253,6 +253,9 @@ impl<G: Reach> Reach for Own<'_, G> {
     fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
         self.geo.round(body, target, point)
     }
+    fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
+        self.geo.stand_within(body, target, point, reach)
+    }
 }
 
 struct Said {
