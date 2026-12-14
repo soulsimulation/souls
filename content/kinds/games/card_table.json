@@ -3,11 +3,15 @@
   "kind": "eden:card_table",
   "owner": "thing",
   "state": {
-    "cards": {"n": 28, "type": "int", "unit": "count", "default": 52, "min": 0, "max": 52, "audience": {"rule": "everyone"}}
+    "cards": {"n": 28, "type": "int", "unit": "count", "default": 52, "min": 0, "max": 52, "audience": {"rule": "everyone"}},
+    "phase": {"n": 29, "type": "enum", "values": ["waiting", "playing", "over"], "default": "waiting", "audience": {"rule": "everyone"}},
+    "pile": {"n": 30, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 4, "audience": {"rule": "everyone"}}
   },
   "links": {
     "player": {"n": 1, "from": "soul", "most": 4, "audience": {"rule": "everyone"}},
-    "turn": {"n": 2, "from": "soul", "most": 1, "audience": {"rule": "everyone"}}
+    "turn": {"n": 2, "from": "soul", "most": 1, "audience": {"rule": "everyone"}},
+    "top": {"n": 3, "from": "soul", "most": 1, "audience": {"rule": "everyone"}},
+    "winner": {"n": 4, "from": "soul", "most": 1, "audience": {"rule": "everyone"}}
   },
   "points": {
     "north_stand": {"role": "stand", "at_mm": [520, 0, -620]},
@@ -40,19 +44,40 @@
     "deal": {
       "who": {"link": "player"},
       "starts": "act",
-      "needs": [{"need": "unlinked", "link": "turn"}],
+      "needs": [{"need": "unlinked", "link": "turn", "says": "round_on"}],
       "steps": [],
-      "effects": [{"change": "link", "link": "turn", "from": "actor", "event": "dealt"}]
+      "effects": [
+        {"change": "set", "field": "cards", "to": 52, "event": "shuffled"},
+        {"change": "set", "field": "pile", "to": 0, "event": "dealt"},
+        {"change": "set", "field": "phase", "to": "playing", "event": "dealt"},
+        {"change": "unlink", "link": "winner", "from": "all", "event": "dealt"},
+        {"change": "link", "link": "turn", "from": "actor", "event": "dealt"}
+      ]
     },
     "play_card": {
       "who": {"link": "turn"},
       "starts": "act",
-      "needs": [],
-      "steps": [],
+      "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "state", "field": "cards", "at_least": 1}],
+      "steps": [{"step": "move", "move": "play_card"}],
       "effects": [
         {"change": "set", "field": "cards", "by": -1, "event": "played_a_card"},
+        {"change": "set", "field": "pile", "by": 1, "event": "played_a_card"},
+        {"change": "unlink", "link": "top", "from": "all", "event": "played_a_card"},
+        {"change": "link", "link": "top", "from": "actor", "event": "played_a_card"},
         {"change": "unlink", "link": "turn", "from": "actor", "event": "turn_ended"},
         {"change": "link", "link": "turn", "from": {"next": "player"}, "event": "turn_passed"}
+      ]
+    },
+    "take_the_pile": {
+      "who": {"link": "top"},
+      "starts": "act",
+      "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_least": 4, "says": "round_not_down"}],
+      "steps": [],
+      "effects": [
+        {"change": "link", "link": "winner", "from": "actor", "event": "won_the_round"},
+        {"change": "set", "field": "phase", "to": "over", "event": "won_the_round"},
+        {"change": "unlink", "link": "top", "from": "all", "event": "won_the_round"},
+        {"change": "unlink", "link": "turn", "from": "all", "event": "won_the_round"}
       ]
     },
     "leave": {
@@ -69,7 +94,7 @@
   },
   "roles": {
     "player": {"need": "required", "open": true, "places": {"in": "this", "slots": ["north", "east", "south", "west"], "posture": "sit"}},
-    "now": {"floor": "turn"}
+    "now": {"floor": "turn", "stage": "phase"}
   },
   "motion": {"how": "pushed_by_one"},
   "loose": {"ever": true},
@@ -116,16 +141,20 @@
     }
   },
   "text": {
-    "card": "A green card table for four: sit in, deal, and play a card each in turn.",
+    "card": "A card table for four: deal, play a card in turn; the top card takes the pile.",
     "game": "game",
     "cards": "cards",
     "card_game": "card game",
     "howto_sit": "Sit in at a free place, then take up a hand of cards.",
-    "howto_play": "Sit in, deal to take the first turn, then play a card on your turn: the turn passes to the next player round the table."
+    "howto_play": "Sit in, deal to take the first turn, then play a card on your turn: the turn passes to the next player round the table. When four cards are down, whoever played the card on top takes the pile and wins the round; deal again for the next.",
+    "round_on": "a round is on: play your card on your turn",
+    "no_round": "no round is on: deal first",
+    "round_down": "four cards are down: whoever played the card on top takes the pile",
+    "round_not_down": "the round is not down yet: four cards must be played first"
   },
   "card": {"text": "card", "category": "game", "synonyms": ["cards", "card_game"]},
   "howtos": {
     "sit": {"text": "howto_sit", "steps": [{"form": "sit_in"}]},
-    "play": {"text": "howto_play", "steps": [{"form": "sit_in"}, {"form": "deal"}, {"form": "play_card"}]}
+    "play": {"text": "howto_play", "steps": [{"form": "sit_in"}, {"form": "deal"}, {"form": "play_card"}, {"form": "take_the_pile"}]}
   }
 }
