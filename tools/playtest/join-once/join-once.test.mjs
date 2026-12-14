@@ -10,11 +10,12 @@ const entryOf = (c) => JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8')
 
 test('#5381: the meal has a talk\'s shape: a required cook at a place in the thing, diners who sit near, one form in and one out each', () => {
   const e = entryOf(CASES.meal);
-  assert.deepEqual(e.roles.cook, { need: 'required', places: { in: 'this', slots: ['at_the_pot'] } });
+  assert.deepEqual(e.roles.cook, { need: 'required', leads: ['diner'], places: { in: 'this', slots: ['at_the_pot'] } });
   assert.equal(e.slots.at_the_pot.at_mm[1], 0, 'the cook stands at floor height');
-  assert.deepEqual(e.roles.diner, { need: 'optional', places: { in: 'here', posture: 'sit', within_mm: 6000 } });
+  // #8131: diners are the open role and eat while the meal is served
+  assert.deepEqual(e.roles.diner, { need: 'optional', open: true, part: { act: 'dine', while: { field: 'served', is: true }, on_beat: true }, places: { in: 'here', posture: 'sit', within_mm: 6000 } });
   const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
-  for (const [role, enter, exit] of [['cook', 'take_the_pot', 'step_away_from_the_pot'], ['diner', 'sit_down_to_eat', 'leave_the_table']]) {
+  for (const [role, enter, exit] of [['cook', 'join_cook', 'leave_cook'], ['diner', 'join_diner', 'leave_diner']]) {
     assert.equal(e.forms[enter].who, 'anyone');
     assert.deepEqual(links(e.forms[enter], 'link'), [role]);
     assert.deepEqual(e.forms[exit].who, { link: role });

@@ -13,8 +13,9 @@ const party = () => JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'party.json'), 
 
 test('A1: each short file expands to its hand-written entry, apart from form names and key order', () => {
   const rows = check();
-  const mine = rows.filter((r) => ['party', 'shared_meal', 'card_game', 'hall_lecture'].some((n) => r.file === `content/activities/${n}.json`));
-  assert.equal(mine.length, 4);
+  // The shared meal's entry is written from its short file since #8131 (a cook serves, diners eat).
+  const mine = rows.filter((r) => ['party', 'card_game', 'hall_lecture'].some((n) => r.file === `content/activities/${n}.json`));
+  assert.equal(mine.length, 3);
   for (const r of mine) {
     assert.equal(r.mode, 'hand-written', r.file);
     assert.deepEqual(r.differences, [], r.file);
