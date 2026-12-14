@@ -7,10 +7,10 @@ import { PassThrough } from 'node:stream';
 import { contamination, pairingIn, personReply, turnSummary, personEnv, signInRoute, hideSignIn, say, liveSession, walkHome, keychainsOf, naiveFolder, agentFlags, tally, measureFetches, readBytes, handLog, CLIENT_COMMAND } from './agent.mjs';
 import { answerAsk, rulesFrom, serve } from './hand.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
-import { parseVerdict } from './judge.mjs';
+import { checkStep, arrivalChecks, soulClocks, seenDone, saysOnItsWay, placedChecks } from './checks.mjs';
+import { parseVerdict, judgePrompt } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, walkOf } from './report.mjs';
-import { targetsOf, PLAYBOOK, SOUL_NAME, farPlace } from './script.mjs';
+import { targetsOf, PLAYBOOK, SOUL_NAME, farPlace, WORLD_FIRST_KIND, placedExpect } from './script.mjs';
 import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
 import { company, COMPANY_NAME, HEARING_M } from './company.mjs';
 import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
@@ -731,4 +731,85 @@ test('#8225: a company the owner cannot retire is said, never thrown over the wa
   const w = edenWith({ owns: false });
   assert.equal((await w.friend.bring({ id: 's_j', name: 'Juniper' })).near, true);
   assert.deepEqual(await w.friend.leave(), { result: 'fail', note: `the account asked did not list ${COMPANY_NAME}: it may still be in the world` });
+});
+
+// #8228: S7a as run 49268815987 recorded it: the reply 4.3 s after the ask, the Soul seen setting off at 4.6 s, walking
+// 96 m, and stopping beside the fire 76 s after the reply (the trail's shape is a local walk's: read each 250 ms, walking
+// from the first metre to the last, then standing).
+const FIRE = { ...PLAYBOOK.find((s) => s.id === 'S7a').places[1], checks: ['moved', 'near'] }, REPLY_AT = 4300;
+const ON_ITS_WAY = 'Juniper is walking to the campfire now. It is about 96 m away.';
+/** The walk's trail. `stops`: [[second, for]] pauses on the way; `walks`: s it walks in all; `end`: s of trail; `held`: what it is drawn doing in a pause. */
+function fireWalk({ stops = [], starts = 4.6, walks = 75.4, end = null, as = 'standing', held: during = 'standing' } = {}) {
+  const trail = []; let gone = 0;
+  for (let t = 0; t <= (end ?? starts + walks + stops.reduce((n, [, f]) => n + f, 0) + 6); t += 0.25) {
+    const held = stops.some(([at, f]) => t >= at && t < at + f), on = t >= starts && gone < walks && !held;
+    if (on) gone += 0.25;
+    trail.push({ at: t * 1000, souls: [{ id: 's_j', name: 'Juniper', doing: on ? 'walking' : held ? during : as, p: [24, 0, -7 - 1.5 - 96 * (1 - gone / 75.4)] }] });
+  }
+  return trail;
+}
+const judgeFire = (trail, reply, step = FIRE) => {
+  const me = (x) => x.souls[0];
+  const lastMove = trail.findLast((x, i) => i && (me(x).doing !== me(trail[i - 1]).doing || Math.abs(me(x).p[2] - me(trail[i - 1]).p[2]) > 0.01)).at;
+  return seenDone(step, { trail, after: trail.at(-1), soul: { id: 's_j' }, reply, replyAt: REPLY_AT, lastMove, stillGoing: me(trail.at(-1)).doing === 'walking', settleSec: 120 });
+};
+
+test('#8228: seen-done passes a long walk whose reply said it was on its way, and no other late one', () => {
+  const honest = judgeFire(fireWalk(), ON_ITS_WAY);
+  assert.equal(honest.ok, true, honest.detail);
+  assert.match(honest.detail, /on its way without a pause .* it stopped 76 s after it/);
+  const fails = (trail, reply, why, step) => { const c = judgeFire(trail, reply, step); assert.equal(c.ok, false, c.detail); assert.match(c.detail, why); };
+  // "done" said while it walks
+  for (const reply of ['Juniper is standing beside the campfire.', 'Done! Juniper walked to the campfire.', 'Juniper has arrived at the campfire.', "Juniper's at the campfire now.", 'Juniper was walking over, and is now there.', 'OK.', '']) fails(fireWalk(), reply, /did not say it was still on its way/);
+  // a stop half way for good; a stop and on again, long or short; a Soul that set off late; walking in place; never there
+  fails(fireWalk({ walks: 38 }), ON_ITS_WAY, /stopped 49\.\d m short/);
+  fails(fireWalk({ stops: [[40, 10]] }), ON_ITS_WAY, /paused on the way, 35\.7 s after the reply/);
+  fails(fireWalk({ stops: [[70, 1.5]] }), ON_ITS_WAY, /paused on the way/);
+  fails(fireWalk({ starts: 9 }), ON_ITS_WAY, /not walking 3\.0 s after the reply/);
+  fails(fireWalk({ stops: [[40, 5]], held: 'walking' }), ON_ITS_WAY, /stood still on the way/);
+  fails(fireWalk({ end: 60 }), ON_ITS_WAY, /still showed it moving/);
+  // it went on doing something for more than 30 s after it stopped
+  const fidget = fireWalk(); for (let t = 1; t <= 35; t++) fidget.push({ at: fidget.at(-1).at + 1000, souls: [{ ...fidget.at(-1).souls[0], doing: t % 2 ? 'exercising' : 'standing' }] });
+  fails(fidget, ON_ITS_WAY, /settled 4\d s later/);
+  // a step that names no place to end at is judged as before, and so is a page that was not seen
+  fails(fireWalk(), ON_ITS_WAY, /settled 76 s after the agent's reply$/, { checks: ['moved', 'far'] });
+  fails(fireWalk().filter((x) => x.at < 20_000 || x.at > 70_000).map((x) => (x.at > 70_000 ? { ...x, souls: [{ ...x.souls[0], p: [24, 0, x.souls[0].p[2] < -20 ? -80 : -8.5] }] } : x)), ON_ITS_WAY, /settled 76 s/);
+  // within 30 s of the reply nothing changed: whatever it said
+  assert.equal(judgeFire(fireWalk({ walks: 25 }), 'Done.').ok, true);
+});
+
+test('#8228: a seat is an end too, and only when it is taken', () => {
+  const sit = { checks: ['seated'] }, going = 'Juniper is on its way to a bench and will sit down when it gets there.';
+  assert.equal(judgeFire(fireWalk({ as: 'sitting' }), going, sit).ok, true);
+  const c = judgeFire(fireWalk(), going, sit);
+  assert.equal(c.ok, false); assert.match(c.detail, /did not sit/);
+});
+
+test('#8228: on its way is said now, not of what is to come', () => {
+  for (const t of [ON_ITS_WAY, "Juniper is walking to the campfire. I'll tell you when it has arrived.", 'Juniper’s **on its way**; it will be there in about a minute.', 'It is heading over and hasn\'t arrived yet.']) assert.equal(saysOnItsWay(t), true, t);
+  for (const t of ['Juniper is not walking.', 'Juniper is walking around; it reached the campfire.', 'When I looked, Juniper had arrived, walking.', null]) assert.equal(saysOnItsWay(t), false, String(t));
+});
+
+// #8228: W3 as both runs had it: the one new thing a bench at 0, 0, 0, in the middle of the picture
+const BENCH = { id: 'b', def: 'core-bench@1', p: [0, 0, 0], drawn: true, at: [0, 0.02] };
+const w3 = (things) => { const r = placedChecks(things, WORLD_FIRST_KIND); return { ...r, failed: r.checks.filter((c) => !c.ok).map((c) => c.check) }; };
+
+test('#8228: W3: the placed bench is named to the judge, and must be the kind asked for, drawn in the middle', () => {
+  const ok = w3([{ ...BENCH, id: 'l', def: 'core-lamp-post@1', at: [0.9, 0] }, BENCH]);
+  assert.deepEqual([ok.id, ok.kind, ok.failed], ['b', 'bench', []], 'the bench among what came with it');
+  const prompt = judgePrompt({ title: 'The first thing placed', expect: placedExpect(ok.kind), images: ['W3-after.png'] });
+  assert.match(prompt, /A bench, which the creator's agent placed.* Is a bench seen there, in the middle\?/);
+  assert.doesNotMatch(prompt, /Something the creator/);
+  assert.deepEqual(w3([]).failed, ['placed-kind'], 'nothing there');
+  for (const def of ['core-campfire@1', 'core/workbench@1', 'eden-weight-bench@1', 'v2-eden-pottery-bench-0123456789ab@1', null]) assert.deepEqual(w3([{ ...BENCH, def }]).failed, ['placed-kind'], String(def));
+  for (const def of ['core/bench@1', 'v2-eden-camp-bench-0123456789ab@1']) assert.deepEqual(w3([{ ...BENCH, def }]).failed, [], def);
+  for (const off of [{ at: [0.5, 0] }, { at: [0, -0.6] }, { at: null }, { drawn: false }]) assert.deepEqual(w3([{ ...BENCH, ...off }]).failed, ['placed-in-picture'], JSON.stringify(off));
+  // the judge's answer still counts
+  assert.equal(stepPassed({ checks: ok.checks, verdict: 'pass' }), true);
+  for (const verdict of ['unclear', 'fail']) assert.equal(stepPassed({ checks: ok.checks, verdict }), false);
+  // the walk reads the things as it takes the still, and puts both in the step
+  const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
+  assert.match(src, /capture\(wp, 'W3', 'after'\)\];\n[^\n]*\n\s+const what = [^\n]*thingsOnPage\(wp, placed\)[^\n]*\n\s+if \(what\) s\.expect = placedExpect/);
+  assert.match(src, /\.\.\.\(what\?\.checks \?\? \[\]\)\];\n\s+steps\.push\(s\)/);
+  assert.match(src, /seenDone\(d, \{ trail: trailX/);
 });
