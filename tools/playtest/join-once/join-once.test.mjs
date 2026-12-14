@@ -255,7 +255,8 @@ test('#8132: the card table: four sit in, one deals, four cards in turn round th
   assert.equal(e.roles.player.open, true, 'a plain join takes a seat');
   assert.equal(e.links.player.most, c.people.length);
   assert.deepEqual(e.roles.now, { floor: 'turn', stage: 'phase' });
-  assert.equal(new Set(c.people.map((p) => p.body)).size, c.people.length, 'each Soul in a different body');
+  assert.equal(new Set(c.people.map((p) => p.body ?? `default:${p.look ?? ''}`)).size, c.people.length, 'each Soul looks different');
+  assert.ok(c.people.every((p) => !p.body), 'all on the humanoid body, whose hands hold the cards');
   // the turns, replayed on the entry's own rules: the turn passes in joining order, the last card's player takes the pile
   const order = c.people.map((p) => p.name), observer = c.observer;
   let turn = null, top = null, pile = 0, winner = null;

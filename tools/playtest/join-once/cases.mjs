@@ -316,8 +316,8 @@ export const panel = {
  *  seat each), then the round is played by the players' own acts, in turn: Ama deals and plays first, the turn passes
  *  round the table in joining order, and after four cards the one whose card is on top (Dov's, the last) takes the
  *  pile and is the winner. Ama reads the floor (who holds the turn) from her own look; after the last turn she
- *  inspects the table: the phase is over, the pile 4, and the winner link is Dov's. Each Soul wears a different
- *  preset that the table's chairs seat. */
+ *  inspects the table: the phase is over, the pile 4, and the winner link is Dov's. Each Soul looks different, all
+ *  on the humanoid body, whose hands hold the cards: three looks and the default. */
 const play = ['act', 'play_card:{thing}', '--wait'];
 export const cards = {
   name: 'cards',
@@ -327,10 +327,10 @@ export const cards = {
   thing: { name: 'card-table', p: [0, 0, 3] },
   seats: [],
   people: [
-    { name: 'Ama', away: [-3, 0], body: 'pip' },
-    { name: 'Bea', away: [3, 0], body: 'ada' },
-    { name: 'Cai', away: [-3, 6], body: 'kweku' },
-    { name: 'Dov', away: [3, 6], body: 'ghost' },
+    { name: 'Ama', away: [-3, 0], look: 'casual' },
+    { name: 'Bea', away: [3, 0], look: 'punk' },
+    { name: 'Cai', away: [-3, 6], look: 'woman' },
+    { name: 'Dov', away: [3, 6] },
   ],
   holdMs: 2_000,
   observer: 'Ama',
@@ -342,7 +342,7 @@ export const cards = {
     { person: 'Dov', words: play, floor: 'you' },
     { person: 'Dov', words: ['act', 'take_the_pile:{thing}', '--wait'], inspect: { state: { phase: 'over', pile: 4 }, linked: { winner: ['Dov'], player: ['Ama', 'Bea', 'Cai', 'Dov'] } } },
   ],
-  camera: { eye: [2.6, 2.4, 6.4], at: [0, 0.7, 3] },
+  camera: { eye: [2.0, 2.0, 5.6], at: [0, 0.7, 3] },
   restToleranceM: 0.6,
 };
 
