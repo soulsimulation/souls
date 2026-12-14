@@ -1796,7 +1796,13 @@ impl Town {
             .iter()
             .any(|(b, _)| own_links(b) != *basis.known.get(&b.thing).unwrap_or(&none));
         // New tops move the gates' ends on the open ground too (#6817): they are read again on them.
-        if gates_moved || changed_links || tops_moved || unowned.iter().any(|l| !held(l)) {
+        // So do squares whose pieces changed (#8213): a gate's end stands on the nearest dry ground of them too.
+        if gates_moved
+            || changed_links
+            || tops_moved
+            || !reshaped.is_empty()
+            || unowned.iter().any(|l| !held(l))
+        {
             let mut known = (*basis.known).clone();
             for (b, _) in &buildings {
                 known.insert(b.thing, own_links(b));
