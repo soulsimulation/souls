@@ -14,7 +14,7 @@ export type Outcome = 'done' | 'failed' | 'withdrawn';
 export type Presence = 'listening' | 'working' | 'recent' | 'away';
 export type TicketFocus = { x: number; y: number; z: number; span: number; label?: string; count: number };
 export type Ticket = { id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt: number; deliveredAt?: number; acknowledgedAt?: number; reply?: string; outcome?: Outcome; focus?: TicketFocus; touched?: number };
-export type GodInbox = { /** G1: the creator's mailbox on a v2 world (no presence is known there). */ v2?: true; connected: boolean; /** #7517: the gateway has not said yet whether the agent is connected. */ unknown?: true; presence?: Presence; lastSeenAt: number | null; listenedAt?: number | null; listenerExpiresAt?: number | null; workingUntil?: number | null; latest: Ticket | null; queued?: number; log?: Ticket[] };
+export type GodInbox = { /** G1: the creator's mailbox on a v2 world (no presence is known there). */ v2?: true; connected: boolean; /** #7517: the gateway has not said yet whether the agent is connected. */ unknown?: true; /** #8060: told by the session exchange, before the creator's box has spoken: read again once it does. */ early?: true; presence?: Presence; lastSeenAt: number | null; listenedAt?: number | null; listenerExpiresAt?: number | null; workingUntil?: number | null; latest: Ticket | null; queued?: number; log?: Ticket[] };
 
 type State = { open: boolean; section: Section; inbox: GodInbox | null; inboxError: boolean };
 let state: State = { open: false, section: 'agent', inbox: null, inboxError: false };
@@ -74,7 +74,7 @@ export function watchInbox() {
     // #7516: on a v2 world the creator's mailbox says when the gateway's word on the agent comes, so the panel reads it
     // then (as the Soul card does), not at the next quarter-second poll
     const c = v2Creator(), gen = generation;
-    if (c) void c.then((v) => { if (watchers && gen === generation) unwatchBox = v.mailbox().watch(() => { if (!state.inbox || state.inbox.unknown) void pollNow(); }); }).catch(() => {});
+    if (c) void c.then((v) => { if (watchers && gen === generation) unwatchBox = v.mailbox().watch(() => { if (!state.inbox || state.inbox.unknown || state.inbox.early) void pollNow(); }); }).catch(() => {});
   }
   return () => { watchers = Math.max(0, watchers - 1); if (!watchers) { clearTimeout(timer); clearInterval(availabilityTimer); unwatchBox?.(); unwatchBox = null; generation++; set({ inbox: null, inboxError: false }); } };
 }

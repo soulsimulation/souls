@@ -249,15 +249,21 @@ async function sessionOf(place: MailboxPlace): Promise<string> {
   return t.startsWith('dev:') ? `test:${t.slice(4)}` : t;
 }
 
+/** #8060: whether the creator's agent was connected as the gateway answered the exchange. */
+type AgentNow = { connected: boolean };
+/** #8060: how long that word stands in for the box's own, which comes once its socket has signed in. */
+export const AGENT_NOW_MS = 30_000;
+
 /** The session exchange (`POST /v2/creator-token` beside the gateway's socket): the creator's token and grant, or the
  *  refusal by name (`not-the-creator`, `session-refused`). */
-export async function creatorToken(place: MailboxPlace, post: typeof fetch = fetch, session = sessionOf): Promise<{ token: string; grant: string }> {
+export async function creatorToken(place: MailboxPlace, post: typeof fetch = fetch, session = sessionOf): Promise<{ token: string; grant: string; agent?: AgentNow }> {
   // beside the socket: `/w/<world>/v2/ws` → `/w/<world>/v2/creator-token` (the front door's route), `/v2/ws` → `/v2/creator-token`
   const url = new URL('creator-token', place.gateway.replace(/^ws/, 'http'));
   const res = await post(url.href, { method: 'POST', headers: { authorization: `Bearer ${await session(place)}` }, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
-  const body = await res.json().catch(() => ({})) as { token?: string; grant?: string; refused?: string };
+  const body = await res.json().catch(() => ({})) as { token?: string; grant?: string; refused?: string; agent?: { grant?: unknown; connected?: unknown; listening?: unknown } };
   if (!res.ok || !body.token || !body.grant) throw new Error(body.refused ?? `the gateway said ${res.status}`);
-  return { token: body.token, grant: body.grant };
+  const a = body.agent, agent = a?.grant === body.grant && typeof a.connected === 'boolean' ? { connected: a.connected } : null;
+  return { token: body.token, grant: body.grant, ...(agent ? { agent } : {}) };
 }
 
 // The inline config as owner-mailbox.ts read it when the page loaded: this module loads later (the panel imports it on
@@ -304,6 +310,7 @@ export class V2Creator {
       try {
         const got = await creatorToken(place);
         this.exchanged = { at: Date.now(), got };
+        this.agentNow = got.agent ? { at: Date.now(), ...got.agent } : null;
         return { creator: true as const, grant: got.grant };
       } catch (e) { return { creator: false as const, refused: (e as Error).message }; }
     })();
@@ -316,6 +323,10 @@ export class V2Creator {
   private whoAsked: Promise<{ creator: true; grant: string } | { creator: false; refused: string }> | null = null;
   /** #7516: the exchange `who` just made, taken once by the socket opened soon after it (the mailbox, on God's open) */
   private exchanged: { at: number; got: { token: string; grant: string } } | null = null;
+
+  /** #8060: the exchange's word on the agent, for the panel until the box has its own (`AGENT_NOW_MS` at most). */
+  private agentNow: { at: number; connected: boolean } | null = null;
+  private saidNow(): { connected: boolean } | null { return this.agentNow && Date.now() - this.agentNow.at < AGENT_NOW_MS ? this.agentNow : null; }
 
   private open(): Promise<CreatorSession> {
     this.session ??= (async () => {
@@ -404,9 +415,18 @@ export class V2Creator {
    *  connected always, so the panel never showed the line to give the agent); listening then, away otherwise. #7517:
    *  `unknown` until the gateway has said either (its first word comes as the box's socket starts watching), so a page
    *  just loaded says it is checking, never that a connected agent is not connected. */
-  async inbox(text?: string): Promise<{ v2: true; connected: boolean; unknown?: true; presence: 'listening' | 'away'; lastSeenAt: null; latest: NonNullable<ReturnType<typeof ticketOf>> | null; log: NonNullable<ReturnType<typeof ticketOf>>[]; queued: number }> {
-    const box = this.mailbox(), a = text === undefined ? await box.read() : await box.send(text), t = ticketOf(a);
-    return { v2: true, connected: a.connected, ...(a.link === undefined && !a.unavailable ? { unknown: true as const } : {}), presence: a.connected ? 'listening' : 'away', lastSeenAt: null, latest: t, log: t ? [t] : [], queued: a.queued ?? 0 };
+  async inbox(text?: string): Promise<{ v2: true; connected: boolean; unknown?: true; early?: true; presence: 'listening' | 'away'; lastSeenAt: null; latest: NonNullable<ReturnType<typeof ticketOf>> | null; log: NonNullable<ReturnType<typeof ticketOf>>[]; queued: number }> {
+    const box = this.mailbox();
+    // #8060: before the box is attached (it waits for the view token), the exchange has said whether the agent is
+    // connected: the panel is told that, `early`, and reads the box once it speaks
+    const early = (now: { connected: boolean }) => ({ v2: true as const, connected: now.connected, early: true as const, presence: now.connected ? 'listening' as const : 'away' as const, lastSeenAt: null, latest: null, log: [], queued: 0 });
+    if (text === undefined) {
+      const first = await Promise.race([box.ready.then(() => null), this.who().then(() => this.saidNow() ?? new Promise<never>(() => {}))]);
+      if (first) return early(first);
+    }
+    const a = text === undefined ? await box.read() : await box.send(text), t = ticketOf(a), untold = a.link === undefined && !a.unavailable, now = untold ? this.saidNow() : null;
+    if (now) return { ...early(now), latest: t, log: t ? [t] : [], queued: a.queued ?? 0 };
+    return { v2: true, connected: a.connected, ...(untold ? { unknown: true as const } : {}), presence: a.connected ? 'listening' : 'away', lastSeenAt: null, latest: t, log: t ? [t] : [], queued: a.queued ?? 0 };
   }
 
   /** The creator's mailbox: the command box's words to the creator's agent (its `listen` prints them). */
