@@ -620,3 +620,7 @@ fn i7943_a_listener_standing_near_is_released_at_its_notices_end() {
     );
     world.stop();
 }
+
+/// #8315: a chess game in play ended by a notice tied to its table.
+#[path = "chess_leave.rs"]
+mod chess_leave;

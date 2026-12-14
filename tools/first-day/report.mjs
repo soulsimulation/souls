@@ -6,6 +6,13 @@ import { EXPLORE, PLAYBOOK } from './script.mjs';
 
 const RANK = { blocker: 0, major: 1, minor: 2 };
 
+/** Text for the walk's report and its log, which are public from GitHub (#8291): a creator's grant, an id that names the
+ *  test person in every world they make, said as `creator-…` (cut short too), and a pairing code, a key while its
+ *  request waits, as `<code>`. Wherever it stands: a command, a dialog, a retry, a link, a finding. */
+export const publicText = (text) => String(text)
+  .replace(/creator-[0-9a-f]{4,}(?:-\d+)?/gi, 'creator-…')
+  .replace(/(?<![A-Z0-9])[B-DF-HJ-NP-TV-XZ]{4}-[B-DF-HJ-NP-TV-XZ]{4}(?![A-Z0-9])/g, '<code>');
+
 /** A step passes when the eye says pass and no blocker or major check failed. One the walk could not measure
  *  (`notMeasured`, with why) never passes, nor is it a fail. */
 export function stepPassed(s) {
