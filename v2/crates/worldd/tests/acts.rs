@@ -41,7 +41,7 @@ thread_local! {
 }
 
 /// Whether `frame` is an act's progress answer (C20, W11 #4087), which the answer helpers read past. An act has at
-/// most one: a second fails the test.
+/// most one (but a list whose walk was blocked, one for each alternative started, #8276): a second fails the test.
 fn progress_once(frame: &[u8]) -> bool {
     let Some(key) = answers::progress_of(frame) else {
         return false;
@@ -83,6 +83,10 @@ const PLANTER: &str = "test:planter";
 const MARS_CAN: &str = "mars:can";
 const MARS_SINK: &str = "mars:sink";
 const KETTLE: &str = "test:kettle";
+/// #8267: a meadow as a world's map places it, a kind of its own that borrows Eden's wildflowers entry (field 27), and
+/// the flower its pick makes.
+const MEADOW: &str = "mars:meadow";
+const CUT_FLOWER: &str = "eden:cut_flower";
 /// #7192: a seat of two places that two forms take, as Eden's sofa's `sit` and `flop` do.
 const SOFA: &str = "test:sofa";
 
@@ -109,6 +113,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         MARS_SINK,
         KETTLE,
         SOFA,
+        MEADOW,
+        CUT_FLOWER,
     ]
     .iter()
     .enumerate()
@@ -222,6 +228,9 @@ fn mars_sink() -> Id {
 }
 fn kettle() -> Id {
     id(33)
+}
+fn meadow() -> Id {
+    id(34)
 }
 /// A created thing whose map row borrows `entry` (field 27, as a world's map names it), with `more` fields.
 fn borrowing((parent, change): (Id, Change), entry: &str, more: &[(u64, Value)]) -> (Id, Change) {
@@ -419,13 +428,16 @@ fn entries() -> Json {
     let rack = parse(
         &r#"{ "format": "souls-entry/1", "kind": "test:rack", "owner": "thing",
       "state": { "ringing": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
-      "points": { "edge": { "role": "rest", "at_mm": [0, 400, 0] }, "stand": { "role": "stand", "at_mm": [0, 0, -430] } },
+      "points": { "edge": { "role": "rest", "at_mm": [0, 400, 0] }, "stand": { "role": "stand", "at_mm": [0, 0, -430] },
+        "yonder": { "role": "stand", "at_mm": [-5500, 0, 340] } },
       "slots": { "rest": { "admits": "thing" } },
       "forms": {
         "ring_by_hand": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "stand" },
             { "step": "move", "move": "press", "at": "edge" }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
             { "change": "timer", "form": "fade", "after_us": 1000000, "event": "will_fade" }] },
+        "edge_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "move", "move": "press", "at": "edge" },
+            { "step": "walk_to", "point": "yonder" }], "effects": [] },
         "ring_holding": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }],
           "steps": [{ "step": "move", "move": "press", "at": "edge" }], "effects": [] },
         "ring": { "who": "anyone", "starts": "act", "steps": [],
@@ -567,6 +579,20 @@ fn entries() -> Json {
         (WHEEL.into(), wheel_entry()),
         (BAR.into(), bar_entry()),
         (SOFA.into(), sofa_entry()),
+        (
+            "eden:wildflowers".into(),
+            parse(include_str!(
+                "../../../../content/kinds/plants/wildflowers.json"
+            ))
+            .unwrap(),
+        ),
+        (
+            CUT_FLOWER.into(),
+            parse(include_str!(
+                "../../../../content/kinds/containers/cut_flower.json"
+            ))
+            .unwrap(),
+        ),
     ])
 }
 
@@ -658,6 +684,12 @@ fn built() -> Vec<(Id, Change)> {
             KETTLE,
             g,
             Vec3::new(at1().x + 2_500_000, 0, at1().z - 500_000),
+        ),
+        // #8267, 10 m south-west of the first walker, clear of the others, its blooms its entry's default.
+        borrowing(
+            create(meadow(), MEADOW, g, Vec3::new(-48_000_000, 0, 24_000_000)),
+            "eden:wildflowers",
+            &[],
         ),
     ]
     .into_iter()
@@ -1922,6 +1954,8 @@ mod held_select;
 mod hemmed_in_swing;
 #[path = "acts/kept_timers.rs"]
 mod kept_timers;
+#[path = "acts/listed.rs"]
+mod listed;
 #[path = "acts/make_way_one.rs"]
 mod make_way_one;
 #[path = "acts/mid_turn_copy.rs"]
@@ -2035,6 +2069,37 @@ fn i6980_a_move_toward_a_thing_argument_walks_to_that_argument() {
         gap(after, at(&r, planter())) > gap(before, at(&r, planter())),
         "not walked toward the planter"
     );
+    run.stop();
+}
+
+/// #8267 (found by #8187): a meadow whose map row borrows Eden's wildflowers entry is picked: the pick is done, a cut
+/// flower is in the hand and its `blooms` falls by one, from its default of 8 to 7. Before, the entry, which has an
+/// area to sit or lie in, was left out of the kinds the forms read their counts from, and the pick's fall of `blooms`
+/// was refused `field-unknown: field 28`.
+#[test]
+fn i8267_a_meadow_borrowing_the_wildflowers_entry_is_picked() {
+    let (run, mut a, _) = serve("i8267");
+    let blooms = |r: &Replica| {
+        let t = r.tree();
+        t.handle(meadow())
+            .and_then(|h| t.node(h))
+            .and_then(|n| n.fields().get(&28).cloned())
+    };
+    assert_eq!(blooms(&run.replay()), None, "its default, never written");
+    let picked = a.act("eden:pick", Some(meadow()), BTreeMap::new());
+    println!("#8267 the pick: {picked:?} {:?}", a.detail());
+    picked.expect("the pick is done");
+    let r = run.replay();
+    assert_eq!(blooms(&r), Some(Value::Uint(7)), "one bloom fewer");
+    let t = r.tree();
+    let hand = t.handle(w1()).expect("the walker");
+    let held = t
+        .children(hand)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|&h| t.node(h))
+        .any(|n| n.kind().as_str() == fullname(CUT_FLOWER));
+    assert!(held, "a cut flower in hand");
     run.stop();
 }
 
@@ -2187,7 +2252,15 @@ fn lockstep_with(make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run
 
 /// [`lockstep_with`] on `built`, the world as built.
 fn lockstep_on(built: Replica, make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run {
-    let store = Mem::with(Vec::new());
+    lockstep_from(built, make, Mem::with(Vec::new()))
+}
+
+/// [`lockstep_on`] on the log `store` holds: a world started again after a stop reads it back.
+fn lockstep_from(
+    built: Replica,
+    make: fn() -> Result<Bodies, replica::effects::Refusal>,
+    store: Mem,
+) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| make()));

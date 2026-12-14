@@ -2427,6 +2427,14 @@ impl Runner {
         }
     }
 
+    /// Whether the step in progress is a walk, with no step before it but a rise or another walk.
+    pub fn approaching(&self) -> bool {
+        matches!(self.step(), Some(Step::WalkTo { .. }))
+            && self.steps[..self.at]
+                .iter()
+                .all(|s| matches!(s, Step::Rise | Step::WalkTo { .. }))
+    }
+
     /// The steps still to come, the one in progress first; none once the run has ended.
     pub fn ahead(&self) -> &[Step] {
         if self.ended {

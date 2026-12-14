@@ -2180,6 +2180,39 @@ fn i6822_a_closed_containers_count_loads_with_the_sections_audience() {
     assert!(def.state.contains_key(&n), "field {n} loaded");
 }
 
+/// #8267: every entry under `content/kinds` loads as a kind where the world reads its fields ([`loaded`]), its state
+/// fields with it. Before, an entry with a section the kind format does not read (an area a meadow's Souls sit in, a
+/// ride's or a vehicle's) was left out whole, without a word: a meadow's `pick` was refused `field-unknown`, its
+/// `blooms` not known.
+#[test]
+fn i8267_every_content_entry_loads_as_a_kind_with_its_fields() {
+    let (all, _) = content_kinds();
+    let mut left_out = Vec::new();
+    for (kind, entry) in all.obj().unwrap() {
+        let one = loaded(&Json::object([(kind.as_str(), entry.clone())]));
+        let names = one.admits().into_keys().collect::<Vec<_>>();
+        let Some(def) = names.first().and_then(|n| one.get(n)) else {
+            left_out.push(format!("{kind}: {:?}", one.refused()));
+            continue;
+        };
+        // Each of its amount fields is a field of the kind loaded.
+        for (_, f) in entry.get("state").and_then(Json::obj).unwrap_or(&[]) {
+            let n = match f.get("n") {
+                Some(Json::Int(n)) => u64::try_from(*n).unwrap(),
+                _ => continue,
+            };
+            if f.get("type").and_then(Json::str) == Some("int") && !def.state.contains_key(&n) {
+                left_out.push(format!("{kind}: field {n} not loaded"));
+            }
+        }
+    }
+    println!(
+        "#8267 {} entries, left out: {left_out:#?}",
+        all.obj().unwrap().len()
+    );
+    assert!(left_out.is_empty(), "entries left out: {left_out:#?}");
+}
+
 /// [`ranked_things`] as #5202 left it: a `here` set read from every node of the tree, each node's place walked to the
 /// root on every call. Kept only to show the cells rank the same list.
 fn ranked_by_scan(
