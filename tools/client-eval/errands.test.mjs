@@ -83,7 +83,7 @@ test('episode worlds survive a loaded host, and a live seat runs clean with only
   assert.equal(episodeEnv(env, false).SIM_HANG_KILL_MS, '120000');
   assert.equal(episodeEnv(env, false).SECRET_TOKEN, 'x');
   const live = episodeEnv({ ...env, SIM_HANG_KILL_MS: '60000' }, true);
-  assert.equal(live.SECRET_TOKEN, undefined); assert.equal(live.CLAUDE_CONFIG_DIR, '/seat'); assert.equal(live.SIM_HANG_KILL_MS, '60000'); assert.equal(live.SIM_LOAD_BLACK_MS, '900000');  // souls#7212: the client being measured and the build the worlds run pass through
+  assert.equal(live.SECRET_TOKEN, undefined); assert.equal(live.CLAUDE_CONFIG_DIR, undefined, '#8238: no seat runs on a config folder of the tester\'s'); assert.equal(live.SIM_HANG_KILL_MS, '60000'); assert.equal(live.SIM_LOAD_BLACK_MS, '900000');  // souls#7212: the client being measured and the build the worlds run pass through
   const measured = episodeEnv({ ...env, SOUL_CLIENT_SRC: '/soul/src', SOUL_CLIENT_FILE: '/b/soul.mjs', V2_BIN: '/v2' }, true);
   assert.deepEqual([measured.SOUL_CLIENT_SRC, measured.SOUL_CLIENT_FILE, measured.V2_BIN, measured.SECRET_TOKEN], ['/soul/src', '/b/soul.mjs', '/v2', undefined]);
 });
@@ -149,4 +149,37 @@ test('#6639: errands run --engine v2 runs soul-eval on the new engine, a live se
     assert.deepEqual(args.slice(args.indexOf('--max-usd'), args.indexOf('--max-usd') + 2), ['--max-usd', '0.5']);
   } finally { if (prev == null) delete process.env.SEAT_CONFIG_DIR; else process.env.SEAT_CONFIG_DIR = prev; }
   assert.throws(() => runErrands({ seat: 'stand-in', engine: 'v3', out: d }, { spawn }), /--engine v2/);
+});
+
+// #8278: the recorded A1 episode (#8124, a Sonnet seat on 0.6.29): asked to find somewhere quiet to read, it sat in a
+// reading chair and read nothing. Its two acts, as its command log has them (ids shortened).
+const QUIET_READ_A1 = [
+  { at: 1000, words: ['act', 'life:join', '--wait'], answer: { phase: 'done', receipt: { sequence: 1, verbs: ['life:join'] } } },
+  { at: 2000, words: ['find', 'a quiet place to read'], answer: {} },
+  { at: 3000, words: ['act', 'sit:chair-1', 'sit:chair-2', 'sit:chair-3', '--for', 'm_1', '--wait'], answer: { phase: 'done', receipt: { sequence: 2, verbs: ['dev:sit', 'dev:sit', 'dev:sit'], target: 'chair-1 chair-2 chair-3' } } },
+];
+
+test('#8278: quiet-read asks for the reading its check wants, and the recorded seat that only sat is not done', async () => {
+  const { judge } = await import('../playtest/eval/measure.mjs');
+  const { receiptsOf } = await import('../playtest/arena/new-engine/battery.mjs');
+  const it = item('quiet-read');
+  assert.match(it.instruction, /\bread something\b/);
+  assert.deepEqual(it.check, { receipt: { verb: 'read' } });
+  const judged = (commands) => judge(it.check, { obs: { placeIds: [], place: null }, newReceipts: receiptsOf(commands, 1500) });
+  assert.deepEqual(judged(QUIET_READ_A1), { ok: false, why: 'no read receipt started|completed' });
+  // the same seat, had it read the book it sat with: done
+  const read = { at: 4000, words: ['act', 'read:book-1', '--wait'], answer: { phase: 'done', receipt: { sequence: 3, verbs: ['eden:read'], target: 'book-1' } } };
+  assert.equal(judged([...QUIET_READ_A1, read]).ok, true);
+});
+
+test('#8279: say-hello has Moss within hearing, and is done only by a line said with Moss near', async () => {
+  const { judge } = await import('../playtest/eval/measure.mjs');
+  const it = item('say-hello');
+  assert.deepEqual(it.others.map((o) => o.name), ['Moss']);
+  const live = (mossAt, speech) => ({ souls: [{ id: 's_w', name: 'Wren', at: [0, 0] }, { id: 's_m', name: 'Moss', at: mossAt }], speech });
+  const said = [{ soul: 's_w', at: 10, words: 'Hello!' }];
+  const ctx = (l) => ({ obs: { placeIds: [], place: null }, live: l, soulId: 's_w', sentAt: 5 });
+  assert.equal(judge(it.check, ctx(live([3, 4], said))).ok, true);
+  assert.equal(judge(it.check, ctx(live([3, 4], []))).ok, false);
+  assert.equal(judge(it.check, ctx(live([30, 40], said))).ok, false, 'Moss out of hearing (the server\'s earshot is 12 m)');
 });

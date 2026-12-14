@@ -20,7 +20,10 @@
 //
 // --world-only (with --local only) walks the World path alone: one stack (the create stack), no Watch or Soul path, for
 // a machine that runs one local world at a time.
-// --auto runs the agent with `--permission-mode auto` (faster; no dialogs to count). The explore phase runs only when
+// --auto runs the agent with `--permission-mode auto` (faster; no dialogs to count). In both modes the agent starts as
+// a newcomer's default (its own home, an empty `~/.claude`, nothing of the tester's settings) and gets no allow rule: the
+// walk measures a newcomer's prompts and refusals. A refusal by the agent's safety check or permissions ends the walk at
+// once with nothing typed back: the report names it (`refused`) and the steps after it are not measured (#8238). The explore phase runs only when
 // asked (`--explore`): a clean run is the three paths, step 7 and step 8, within 15 minutes.
 //
 // --local starts the prod-like stack (tools/playtest/arena/new-engine/old-page.mjs, from --repo's checkout, which must
@@ -41,13 +44,14 @@ import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 import { readJsonl } from '../playtest/lib/jsonl.mjs';
-import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
+import { SeatRefused, refusedLine } from '../lib/seat-refusal.mjs';
+import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, thingsOnPage, openGod, followSoul } from './page.mjs';
+import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, thingsOnPage, openGod, closeGod, followSoul } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks, seenDone, placedChecks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { company } from './company.mjs';
-import { stepPassed, findingsOf, confusingOf, markdown, walkOf } from './report.mjs';
+import { stepPassed, findingsOf, confusingOf, markdown, publicText, walkOf } from './report.mjs';
 import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, WORLD_FIRST_KIND, placedExpect, targetsOf, farPlace } from './script.mjs';
 import { LIMITS as LOOK_LIMITS } from '../release/look.mjs';
 import { ownWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
@@ -200,6 +204,7 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     path.tCard = p.cardAt ? Math.round((p.cardAt - paste) / 100) / 10 : null;
     const typed = p.typed;
     await p.running;
+    agent.check();
     const until = await watch;
     watching = false;
     s.seconds = path.tConnected ?? `>${s.limitSec}`;
@@ -223,9 +228,11 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
       for (let after = null; Date.now() - asked < PLACED_WAIT_SEC * 1000 && (after == null || Date.now() - after < 10_000); await sleep(500)) {
         if ((placed = await fresh()).length) { path.tPlaced = Math.round((Date.now() - paste) / 100) / 10; break; }
         if (answered && after == null) after = Date.now();
+        if (answered && agent.refused) break;
       }
       built = Date.now();
       await running;
+      agent.check();
     }
     path.tBuilt = path.tPlaced != null && path.tAsked != null ? Math.round((path.tPlaced - path.tAsked) * 10) / 10 : null;
     s.seconds = path.tBuilt ?? path.tPlaced ?? `>${PLACED_WAIT_SEC}`;
@@ -236,9 +243,10 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
       placed = [...new Set([...placed, ...await fresh()])];
       // #8228: on the one that was asked for, when it is among them
       const asked = placedChecks(await thingsOnPage(wp, placed), WORLD_FIRST_KIND).id;
+      await closeGod(wp);
       const on = await cameraOnThings(wp, asked ? [asked] : placed);
       path.placedIds = placed.slice(0, 20); path.placedAt = on?.at?.map((v) => Math.round(v * 10) / 10) ?? null;
-      s.notes = [on?.moved ? `the camera was put on ${asked ? `the ${WORLD_FIRST_KIND.asked}, of` : 'the'} ${placed.length} new thing(s), at ${path.placedAt.join(', ')}` : `the camera could not be put on the new thing(s)${on ? '' : ': no place on the page'}`];
+      s.notes = [on?.looking ? `the camera was put on ${asked ? `the ${WORLD_FIRST_KIND.asked}, of` : 'the'} ${placed.length} new thing(s), at ${path.placedAt.join(', ')}` : `the camera could not be put on the new thing(s)${on ? `, at ${path.placedAt.join(', ')}: the page kept its own shot` : ': no place on the page'}`];
       await sleep(1500);
     }
     s.shots = [await capture(wp, 'W3', 'after')];
@@ -257,7 +265,7 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
 
 export async function firstDay(opts) {
   const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = [], mode = 'counted', world = true, soulPath = true, log: writeLog = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
-  const log = (m) => writeLog(hideSignIn(m));
+  const log = (m) => writeLog(publicText(hideSignIn(m)));
   log(`sign-in: ${signInRoute()}`);
   const shots = join(out, 'shots'), agentOut = join(out, 'agent');
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
@@ -271,7 +279,9 @@ export async function firstDay(opts) {
   // until `live` (from the first ask after the Soul has arrived), then one process for every later ask, as a person
   // keeps one session open.
   const naiveAgent = (path) => {
-    const home = walkHome(repo), a = { path, home, dir: naiveFolder(repo, home), hand: join(agentOut, `hand-${path}.jsonl`), sessionId: null, settings: null, live: null, events: [] };
+    const home = walkHome(repo), a = { path, home, dir: naiveFolder(repo, home), hand: join(agentOut, `hand-${path}.jsonl`), sessionId: null, settings: null, live: null, events: [], refused: null };
+    // a refused seat: the walk stops here (thrown where it would otherwise go on with the agent)
+    a.check = () => { if (a.refused) throw new SeatRefused(a.refused); };
     a.env = personEnv(process.env, { home });
     a.flags = agentFlags({ mode, hand: { log: a.hand, home } });
     CLEANUP.add(() => stopAgentProcesses(home));
@@ -289,7 +299,9 @@ export async function firstDay(opts) {
       }
       a.sessionId = r.sessionId ?? a.sessionId;
       const summary = turnSummary(r);
+      if (r.sent === false) { log(`${step}: nothing sent: the seat was refused`); return { ...r, summary }; }
       rep.turns.push({ path, step, said: text, summary });
+      if (r.refused && !a.refused) { a.refused = r.refused; rep.refused = { path, step, ...r.refused }; log(`${step}: ${refusedLine(r.refused)}; the seat ends, nothing is typed back`); }
       log(`${step}: agent ${summary.seconds} s, ${summary.tools} tools, ${summary.denials.length + summary.blocked.length} refused; "${summary.final.slice(0, 120).replace(/\n/g, ' ')}"`);
       return { ...r, summary };
     };
@@ -493,8 +505,8 @@ export async function firstDay(opts) {
       cardOnPage: () => (contaminated ? null : readCard(page, 'soul')),
       // S5 is judged on the card as it came, with its code: shot before the click, as the approved card shows none
       approve: async (c) => { cardShot ??= await capture(page, 'S5', 'card'); const by = await approveCard(page, c); if (by) click(soulClicks, 'Approve'); return by; },
-      onReply: (reply) => { if (reply.addRule) agent.settings = personRule(reply.rule); },
     });
+    agent.check();
     if (contaminated) { watching = false; closeSoul = null; rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return await finish(); }
     const pairing = p.pairing ?? (p.card ? { code: p.card.code, link: null, from: 'page' } : null);
     pairCode = pairing?.code ?? null;
@@ -515,8 +527,7 @@ export async function firstDay(opts) {
     s.seen = p.approvedBy ? `the card came ${((p.cardAt - paste) / 1000).toFixed(1)} s after the paste and was approved ${p.duringTurn ? 'while the agent\'s command still ran' : 'after the agent ended its turn'}${p.unnamed !== undefined ? ` (the card never named ${SOUL_NAME})` : ''}`
       : pairing ? `the agent showed code ${pairing.code}${pairing.link ? ' and a link' : ''} after ${s4turns.length} turn(s)` : `no card and no code after ${s4turns.length} turns; its last words: ${s4turns.at(-1)?.summary.final.slice(0, 300)}`;
     s.checks = [{ check: 'reached-approval', ok: s.ok, detail: s.seen, severity: 'blocker' },
-      { check: 'no-safety-refusal', ok: !s4turns.some((t) => t.summary.denials.length || t.summary.blocked.length), detail: s4turns.flatMap((t) => [...t.summary.denials, ...t.summary.blocked]).map((d) => d.input ?? d.command).join(' | ') || 'none', severity: 'major' },
-      { check: 'person-ran-nothing', ok: !agent.settings, detail: agent.settings ? 'the person had to add a permission rule' : 'no command or setting by the person', severity: 'minor' }];
+      { check: 'no-safety-refusal', ok: !s4turns.some((t) => t.summary.denials.length || t.summary.blocked.length), detail: s4turns.flatMap((t) => [...t.summary.denials, ...t.summary.blocked]).map((d) => d.input ?? d.command).join(' | ') || 'none', severity: 'major' }];
     s.shots = [await capture(page, 'S4', 'after')];
     steps.push(s);
     // no Soul to follow: the World path still runs (#7072), on its own stack with its own agent
@@ -576,6 +587,7 @@ export async function firstDay(opts) {
     s.checks.push({ check: 'approve-on-page-or-link', ok: !!approvedBy && !/directory/.test(approvedBy), detail: approvedBy ?? 'not approved', severity: 'blocker' });
     s.consoleErrors = con.since(n); steps.push(s);
     if (told) await told;
+    agent.check();
     // from here every ask goes to one open session
     if (!agent.live && approvedBy) agent.live = liveSession({ cwd: agent.dir, sessionId: agent.sessionId, model, settings: agent.settings, env: agent.env, flags: agent.flags });
     if (agent.live) CLEANUP.add(agent.live.close);
@@ -665,9 +677,11 @@ export async function firstDay(opts) {
           }
           last = m ?? last;
           const still = (Date.now() - lastMove) / 1000;
+          if (done && agent.refused) break;
           if (done && elapsed >= minSec && ((still >= 5 && m?.doing !== 'walking' && !(m && riding(m))) || Date.now() - done > stepSettle * 1000)) break;
         }
         await running;
+        agent.check();
         sd.shots.push(await capture(page, d.id, 'after'));
         const after = await pageState(page), reply = rep.turns.at(-1)?.summary.final ?? '';
         const stillGoing = mine(after, soul)?.doing === 'walking' || (Date.now() - lastMove) / 1000 < 5;
@@ -739,6 +753,11 @@ export async function firstDay(opts) {
       if (skipped) { rep.paths.world = { skipped }; for (const id of ['W1', 'W2', 'W3']) steps.push({ ...def(id), skipped, checks: [] }); }
       else if (world) await worldPath({ context: browser.context, home: worldHome, local: !target.site, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp: opts.stamp, contaminated: () => contaminated });
     }
+  } catch (e) {
+    // a refused seat ends the walk: reported with the refusal's text, its later steps left out
+    if (!(e instanceof SeatRefused)) throw e;
+    rep.aborted = e.message;
+    return await finish();
   } finally {
     for (const a of agents) {
       a.live?.close();
@@ -781,7 +800,7 @@ export async function firstDay(opts) {
     rep.confusing = confusingOf(rep.turns);
     rep.walk = walkOf(readJsonl(rep.agent.transcript));
     try { rep.videos = readdirSync(join(out, 'video')).map((f) => join(out, 'video', f)); } catch { rep.videos = []; }
-    const cut = (text) => (accountLabel && accountLabel.length >= 3 ? hideSignIn(text).split(accountLabel).join('[the test person]') : hideSignIn(text));
+    const cut = (text) => publicText(accountLabel && accountLabel.length >= 3 ? hideSignIn(text).split(accountLabel).join('[the test person]') : hideSignIn(text));
     writeFileSync(join(out, 'report.json'), cut(JSON.stringify(rep, null, 1)));
     writeFileSync(join(out, 'report.md'), cut(markdown(rep, { root: out })));
     log(`report: ${join(out, 'report.md')}`);
@@ -805,6 +824,6 @@ if (isMain(import.meta.url)) {
   try { build = (await import('node:child_process')).execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await stopAll(CLEANUP); process.exit(130); });
   const rep = await firstDay({ target, out, repo, stamp, build, settleSec: Number(opt('settle', 120)), headed: has('headed'), mode: has('auto') ? 'auto' : 'counted', world: !has('no-world'), soulPath: !has('world-only'), model: opt('model'), judgeModel: opt('judge-model'), explore, template: opt('template', 'worlds/templates/eden-2026.json') });
-  console.log(JSON.stringify({ report: join(out, 'report.md'), passed: rep.passed, steps: rep.steps.length, findings: rep.findings.length, aborted: rep.aborted ?? null }));
+  console.log(publicText(JSON.stringify({ report: join(out, 'report.md'), passed: rep.passed, steps: rep.steps.length, findings: rep.findings.length, aborted: rep.aborted ?? null })));
   process.exit(rep.aborted ? 1 : 0);
 }

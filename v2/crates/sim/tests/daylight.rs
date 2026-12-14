@@ -421,3 +421,128 @@ fn a4_a_day_of_23_or_25_hours_gives_one_new_day() {
         );
     }
 }
+
+/// #8250: Mars College 2027 (America/Los_Angeles) was announced night in its morning: its node held a civil origin of
+/// 14 h and New York's offsets, so 18:17 UTC on 14 Dec 2026 read 03:17. A real-time world whose node holds another
+/// calendar than its start configures (world time is the Unix clock: origin 0, its own zone's offsets) runs on the
+/// configured one, keeping its light table, weather seed and a creator's weather; Eden, whose node holds what it is
+/// configured, and a world on its own made-up calendar are not touched. Light at 18:17 UTC: Mars day (10:17), RnA
+/// Studio (Europe/Lisbon) evening (18:17), Eden (America/New_York) day (13:17).
+#[test]
+fn b8250_a_real_time_world_runs_on_its_configured_zone_and_a_made_up_calendar_keeps_its_own() {
+    use sim::daylight::settle;
+    let utc =
+        |y, m, d, h: i64, min: i64| days_from_civil(y, m, d) * DAY_US + h * HOUR + min * 60_000_000;
+    // Each zone's offsets as `serve` writes them, for the years the case needs.
+    let zone = |std: i64, rows: &[(Micros, i64)]| {
+        let mut o = vec![(0, std * HOUR)];
+        o.extend(rows.iter().map(|&(t, h)| (t, h * HOUR)));
+        o
+    };
+    let new_york = zone(
+        -5,
+        &[(utc(2026, 3, 8, 7, 0), -4), (utc(2026, 11, 1, 6, 0), -5)],
+    );
+    let los_angeles = zone(
+        -8,
+        &[(utc(2026, 3, 8, 10, 0), -7), (utc(2026, 11, 1, 9, 0), -8)],
+    );
+    let lisbon = zone(
+        0,
+        &[(utc(2026, 3, 29, 1, 0), 1), (utc(2026, 10, 25, 1, 0), 0)],
+    );
+    let real = |origin: Micros, offsets: &Vec<(Micros, Micros)>| Calendar {
+        day_s: 86_400,
+        origin,
+        offsets: offsets.clone(),
+    };
+    let light = |c: &Config, t: Micros| {
+        let l = c.cal.local(t).unwrap();
+        c.table[c.light(l)].1.as_str().to_owned()
+    };
+    let at = utc(2026, 12, 14, 18, 17);
+
+    // Mars: stored origin 14 h on New York's offsets, with a creator's weather in force; configured Los Angeles.
+    let mut stored = Config::today(real(14 * HOUR, &new_york), 8250);
+    stored.until = Some(at + HOUR);
+    assert_eq!(
+        light(&stored, at),
+        "souls:night",
+        "the case: 03:17 on the stored calendar"
+    );
+    let (mars, write) = settle(
+        Some(stored.clone()),
+        Some(Config::today(real(0, &los_angeles), 1)),
+        true,
+    )
+    .unwrap();
+    assert!(
+        write,
+        "Mars: the configured calendar is written at the first tick"
+    );
+    assert_eq!(mars.cal, real(0, &los_angeles));
+    assert_eq!(
+        (mars.seed, mars.until, &mars.table),
+        (stored.seed, stored.until, &stored.table),
+        "Mars: the rest kept"
+    );
+    assert_eq!(light(&mars, at), "souls:day", "Mars: 10:17 in Los Angeles");
+
+    // RnA Studio: stored on New York's offsets (what serve wrote for every world), configured Lisbon.
+    let stored = Config::today(real(0, &new_york), 8251);
+    assert_eq!(
+        light(&stored, at),
+        "souls:day",
+        "RnA Studio was drawn at 13:17"
+    );
+    let (rna, write) =
+        settle(Some(stored), Some(Config::today(real(0, &lisbon), 1)), true).unwrap();
+    assert!(write);
+    assert_eq!(
+        light(&rna, at),
+        "souls:evening",
+        "RnA Studio: 18:17 in Lisbon"
+    );
+
+    // Eden: stored what it is configured, so nothing is written and nothing changes.
+    let eden = Config::today(real(0, &new_york), 8252);
+    let (kept, write) = settle(
+        Some(eden.clone()),
+        Some(Config::today(real(0, &new_york), 1)),
+        true,
+    )
+    .unwrap();
+    assert!(!write, "Eden: not written");
+    assert_eq!(kept, eden);
+    assert_eq!(light(&kept, at), "souls:day", "Eden: 13:17 in New York");
+
+    // A world on its own made-up calendar (a day per world hour) keeps it, whatever its start configures.
+    let fast = Config::today(calendar(3_600, [2026, 11, 18], -5, &[]), 2755);
+    let (kept, write) = settle(
+        Some(fast.clone()),
+        Some(Config::today(real(0, &los_angeles), 1)),
+        true,
+    )
+    .unwrap();
+    assert!(
+        !write && kept == fast,
+        "a made-up calendar is never touched"
+    );
+    // A first start writes the configured settings; a world whose start configures none keeps its own.
+    assert!(settle(None, Some(eden.clone()), true).unwrap().1);
+    assert_eq!(settle(Some(eden.clone()), None, true), Some((eden, false)));
+    assert_eq!(settle(None, None, true), None);
+    // #8253: a stand-in (the zone could not be read or resolved) keeps Mars's stored Los Angeles calendar, and serves
+    // only a node that holds none.
+    let la = Config::today(real(0, &los_angeles), 8250);
+    let stand_in = Config::today(real(0, &new_york), 1);
+    assert_eq!(
+        settle(Some(la.clone()), Some(stand_in.clone()), false),
+        Some((la, false)),
+        "a stored calendar is kept"
+    );
+    assert_eq!(
+        settle(None, Some(stand_in.clone()), false),
+        Some((stand_in, true))
+    );
+}

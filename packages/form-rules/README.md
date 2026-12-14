@@ -26,12 +26,25 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
 - `{verdict: "no", reason, need, detail, fix, read}`: the first unmet need, by its index in the form. `reason` is one
   of `REASONS`; `detail` says what is missing (the field, what was found and wanted; the slot; the point and move;
   the link and how many there are). `fix` is one act that would meet the need, taken only from data: a form of the
-  same thing that anyone, or its holder, may start and whose `set` (with `by`: the value it adds up to, within the field's bounds, so a crank that adds
-  charge fixes too little charge), `link` or `unlink` effect meets it, or whose
-  `transfer` into the thing would meet it at the field's `max` (out of it: at its `min`), a form that needs no argument
-  first, then by name (a form's argument with a `select` is the world's to choose, so it needs none); a fix whose form
-  needs arguments names them, sorted, in `takes` (`{"form": "show", "takes": ["words"]}`); the same form with another
-  free slot; or a closed step (`walk_to` a point, `take`, `put`). Where the data offers none, `fix` is `null`.
+  same thing that anyone, its holder or, for a `who` that is a link, an end of that link may start (a player's `stop`;
+  when the actor is not an end and the link has room, the form anyone may start that makes it one, named itself: join
+  a side, then score; none when the thing's links are not stated), whose `set` (with `by`: the value it adds up to,
+  within the field's bounds, so a crank that adds charge fixes too little charge; failing that, `by` repeated toward the
+  bound, so scoring fixes a win short of 13), `link` or `unlink` effect meets it (an unlink of the actor only when it
+  is an end and that leaves the count the need asks; none that a later effect links again, as a card played passes the
+  turn on), or whose `transfer` into the thing would meet it at the field's
+  `max` (out of it: at its `min`). A fix's own needs on this thing that the rules can check (its state needs, its link
+  needs) hold now, or it is no fix. A form that needs no argument first, then by name (a form's argument with a
+  `select` is the world's to choose, so it needs none); a fix whose form needs arguments names them, sorted, in `takes`
+  (`{"form": "show", "takes": ["words"]}`); the same form with another free slot; or a closed step (`walk_to` a point,
+  `take`, `put`). Where the data offers none, `fix` is `null`. An act that takes no argument and whose every effect
+  already holds (unlock an unlocked door) names only an inverse fix anyone may do (switch off a lamp that is on, the
+  convention kept on purpose), never one only a link's end may do, and with none says `detail.already: true`: no act
+  is needed (#8183). Never `already`: a form the world starts, or one whose need an act of another role (another link's
+  `who`) brings back, as the other side's move gives the turn: the actor waits. Only such an act that could run
+  now counts. The limit, kept on purpose: a toggle split across two roles (one role sets a value, another sets it back)
+  would lose `already`; no kind has that shape, and losing it only withholds a hint. A form that takes the actor off the link
+  the refused act's own `who` names is no fix, unless the refused act does so too.
 - `{verdict: "unknown", need, node, field | link, read}`: a need read a field or link outside the asker's audience
   and no need was definitely unmet. A definite "no" from another need wins over "unknown".
 - Malformed input never throws: it is `no` with reason `bad_input` and `detail.what`.
@@ -124,7 +137,7 @@ layers of Engine v2's contract T6:
 
 - `changes`, generic changes any viewer can apply without the kinds: `set` (`node`, `field`, its number `n`, `to`,
   and for an amount the signed `by`), `link` / `unlink` (`node`, `link`, `n`, `end`), `reparent` (`node`, `to`),
-  `create` (`node`, `kind`, `to`, and `fields`, by name, when the entry sets the made thing's fields) and `remove` (`node`, with everything it holds). A place `to` is a slot
+  `create` (`node`, `kind`, `to`, and `fields`, by name, when the entry sets the made thing's fields) and `remove` (`node`, with everything it holds; a `remove` of `{"held": <kind>}` is one such change for each thing of that kind in the actor's hands, and none when it holds none, #8219). A place `to` is a slot
   `{node, slot}`, a hand `{node, hand}`, or loose in a node `{node}`.
 - `events`, one per effect the entry declares, in order: its name, the node, and the indexes of its changes. The name
   is `namespace:name`: the declaring kind's namespace before the plain name its entry writes (`poured` in an

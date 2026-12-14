@@ -38,7 +38,7 @@ fn i7638_what_the_actor_holds_is_stowed_without_naming_it() {
     stows(
         "test:stow",
         "i7638a",
-        "item: a thing in hand: none; next: take one first",
+        "item: nothing in hand; next: take something first",
     );
 }
 
@@ -47,7 +47,7 @@ fn i7638_what_the_actor_holds_of_a_list_of_kinds_is_stowed_without_naming_it() {
     stows(
         "test:stow_listed",
         "i7638b",
-        "item: a test:none or test:vessel in hand: none; next: take one first",
+        "item: no test:none or test:vessel in hand; next: take one first",
     );
 }
 
@@ -62,7 +62,7 @@ fn i8185_a_post_with_no_letter_names_the_letter_kind_and_in_hand() {
     assert_eq!(
         a.detail().as_deref(),
         Some(
-            "letter: a test:letter in hand or within 20 m: none; next: take one, or stand within 20 m of one"
+            "letter: no test:letter in hand or within 20 m; next: take one, or stand within 20 m of one"
         )
     );
     run.stop();

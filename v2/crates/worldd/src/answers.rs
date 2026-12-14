@@ -23,7 +23,7 @@
 //! (`claim-taken`, `resource-held`, `out-of-reach`, ...). A gateway walk (C29) gets its planned route's time at its gait's
 //! speed, plus a margin (never under the walking time) and crossings, from the tick its route is planned, with no total cap and never beyond the
 //! intent's expiry. Its deadline is written as C20's entry and it receives C20's one progress answer in that tick
-//! (W11, #4087). A walk that makes no progress is the never-stuck ladder's (0.133 N1, `crate::unstick`): routed again,
+//! (W11, #4087); a form act whose list goes on to its next alternative gets one for each run it starts (#8276). A walk that makes no progress is the never-stuck ladder's (0.133 N1, `crate::unstick`): routed again,
 //! still bodies stepped aside, a shoulder turn, then its order ended `goal-unreachable` at 15 s.
 //! No move outlives its act: a walk still going at its act's deadline stops in that tick and ends `act.timed-out`; a
 //! sit, a lie or a rise runs to its end (a seat is never left half taken) and ends so then; a walk a new move
@@ -1082,6 +1082,9 @@ pub struct Config {
     /// The day, night and weather (E6) a start writes on the world node when it holds none; a world node that holds
     /// its settings keeps them. `None`: a world without settings has no sky.
     pub sky: Option<daylight::Config>,
+    /// `sky`'s calendar is a stand-in (#8253): the world's zone could not be read or resolved, so it is written only on
+    /// a node that holds none, and a stored calendar is kept (`daylight::settle`'s `replace`, false).
+    pub sky_stand_in: bool,
     /// The kinds the release added to the world's entries since its header was made (#4954, `serve::added_kinds`), by
     /// pin: written at this start's first tick as definitions in the world's history ([`Clock::put_kinds`]), so things
     /// and activities of them are made and every copy applies them.
@@ -1418,6 +1421,7 @@ impl Config {
             planned: BTreeMap::new(),
             batch_bytes: BATCH_BYTES,
             sky: None,
+            sky_stand_in: false,
             define: Vec::new(),
             served_activities: None,
             served: None,
@@ -1722,6 +1726,9 @@ struct Open {
     intent: Value,
     waiters: Vec<Reply>,
     stamps: Stamps,
+    /// #8271: a creator's edit marked check only (`edit::wire::CHECK`): checked and judged as an edit is, answered
+    /// as its commit would answer it, and nothing written: no part, no history, no input record and no log row.
+    check: bool,
 }
 
 /// An answer to send once its tick is on the disk: to whom, its frame as logged, and its stamps (O4).
@@ -1771,6 +1778,12 @@ struct Clock {
     open: BTreeMap<Id, Open>,
     in_flight: BTreeMap<(Vec<u8>, u64), Id>,
     next_intent: u64,
+    /// #8271: the counter a check-only edit's ids come from, in place of `next_intent` while it is taken
+    /// ([`Clock::arrival_as`]): from [`CHECK_IDS`] up, in this run only. A check is not an input, so a world fed back
+    /// its log never sees one: had it taken the world's ids, the next edit's would differ on the replay.
+    check_next: u64,
+    /// While a check's arrival is taken, `next_intent` holds `check_next`'s counter and this is set.
+    checking: bool,
     lineage: Scope,
     zone: Id,
     epoch: u64,
@@ -1873,6 +1886,13 @@ struct Clock {
     /// on the open ground names the place of its seat and how far it was ([`Clock::seat_by_kind`]); a bare act word, the
     /// thing and how far ([`Clock::start_offered`]).
     chosen: BTreeMap<Id, String>,
+    /// The acts naming several alternatives among the form acts under way or forming again (#8276), with their intent,
+    /// arguments and how far each has got ([`Clock::start_listed`], [`Clock::next_listed`]).
+    listed: BTreeMap<Id, (Act, sim::forms::Intent, acts::Args, Listed)>,
+    /// Each body's newest intent taken, and the tick it was taken in, from every door (the recorder's inputs, K12):
+    /// what a list gives way to ([`Clock::later_act`]). Kept only while the world runs (no list outlives a restart),
+    /// and only while a list may read it ([`keep_taken`]).
+    taken: BTreeMap<Id, (Id, i64)>,
     /// The engine's own acts (C2): joint activities, offers, carrying; and those taken since the last tick.
     engine: Option<Engine>,
     engine_acts: Vec<engine::Act>,
@@ -2200,26 +2220,28 @@ const SKY_TIMERS: Scope = Scope([0xe6; 16]);
 impl Heavens {
     /// The sky of `replica`'s world node: its settings as the node holds them (a restart rebuilds the due list from
     /// the timers the tree holds), else `new`'s, written at the first tick; `None` with neither.
-    fn of(replica: &Replica, new: Option<daylight::Config>) -> Option<Heavens> {
+    fn of(replica: &Replica, new: Option<daylight::Config>, replace: bool) -> Option<Heavens> {
         let tree = replica.tree();
         let root = tree.node(tree.root())?;
         let world = root.id();
-        let (cfg, first) = match daylight::Config::read(root.fields()) {
-            Some(c) => (c, false),
-            None => (new?, true),
-        };
+        // #8250: a real-time world whose node holds another calendar than its start configures takes the configured one
+        // (`daylight::settle`); its old sky timers are cleared by the first tick's writes, not fired.
+        // A stand-in calendar (#8253, `replace` false) never replaces a stored one.
+        let (cfg, first) = daylight::settle(daylight::Config::read(root.fields()), new, replace)?;
         let names = [sky::T_LIGHT, sky::T_DAY, sky::T_WEATHER];
         let mut due = DueList::new();
         let mut timers = BTreeMap::new();
         let mut mint = Minter::new(SKY_TIMERS);
         for (id, t) in tree.timers() {
             if t.node == world && names.contains(&t.name.as_str()) {
-                let _ = due.set(Timer {
-                    node: world,
-                    id: *id,
-                    due: t.due,
-                    name: t.name.clone(),
-                });
+                if !first {
+                    let _ = due.set(Timer {
+                        node: world,
+                        id: *id,
+                        due: t.due,
+                        name: t.name.clone(),
+                    });
+                }
                 timers.insert(t.name.clone(), *id);
                 if id.scope() == SKY_TIMERS {
                     mint.past(id.counter());
@@ -2247,6 +2269,10 @@ fn sets_weather(part: &Part) -> bool {
         _ => false,
     })
 }
+
+/// #8271: the first counter of a check-only edit's ids: half the counters an id may have, far past any the world
+/// gives (its own count from 1, one per intent and new thing).
+pub const CHECK_IDS: u64 = replica::ids::COUNTER_LIMIT / 2;
 
 /// Reserves only existing creator name counters at recorded intake; the live counter never rewinds. `parts` more are
 /// reserved for the parts placed buildings bring, which the edit checker adds to the edit (#5006,
@@ -2733,6 +2759,86 @@ enum Rank {
     Offered(String),
 }
 
+/// Keeps of each body's newest intent taken (#8276) only what a list may still read: none with no list open, else
+/// those from the oldest list's blocked tick on, of bodies still here.
+fn keep_taken(taken: &mut BTreeMap<Id, (Id, i64)>, oldest: Option<i64>, here: impl Fn(Id) -> bool) {
+    match oldest {
+        None => taken.clear(),
+        Some(t) => taken.retain(|b, (_, at)| *at >= t && here(*b)),
+    }
+}
+
+/// How far an act that names several alternatives has got (#8276), kept with its open intent: which is started next,
+/// and why each before it failed. Not logged, as no open intent is: after a restart the list sent again begins anew.
+#[derive(Default)]
+struct Listed {
+    next: usize,
+    failed: Vec<(Candidate, Refusal)>,
+    /// The tick the last of them ended blocked in.
+    blocked: i64,
+}
+
+impl Listed {
+    /// The whole list's refusal, once a walk of it was blocked and none is left: the first alternative's reason and
+    /// words, then each other by its form and thing with its reason, the first's words cut to make room.
+    fn refusal(&self) -> Option<Refusal> {
+        let ((_, first), others) = self.failed.split_first()?;
+        let others: Vec<String> = others
+            .iter()
+            .map(|(c, r)| {
+                format!(
+                    "{} {}: {}",
+                    c.form,
+                    replica::world_model::show(c.this),
+                    r.name
+                )
+            })
+            .collect();
+        let others = match others.is_empty() {
+            true => String::new(),
+            false => format!("; then tried {}", others.join(", ")),
+        };
+        // Cut whole clauses only (`; ` apart), so no id or `next:` step is left half said; a first clause longer than
+        // the room alone is cut at a word, ending "…".
+        let room = replica::intents::DETAIL_MOST.saturating_sub(others.len());
+        let mut detail = String::new();
+        for clause in first.detail.split("; ") {
+            let more = if detail.is_empty() {
+                clause.len()
+            } else {
+                clause.len() + 2
+            };
+            if detail.len() + more > room {
+                if detail.is_empty() {
+                    let end = "…";
+                    let mut cut = 0;
+                    for (at, c) in clause.char_indices() {
+                        if at + c.len_utf8() + end.len() > room {
+                            break;
+                        }
+                        if c == ' ' {
+                            cut = at;
+                        }
+                    }
+                    if cut > 0 {
+                        detail = format!("{}{end}", &clause[..cut]);
+                    }
+                }
+                break;
+            }
+            if !detail.is_empty() {
+                detail.push_str("; ");
+            }
+            detail.push_str(clause);
+        }
+        detail.push_str(&others);
+        Some(Refusal {
+            name: first.name,
+            detail: detail.trim_start_matches("; ").to_owned(),
+        })
+    }
+}
+
 /// How many of the nearest things that offer a bare act word are tried, nearest first, before it is refused (#7290).
 const OFFERED_TRIES: usize = 8;
 /// How many of the nearest things that offer a bare act word its refusal names (#7290).
@@ -2905,6 +3011,30 @@ impl Clock {
         self.replies.push((waiters, frame, stamps));
     }
 
+    /// [`Clock::answered`], or with `check` (a check-only edit, #8271) to its asker alone: no log row and no kept
+    /// answer, so the log stands as if it was never sent (a repeat is checked again). Its intent id, and the ids
+    /// reserved for its places, come from its own counter ([`CHECK_IDS`]), never the world's.
+    #[allow(clippy::too_many_arguments)]
+    fn answered_as(
+        &mut self,
+        check: bool,
+        key: Vec<u8>,
+        sequence: u64,
+        id: Option<Id>,
+        intent: Option<Value>,
+        answer: &Answer,
+        (waiters, stamps): (Vec<Reply>, Stamps),
+    ) {
+        if !check {
+            return self.answered(key, sequence, id, intent, answer, (waiters, stamps));
+        }
+        if let Some(id) = id {
+            self.receipts.ended(id);
+        }
+        let frame = self.frame(answer);
+        self.replies.push((waiters, frame, stamps));
+    }
+
     /// Ends open act `id` with `answer`.
     fn end(&mut self, id: Id, answer: impl FnOnce(&Clock) -> Answer) {
         let Some(o) = self.open.remove(&id) else {
@@ -2912,6 +3042,7 @@ impl Clock {
         };
         self.walks.remove(&id);
         self.chosen.remove(&id);
+        self.listed.remove(&id);
         self.in_flight.remove(&(o.key.clone(), o.sequence));
         self.deadlines.close(o.body, id);
         self.progress.retain(|p| p.0 != id);
@@ -2926,7 +3057,8 @@ impl Clock {
             m.left_tick(id.counter());
         }
         let a = answer(self);
-        self.answered(
+        self.answered_as(
+            o.check,
             o.key,
             o.sequence,
             Some(id),
@@ -2953,8 +3085,24 @@ impl Clock {
         self.arrival_as(bytes, None, reply, stamps, now);
     }
 
-    /// An intent's arrival, numbered under `key` when given (the directory's, W11b), else its actor's.
+    /// An intent's arrival, numbered under `key` when given (the directory's, W11b), else its actor's. A check-only
+    /// edit's ids are taken from [`Clock::check_next`], never the world's (#8271).
     fn arrival_as(
+        &mut self,
+        bytes: &[u8],
+        key: Option<Vec<u8>>,
+        reply: Reply,
+        stamps: Stamps,
+        now: Micros,
+    ) {
+        self.arrival_taken(bytes, key, reply, stamps, now);
+        if self.checking {
+            std::mem::swap(&mut self.next_intent, &mut self.check_next);
+            self.checking = false;
+        }
+    }
+
+    fn arrival_taken(
         &mut self,
         bytes: &[u8],
         key: Option<Vec<u8>>,
@@ -2976,6 +3124,13 @@ impl Clock {
             return;
         };
         let (actor, sequence) = (intent.actor, intent.sequence);
+        // #8271: a creator's edit marked check only: answered to its asker alone, refused or not ([`Clock::answered_as`]).
+        let check = intent.verb.as_str() == edit::wire::VERB
+            && edit::wire::check_only(&intent.parameters) == Ok(true);
+        if check {
+            std::mem::swap(&mut self.next_intent, &mut self.check_next);
+            self.checking = true;
+        }
         // Sent again while still open (a gateway's resend after a reconnect): answered once, to both.
         if let Some(id) = self.in_flight.get(&(key.clone(), sequence)) {
             if let Some(o) = self.open.get_mut(id) {
@@ -2991,11 +3146,25 @@ impl Clock {
             }
             Seen::Fresh => {}
         }
+        // #8271: a check-only edit from anyone but a creator is refused here, before a Soul's act asks for its birth or
+        // wakes its body: a check writes nothing.
+        if check && !matches!(actor, Actor::Creator(_)) {
+            let a = self.refusal(actor, sequence, "edit.not-the-creator");
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         // A Soul with no body here waits for its birth (C3); a leave has nothing to retire.
         if let Some(soul) = self.unborn(&intent) {
             if intent.verb.as_str() == LEAVE {
                 let a = self.refusal(actor, sequence, "soul-not-embodied");
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             // A Soul its owner retired is never born again (W11b).
             if self
@@ -3004,7 +3173,15 @@ impl Clock {
                 .is_some_and(|(d, _)| d.retired.contains(&soul))
             {
                 let a = self.refusal(actor, sequence, "soul-retired");
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             // A join's look that is not one (#7565): refused by name, never dropped.
             if intent.verb.as_str() == JOIN
@@ -3012,7 +3189,15 @@ impl Clock {
                 && join_look(&intent.parameters).is_none()
             {
                 let a = self.refusal(actor, sequence, "look.malformed");
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             if let Some(l) = self.life.as_mut() {
                 let entry = l.entry;
@@ -3057,11 +3242,24 @@ impl Clock {
                 Ok(m) => members = m,
                 Err(reason) => {
                     let a = self.refusal(actor, sequence, reason);
-                    return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
                 }
             }
         }
         let mut kept = Vec::new();
+        // #8271: a check-only edit writes nothing, so it keeps no words: one that carries some is refused by name.
+        if check && has_words(&value) {
+            let a = self.refusal(actor, sequence, CHECK_WORDS);
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         if has_words(&value) {
             // The words go to the store and the intent is logged with their references (V1b); refused, it is logged
             // without its intent.
@@ -3092,7 +3290,15 @@ impl Clock {
                 Ok(v) => v,
                 Err(reason) => {
                     let a = self.refusal(actor, sequence, reason);
-                    return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
                 }
             };
             // The edit is read from the intent as logged, so it holds the words' references, never their bytes.
@@ -3104,18 +3310,42 @@ impl Clock {
                     Ok(i) => intent = i,
                     Err(reason) => {
                         let a = self.refusal(actor, sequence, reason);
-                        return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                        return self.answered_as(
+                            check,
+                            key,
+                            sequence,
+                            None,
+                            None,
+                            &a,
+                            (vec![reply], stamps),
+                        );
                     }
                 }
             }
         }
         if expired(intent.expiry, now) {
             let a = self.refusal(actor, sequence, "intent.expired");
-            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+            return self.answered_as(
+                check,
+                key,
+                sequence,
+                None,
+                Some(value),
+                &a,
+                (vec![reply], stamps),
+            );
         }
         let Some(id) = Id::new(self.lineage, self.next_intent) else {
             let a = self.refusal(actor, sequence, "intent.ids-exhausted");
-            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+            return self.answered_as(
+                check,
+                key,
+                sequence,
+                None,
+                Some(value),
+                &a,
+                (vec![reply], stamps),
+            );
         };
         // B16: an agent's act (never a reflex, #3764) wakes a body the wind-down holds, on this tick; the act then runs.
         if let (true, Ok(body)) = (intent.agent_act(), self.body_of(&intent))
@@ -3131,7 +3361,15 @@ impl Clock {
         {
             if unnamed {
                 let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             return self.leave(
                 soul,
@@ -3155,7 +3393,15 @@ impl Clock {
             if let Some(entry) = entry {
                 if unnamed && entry.is_ok() {
                     let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
-                    return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
                 }
                 let reason = match entry {
                     Ok(e) => {
@@ -3180,7 +3426,15 @@ impl Clock {
                     Some(r) => self.refusal(actor, sequence, r),
                 };
                 let id = matches!(a, Answer::Receipt { .. }).then_some(id);
-                return self.answered(key, sequence, id, Some(value), &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    id,
+                    Some(value),
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
         }
         // #3705 (today's `stop`): a cancel naming an open act of the same actor ends it where the body stands, as its
@@ -3259,7 +3513,15 @@ impl Clock {
             })
         {
             let a = self.refused(actor, sequence, &r);
-            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+            return self.answered_as(
+                check,
+                key,
+                sequence,
+                None,
+                Some(value),
+                &a,
+                (vec![reply], stamps),
+            );
         }
         // Standing orders are accepted once and recorded now; their later inputs and named ends are logged.
         if matches!(intent.kind(), Ok(Kind::Order)) || intent.verb.as_str() == "souls:cancel" {
@@ -3414,7 +3676,15 @@ impl Clock {
             Ok(t) => t,
             Err(reason) => {
                 let a = self.refusal(actor, sequence, reason);
-                return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    Some(value),
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
         };
         let form_args = if matches!(&taken, Taken::Form(a) if self.bodies.is_some() && a.spot.is_none())
@@ -3423,7 +3693,15 @@ impl Clock {
                 Ok(args) => args,
                 Err(reason) => {
                     let a = self.refusal(actor, sequence, reason);
-                    return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
                 }
             }
         } else {
@@ -3444,11 +3722,27 @@ impl Clock {
             (None, taken) => taken,
             (Some(Err(reason)), _) => {
                 let a = self.refusal(actor, sequence, reason);
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             (Some(Ok(_)), _) if self.edits.is_none() => {
                 let a = self.refusal(actor, sequence, "setdown-off");
-                return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             (Some(Ok((thing, word, anchor))), Taken::Form(a)) => {
                 Taken::SetDown(crate::setdown::Ask {
@@ -3470,7 +3764,7 @@ impl Clock {
         };
         if unnamed {
             let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
-            return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
         let body = match &taken {
             Taken::Form(a) => a.body,
@@ -3497,16 +3791,19 @@ impl Clock {
         };
         if uses && self.private_to(&intent, actor, body) {
             let a = self.refusal(actor, sequence, "object.private");
-            return self.answered(key, sequence, None, None, &a, (vec![reply], stamps));
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
         self.next_intent += 1;
+        // #8271: a check-only edit leaves no input record either.
         // The recorder's input (K12): the intent by id and verb; its words, were there any, by reference only.
-        self.inputs.push(Input::Intent {
-            id,
-            soul: body,
-            verb: intent.verb.clone(),
-            words: None,
-        });
+        if !check {
+            self.inputs.push(Input::Intent {
+                id,
+                soul: body,
+                verb: intent.verb.clone(),
+                words: None,
+            });
+        }
         // A creator's edit, undo or redo is answered while its creator still waits (#6285, [`EDIT_ANSWERED_WITHIN`]).
         // A bulk edit (over the agents' frame limit, a landform) is waited for 120 s: it keeps the act's deadline.
         let edit =
@@ -3537,6 +3834,7 @@ impl Clock {
                 intent: value,
                 waiters: vec![reply],
                 stamps,
+                check,
             },
         );
         // #5373: a loaded carrier's walk that names its crew is kept until it starts, to lead the crew.
@@ -4359,7 +4657,7 @@ impl Clock {
                 keep(&mut checked);
                 continue;
             };
-            let (actor, sequence) = (o.actor, o.sequence);
+            let (actor, sequence, check) = (o.actor, o.sequence, o.check);
             if expired(o.expiry, now) {
                 keep(&mut checked);
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
@@ -4409,6 +4707,54 @@ impl Clock {
                 }
                 Ok(w) => (checked, w),
             };
+            // #8271: a check-only edit, judged by every guard below as its commit would be (the walkers' town's own
+            // transaction among them, rolled back), and answered with what the commit would answer, a receipt with no
+            // entries and no names; nothing is written, installed or kept for an undo.
+            if check {
+                let judged = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
+                    if let Some(b) = &self.bodies {
+                        places.check(&b.slots, &b.runner.controller)?;
+                    }
+                    let current = self
+                        .bodies
+                        .as_ref()
+                        .map(|b| buildsafe::judged(souls.clone(), &buildsafe::moving(b)));
+                    let current_classes = self.bodies.as_ref().map(Bodies::classes);
+                    let mut check = || {
+                        sim::edit::check_guarded_classes(
+                            &self.replica,
+                            &mut reserved,
+                            &c,
+                            current.as_deref().unwrap_or(&souls),
+                            now,
+                            &self.structure,
+                            current_classes.as_ref().unwrap_or(&classes),
+                            &self.timed,
+                        )
+                    };
+                    match (&mut self.bodies, maps) {
+                        (Some(b), Some(maps)) => b.check_commit_map(maps, check),
+                        (Some(_), None) => Err(Refused {
+                            op: None,
+                            name: "edit.map-unchecked",
+                            detail: "no walkers' map was prepared for the edit".into(),
+                        }),
+                        (None, _) => check(),
+                    }
+                });
+                self.steps.remove(&id);
+                match judged {
+                    Ok(_) => self.end(id, |_| Answer::Receipt {
+                        actor,
+                        sequence,
+                        intent: id,
+                        entries: Vec::new(),
+                        names: BTreeMap::new(),
+                    }),
+                    Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
+                }
+                continue;
+            }
             let committed = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
                 if let Some(b) = &self.bodies {
                     places.check(&b.slots, &b.runner.controller)?;
@@ -4672,6 +5018,7 @@ impl Clock {
                 intent: value,
                 waiters: vec![reply],
                 stamps,
+                check: false,
             },
         );
         if let Some(tx) = &self.edits
@@ -6585,7 +6932,8 @@ impl Clock {
     /// A bare act word (#7290): `form` started on the nearest thing near that offers it and whose own start admits the
     /// body (its free places, its needs, its reach), trying the nearest [`OFFERED_TRIES`] in order. A thing with places
     /// is near when one is free on the body's own floor. The walk there is the form's own: one blocked on the way ends
-    /// the act blocked, as a named one does, and is not handed to the next. The act's end names the
+    /// the act blocked, and is not handed to the next: only a list of named things goes on ([`Clock::next_listed`]),
+    /// as its Soul chose each of them. The act's end names the
     /// thing chosen and how far it was. None admitting it, refused as the nearest refused, naming the nearest
     /// [`OFFERED_NAMED`] that offer it; none offering it, `form-not-offered`.
     #[allow(clippy::too_many_arguments)]
@@ -6715,6 +7063,114 @@ impl Clock {
         })
     }
 
+    /// An act on named things (#8276): the first of its alternatives still to try that can start, best first, each
+    /// checked now. None can: the first's refusal, with every other's once a walk of the list was blocked.
+    fn start_listed(
+        &mut self,
+        id: Id,
+        act: Act,
+        args: acts::Args,
+        intent: sim::forms::Intent,
+        tick: u64,
+        now: Micros,
+    ) -> Result<sim::forms::Asked, Refusal> {
+        let mut l = self.listed.remove(&id).map(|(.., l)| l).unwrap_or_default();
+        let walked = !l.failed.is_empty();
+        // Gone since, or given a later act of its own, the body tries no more of the list: it ends as it would have.
+        if walked && (self.later_act(id, act.body, l.blocked) || !self.body_here(act.body)) {
+            l.next = act.candidates.len();
+        }
+        while let Some(c) = act.candidates.get(l.next) {
+            l.next += 1;
+            match self.forms.start(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                act.body,
+                &[(c.this, c.form.clone())],
+                &args,
+                intent,
+                tick,
+                now,
+            ) {
+                Ok(a) => {
+                    if act.candidates.len() > 1 {
+                        self.listed.insert(id, (act, intent, args, l));
+                    }
+                    return Ok(a);
+                }
+                Err(r) => l.failed.push((c.clone(), r)),
+            }
+        }
+        let first = l.failed.first().map(|(_, r)| r.clone());
+        Err(
+            if walked { l.refusal() } else { first }.unwrap_or_else(|| Refusal {
+                name: "no_candidate",
+                detail: String::new(),
+            }),
+        )
+    }
+
+    /// The walk to the alternative a list had started ended blocked, `why` saying by what, before anything of it was
+    /// done (#8276): the next is started at the coming tick, as a new act's is ([`Clock::start_listed`]), within the
+    /// same intent's expiry, unless the body has a later act of its own ([`Clock::later_act`]) by then, or is gone. `false` when the act ends here instead:
+    /// not such a list, or not such an end; with none left, its refusal is the whole list's.
+    fn next_listed(&mut self, id: Id, why: &mut Option<String>, how: &mut String) -> bool {
+        let Some((act, intent, args, mut l)) = self.listed.remove(&id) else {
+            return false;
+        };
+        if !self.forms.stopped_short(id) {
+            return false;
+        }
+        let Some(at) = l.next.checked_sub(1).and_then(|n| act.candidates.get(n)) else {
+            return false;
+        };
+        l.failed.push((
+            at.clone(),
+            Refusal {
+                name: acts::BLOCKED,
+                detail: why.clone().unwrap_or_default(),
+            },
+        ));
+        l.blocked = self.tick;
+        if l.next < act.candidates.len() && !self.later_act(id, act.body, l.blocked) {
+            self.forming.push((id, act.clone(), intent, args.clone()));
+            self.listed.insert(id, (act, intent, args, l));
+            return true;
+        }
+        if let Some(r) = l.refusal() {
+            *how = r.name.to_owned();
+            *why = Some(r.detail);
+        }
+        false
+    }
+
+    /// Whether `body` was given another intent, by any door (a walk, a sit, a form, a standing order, an engine act
+    /// answered at once, even words), after intent `id` and in tick `since` or later, or holds a form run: a list of
+    /// `id` then tries no more (#8276). One taken earlier, while the list's run went on, did not end that run: it goes
+    /// beside it, unless it is still open (a walk or sit at its checker, a sit, lie or rise waiting for its reach, a
+    /// lift waiting for its way). So a list never takes the legs from a later act, and at worst ends where it ended
+    /// before #8276.
+    fn later_act(&self, id: Id, body: Id, since: i64) -> bool {
+        let this_tick = self
+            .inputs
+            .iter()
+            .any(|i| matches!(i, Input::Intent { id: k, soul, .. } if *soul == body && *k > id));
+        this_tick
+            || self
+                .taken
+                .get(&body)
+                .is_some_and(|(k, at)| *k > id && *at >= since)
+            || self.open.iter().any(|(k, o)| *k > id && o.body == body)
+            || self.forms.forms.running(body)
+    }
+
+    /// Whether `body` is still among the bodies (a Soul that left has none).
+    fn body_here(&self, body: Id) -> bool {
+        self.bodies
+            .as_ref()
+            .is_some_and(|b| b.runner.controller.body(body).is_some())
+    }
+
     /// Hands the form acts taken since the last tick to the form runner (C2): each starts its run, joins the one
     /// going for its intent, gets its first receipt again, or is refused by name.
     fn start_forms(&mut self, now: Micros) {
@@ -6731,30 +7187,19 @@ impl Clock {
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
                 continue;
             }
-            let candidates: Vec<(Id, String)> = act
-                .candidates
-                .iter()
-                .map(|c| (c.this, c.form.clone()))
-                .collect();
+            let again = self.listed.contains_key(&id);
             let r = match by_kind {
                 Some((ranks, asked)) => {
                     self.start_ranked(id, &ranks, &asked, act.body, &args, intent, tick, now)
                 }
-                None => self.forms.start(
-                    self.replica.tree(),
-                    self.bodies.as_mut(),
-                    act.body,
-                    &candidates,
-                    &args,
-                    intent,
-                    tick,
-                    now,
-                ),
+                None => self.start_listed(id, act, args, intent, tick, now),
             };
             match r {
                 Ok(sim::forms::Asked::Applied(_)) => self.form_ended(id, "done".into(), None, now),
                 Ok(sim::forms::Asked::Started(run)) => self.form_started(id, run, now),
                 Ok(_) => {}
+                // A list whose last alternatives cannot start ends as the run before them would have (#8276).
+                Err(r) if again => self.form_ended(id, r.name.to_owned(), Some(r.detail), now),
                 Err(r) => self.end(id, |c| c.refused(actor, sequence, &r)),
             }
         }
@@ -6927,8 +7372,11 @@ impl Clock {
         self.parts_out(assembled, now);
         // The run's start/reservation must be published before its transfer is prepared.
         self.hold_solids(held, now);
-        for (id, how, why) in self.forms.ended() {
+        for (id, mut how, mut why) in self.forms.ended() {
             self.role_parts.2.ended(id, how == "done", now);
+            if self.next_listed(id, &mut why, &mut how) {
+                continue;
+            }
             self.form_ended(id, how, why, now);
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
@@ -7198,7 +7646,8 @@ impl Clock {
     /// C20's deadline entry and single progress answer also serve a planned gateway walk (C29). The progress answer
     /// goes now, with this tick's answers, so an act that starts a walk is answered accepted the tick after its commit
     /// (its place asked as it starts, #4974) rather than at its arrival deadline (W11, #4087), and the act is due at
-    /// its run's own deadline from here on. One whose act ends in this tick is dropped, as its answer says more. A walk
+    /// its run's own deadline from here on. One whose act ends in this tick is dropped, as its answer says more. A list
+    /// that goes on to its next alternative says so again as that one's run starts (#8276), with the new deadline. A walk
     /// also says when it is expected to end (#6621: its route at its gait, [`EXPECTED`]), beside its deadline.
     fn run_started(&mut self, id: Id, due: Micros, expected: Option<Micros>, now: Micros) {
         let Some(o) = self.open.get(&id) else {
@@ -8561,6 +9010,16 @@ impl Clock {
         at[5] = mark();
         remember_orders(&mut self.order_records, &self.effects);
         // 5. The tick's input record, then its part: effects, answers, the bodies that moved, the tick, the state.
+        for i in &self.inputs {
+            if let Input::Intent { id, soul, .. } = i {
+                self.taken.insert(*soul, (*id, self.tick));
+            }
+        }
+        let oldest = self.listed.values().map(|(.., l)| l.blocked).min();
+        let bodies = self.bodies.as_ref();
+        keep_taken(&mut self.taken, oldest, |b| {
+            bodies.is_some_and(|x| x.runner.controller.body(b).is_some())
+        });
         let inputs = match std::mem::take(&mut self.inputs) {
             i if i.is_empty() => None,
             i => recorder::record(u64::try_from(n).unwrap_or(0), &i).ok(),
@@ -9815,6 +10274,7 @@ pub fn start<S: Storage + 'static>(
                 intent,
                 waiters: Vec::new(),
                 stamps: Stamps::default(),
+                check: false,
             },
         );
     }
@@ -10282,7 +10742,7 @@ pub fn start<S: Storage + 'static>(
             )
         })
         .map_err(io)?;
-    let sky = Heavens::of(&world, cfg.sky.take());
+    let sky = Heavens::of(&world, cfg.sky.take(), !cfg.sky_stand_in);
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
     let served_activities = cfg.served_activities.take().map(served_writer);
     let clock_measures = measures.clone();
@@ -10305,6 +10765,8 @@ pub fn start<S: Storage + 'static>(
         open: resumed_open,
         in_flight: resumed_in_flight,
         next_intent,
+        check_next: CHECK_IDS,
+        checking: false,
         lineage: cfg.lineage,
         zone,
         epoch: cfg.epoch,
@@ -10363,6 +10825,8 @@ pub fn start<S: Storage + 'static>(
         forming: Vec::new(),
         by_kind: BTreeMap::new(),
         chosen: BTreeMap::new(),
+        listed: BTreeMap::new(),
+        taken: BTreeMap::new(),
         engine: engine_parts
             .zip(stated)
             // 0.135 C2: a load is carried as its kind's entry states.
@@ -11601,6 +12065,8 @@ struct Held {
     tries: u8,
 }
 
+/// #8271: a check-only edit that carries words (an event's): refused, since a check keeps none in the text store.
+const CHECK_WORDS: &str = "edit.check-has-words";
 /// An edit whose check panicked (#3958): answered by this name, the checker kept.
 const EDIT_FAILED: &str = "edit.failed";
 /// An edit sent when the checker's thread is gone (#3958): answered by this name, never left open.
@@ -11886,6 +12352,97 @@ mod tests {
     /// an import's links took ids the live counter then gave again: the next edit was refused `id-duplicate`.
     /// #6893: the answers thread never says the world got past a tick whose records it has not sent. A tick waiting
     /// in the queue holds the clock's mark back until its batch is sent; a batch's own end is passed at once.
+    /// #8276: a list's refusal keeps the first's words whole clause by clause, never half an id or half a `next:`.
+    #[test]
+    fn the_newest_intents_taken_are_kept_only_while_a_list_may_read_them() {
+        let id = |n| Id::new(LINEAGE, n).unwrap();
+        let mut taken = BTreeMap::from([
+            (id(1), (id(10), 5)),
+            (id(2), (id(11), 9)),
+            (id(3), (id(12), 9)),
+        ]);
+        // A list blocked at tick 8: what was taken before it goes, and so does a body that left (3).
+        keep_taken(&mut taken, Some(8), |b| b != id(3));
+        assert_eq!(taken, BTreeMap::from([(id(2), (id(11), 9))]));
+        // No list open: nothing is kept.
+        keep_taken(&mut taken, None, |_| true);
+        assert!(taken.is_empty());
+    }
+
+    #[test]
+    fn a_lists_refusal_cuts_the_firsts_words_at_a_clause() {
+        let r = |name, detail: &str| Refusal {
+            name,
+            detail: detail.to_owned(),
+        };
+        let c = |n| Candidate {
+            this: Id::new(Scope([0x7c; 16]), n).unwrap(),
+            form: "sit".into(),
+        };
+        let long = format!("{}; next: walk round it", "x".repeat(170));
+        let l = Listed {
+            next: 3,
+            failed: vec![
+                (c(1), r(acts::BLOCKED, &long)),
+                (c(2), r("place-taken", "")),
+                (c(3), r(acts::BLOCKED, "y")),
+            ],
+            blocked: 0,
+        };
+        let d = l.refusal().unwrap().detail;
+        assert_eq!(
+            d,
+            format!(
+                "{}; then tried sit 7c:2: place-taken, sit 7c:3: walk.blocked",
+                "x".repeat(170)
+            )
+        );
+        assert!(d.len() <= replica::intents::DETAIL_MOST);
+        // Room enough: every clause.
+        let l = Listed {
+            next: 2,
+            failed: vec![
+                (c(1), r(acts::BLOCKED, "a bench; next: go round")),
+                (c(2), r("place-taken", "")),
+            ],
+            blocked: 0,
+        };
+        assert_eq!(
+            l.refusal().unwrap().detail,
+            "a bench; next: go round; then tried sit 7c:2: place-taken"
+        );
+        // One clause longer than the room: cut at a word, saying so.
+        let words = "a eden:bench ".repeat(30);
+        let l = Listed {
+            next: 2,
+            failed: vec![
+                (c(1), r(acts::BLOCKED, &words)),
+                (c(2), r("place-taken", "")),
+            ],
+            blocked: 0,
+        };
+        let d = l.refusal().unwrap().detail;
+        assert!(d.len() <= replica::intents::DETAIL_MOST, "{d}");
+        assert!(d.starts_with("a eden:bench a eden:bench"), "{d}");
+        let said = d
+            .strip_suffix("…; then tried sit 7c:2: place-taken")
+            .expect("cut, then the others");
+        assert!(
+            words.starts_with(said) && words[said.len()..].starts_with(' '),
+            "cut at a word: {d}"
+        );
+        // No words of its own: the others alone.
+        let l = Listed {
+            next: 2,
+            failed: vec![(c(1), r(acts::BLOCKED, "")), (c(2), r("place-taken", ""))],
+            blocked: 0,
+        };
+        assert_eq!(
+            l.refusal().unwrap().detail,
+            "then tried sit 7c:2: place-taken"
+        );
+    }
+
     #[test]
     fn synced_to_never_passes_a_tick_not_yet_sent() {
         use std::sync::atomic::{AtomicI64, Ordering};
@@ -13627,6 +14184,295 @@ mod tests {
             replica::ids::sha256(&a),
             replica::ids::sha256(&b),
             "the same edits at the same ticks write the same log"
+        );
+    }
+
+    /// #8271: a creator's edit marked check only is planned and judged as its edit is and answered as its commit
+    /// would answer it (a receipt with no entries and no names), and the log stays byte for byte as
+    /// it was: no part, no input record, no answer row. A Soul's check-only edit is refused as its edit is, and logs
+    /// nothing either. The same batch sent as an edit then commits, under its own receipt.
+    #[test]
+    fn a_check_only_edit_is_answered_as_its_commit_would_be_and_logs_nothing() {
+        use replica::edit::wire::{VERB, parameters, with_check};
+        use replica::edit::{Op, Ref, Spot};
+        use replica::pose::{Quat, Support, Vec3};
+        let store = Held::new(Vec::new());
+        let w = toggles::World::build(1, 0, 0);
+        let tree = w.replica.tree();
+        let room = tree
+            .children(tree.root())
+            .and_then(|c| c.first())
+            .and_then(|h| tree.node(*h))
+            .map(|n| n.id())
+            .expect("a room");
+        let kinds = toggles::kinds();
+        let item = kinds
+            .keys()
+            .find(|k| k.starts_with("souls:item@"))
+            .map(|k| Name::new(k).unwrap())
+            .unwrap();
+        let creator = Id::new(Scope([0xc8; 16]), 8271).unwrap();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.measures = false;
+        cfg.edits = Some(edit::World { creator, kinds });
+        let world = start(w.replica, toggles::rules(), store.clone(), cfg).unwrap();
+        let place = Op::Place {
+            name: 1,
+            kind: item,
+            parent: Ref::Node(room),
+            at: Spot {
+                slot: None,
+                position: Vec3::new(1_000_000, 0, 0),
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let intent = |actor: Actor, sequence: u64, check: bool| Intent {
+            actor,
+            verb: Name::new(VERB).unwrap(),
+            target: None,
+            parameters: with_check(parameters(std::slice::from_ref(&place)), check),
+            sequence,
+            basis: Version {
+                lineage: LINEAGE,
+                zone: Id::new(LINEAGE, 0).unwrap(),
+                epoch: 1,
+                sequence: 0,
+            }
+            .to_value(),
+            expiry: i64::MAX,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let run = |i: Intent, tick: i64| {
+            let rx = send(&world, &i);
+            let (done, ran) = channel();
+            world.events.send(Event::RunTo { tick, done }).unwrap();
+            ran.recv().unwrap();
+            answer(&rx)
+        };
+        let (done, ran) = channel();
+        world.events.send(Event::RunTo { tick: 1, done }).unwrap();
+        ran.recv().unwrap();
+        let before = store.bytes();
+        // Taken at one tick, judged at the next: the check's answer.
+        let checked = run(intent(Actor::Creator(creator), 1, true), 3);
+        let (kind, _, entries) = read(&checked);
+        assert_eq!(
+            kind, 1,
+            "a check-only edit the world would take is a receipt"
+        );
+        assert!(entries.is_empty(), "a check writes no entry");
+        let Value::Map(m) = decode(&checked).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        assert!(
+            a.get(&6).is_none_or(|n| *n == Value::Map(BTreeMap::new())),
+            "a check names no id: {a:?}"
+        );
+        let soul = Actor::Soul(Id::new(Scope([0xdd; 16]), 1).unwrap());
+        let refused = run(intent(soul, 1, true), 5);
+        assert_eq!(read(&refused).0, 2, "a Soul's check-only edit is refused");
+        assert_eq!(
+            read(&refused).1,
+            Value::Text(Name::new("edit.not-the-creator").unwrap())
+        );
+        assert_eq!(
+            replica::ids::sha256(&store.bytes()),
+            replica::ids::sha256(&before),
+            "a check-only edit, taken or refused, leaves the log byte for byte"
+        );
+        // The same batch as an edit: committed, under a receipt with its entries.
+        let placed = run(intent(Actor::Creator(creator), 2, false), 7);
+        let (kind, _, entries) = read(&placed);
+        assert_eq!(kind, 1, "the edit commits");
+        assert!(!entries.is_empty(), "the edit writes its entries");
+        assert_ne!(store.bytes(), before, "the edit is logged");
+        world.stop();
+    }
+
+    /// #8271: a check is not an input, so a world fed back its recorded inputs never sees it. A check, then an edit
+    /// that adds a thing: fed back the inputs the log recorded, the world writes the same effects and names the thing
+    /// by the same id; restarted from the log, it goes on from the same tree.
+    #[test]
+    fn a_check_then_an_edit_replays_and_restarts_to_the_same_ids_and_tree() {
+        use replica::edit::wire::{VERB, parameters, with_check};
+        use replica::edit::{Op, Ref, Spot};
+        use replica::pose::{Quat, Support, Vec3};
+        let fixture = toggles::World::build(1, 1, 0);
+        let tree = fixture.replica.tree();
+        let room = tree
+            .node(tree.children(tree.root()).unwrap()[0])
+            .unwrap()
+            .id();
+        let kinds = toggles::kinds();
+        let item = Name::new(kinds.keys().find(|k| k.starts_with("souls:item@")).unwrap()).unwrap();
+        let creator = Id::new(Scope([0xc3; 16]), 1).unwrap();
+        let place = |sequence: u64, check: bool| {
+            let op = Op::Place {
+                name: 1,
+                kind: item.clone(),
+                parent: Ref::Node(room),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new(sequence as i64 * 1_000_000, 0, 0),
+                    orientation: Quat::IDENTITY,
+                    support: Support::None,
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            };
+            let i = Intent {
+                actor: Actor::Creator(creator),
+                verb: Name::new(VERB).unwrap(),
+                target: None,
+                parameters: with_check(parameters(&[op]), check),
+                sequence,
+                basis: Version {
+                    lineage: LINEAGE,
+                    zone: Id::new(LINEAGE, 0).unwrap(),
+                    epoch: 1,
+                    sequence: 0,
+                }
+                .to_value(),
+                expiry: i64::MAX,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            };
+            encode(&i.to_value()).unwrap()
+        };
+        let cfg = || {
+            let mut cfg = Config::new(LINEAGE, 1);
+            cfg.lockstep = true;
+            cfg.measures = false;
+            cfg.edits = Some(edit::World {
+                creator,
+                kinds: kinds.clone(),
+            });
+            cfg
+        };
+        let execute = |store: Held, script: &[(i64, Vec<u8>)], to: i64| {
+            let world = start(
+                toggles::World::build(1, 1, 0).replica,
+                toggles::rules(),
+                store.clone(),
+                cfg(),
+            )
+            .unwrap();
+            let answers: Vec<_> = script
+                .iter()
+                .map(|(tick, bytes)| {
+                    let (reply, rx) = channel();
+                    world
+                        .events
+                        .send(Event::ArrivalAt {
+                            tick: *tick,
+                            bytes: bytes.clone(),
+                            reply,
+                        })
+                        .unwrap();
+                    rx
+                })
+                .collect();
+            let (done, ran) = channel();
+            world.events.send(Event::RunTo { tick: to, done }).unwrap();
+            ran.recv_timeout(Duration::from_secs(30)).unwrap();
+            let frames: Vec<_> = answers.iter().map(answer).collect();
+            world.stop();
+            (store.bytes(), frames)
+        };
+        let placed = |frame: &[u8]| {
+            let Value::Map(mut f) = decode(frame).unwrap().value else {
+                panic!("frame")
+            };
+            let Value::Map(a) = f.remove(&2).unwrap() else {
+                panic!("answer")
+            };
+            let Value::Map(names) = &a[&6] else {
+                panic!("names: {a:?}")
+            };
+            replica::effects::read_id(&names[&1]).unwrap()
+        };
+        let tree_of = |log: &[u8]| {
+            let mut t = toggles::World::build(1, 1, 0).replica.tree().frozen();
+            let header = toggles::World::build(1, 1, 0).replica.header().clone();
+            sim::checkpoint::replay(&mut t, &header, &recover(log).unwrap().records, 0).unwrap();
+            t.to_state()
+        };
+        // Live: a check at one tick, the edit at a later one.
+        let (live, frames) = execute(
+            Held::new(Vec::new()),
+            &[(1, place(1, true)), (3, place(2, false))],
+            5,
+        );
+        assert_eq!(read(&frames[0]).0, 1, "the check is taken");
+        assert_eq!(read(&frames[1]).0, 1, "the edit commits");
+        let id = placed(&frames[1]);
+        // Fed back what the log recorded: the intents its answer rows logged, at the ticks its inputs name.
+        let records = recover(&live).unwrap().records;
+        let mut logged = BTreeMap::new();
+        for record in records.iter().filter(|r| !recorder::is_input(r)) {
+            let part = Part::read(record).unwrap();
+            let Some(Value::Array(rows)) = part.rest.get(&ANSWERED) else {
+                continue;
+            };
+            for row in rows {
+                let Value::Map(fields) = row else { continue };
+                if let (Some(id), Some(input)) = (fields.get(&3), fields.get(&5)) {
+                    logged.insert(
+                        replica::effects::read_id(id).unwrap(),
+                        encode(input).unwrap(),
+                    );
+                }
+            }
+        }
+        let fed: Vec<_> = recorder::inputs(&records)
+            .unwrap()
+            .into_iter()
+            .flat_map(|(tick, inputs)| {
+                inputs
+                    .into_iter()
+                    .filter_map(|i| match i {
+                        Input::Intent { id, .. } => Some((tick as i64, logged[&id].clone())),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(fed.len(), 1, "the log recorded the edit alone");
+        let (again, refed) = execute(Held::new(Vec::new()), &fed, 5);
+        assert_eq!(placed(&refed[0]), id, "fed back, the thing has its live id");
+        assert_eq!(
+            recorder::effect_hash(&records),
+            recorder::effect_hash(&recover(&again).unwrap().records),
+            "fed back, the same effects"
+        );
+        assert_eq!(tree_of(&again), tree_of(&live), "fed back, the same tree");
+        // Restarted from the live log: the same tree, and the next edit's thing a new id.
+        let (restarted, next) = execute(Held::new(live.clone()), &[(7, place(3, false))], 9);
+        let (refed_on, refed_next) = execute(Held::new(again), &[(7, place(3, false))], 9);
+        assert_eq!(
+            placed(&next[0]),
+            placed(&refed_next[0]),
+            "after a restart, the same next id"
+        );
+        assert!(placed(&next[0]).counter() > id.counter());
+        assert_eq!(
+            tree_of(&restarted),
+            tree_of(&refed_on),
+            "after a restart, the same tree"
         );
     }
 

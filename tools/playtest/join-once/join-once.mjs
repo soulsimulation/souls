@@ -87,6 +87,9 @@ export function publishedEnd(answer, id, why) {
     && event.why === why && event.next === `it is over: \`leave ${id}\``) ?? null;
 }
 
+/** The things of kind `kind` (by its plain name) that `look` says this Soul holds (#8219: `holding`, 'nothing' for none). */
+export const heldOf = (look, kind) => (Array.isArray(look?.holding) ? look.holding : []).filter((h) => String(h?.kind ?? '').split('@')[0] === kind.split('@')[0]);
+
 /** How far `look` says thing `id` is, metres, from its `here` list (`<name> (<id>, <n> m)`), or null. */
 export function metresTo(look, id) {
   for (const h of look?.here ?? []) {
@@ -251,6 +254,19 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       log(`${seats[k].name}: leave ${id} while ${running} still dance -> left`);
     }
     await Promise.all(joining);
+    // #8219: what a member holds once it is seated (the table hand its sit-in dealt into its free hand), read from its own
+    // look; the copy follows the world's stream, so read until it shows, 5 s at most
+    const holdsNow = async (seat) => {
+      let held = [];
+      for (const until = Date.now() + 5000; ; await sleep(250)) { held = heldOf(await seat.cli('look'), c.holds); if (held.length || Date.now() > until) return held; }
+    };
+    if (c.holds) for (const [i, seat] of seats.entries()) {
+      if (c.people[i].bystander) continue;
+      const held = await holdsNow(seat);
+      report.seats[seat.name].held = { seated: held.map((h) => h.id) }; save();
+      log(`${seat.name}: seated holding ${held.map((h) => h.id).join(', ') || 'nothing'}`);
+      assert.equal(held.length, 1, `${seat.name}: seated, it holds one ${c.holds}`);
+    }
     await sleep(c.holdMs);
     // souls#7911: the activity's time ends (`endsAfterMs`). The world's creator posts it in one edit, a calendar entry
     // and its `place` link to the thing (the ops `souls-god.mjs event --place <thing>` sends), ending that long from the
@@ -343,6 +359,11 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
           row.inspect = { state: seen?.state ?? null, linked: seen?.linked ?? null };
           assert(holds(seen), `after ${t.person}'s turn, ${observer.name}'s inspect reads ${JSON.stringify(t.inspect)}: ${JSON.stringify(row.inspect)}`);
         }
+        // #8219: between turns every member still holds its hand
+        if (c.holds) {
+          row.held = Object.fromEntries(await Promise.all(seats.map(async (s) => [s.name, heldOf(await s.cli('look'), c.holds).map((h) => h.id)])));
+          for (const s of seats) assert.equal(row.held[s.name].length, 1, `after ${t.person}'s turn, ${s.name} holds its ${c.holds}`);
+        }
         report.turns.push(row); save();
         log(`${t.person}: ${t.silent ? 'stops answering' : t.back ? 'answers again' : t.words.join(' ')}${t.floor ? ` -> floor: ${row.floor}` : ''}`);
       }
@@ -395,7 +416,10 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       const a = await seat.cli('look'); await sleep(1500); const b = await seat.cli('look');
       const [ma, mb] = [metresTo(a, id), metresTo(b, id)], want = Math.hypot(c.people[i].away[0] - c.thing.p[0], c.people[i].away[1] - c.thing.p[2]);
       const free = !a.seat && !b.seat && !String(lineFor(b, id) ?? '').startsWith('you are the');
-      report.seats[seat.name].rest = { metres: [ma, mb], target: Math.round(want * 100) / 100, free }; save();
+      // #8219: its leave gave the hand back: nothing of that kind is left in its hands
+      const still = c.holds ? heldOf(b, c.holds) : [];
+      report.seats[seat.name].rest = { metres: [ma, mb], target: Math.round(want * 100) / 100, free, ...(c.holds ? { holding: b.holding ?? null } : {}) }; save();
+      assert.equal(still.length, 0, `${seat.name}: left holding no ${c.holds} (${JSON.stringify(b.holding)})`);
       // #5880: whether its first read at rest names the line a case says it should (or should not) have heard
       if (c.hears && (c.people[i].beforeLeave ?? [])[0] !== "say") { // the one who says it reads no copy of its own
         const heard = JSON.stringify(a).includes(c.hears);

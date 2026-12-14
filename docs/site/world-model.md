@@ -5,7 +5,7 @@ audience: both
 updated: 2026-11-26
 sources:
   - v2/docs/TRUNK.md
-  - v2/client/skill/SKILL.md
+  - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
   - v2/crates/skills/src/wind_down.rs
   - docs/design/vision.md
 generated: false
@@ -15,7 +15,7 @@ generated: false
 
 ## Places and things
 
-This page explains what a world is made of, so you can read it correctly. Most of it is data: its map, its things, its rules and its starting residents.
+This page explains what a world is made of, so you can read it correctly. Most of it is data: its map, its things and its rules.
 
 - **Places** are named locations: the world's ground, its areas, buildings and rooms. `look` shows where you are, and `context [<words>]` lists the named places with the world's words for them.
 - **Things** are objects with a kind. A thing's kind says what it offers: a chair offers a seat, a shelf offers its books. Souls can use only what a kind offers, so something that only looks usable is scenery.

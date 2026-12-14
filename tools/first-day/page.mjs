@@ -190,6 +190,19 @@ export async function openGod(page, { timeout = 15_000 } = {}) {
   return r;
 }
 
+/** #8304: closes God Mode as the person does to look at what was built, when its panel is open: since #8254 a build
+ *  leaves it open, over the middle of the picture. Escape, pressed again when something over the panel took it (the
+ *  approved pairing card does). → whether the picture is clear of the panel */
+export async function closeGod(page, { tries = 4, waitMs = 1500 } = {}) {
+  const panel = page.locator(GOD_PANEL).first();
+  for (let n = 0; n < tries; n++) {
+    if (!await panel.isVisible().catch(() => false)) return true;
+    await page.keyboard.press('Escape').catch(() => {});
+    if (await panel.waitFor({ state: 'hidden', timeout: waitMs }).then(() => true, () => false)) return true;
+  }
+  return false;
+}
+
 /** #8206: the post-check's God Mode step. `want` (the person made the world): God Mode opens (`openGod`), else the step
  *  fails. Not `want` (Eden, whose gods the test person is not one of): nothing is clicked, and the page must offer no
  *  God Mode. → openGod's fields plus `errors` (none when the step passed). */
@@ -230,11 +243,14 @@ export function thingsOnPage(page, ids) {
 }
 
 /** #8054: puts the camera on the things `ids` (W3's placed thing), so the still shows it and not a busy scene: their
- *  middle, from the world's model (the entity layer's `worldPose`, else the shown take), looked at from about 12 m (more
- *  for a spread batch) along the camera's current heading, as God Mode's own fly-to does (apps/web/src/god-ui/camera.ts).
- *  It moves only the person's camera. → {at: [x, y, z], span} or null when no thing of `ids` has a place on the page. */
+ *  middle, from the world's model (the entity layer's `worldPose`, else the shown take), from about 12 m (more for a
+ *  spread batch). The page's own camera flies there, as God Mode's fly-to does (look-at-request.ts `sim:fly-to`,
+ *  #8151): over Broadcast, a camera written from outside is taken back the next frame, so the still was of Broadcast's
+ *  own shot (#8304). With no viewer to take the flight, the camera is set along its current heading. It moves only the
+ *  person's camera. → {at: [x, y, z], span, moved, looking (the camera looks at them once it has flown)} or null when
+ *  no thing of `ids` has a place on the page. */
 export function cameraOnThings(page, ids) {
-  return page.evaluate((ids) => {
+  return page.evaluate(async (ids) => {
     const e = window.__soulsEntity ?? window.__simEntity;
     const m = e?.layer?.model, frame = (() => { try { return e?.transportFrame?.()?.entities ?? {}; } catch { return {}; } })();
     const points = [];
@@ -249,13 +265,29 @@ export function cameraOnThings(page, ids) {
     const at = [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2), span = Math.max(hi[0] - lo[0], hi[2] - lo[2]);
     const camera = e?.camera, controls = e?.controls;
     if (!camera || !controls?.target) return { at, span, moved: false };
-    const dir = camera.position.clone().sub(controls.target);
-    if (dir.lengthSq() < 1e-6) dir.set(-0.6, 0.5, 0.7);
-    dir.normalize();
-    if (dir.y < 0.35) { dir.y = 0.35; dir.normalize(); }
-    controls.target.set(at[0], at[1] + 0.5, at[2]);
-    camera.position.copy(controls.target).addScaledVector(dir, Math.max(12, span * 1.6 + 8));
-    camera.lookAt(controls.target); controls.update?.();
-    return { at, span, moved: true };
+    const aim = { x: at[0], y: at[1] + 0.5, z: at[2], distance: Math.max(12, span * 1.6 + 8) };
+    const detail = { ...aim, taken: false };
+    try { window.dispatchEvent(new CustomEvent('sim:fly-to', { detail })); } catch { /* no events on this page */ }
+    if (!detail.taken) {
+      const dir = camera.position.clone().sub(controls.target);
+      if (dir.lengthSq() < 1e-6) dir.set(-0.6, 0.5, 0.7);
+      dir.normalize();
+      if (dir.y < 0.35) { dir.y = 0.35; dir.normalize(); }
+      controls.target.set(aim.x, aim.y, aim.z);
+      camera.position.copy(controls.target).addScaledVector(dir, aim.distance);
+      camera.lookAt(controls.target); controls.update?.();
+    }
+    // whether the picture is of them: the point in the middle third of the picture, or (no projection) the pivot on it
+    const looking = () => {
+      if (typeof camera.getWorldDirection === 'function' && typeof camera.position.project === 'function') {
+        const v = camera.position.clone().set(aim.x, aim.y, aim.z).project(camera);
+        return v.z > -1 && v.z < 1 && Math.abs(v.x) < 0.34 && Math.abs(v.y) < 0.34;
+      }
+      return Math.hypot(controls.target.x - aim.x, controls.target.z - aim.z) < 1.5;
+    };
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    await wait(100);   // a camera set from outside is taken back within a frame
+    for (const end = Date.now() + 4000; !looking() && detail.taken && Date.now() < end;) await wait(100);
+    return { at, span, moved: true, looking: looking() };
   }, ids).catch(() => null);
 }

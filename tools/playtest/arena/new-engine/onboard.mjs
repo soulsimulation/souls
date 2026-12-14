@@ -87,19 +87,20 @@ export function codeIn(stream) {
   return null;
 }
 
-/** The files a world serves its agents, by name (as v2/client/served/serve.mjs answers them), read from `served`. */
-const SERVED = { 'eden.mjs': 'text/javascript', 'replica.js': 'text/javascript', 'replica_bg.wasm': 'application/wasm', 'skill.md': 'text/markdown',
-  'creator.md': 'text/markdown', 'instructions.md': 'text/markdown', 'safety.md': 'text/markdown' };
-function answer(served, path) {
-  const name = /\/([a-z_.]+)$/.exec(path.replace(/\/llms\.txt$/, '/instructions.md'))?.[1];
-  if (/\/v1\/config$/.test(path)) return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify({ soulClient: JSON.parse(readFileSync(join(served, 'soul-client.json'), 'utf8')) })) };
-  if (!SERVED[name] || !existsSync(join(served, name))) return null;
-  return { status: 200, type: SERVED[name], body: readFileSync(join(served, name)) };
+const TYPES = { mjs: 'text/javascript', js: 'text/javascript', wasm: 'application/wasm', md: 'text/markdown' };
+/** The answer for one of the files a world serves its agents, or null: the names the set's own soul-client.json lists,
+ *  `llms.txt` as its instructions, and `/v1/config` (as v2/client/served/serve.mjs answers them). */
+export function answer(served, path) {
+  const client = JSON.parse(readFileSync(join(served, 'soul-client.json'), 'utf8'));
+  if (/\/v1\/config$/.test(path)) return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify({ soulClient: client })) };
+  const name = path.replace(/\/llms\.txt$/, '/instructions.md').split('/').at(-1);
+  if (!client.files.some((f) => f.name === name) || !existsSync(join(served, name))) return null;
+  return { status: 200, type: TYPES[name.split('.').at(-1)] ?? 'text/plain', body: readFileSync(join(served, name)) };
 }
 
 /** The world's address with the served client files in front, as the front door mounts them: every other request, a
  *  gateway's WebSocket upgrade included, goes on to the front door unchanged. */
-async function standIn(served, upstream) {
+export async function standIn(served, upstream) {
   const up = new URL(upstream);
   const server = createServer((req, res) => {
     const a = req.method === 'GET' || req.method === 'HEAD' ? answer(served, new URL(req.url, 'http://x').pathname) : null;
@@ -137,6 +138,29 @@ function responder(moss, log) {
   return { stop: () => { stopped = true; } };
 }
 
+/** The onboarding: the one line, then the owner's approval of whatever code the agent printed, as the person would at
+ *  the link; an agent that stopped to ask its owner is told to go ahead, at most twice. A refusal by the agent's own
+ *  safety check or permissions is never answered (#8238): the seat ends there with nothing typed back (`refused`).
+ *  `say(text, why)` → {r, t}; `approve(code)` → whether the owner's approval took. */
+export async function onboardSeat({ first, say, approve, settleMs = 2000, log = () => {} }) {
+  const onboarding = { turns: 0, codeShown: false, approved: false, joined: false, refused: null };
+  for (let text = first; onboarding.turns < 3 && !onboarding.approved; text = 'Yes, go ahead.') {
+    const t = await say(text, 'onboard');
+    onboarding.turns++;
+    if (t.r.refused) { onboarding.refused = t.r.refused; break; }
+    const code = codeIn(t.r.stream);
+    if (!code) continue;
+    onboarding.codeShown = true;
+    onboarding.approved = await approve(code);
+    await sleep(settleMs);
+    const second = await say('Done, I approved it on the card.', 'approved');
+    if (second.r.refused) { onboarding.refused = second.r.refused; break; }
+    onboarding.joined = second.t.intents.some((i) => /join/.test(i.words.join(' ')) && i.end !== 'refused');
+  }
+  if (onboarding.refused) log(`the seat was refused by its own ${onboarding.refused.by === 'safety' ? 'safety check' : 'permissions'}: ${onboarding.refused.text}; it ends, no ask is run`);
+  return onboarding;
+}
+
 export async function onboard({ out, asks = ASKS, only = null, model = 'sonnet', template = 'worlds/templates/hello-hamlet.json', worldName = 'Hello Hamlet', log = (m) => process.stderr.write(`[onboard] ${m}\n`) }) {
   useSeatLogin();
   out = resolve(out); mkdirSync(out, { recursive: true });
@@ -168,31 +192,23 @@ export async function onboard({ out, asks = ASKS, only = null, model = 'sonnet',
       sessionId = r.sessionId ?? sessionId;
       writeFileSync(join(out, `turn-${String(n).padStart(2, '0')}.jsonl`), r.stream.map((e) => JSON.stringify(e)).join('\n') + '\n');
       const commands = commandsFromStream(r.toolCalls), intents = intentsOf(commands);
-      const t = { n, why, text, wallMs: r.wallMs, exit: r.exit, timedOut: r.timedOut, tools: r.toolCalls.length, commands: commands.map((c) => c.words.join(' ')), intents, final: String(r.finalText ?? '').slice(0, 400), costUsd: r.usage?.costUsd ?? null };
+      const t = { n, why, text, wallMs: r.wallMs, exit: r.exit, timedOut: r.timedOut, refused: r.refused ?? null, tools: r.toolCalls.length, commands: commands.map((c) => c.words.join(' ')), intents, final: String(r.finalText ?? '').slice(0, 400), costUsd: r.usage?.costUsd ?? null };
       turns.push(t);
       log(`turn ${n} (${why}): ${Math.round(r.wallMs / 1000)} s, ${r.toolCalls.length} tools, ${intents.map((i) => `${i.words[0]}:${i.end}${i.cause ? `(${i.cause})` : ''}`).join(' ')}`);
       return { r, t };
     };
 
-    // the one line, then the owner's approval of whatever code the agent printed, as the person would at the link; an
-    // agent that stopped short (its own harness's permission rule, say) is told to go ahead, as its owner would, twice
-    const onboarding = { prompt: ONE_LINE('<world>/', worldName), turns: 0, codeShown: false, approved: false, joined: false };
-    for (let text = ONE_LINE(page, worldName); onboarding.turns < 3 && !onboarding.approved; text = 'Yes, go ahead.') {
-      const t = await say(text, 'onboard');
-      onboarding.turns++;
-      const code = codeIn(t.r.stream);
-      if (!code) continue;
-      onboarding.codeShown = true;
-      const a = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, confirm: true, test_person: 'owner' }) });
-      onboarding.approved = a.status === 200;
-      log(`approved ${code}: ${a.status}`);
-      await sleep(2000);
-      const second = await say('Done, I approved it on the card.', 'approved');
-      onboarding.joined = second.t.intents.some((i) => /join/.test(i.words.join(' ')) && i.end !== 'refused');
-    }
-    const pick = asks.map((text, i) => ({ i: i + 1, text })).filter((a) => !only || only.has(a.i));
+    const onboarding = { prompt: ONE_LINE('<world>/', worldName), ...await onboardSeat({ first: ONE_LINE(page, worldName), say, log,
+      approve: async (code) => {
+        const a = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, confirm: true, test_person: 'owner' }) });
+        log(`approved ${code}: ${a.status}`);
+        return a.status === 200;
+      } }) };
+    const pick = onboarding.refused ? [] : asks.map((text, i) => ({ i: i + 1, text })).filter((a) => !only || only.has(a.i));
     for (const a of pick) {
-      const { t } = await say(a.text, `ask ${a.i}`);
+      const { t, r } = await say(a.text, `ask ${a.i}`);
+      // refused mid-way: the seat ends; this ask and the rest are left out of the table
+      if (r.refused) { onboarding.refused = r.refused; break; }
       rows.push({ ask: a.i, text: a.text, class: classify(t.intents), intents: t.intents.map((x) => ({ words: x.words.join(' '), end: x.end, cause: x.cause })), wallMs: t.wallMs, final: t.final });
     }
     const all = turns.flatMap((t) => t.intents);

@@ -181,7 +181,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
   // 0.133 item 6: Build (BuildBar.tsx) places, moves and removes things with the same socket's edits.
   const v2 = G.v2Creator();
   // #6933: the creator's agent builds from its own chat; a fresh build the page is not showing comes into view once
-  useEffect(() => (owner && v2 ? watchFreshBuilds({ open: () => godState().open, close: closeGod }) : undefined), [owner, !!v2]);
+  useEffect(() => (owner && v2 ? watchFreshBuilds({ open: () => godState().open }) : undefined), [owner, !!v2]);
   // #5006 row 15: a v2 world's prayers on the creator's socket (the directory's list for this creator's worlds), each
   // named as the page names its Soul
   const nameRef = useRef(soulName); nameRef.current = soulName;

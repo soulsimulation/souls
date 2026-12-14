@@ -1,9 +1,11 @@
 // #6933: a creator's fresh build comes into view once. On a world the new engine runs, the creator's agent builds from
 // its own chat (the creator Start places its first build near where Souls arrive), so the creator's page may be looking
 // elsewhere, from far above, or from under God Mode. When the page's stream shows new things standing in the world (not
-// in a body's hand, not a body), and they are not already on screen near enough to see, God Mode closes and the
-// camera flies to them, as a command's "Go there" does (GodModal.tsx), once for each new batch. Nothing here moves
-// anything but the camera, and only through `flyTo`; a later build that is already in view leaves the camera alone.
+// in a body's hand, not a body), and they are not already on screen near enough to see, the camera flies to them, as a
+// command's "Go there" does (GodModal.tsx), once for each new batch. #8254: God Mode is never closed here: open, it stays
+// open over the flight, so the owner who asked for the build sees its ticket reach Done there, and the build stands in
+// view when they close it. Nothing here moves anything but the camera, and only through `flyTo`; a later build that is
+// already in view leaves the camera alone.
 import * as THREE from 'three';
 import { buildFound, buildNodes, isThing, placedAt, type BuildNode } from '../v2-engine/creator-build.ts';
 import { flyTo } from './camera.ts';
@@ -56,9 +58,9 @@ type Host = { __soulsEntity?: { camera?: THREE.Camera } };
 /** Watches the page's nodes for the creator; returns its stop. The world as found is what the stream shows once it has
  *  played the parts that were there when the page opened (#8060: taken from its first nodes, the parts it was still
  *  catching up on came as one fresh build, and God Mode opened during a page's load closed and the camera flew off).
- *  `god`: whether God Mode is open over the picture, and its close (god-store.ts); `stream`: the page's nodes and
- *  whether the world as found has been shown (creator-build.ts). */
-export function watchFreshBuilds(god: { open(): boolean; close(): void }, stream: { nodes(): Nodes | null; found(): boolean } = { nodes: buildNodes, found: buildFound }): () => void {
+ *  `god`: whether God Mode is open over the picture (god-store.ts), which hides what is in view; `stream`: the page's
+ *  nodes and whether the world as found has been shown (creator-build.ts). */
+export function watchFreshBuilds(god: { open(): boolean }, stream: { nodes(): Nodes | null; found(): boolean } = { nodes: buildNodes, found: buildFound }): () => void {
   let known: Set<string> | null = null, waiting: string[] = [];
   const look = () => {
     const nodes = stream.nodes();
@@ -73,7 +75,6 @@ export function watchFreshBuilds(god: { open(): boolean; close(): void }, stream
     waiting = [];
     const at = points as [number, number, number][], f = batchFocus(at), camera = (window as unknown as Host).__soulsEntity?.camera;
     if (!f || !camera || (!god.open() && inView(camera, at))) return;
-    god.close();
     flyTo(f.x, f.y + 0.5, f.z, { distance: Math.max(18, f.span * 1.6 + 8) });
   };
   const t = setInterval(look, LOOK_MS);

@@ -7,7 +7,7 @@
   },
   "links": {"player":{"n":1,"from":"soul","most":1,"audience":{"rule":"everyone"}}},
   "points": {"stool_back":{"role":"stand","at_mm":[0,0,900]}},
-  "slots": {"stool":{"admits":"body","posture":"sit","most":1,"at_mm":[0,270,600],"stand":"stool_back"}},
+  "slots": {"stool":{"admits":"body","posture":"sit","most":1,"at_mm":[0,270,600],"yaw_mdeg":180000,"stand":"stool_back"}},
   "geometry": {"bounds_mm":[1600,1200,1200]},
   "forms": {
     "play": {

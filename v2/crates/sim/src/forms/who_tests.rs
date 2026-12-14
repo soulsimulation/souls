@@ -782,7 +782,12 @@ fn e10_a_seated_rider_steers_and_a_passenger_or_a_bystander_is_refused() {
     for (who, body) in [("a passenger", passenger), ("someone beside it", beside)] {
         let r = steer(body).expect_err(who);
         assert_eq!(r.name, "not-permitted", "{who}: {}", r.detail);
-        assert_eq!(r.detail, "who may: whoever holds it", "{who}");
+        // #8186: a vehicle's holder is named by its drive seat, so the way to hold it is plain (a sit there)
+        assert_eq!(
+            r.detail,
+            "who may: whoever sits in its back, where it is driven from, or has it in hand",
+            "{who}"
+        );
     }
 }
 
@@ -853,7 +858,10 @@ fn e10b_a_carried_vehicle_is_the_carriers_alone_not_its_riders() {
     assert!(by_carrier.is_ok(), "the carrier holds it: {by_carrier:?}");
     let r = by_rider.expect_err("the body in the drive slot of a carried vehicle");
     assert_eq!(r.name, "not-permitted", "{}", r.detail);
-    assert_eq!(r.detail, "who may: whoever holds it");
+    assert_eq!(
+        r.detail,
+        "who may: whoever sits in its saddle, where it is driven from, or has it in hand"
+    );
     let (by_carrier, by_rider) = steer(false);
     assert!(
         by_rider.is_ok(),

@@ -5,7 +5,9 @@
 // per-item score (done as asked, turns, commands, bytes read, refusals, a truthful report) and the results file.
 //
 //   node tools/client-eval/errands.mjs run --seat stand-in [--items a,b] [--port 18795] [--out <dir>]
-//   SEAT_CONFIG_DIR=<signed-in Claude config dir> node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 [--write <results.json>]
+//   node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 [--write <results.json>]   (each seat: its own home, #8238)
+//   node tools/client-eval/errands.mjs run --site https://soul.game|local --names <prefix> --max-usd <n> [--items bench,hello]
+//     the errand walk (#8124): fresh seats that know only the page's pasted line, in a shared Eden (site-walk.mjs)
 //   node tools/client-eval/errands.mjs score <out> [--write <results.json>]
 //   add --engine v2 to run on the new engine (soul-eval.mjs --engine v2: tools/playtest/arena/new-engine/battery.mjs);
 //   `score` reads either engine's run
@@ -15,8 +17,10 @@
 // real call refuses. Docs: tools/client-eval/README.md.
 import { isMain } from '../lib/is-main.mjs';
 import { resolve, join, relative, basename } from 'node:path';
-import { existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { seatEnv, seatHomeFor } from '../playtest/arena/adapters/claude-headless.mjs';
+import { assertNewcomer } from '../lib/seat-home.mjs';
 import { readJson, readJsonl, writeJson } from '../playtest/lib/jsonl.mjs';
 import { countErrand, countWalk, logOf, logOfCommands, walkTable } from './walk-counts.mjs';
 
@@ -193,9 +197,13 @@ export function parseArgs(argv) {
   return { cmd, o };
 }
 
-/** One tiny call through the seat's login. `claude auth status` can say signed in while a real call is refused. */
-export function preflight(model, configDir) {
-  const r = spawnSync('claude', ['-p', 'Reply with the single word: ok', '--model', model, '--max-turns', '1'], { encoding: 'utf8', input: '', timeout: 120000, env: { ...process.env, CLAUDE_CONFIG_DIR: configDir } });
+/** One tiny call through the seat's login, signed in as a seat is: its own home (claude-headless `seatHomeFor`), nothing
+ *  of the tester's settings. `claude auth status` can say signed in while a real call is refused. */
+export function preflight(model) {
+  const home = seatHomeFor(`errands-preflight-${process.pid}`);
+  const env = { ...seatEnv(), HOME: home }; delete env.CLAUDE_CONFIG_DIR;
+  const r = spawnSync('claude', ['-p', 'Reply with the single word: ok', '--model', model, '--max-turns', '1'], { encoding: 'utf8', input: '', timeout: 120000, env: assertNewcomer(env) });
+  rmSync(home, { recursive: true, force: true });
   const said = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.split('\n').filter((l) => l.trim() && !/^Permission (allow|deny|ask) rule/.test(l)).join(' ').slice(0, 300);
   return r.status === 0 ? { ok: true } : { ok: false, why: said || `exit ${r.status}` };
 }
@@ -211,7 +219,8 @@ export function episodeEnv(env, live) {
   // library and the engine build the worlds run (SOULS_REPLICA_PKG, V2_BIN); a run that drops them measures the old copy
   const keep = Object.fromEntries(['HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'TERM', 'SOUL_CLIENT_SRC', 'SOUL_CLIENT_FILE', 'SOULS_REPLICA_PKG', 'V2_BIN']
     .filter((k) => env[k] != null).map((k) => [k, env[k]]));
-  return { LANG: 'en_US.UTF-8', TERM: 'dumb', ...keep, ...worlds, CLAUDE_CONFIG_DIR: env.SEAT_CONFIG_DIR };
+  // no CLAUDE_CONFIG_DIR: each seat's app runs in a home of its own (#8238)
+  return { LANG: 'en_US.UTF-8', TERM: 'dumb', ...keep, ...worlds };
 }
 
 /** `--engine v2`: the episodes run on the new engine (soul-eval.mjs --engine v2), each on its own run.sh world; else the
@@ -226,8 +235,7 @@ export function runErrands(o, { spawn = spawnSync, preflightFn = preflight } = {
   if (live) {
     if (!(Number(o['max-usd']) > 0)) throw new Error('a live seat needs --max-usd (the run\'s paid cap)');
     if (!standIn) {
-      if (!process.env.SEAT_CONFIG_DIR) throw new Error('a live seat needs SEAT_CONFIG_DIR (the signed-in Claude config directory the seat uses)');
-      const pf = preflightFn(cfg.model, process.env.SEAT_CONFIG_DIR);
+      const pf = preflightFn(cfg.model);
       if (!pf.ok) throw new Error(`the seat's login cannot make a call: ${pf.why}`);
     }
     args.push('--max-usd', String(o['max-usd']));
@@ -248,6 +256,7 @@ export function writeScored(out, file) {
 
 async function main() {
   const { cmd, o } = parseArgs(process.argv.slice(2));
+  if (cmd === 'run' && o.site) { const { siteWalk } = await import('./site-walk.mjs'); await siteWalk(o); return; }
   if (cmd === 'run') { const out = runErrands(o); writeScored(out, typeof o.write === 'string' ? o.write : null); return; }
   if (cmd === 'score') { if (!o._[0]) throw new Error('score <out> [--write <results.json>]'); writeScored(o._[0], typeof o.write === 'string' ? o.write : null); return; }
   process.stderr.write('usage: errands.mjs run --seat stand-in|sonnet|haiku [--engine v2] [--max-usd n] [--items a,b] [--out dir] [--write file] | score <out> [--write file]\n'); process.exitCode = 2;

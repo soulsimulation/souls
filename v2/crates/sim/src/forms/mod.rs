@@ -225,6 +225,9 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
     fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
         self.inner.round(body, target, point)
     }
+    fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
+        self.inner.stand_within(body, target, point, reach)
+    }
 }
 
 /// [`SeatReach`] for `body` and the seat `place` of `slots`, over `inner`.
@@ -690,6 +693,7 @@ fn only_there(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
 /// unlink of the actor's own, or the actor left where it stands (`here`). It holds at most the slot the body is in,
 /// never the whole thing. An unlink that passes the actor's link on (`to`, #6485: a leaver's turn) counts: it writes
 /// one link of the thing's to another member, and holding the whole thing for it would let a leave wait on another run.
+/// So does a removal of what the actor itself holds of a kind (#8219: a hand of cards laid down as its player leaves).
 fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
     use form_runner::Effect as E;
     !long
@@ -698,7 +702,10 @@ fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) ->
         && effects.iter().all(|e| {
             matches!(
                 e,
-                E::Link { next: None, .. } | E::Unlink { all: false, .. } | E::Here
+                E::Link { next: None, .. }
+                    | E::Unlink { all: false, .. }
+                    | E::Here
+                    | E::RemoveHeld { .. }
             )
         })
 }
@@ -1304,6 +1311,14 @@ impl Forms {
     pub fn at(&self, body: Id) -> Option<usize> {
         let run = self.by_body.get(&body)?;
         self.runs.get(run)?.runner.at()
+    }
+
+    /// Whether `body`'s run is in its approach: walking, with only a rise or another walk before it (#8276).
+    pub fn approaching(&self, body: Id) -> bool {
+        self.by_body
+            .get(&body)
+            .and_then(|run| self.runs.get(run))
+            .is_some_and(|fr| !fr.rounding && fr.runner.approaching())
     }
 
     /// The node `body`'s run in progress acts on, while a step of it is in progress ([`Forms::at`]).
@@ -3992,7 +4007,18 @@ pub fn may(
                 .iter()
                 .map(|e| names(*e).unwrap_or_else(|| show(*e)))
                 .collect();
-            let words = who_may::sentence(&who, seen.then_some(named.as_slice()));
+            // #8186: a vehicle's holder is also whoever sits in its drive slot ([`drives`]): named by that slot, so
+            // the way to hold it is plain (a sit there), never only "whoever holds it".
+            let drive = entry
+                .get("vehicle")
+                .and_then(|v| v.get("drive"))
+                .and_then(replica::rules::json::Value::str);
+            let words = match (&who, drive) {
+                (Who::Holder, Some(s)) => {
+                    format!("whoever sits in its {s}, where it is driven from, or has it in hand")
+                }
+                _ => who_may::sentence(&who, seen.then_some(named.as_slice())),
+            };
             refuse("not-permitted", format!("who may: {words}"))
         }
     }

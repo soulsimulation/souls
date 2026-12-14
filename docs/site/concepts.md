@@ -5,8 +5,8 @@ audience: both
 updated: 2026-11-26
 sources:
   - docs/glossary.md
-  - v2/client/skill/SKILL.md
-  - v2/client/skills/creator.md
+  - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
+  - https://github.com/soulsimulation/soul/blob/main/skills/creator.md
 generated: false
 ---
 

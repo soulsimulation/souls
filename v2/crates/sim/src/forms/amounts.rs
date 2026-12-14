@@ -343,6 +343,42 @@ impl View<'_> {
         out
     }
 
+    /// Every thing `body` holds now (its children, and what this tick's entries put in its hands), by id: what a
+    /// `remove` of `{"held": <kind>}` reads (#8219).
+    fn held_by(&self, body: Id) -> Vec<Id> {
+        let mut seen: Vec<Id> = self
+            .tree
+            .handle(body)
+            .and_then(|h| self.tree.children(h))
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|c| self.tree.node(*c))
+            .map(|n| n.id())
+            .collect();
+        for e in self.out {
+            match &e.body {
+                Body::Transfer(TransferRec::Leave { node, pose, .. })
+                    if pose.frame.node == body =>
+                {
+                    seen.push(*node);
+                }
+                Body::Changes(cs) => seen.extend(cs.iter().filter_map(|c| match &c.change {
+                    Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. }
+                        if pose.frame.node == body =>
+                    {
+                        Some(*node)
+                    }
+                    _ => None,
+                })),
+                _ => {}
+            }
+        }
+        seen.sort();
+        seen.dedup();
+        seen.retain(|t| self.at(*t).is_some_and(|f| f.node == body) && !self.removed(*t));
+        seen
+    }
+
     /// A node's kind (a thing made this tick has the kind its create names).
     fn kind(&self, node: Id) -> Option<Name> {
         let made = self.changes().find_map(|c| match c {
@@ -553,13 +589,25 @@ impl Cx<'_> {
         Ok((*n, v))
     }
 
-    /// Field `field`'s limit on `node`'s kind, refused `field-unknown` when the kind has no such amount field.
+    /// Field `field`'s limit on `node`'s kind, refused `field-unknown` when the kind has no such amount field: the
+    /// words name the entry or kind it was looked for in (#8267), as a field number alone tells an agent nothing.
     fn limit(&self, node: Id, field: u64) -> R<&Limit> {
         self.fields(node)
             .and_then(|fs| fs.get(&field))
-            .ok_or_else(|| Refusal {
-                name: "field-unknown",
-                detail: format!("field {field} of {}", show(node)),
+            .ok_or_else(|| {
+                let of = match self.view.field(node, F_ENTRY) {
+                    Some(Value::Text(e)) => Some(e.as_str().to_owned()),
+                    _ => self.view.kind(node).map(|k| plain(k.as_str()).to_owned()),
+                };
+                let of =
+                    of.map_or_else(|| "it has no kind".to_owned(), |k| format!("its kind {k}"));
+                Refusal {
+                    name: "field-unknown",
+                    detail: format!(
+                        "amount {field} of {}: {of} has no amount numbered so",
+                        show(node)
+                    ),
+                }
             })
     }
 
@@ -775,6 +823,7 @@ impl Cx<'_> {
             | Bound::Timer { .. }
             | Bound::Timed { .. }
             | Bound::End { .. }
+            | Bound::RemoveHeld { .. }
             | Bound::Here => Vec::new(),
             Bound::Transfer { from, into, .. } => vec![self.of(*from), self.of(*into)],
             Bound::Make { .. } => vec![self.node],
@@ -1008,6 +1057,29 @@ impl Cx<'_> {
                     ),
                 }
             }
+            // #8219: what the body holds of the kind, every one, each removed with what it holds; none held writes
+            // nothing and is never refused. One another run of the body's holds (reserved) stays in its hand.
+            Bound::RemoveHeld { kind } => Ok(self
+                .view
+                .held_by(self.body)
+                .into_iter()
+                .filter(|t| {
+                    self.view
+                        .kind(*t)
+                        .is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
+                })
+                .filter(|t| !self.reserved.iter().any(|r| self.view.within(*r, *t)))
+                .map(|thing| {
+                    (
+                        thing,
+                        self.view.audience(thing),
+                        Body::Changes(vec![ChangeRec {
+                            change: Change::Remove { node: thing },
+                            rest: Rest::new(),
+                        }]),
+                    )
+                })
+                .collect()),
             Bound::Take { what } => {
                 let thing = self.of(*what);
                 crate::slots::hands::not_held_by_another(

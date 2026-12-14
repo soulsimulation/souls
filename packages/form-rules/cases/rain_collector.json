@@ -63,7 +63,7 @@
       "act": { "this": "r1", "form": "draw", "args": { "into": "p1" } },
       "state": { "actor": "b1", "nodes": { "r1": { "kind": "eden:rain_collector" }, "p1": { "kind": "eden:pitcher" }, "b1": { "hands": { "left": "p1", "right": null } } } },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "field_differs", "need": 1, "detail": { "field": "water", "found": 0, "wanted": { "at_least": 1 } }, "fix": { "form": "collect" } }
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "water", "found": 0, "wanted": {"at_least": 1}}, "fix": null}
     }
   ]
 }

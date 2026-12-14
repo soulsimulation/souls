@@ -456,34 +456,59 @@ const SLEEP_DRAIN: std::time::Duration = std::time::Duration::from_secs(3);
 /// The stream writer's queue in the tier: deliveries it may fall behind by before it is handed a snapshot.
 #[cfg(test)]
 const BOUND: usize = 1 << 16;
-/// Eden's zone, America/New_York (today's default, `apps/server/src/god/real-clock.ts`): standard time is UTC−5, and
-/// from 2 AM on March's second Sunday to 2 AM on November's first it is UTC−4. Offsets are written to 2100.
-const EST_US: i64 = -5 * HOUR_US;
-const HOUR_US: i64 = 3_600_000_000;
-const SKY_UNTIL_YEAR: i64 = 2100;
+/// Where the tz database is read (#8250): `$TZDIR`, else the system's.
+fn tz_root() -> PathBuf {
+    std::env::var_os("TZDIR").map_or_else(|| PathBuf::from("/usr/share/zoneinfo"), PathBuf::from)
+}
 
-/// Today's sky on Eden's calendar: world time is the machine's clock (µs from the Unix epoch, [`answers::now`]), so the
-/// civil origin is 0 and a day is 86,400 s; the weather is seeded from the world's lineage.
-fn eden_sky(lineage: Scope) -> sim::daylight::Config {
-    use replica::sky::{Calendar, DAY_US, days_from_civil};
-    // The day number of the `n`th Sunday on or after day `d` (1970-01-01, day 0, was a Thursday).
-    let sunday = |d: i64, n: i64| d + (7 - (d + 4).rem_euclid(7)) % 7 + 7 * (n - 1);
-    let mut offsets = vec![(0, EST_US)];
-    for y in 1970..=SKY_UNTIL_YEAR {
-        let spring = sunday(days_from_civil(y, 3, 1), 2) * DAY_US + 2 * HOUR_US - EST_US;
-        let autumn =
-            sunday(days_from_civil(y, 11, 1), 1) * DAY_US + 2 * HOUR_US - (EST_US + HOUR_US);
-        offsets.push((spring, EST_US + HOUR_US));
-        offsets.push((autumn, EST_US));
+/// Today's sky on the world's calendar (#8250), and whether it is only a stand-in (#8253). World time is the
+/// machine's clock (µs from the Unix epoch, [`answers::now`]), so the civil origin is 0 and a day is 86,400 s; the
+/// weather is seeded from the world's lineage. The offsets are those of the first of `zones` (in order: its row in
+/// the directory, then `time_zone` in its `world.json`; each an IANA name, `None` when it names none, `Err` when it
+/// could not be read) that the machine's tz database resolves. With none resolved they are New York's: the world's
+/// own when nothing names a zone (Eden's, as always), a stand-in when a read failed or a named zone did not resolve
+/// (said), which serves only a world node that holds no calendar yet, so a stored one is kept.
+fn world_sky(
+    lineage: Scope,
+    zones: &[Result<Option<String>, String>],
+) -> (sim::daylight::Config, bool) {
+    use crate::time_zone::{NEW_YORK, UNTIL_YEAR, offsets, rule_of};
+    let mut stand_in = false;
+    let mut found = None;
+    for zone in zones {
+        let rule = match zone {
+            Ok(None) => continue,
+            Ok(Some(z)) => rule_of(&tz_root(), z).and_then(|r| offsets(&r, UNTIL_YEAR)),
+            Err(e) => Err(e.clone()),
+        };
+        match rule {
+            Ok(o) => {
+                found = Some(o);
+                break;
+            }
+            Err(e) => {
+                eprintln!("worldd: the world's time zone: {e}");
+                stand_in = true;
+            }
+        }
     }
-    let cal = Calendar {
+    let stand_in = stand_in && found.is_none();
+    if stand_in {
+        eprintln!("worldd: New York's time stands in; a calendar the world holds is kept");
+    }
+    let offsets =
+        found.unwrap_or_else(|| offsets(NEW_YORK, UNTIL_YEAR).expect("New York's rule is read"));
+    let cal = replica::sky::Calendar {
         day_s: 86_400,
         origin: 0,
         offsets,
     };
     let mut seed = [0; 8];
     seed.copy_from_slice(&lineage.0[..8]);
-    sim::daylight::Config::today(cal, u64::from_le_bytes(seed))
+    (
+        sim::daylight::Config::today(cal, u64::from_le_bytes(seed)),
+        stand_in,
+    )
 }
 
 /// How often the world's record is read again for its creator (G1e).
@@ -4008,6 +4033,20 @@ fn off_machine(
     Ok(off)
 }
 
+/// The world's time zone as its row in the directory `spec` names it (#8253, `directoryd::worlds::list::time_zone_of`),
+/// read once at the start (as the creator's first read is, R17): `None` when the row names none; `Err` when the store
+/// does not answer, and [`world_sky`] then keeps the calendar the world holds.
+fn directory_time_zone(spec: &str, lineage: [u8; 16], zone: Id) -> R<Option<String>> {
+    let store = Patient::new(supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?);
+    let z = directoryd::worlds::list::time_zone_of(&store, &lineage, zone)
+        .map_err(|e| format!("not read from the directory: {}", refusal(e)))?;
+    println!(
+        "time zone: {}",
+        z.as_deref().unwrap_or("none in the directory")
+    );
+    Ok(z)
+}
+
 /// The world's one creator, read from its record in the directory `spec` names (G1e, #3532) at the start, and again
 /// each [`CREATOR_EVERY`] on a thread of its own: a change replaces it (there is never more than one), and a failed
 /// read keeps the last.
@@ -4647,6 +4686,14 @@ fn serve(args: &[String]) -> R<()> {
         Some(spec) => Some(creator(spec, &built)?),
         None => None,
     };
+    // #8253: the world's time zone as its row in the directory names it (the site's registry gives it), else its
+    // world.json's; New York with neither.
+    let zones = [
+        bucket.as_deref().map_or(Ok(None), |spec| {
+            directory_time_zone(spec, built.header.lineage.0, built.header.zone)
+        }),
+        Ok(meta.get("time_zone").and_then(Json::str).map(str::to_owned)),
+    ];
     // K16's text store on the disk, `<dir>/log.text` beside the log as `gateway-link` keeps it (O20b, #3523): a
     // world's words outlive a restart, and O20's shipper has them to ship.
     let text = sim::text::Store::open_dir(
@@ -4767,8 +4814,10 @@ fn serve(args: &[String]) -> R<()> {
     cfg.synced_to = Some(Arc::clone(&synced_to));
     // A failed log or text store ends the process by name; the unit restarts the world from its log (#4134).
     cfg.halted = Some(answers::exit_on_halt());
-    // E6's day, night and weather on Eden's calendar, written at the first tick of a world whose node holds none (C5).
-    cfg.sky = Some(eden_sky(built.header.lineage));
+    // E6's day, night and weather on the world's calendar in its own zone, written at the first tick of a world whose
+    // node holds none (C5) or holds another real-time calendar (#8250, `sim::daylight::settle`).
+    let (sky, stand_in) = world_sky(built.header.lineage, &zones);
+    (cfg.sky, cfg.sky_stand_in) = (Some(sky), stand_in);
     cfg.hatches = hatches(&dir.join("hatches"))?;
     // The engine's own acts (C2) and the activities they run (C30).
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
@@ -6222,6 +6271,111 @@ mod tests {
         let mut invalid = records;
         invalid.push(vec![0xff]);
         assert!(recovered_towns(&built, &initial, &invalid, &[], &[]).is_err());
+    }
+
+    /// #8253: a world whose row in the directory names America/Los_Angeles (as the site's launcher gives it) starts
+    /// on Los Angeles's offsets: Mars College 2027's case, UTC−8 on 14 Dec 2026 and UTC−7 on 1 Jul. A zone that cannot
+    /// be resolved (the directory unreachable, a name the tz database lacks) only stands in: the calendar the world
+    /// holds is kept. With no zone named anywhere it keeps New York's.
+    #[test]
+    fn n8253_a_world_registered_in_los_angeles_starts_on_its_offsets_and_an_unresolved_zone_keeps_its_calendar()
+     {
+        use directoryd::directory::folder::Folder;
+        use directoryd::directory::store::{Store, When};
+        use replica::sky::{DAY_US, days_from_civil};
+        if !tz_root().join("America/Los_Angeles").is_file() {
+            eprintln!("no tz database here: skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("n8253-zone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (lineage, zone) = ([0x27; 16], Id::new(Scope([0x27; 16]), 1).unwrap());
+        let row = |tz: Option<&str>| {
+            let tz = tz.map_or_else(String::new, |z| format!(r#", "time_zone": "{z}""#));
+            format!(
+                r#"{{"worlds": [{{"name": "mars-college-2027", "lineage": "{}", "zone": "{}"{tz}}}]}}"#,
+                to_hex(&lineage),
+                principal_text(zone)
+            )
+            .into_bytes()
+        };
+        let store = Folder::new(dir.join("store"));
+        let spec = format!("folder:{}", dir.join("store").display());
+        let at = |cal: &sim::daylight::Config, y, m, d| {
+            let t = days_from_civil(y, m, d) * DAY_US;
+            cal.cal
+                .offsets
+                .iter()
+                .take_while(|o| o.0 <= t)
+                .last()
+                .unwrap()
+                .1
+                / 3_600_000_000
+        };
+        let etag = store
+            .put(
+                directoryd::worlds::list::KEY,
+                &row(Some("America/Los_Angeles")),
+                When::Absent,
+            )
+            .unwrap();
+        let tz = directory_time_zone(&spec, lineage, zone);
+        assert_eq!(tz, Ok(Some("America/Los_Angeles".to_owned())));
+        let (la, stand_in) = world_sky(Scope(lineage), &[tz, Ok(None)]);
+        assert_eq!((at(&la, 2026, 12, 14), at(&la, 2026, 7, 1)), (-8, -7));
+        assert!(!stand_in);
+
+        // The calendar the world then holds is kept when the next start's zone cannot be resolved: the directory does
+        // not answer (its store's folder is a file), or the row names a zone the tz database does not hold. Only a
+        // zone that resolves replaces it, the world.json's after an unresolved row.
+        let held = sim::daylight::Config {
+            seed: 8253,
+            ..la.clone()
+        };
+        let unreachable = format!(
+            "folder:{}",
+            dir.join("store")
+                .join(directoryd::worlds::list::KEY)
+                .display()
+        );
+        let failed = directory_time_zone(&unreachable, lineage, zone);
+        assert!(failed.is_err(), "{failed:?}");
+        for zones in [
+            [failed, Ok(None)],
+            [Ok(Some("Mars/Olympus_Mons".to_owned())), Ok(None)],
+        ] {
+            let (sky, stand_in) = world_sky(Scope(lineage), &zones);
+            assert!(stand_in, "{zones:?}");
+            assert_eq!(at(&sky, 2026, 12, 14), -5, "New York stands in");
+            assert_eq!(
+                sim::daylight::settle(Some(held.clone()), Some(sky), !stand_in),
+                Some((held.clone(), false)),
+                "{zones:?}: the held calendar is unchanged"
+            );
+        }
+        let (lisbon, stand_in) = world_sky(
+            Scope(lineage),
+            &[
+                Ok(Some("Mars/Olympus_Mons".to_owned())),
+                Ok(Some("Europe/Lisbon".to_owned())),
+            ],
+        );
+        assert!(!stand_in);
+        assert_eq!(
+            at(&lisbon, 2026, 12, 14),
+            0,
+            "the world.json's zone, resolved"
+        );
+
+        // A row that names no zone (nor its world.json): New York is the world's own.
+        store
+            .put(directoryd::worlds::list::KEY, &row(None), When::Is(&etag))
+            .unwrap();
+        let tz = directory_time_zone(&spec, lineage, zone);
+        assert_eq!(tz, Ok(None));
+        let (ny, stand_in) = world_sky(Scope(lineage), &[tz, Ok(None)]);
+        assert_eq!((at(&ny, 2026, 12, 14), stand_in), (-5, false));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

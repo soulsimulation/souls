@@ -17,7 +17,44 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0]]}
+      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null]]}
+    },
+    {
+      "name": "sit_in_holding_one_thing_takes_the_cards_in_the_free_hand",
+      "act": {"this": "t1", "form": "sit_in", "args": {"seat": "south"}},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b2"]}, "slots": {"north": ["b2"]}},
+          "b1": {"hands": {"left": "cup", "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
+          "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
+          "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}},
+          "cup": {"kind": "eden:cup"}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", null]]}
+    },
+    {
+      "name": "sit_in_with_both_hands_full_is_refused_with_a_reason",
+      "act": {"this": "t1", "form": "sit_in", "args": {"seat": "south"}},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b2"]}, "slots": {"north": ["b2"]}},
+          "b1": {"hands": {"left": "cup", "right": "cup2"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
+          "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
+          "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}},
+          "cup": {"kind": "eden:cup"},
+          "cup2": {"kind": "eden:cup"}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "no_free_hand", "need": 1, "detail": {}, "says": "hands_full", "fix": {"step": "put"}, "read": [["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", "cup2"]]}
     },
     {
       "name": "sit_in_at_a_taken_place_fixed_by_a_free_one",
@@ -65,6 +102,61 @@
           "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
           "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
           "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": []}
+    },
+    {
+      "name": "leave_holding_the_hand",
+      "act": {"this": "t1", "form": "leave"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b1"]}, "slots": {"north": ["b1"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
+          "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
+          "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 5}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": []}
+    },
+    {
+      "name": "leave_holding_a_placed_hand_of_cards_and_the_tables_hand",
+      "act": {"this": "t1", "form": "leave"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b1"]}, "slots": {"north": ["b1"]}},
+          "b1": {"hands": {"left": "placed", "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
+          "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
+          "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 5}},
+          "placed": {"kind": "eden:card_hand", "fields": {"cards": 3}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": []}
+    },
+    {
+      "name": "leave_on_its_turn_mid_round_holding_the_hand",
+      "act": {"this": "t1", "form": "leave"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "south": ["b2"]}, "fields": {"phase": "playing", "pile": 1}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
+          "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
+          "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 5}}
         }
       },
       "asker": {"sees": ["public"]},
@@ -194,7 +286,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "phase", "found": "over", "wanted": {"is": "playing"}}, "fix": null, "says": "no_round", "read": [["t1/field/29", "over"]]}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "phase", "found": "over", "wanted": {"is": "playing"}}, "fix": {"form": "deal"}, "says": "no_round", "read": [["t1/field/29", "over"]]}
     }
   ]
 }
