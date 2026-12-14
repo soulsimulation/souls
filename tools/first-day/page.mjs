@@ -177,6 +177,20 @@ export async function openGod(page, { timeout = 15_000 } = {}) {
   return r;
 }
 
+/** #8206: the post-check's God Mode step. `want` (the person made the world): God Mode opens (`openGod`), else the step
+ *  fails. Not `want` (Eden, whose gods the test person is not one of): nothing is clicked, and the page must offer no
+ *  God Mode. → openGod's fields plus `errors` (none when the step passed). */
+export async function godCheck(page, { want, timeout = 15_000 } = {}) {
+  if (want) {
+    const r = await openGod(page, { timeout });
+    return { ...r, errors: r.open ? [] : ['no God Mode panel' + (r.error ? ` (god click: ${r.error})` : '')] };
+  }
+  const button = await page.locator(GOD_BUTTON).first().count().then((n) => n > 0, () => false);
+  const open = await page.locator(GOD_PANEL).first().isVisible().catch(() => false);
+  return { button, already: open, clicked: false, open, error: null,
+    errors: button || open ? [`God Mode offered to a person who is not this world's god (button ${button}, panel ${open})`] : [] };
+}
+
 /** #8054: puts the camera on the things `ids` (W3's placed thing), so the still shows it and not a busy scene: their
  *  middle, from the world's model (the entity layer's `worldPose`, else the shown take), looked at from about 12 m (more
  *  for a spread batch) along the camera's current heading, as God Mode's own fly-to does (apps/web/src/god-ui/camera.ts).
