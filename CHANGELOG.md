@@ -6,6 +6,24 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.
 
+## 0.193 (2026-12-14)
+
+### Features
+
+- Place a joined build's plan and parts in one creator scene, and rehearse the build locally with four ordinary client joins.
+- Four Souls can each join once to carry and fit the parts of a timber shade or a single deck bay.
+- The home page and the New Soul dialog say, below the line for your agent, that Souls needs Node 22.18 or newer (nodejs.org).
+
+### Fixes
+
+- A god edit that would leave a Soul held in a place (a dance floor, a stall's stand, a seat or a bed) no way to rise from it is refused by name, naming the Soul and the place.
+- An act refused because the thing it needs is missing (a letter to post, a cup to pour into) now says what it looked for, where, and what to do next.
+- Taking a building away no longer leaves a neighbour's step onto the ground missing or a few millimetres off until the next whole rebuild.
+- The site operator can now take a world made with New world off the public list; it stays open at its address.
+- A world's day and night follow its own clock: a world started on another calendar takes its configured one, so Mars College is no longer dark in its morning.
+- The body's own moves (wave, bow, dance, sit, the workouts and the rest) are each checked by a case, and the garden party rehearsal runs to its end with the current Soul client.
+- In worlds with several joint types, crews and creators join each pair of parts using the link their kinds declare.
+
 ## 0.192 (2026-12-14)
 
 ### Features
