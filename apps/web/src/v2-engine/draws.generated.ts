@@ -24,7 +24,7 @@ export const DRAWS: Readonly<Record<string, Drawing>> = {
   "look": {"activity":"look","pose":"look","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "look_around": {"activity":"look-around","pose":"look-around","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "nod": {"activity":"nod","pose":"nod","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
-  "pass": {"activity":"give","pose":"give","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
+  "pass": {"activity":"keys:pass","keys":[{"at_permille":0,"hands":[null,[60,20,-600]]},{"at_permille":350,"hands":[null,[480,40,-330]],"lean_mrad":120,"look_mrad":150},{"at_permille":600,"hands":[null,[500,-120,-330]],"lean_mrad":120,"look_mrad":150},{"at_permille":1000,"hands":[null,[60,20,-600]]}],"us":2000000,"whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "play_music": {"activity":"play-music","pose":"play-music","whole_body":false,"loop":true,"seated_ok":true,"pair":false,"hold":false},
   "point": {"activity":"point","pose":"point","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "pour": {"activity":"clip:pour","clip":{"clip":"Farm_Watering","mode":"loop","body":"stand"},"whole_body":true,"loop":true,"seated_ok":false,"pair":false,"hold":false},

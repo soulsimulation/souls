@@ -1,7 +1,10 @@
 {
-  "pose": "give",
-  "whole_body": false,
+  "keys": [
+    { "at_permille": 0, "hands": [null, [60, 20, -600]] },
+    { "at_permille": 350, "hands": [null, [480, 40, -330]], "lean_mrad": 120, "look_mrad": 150 },
+    { "at_permille": 600, "hands": [null, [500, -120, -330]], "lean_mrad": 120, "look_mrad": 150 },
+    { "at_permille": 1000, "hands": [null, [60, 20, -600]] }
+  ],
   "loop": false,
-  "seated_ok": true,
-  "pair": false
+  "whole_body": false
 }

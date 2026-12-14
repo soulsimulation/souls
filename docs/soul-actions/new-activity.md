@@ -152,7 +152,10 @@ Four files and one generated table. No page code, no engine code beyond one list
 
 5. **The page's table:** `node tools/entry/draws.mjs` rewrites `apps/web/src/v2-engine/draws.generated.ts`. Never
    edit that file by hand; after a merge with main, run it again. Then build the page again
-   (`pnpm --filter @souls/web build`): step 6 draws from the page step 0 built.
+   (`pnpm --filter @souls/web build`): step 6 draws from the page step 0 built. When worktrees share a cargo build folder
+   (a `build-dir` in a cargo config above them), set `CARGO_BUILD_BUILD_DIR` to a folder in your own worktree for every
+   step that builds, step 6's showcase too: without it #8131 once ran a `worldd` without its new moves, and the form was
+   refused `move-unknown`.
 
 ## 3. Expand and prove
 
@@ -188,11 +191,13 @@ body's gesture forms (`wave`, `clap`, `cheer`, ...) have no cases, and yours joi
 node tools/entry/activity.mjs --check | grep '/<name>.json"'    # your row, exactly one: "differences":[]
 node tools/entry/draws.mjs --check                                # exit 0
 node --test tools/entry/move.test.mjs tools/entry/activity.test.mjs
-node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/take-draws.test.ts
+node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/take-draws.test.ts apps/web/src/v2-engine/take-gesture-hand.test.ts
 ```
 
 No line from the first command is not a pass: the row is missing (check the short file's name). `take-draws.test.ts`
-fails when a move in `content/moves` has no drawing. With a new move, also run the world's list test (step 5's build
+fails when a move in `content/moves` has no drawing; `take-gesture-hand.test.ts` when a new move's pose is drawn on the
+right arm alone but cannot follow the hand the world records (`give` is one: draw the move with keys for the right hand,
+as #8131's `pass`). With a new move, also run the world's list test (step 5's build
 covers it): `cd v2 && cargo test -p worldd --test content_moves`.
 
 ## 5. A served test, from the template
@@ -334,9 +339,10 @@ moves, a seated role), 14 Dec 2026: set up under 1 min (warm); short file 3 min;
 prove 1 min (the hand-written entry refused, removed); quick checks 2 min (a `reach_mm` over 700, the tests that
 named the old form names); served test 5 min (the thing's slot and the seats not registered, the refusal's name,
 `ci.sh quick`'s clippy); still 20 min (five runs: diners at the neighbouring table's chairs, the second view not
-held, a `give` that ignored the pot, the page not rebuilt); two seats: the live seats not run (no model cap), and
-the five bodies' join answers named each next command (`yours to send here: serve`, the diner's part). Each fault is
-now said above.
+held, a `give` that ignored the pot, the page not rebuilt) and, after `ci`'s web job refused `pass` drawn by `give`,
+about 15 min more (keys instead, and a run on an engine without the new moves); two seats: the live seats not run (no
+model cap), and the five bodies' join answers named each next command (`yours to send here: serve`, the diner's part).
+Each fault is now said above.
 
 ## When it goes wrong
 
