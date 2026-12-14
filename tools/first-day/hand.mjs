@@ -5,9 +5,13 @@
 // showed) and answers allow, as a person who clicks Yes does.
 //
 // What the real dialog remembers is `remembers` below, in one place: after the first ask for a client command it
-// remembers the command's first two words (`node ~/souls/soul.mjs`, or today's `node eden.mjs`), as #6410's table will
+// remembers the command's first two words (`node ~/.souls/soul.mjs`, or today's `node eden.mjs`), as #6410's table will
 // say for each app; a later ask that matches is answered without a dialog, and logged as `shown: false`. The log is
 // also the memory, so a resumed session (a new process per turn) keeps what an earlier turn remembered.
+//
+// The hand answers the counted mode's ordinary permission dialogs only: prompts, which a person clicks. A refusal by the
+// agent's safety check or its permissions never reaches it and is never answered: the seat ends there (#8238,
+// tools/lib/seat-refusal.mjs).
 //
 //   node tools/first-day/hand.mjs --log <file> [--home <the walk's home>]   (a stdio MCP server; no dependencies)
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
@@ -21,7 +25,7 @@ export function hideSignIn(text, env = process.env) {
   return token ? String(text).replaceAll(token, '[sign-in token]') : text;
 }
 
-/** A client command, today's (`node eden.mjs …`) or one home's (`node ~/souls/soul.mjs …`, #6415). */
+/** A client command, today's (`node eden.mjs …`) or one home's (`node ~/.souls/soul.mjs …`, #6415). */
 export const CLIENT_RE = /^node\s+(?:\S*\/)?(?:soul|eden)\.mjs(?:\s|$)/;
 
 /** A command with the walk's home written as `~`, its leading `cd <dir> &&` steps dropped, one line. */

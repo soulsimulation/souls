@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { startOldPage } from '../arena/new-engine/old-page.mjs';
+import { servedRun } from '../lib/served-run.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
 import { defOf } from '../../entry/look.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
@@ -53,6 +54,15 @@ export function completed(answer, label) {
   return answer;
 }
 
+/** `leave <id>` answers once the world has taken the leave: `left` is the activity, never before its receipt (a leave
+ *  the world has not answered yet is `pending`, `left: false`). */
+export function left(answer, id) {
+  assert.equal(answer.ok, true, `leave dance: ${answer.code ?? 'not accepted'}`);
+  assert.notEqual(answer.pending, true, 'leave dance: not taken yet');
+  assert.equal(answer.left, id, 'leave dance: the answer names the activity left');
+  return answer;
+}
+
 /** `together kinds` supplies the selected card and invited capacity, never an invented activity pin. */
 export function partyDance(catalog, invited) {
   assert.equal(catalog.ok, true, 'activity discovery must succeed');
@@ -64,12 +74,13 @@ export function partyDance(catalog, invited) {
   return dance;
 }
 
-/** `look` teaches the exact activity id through its ordinary leave command. `inspect` then teaches roles/members. */
+/** `look` teaches the exact activity id through its ordinary leave command (one `leave <id>` for every activity,
+ *  souls#6477). `inspect` then teaches roles/members. */
 export function partyActivityId(look, word) {
   assert.equal(look.ok, true, 'membership look must succeed');
   const lines = (look.in ?? []).filter((line) => line.includes(word));
   assert.equal(lines.length, 1, 'look must name exactly one selected dance');
-  const id = /(?:leave:|take it back:) together leave (\S+)$/.exec(lines[0])?.[1];
+  const id = /(?:to go:|take it back:) leave (\S+)$/.exec(lines[0])?.[1];
   assert(id, 'look must teach the activity id in its leave command');
   return id;
 }
@@ -82,7 +93,7 @@ export function partyMembers(answer, { id, word, bodies }) {
   assert(Array.isArray(answer.members), 'inspect must list public members and roles');
   assert.deepEqual(answer.members.map((m) => m.body).sort(), [...bodies].sort(), 'the dance must retain exactly the expected members');
   assert(answer.members.every((m) => typeof m.role === 'string' && m.role.length), 'each member must have a public role');
-  assert.equal(answer.leave, `together leave ${id}`, 'inspect must teach the real leave command');
+  assert.equal(answer.leave, `leave ${id}`, 'inspect must teach the real leave command');
   return answer;
 }
 
@@ -101,11 +112,14 @@ export async function performParty({ seats, jukebox, mode = 'jukebox', record = 
   const body = async (seat, form, ...args) => completed(await command(seat, 'act', form, ...args, '--wait'), form);
   const walk = (seat, target) => act(seat, 'walk', target);
   let activityId;
-  const leave = async (seat) => completed(await command(seat, 'together', 'leave', activityId), 'leave dance');
+  const leave = async (seat) => left(await command(seat, 'leave', activityId), activityId);
   async function spoken(speaker, listener, words, gesture) {
     const sent = await command(speaker, 'say', words, '--to', listener.body, '--gesture', gesture);
     assert.equal(sent.ok, true, 'the spoken greeting is admitted');
     assert(Number.isInteger(sent.sequence) && Number.isInteger(sent.to?.sequence), 'speech and gesture have separate real receipts');
+    // `say --to` addresses the listener by name ("Maple, Welcome! ..."); the answer's `said` is what the world was sent.
+    const said = sent.said;
+    assert(typeof said === 'string' && said.endsWith(words), 'the answer says the words that were said');
     for (const sequence of [sent.sequence, sent.to.sequence]) {
       for (const until = Date.now() + 15000;;) {
         const answer = await command(speaker, 'receipt', String(sequence));
@@ -117,14 +131,18 @@ export async function performParty({ seats, jukebox, mode = 'jukebox', record = 
     }
     for (const until = Date.now() + 15000;;) {
       const events = await command(listener, 'events');
-      if (events.events?.some((event) => event.kind === 'heard' && event.words === words)) break;
+      if (events.events?.some((event) => event.kind === 'heard' && event.words === said)) break;
       assert(Date.now() < until, 'the other Soul must actually hear the words'); await pause(100);
     }
   }
   const discovery = [];
   for (const seat of seats) {
     const help = await command(seat, 'help');
-    for (const op of ['look', 'inspect', 'together', 'say', 'events', 'receipt']) assert(help.commands?.includes(op), `help must list ${op}`);
+    for (const op of ['look', 'inspect', 'together', 'say', 'receipt']) assert(help.commands?.includes(op), `help must list ${op}`);
+    // `events` reads what arrived and takes nothing. The client answers it and its command table lists it, but `help`
+    // lists only the commands a page teaches (soul#170, souls#7215), so it is checked by its answer instead.
+    const arrived = await command(seat, 'events');
+    assert(arrived.ok === true && Array.isArray(arrived.events), 'events must answer with what arrived');
     const look = await command(seat, 'look');
     assert.equal(look.ok, true, 'arrival look must succeed');
     assert(!(look.in ?? []).length, 'the party needs every member free before any greeting or offer');
@@ -209,16 +227,15 @@ export async function performParty({ seats, jukebox, mode = 'jukebox', record = 
   return { people: seats.length, jukebox: !jukebox ? 'not-present' : mode === 'silent' ? 'off-unfinished-approach' : 'switched-on-and-off', mode, dance: 'shared-beat', earlyDeparture: true, allLeft: true, soundProved: false, independentCollaborationProved: false, discovery, invitations, membership, continued, finalMembership: final.map((look, i) => ({ person: seats[i].label, in: look.in ?? [] })) };
 }
 
-async function pairServedSeat({ world, page, directory, index, record, register }) {
+async function pairServedSeat({ run, world, page, directory, index, record }) {
   const folder = join(directory, 'people', String(index));
   mkdirSync(folder, { recursive: true });
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' };
-  const seat = { label: names[index], body: null, cli: async (...words) => {
+  const seat = { label: names[index], body: null, cli: run.seat(env.SOULS_HOME, async (...words) => {
     const result = await exec(process.execPath, [join(directory, 'served-client.mjs'), ...words], { cwd: folder, env, timeout: 90000, maxBuffer: 8000000 });
     for (const line of result.stdout.trim().split('\n').reverse()) { try { return JSON.parse(line); } catch { /* pair prints its approval link too */ } }
     throw new Error('the served client returned no JSON answer');
-  } };
-  register(seat); // Even a partially paired home is cleaned up if later preparation fails.
+  }) };
   const pairing = await seat.cli('pair', page, '--name', names[index]);
   assert.equal(pairing.step, 'approve');
   const approved = await fetch(new URL('/v1/pair/approve', world.directory), {
@@ -226,6 +243,7 @@ async function pairServedSeat({ world, page, directory, index, record, register 
     body: JSON.stringify({ code: pairing.code, confirm: true, test_person: `party-owner-${index}` }),
   });
   assert.equal(approved.status, 200);
+  await seat.cli('start'); // #5335: pair returns at once; start waits for the approval and starts the client
   for (const until = Date.now() + 30000; Date.now() < until;) {
     const status = await seat.cli('status');
     if (status.connected && !status.syncing && status.body) { seat.body = status.body; record({ person: seat.label, status }); return seat; }
@@ -249,16 +267,18 @@ export async function rehearse({ directory, mode = 'jukebox', startFile = null, 
   writeFileSync(template, JSON.stringify(partyTemplate(JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/music/jukebox.json'), 'utf8')))));
   const facts = exportFacts(template, join(directory, 'facts.json'));
   let running;
-  const seats = [];
+  const seats = [], run = servedRun({ log: (l) => console.error(l) });  // #8220: every client and the world end with the run, however it ends
   try {
-    running = await startOldPage({ template, facts, dir: join(directory, 'page') });
+    const starting = startOldPage({ template, facts, dir: join(directory, 'page'), signal: run.signal });
+    run.onStop(() => starting.then((w) => w.stop(), () => {}));  // a start that fails has stopped what it started
+    running = await starting;
     report.page = running.page; save();
     const config = await (await fetch(running.page + 'v1/config')).json();
     const response = await fetch(running.page + 'eden.mjs');
     const client = Buffer.from(await response.arrayBuffer());
     assert.equal(response.status, 200); assert.equal(hash(client), config.soulClient.sha256, 'the downloaded client matches the served hash');
     writeFileSync(join(directory, 'served-client.mjs'), client); report.clientSHA256 = hash(client);
-    for (let index = 0; index < 5; index++) await pairServedSeat({ world: running.world, page: running.page, directory, index, record, register: (seat) => seats.push(seat) });
+    for (let index = 0; index < 5; index++) seats.push(await pairServedSeat({ run, world: running.world, page: running.page, directory, index, record }));
     const found = await seats[0].cli('find', 'party-jukebox');
     const jukebox = found.found.find((node) => node.kind === 'eden:jukebox')?.id;
     assert(jukebox, 'the served client sees the existing jukebox kind');
@@ -275,8 +295,7 @@ export async function rehearse({ directory, mode = 'jukebox', startFile = null, 
     return report;
   } catch (error) { report.failure = String(error.stack ?? error); save(); throw error; }
   finally {
-    await Promise.allSettled(seats.map((seat) => seat.cli('quit')));
-    if (running) await running.stop();
+    await run.stop();
     report.stopped = true; save();
   }
 }

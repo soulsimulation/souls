@@ -17,10 +17,10 @@ active release head; lanes and the repo steward don't deploy.
 
 ## When to release
 
-Release on demand: whenever main holds something a person would see or use and no release is running. The target
-is main to live in under an hour. Batch what is ready, but never hold finished work for a later slot. There is no
-daily slot or nightly gate: the release's own checks and the look on the real address are the gate. With zero users,
-a restarted world costs nothing; a release that breaks a core path is switched back and fixed the same hour. See
+Releases go in the trains that the plan ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) names,
+plus critical fixes: a core path broken live ships its proven fix at once. At most two releases a day. The release's
+own checks and the look on the real address are the gate; a release that breaks a core path is switched back and
+fixed the same hour. What a train must show on soul.game is the list of boxes on its proof issue. See
 [release cadence](process/development-coordinator.md#release-cadence).
 
 ## Current production topology
@@ -39,8 +39,8 @@ service and data names stay `sim-*`. Every listed world runs the engine's `world
 - **No required gate receipt.** The input `gate` defaults to `report`: the job `receipts` is skipped and nothing
   waits for a Modal gate receipt. `gate=required` restores the old check ([accepted exceptions](#accepted-exceptions)).
 - **The nightly.** A release is main at a green nightly (`ci.yml`'s daily full-scope run on main, 06:23 UTC), or its
-  summary says why not. `release-v2.yml`'s preflight prints the last completed daily run's result, commit and age; a
-  real run stops when it is not `success` or is over 36 hours old, unless `-f nightly_red_reason=<why>` is given, and
+  summary says why not. `release-v2.yml`'s preflight prints the last completed full run's result, commit and age (the
+  daily one, or one by hand with no PR; scheduled runs that stood down for it are skipped and counted, #8017); a real run stops when it is not `success` or is over 36 hours old, unless `-f nightly_red_reason=<why>` is given, and
   that reason is then the first line of the summary (a dry run says what a real run would do and goes on; #6397).
 - **The checks at the head.** `v2/tools/ops/release/release.sh checks` refuses a head where `ci-ok`, the seven v2
   CI legs, `scrub-guard` or `gitleaks` has not passed. The merge queue's green `ci` run at the head counts, so a
@@ -189,7 +189,7 @@ one table, a row per step with its seconds; a failed step fails the job by name,
   climbs Eden's ladder and the page has it on the holds (#7454); a click on God in a world the test person owns is timed
   from the click to a usable panel, as `tools/god-skill/e2e/god-open-time.mjs` times it, against #7516's bar: the
   standing world `release-look` the test person keeps for it (`STANDING_WORLD` in `tools/release/made-worlds.mjs`, which
-  no clean-up archives), and `unproved` when the test person owns no world (#8017). Each runs
+  no clean-up archives), never another of its worlds, and `unproved` when the test person does not own it (#8017). Each runs
   whatever the walk and the others gave (skipped only with no sign-in or no Soul in the world); a failed one is a
   warning and fails nothing: these are open issues' checks, not the release's. Together they add about 2 minutes to
   the look (at most about 8). #6535's kept words (a whisper to a stopped Soul, read in `pending` ten minutes later) is
@@ -211,6 +211,12 @@ not, with the test person signed in by the look's ticket. Its stills are the run
 summary; look at the stills. `gh workflow run first-day.yml --ref main` runs it alone; `-f what=post-check` runs
 [`tools/release/post-check.mjs`](../tools/release/post-check.mjs) (Eden, then a new world, made and archived), and
 `-f what=approve -f names=<Name>,<Name>` approves those pending Soul cards for a run whose Souls are the test person's.
+`-f what=retire-leftovers` retires every live Soul the test person owns, for good, through the page's own Retire
+([`tools/release/retire-leftovers.mjs`](../tools/release/retire-leftovers.mjs)), and lists them: by hand only, when no
+release, film or day run is using one. It then archives the check worlds (`first-day-*`, `walk-*`, `god-walk-*`,
+`recovery-release-*`) the test person still holds, and asks again for each one named in `-f names=` (a world whose archive
+is pending is off the account's list, and only a completed archive frees one of its five worlds); never `release-look`,
+never a film's world. Each world and its answer are in the run's summary (#8195).
 `-f what=film` and `-f what=rack-bay` run a shoot ([`tools/playtest/films`](../tools/playtest/films/README.md)) or the
 rack-bay stage with the test person as the world's owner (#8029; worlds that stay: the coordinator's yes first).
 No check signs in by hand or keeps a signed-in browser profile: the ticket's key never leaves GitHub. The naive agent
@@ -221,8 +227,10 @@ fd-god-a) were 9.5 GB of the 19.9 GB the worlds held, until the memory limit end
 
 0. **Before the release**, the worlds running on the machine: `tools/release/running-worlds.mjs`, run there as root
    (`node - list` with this checkout's copy on its input), into `.local/release-<v>/worlds-before.json`.
-1. **Eden:** `post-check.mjs eden` (`what: post-check`): the home page, Eden draws, God Mode for the test person,
-   stream requests 200.
+1. **Eden:** `post-check.mjs eden` (`what: post-check`): the home page, Eden draws, stream requests 200, and no God
+   Mode: the test person is not Eden's god, so the page offers none and the check records `godButton` and expects it
+   false (#8206). God Mode is checked in a world the test person owns: step 2's new world and the release look's
+   `release-look` (#8017).
 2. **New world, God Mode for its maker:** `post-check.mjs newworld <out> walk-<run>` (`what: post-check`): made from the home page's New world (Eden village), it draws, its maker sees God Mode; then the check
    **archives the world it made**, also when a step failed, and passes only when the directory says `archived` and the
    world is off the account's list. The archive is the creator's own (`POST /v1/worlds/archive`, as God Mode's Forsake

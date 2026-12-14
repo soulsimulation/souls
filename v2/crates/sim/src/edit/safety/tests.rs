@@ -20,10 +20,12 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Purpose, Scope};
+use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::tree::{Rules, Tree};
 use replica::world_model::Audience;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 const MM: i64 = 1_000;
 const M: i64 = 1_000_000;
@@ -128,6 +130,7 @@ fn standing(n: u64, node: Id, at: Vec3) -> Who {
         pose: on(node, at, surface(node)),
         has: HANDS | CLIMB,
         crossing: None,
+        rise: None,
     }
 }
 
@@ -341,7 +344,7 @@ fn a1_a_wall_onto_a_standing_soul_is_refused_by_name() {
         on(w.ground, Vec3::new(-5 * M, 0, -10 * M), surface(w.ground)),
         &[solid(0, 0, 2_000, 250, 1_500)],
     );
-    let (_, v) = w.check(creator(), vec![wall], &[soul]);
+    let (_, v) = w.check(creator(), vec![wall], std::slice::from_ref(&soul));
     print("A1 wall onto a Soul", &v);
     assert_eq!(v.len(), 1);
     assert_eq!(
@@ -392,7 +395,7 @@ fn a2_what_a_body_uses_is_refused_by_name() {
         body,
         ..standing(3, g, Vec3::new(18 * M, 0, -9 * M))
     };
-    let all = [sitter, percher, holder];
+    let all = [sitter.clone(), percher.clone(), holder.clone()];
     let (_, v) = w.check(creator(), vec![Change::Remove { node: chair }], &all);
     print("A2 the box sat in removed", &v);
     assert_eq!(v.len(), 1);
@@ -499,7 +502,11 @@ fn a2_what_a_body_uses_is_refused_by_name() {
         pose: in_slot(ride, 1),
         ..standing(4, g, Vec3::ZERO)
     };
-    let (_, v) = w.check(creator(), vec![set(ride, F_MEMBERS, &words)], &[rider]);
+    let (_, v) = w.check(
+        creator(),
+        vec![set(ride, F_MEMBERS, &words)],
+        std::slice::from_ref(&rider),
+    );
     print("A2 an activity's members set", &v);
     let got: Vec<_> = v.iter().map(|u| (u.name, u.soul, u.thing)).collect();
     assert_eq!(got, vec![(IN_USE, rider.soul, Some((ride, Use::In)))]);
@@ -521,7 +528,7 @@ fn a_body_standing_inside_its_thing_is_refused_in_use() {
         pose: in_slot(shell, 2),
         ..standing(1, g, Vec3::ZERO)
     };
-    let all = [hidden];
+    let all = [hidden.clone()];
     let (_, v) = w.check(creator(), vec![Change::Remove { node: shell }], &all);
     print("the shell a body stands in removed", &v);
     assert_eq!(
@@ -550,7 +557,11 @@ fn a3_the_last_way_out_of_an_upper_room_is_refused_by_name() {
     let inside = standing(1, f, Vec3::new(5_000 * MM, FLOOR_1, -3_000 * MM));
     let landing = standing(2, f, Vec3::new(-5_000 * MM, FLOOR_1, 3_000 * MM));
     let (_, c) = w.crate_on_floor1([-2_000, 0], 300, 600);
-    let (_, v) = w.check(creator(), vec![c.clone()], &[inside, landing]);
+    let (_, v) = w.check(
+        creator(),
+        vec![c.clone()],
+        &[inside.clone(), landing.clone()],
+    );
     print("A3 upper floor", &v);
     assert_eq!(v.len(), 1);
     assert_eq!(
@@ -622,7 +633,7 @@ fn a4_a_crate_set_down_in_the_only_doorway_and_an_undo_are_refused() {
         crate_,
         w.floor1_pose([1_000, -550]),
     );
-    let (_, v) = w.check_part(&down, &[carrier, inside]);
+    let (_, v) = w.check_part(&down, &[carrier.clone(), inside.clone()]);
     print("A4 crate set down", &v);
     assert_eq!(v.len(), 1);
     assert_eq!((v[0].name, v[0].soul), (CUTS_OFF, inside.soul));
@@ -630,7 +641,7 @@ fn a4_a_crate_set_down_in_the_only_doorway_and_an_undo_are_refused() {
     let (b, c3) = w.crate_on_floor1([-7_000, -5_000], 300, 600);
     w.setup(vec![c3]);
     let undo = w.moved(b, w.floor1_pose([-2_000, 0]));
-    let (_, v) = w.check(creator(), vec![undo], &[carrier, inside]);
+    let (_, v) = w.check(creator(), vec![undo], &[carrier.clone(), inside.clone()]);
     print("A4 undo", &v);
     assert_eq!(
         v.iter().map(|u| (u.name, u.soul)).collect::<Vec<_>>(),
@@ -647,18 +658,18 @@ fn a5_the_verdict_is_taken_on_the_commit_tick() {
     let p = w.part(creator(), vec![c]);
     // Checked off the clock while the Soul is on the landing: safe.
     let g = guard(&w.tree, &w.header, Some(w.ground), &p).expect("checked");
-    assert_eq!(g.judge(&[soul]), vec![]);
+    assert_eq!(g.judge(std::slice::from_ref(&soul)), vec![]);
     // It walks into the south room above before the tick the edit would commit; judged then, the edit is refused.
     let walked = Who {
         pose: on(f, Vec3::new(5_000 * MM, FLOOR_1, -3_000 * MM), surface(f)),
-        ..soul
+        ..soul.clone()
     };
-    let v = g.judge(&[walked]);
+    let v = g.judge(std::slice::from_ref(&walked));
     print("A5 judged at commit", &v);
     let t = w.town();
     let on = guard_on(&w.tree, &w.header, &p, &Known::of(&t)).expect("checked");
     assert_eq!(
-        (on.judge(&[soul]), on.judge(&[walked])),
+        (on.judge(std::slice::from_ref(&soul)), on.judge(&[walked])),
         (vec![], v.clone())
     );
     assert_eq!(v.len(), 1);
@@ -702,7 +713,7 @@ fn a2_a_seated_or_lying_soul_shut_in_a_room_is_refused() {
     };
     // A crate in the corridor's narrow door, the room's last way out two rooms off: both are named.
     let (_, c) = w.crate_on_floor1([-2_000, 0], 300, 600);
-    let (_, v) = w.check(creator(), vec![c], &[sitter, lier]);
+    let (_, v) = w.check(creator(), vec![c], &[sitter.clone(), lier.clone()]);
     print("A2 seated and lying, shut in", &v);
     assert_eq!(
         v.iter().map(|u| (u.name, u.soul)).collect::<Vec<_>>(),
@@ -758,7 +769,7 @@ fn a_solid_placed_through_an_occupied_seat_is_refused_in_use() {
     };
     // A crate through the chair: the open ground round it is still clear, but where she sits is filled.
     let c = crate_at(&mut w, 0);
-    let (_, v) = w.check(creator(), vec![c], &[sitter]);
+    let (_, v) = w.check(creator(), vec![c], std::slice::from_ref(&sitter));
     print("a crate through the occupied chair", &v);
     assert_eq!(v.len(), 1, "{v:?}");
     assert_eq!(
@@ -782,23 +793,25 @@ fn a2_a_body_partway_through_a_doorway_or_on_a_stair_is_refused() {
     // Partway through the door to the south room above.
     let in_door = Who {
         crossing: Some(to_b),
+        rise: None,
         ..standing(1, f, Vec3::new(1_000 * MM, FLOOR_1, -550 * MM))
     };
     // A crate set in that doorway buries it there.
     let (_, c) = w.crate_on_floor1([1_000, -550], 700, 300);
-    let (_, v) = w.check(creator(), vec![c], &[in_door]);
+    let (_, v) = w.check(creator(), vec![c], std::slice::from_ref(&in_door));
     print("A2 a crate in the doorway it is crossing", &v);
     assert_eq!(v.len(), 1);
     assert_eq!((v[0].name, v[0].soul), (BURIES, in_door.soul));
     // A crate in the narrow door cuts off both the corridor and the room it is crossing between.
     let (_, c) = w.crate_on_floor1([-2_000, 0], 300, 600);
-    let (_, v) = w.check(creator(), vec![c], &[in_door]);
+    let (_, v) = w.check(creator(), vec![c], std::slice::from_ref(&in_door));
     print("A2 the doorway's both sides cut off", &v);
     assert_eq!(v.len(), 1);
     assert_eq!((v[0].name, v[0].soul), (CUTS_OFF, in_door.soul));
     // Halfway up the stair: taking the stair away buries it there.
     let on_stair = Who {
         crossing: Some(stair),
+        rise: None,
         ..standing(2, w.floor0, Vec3::new(-5_400 * MM, 1_500 * MM, 0))
     };
     let gone = Change::Set {
@@ -807,12 +820,20 @@ fn a2_a_body_partway_through_a_doorway_or_on_a_stair_is_refused() {
         to: Value::Array(Vec::new()),
         by: None,
     };
-    let (_, v) = w.check(creator(), vec![gone.clone()], &[on_stair]);
+    let (_, v) = w.check(
+        creator(),
+        vec![gone.clone()],
+        std::slice::from_ref(&on_stair),
+    );
     print("A2 the stair it is on taken away", &v);
     assert_eq!(v.len(), 1);
     assert_eq!((v[0].name, v[0].soul), (BURIES, on_stair.soul));
     // Taken away, the stair was the upper floor's one way down: the Soul in the doorway above is cut off by it.
-    let (_, v) = w.check(creator(), vec![gone.clone()], &[in_door]);
+    let (_, v) = w.check(
+        creator(),
+        vec![gone.clone()],
+        std::slice::from_ref(&in_door),
+    );
     assert_eq!(v.len(), 1);
     assert_eq!((v[0].name, v[0].soul), (CUTS_OFF, in_door.soul));
     // A crate on the landing clear of both doors is safe for both; the stair taken away with nobody upstairs, too.
@@ -852,8 +873,8 @@ fn class_guard_and_atomic_install_preserve_each_actual_footprint() {
     let large_sides = large_guard.sides.as_ref().unwrap();
     assert!(present(&large_sides.before));
     assert!(!present(&large_sides.after));
-    assert!(standard.judge(&[soul]).is_empty());
-    let large = large_guard.judge(&[soul]);
+    assert!(standard.judge(std::slice::from_ref(&soul)).is_empty());
+    let large = large_guard.judge(std::slice::from_ref(&soul));
     assert_eq!(large.first().map(|u| u.name), Some(BURIES));
     let mut town = w.town();
     town.prepare_classes([Size::Large]).unwrap();
@@ -1023,4 +1044,337 @@ fn a_soul_near_the_ground_but_off_it_is_judged_near_after_an_edit_far_away() {
     );
     let (_, v) = w.check(creator(), vec![close], &[on_ground]);
     assert_eq!(v.iter().map(|u| u.name).collect::<Vec<_>>(), vec![BURIES]);
+}
+
+/// Where a body of `build` held in slot 1 of `thing`, at `point` on `floor`, rises from: its stand point `stand` mm in
+/// front (+z); standing there when `stood`, else seated at the floor's height.
+fn rise_at(
+    thing: Id,
+    point: Vec3,
+    floor: Id,
+    (stand, stood): (i64, bool),
+    build: Build,
+) -> Arc<crate::slots::Rise> {
+    let own_at = crate::slots::PlaceAt {
+        thing,
+        point,
+        place: replica::moves::Place {
+            slot: 1,
+            height: 0,
+            stand: [0, stand * MM],
+        },
+        facing: Quat::IDENTITY,
+        floor,
+        more: Vec::new(),
+        turns: Vec::new(),
+    };
+    Arc::new(crate::slots::Rise {
+        from: own_at.clone(),
+        here: own_at.clone(),
+        stood,
+        holds: false,
+        build,
+        around: Arc::new(crate::slots::Around {
+            own: Vec::new(),
+            places: vec![own_at],
+        }),
+    })
+}
+
+/// Soul `n` held by the rise `r` in slot 1 of its thing.
+fn held_by(n: u64, r: &Arc<crate::slots::Rise>) -> Who {
+    Who {
+        pose: in_slot(r.here.thing, 1),
+        rise: Some(Arc::clone(r)),
+        ..standing(n, r.here.floor, Vec3::ZERO)
+    }
+}
+
+/// #8000's cost, measured, not checked (run by hand: `cargo test --release -p sim --lib i8000_the_judges_cost --
+/// --ignored --nocapture`): the judge of one change (a box placed) with eight and with twenty Souls held in places,
+/// standing on clear ground, with their stand points covered (each climbs out), and giants. Apart, as they run: the
+/// change's check, off the clock thread, which finds each rise's end after the change (and before it, the first time on
+/// a town's map); its commit tick, which reads them again from the same guard; and a commit tick on which every held
+/// Soul took its place after the check, so nothing was found before: the most a tick can ask.
+#[test]
+#[ignore = "a measurement, run by hand"]
+#[allow(clippy::disallowed_methods)] // it times the judge on the wall clock
+fn i8000_the_judges_cost() {
+    let covered = [solid(0, 1_200, 500, 300, 1_500)];
+    let cases: [(&str, i64, Build, &[[i64; 9]]); 4] = [
+        ("clear", 900, Build::STANDARD, &[]),
+        ("stand points covered", 900, Build::STANDARD, &covered),
+        ("giants", 1_500, GIANT, &[]),
+        ("giants, stand points covered", 1_500, GIANT, &covered),
+    ];
+    for (what, stand, build, row) in cases {
+        for n in [8i64, 20] {
+            let mut w = world();
+            let g = w.ground;
+            let (mut setup, mut held) = (Vec::new(), Vec::new());
+            for k in 0..n {
+                let at = Vec3::new((-27 + 6 * (k % 10)) * M, 0, (-22 + 12 * (k / 10)) * M);
+                let (thing, c) = w.new_holder(on(g, at, surface(g)));
+                setup.push(c);
+                if !row.is_empty() {
+                    setup.push(w.new_box(on(g, at, surface(g)), row).1);
+                }
+                held.push(held_by(
+                    10 + k as u64,
+                    &rise_at(thing, at, g, (stand, true), build),
+                ));
+            }
+            w.setup(setup);
+            // The same Souls a hand's breadth along in their places: no rise of theirs is kept.
+            let moved = |by: i64| -> Vec<Who> {
+                let step = |r: &Arc<crate::slots::Rise>| {
+                    let mut r = (**r).clone();
+                    r.here.point.x += by;
+                    Arc::new(r)
+                };
+                (held.iter())
+                    .map(|h| Who {
+                        rise: h.rise.as_ref().map(step),
+                        ..h.clone()
+                    })
+                    .collect()
+            };
+            let p = Vec3::new(-6 * M, 0, 19 * M);
+            let change = w
+                .new_box(on(g, p, surface(g)), &[solid(0, 0, 450, 450, 1_500)])
+                .1;
+            let part = w.part(creator(), vec![change]);
+            let t = w.town();
+            let known = Known::of(&t);
+            let timed = |guard: &Guard, bodies: &[Who]| {
+                let t = std::time::Instant::now();
+                let v = std::hint::black_box(guard.judge(bodies));
+                let us = t.elapsed().as_micros();
+                assert_eq!(v, vec![], "{what}");
+                us
+            };
+            let (mut check, mut tick, mut new) = (Vec::new(), Vec::new(), Vec::new());
+            // A giant's guard is its own class's, cut whole here (so each check finds both ends); the judge is the same.
+            let giant = build.size != Size::Standard;
+            for k in 0..if giant { 12 } else { 100 } {
+                let guard = if giant {
+                    super::guard_for(&w.tree, &w.header, Some(g), &part, build.size)
+                } else {
+                    guard_on(&w.tree, &w.header, &part, &known)
+                }
+                .expect("a guard");
+                check.push(timed(&guard, &held));
+                tick.push(timed(&guard, &held));
+                for by in 1..=3 {
+                    new.push(timed(&guard, &moved(k * 3 + by)));
+                }
+            }
+            for (how, mut us) in [
+                ("the check, off the clock", check),
+                ("its commit tick", tick),
+                ("a tick with every place taken since the check", new),
+            ] {
+                let first = us[0];
+                us.sort_unstable();
+                println!(
+                    "#8000 cost, {n} held, {what}, {how}: first {first} us; p50 {} us, p95 {} us, most {} us",
+                    us[us.len() / 2],
+                    us[us.len() * 95 / 100],
+                    us[us.len() - 1]
+                );
+            }
+        }
+    }
+}
+
+/// A giant's build, its height aside.
+const GIANT: Build = Build {
+    size: Size::Giant,
+    ..Build::STANDARD
+};
+
+#[test]
+fn i8000_the_judge_stands_a_rise_where_the_world_does() {
+    // The judge asks a rise of the route map and the terrain, the world of its surfaces: the same ground, held at the same
+    // height, the same water under it, at every point round a place, on the open ground among boxes and on a floor.
+    use crate::slots::Footing;
+    for build in [Build::STANDARD, GIANT] {
+        let mut w = world();
+        let g = w.ground;
+        let boxes = w
+            .new_box(
+                on(g, Vec3::new(-5 * M, 0, -10 * M), surface(g)),
+                &[
+                    solid(700, 400, 500, 80, 1_500),
+                    [-900, -200, 300, 300, 400, 0, 140, 5, 0],
+                    [0, 1_300, 600, 60, 0, 1_900, 2_400, 5, 0],
+                ],
+            )
+            .1;
+        w.setup(vec![boxes]);
+        let mut t = w.town();
+        t.prepare_classes([build.size].into_iter()).expect("cut");
+        let surfaces = t.surfaces_for(build.size).expect("its surfaces");
+        let (map, tops) =
+            crate::routes::Map::build_with_tops(&w.tree, g, build.size, &|_| 0).expect("a map");
+        let side = super::Side::of(map, tops.map(Arc::new));
+        let (mut stands, mut off) = (0, 0);
+        for (node, c) in [
+            (g, Vec3::new(-5 * M, 0, -10 * M)),
+            (g, Vec3::new(16 * M, 0, 0)),
+            (w.floor1, Vec3::new(0, 0, 0)),
+        ] {
+            let far = 3 * M;
+            let around = [c.x - far, c.z - far, c.x + far, c.z + far];
+            let on_side = super::OnSide {
+                side: &side,
+                ground: side.map.ground_in(node, around),
+                node,
+                tops: side.tops.as_deref().filter(|_| !side.map.is_floor(node)),
+                build,
+                has: HANDS | CLIMB,
+            };
+            let frame = Frame { node, slot: None };
+            let step = 70_000;
+            for i in -(far / step)..=far / step {
+                for j in -(far / step)..=far / step {
+                    let p = Vec3::new(c.x + i * step, 0, c.z + j * step);
+                    let world = surfaces
+                        .get(&node)
+                        .and_then(|s| s.place_built(id(1), frame, p, Quat::IDENTITY, build).ok())
+                        .map(|b| b.pose.position);
+                    assert_eq!(on_side.stand(p), world, "{build:?} at {p:?} on {node:?}");
+                    assert_eq!(on_side.holds(p), world.is_some());
+                    assert_eq!(
+                        on_side.wet(p),
+                        crate::mover::Floors::wet(&t, node, p),
+                        "{p:?}"
+                    );
+                    if world.is_some() {
+                        stands += 1;
+                    } else {
+                        off += 1;
+                    }
+                }
+            }
+        }
+        println!("{build:?}: stands at {stands} points, off the floor at {off}");
+        assert!(stands > 100 && off > 100, "both asked");
+    }
+}
+
+#[test]
+fn i8000_a_rise_s_end_is_found_once_on_each_map() {
+    // The town's map keeps where a rise ends on it for every change judged on it, and never past a change of the
+    // ground; a change's guard keeps where it ends after the change, for its commit tick.
+    let mut w = world();
+    let g = w.ground;
+    let at = Vec3::new(-5 * M, 0, -10 * M);
+    let (stall, c) = w.new_holder(on(g, at, surface(g)));
+    w.setup(vec![c]);
+    let rise = rise_at(stall, at, g, (900, true), Build::STANDARD);
+    let held = held_by(1, &rise);
+    let mut t = w.town();
+    let kept = |rises: &super::Rises| rises.end(&rise, held.has, || panic!("searched again"));
+    let put = |w: &mut W, x: i64, row: [i64; 9]| {
+        let p = Vec3::new(at.x + x * MM, 0, at.z);
+        let c = w.new_box(on(g, p, surface(g)), &[row]).1;
+        w.part(creator(), vec![c])
+    };
+    let load = solid(0, 900, 450, 450, 1_500);
+    for x in [3_000, -3_000] {
+        let p = put(&mut w, x, load);
+        let guard = guard_on(&w.tree, &w.header, &p, &Known::of(&t)).expect("a guard");
+        assert_eq!(guard.judge(std::slice::from_ref(&held)), vec![]);
+        assert_eq!(guard.judge(std::slice::from_ref(&held)), vec![]);
+        let stand = Vec3::new(at.x, 0, at.z + 900 * MM);
+        assert_eq!(kept(&t.map.rises).map(|e| e.to), Some(stand), "the map's");
+        let after = &guard.sides.as_ref().expect("both sides").rises;
+        assert_eq!(kept(after).map(|e| e.to), Some(stand), "the guard's");
+    }
+    // Solid ground over the place and all round it stands (written by the world: the town installs it): the rise ends
+    // nowhere now, so no change after it can shut it in. By the first map's answer the next would be refused.
+    let over = put(&mut w, 0, solid(0, 0, 3_600, 3_600, 1_500));
+    let basis = t.basis();
+    let r = Town::rebuild(w.tree.frozen(), &w.header, g, &t.versions, &basis, &over)
+        .expect("the ground with the block");
+    t.install(r, &over).expect("the block stands");
+    w.tree.apply(&w.header, &over).expect("the block stands");
+    w.next += over.effects.len() as u64;
+    let p = put(&mut w, 6_000, load);
+    let (_, v) = check_on(
+        &w.tree,
+        &w.header,
+        &p,
+        std::slice::from_ref(&held),
+        &Known::of(&t),
+    )
+    .expect("checked");
+    assert_eq!(v, vec![], "it had no way out before this change");
+    assert_eq!(kept(&t.map.rises), None, "found again on the changed map");
+}
+
+#[test]
+fn i8000_a_held_place_is_judged_by_its_own_rise() {
+    // A place to stand in on the open ground (a stall's stand, a dancer's place): slot 1 at the holder's origin, its
+    // stand point 0.9 m in front (+z). Against the running world's rises: `worldd/tests/buildsafe_rise.rs`.
+    let mut w = world();
+    let g = w.ground;
+    let at = Vec3::new(-5 * M, 0, -10 * M);
+    let (stall, c) = w.new_holder(on(g, at, surface(g)));
+    w.setup(vec![c]);
+    let held = |stood: bool| held_by(1, &rise_at(stall, at, g, (900, stood), Build::STANDARD));
+    let (stander, sitter) = (held(true), held(false));
+    let from_tree = Who {
+        rise: None,
+        ..stander.clone()
+    };
+    let judged = |w: &mut W, who: &Who, rows: &[[i64; 9]]| {
+        let c = w.new_box(on(g, at, surface(g)), rows).1;
+        w.check(creator(), vec![c], std::slice::from_ref(who)).1
+    };
+    let names = |v: &[Unsafe]| v.iter().map(|u| u.name).collect::<Vec<_>>();
+    // A wall across the step from the place to its stand point, the stand point itself clear: no way out but through it,
+    // by the step or a climb. The old judge (ground within REACH of the thing) let it through.
+    let across = [solid(0, 400, 1_000, 60, 1_500)];
+    let v = judged(&mut w, &stander, &across);
+    print("#8000 a wall across a held place's step", &v);
+    assert_eq!(
+        v.iter()
+            .map(|u| (u.name, u.soul, u.thing))
+            .collect::<Vec<_>>(),
+        vec![(CUTS_OFF, stander.soul, Some((stall, Use::In)))]
+    );
+    assert!(
+        v[0].text().contains("no way out of its place in") && v[0].text().contains(", slot 1,"),
+        "{}",
+        v[0].text()
+    );
+    assert_eq!(judged(&mut w, &from_tree, &across), vec![], "the old gap");
+    // A body seated there is stood on its exit whatever lies between (#7647).
+    assert_eq!(judged(&mut w, &sitter, &across), vec![]);
+    // The same wall with its under side over a body's head (1.8 m) is walked under.
+    for (under, cut) in [(1_700, true), (1_900, false), (2_100, false)] {
+        let beam = [0, 400, 1_000, 60, 0, under, 2_500, 5, 0];
+        let want = if cut { vec![CUTS_OFF] } else { vec![] };
+        assert_eq!(names(&judged(&mut w, &stander, &[beam])), want, "{under}");
+    }
+    // A crate over its stand point, three metres aside, or a metre beside it: it steps off, or climbs out past it.
+    for (x, h) in [(0, 450), (3_000, 450), (1_000, 300)] {
+        assert_eq!(
+            judged(&mut w, &stander, &[solid(x, 900, h, h, 1_500)]),
+            vec![]
+        );
+    }
+    // Walls round it three metres off: it rises as before, into ground that has lost its way out. Shut in, as a body
+    // standing there is, and as one read off the tree.
+    let ring = [
+        solid(0, 3_000, 3_100, 100, 2_500),
+        solid(0, -3_000, 3_100, 100, 2_500),
+        solid(3_000, 0, 100, 3_100, 2_500),
+        solid(-3_000, 0, 100, 3_100, 2_500),
+    ];
+    for who in [&stander, &sitter, &from_tree] {
+        assert_eq!(names(&judged(&mut w, who, &ring)), vec![CUTS_OFF]);
+    }
 }

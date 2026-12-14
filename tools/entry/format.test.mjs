@@ -66,7 +66,7 @@ test('#6372: a timer effect may keep a pending timer with keep_pending: true, an
 test('#6485: a link may go to the next holder of a role ({"next": <role>}), from the same end as the link', () => {
   const table = load('content/kinds/games/card_table.json');
   assert.deepEqual(F.validateEntry(table), []);
-  const i = table.forms.play_card.effects.findIndex(e => e.change === 'link');
+  const i = table.forms.play_card.effects.findIndex(e => e.change === 'link' && e.link === 'turn');
   const p = `forms.play_card.effects.${i}.from`;
   const e1 = copy(table); e1.forms.play_card.effects[i].from = {next: 'nobody'}; refused(e1, `${p}.next`, 'role');
   const e2 = copy(table); e2.forms.play_card.effects[i].from = {next: 'now'}; refused(e2, `${p}.next`, 'role');
@@ -84,7 +84,7 @@ test('#6485: an unlink of the actor\'s may pass its link on ({"to": {"next": <ro
   const e2 = copy(table); e2.forms.leave.effects[i].to = 'player'; refused(e2, `${p}.to`, 'next');
   const e3 = copy(table); e3.forms.leave.effects[i].from = 'all'; refused(e3, `${p}.from`, 'actor');
   const e4 = copy(table); e4.links.turn.from = 'body'; refused(e4, `${p}.to.next`, 'same end');
-  const j = table.forms.play_card.effects.findIndex(e => e.change === 'link');
+  const j = table.forms.play_card.effects.findIndex(e => e.change === 'link' && e.link === 'turn');
   const e5 = copy(table); e5.forms.play_card.effects[j].to = {next: 'player'}; refused(e5, `forms.play_card.effects.${j}.to`, '');
 });
 

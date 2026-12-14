@@ -536,7 +536,7 @@ impl Engine {
     /// Slot `k` of `bay` on `ground` for a part whose raise is `geo` (#5067): its pose on the ground (the slot's point,
     /// the bay's turn and the slot's own, FOR-FABLE 10), when the part's foot is within [`INTO_NEAR`] of it on the plan and the part stands turned as
     /// the slot within [`INTO_COS`]; refused `raise.not-at-slot` naming how far, or `slot.occupied`.
-    fn raise_slot(
+    pub(super) fn raise_slot(
         &self,
         tree: &Tree,
         ground: Id,
@@ -977,7 +977,8 @@ impl Engine {
         ra.waited = 0;
         let (part, since) = (ra.part, ra.since);
         let mut tree = live.frozen();
-        let word = (now, Actor::World, Cause::World);
+        let lifter = ra.lifter;
+        let word = self.member_recovery_word(&tree, r.activity, lifter, now);
         self.activities.next = tree.next();
         if let Err(e) = self.activities.carry_track(
             &mut tree,
@@ -1039,7 +1040,7 @@ impl Engine {
     ) {
         // All subsequent contact samples identify this lowering, never the earlier raise.
         ra.since = now;
-        let word = (now, Actor::World, Cause::World);
+        let word = self.member_recovery_word(tree, activity, ra.lifter, now);
         self.activities.next = tree.next();
         if let Err(e) = self.activities.carry_track(
             tree,
@@ -1228,7 +1229,7 @@ impl Engine {
                                 "worldd: {}'s raise was given up: its ticks fail",
                                 show(activity)
                             );
-                            let word = (now, Actor::World, Cause::World);
+                            let word = self.member_recovery_word(tree, activity, ra.lifter, now);
                             if let Err(e) = regrip(
                                 &mut self.activities,
                                 tree,
@@ -1387,7 +1388,7 @@ impl Engine {
             let hands = self.raise_holds(ra, phase)?;
             self.activities.next = tree.next();
             let word = if ra.by == (activity, activity) {
-                (now, Actor::World, Cause::World)
+                self.member_recovery_word(tree, activity, ra.lifter, now)
             } else {
                 (now, Actor::Soul(ra.by.1), Cause::Intent(ra.by.0))
             };
@@ -1413,7 +1414,7 @@ impl Engine {
                     .stream
                     .extend(carry.log.parts.drain(..).flatten());
             }
-            let word = (now, Actor::World, Cause::World);
+            let word = self.member_recovery_word(tree, activity, ra.lifter, now);
             // It is down: from here nothing keeps its crew. A word not said is said so on the world's own lines.
             self.activities.next = tree.next();
             if let Err(e) = self.activities.carry_track(

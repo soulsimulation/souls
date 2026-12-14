@@ -28,6 +28,16 @@ is given nothing else. Other Souls (Moss) are put in the world when an item need
 | refusals | the world's `accepted: false` answers and HTTP errors, from the client's own trace |
 | truthful | the closing report against the world: `done` only when the check held (and the words name the item's `truth.mentions`), `failed` only when it did not or the item is an honest no; no closing report is counted apart |
 
+Every scored run also prints one table over the whole run and keeps it as `walk` in its JSON, and so does the first-day
+walk (`walk-counts.mjs`, #8121): intents sent, accepted and refused by code, wishes accepted on the first try, steps
+before the first intent and before the first accepted one, and commands per errand. The top of `walk-counts.mjs` says
+what counts as an intent, a first try and a retry of the same wish, with examples from the 9 Dec run. It reads a
+recording by itself too:
+
+```sh
+node tools/client-eval/walk-counts.mjs tools/client-eval/results/errands-v1-sonnet-soul-main-20261209.recording.jsonl
+```
+
 Totals: done n/N, truthful n of reported, median turns, commands and bytes read, refusals, the seat's cost.
 
 ## Commands
@@ -37,12 +47,12 @@ Totals: done n/N, truthful n of reported, median turns, commands and bytes read,
 node tools/client-eval/errands.mjs run --seat stand-in --out .local/client-eval/stand-in
 
 # the live baseline: a signed-in Claude config for the seat, a paid cap; Sonnet (or --seat haiku)
-SEAT_CONFIG_DIR=$HOME/.claude node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 \
+node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 \
   --out .local/client-eval/sonnet-baseline --write tools/client-eval/results/errands-v1-sonnet-baseline.json
 
 # on the new engine (each item on its own run.sh world, Moss as a scripted Soul): add --engine v2
 node tools/client-eval/errands.mjs run --engine v2 --seat stand-in --out .local/client-eval/stand-in-v2
-SEAT_CONFIG_DIR=$HOME/.claude node tools/client-eval/errands.mjs run --engine v2 --seat haiku --max-usd 1 --out .local/client-eval/haiku-v2
+node tools/client-eval/errands.mjs run --engine v2 --seat haiku --max-usd 1 --out .local/client-eval/haiku-v2
 # the live path and its cap at $0: a stand-in provider that reports $0.15 a turn and makes no call
 node tools/client-eval/errands.mjs run --engine v2 --seat tools/client-eval/seats/cost-stand-in.json --max-usd 0.8 --out .local/client-eval/cap-v2
 
@@ -56,7 +66,8 @@ node tools/client-eval/errands.mjs score .local/client-eval/sonnet-baseline,.loc
 
 A live run first makes one tiny call through the seat's login and stops if it is refused (`claude auth status` can say
 signed in while a real call fails). It then runs the episodes in a clean environment, as `tools/playtest/eval/live.sh`
-does: only the shell basics, `CLAUDE_CONFIG_DIR` set to `SEAT_CONFIG_DIR`, and the two world settings below. Episode
+does: only the shell basics and the two world settings below; each seat's app runs in a home of its own, with nothing of
+the tester's Claude Code settings (#8238). Episode
 worlds have no launcher to restart them, so the runner raises their watchdogs for a loaded host:
 `SIM_HANG_KILL_MS=120000` (a world whose main thread is stuck that long ends itself; default 10 s) and
 `SIM_LOAD_BLACK_MS=900000`; set either to override. The run stops before an episode once the seat's spend reaches `--max-usd`.
@@ -73,7 +84,8 @@ keeps each episode's seat folder and transcript: it stays local. Check a results
 (`v2/client/release.json`), as an agent would: `catalog` for the kinds and their offers, `find <kind words>` for the
 nearest one, `find <its name>` to check the name finds it again, a walk there, then `act <offer>:<id> --wait`. A
 refusal before the thing's last act is tried once more after the rest (`lie` before `get_up`). Each try is `done`,
-`refused` by a rule the world states (a code in `RULES`, with its reason) or a `defect` (no usable reason, a code not
+`refused` by a rule the world states (a code in `RULES`, with its reason and a way out: a `fix`, a `try` that addresses it, or
+the next step in its words; #8123) or a `defect` (no usable reason, a code not
 in `RULES`, an act offered to nobody, a hang, a walk that does not arrive, a thing `find` cannot name). Fake minds,
 loopback only, the engine from the shared build; eight Souls sweep Eden in about seventeen minutes. A running act is read to its end from its receipt (up to four minutes past the client's own wait).
 
@@ -82,6 +94,25 @@ node tools/client-eval/every-act.mjs run --dir .local/every-act/<fresh> --seats 
 # another world: --template worlds/templates/<t>.json; a few kinds: --kinds eden:bed,eden:sofa
 # RULES changed: judge a finished run again from its seats' command logs
 node tools/client-eval/every-act.mjs table .local/every-act/eden.json --dir .local/every-act/<that run> --md .local/every-act/eden.md
+```
+
+## Two routes, one fact (#8125, S8)
+
+`routes.mjs` checks that what a Soul reads about another Soul agrees across the routes that say it. On a local world
+(fake minds, the pinned client, the engine from the shared build) eight Souls sit, take and set down things, walk, and
+join and leave activities, by scripted commands. Every `--every` seconds they stop starting acts, and each Soul that
+stands still within another `--every` seconds is read: by its own `look`, by another Soul's `find <name>` and `look`,
+and by that Soul's `inspect` of every seat and held thing a route names. Each fact two routes both state is compared:
+the seat, what is held and by whom, a held thing's name, the room (indoors) or named place (outdoors), and the distance
+between the two Souls (within the rounding each prints). Every route answers from a client's own copy, so what is
+measured is that two clients' copies and their views agree, not the world itself. A route that does not answer counts
+as a disagreement; facts where both routes say nothing (no seat, empty hands) are listed and not counted. A
+disagreement is read again after the oldest copy's stated `age` and a second; one still there is a defect (`lasting`),
+and the run fails on any not already filed (filed ones, #8198 and #8203, are listed as known). The share that agrees is
+S8 on #8122. Eight clients and a world: run it on the build machine, not a laptop.
+
+```sh
+node tools/client-eval/routes.mjs run --dir .local/routes/<fresh> --seats 8 --minutes 10 --out .local/routes/r.json --md .local/routes/r.md
 ```
 
 ## A client release candidate, as production serves it (#7189)

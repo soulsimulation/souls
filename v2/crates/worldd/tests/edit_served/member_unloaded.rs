@@ -82,7 +82,7 @@ fn wave(d: &Path, souls: u64, apart: i64, stand: Option<Vec3>) -> (Seeded, Serve
 }
 
 /// The points of `body`'s published steps (`souls:member-step`, field 5), in order: the facts an agent reads.
-fn step_points(w: &Seeded, body: Id) -> Vec<Vec3> {
+pub(super) fn step_points(w: &Seeded, body: Id) -> Vec<Vec3> {
     logged(w)
         .iter()
         .flat_map(|p| &p.effects)
@@ -145,7 +145,7 @@ fn join_all(w: &Seeded, hands: &mut [Hand], activity: Id) -> BTreeMap<Id, Cause>
     joins
 }
 
-fn flat(a: Vec3, b: Vec3) -> i64 {
+pub(super) fn flat(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
 }
 

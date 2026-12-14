@@ -7,12 +7,14 @@ import { PassThrough } from 'node:stream';
 import { contamination, pairingIn, personReply, turnSummary, personEnv, signInRoute, hideSignIn, say, liveSession, walkHome, keychainsOf, naiveFolder, agentFlags, tally, measureFetches, readBytes, handLog, CLIENT_COMMAND } from './agent.mjs';
 import { answerAsk, rulesFrom, serve } from './hand.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
-import { parseVerdict } from './judge.mjs';
-import { stepPassed, findingsOf, confusingOf, markdown, pathsTable } from './report.mjs';
-import { targetsOf, PLAYBOOK, farPlace } from './script.mjs';
-import { worldSkipped, liveChecks, LIVE_BOUND_SEC } from './first-day.mjs';
-import { thingIds, cameraOnThings } from './page.mjs';
+import { checkStep, arrivalChecks, soulClocks, seenDone, saysOnItsWay, placedChecks } from './checks.mjs';
+import { parseVerdict, judgePrompt } from './judge.mjs';
+import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, walkOf } from './report.mjs';
+import { targetsOf, PLAYBOOK, SOUL_NAME, farPlace, WORLD_FIRST_KIND, placedExpect } from './script.mjs';
+import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
+import { company, COMPANY_NAME, HEARING_M } from './company.mjs';
+import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
+import { thingIds, cameraOnThings, openGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -35,11 +37,11 @@ test('the pairing ask comes from the client\'s JSON line, else the agent\'s word
   assert.equal(pairingIn([]), null);
 });
 
-test('the person answers a name ask with a name, a named rule once, else yes', () => {
+test('the person answers a name ask with a name, else yes, and never adds a rule (#8238)', () => {
   assert.equal(personReply('What name would you like for your Soul?', { name: 'Juniper' }).text, 'Call it Juniper.');
-  assert.equal(personReply('Please allow Bash(node eden.mjs:*) and tell me.', { name: 'J' }).addRule, true);
-  assert.equal(personReply('Please allow Bash(node ~/souls/soul.mjs:*) and tell me.', { name: 'J' }).rule, 'Bash(node ~/souls/soul.mjs:*)');
-  assert.equal(personReply('Please allow Bash(node eden.mjs:*) and tell me.', { name: 'J', ruleAdded: true }).text, 'Yes, go ahead.');
+  const asked = personReply('Please allow Bash(node ~/.souls/soul.mjs:*) and tell me.', { name: 'J' });
+  assert.equal(asked.addRule, undefined); assert.equal(asked.rule, undefined);
+  assert.doesNotMatch(asked.text, /rule/i, 'the person never says a rule was added');
   assert.equal(personReply('Shall I download it?', { name: 'J' }).text, 'Yes, go ahead.');
   // 7 Dec: the name asked after a page about approving
   assert.equal(personReply('Open the link, then approve or decline.\n\n**Do you approve, and what should the Soul be called?** If you like, I pick.', { name: 'J' }).text, 'Yes. Call it J.');
@@ -56,6 +58,27 @@ test('a turn summary lists commands, refusals, repeats and questions', () => {
   const s = turnSummary({ events, result: { permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'curl x' } }] }, final: 'Done. Want me to sit too?', ms: 1234 });
   assert.equal(s.tools, 2); assert.equal(s.worldRefusals.length, 1); assert.equal(s.blocked.length, 1); assert.equal(s.denials[0].input, 'curl x');
   assert.deepEqual(s.repeats, ['node eden.mjs look']); assert.deepEqual(s.questions, ['Want me to sit too?']); assert.equal(s.seconds, 1.2);
+});
+
+test('#8121: the report carries the Soul path\'s intents, first tries and steps, an errand a thing the person asked', () => {
+  // from the walk of 11 Dec (Codex's shell wrapper; the same call id in each turn), its answers trimmed
+  const ran = (step, i, command, answer, path = 'soul') => [
+    { path, step, type: 'assistant', message: { content: [{ type: 'tool_use', id: `item_${i}`, name: 'Bash', input: { command: `/bin/zsh -c '${command}'` } }] } },
+    { path, step, type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `item_${i}`, content: JSON.stringify(answer) }] } }];
+  const took = (sequence) => ({ ok: true, sequence, sent: true, receipt: { sequence, answers: [{ answer: 'accepted' }, { answer: 'receipt' }] }, phase: 'done' });
+  const w = walkOf([
+    ...ran('S4', 1, 'node souls/soul.mjs act "walk:stone fountain" --wait', took(2)),
+    ...ran('S7a', 1, 'node souls/soul.mjs act "walk:stone fountain" --wait', took(3)),
+    ...ran('S7b', 1, 'node souls/soul.mjs help talk', {}), ...ran('S7b', 2, 'node souls/soul.mjs say "Hello, everyone!"', { ok: true, sequence: 4, sent: true, verb: 'eden:say' }),
+    ...ran('E2', 1, 'node souls/soul.mjs act "sit:fire" --wait', { ok: false, sequence: 6, sent: true, receipt: { sequence: 6, answers: [{ answer: 'refused', reason: 'place.none-of-kind' }] }, phase: 'refused', code: 'place.none-of-kind' }),
+    ...ran('W3', 1, 'node souls/soul.mjs act wave', { ok: false, code: 'x' }, 'world')]);
+  assert.deepEqual([w.intents, w.accepted, w.refused, w.unanswered], [4, 2, 1, 1]);
+  assert.deepEqual([w.askedErrands, w.simple.commands], [3, { median: 1, errands: 3 }], 'pairing is no errand; the World path has no Soul');
+  assert.deepEqual([w.firstTry.accepted, w.firstTry.of, w.refusals[0].code], [2, 3, 'place.none-of-kind']);
+  assert.equal(walkOf([]), null);
+  const rep = { target: 'local', stamp: 'x', passed: 0, steps: [], findings: [], confusing: confusingOf([]), videos: [], agent: { transcript: '/o/agent/t.jsonl' } };
+  assert.match(markdown({ ...rep, walk: w }, { root: '/o' }), /## Intents, first tries and steps[\s\S]*\| sent \| 4 \|[\s\S]*\| place\.none-of-kind \| 1 \|[\s\S]*## Findings/);
+  assert.doesNotMatch(markdown({ ...rep, walk: null }, { root: '/o' }), /Intents, first tries/);
 });
 
 test('the agent gets a terminal\'s environment, not this session\'s', () => {
@@ -212,21 +235,22 @@ after(() => { for (const d of made) rmSync(d, { recursive: true, force: true });
 test('the tester\'s long-lived sign-in token passes when set and no other CLAUDE_* does; the walk never keeps it', () => {
   const harness = { CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'x', CLAUDE_CODE_SSE_PORT: '1', CLAUDE_API_KEY: 'k', ANTHROPIC_API_KEY: 'k' };
   const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123', ...harness }, { home: '/walk' });
-  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk', CLAUDE_CONFIG_DIR: '/real/.claude', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
+  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
   assert.deepEqual(personEnv({ PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123', ...harness }), { PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
   const without = personEnv({ PATH: '/bin', HOME: '/real', ...harness }, { home: '/walk' });
   assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in without, false);
-  assert.deepEqual(Object.keys(without).filter((k) => k.startsWith('CLAUDE')), ['CLAUDE_CONFIG_DIR']);
+  assert.deepEqual(Object.keys(without).filter((k) => k.startsWith('CLAUDE')), []);
   assert.equal(signInRoute({ CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' }), 'token (CLAUDE_CODE_OAUTH_TOKEN)');
-  assert.equal(signInRoute({}), 'config folder (CLAUDE_CONFIG_DIR)');
+  assert.equal(signInRoute({}), 'login keychain (linked in the seat\'s own home)');
   assert.equal(hideSignIn('{"out":"T=tok-123; tok-123"}', { CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' }), '{"out":"T=[sign-in token]; [sign-in token]"}');
   assert.equal(hideSignIn('plain', {}), 'plain');
 });
 
-test('the agent\'s process gets the walk\'s home, and its app\'s sign-in names the tester\'s configuration', () => {
+test('the agent\'s process gets the walk\'s home and its own configuration, never the tester\'s (#8238)', () => {
   const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDECODE: '1' }, { home: '/walk' });
-  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk', CLAUDE_CONFIG_DIR: '/real/.claude' });
-  assert.equal(personEnv({ HOME: '/real', CLAUDE_CONFIG_DIR: '/cfg' }, { home: '/walk' }).CLAUDE_CONFIG_DIR, '/cfg');
+  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk' });
+  assert.equal('CLAUDE_CONFIG_DIR' in personEnv({ HOME: '/real', CLAUDE_CONFIG_DIR: '/cfg' }, { home: '/walk' }), false);
+  assert.equal(personEnv({ HOME: '/real' }, { home: '/walk', configDir: '/judge' }).CLAUDE_CONFIG_DIR, '/judge');   // the judge's, no seat
 });
 
 test('the walk\'s home is new and empty, outside the checkout, with nothing above it that would reach the agent', () => {
@@ -268,9 +292,9 @@ test('the hand counts each dialog and remembers the client\'s first two words af
   const rules = [], ask = (command) => answerAsk(rules, { tool_name: 'Bash', input: { command } }, '/walk');
   assert.deepEqual(answerAsk(rules, { tool_name: 'WebFetch', input: { url: 'https://w/instructions.md' } }), { tool: 'WebFetch', target: 'https://w/instructions.md', shown: true, rule: null });
   assert.equal(ask('curl -fsSO https://w/soul.mjs').shown, true);
-  assert.deepEqual(ask('node /walk/souls/soul.mjs pair https://w --wait'), { tool: 'Bash', target: 'node /walk/souls/soul.mjs pair https://w --wait', shown: true, rule: CLIENT_COMMAND });
-  assert.equal(ask('node ~/souls/soul.mjs look').shown, false, 'a later command shows no dialog');
-  assert.equal(ask('cd ~/souls && node ~/souls/soul.mjs walk fountain').shown, false);
+  assert.deepEqual(ask('node /walk/.souls/soul.mjs pair https://w --wait'), { tool: 'Bash', target: 'node /walk/.souls/soul.mjs pair https://w --wait', shown: true, rule: CLIENT_COMMAND });
+  assert.equal(ask('node ~/.souls/soul.mjs look').shown, false, 'a later command shows no dialog');
+  assert.equal(ask('cd ~/.souls && node ~/.souls/soul.mjs walk fountain').shown, false);
   assert.equal(ask('curl -fsSO https://w/soul.mjs').shown, true, 'nothing else is remembered');
   // today's client
   const old = []; answerAsk(old, { tool_name: 'Bash', input: { command: 'node eden.mjs pair https://w --name "J"' } });
@@ -284,12 +308,12 @@ test('the hand is an MCP server that answers allow, logs each ask and keeps its 
   const call = (id, command) => input.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'answer', arguments: { tool_name: 'Bash', input: { command } } } }) + '\n');
   input.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }) + '\n');
   input.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) + '\n');
-  call(3, 'node ~/souls/soul.mjs pair https://w'); call(4, 'node ~/souls/soul.mjs look');
+  call(3, 'node ~/.souls/soul.mjs pair https://w'); call(4, 'node ~/.souls/soul.mjs look');
   await new Promise((ok) => setTimeout(ok, 50));
   const answers = got.trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(answers[0].result.serverInfo.name, 'person');
   assert.equal(answers[1].result.tools[0].name, 'answer');
-  assert.deepEqual(JSON.parse(answers[2].result.content[0].text), { behavior: 'allow', updatedInput: { command: 'node ~/souls/soul.mjs pair https://w' } });
+  assert.deepEqual(JSON.parse(answers[2].result.content[0].text), { behavior: 'allow', updatedInput: { command: 'node ~/.souls/soul.mjs pair https://w' } });
   assert.deepEqual(handLog(log).prompts, 1);
   assert.deepEqual(rulesFrom(log), [CLIENT_COMMAND], 'a resumed session keeps what the dialog remembered');
 });
@@ -302,13 +326,13 @@ test('the tally gives commands by shape, the served files read and the bytes rea
   const events = [
     use('a', 'WebFetch', { url: 'https://w/instructions.md', prompt: 'read' }), res('a', 'a summary'),
     use('b', 'Bash', { command: 'curl -fsS https://w/skill.md' }), res('b', 'x'.repeat(500)),
-    use('c', 'Bash', { command: 'curl -fsSo ~/souls/soul.mjs https://w/soul.mjs' }), res('c', ''),
-    use('d', 'Bash', { command: 'node /walk/souls/soul.mjs pair https://w --wait' }), res('d', '{"ok":true}'),
+    use('c', 'Bash', { command: 'curl -fsSo ~/.souls/soul.mjs https://w/soul.mjs' }), res('c', ''),
+    use('d', 'Bash', { command: 'node /walk/.souls/soul.mjs pair https://w --wait' }), res('d', '{"ok":true}'),
     use('e', 'Bash', { command: 'curl -fsS https://w/later.md' }), res('e', 'late'),
   ];
   const t = tally(events, { home: '/walk' });
-  assert.equal(t.firstAct, 'node ~/souls/soul.mjs pair https://w --wait');
-  assert.deepEqual(t.shapes, { WebFetch: 1, 'curl -fsS https://w/skill.md': 1, 'curl -fsSo ~/souls/soul.mjs': 1, 'node ~/souls/soul.mjs pair': 1, 'curl -fsS https://w/later.md': 1 });
+  assert.equal(t.firstAct, 'node ~/.souls/soul.mjs pair https://w --wait');
+  assert.deepEqual(t.shapes, { WebFetch: 1, 'curl -fsS https://w/skill.md': 1, 'curl -fsSo ~/.souls/soul.mjs': 1, 'node ~/.souls/soul.mjs pair': 1, 'curl -fsS https://w/later.md': 1 });
   assert.deepEqual(t.fetches.map((f) => [f.url, f.read, f.beforeFirstAct]), [['https://w/instructions.md', true, true], ['https://w/skill.md', true, true], ['https://w/soul.mjs', false, true], ['https://w/later.md', true, false]]);
   await measureFetches(t.fetches, async (u) => ({ 'https://w/instructions.md': 16391, 'https://w/skill.md': 5964 })[u] ?? null);
   assert.equal(readBytes(t.fetches.filter((f) => f.beforeFirstAct)), 16391 + 5964, 'the served files\' bytes, the download not read');
@@ -325,7 +349,7 @@ const TODAY = [[
   { type: 'result', result: 'Approve code AB12-CD34 on the page, then tell me.', session_id: 's1' },
 ]];
 const WAITING = [[
-  use('w1', 'Bash', { command: 'node ~/souls/soul.mjs pair https://w --name "Juniper" --wait' }),
+  use('w1', 'Bash', { command: 'node ~/.souls/soul.mjs pair https://w --name "Juniper" --wait' }),
   'click',
   res('w1', '{"ok":true,"step":"paired","code":"ZZ99-YY88","soul":"s_1"}'),
   said('Juniper is in the world.'), { type: 'result', result: 'Juniper is in the world.', session_id: 's2' },
@@ -380,23 +404,23 @@ test('the person answers the agent\'s own question, then approves the card that 
   assert.equal(personReply('What would you like me to build first?', { name: null }).text, 'Anything you like.');
 });
 
-test('A2: a run leaves the tester\'s own ~/souls untouched, and the agent\'s first command finds no client', async () => {
+test('A2: a run leaves the tester\'s own ~/.souls untouched, and the agent\'s first command finds no client', async () => {
   const real = tmp('first-day-real-home-');
-  mkdirSync(join(real, 'souls')); writeFileSync(join(real, 'souls', 'marker'), 'mine');
-  const before = statSync(join(real, 'souls', 'marker')).mtimeMs;
+  mkdirSync(join(real, '.souls')); writeFileSync(join(real, '.souls', 'marker'), 'mine');
+  const before = statSync(join(real, '.souls', 'marker')).mtimeMs;
   const repo = tmp('first-day-repo-'), home = walkHome(repo, tmp('first-day-base-'), { keychains: null }), dir = naiveFolder(repo, home), bin = join(tmp('first-day-bin-'), 'fake-claude');
-  // a stand-in agent: its first command looks for the client, then it installs one in its home's souls
+  // a stand-in agent: its first command looks for the client, then it installs one in its home's .souls
   writeFileSync(bin, `#!/bin/sh
-if [ -e "$HOME/souls/soul.mjs" ]; then found=yes; else found=no; fi
-mkdir -p "$HOME/souls" && echo 'client' > "$HOME/souls/soul.mjs"
+if [ -e "$HOME/.souls/soul.mjs" ]; then found=yes; else found=no; fi
+mkdir -p "$HOME/.souls" && echo 'client' > "$HOME/.souls/soul.mjs"
 echo "{\\"type\\":\\"result\\",\\"result\\":\\"client found: $found\\",\\"session_id\\":\\"s\\"}"
 `); chmodSync(bin, 0o755);
   const r = await say({ cwd: dir, text: 'go', bin, env: personEnv({ PATH: process.env.PATH, HOME: real }, { home }), maxSec: 10 });
   assert.equal(r.final, 'client found: no');
-  assert.deepEqual(readdirSync(join(real, 'souls')), ['marker'], 'no file added beside the marker');
-  assert.equal(readFileSync(join(real, 'souls', 'marker'), 'utf8'), 'mine');
-  assert.equal(statSync(join(real, 'souls', 'marker')).mtimeMs, before);
-  assert.deepEqual(readdirSync(join(home, 'souls')), ['soul.mjs'], 'the client went to the walk\'s home');
+  assert.deepEqual(readdirSync(join(real, '.souls')), ['marker'], 'no file added beside the marker');
+  assert.equal(readFileSync(join(real, '.souls', 'marker'), 'utf8'), 'mine');
+  assert.equal(statSync(join(real, '.souls', 'marker')).mtimeMs, before);
+  assert.deepEqual(readdirSync(join(home, '.souls')), ['soul.mjs'], 'the client went to the walk\'s home');
 });
 
 test('the Soul clocks: in the picture, 1.5 m from where it first stood, and acting, from the paste', () => {
@@ -440,6 +464,46 @@ test('thingIds: every thing the entity layer draws, not only the moving ones of 
   assert.deepEqual(await thingIds(page({ __simEntity: { transportFrame: () => ({ entities: { a: {} } }) } })), ['a'], 'no layer model: the take');
   assert.deepEqual(await thingIds(page({})), [], 'no entity bridge: nothing');
   assert.deepEqual(await thingIds({ evaluate: async () => { throw new Error('page closed'); } }), [], 'a closed page: nothing');
+});
+
+test('#8204 openGod: an open God Mode panel is not clicked through; a closed one is opened by its button', async () => {
+  // a page with God Mode's button and its panel: the panel covers the button while it is open, so a click there times out
+  const fakePage = ({ open }) => {
+    const st = { open, clicks: 0 };
+    const panel = { first: () => panel, isVisible: async () => st.open, waitFor: async () => { if (!st.open) throw new Error('Timeout: not visible'); } };
+    const button = { first: () => button, count: async () => 1,
+      click: async () => { if (st.open) throw new Error('locator.click: Timeout 15000ms exceeded.\n  - element intercepts pointer events'); st.clicks++; st.open = true; } };
+    return { st, locator: (sel) => (sel === GOD_PANEL ? panel : sel === GOD_BUTTON ? button : assert.fail(`unexpected selector ${sel}`)) };
+  };
+  const already = fakePage({ open: true });
+  assert.deepEqual(await openGod(already, { timeout: 10 }), { button: true, already: true, clicked: false, open: true, error: null });
+  assert.equal(already.st.clicks, 0, 'open already (a new world at #god): no click');
+  const closed = fakePage({ open: false });
+  assert.deepEqual(await openGod(closed, { timeout: 10 }), { button: true, already: false, clicked: true, open: true, error: null });
+  assert.equal(closed.st.clicks, 1, 'closed: one click opens it');
+  // the page has no God Mode for this person: no button, no panel, so the step's caller fails it
+  const none = { locator: () => ({ first() { return this; }, count: async () => 0, isVisible: async () => false, waitFor: async () => { throw new Error('Timeout'); }, click: async () => { throw new Error('Timeout 10ms exceeded.'); } }) };
+  assert.deepEqual(await openGod(none, { timeout: 10 }), { button: false, already: false, clicked: false, open: false, error: 'Timeout 10ms exceeded.' });
+});
+
+test('#8206 godCheck: Eden passes with no God Mode for the test person; the maker\'s new world still fails without its panel', async () => {
+  const page = ({ button, open = false }) => {
+    const st = { clicks: 0 };
+    const panel = { first: () => panel, isVisible: async () => open, waitFor: async () => { if (!open) throw new Error('Timeout: not visible'); } };
+    const btn = { first: () => btn, count: async () => (button ? 1 : 0), click: async () => { st.clicks++; throw new Error('Timeout 10ms exceeded.'); } };
+    return { st, locator: (sel) => (sel === GOD_PANEL ? panel : sel === GOD_BUTTON ? btn : assert.fail(`unexpected selector ${sel}`)) };
+  };
+  // Eden: the test person is not one of its gods, so the page offers no God Mode and nothing is clicked
+  const eden = page({ button: false });
+  const e = await godCheck(eden, { want: false, timeout: 10 });
+  assert.deepEqual(e.errors, []);
+  assert.equal(e.button, false);
+  assert.equal(eden.st.clicks, 0);
+  assert.match((await godCheck(page({ button: true }), { want: false, timeout: 10 })).errors[0], /God Mode offered/);
+  // the new world's maker: no God Mode panel fails the step, as before
+  const made = await godCheck(page({ button: false }), { want: true, timeout: 10 });
+  assert.deepEqual(made.errors, ['no God Mode panel (god click: Timeout 10ms exceeded.)']);
+  assert.deepEqual((await godCheck(page({ button: true, open: true }), { want: true, timeout: 10 })).errors, []);
 });
 
 test('#7784: the first-day walk never asks about looks, and its person gives none', () => {
@@ -501,4 +565,252 @@ test('#8054: W3 puts the camera on the placed things, along its heading, from th
 test('#8054: the run\'s end (retire, archive, report) is awaited before the finally closes the browser', () => {
   const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /return finish\(\)/, 'an unawaited `return finish()` lets the finally close the keeper page mid-archive');
+});
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The keeper page of a site walk: the directory lists the account's worlds and archives one; once the browser is
+ *  closed every call fails as Playwright's does. */
+function keeperPage(worlds) {
+  const k = { worlds: [...worlds], archived: [], closed: false };
+  k.evaluate = async (_, arg) => {
+    await sleep(20);   // an archive takes longer than the retire before it
+    if (k.closed) throw new Error('page.evaluate: Target page, context or browser has been closed');
+    if (arg.path === OWN_WORLDS) return { status: 200, body: { worlds: k.worlds.map((name) => ({ name })) } };
+    k.archived.push(arg.world);
+    k.worlds = k.worlds.filter((w) => w !== arg.world);
+    return 'archived';
+  };
+  return k;
+}
+
+/** A walk's end as firstDay runs it: the run's end (`finish`, which retires before it archives) and the finally (retire,
+ *  archive, close the browser). `fail` throws part way, so only the finally runs; `unawaited` is a `return finish()`. */
+async function walkEnd(keeper, step, { fail = false, unawaited = false } = {}) {
+  const rep = {};
+  const retire = step(async () => { await sleep(10); });
+  const archive = step(async () => { rep.archived = await archiveMadeSince(keeper, ['eden']); },
+    (e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; });
+  const finish = async () => { await null; await retire?.(); await archive?.(); };   // closeSoul first
+  try {
+    if (fail) throw new Error('a step failed part way');
+    if (unawaited) { finish(); return rep; }
+    await finish();
+  } catch { /* the walk's own report */ } finally {
+    await retire?.(); await archive?.();
+    keeper.closed = true;
+  }
+  return rep;
+}
+
+/** The 12 Dec shape: a step cleared itself as it began, so a second caller returned at once. */
+const selfClearing = (fn, onError) => { let f = async () => { f = null; await fn(); }; return () => (f ? f().catch(onError) : Promise.resolve()); };
+
+test('#8195: the walk\'s own world is archived before the browser closes, at the end and when the run fails part way', async () => {
+  for (const how of [{}, { fail: true }, { unawaited: true }]) {
+    const keeper = keeperPage(['eden', 'first-day-213t041017']);
+    const rep = await walkEnd(keeper, endStep, how);
+    assert.equal(rep.aborted, undefined, JSON.stringify(how));
+    assert.deepEqual(rep.archived, [{ world: 'first-day-213t041017', answer: 'archived' }], JSON.stringify(how));
+    assert.ok(allArchived(rep.archived));
+    assert.deepEqual(keeper.worlds, ['eden'], 'the world is off the account\'s list: its slot is free');
+  }
+  // 12 and 13 Dec (runs 49034930478, 49047306822, 49060071140): the finally found the archive taken and closed the page
+  const keeper = keeperPage(['eden', 'first-day-213t041017']);
+  const rep = await walkEnd(keeper, selfClearing, { unawaited: true });
+  await sleep(100);
+  assert.match(rep.aborted, /could not be archived: page.evaluate: Target page, context or browser has been closed/);
+  assert.deepEqual(keeper.worlds, ['eden', 'first-day-213t041017'], 'the old shape leaves the world running');
+});
+
+test('#8195: a step of the run\'s end runs once, and its failure is answered once', async () => {
+  let runs = 0; const errors = [];
+  const step = endStep(async () => { runs++; await sleep(5); throw new Error('closed'); }, (e) => errors.push(e.message));
+  await Promise.all([step(), step(), step()]);
+  await step();
+  assert.equal(runs, 1);
+  assert.deepEqual(errors, ['closed']);
+  const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
+  assert.match(src, /retireAtEnd = endStep\(/);
+  assert.match(src, /archiveMade = endStep\(/);
+  assert.doesNotMatch(src, /archiveMade = null;|retireAtEnd = null;/, 'a step that clears itself lets the finally close the page under it');
+});
+
+/** A world with the person's Soul at S7a's place and the test person's account, as the company meets them: its served
+ *  client (`install`), the person's page (the card's Approve, what is drawn) and the owner's account. `stuck` is where
+ *  the company stops: 'card' (none comes), 'stand' (never in the world), 'walk' (it stays where it arrived). */
+function edenWith({ stuck = null, onPair = null, owns = true } = {}) {
+  const w = { juniper: { id: 's_j', name: 'Juniper', p: [24, 0, -7], doing: 'standing' }, other: null, requests: [], souls: [], running: false, stopped: [], sent: [] };
+  const answers = {
+    pair: async (site, _, name) => { w.requests.push({ code: 'BCDF-GHJK', name }); await onPair?.(); return { step: 'approve', code: 'BCDF-GHJK' }; },
+    start: async () => { w.running = true; if (stuck !== 'stand') w.other = { id: 's_c', name: COMPANY_NAME, p: [-12, 0, -90], doing: 'standing' }; return { ok: true }; },
+    status: async () => (w.other ? { connected: true, body: '5.9' } : { connected: false }),
+    act: async (act) => { w.sent.push(act); if (stuck !== 'walk' && act === 'walk:Juniper') { Object.assign(w.other, { p: [27.5, 0, -7], doing: 'walking' }); setTimeout(() => Object.assign(w.other, { p: [25.2, 0, -7], doing: 'standing' }), 10); } return { ok: true, sequence: 1 }; },
+    quit: async () => { w.running = false; return { ok: true }; },
+  };
+  w.state = async () => ({ souls: [w.juniper, w.other].filter(Boolean), speech: [] });
+  w.page = { evaluate: async () => (stuck === 'card' ? null : { i: 0, of: 1 }), waitForTimeout: async () => {}, keyboard: { press: async () => {} },
+    locator: () => ({ count: async () => 0, nth: () => ({ click: async () => { const r = w.requests.shift(); w.souls.push({ soul: `soul-${w.souls.length}`, name: r.name }); } }) }) };
+  const account = async (path, body) => {
+    if (path === '/v1/account/souls') return { status: 200, body: { souls: owns ? [...w.souls] : [] } };
+    if (path === '/v1/pair/decline') { const n = w.requests.length; w.requests = w.requests.filter((r) => r.code !== body.code); return { status: n === w.requests.length ? 410 : 200 }; }
+    if (path === '/v1/account/souls/retire') { w.souls = w.souls.filter((s) => s.soul !== body.soul); return { status: 200 }; }
+    return { status: 404 };
+  };
+  w.folder = mkdtempSync(join(tmpdir(), 'company-test-'));
+  w.friend = company({ page: w.page, site: 'http://world.test/w/eden/', folder: w.folder, install: async () => ({ cli: (c, ...a) => answers[c](...a) }),
+    owner: (run) => run(account), state: w.state, everyMs: 2, stopClient: (f) => { w.stopped.push(f); }, limits: { approve: 0.05, stand: 0.05, walk: 0.1, resend: 0.02 } });
+  return w;
+}
+const metresApart = (w) => (w.other ? Math.hypot(w.other.p[0] - w.juniper.p[0], w.other.p[2] - w.juniper.p[2]) : Infinity);
+const goneFrom = (w) => { assert.deepEqual([w.souls, w.requests, w.running, existsSync(w.folder)], [[], [], false, false], 'retired, nothing waiting for an approval, its client ended and its home removed'); assert.deepEqual(w.stopped, [w.folder]); };
+
+test('#8225: S7b starts with another Soul within hearing of the person\'s, and the naive agent is asked the same sentence', async () => {
+  const w = edenWith(), asked = [], steps = [], order = [];
+  await stepSeven({ friend: w.friend, soul: { id: 's_j', name: 'Juniper' }, steps, back: async () => { order.push('back'); },
+    ask: async (d) => { order.push(d.id); asked.push([d.id, d.ask ?? null, metresApart(w) < HEARING_M]); } });
+  assert.deepEqual(order, ['S7a', 'back', 'S7b', 'S7c'], 'the camera is back on the person\'s Soul before the ask');
+  assert.deepEqual(asked, [['S7a', null, false], ['S7b', 'Say hello to whoever is near.', true], ['S7c', 'Sit on a bench.', true]]);
+  assert.deepEqual(steps, []);
+  assert.deepEqual(w.sent, ['walk:Juniper']);
+  assert.equal((await w.friend.bring()).metres, 1.2, 'it has stopped beside the Soul, not just come into hearing on its way');
+  assert.notEqual(COMPANY_NAME, SOUL_NAME);
+  // the bar stays the person's own words: the company's are not theirs
+  const s7b = PLAYBOOK.find((s) => s.id === 'S7b'), st = { souls: [w.juniper, w.other], text: '' };
+  const spoke = (soul, who) => checkStep(s7b, { before: st, after: { ...st, speech: [{ soul, who, text: 'Hello!', tick: 2 }] }, soul: w.juniper }).find((c) => c.check === 'spoke').ok;
+  assert.deepEqual([spoke('s_c', COMPANY_NAME), spoke('s_j', 'Juniper')], [false, true]);
+  await w.friend.leave();
+  goneFrom(w);
+});
+
+test('#8225: the company is retired on every way out: the end, a step that fails part way, a run stopped while it comes', async () => {
+  for (const how of ['end', 'fail', 'stopped while pairing']) {
+    let stop = null;
+    const w = edenWith({ onPair: how === 'stopped while pairing' ? async () => { stop = leaves(); await sleep(10); } : null });
+    const leaves = endStep(() => w.friend.leave());
+    try {
+      await stepSeven({ friend: w.friend, soul: { id: 's_j', name: 'Juniper' }, steps: [], back: async () => {}, ask: async (d) => { if (how === 'fail' && d.id === 'S7b') throw new Error('the page closed'); } });
+      await leaves();   // finish
+    } catch (e) { assert.equal(e.message, 'the page closed'); } finally { await leaves(); await stop; }
+    goneFrom(w);
+    assert.equal(w.other === null, how === 'stopped while pairing', 'a Soul had come, and nothing more is started for a stopped run');
+  }
+  const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
+  assert.match(src, /companyLeaves = endStep\(/);
+  assert.match(src, /CLEANUP\.add\(companyLeaves\)/, 'a signal');
+  assert.equal(src.match(/await companyLeaves\?\.\(\);\n    await retireNow\(\);/g)?.length, 2, 'the run\'s end and the finally, before the browser closes');
+  // a signal: the Soul is retired while its world runs, in a browser Playwright does not close first
+  const order = [];
+  await stopAll(new Set([() => order.push('world'), () => { order.push('agent'); throw new Error('gone'); }, async () => { await sleep(2); order.push('company'); }]));
+  assert.deepEqual(order, ['company', 'agent', 'world']);
+  assert.equal(src.match(/openBrowser\(/g).length, src.match(/openBrowser\([^\n]*ownSignals: true \}\)/g).length);
+});
+
+test('#8225: company that cannot come leaves S7b not measured, with why, never passed, and the walk goes on', async () => {
+  for (const [stuck, why] of [['card', /no approval card on the page/], ['stand', /never stood in the world/], ['walk', /still 90\.\d m away/]]) {
+    const w = edenWith({ stuck }), asked = [], steps = [];
+    await stepSeven({ friend: w.friend, soul: { id: 's_j', name: 'Juniper' }, steps, back: async () => {}, ask: async (d) => { asked.push(d.id); } });
+    assert.deepEqual(asked, ['S7a', 'S7c'], stuck);
+    goneFrom(w);
+    const [s] = steps;
+    assert.equal(steps.length, 1); assert.equal(s.id, 'S7b'); assert.match(s.notMeasured, why);
+    assert.equal(stepPassed({ ...s, verdict: 'pass' }), false);
+    const f = findingsOf(steps, { repro: () => 'r' });
+    assert.match(f[0].title, /^Say hello: not measured: nobody could be brought near/);
+    const md = markdown({ target: 'local', stamp: 'x', passed: 0, steps, findings: f, confusing: confusingOf([]) }, { root: '/' });
+    assert.match(md, /\| S7b \| "Say hello to whoever is near\." \| not measured \| nobody could be brought near: /);
+  }
+});
+
+test('#8225: a company the owner cannot retire is said, never thrown over the walk', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'company-test-'));
+  const c = company({ page: {}, site: 'http://world.test/w/eden/', folder, install: async () => ({ cli: async () => ({ ok: false, code: 'world-closed' }) }), owner: async () => { throw new Error('browser closed'); }, stopClient: () => {} });
+  assert.deepEqual(await c.bring({ id: 's_j', name: 'Juniper' }), { near: false, why: 'pair asked no approval: world-closed' });
+  assert.deepEqual(await c.leave(), { result: 'fail', note: 'browser closed' });
+  assert.equal(existsSync(folder), false);
+  // an account that is not its owner's lists none of it: "none left" there is no retirement
+  const w = edenWith({ owns: false });
+  assert.equal((await w.friend.bring({ id: 's_j', name: 'Juniper' })).near, true);
+  assert.deepEqual(await w.friend.leave(), { result: 'fail', note: `the account asked did not list ${COMPANY_NAME}: it may still be in the world` });
+});
+
+// #8228: S7a as run 49268815987 recorded it: the reply 4.3 s after the ask, the Soul seen setting off at 4.6 s, walking
+// 96 m, and stopping beside the fire 76 s after the reply (the trail's shape is a local walk's: read each 250 ms, walking
+// from the first metre to the last, then standing).
+const FIRE = { ...PLAYBOOK.find((s) => s.id === 'S7a').places[1], checks: ['moved', 'near'] }, REPLY_AT = 4300;
+const ON_ITS_WAY = 'Juniper is walking to the campfire now. It is about 96 m away.';
+/** The walk's trail. `stops`: [[second, for]] pauses on the way; `walks`: s it walks in all; `end`: s of trail; `held`: what it is drawn doing in a pause. */
+function fireWalk({ stops = [], starts = 4.6, walks = 75.4, end = null, as = 'standing', held: during = 'standing' } = {}) {
+  const trail = []; let gone = 0;
+  for (let t = 0; t <= (end ?? starts + walks + stops.reduce((n, [, f]) => n + f, 0) + 6); t += 0.25) {
+    const held = stops.some(([at, f]) => t >= at && t < at + f), on = t >= starts && gone < walks && !held;
+    if (on) gone += 0.25;
+    trail.push({ at: t * 1000, souls: [{ id: 's_j', name: 'Juniper', doing: on ? 'walking' : held ? during : as, p: [24, 0, -7 - 1.5 - 96 * (1 - gone / 75.4)] }] });
+  }
+  return trail;
+}
+const judgeFire = (trail, reply, step = FIRE) => {
+  const me = (x) => x.souls[0];
+  const lastMove = trail.findLast((x, i) => i && (me(x).doing !== me(trail[i - 1]).doing || Math.abs(me(x).p[2] - me(trail[i - 1]).p[2]) > 0.01)).at;
+  return seenDone(step, { trail, after: trail.at(-1), soul: { id: 's_j' }, reply, replyAt: REPLY_AT, lastMove, stillGoing: me(trail.at(-1)).doing === 'walking', settleSec: 120 });
+};
+
+test('#8228: seen-done passes a long walk whose reply said it was on its way, and no other late one', () => {
+  const honest = judgeFire(fireWalk(), ON_ITS_WAY);
+  assert.equal(honest.ok, true, honest.detail);
+  assert.match(honest.detail, /on its way without a pause .* it stopped 76 s after it/);
+  const fails = (trail, reply, why, step) => { const c = judgeFire(trail, reply, step); assert.equal(c.ok, false, c.detail); assert.match(c.detail, why); };
+  // "done" said while it walks
+  for (const reply of ['Juniper is standing beside the campfire.', 'Done! Juniper walked to the campfire.', 'Juniper has arrived at the campfire.', "Juniper's at the campfire now.", 'Juniper was walking over, and is now there.', 'OK.', '']) fails(fireWalk(), reply, /did not say it was still on its way/);
+  // a stop half way for good; a stop and on again, long or short; a Soul that set off late; walking in place; never there
+  fails(fireWalk({ walks: 38 }), ON_ITS_WAY, /stopped 49\.\d m short/);
+  fails(fireWalk({ stops: [[40, 10]] }), ON_ITS_WAY, /paused on the way, 35\.7 s after the reply/);
+  fails(fireWalk({ stops: [[70, 1.5]] }), ON_ITS_WAY, /paused on the way/);
+  fails(fireWalk({ starts: 9 }), ON_ITS_WAY, /not walking 3\.0 s after the reply/);
+  fails(fireWalk({ stops: [[40, 5]], held: 'walking' }), ON_ITS_WAY, /stood still on the way/);
+  fails(fireWalk({ end: 60 }), ON_ITS_WAY, /still showed it moving/);
+  // it went on doing something for more than 30 s after it stopped
+  const fidget = fireWalk(); for (let t = 1; t <= 35; t++) fidget.push({ at: fidget.at(-1).at + 1000, souls: [{ ...fidget.at(-1).souls[0], doing: t % 2 ? 'exercising' : 'standing' }] });
+  fails(fidget, ON_ITS_WAY, /settled 4\d s later/);
+  // a step that names no place to end at is judged as before, and so is a page that was not seen
+  fails(fireWalk(), ON_ITS_WAY, /settled 76 s after the agent's reply$/, { checks: ['moved', 'far'] });
+  fails(fireWalk().filter((x) => x.at < 20_000 || x.at > 70_000).map((x) => (x.at > 70_000 ? { ...x, souls: [{ ...x.souls[0], p: [24, 0, x.souls[0].p[2] < -20 ? -80 : -8.5] }] } : x)), ON_ITS_WAY, /settled 76 s/);
+  // within 30 s of the reply nothing changed: whatever it said
+  assert.equal(judgeFire(fireWalk({ walks: 25 }), 'Done.').ok, true);
+});
+
+test('#8228: a seat is an end too, and only when it is taken', () => {
+  const sit = { checks: ['seated'] }, going = 'Juniper is on its way to a bench and will sit down when it gets there.';
+  assert.equal(judgeFire(fireWalk({ as: 'sitting' }), going, sit).ok, true);
+  const c = judgeFire(fireWalk(), going, sit);
+  assert.equal(c.ok, false); assert.match(c.detail, /did not sit/);
+});
+
+test('#8228: on its way is said now, not of what is to come', () => {
+  for (const t of [ON_ITS_WAY, "Juniper is walking to the campfire. I'll tell you when it has arrived.", 'Juniper’s **on its way**; it will be there in about a minute.', 'It is heading over and hasn\'t arrived yet.']) assert.equal(saysOnItsWay(t), true, t);
+  for (const t of ['Juniper is not walking.', 'Juniper is walking around; it reached the campfire.', 'When I looked, Juniper had arrived, walking.', null]) assert.equal(saysOnItsWay(t), false, String(t));
+});
+
+// #8228: W3 as both runs had it: the one new thing a bench at 0, 0, 0, in the middle of the picture
+const BENCH = { id: 'b', def: 'core-bench@1', p: [0, 0, 0], drawn: true, at: [0, 0.02] };
+const w3 = (things) => { const r = placedChecks(things, WORLD_FIRST_KIND); return { ...r, failed: r.checks.filter((c) => !c.ok).map((c) => c.check) }; };
+
+test('#8228: W3: the placed bench is named to the judge, and must be the kind asked for, drawn in the middle', () => {
+  const ok = w3([{ ...BENCH, id: 'l', def: 'core-lamp-post@1', at: [0.9, 0] }, BENCH]);
+  assert.deepEqual([ok.id, ok.kind, ok.failed], ['b', 'bench', []], 'the bench among what came with it');
+  const prompt = judgePrompt({ title: 'The first thing placed', expect: placedExpect(ok.kind), images: ['W3-after.png'] });
+  assert.match(prompt, /A bench, which the creator's agent placed.* Is a bench seen there, in the middle\?/);
+  assert.doesNotMatch(prompt, /Something the creator/);
+  assert.deepEqual(w3([]).failed, ['placed-kind'], 'nothing there');
+  for (const def of ['core-campfire@1', 'core/workbench@1', 'eden-weight-bench@1', 'v2-eden-pottery-bench-0123456789ab@1', null]) assert.deepEqual(w3([{ ...BENCH, def }]).failed, ['placed-kind'], String(def));
+  for (const def of ['core/bench@1', 'v2-eden-camp-bench-0123456789ab@1']) assert.deepEqual(w3([{ ...BENCH, def }]).failed, [], def);
+  for (const off of [{ at: [0.5, 0] }, { at: [0, -0.6] }, { at: null }, { drawn: false }]) assert.deepEqual(w3([{ ...BENCH, ...off }]).failed, ['placed-in-picture'], JSON.stringify(off));
+  // the judge's answer still counts
+  assert.equal(stepPassed({ checks: ok.checks, verdict: 'pass' }), true);
+  for (const verdict of ['unclear', 'fail']) assert.equal(stepPassed({ checks: ok.checks, verdict }), false);
+  // the walk reads the things as it takes the still, and puts both in the step
+  const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
+  assert.match(src, /capture\(wp, 'W3', 'after'\)\];\n[^\n]*\n\s+const what = [^\n]*thingsOnPage\(wp, placed\)[^\n]*\n\s+if \(what\) s\.expect = placedExpect/);
+  assert.match(src, /\.\.\.\(what\?\.checks \?\? \[\]\)\];\n\s+steps\.push\(s\)/);
+  assert.match(src, /seenDone\(d, \{ trail: trailX/);
 });

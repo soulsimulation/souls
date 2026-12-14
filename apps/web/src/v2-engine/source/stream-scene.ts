@@ -18,7 +18,7 @@
 // roof, a door's size) are the def's defaults. Things a creator places later are not here: creator-kinds.ts sends them as the stream shows them.
 // The snapshot reaches the layer through scene-offer.ts.
 import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
-import { TILE_M, TILE_N, tileKey, type Ground } from '@souls/ground';
+import { GROUND_PALETTES as PALETTES, TILE_M, TILE_N, tileKey, type Ground } from '@souls/ground';
 import { placedOf } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
 import type { PlanPlaces } from '../plan-entry.ts';
@@ -208,8 +208,8 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
   };
 }
 
-/** The ground palettes the old page colours terrain by (world-compiler's `state.ground.palette`). */
-const GROUND_PALETTES = new Set(['grass', 'desert', 'dust', 'sand', 'snow', 'rock', 'garden', 'playa', 'meadow']);
+/** The ground palettes the old page colours terrain by (world-compiler's `state.ground.palette`; the one list, #8148). */
+const GROUND_PALETTES = new Set(PALETTES);
 
 /** The world's state as the old page reads it, from the world node's sky fields (`sky-record.ts` F): how its sky is
  *  drawn (89, the palette) and whether its clock keeps the real day's pace (60, a day of 86,400 world seconds); and from

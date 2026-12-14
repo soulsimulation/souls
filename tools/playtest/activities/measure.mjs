@@ -29,7 +29,9 @@ import { promisify } from 'node:util';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
+import { servedRun } from '../lib/served-run.mjs';
 import { worldArrived } from '../lib/arrival.mjs';
+import { browsersPath, launchArgs } from '../lib/platform.mjs';
 import { TEMPLATE, MAP, DRESS_AT, SIZE, applyPlan, plansIn, presetsFor, viewsOf } from '../eden-showcase/showcase.mjs';
 import { lineFor, commandFrom } from '../join-once/join-once.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
@@ -87,14 +89,14 @@ const wordsOf = (cmd) => [...cmd.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?
 const codeOf = (a) => (a?.ok === false ? (a.code ?? a.reason ?? 'refused') : (a?.receipt?.answers ?? []).find((x) => x.answer === 'refused')?.reason ?? null);
 
 /** A served-client seat: a fresh home, the pinned `eden.mjs`, each command logged with the bytes it printed. */
-function seatAt({ client, dir, name, index, record }) {
+function seatAt({ served, client, dir, name, index, record }) {
   const folder = join(dir, 'seats', name.toLowerCase());
   mkdirSync(folder, { recursive: true });
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' };
   const seat = { name, index, folder, home: env.SOULS_HOME, body: null, scenario: null, phase: null,
-    cli: (...words) => run(words, seat.phase),
+    cli: served.seat(env.SOULS_HOME, (...words) => run(words, seat.phase)),
     /** A read that confirms a fact, logged as `probe`: not counted as the agent's. */
-    probe: (...words) => run(words, 'probe') };
+    probe: served.seat(env.SOULS_HOME, (...words) => run(words, 'probe')) };
   async function run(words, phase) {
       const at = Date.now();
       let out = '', err = '';
@@ -124,8 +126,8 @@ async function pair(seat, { world, page }) {
   throw Error(`${seat.name}: the paired Soul did not arrive`);
 }
 
-/** The world, its plans, the rack yard, the creator and n dressed seats. → {world, god, seats, served, stop} */
-export async function startEden({ dir, n = 8, dress = true, log }) {
+/** The world, its plans, the rack yard, the creator and n dressed seats (`named`: their presets, in order). → {world, god, seats, served, stop} */
+export async function startEden({ dir, n = 8, dress = true, named = null, log }) {
   const record = (row) => appendFileSync(join(dir, 'commands.jsonl'), JSON.stringify(row) + '\n');
   const served = join(dir, 'served');
   await exec(process.execPath, [join(REPO_ROOT, 'v2/client/pin.mjs'), 'served', '--out', served], { cwd: REPO_ROOT, maxBuffer: 16_000_000 });
@@ -136,20 +138,22 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
   // past the edit's 8 s, so its ops ended `act.timed-out` (#7058)
   const bodies = dress ? join(dir, 'bodies') : null;
   if (dress) await exec(process.execPath, [join(REPO_ROOT, 'v2/tools/import-body/presets.ts'), '--out', bodies], { cwd: REPO_ROOT, maxBuffer: 64_000_000 });
-  const presets = dress ? presetsFor(n, JSON.parse(readFileSync(join(bodies, 'bodies.json'), 'utf8'))) : [];
+  const presets = dress ? presetsFor(n, JSON.parse(readFileSync(join(bodies, 'bodies.json'), 'utf8')), named) : [];
   const facts = exportFacts(TEMPLATE, join(dir, 'eden.facts.json'), MAP);
   const { startOldPage, releaseBin } = await import('../arena/new-engine/old-page.mjs');
-  const world = await startOldPage({ template: TEMPLATE, facts, dir: join(dir, 'world'), history: false, bodies, bin: releaseBin(), log });
-  const seats = [];
+  const run = servedRun({ log }), seats = [];  // #8220: every client and the world end with the run, however it ends
   let god = null;
-  const stop = async () => { await Promise.allSettled(seats.map((s) => s.cli('stop'))); await god?.quit(); await world.stop(); };
   try {
+    const starting = startOldPage({ template: TEMPLATE, facts, dir: join(dir, 'world'), history: false, bodies, bin: releaseBin(), log, signal: run.signal });
+    run.onStop(() => starting.then((w) => w.stop(), () => {}));  // a start that fails has stopped what it started
+    const world = await starting;
     // the old page serves a build of this checkout's client tree (0.0.0), and a client follows the version its world
     // serves: the world serves the pinned release instead, as production does
     await exec(process.execPath, [join(REPO_ROOT, 'v2/client/pin.mjs'), 'served', '--out', join(dir, 'world', 'client')], { cwd: REPO_ROOT, maxBuffer: 16_000_000 });
     const config = await fetch(new URL('v1/config', world.page)).then((r) => r.json());
     if (config.soulClient?.version !== release.version) throw Error(`the world serves client ${config.soulClient?.version}, not the pinned ${release.version}`);
-    god = await pairCreator({ world: world.world, worldDir: join(dir, 'world', 'world'), dir });
+    run.home(join(dir, 'creator/.souls'), () => god?.quit());
+    god = await run.starting(pairCreator({ world: world.world, worldDir: join(dir, 'world', 'world'), dir }));
     for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await sleep(500);
     for (const p of plansIn()) {
       const a = await applyPlan(god, p.file);
@@ -158,7 +162,7 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
     const yard = await stageLive(god, () => {}, YARD);
     log(`rack yard: ${yard.ok ? 'placed' : `NOT PLACED ${JSON.stringify(yard.failed).slice(0, 200)}`}`);
     for (let k = 0; k < n; k++) {
-      const seat = seatAt({ client: join(served, 'eden.mjs'), dir, name: NAMES[k], index: k, record });
+      const seat = seatAt({ served: run, client: join(served, 'eden.mjs'), dir, name: NAMES[k], index: k, record });
       await pair(seat, world);
       seats.push(seat);
       seat.phase = 'dress';
@@ -168,14 +172,15 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
       log(`${seat.name} wears ${presets[k]} (${end})`);
       seat.phase = null;
     }
-    return { world, god, seats, served, release, yard, stop };
-  } catch (e) { await stop(); throw e; }
+    return { world, god, seats, served, release, yard, stop: run.stop };
+  } catch (e) { await run.stop(); throw e; }
 }
 
 /** One browser on the product page; per scenario a page with a fixed camera, loaded while the seats find and join. */
-async function browserFor(page, log) {
+export async function browserFor(page, log) {
   const chromium = createRequire(resolve(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
-  const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
+  browsersPath();  // finds this machine's Playwright browsers
+  const args = [...launchArgs().args, '--autoplay-policy=no-user-gesture-required'];
   const browser = await chromium.launch({ channel: 'chromium', args }).catch(() => chromium.launch({ args }));
   const open = (camera) => {
     const sounds = [];
@@ -388,8 +393,6 @@ async function main() {
   for (const sc of scenarios) if (sc.view) { const v = views[sc.view.join('/')]; sc.camera = { from: v.from, at: v.at, fov: v.fov }; }
   const n = only ? Math.max(...scenarios.map((s) => s.people.length)) + 1 : 8;
   const eden = await startEden({ dir, n, dress: !argv.includes('--plain'), log });
-  const stopping = () => eden.stop().then(() => process.exit(0));
-  process.on('SIGINT', stopping); process.on('SIGTERM', stopping);
   const browser = argv.includes('--no-shots') ? null : await browserFor(eden.world.page, log);
   const run = { startedAt: new Date(t0).toISOString(), client: eden.release.version ?? null, partS: PART_S, rows: [], probes: [], facts: {} };
   const save = () => writeFileSync(join(dir, 'run.json'), JSON.stringify(run, null, 1));

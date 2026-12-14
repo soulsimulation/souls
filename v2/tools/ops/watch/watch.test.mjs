@@ -948,6 +948,50 @@ test('#6527 --daily prints the day\'s table by public name, ticks on time since 
   for (const n of [1, 2]) assert.ok(!text.includes(W(n)), 'no world id in the public text');
 });
 
+/** A restart record of a world killed for memory three times and held, as the supervisor writes it (#8105). */
+const HELD_REASON = 'held: oom-kill: killed for memory 3 times within 30 min';
+const LOOP = ['start', 'ready', 'exit oom-kill (killed KILL)'];
+const HELD = [...LOOP, ...LOOP, ...LOOP, 'start', `exit ${HELD_REASON}`, 'held'];
+
+test('#8105 a world held for memory is told once, though it was already told down; the daily message and --daily name it and why', async (t) => {
+  const m = machine(), sent = [], day0 = Date.parse('2026-12-08T06:50:00Z');
+  m.set(W(1), { state: 'running' }); m.set(W(2), { state: 'running' });
+  const A = await instance('a', m);
+  const at0 = { t: day0 };
+  t.after(() => { A.server.close(); A.server.closeAllConnections(); });
+  let state = {};
+  const tick = async (ms, io = {}) => { at0.t = day0 + ms; state = await run([A.inst], state, async (x) => (sent.push(x), true), { sleep: async () => {}, env, now: () => at0.t, ...io }); return sent.splice(0); };
+  assert.deepEqual(await tick(0), []);
+  m.set(W(1), { state: 'restarting', frozen: true, ageMs: 3_600_000 });   // it dies while it catches up: no health file written
+  const down = await tick(60_000);
+  assert.equal(down.length, 1);
+  assert.match(down[0], /world 00aa1-01-0 on a: down/);
+  m.set(W(1), { state: 'held', lastExit: HELD_REASON });
+  m.sleep(W(1));   // the alarm record may still list a world that died before it said it was awake
+  const held = await tick(120_000);
+  assert.equal(held.length, 1, 'told when it is held, though it was down');
+  assert.match(held[0], /^Souls alert: a world or machine is in trouble\n- world 00aa1-01-0 on a: held: held: oom-kill: killed for memory 3 times within 30 min/);
+  assert.deepEqual(await tick(180_000), [], 'told once');
+  const daily = await tick(11 * 60_000, { dailyHour: 7 });
+  assert.equal(daily.length, 1);
+  assert.match(daily[0], /\n- 00aa1-01-0: held: oom-kill: killed for memory 3 times within 30 min, not restarted; up /);
+  assert.match(daily[0], /\n- 00aa2-01-0: up /, 'no other world is called held');
+  const body = await look(m.root, fresh(m));
+  const text = dailyMarkdown('a', body, publicNames(body, null));
+  assert.match(text, /\| held: oom-kill: killed for memory 3 times within 30 min \|/);
+  m.set(W(1), { state: 'held', lastExit: `held: pin.missing: record-missing: w/${W(1)}` });
+  const other = await look(m.root, fresh(m));
+  assert.ok(!dailyMarkdown('a', other, publicNames(other, null)).includes(W(1)), 'no world id in the public table');
+});
+
+test('#8105 the start after a hold is an operator\'s, never unplanned; the time held is down, not stopped', () => {
+  const rec = (lines, from = 0) => lines.map((l, k) => { const [what, ...how] = l.split(' '); return { at: from + k * 1000, what, how: how.join(' ') || null }; }).filter((e) => e.what !== 'held');
+  const now = 23 * H, events = [...rec(HELD), ...rec(['start', 'ready'], 20 * H)], d = daily(events, now);
+  assert.deepEqual(d.reasons, { 'oom-kill (killed KILL)': 3 }, 'the three restarts after a kill, and no other');
+  assert.equal(d.planned, 0, 'an operator letting it go is not a release\'s restart');
+  assert.ok(d.stopped_ms <= H && d.up_ms < 3 * H + 5000, JSON.stringify(d));
+});
+
 test('#6588 A2 a world with yesterday\'s day file has its dollars, one without has null; the line says "example price" until the invoice', async () => {
   const m = machine(), t = Date.now(), day = utcDay(t - DAY_MS), at = Date.parse(`${day}T12:00:00Z`);
   m.set(W(1), { state: 'running' });

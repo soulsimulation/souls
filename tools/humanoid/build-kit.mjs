@@ -8,6 +8,7 @@
 //   parts/<slot>-<id>.<frame>.glb  one merged skinned part per slot and frame (no skin node: joints index the
 //                                  rig's bone order), per-vertex _HINFO = [palette slot, finish role, roughness, flags]
 //   kit.json                    manifest: frames, parts (label, native frame, tris, bytes, sha256, licence, landmarks)
+//                               a frame's clipNames: the clips its rig carries (a move's drawing may name one, #8128)
 import {readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {THREE, ENV_DIR, parseGlb} from './three.mjs';
@@ -139,7 +140,7 @@ for (const [frame, src] of Object.entries(FRAMES)) {
   const bytes = w.finish({humanoid: {contract: 'humanoid-rig/1', frame, source: `animated-${src}.glb`, licence: LICENCE, clips}});
   mkdirSync(OUT, {recursive: true}); writeFileSync(OUT + `rig-${frame}.glb`, bytes);
   const world = n => { const b = bones[names.indexOf(n)]; b.updateWorldMatrix(true, false); return b.getWorldPosition(new THREE.Vector3()).toArray().map(v => +v.toFixed(5)); };
-  frames[frame] = {rig: `rig-${frame}.glb`, bytes: bytes.length, sha256: sha(bytes), bones: names.length, clips: g.animations.length, channels, ib: sk.boneInverses, names,
+  frames[frame] = {rig: `rig-${frame}.glb`, bytes: bytes.length, sha256: sha(bytes), bones: names.length, clips: g.animations.length, clipNames: g.animations.map(c => c.name), channels, ib: sk.boneInverses, names,
     joints: {head: world('Head'), neck: world('Neck'), chest: world('Chest'), hips: world('Hips'), shoulderL: world('UpperArmL'), shoulderR: world('UpperArmR')},
     index: {head: names.indexOf('Head'), chest: names.indexOf('Chest'), hips: names.indexOf('Hips'), torso: names.indexOf('Torso')}};
 }
@@ -273,7 +274,7 @@ for (const ch of CHARACTERS.filter(c => c.shipped)) {
   presets[ch.shipped] = {frame: ch.frame, ...Object.fromEntries(Object.values(ch.parts).flatMap(p => Object.entries(p))), palette};
 }
 const kit = {contract: 'humanoid-kit/1', version: 1, licence: LICENCE, slots: SLOTS, roles: ROLE, presets,
-  frames: Object.fromEntries(Object.entries(frames).map(([k, f]) => [k, {rig: f.rig, bytes: f.bytes, sha256: f.sha256, bones: f.bones, clips: f.clips, channels: f.channels, joints: f.joints, index: f.index}])),
+  frames: Object.fromEntries(Object.entries(frames).map(([k, f]) => [k, {rig: f.rig, bytes: f.bytes, sha256: f.sha256, bones: f.bones, clips: f.clips, clipNames: f.clipNames, channels: f.channels, joints: f.joints, index: f.index}])),
   parts};
 writeFileSync(OUT + 'kit.json', JSON.stringify(kit, null, 1) + '\n');
 const total = Object.values(parts).flatMap(p => Object.values(p)).flatMap(p => Object.values(p.files)).reduce((a, f) => a + f.bytes, 0);

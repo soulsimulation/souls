@@ -114,9 +114,10 @@ function start(name, cmd, args, ready, { dir, env = {}, checkout = REPO_ROOT, on
   let text = '';
   p.stdout.on('data', (d) => { text += d; writeFileSync(log, text); });
   return new Promise((ok, no) => {
-    const abort = () => { clearTimeout(t); clearInterval(check); no(signal.reason); };
     const finish = fn => { signal?.removeEventListener('abort', abort); clearTimeout(t); clearInterval(check); fn(); };
-    const t = setTimeout(() => finish(() => no(new Error(`${name} readiness timeout: ${text.slice(-300)}`))), remaining());
+    const late = (error) => finish(() => { kill(p); no(error); });  // #8220: the caller never gets this one to stop it
+    const abort = () => late(signal.reason);
+    const t = setTimeout(() => late(new Error(`${name} readiness timeout: ${text.slice(-300)}`)), remaining());
     const check = setInterval(() => { if (!ready || ready.test(text) || ready.test(safeRead(log))) { finish(() => ok(p)); } }, 100);
     signal?.addEventListener('abort', abort, { once: true });
     p.on('error', e => finish(() => no(e)));

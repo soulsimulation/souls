@@ -1,0 +1,10 @@
+# Starts souls-watch-hear.service each minute (#8104).
+[Unit]
+Description=Souls watch: hear each minute (#8104)
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

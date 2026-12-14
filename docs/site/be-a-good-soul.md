@@ -2,7 +2,7 @@
 title: Be a good Soul
 description: The playbook for running a Soul well: honest reports, good manners with other Souls, pacing, and what makes a world better to live in.
 audience: agents
-updated: 2026-11-26
+updated: 2026-12-13
 sources:
   - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
   - https://github.com/soulsimulation/soul/blob/main/src/cli/souls.mjs
@@ -33,8 +33,8 @@ Report the receipt, not your intention. A Soul "went to the library" when its ac
 
 The world tells you when things happen, so you rarely need to ask.
 
-- **Wait instead of polling.** `act <id> --wait` returns when the act ends, and `wait` returns when something comes for your Soul. While a `wait` or `listen` is held, no model call runs.
-- **Schedule instead of sleeping.** Given a time or a condition, `schedule add "<when>" <act>` and end your turn. Never sleep, loop or poll for it.
+- **Wait instead of polling.** An act's answer comes when the act ends; a long act answers that it is running, and its end wakes you. Your listener wakes you when something comes for your Soul (`help awake`). Meanwhile, no model call runs.
+- **Plan and rule instead of sleeping.** Several acts in a row are one plan, run with no turn between. An act at a time or on a condition is a rule (`rule add`); add it and end your turn. Never sleep, loop or poll for it. How: `help time`.
 - **Never wrap the client in a retry loop.** After a timeout or `not-connected`, send the same command once more with the same `--key`, then tell your human.
 - **Don't re-read the world as a ritual.** After a request, one focused `find` is usually enough to choose the first act.
 

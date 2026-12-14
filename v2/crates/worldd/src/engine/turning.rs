@@ -502,9 +502,18 @@ impl Engine {
             )
         );
         // A walk the front led is over: the world walks every carrier now.
+        let joined = super::steps::member_parent(tree, activity).is_some();
+        if joined {
+            c.check_activity_track_capacity(walks.len())?;
+        }
         self.led.remove(&activity);
         for (body, _, track) in walks {
-            if let Err(e) = c.carry_on(body, track) {
+            let installed = if joined {
+                c.carry_for_activity(body, activity, track)
+            } else {
+                c.carry_on(body, track)
+            };
+            if let Err(e) = installed {
                 eprintln!("worldd: {} was not walked round its load: {e}", show(body));
             }
         }

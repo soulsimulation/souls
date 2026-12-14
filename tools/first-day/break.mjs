@@ -7,7 +7,8 @@
 // page's state and the home's files; what the client said is kept as the text the owner would have seen. A failing
 // row is a finding with a drafted issue text (report.mjs). This battery fixes nothing.
 //
-//   node tools/first-day/break.mjs [--repo <checkout>] [--served <folder>] [--node18 <path to a Node 18>] [--only I1,S3]
+//   node tools/first-day/break.mjs [--repo <checkout>] [--served <folder>] [--node18 <path to a Node 18>] [--node20 <path to a Node 20>]
+//     [--only I1,S3]
 //     [--old-card-min <minutes, default 10.2; 0 leaves that row not-run>] [--no-second-world] [--headed] [--out <dir>]
 //     [--previous <x.y.z>] [--newer <folder>]
 //
@@ -31,6 +32,7 @@ import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
+import { processesNaming } from '../playtest/lib/served-run.mjs';
 import { stepPassed, findingsOf } from './report.mjs';
 import { standIn } from './stand-in.mjs';
 
@@ -151,13 +153,20 @@ export const ROWS = [
       const p = plain(s.text, /\bpair\b|ask again|new code/i), running = await b.running(a.home);
       return { saw: s.text, checks: [ck('plain-sentence', p.ok, `${card ? 'the old card was still on the page and was clicked' : 'the old card had left the page'}: ${p.detail}`), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
     } },
-  { id: 'R3', quality: 'Idiot-proof: refused', title: 'Run with Node 18', expect: 'One plain sentence naming the one thing to do (a newer Node); no card; nothing left running.',
+  // #8100: Node 20 too (the client's floor is 22.18): the served client refuses it first, in one line, before any card
+  { id: 'R3', quality: 'Idiot-proof: refused', title: 'Run with Node 18, and with Node 20', expect: 'One plain sentence naming the one thing to do (a newer Node, nodejs.org); no card; nothing left running.',
     run: async (b) => {
-      if (!b.node18) return { notRun: 'no Node 18 on this machine was named (--node18 <path>)' };
-      const name = b.name(), a = b.agent({ node: b.node18 }), cwd = a.folder('chat');
-      const r = await a.give({ name, cwd, again: 0, onAsked: async () => 'leave' });
-      const p = plain(r.text, /node/i), running = await b.running(a.home), card = await b.person.card({ name });
-      return { saw: r.text, checks: [ck('refused', r.exit !== 0 && !card, card ? 'a card came on the page' : `exit ${r.exit}`), ck('plain-sentence', p.ok, p.detail), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
+      const olds = [['18', b.node18], ['20', b.node20]].filter(([, node]) => node);
+      if (!olds.length) return { notRun: 'no Node 18 or Node 20 on this machine was named (--node18 <path>, --node20 <path>)' };
+      const saw = [], checks = [];
+      for (const [v, node] of olds) {
+        const name = b.name(), a = b.agent({ node }), cwd = a.folder(`chat-node${v}`);
+        const r = await a.give({ name, cwd, again: 0, onAsked: async () => 'leave' });
+        const p = plain(r.text, /nodejs\.org/i), running = await b.running(a.home), card = await b.person.card({ name });
+        saw.push(`Node ${v}: ${r.text}`);
+        checks.push(ck(`refused-node${v}`, r.exit !== 0 && !card, card ? 'a card came on the page' : `exit ${r.exit}`), ck(`plain-sentence-node${v}`, p.ok, p.detail), ck(`nothing-running-node${v}`, running === 0, `${running} process(es) of the home`));
+      }
+      return { saw: saw.join('\n'), checks };
     } },
   { id: 'R4', quality: 'Idiot-proof: refused', title: 'A fetched client with one byte changed', expect: 'One plain sentence naming the one thing to do (fetch it again); no card; nothing left running.',
     run: async (b) => {
@@ -167,16 +176,16 @@ export const ROWS = [
       return { saw: r.text, checks: [ck('refused', r.exit !== 0 && !card, card ? `the changed client was let ask (a card, code ${card.code})` : `exit ${r.exit}`), ck('plain-sentence', p.ok, p.detail), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
     } },
   // one click: a first pairing gives the computer no login, and the approval on the card is the owner's licence (#6778)
-  { id: 'W1', quality: 'Second Soul', title: '"Make me another, named Wren", same world, from a chat in another folder', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
+  { id: 'W1', quality: 'Second Soul', title: '"Make me another, named Wren", same world, from a chat in another folder', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` still reaches the first Soul, the home\'s default, never the new one (#8102).',
     run: (b) => another(b, { name: 'Wren', person: b.person, world: null, clicksAllowed: 1 }) },
-  { id: 'W2', quality: 'Second Soul', title: 'One more Soul in another world', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
+  { id: 'W2', quality: 'Second Soul', title: 'One more Soul in another world', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` still reaches the first Soul, the home\'s default, never the new one (#8102).',
     run: (b) => (b.second ? another(b, { name: b.name(), person: b.second.person, world: b.second.world, clicksAllowed: 1 }) : { notRun: 'no second world was started (--no-second-world)' }) },
-  { id: 'O1', quality: 'Older home', title: 'A folder with a client and its own .souls, then the new line in the folder above it', expect: 'The old commands work as before; the old home\'s files are byte-identical; the new Soul is in ~/souls/.',
+  { id: 'O1', quality: 'Older home', title: 'A folder with a client and its own .souls, then the new line in the folder above it', expect: 'The old commands work as before; the old home\'s files are byte-identical; the new Soul is in ~/.souls.',
     run: async (b) => {
       const oldName = b.name(), name = b.name(), a = b.agent(), folder = a.folder('projects/garden');
       // the older layout: the pinned release's page, its client fetched into the Soul's own folder under its first name
       await b.serve('pinned');
-      const old = b.agent({ home: a.home, page: (t) => t.replaceAll('~/souls/soul.mjs', './eden.mjs').replaceAll('<world>/soul.mjs', '<world>/eden.mjs') });
+      const old = b.agent({ home: a.home, page: (t) => t.replaceAll('~/.souls/soul.mjs', './eden.mjs').replaceAll('<world>/soul.mjs', '<world>/eden.mjs') });
       const m = await made(b, old, oldName, folder);
       await b.serve('test');
       if (!m.ok || !existsSync(join(folder, '.souls'))) return ground({ ...m, why: m.ok ? `the older client made no .souls in its folder (${readdirSync(folder).join(', ')})` : m.why });
@@ -189,12 +198,12 @@ export const ROWS = [
       const r = await a.give({ name, cwd: a.folder('projects'), chat: 'new', onAsked: approves(b, name) });
       const souls = await b.person.souls(name, { want: 1 });
       // (before the old client runs again: once it does, it hears of the new Soul from the world, as of any other)
-      const changed = differing(before, snapshot(folder)), inHome = holds(join(a.home, 'souls', '.souls'), name), inOld = holds(join(folder, '.souls'), name);
+      const changed = differing(before, snapshot(folder)), inHome = holds(join(a.home, '.souls'), name), inOld = holds(join(folder, '.souls'), name);
       const start = await oldly('start'), look2 = await oldly('look'), still = await b.person.souls(oldName, { want: 1, sec: 5 });
       return { saw: r.text, checks: [
         ck('old-commands-work', [look1, quit, start, look2].every((x) => x.code === 0) && one(still) && connected(still), `look, quit, start, look: exit ${[look1, quit, start, look2].map((x) => x.code).join(', ')}; ${oldName}: ${soulsWords(still)}`),
         ck('old-home-unchanged', changed.length === 0, changed.length ? `changed by the new line: ${changed.slice(0, 6).join(', ')}` : `${Object.keys(before).length} files, byte-identical`),
-        ck('new-soul-in-home', one(souls) && inHome && !inOld, `${name}: ${soulsWords(souls)}; ${inHome ? 'kept in ~/souls/.souls' : 'not in ~/souls/.souls'}${inOld ? ', and written into the old home' : ''}`)] };
+        ck('new-soul-in-home', one(souls) && inHome && !inOld, `${name}: ${soulsWords(souls)}; ${inHome ? 'kept in ~/.souls' : 'not in ~/.souls'}${inOld ? ', and written into the old home' : ''}`)] };
     } },
 ];
 
@@ -217,7 +226,7 @@ export function keptSince(before, dir) {
   }
   return { rewritten, gone, appended, files: Object.keys(before).length };
 }
-const souls = (home) => join(home, 'souls', '.souls');
+const souls = (home) => join(home, '.souls');
 const mentions = (r, text) => `${r?.out ?? ''}${r?.err ?? ''}`.split(text).length - 1;
 const idOf = (m) => m.souls[0]?.id ?? null;
 /** A client command's own JSON answer (its last JSON line), for answers that carry no `say`: `version`, `status`. */
@@ -360,7 +369,7 @@ export const ROWS_TWO = [
       const line = await b.person.cardLine(name);
       if (!line) return { saw: '', checks: [ck('card-line', false, 'the Soul\'s card gives no line to give an agent')] };
       // the new chat: the card's line, followed as written in a folder of its own
-      const n = b.agent({ home: a.home }), ncwd = n.folder('another-project'), fetched0 = existsSync(join(a.home, 'souls', 'soul.mjs'));
+      const n = b.agent({ home: a.home }), ncwd = n.folder('another-project'), fetched0 = existsSync(join(a.home, '.souls', 'soul.mjs'));
       const f = await n.follow(line, { cwd: ncwd });
       // a line that names no working command leaves the agent to the start page, as a person's agent would go
       const r = f.exit === 0 ? null : await n.give({ name, cwd: ncwd, chat: 'new', onAsked: approves(b, name) });
@@ -413,14 +422,15 @@ async function another(b, { name, person, world, clicksAllowed }) {
   const cast = await a.client('cast', { cwd }), words = `Which of us is this ${b.now()}`;
   const bare = await a.client(`say "${words}"`, { cwd });
   await pause(b.settleMs ?? 3000);
-  const acted = (await b.person.said(words)) || (await person.said(words));
+  // #8102: the first Soul is the home's default once there are two, so the chat that ran it with no name still does
+  const by = (await b.person.said(words)) || (await person.said(words)), byFirst = String(by).toLowerCase() === first.toLowerCase();
   return { saw: r.text, checks: [
     ck('one-command', r.commands === 1, `${r.commands} client command(s): ${r.steps.map((s) => s.command.split(' ').slice(2, 3)).join(', ')}`),
     ck('no-fetch', r.fetches === 0, `${r.fetches} fetch(es) of the client`),
     ck('clicks', person.clicks() - clicks <= clicksAllowed, `${person.clicks() - clicks} click(s) on the page, at most ${clicksAllowed}`),
     ck('both-souls', one(mine) && connected(mine) && one(kept), `${name}: ${soulsWords(mine)}; ${first}: ${soulsWords(kept)}`),
     ck('cast-lists-all', cast.code === 0 && cast.out.includes(first) && cast.out.includes(name), `cast (exit ${cast.code}) ${[first, name].filter((n) => !cast.out.includes(n)).map((n) => `does not list ${n}`).join(', ') || 'lists both'}`),
-    ck('no-soul-refused', bare.code !== 0 && /--soul/.test(`${bare.text}${bare.out}${bare.err}`) && !acted, acted ? 'a Soul said the words: the command acted for one of them' : `exit ${bare.code}: ${bare.text.slice(0, 160)}`)] };
+    ck('no-soul-reaches-first', bare.code === 0 && byFirst, by ? `${by === true ? 'a Soul' : by} said the words${byFirst ? '' : `, not ${first}`}; exit ${bare.code}` : `exit ${bare.code}, no Soul said the words: ${bare.text.slice(0, 160)}`)] };
 }
 
 /** Runs the rows on a bench. A row that throws is a failed row, never a stopped battery. → rows, each
@@ -455,7 +465,7 @@ export function markdown(rep) {
   if (rep.aborted) L.push(`**Stopped:** ${rep.aborted}`, '');
   L.push('| Row | Quality | Do | Result | Failed checks | What the owner would have seen |', '|---|---|---|---|---|---|');
   for (const r of rep.rows) L.push(`| ${r.id} | ${r.quality} | ${cell(r.title)} | ${r.status === 'not-run' ? `not-run: ${cell(r.why)}` : r.status.toUpperCase()} | ${cell(r.checks.filter((c) => !c.ok).map((c) => `${c.check}: ${c.detail}`).join('; ') || (r.status === 'pass' ? 'none' : ''))} | ${cell(r.saw.slice(0, 400))} |`);
-  if (rep.left) L.push('', `Left behind: ${rep.left.souls ? 'a new `souls` folder in the tester\'s home' : 'no new `souls` folder in the tester\'s home'}; ${rep.left.processes} client process(es) of the run alive.`);
+  if (rep.left) L.push('', `Left behind: ${rep.left.souls ? 'a new `.souls` folder in the tester\'s home' : 'no new `.souls` folder in the tester\'s home'}; ${rep.left.processes} client process(es) of the run alive.`);
   L.push('', '## Findings', '');
   if (!rep.findings.length) L.push('None.');
   rep.findings.forEach((f, i) => L.push(`### ${i + 1}. [${f.severity}] ${f.title}`, '', `- **Row:** ${f.step}`, `- **Expected:** ${f.expected}`, `- **Seen:** ${f.seen}`, `- **Repro:** ${f.repro}`, ''));
@@ -508,7 +518,7 @@ async function previousSet({ out, repo, previous, served: test, pinned }) {
 
 /** The real bench: the local prod-like stack (two, for the other world), the served set under test put where the world
  *  serves it, the person's browser signed in as the local test person. */
-async function localBench({ out, repo, template, headed, node18, oldCardMin, served, previous = null, newer = null, second, log, onStarting = () => {} }) {
+async function localBench({ out, repo, template, headed, node18, node20 = null, oldCardMin, served, previous = null, newer = null, second, log, onStarting = () => {} }) {
   const { startStack } = await import('./first-day.mjs');
   const { walkHome, stopAgentProcesses } = await import('./agent.mjs');
   const { openBrowser, pageState, waitLive } = await import('./page.mjs');
@@ -564,7 +574,7 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
     const config = await fetch(`${sides[0].world}/v1/config`).then((r) => r.json()).catch(() => null);
     let n = 0;
     const bench = {
-      world: sides[0].world, person: sides[0].person, second: sides[1] ?? null, node18, oldCardMs: oldCardMin ? oldCardMin * 60_000 : 0, serve, sets, floor, news, owner: TEST_PERSON,
+      world: sides[0].world, person: sides[0].person, second: sides[1] ?? null, node18, node20, oldCardMs: oldCardMin ? oldCardMin * 60_000 : 0, serve, sets, floor, news, owner: TEST_PERSON,
       readsFloor: () => readFileSync(join(sets.test, 'soul.mjs')).includes('minVersion'),
       client: { version: config?.soulClient?.version ?? null, sha256: config?.soulClient?.sha256 ?? null, from: served ? 'a served set built from a soul checkout (--served)' : 'the pinned release' },
       name: () => NAMES[n++ % NAMES.length], now: Date.now, until: async (at) => { if (at > Date.now()) { log(`waiting ${Math.round((at - Date.now()) / 1000)} s for the old card`); await pause(at - Date.now()); } },
@@ -573,14 +583,14 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
         const w = world ?? sides[0].world, read = (x) => fetch(`${x}/instructions.md`).then((r) => r.text());
         return { ...standIn({ world: w, home, node, readPage: page ? async (x) => page(await read(x)) : read }), folder: (name) => { const d = join(home, name); mkdirSync(d, { recursive: true }); return d; } };
       },
-      running: async (home) => execFileSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => l.includes(home)).length,
+      running: async (home) => processesNaming(home).length,
       hold: () => holdDoor(sides[0].world),
       // a row's clients are stopped as the row ends; its home goes when the battery ends
       rowDone: async () => { for (const h of homes) stopAgentProcesses(h); for (const s of sides) await s.person.aside(); },
       close: async () => {
         await pause(500);
         for (const h of homes) { stopAgentProcesses(h); try { rmSync(h, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`a row's home stays: ${e.message}`); } }
-        const alive = execFileSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => homes.some((h) => l.includes(h))).length;
+        const alive = homes.flatMap((h) => processesNaming(h)).length;
         await close();
         return { processes: alive };
       },
@@ -631,7 +641,8 @@ function personOn(page, { pageState, open }) {
       await page.evaluate(() => { location.hash = ''; }).catch(() => {});
       return out;
     },
-    said: async (text) => (await pageState(page)).speech.some((w) => String(w.text ?? '').includes(text)),
+    /** Who said `text` on the page: the Soul's name (true when the page names none), or false. */
+    said: async (text) => { const w = (await pageState(page)).speech.find((x) => String(x.text ?? '').includes(text)); return w ? (w.who ?? true) : false; },
     /** The owner writes to the Soul from its card ("Message your agent"). → whether the page sent it */
     message: async (name, text) => {
       const s = (await named(name))[0];
@@ -679,12 +690,12 @@ if (isMain(import.meta.url)) {
   const out = resolve(opt('out', join(REPO_ROOT, '.local/first-day', `break-${stamp}`))), repo = resolve(opt('repo', REPO_ROOT));
   mkdirSync(out, { recursive: true });
   const log = (m) => process.stderr.write(`[break] ${m}\n`);
-  const mine = join(homedir(), 'souls'), had = existsSync(mine);
+  const mine = join(homedir(), '.souls'), had = existsSync(mine);
   let build = null;
   try { build = execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
   let bench = null, starting = null;
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await (bench ? bench.close() : starting?.())?.catch(() => {}); process.exit(130); });
-  bench = await localBench({ out, repo, template: opt('template', 'worlds/templates/eden-2026.json'), headed: has('headed'), node18: opt('node18'), oldCardMin: Number(opt('old-card-min', 10.2)), served: opt('served'), previous: opt('previous'), newer: opt('newer'), second: !has('no-second-world'), log, onStarting: (stop) => { starting = stop; } });
+  bench = await localBench({ out, repo, template: opt('template', 'worlds/templates/eden-2026.json'), headed: has('headed'), node18: opt('node18'), node20: opt('node20'), oldCardMin: Number(opt('old-card-min', 10.2)), served: opt('served'), previous: opt('previous'), newer: opt('newer'), second: !has('no-second-world'), log, onStarting: (stop) => { starting = stop; } });
   const rep = await breakStart(bench, { only: opt('only')?.split(',') ?? null, log, stamp, build });
   if (rep.left) rep.left.souls = !had && existsSync(mine);
   writeFileSync(join(out, 'break.json'), JSON.stringify(rep, null, 1));

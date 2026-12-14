@@ -790,6 +790,12 @@ impl Store {
         self.place.overwrite(e.at, &rec[..FRAME])
     }
 
+    /// How many entries the redaction list has had, removals and restores alike (#7986): it only grows, so one who
+    /// read it knows whether the list has changed since, a hide and its restore together included.
+    pub fn list_entries(&self) -> usize {
+        lock(&self.index).history.len()
+    }
+
     /// The redaction list every view is built with (T7; T8 rule 8): the references hidden or erased now.
     pub fn redactions(&self) -> Redactions {
         Redactions::new(lock(&self.index).removed.keys().copied())

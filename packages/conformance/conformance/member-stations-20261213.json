@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "Joined construction (#7765) adds optional member station distances to five part entries. In millimetres, member_stand_mm is 850 for deck_beam, 1264 for plywood_sheet, 1860 for rack_upright_12ft, 1595 for stair_flight and 1082 for two_by_four. The deck_beam entry also gives member_across_mm as 450. The new entry hashes preserve earlier revisions and their defaults. These fields change no grips, reach limits, support rules or conformance allowances.",
+  "findings": []
+}

@@ -17,6 +17,7 @@ pub mod effects;
 pub mod encode;
 pub mod facts;
 pub mod fields;
+pub mod ground_palette;
 pub mod group;
 pub mod hash;
 pub mod hatch;

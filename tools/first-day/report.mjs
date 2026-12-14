@@ -1,12 +1,15 @@
 // The tester's report: a pass/fail table, what was confusing (from the naive agent's transcript), and the findings,
 // each written as text ready to file as a task.
 import { relative } from 'node:path';
+import { countRecording, walkTable } from '../client-eval/walk-counts.mjs';
+import { EXPLORE, PLAYBOOK } from './script.mjs';
 
 const RANK = { blocker: 0, major: 1, minor: 2 };
 
-/** A step passes when the eye says pass and no blocker or major check failed. */
+/** A step passes when the eye says pass and no blocker or major check failed. One the walk could not measure
+ *  (`notMeasured`, with why) never passes, nor is it a fail. */
 export function stepPassed(s) {
-  if (s.skipped) return false;
+  if (s.skipped || s.notMeasured) return false;
   const bad = (s.checks ?? []).some((c) => !c.ok && c.severity !== 'minor');
   if (s.judged === false) return !bad && s.ok !== false;
   return s.verdict === 'pass' && !bad && s.ok !== false;
@@ -19,8 +22,8 @@ export function findingsOf(steps, { repro }) {
     const failed = (s.checks ?? []).filter((c) => !c.ok);
     if (!stepPassed(s)) {
       const worst = failed.filter((c) => c.severity !== 'minor').sort((a, b) => RANK[a.severity] - RANK[b.severity])[0];
-      const why = s.skipped ? s.skipped : worst ? `${worst.check}: ${worst.detail}` : (s.problems?.[0] ?? s.seen ?? 'judged a fail by eye');
-      out.push({ step: s.id, title: `${s.title}: ${why}`.slice(0, 140), expected: s.expect, seen: [s.seen, ...failed.map((c) => `${c.check}: ${c.detail}`), ...(s.notes ?? [])].filter(Boolean).join(' '),
+      const why = s.skipped ? s.skipped : s.notMeasured ? `not measured: ${s.notMeasured}` : worst ? `${worst.check}: ${worst.detail}` : (s.problems?.[0] ?? s.seen ?? 'judged a fail by eye');
+      out.push({ step: s.id, title: `${s.title}: ${why}`.slice(0, 140), expected: s.expect, seen: [s.notMeasured, s.seen, ...failed.map((c) => `${c.check}: ${c.detail}`), ...(s.notes ?? [])].filter(Boolean).join(' '),
         screenshot: s.shots?.at(-1) ?? null, severity: s.severity ?? worst?.severity ?? 'major', repro: repro(s) });
     }
     for (const c of failed.filter((c) => c.severity === 'minor' && c.check !== 'no-console-errors')) {
@@ -44,6 +47,14 @@ export function confusingOf(turns) {
     worldRefusals: rows.flatMap((r) => r.worldRefusals.map((d) => `${r.step}: ${String(d.command).slice(0, 120)} -> ${d.said.slice(0, 200)}`)),
     retries: rows.flatMap((r) => r.repeats.map((c) => `${r.step}: ran again: ${String(c).slice(0, 160)}`)),
   };
+}
+
+const STEPS = new Map([...PLAYBOOK, ...EXPLORE].map((s) => [s.id, s]));
+/** The Soul path's intents, first tries and steps (#8121), from the walk's transcript: each thing the person asked is an
+ *  errand. What the agent did while it paired (S4, S6) counts as intents but is no errand; the World path has no Soul. */
+export function walkOf(transcript) {
+  const mine = transcript.filter((e) => e.path === 'soul');
+  return mine.length ? countRecording(mine, (id) => ({ asked: !!(STEPS.get(id)?.ask ?? STEPS.get(id)?.places), simple: !!STEPS.get(id)?.simple })) : null;
 }
 
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n+/g, ' ');
@@ -93,7 +104,7 @@ export function markdown(rep, { root }) {
   L.push('## Steps', '', '| Step | What | Eye | Checks | Seconds | Screenshot |', '|---|---|---|---|---|---|');
   for (const s of rep.steps) {
     const failed = (s.checks ?? []).filter((c) => !c.ok).map((c) => `${c.check}`);
-    L.push(`| ${s.id} | ${cell(s.ask ? `"${s.ask}"` : s.title)} | ${stepPassed(s) ? 'PASS' : 'FAIL'} (${s.judged === false ? 'not judged' : s.verdict ?? '-'}) | ${cell(failed.length ? `failed: ${failed.join(', ')}` : 'ok')} | ${s.seconds ?? ''} | ${rel(s.shots?.at(-1))} |`);
+    L.push(`| ${s.id} | ${cell(s.ask ? `"${s.ask}"` : s.title)} | ${s.notMeasured ? 'not measured' : `${stepPassed(s) ? 'PASS' : 'FAIL'} (${s.judged === false ? 'not judged' : s.verdict ?? '-'})`} | ${cell(s.notMeasured ? s.notMeasured : failed.length ? `failed: ${failed.join(', ')}` : 'ok')} | ${s.seconds ?? ''} | ${rel(s.shots?.at(-1))} |`);
   }
   L.push('', '## What was confusing', '');
   const c = rep.confusing;
@@ -104,6 +115,7 @@ export function markdown(rep, { root }) {
     L.push('', `**${h}:** ${list.length ? '' : 'none'}`);
     for (const x of list) L.push(`- ${cell(x)}`);
   }
+  if (rep.walk) L.push('', '## Intents, first tries and steps', '', walkTable(rep.walk));
   L.push('', '## Findings', '');
   if (!rep.findings.length) L.push('None.');
   rep.findings.forEach((f, i) => {

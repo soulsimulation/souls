@@ -6,7 +6,9 @@
 //   approves it and types nothing; the code reaches the agent when the command ends.
 // From the paste on the person watches the page for an approval card and clicks Approve once it shows the Soul's name
 // (any name: the agent may have chosen it), or after `unnamedSec` with none (the card may never show one). Between turns the person answers only the agent's
-// own questions (`personReply`). Nothing here knows a browser: `cardOnPage` and `approve` are the page's.
+// own questions (`personReply`). A turn refused by the agent's safety check or permissions (`turn.refused`) ends the
+// pairing at once with nothing typed back (#8238): `refused` names it. Nothing here knows a browser: `cardOnPage` and
+// `approve` are the page's.
 import { pairingIn, personReply, waitsForPerson } from './agent.mjs';
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -17,14 +19,14 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param o.cardOnPage  () → Promise of the pending card on the page ({code, name}) or null
  * @param o.approve     (card) → Promise of who approved ("the card on the page") or null
  * @param o.name        the Soul's name the person gives (null on the World path)
- * @param o.onReply     (reply) a typed reply, before it is sent (e.g. a permission rule to add)
+ * @param o.onReply     (reply) a typed reply, before it is sent
  * @param o.told        (text) → Promise of a turn: the person's "I approved it." (default `turn`)
- * → {pairing, approvedBy, card, cardAt, approvedAt, duringTurn, typed: [{text, why}], running, turns}
+ * → {pairing, approvedBy, card, cardAt, approvedAt, duringTurn, typed: [{text, why}], running, turns, refused}
  *   `running` is the turn still going at the click (pair --wait), or the person's "I approved it." (today's page).
  */
 export async function pairToApproval({ prompt, turn, cardOnPage, approve, told = turn, name = null, onReply = () => {}, maxTurns = 6, cardWaitSec = 10, unnamedSec = 10, pollMs = 500, sleep = pause, now = Date.now }) {
-  const out = { pairing: null, approvedBy: null, card: null, cardAt: null, approvedAt: null, duringTurn: false, typed: [], running: null, turns: 0 };
-  let ruleAdded = false, said = prompt, unnamedSince = null;
+  const out = { pairing: null, approvedBy: null, card: null, cardAt: null, approvedAt: null, duringTurn: false, typed: [], running: null, turns: 0, refused: null };
+  let said = prompt, unnamedSince = null;
   // one look at the page: a card that names the Soul is approved at once; one that names none, after `unnamedSec`
   const look = async () => {
     const c = await cardOnPage();
@@ -50,6 +52,7 @@ export async function pairToApproval({ prompt, turn, cardOnPage, approve, told =
       out.duringTurn = true;
       out.running = running.then((r) => {
         out.pairing ??= pairingIn(r.events);
+        if (r.refused) { out.refused = r.refused; return r; }
         if (!waitsForPerson(r.final)) return r;
         out.typed.push({ text: 'I approved it.', why: 'approved' });
         return told('I approved it.');
@@ -58,14 +61,16 @@ export async function pairToApproval({ prompt, turn, cardOnPage, approve, told =
     }
     const r = result ?? await running;
     out.pairing ??= pairingIn(r.events);
+    // refused: the seat has ended; nothing is typed back, not even "I approved it."
+    if (r.refused) { out.refused = r.refused; return out; }
     if (out.approvedBy) break;
     if (out.pairing) {
       // the agent ended its turn on the code: the person looks at the open page for the card
       for (const t0 = now(); now() - t0 < (cardWaitSec + unnamedSec) * 1000; await sleep(pollMs)) if (await look()) break;
       break;
     }
-    const reply = personReply(r.final, { name, ruleAdded });
-    if (reply.addRule) ruleAdded = true;
+    const reply = personReply(r.final, { name, refused: r.refused });
+    if (!reply) break;
     onReply(reply);
     out.typed.push({ text: reply.text, why: reply.why });
     said = reply.text;

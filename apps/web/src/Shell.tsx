@@ -40,7 +40,7 @@ import {useApprovalFollow,useFollowHold} from './useApprovalFollow.ts';
 import {FOLLOW_SOUL_WAIT_MS,cameraOnSoul,onBroadcastChosen,onFollowSoulRequest,onSoulPresentQuery,requestFollowSoul} from './follow-soul-request.ts';
 import {ArrivalWatch,JoinWatch,arrivalNote} from './soul-arrival.ts';
 import {OWNED_CHANGED_EVENT} from './account-refresh.ts';
-import {onLookAtRequest} from './look-at-request.ts';
+import {onFlyToRequest,onLookAtRequest} from './look-at-request.ts';
 import {worldClockAt,worldMinutes,worldTimeText} from './world-clock.ts';
 import type { WorldViewerHandle, WorldViewerState } from './WorldViewer.ts';
 import { worldKey } from './world-path.ts';
@@ -183,6 +183,8 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   useApprovalFollow(cardFollow,'card',true,viewerHandle,viewerState,()=>setCardFollow(null));
   // OWNER-DAY: a "Today" entry moves the camera to where it happened (your own camera, not follow/broadcast).
   useEffect(()=>onLookAtRequest(({x,z})=>{if(viewerHandle?.setManualNavigation)viewerHandle.setManualNavigation('orbit');else viewerHandle?.setCameraMode('manual');void import('./god-ui/camera.ts').then(m=>m.flyTo(x,0,z,{distance:28}));}),[viewerHandle]);
+  // #8151: God Mode's flights take your camera through the viewer, which turns the gaze with the eye
+  useEffect(()=>onFlyToRequest(({x,y,z,distance})=>viewerHandle?.flyToPoint?.([x,y,z],distance)??false),[viewerHandle]);
   const placePreview=useCallback((place:EdenTourPlace)=>viewerHandle?.locationPreview?.(place)??Promise.resolve(null),[viewerHandle]);
   const openNavigation = useCallback(() => setPanelOpen(false), []);
   const viewportInsets = useViewerInsets(frame, !advanced && panelOpen, `${advanced}:${navigationOpen}:${tab}:${selected}`);

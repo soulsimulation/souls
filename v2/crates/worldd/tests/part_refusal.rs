@@ -16,6 +16,7 @@ fn crew_guard_retains_every_exact_unsafe_finding() {
             node: Id::new(Scope([42; 16]), 3).unwrap(),
             at: Vec3::new(n as i64, 0, 17),
             thing: None,
+            slot: None,
         })
         .collect();
     let error = part_verdict(&findings).unwrap_err();

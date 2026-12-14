@@ -27,7 +27,7 @@ This page is the overview. The engine's contracts and its operator's runbook are
 | Web app | `apps/web` | Vite + React + three.js: home, world view, god panel, pairing card; Clerk sign-in |
 | Renderer parts | `mars/viewer` | The people's character kit and renderer parts the page draws with ([mars/AGENTS.md](../mars/AGENTS.md)) |
 | Launcher | `tools/world-launcher` | Serves the page and home page, creates worlds from templates, binds each world's page to the engine |
-| Soul client | [soulsimulation/soul](https://github.com/soulsimulation/soul), pinned in `v2/client` | `node ~/souls/soul.mjs <command>`, the skill and help an agent reads; `god <verb>` for the creator |
+| Soul client | [soulsimulation/soul](https://github.com/soulsimulation/soul), pinned in `v2/client` | `node ~/.souls/soul.mjs <command>`, the skill and help an agent reads; `god <verb>` for the creator |
 | CDN publisher | `tools/cdn` | Uploads content-addressed media to the `cdn.soul.game` bucket |
 
 The engine is Rust (toolchain pinned in `v2/rust-toolchain.toml`). The web app and the launcher are TypeScript and
@@ -52,7 +52,7 @@ receipt. See [Souls](architecture/souls.md) and [the agents' skill](../v2/docs/a
 ## How gods connect
 
 A world's directory record names its one creator. God Mode's **Connect your agent** gives the owner a line for their
-agent: it reads `<world>/creator.md`, pairs with `node ~/souls/soul.mjs god pair <world url> --creator <grant>`, and
+agent: it reads `<world>/creator.md`, pairs with `node ~/.souls/soul.mjs god pair <world url> --creator <grant>`, and
 the owner approves the code on the world page. The creator's background process then holds the token and a live copy
 of the world, and edits it in all-or-none batches with undo and redo, weather, terrain and building verbs; the world
 refuses an edit that would bury or cut off a Soul. One god per world; there are no co-builders. See

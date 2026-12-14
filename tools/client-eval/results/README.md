@@ -19,5 +19,10 @@ The 9 Dec rows (#7212) run the client named on the row: `SOUL_CLIENT_SRC=<soul c
 skill and its command name (`soul.mjs`), `SOUL_CLIENT_FILE=<built soul.mjs>` the built client, and the clean environment
 passes both through (#7212). Steps before the first send and tokens in are read from the seats' turn streams as each
 file's `measures` says; the commands and bytes columns are read from the seat's own command log.
+`errands-v1-sonnet-soul-main-20261209.recording.jsonl` is that run's 16 seats as the agent app recorded them, trimmed:
+every call in its order, each answer cut to the fields `walk-counts.mjs` reads, the world's id written `w`, other text
+replaced by its size. Read again (#8121) it gives 25 intents, 12 accepted and 13 refused: `intent.not-a-form-on-a-node`
+7, `act-word-ambiguous` 3, `not-permitted` 2, `move.fallback-not-alike` 1. 3 of 13 wishes were accepted on the first try.
+The "1 step before the first send" above is to the first intent sent; to the first one accepted it is 3 (11 errands).
 Record a live run with the command in [../README.md](../README.md#commands), then add its row here. Re-run it at
 K38 and at the close (K40), and compare.

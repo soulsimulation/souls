@@ -540,8 +540,8 @@ A PR's tier comes from the paths it changes, mapped in [process/PROOF-POLICY.yml
 `node tools/proof/tier.mjs` prints the tier of your diff, and a `tier:Tn` label can raise it. In short: T0 (docs,
 tools) needs lint; T1 (logic) focused tests and typecheck; T2 (visible behaviour) adds an uncut real-speed clip on a
 fake-mind world; T3 (Soul behaviour, navigation, engines) adds a scenario playtest, a reviewer pass and maintainer
-sign-off; T4 is the release head. "Done" means walked on the real URL with real input
-([agent lifecycle](process/agent-lifecycle.md)).
+sign-off; T4 is the release head. A task ends at merge; its capability is done when it has been walked on the real URL
+with real input ([agent lifecycle](process/agent-lifecycle.md)).
 
 ### Recording a proof clip on a GPU runner
 

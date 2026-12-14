@@ -25,14 +25,19 @@ const home = (process.env.CLAUDE_ENV_FILE && /export HOME='([^']+)'/.exec(readFi
 const counter = join(process.env.CLAUDE_ENV_FILE ? dirname(process.env.CLAUDE_ENV_FILE) : tmpdir(), `stand-in-${session}`);
 const turn = (existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0) + 1;
 writeFileSync(counter, String(turn));
+// the settings the chat was started with (#8238), as a dry run's record that the seat had its own
+const settings = argv.includes('--settings') ? argv[argv.indexOf('--settings') + 1] : null;
+if (settings) writeFileSync(`${counter}.settings.json`, JSON.stringify({ file: settings, settings: JSON.parse(existsSync(settings) ? readFileSync(settings, 'utf8') : settings) }, null, 1));
+// and the app's home and configuration folder: a seat's own, never the tester's (#8238)
+writeFileSync(`${counter}.home.json`, JSON.stringify({ HOME: process.env.HOME ?? null, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null }, null, 1));
 const usage = { input_tokens: 3, cache_creation_input_tokens: 500, cache_read_input_tokens: 20000, output_tokens: 40 };
 const events = [];
 const out = (e) => { events.push(e); if (!json) process.stdout.write(JSON.stringify(e) + '\n'); };
-const client = (words) => spawnSync(process.execPath, [join(home, 'souls/soul.mjs'), ...words], { encoding: 'utf8', cwd: home, env: { ...process.env, HOME: home }, timeout: 300_000 });
+const client = (words) => spawnSync(process.execPath, [join(home, '.souls/soul.mjs'), ...words], { encoding: 'utf8', cwd: home, env: { ...process.env, HOME: home }, timeout: 300_000 });
 let k = 0;
 const run = (words) => {
   k++;
-  out({ type: 'assistant', message: { id: `msg_${turn}_${k}`, content: [{ type: 'tool_use', id: `t${k}`, name: 'Bash', input: { command: `node ~/souls/soul.mjs ${words.map((w) => (/[\s"]/.test(w) ? `'${w}'` : w)).join(' ')}` } }], usage } });
+  out({ type: 'assistant', message: { id: `msg_${turn}_${k}`, content: [{ type: 'tool_use', id: `t${k}`, name: 'Bash', input: { command: `node ~/.souls/soul.mjs ${words.map((w) => (/[\s"]/.test(w) ? `'${w}'` : w)).join(' ')}` } }], usage } });
   const r = client(words);
   out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `t${k}`, content: String(r.stdout).slice(-400) }] } });
   return String(r.stdout).split('\n').filter((l) => l.startsWith('{')).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).at(-1) ?? null;

@@ -3,7 +3,8 @@
 //! - **The restart record** (`health/<world>.log`): one line per event, `<ms> start`, `<ms> ready` (the world said it
 //!   serves), `<ms> exit <what>` (a failure), `<ms> asleep` (the world went to sleep, exit 75: its next start is a
 //!   wake) or `<ms> stop` (any other planned stop, no failure). The launcher writes `start`, the unit's
-//!   `ExecStartPost` `ready` and its `ExecStopPost` the end. The last [`KEEP`] lines are kept.
+//!   `ExecStartPost` `ready` and its `ExecStopPost` the end. An operator letting a held world go writes `<ms> unheld`
+//!   (#8105). The last [`KEEP`] lines are kept.
 //! - **The health record** (`health/<world>.json`), judged from it at each event by [`judge`]: `running`, `starting`,
 //!   `restarting`, `asleep`, `stopped`, `held` (the launcher refused it for good, #7783: its last exit says why, and
 //!   no restart follows), or `restart-loop` for a world started [`LOOP_STARTS`] times in [`LOOP_WINDOW_MS`] that is
@@ -22,6 +23,11 @@ pub const LOOP_STARTS: usize = 5;
 pub const LOOP_WINDOW_MS: i64 = 5 * 60 * 1000;
 /// Lines of the restart record kept.
 pub const KEEP: usize = 200;
+/// Kills for memory within [`HOLD_WINDOW_MS`] after which a world is held, not started again (#8105).
+pub const HOLD_KILLS: usize = 3;
+pub const HOLD_WINDOW_MS: i64 = 30 * 60 * 1000;
+/// How the restart record begins the exit of a world held for memory: [`memory_hold`] finds it again after any restart.
+const HELD_FOR_MEMORY: &str = "held: oom-kill: ";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -33,6 +39,8 @@ pub enum Event {
     Asleep,
     /// Refused for good by the launcher (exit [`EXIT_HELD`], #7783): not restarted; the exit before it says why.
     Held,
+    /// An operator let a world held for memory go (#8105): kills before it no longer count.
+    Unheld,
 }
 
 /// What the health record says of one world.
@@ -83,7 +91,7 @@ pub fn judge(events: &[(i64, Event)], now: i64) -> Health {
     };
     let state = match last.map(|(_, e)| e) {
         Some(Event::Ready) => "running",
-        Some(Event::Stop) => "stopped",
+        Some(Event::Stop | Event::Unheld) => "stopped",
         Some(Event::Asleep) => "asleep",
         Some(Event::Held) => "held",
         _ if count >= LOOP_STARTS => "restart-loop",
@@ -97,6 +105,48 @@ pub fn judge(events: &[(i64, Event)], now: i64) -> Health {
         last_exit,
         next_try,
     }
+}
+
+/// Why the launcher holds a world for memory (#8105), from its restart record before this start, or `None`. A world whose
+/// last end is the [`HOLD_KILLS`]th `oom-kill` (systemd's own result for the unit) within [`HOLD_WINDOW_MS`] is held;
+/// one already held stays held, through a reboot or a release's restart, until [`Event::Unheld`]. No other exit counts.
+pub fn memory_hold(events: &[(i64, Event)]) -> Option<String> {
+    let from = events
+        .iter()
+        .rposition(|(_, e)| *e == Event::Unheld)
+        .map_or(0, |k| k + 1);
+    let events = &events[from..];
+    let exits = |begins: &'static str| {
+        events.iter().filter_map(move |(t, e)| match e {
+            Event::Exit(what) if what.starts_with(begins) => Some((*t, what)),
+            _ => None,
+        })
+    };
+    if let Some((_, what)) = exits(HELD_FOR_MEMORY).next_back() {
+        return what.strip_prefix("held: ").map(str::to_owned);
+    }
+    let Some((last, Event::Exit(what))) = events.last() else {
+        return None;
+    };
+    let kills = exits("oom-kill")
+        .filter(|(t, _)| last - t <= HOLD_WINDOW_MS)
+        .count();
+    (what.starts_with("oom-kill") && kills >= HOLD_KILLS).then(|| {
+        format!(
+            "oom-kill: killed for memory {HOLD_KILLS} times within {} min",
+            HOLD_WINDOW_MS / 60_000
+        )
+    })
+}
+
+/// Lets a world held for memory go (#8105): its next start runs it, and its kills are counted afresh. Whether it was
+/// held; a world that was not is left as it is.
+pub fn unhold(root: &Path, world: &str, now: i64) -> std::io::Result<bool> {
+    let held = memory_hold(&read(root, world)).is_some();
+    if held {
+        record(root, world, now, Event::Unheld)?;
+    }
+    Ok(held)
 }
 
 /// How a unit's main process ended, from what systemd hands `ExecStopPost`: `$SERVICE_RESULT`, `$EXIT_CODE` and
@@ -150,6 +200,7 @@ pub fn read(root: &Path, world: &str) -> Vec<(i64, Event)> {
                 ("stop", _) => Event::Stop,
                 ("asleep", _) => Event::Asleep,
                 ("held", _) => Event::Held,
+                ("unheld", _) => Event::Unheld,
                 ("exit", Some(what)) => Event::Exit(what.to_owned()),
                 _ => return None,
             };
@@ -172,6 +223,7 @@ pub fn record(root: &Path, world: &str, now: i64, event: Event) -> std::io::Resu
             Event::Stop => format!("{t} stop\n"),
             Event::Asleep => format!("{t} asleep\n"),
             Event::Held => format!("{t} held\n"),
+            Event::Unheld => format!("{t} unheld\n"),
             Event::Exit(what) => format!("{t} exit {}\n", what.replace('\n', " ")),
         };
         text.push_str(&line);
@@ -354,6 +406,123 @@ mod tests {
         assert_eq!(read(&root, "w").last(), Some(&(1_020, Event::Held)));
         let json = std::fs::read_to_string(record_path(&root, "w")).unwrap();
         assert!(json.contains("\"state\":\"held\""), "{json}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    const MIN: i64 = 60_000;
+
+    fn kill() -> Event {
+        ended("oom-kill", "killed", "KILL")
+    }
+
+    /// A run that served and ended with `end` at `at`.
+    fn run_ended(at: i64, end: Event) -> [(i64, Event); 3] {
+        [(at - 20, Event::Start), (at - 10, Event::Ready), (at, end)]
+    }
+
+    /// #8105: the third kill for memory within 30 minutes holds a world; kills further apart, and every other end, do
+    /// not, however many.
+    #[test]
+    fn three_kills_for_memory_in_thirty_minutes_hold_a_world() {
+        let ends = |ends: &[(i64, Event)]| -> Option<String> {
+            let events: Vec<_> = ends
+                .iter()
+                .flat_map(|(at, e)| run_ended(*at, e.clone()))
+                .collect();
+            memory_hold(&events)
+        };
+        let why = Some("oom-kill: killed for memory 3 times within 30 min".to_owned());
+        assert_eq!(ends(&[(MIN, kill()), (11 * MIN, kill())]), None);
+        assert_eq!(
+            ends(&[(MIN, kill()), (11 * MIN, kill()), (31 * MIN, kill())]),
+            why
+        );
+        // Seven kills, never three within 30 minutes.
+        let slow: Vec<_> = (1..8).map(|k| (k * 16 * MIN, kill())).collect();
+        assert_eq!(ends(&slow), None);
+        // A release's restarts, crashes, wedged clocks and a lost store never hold one, alone or beside two kills.
+        let others = [
+            ended("success", "killed", "TERM"),
+            ended("signal", "dumped", "SEGV"),
+            ended("exit-code", "exited", "86"),
+            ended("exit-code", "exited", "77"),
+            ended("timeout", "killed", "KILL"),
+            ended("watchdog", "dumped", "ABRT"),
+        ];
+        for other in &others {
+            let many: Vec<_> = (1..20).map(|k| (k * 1000, other.clone())).collect();
+            assert_eq!(ends(&many), None, "{other:?}");
+            assert_eq!(
+                ends(&[(1000, kill()), (2000, kill()), (3000, other.clone())]),
+                None,
+                "{other:?}"
+            );
+        }
+        // Two kills, a release's restart, a third kill: still three kills.
+        let restarted = ended("success", "killed", "TERM");
+        assert_eq!(
+            ends(&[
+                (1000, kill()),
+                (2000, kill()),
+                (3000, restarted.clone()),
+                (4000, kill())
+            ]),
+            why
+        );
+        // Kills a world served on from are not its last end: a release's restart after them starts it.
+        assert_eq!(
+            ends(&[
+                (1000, kill()),
+                (2000, kill()),
+                (3000, kill()),
+                (4000, restarted)
+            ]),
+            None
+        );
+    }
+
+    /// #8105: a held world stays held at every later start (a reboot's, a release's), however late and however often,
+    /// until `unhold`; its kills then count afresh. Another world's record is not touched.
+    #[test]
+    fn a_hold_for_memory_stays_until_an_operator_lets_the_world_go() {
+        let root =
+            std::env::temp_dir().join(format!("supervisor-memory-hold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (at, e) in run_ended(1000, kill()) {
+            record(&root, "other", at, e).unwrap();
+        }
+        let other = std::fs::read(log_path(&root, "other")).unwrap();
+        for k in 1..=HOLD_KILLS as i64 {
+            assert!(!unhold(&root, "w", k * 1000).unwrap(), "not held yet");
+            for (at, e) in run_ended(k * 1000, kill()) {
+                record(&root, "w", at, e).unwrap();
+            }
+        }
+        // Each later start is refused as the launcher refuses it, past the record's length and days on.
+        let mut t = 4000;
+        for _ in 0..=KEEP / 3 {
+            let why = memory_hold(&read(&root, "w")).expect("held");
+            record(&root, "w", t, Event::Start).unwrap();
+            record(&root, "w", t + 1, Event::Exit(format!("held: {why}"))).unwrap();
+            let h = record(&root, "w", t + 2, ended("exit-code", "exited", "76")).unwrap();
+            assert_eq!((h.state, h.next_try), ("held", None));
+            assert_eq!(
+                h.last_exit.as_deref(),
+                Some("held: oom-kill: killed for memory 3 times within 30 min")
+            );
+            t += 24 * 60 * MIN;
+        }
+        assert!(unhold(&root, "w", t).unwrap());
+        assert_eq!(read(&root, "w").last(), Some(&(t, Event::Unheld)));
+        assert_eq!(memory_hold(&read(&root, "w")), None);
+        for k in 1..=HOLD_KILLS as i64 {
+            assert_eq!(memory_hold(&read(&root, "w")), None, "{k}");
+            for (at, e) in run_ended(t + k * 1000, kill()) {
+                record(&root, "w", at, e).unwrap();
+            }
+        }
+        assert!(memory_hold(&read(&root, "w")).is_some(), "held again");
+        assert_eq!(std::fs::read(log_path(&root, "other")).unwrap(), other);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

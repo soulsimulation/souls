@@ -378,6 +378,7 @@ pub struct Assembly {
     pub slot_turns: BTreeMap<(String, u64), i64>,
     /// The part each crew holds in its slot, taken and committed (or waiting to be).
     pub held: BTreeMap<Id, Id>,
+    pub(crate) approaches: BTreeMap<Id, Admitted>,
     setting: BTreeMap<Id, Setting>,
     /// Seatings written at their track's end and waiting for their commit.
     committing: BTreeMap<Id, Setting>,
@@ -2297,6 +2298,19 @@ pub fn waits_at_commit(
     rest
 }
 
+/// Only the straight approach has been admitted. Feed names a geometric possibility only.
+pub(crate) enum Approach {
+    Straight(Vec3),
+    Feed(Vec3, Quat),
+}
+
+pub(crate) struct Admitted {
+    pub part: Id,
+    pub goal: (Id, u64),
+    pub joins: Vec<Id>,
+    pub approach: Approach,
+}
+
 impl Assembly {
     /// The same permitted final orientation for Put and its pre-seating body-cut query.
     pub(crate) fn seating_turn(
@@ -2342,6 +2356,7 @@ impl Assembly {
                 Audience::Everyone,
             ),
             held: BTreeMap::new(),
+            approaches: BTreeMap::new(),
             setting: BTreeMap::new(),
             committing: BTreeMap::new(),
             ready: Vec::new(),
@@ -2601,6 +2616,7 @@ impl Assembly {
         self.seating
             .take(tree, acts, mint, now, activity, part, taken.from, held)?;
         self.drain(tree, now, by, activity, Step::Taken, was);
+        self.approaches.remove(&activity);
         self.held.insert(activity, part);
         Ok(taken)
     }
@@ -2902,6 +2918,7 @@ impl Assembly {
             (Vec3::ZERO, Quat::IDENTITY),
         )?;
         self.drain(tree, now, by, activity, Step::Taken, was);
+        self.approaches.remove(&activity);
         self.held.insert(activity, part);
         Ok((at.pos, at.rot))
     }
@@ -3066,6 +3083,7 @@ impl Assembly {
         feed: Option<&Feed<Tree>>,
         around: &Around,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
+        self.approaches.remove(&activity);
         let part = *self
             .held
             .get(&activity)
@@ -3237,6 +3255,26 @@ impl Assembly {
             )
             .is_ok_and(|inside| !inside)
         };
+        // Preserve the same translation of the actual end feet that admitted_clear_from
+        // checked, including the sub-millimetre residuals omitted from the public hint.
+        let mut admit = |p: Vec3| {
+            if let (Some(slot), Some(members), Some(first)) = (
+                slot,
+                acts.members(activity),
+                judged.iter().find(|c| c.body == ends[0]),
+            ) && let Ok(front) = p.minus(from.0).and_then(|d| first.feet.plus(d))
+            {
+                self.approaches.insert(
+                    activity,
+                    Admitted {
+                        part,
+                        goal: (to, slot),
+                        joins: members.iter().map(|m| m.intent).collect(),
+                        approach: Approach::Straight(front),
+                    },
+                );
+            }
+        };
         let straight = match far_off {
             Some(r) => Err(r),
             None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
@@ -3262,6 +3300,7 @@ impl Assembly {
                                 (feed.clear)(&*tree, from, (p, from.1)).is_ok()
                             })
                     {
+                        admit(p);
                         r.detail = format!(
                             "{}; {ADMITTED_AT} x={} z={} mm",
                             r.detail,
@@ -3272,12 +3311,27 @@ impl Assembly {
                     }
                     // Where it would work comes first: a refusal's detail is cut short where it is long.
                     let whence = match fed_from(&*tree, end, from.0.y, feed) {
-                        Some((p, front)) => format!(
-                            "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
-                            p.x / 1000,
-                            p.z / 1000,
-                            if front { "front" } else { "back" }
-                        ),
+                        Some((p, front)) => {
+                            if let (Some(slot), Some(members)) = (slot, acts.members(activity))
+                                && crate::engine::steps::member_parent(tree, activity).is_some()
+                            {
+                                self.approaches.insert(
+                                    activity,
+                                    Admitted {
+                                        part,
+                                        goal: (to, slot),
+                                        joins: members.iter().map(|m| m.intent).collect(),
+                                        approach: Approach::Feed(p, end.1),
+                                    },
+                                );
+                            }
+                            format!(
+                                "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
+                                p.x / 1000,
+                                p.z / 1000,
+                                if front { "front" } else { "back" }
+                            )
+                        }
                         None => "no place beside it is clear to feed it from".to_owned(),
                     };
                     r.detail = format!(
@@ -3297,6 +3351,7 @@ impl Assembly {
                         feed.is_none_or(|f| (f.clear)(&*tree, from, (p, from.1)).is_ok())
                     })
                 {
+                    admit(p);
                     r.detail = format!(
                         "{}; {ADMITTED_AT} x={} z={} mm",
                         r.detail,
@@ -3354,9 +3409,10 @@ impl Assembly {
         }
         let mut joined = Vec::new();
         for other in joins {
-            s.mates(pk.as_str(), kind_of(tree, other)?.as_str())?;
+            let other_kind = kind_of(tree, other)?;
+            s.mates(pk.as_str(), other_kind.as_str())?;
             let ty = s
-                .joint_type()
+                .joint_type(pk.as_str(), other_kind.as_str())
                 .and_then(Name::new)
                 .ok_or_else(|| refusal("joint-undeclared", pk.as_str()))?;
             joined.push((ty, other));
@@ -3851,10 +3907,12 @@ impl Assembly {
     pub fn written(&mut self, activity: Id, step: Step, written: bool) {
         match (step, written) {
             (Step::Taken, false) => {
+                self.approaches.remove(&activity);
                 self.held.remove(&activity);
             }
             (Step::Seated, true) => {
                 self.committing.remove(&activity);
+                self.approaches.remove(&activity);
                 self.held.remove(&activity);
             }
             (Step::Seated, false) => {
@@ -3984,6 +4042,7 @@ impl Assembly {
 
     /// The crew's activity ended: whatever it held stays where it is.
     pub fn ended(&mut self, activity: Id) {
+        self.approaches.remove(&activity);
         self.held.remove(&activity);
         self.setting.remove(&activity);
         self.committing.remove(&activity);
@@ -4925,6 +4984,105 @@ mod tests {
         /// A holder's slot (a seat), and one whose point the holder does not state, so nothing says where it is.
         Slot,
         SeatOfNoPoint,
+    }
+
+    #[test]
+    fn restarted_beam_retained_pose_has_an_approach_without_obstacles() {
+        use replica::effects::{Body, Change, ChangeRec, Rest};
+        use sim::ground::{HUMAN_RADIUS, scene};
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/deck_beam.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let grips = grips::grips_of(&entry).unwrap();
+        let mut w = PutWorld::new();
+        let part = w.asm.held[&w.crew];
+        let set = ChangeRec {
+            change: Change::Set {
+                node: part,
+                field: scene::F_SOLIDS,
+                to: scene::solids_for_entry(&entry).unwrap().unwrap(),
+                by: None,
+            },
+            rest: Rest::new(),
+        };
+        w.asm
+            .seating
+            .write(
+                &mut w.tree,
+                w.now,
+                vec![(part, Audience::Everyone, Body::Changes(vec![set]))],
+            )
+            .unwrap();
+        let held = (
+            Vec3::ZERO,
+            Quat::new(757_678_209, 0, 760_818_793, 0).unwrap(),
+        );
+        let to = (
+            Vec3::new(64_428_000, 500_000, -24_000_000),
+            conj(held.1).unwrap(),
+        );
+        let clear = |at| {
+            !scene::cut_at(
+                &w.tree,
+                w.ground,
+                part,
+                Frame {
+                    node: w.ground,
+                    slot: None,
+                },
+                to.0,
+                Quat::IDENTITY,
+                HUMAN_RADIUS,
+                at,
+            )
+            .unwrap()
+        };
+        assert!(
+            !clear(Vec3::new(to.0.x, 0, to.0.z)),
+            "the final cut is live"
+        );
+        let body = |k: usize, x, z| Stood {
+            body: w.bodies[k],
+            feet: Vec3::new(x, 0, z),
+            reach: 2_060_000,
+        };
+        for (front, back, from) in [
+            (
+                body(0, 69_693_413, -23_206_696),
+                body(1, 69_700_000, -24_800_000),
+                (
+                    Vec3::new(69_696_706, 1_050_000, -24_003_348),
+                    Quat::new(757_678_210, 0, -760_818_793, 0).unwrap(),
+                ),
+            ),
+            (
+                body(0, 69_203_413, -23_206_325),
+                body(1, 69_267_117, -24_799_669),
+                (
+                    Vec3::new(69_235_265, 1_050_000, -24_002_997),
+                    Quat::new(743_926_663, 0, -774_270_382, 0).unwrap(),
+                ),
+            ),
+        ] {
+            let crew = Crew {
+                grips: &grips,
+                load: &load,
+                front,
+                back,
+                sides: &[],
+            };
+            let carriers = crew.carriers(held).unwrap();
+            assert_eq!(carriers.len(), 2);
+            out_of_reach(&carriers, from).expect("retained contacts remain reachable");
+            let open = |_, _, _| true;
+            admitted_from(&carriers, w.bodies, from, to, &open).expect("open approach");
+            admitted_clear_from(&carriers, w.bodies, from, to, &open, &clear, &|_| true)
+                .unwrap_or_else(|| {
+                    panic!("no approach around the actual seated cut from {from:?}")
+                });
+        }
     }
 
     impl PutWorld {

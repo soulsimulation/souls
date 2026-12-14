@@ -24,6 +24,7 @@ import { promisify } from 'node:util';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { defOf } from '../../entry/look.mjs';
+import { servedRun } from '../lib/served-run.mjs';
 import { CASES } from './cases.mjs';
 
 const exec = promisify(execFile);
@@ -97,18 +98,18 @@ export function metresTo(look, id) {
 
 /** One seat: a fresh home running the exact client the world serves, paired through the ordinary flow and approved
  *  by a test person. Every command and its answer goes to the report. */
-async function pairSeat({ world, page, dir, client, name, index, record }) {
+async function pairSeat({ run, world, page, dir, client, name, index, record }) {
   const folder = join(dir, 'people', String(index));
   mkdirSync(folder, { recursive: true });
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' };
-  const seat = { name, body: null, cli: async (...words) => {
+  const seat = { name, body: null, cli: run.seat(env.SOULS_HOME, async (...words) => {
     const at = Date.now(), r = await exec(process.execPath, [client, ...words], { cwd: folder, env, timeout: 120_000, maxBuffer: 8_000_000 });
     let answer = null;
     for (const line of r.stdout.trim().split('\n').reverse()) { try { answer = JSON.parse(line); break; } catch { /* pair prints its link first */ } }
     assert(answer, `${name} ${words[0]}: no JSON answer`);
     record({ person: name, words, ms: Date.now() - at, answer });
     return answer;
-  } };
+  }) };
   const pairing = await seat.cli('pair', page, '--name', name);
   assert.equal(pairing.step, 'approve', `${name}: owner approval requested`);
   const res = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -117,7 +118,7 @@ async function pairSeat({ world, page, dir, client, name, index, record }) {
   await seat.cli('start');
   for (let until = Date.now() + 60_000; Date.now() < until; await sleep(250)) {
     const s = await seat.cli('status');
-    if (s.connected && !s.syncing && s.body) { seat.body = s.body; return seat; }
+    if (s.connected && !s.syncing && s.body) { seat.body = s.body; seat.soul = s.soul; return seat; }
   }
   throw new Error(`${name}: the paired Soul did not arrive`);
 }
@@ -170,15 +171,17 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
   const { template, facts } = await writeScene(c, join(dir, 'scene'));
   const { startOldPage } = await import('../arena/new-engine/old-page.mjs');
   let running = null, camera = null;
-  const seats = [];
+  const seats = [], run = servedRun({ log });  // #8220: every client and the world end with the run, however it ends
   try {
     assert(bodies || !c.people.some((p) => p.body), 'a case whose people wear presets needs --bodies <catalogue>');
-    running = await startOldPage({ template, facts, dir: join(dir, 'page'), bodies, log });
+    const starting = startOldPage({ template, facts, dir: join(dir, 'page'), bodies, log, signal: run.signal });
+    run.onStop(() => starting.then((w) => w.stop(), () => {}));  // a start that fails has stopped what it started
+    running = await starting;
     const config = await fetch(running.page + 'v1/config').then((r) => r.json());
     const served = Buffer.from(await fetch(running.page + 'eden.mjs').then((r) => r.arrayBuffer()));
     assert.equal(createHash('sha256').update(served).digest('hex'), config.soulClient.sha256, 'the served client is the one the world names');
     const client = join(dir, 'served-client.mjs'); writeFileSync(client, served);
-    for (const [i, s] of c.people.entries()) seats.push(await pairSeat({ world: running.world, page: running.page, dir, client, name: s.name, index: i, record }));
+    for (const [i, s] of c.people.entries()) seats.push(await pairSeat({ run, world: running.world, page: running.page, dir, client, name: s.name, index: i, record }));
     // by name and kind, as the conference rehearsal finds its lectern: a name alone can match a place of the thing too
     const kind = JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8')).kind;
     const named = (await seats[0].cli('find', c.thing.name)).found ?? [], found = named.filter((n) => n.name === c.thing.name && n.kind === kind);
@@ -255,7 +258,9 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     // each reads the end in its own `events` and holds no place.
     if (c.endsAfterMs) {
       const { pairCreator } = await import('../rack-bay/rack-bay.mjs');
-      const god = await pairCreator({ world: running.world, worldDir: running.world.dir, dir });
+      let god = null;
+      run.home(join(dir, 'creator/.souls'), () => god?.quit());
+      god = await run.starting(pairCreator({ world: running.world, worldDir: running.world.dir, dir }));
       let ground = null;
       for (let i = 0; i < 40 && !ground; i++) {
         ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id ?? null;
@@ -323,6 +328,20 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
             if (row.floor === t.floor || Date.now() > until) break;
           }
           assert.equal(row.floor, t.floor, `after ${t.person}'s turn, ${observer.name} reads who has the floor`);
+        }
+        // #8132: what the thing says after the turn, read by the observer's own `inspect`: its fields (`state`), and
+        // who holds each named link (`linked`, people by name: a link from a Soul ends at that Soul, `s_<id>` in status)
+        if (t.inspect) {
+          const soulOf = (name) => String(at(name).soul ?? '').replace(/^s_/, '');
+          const holds = (seen) => Object.entries(t.inspect.state ?? {}).every(([f, v]) => seen?.state?.[f] === v)
+            && Object.entries(t.inspect.linked ?? {}).every(([l, names]) => JSON.stringify((seen?.linked?.[l] ?? []).map((e) => e.id)) === JSON.stringify(names.map(soulOf)));
+          let seen = null;
+          for (const until = Date.now() + 5000; ; await sleep(250)) {
+            seen = await observer.cli('inspect', id);
+            if (holds(seen) || Date.now() > until) break;
+          }
+          row.inspect = { state: seen?.state ?? null, linked: seen?.linked ?? null };
+          assert(holds(seen), `after ${t.person}'s turn, ${observer.name}'s inspect reads ${JSON.stringify(t.inspect)}: ${JSON.stringify(row.inspect)}`);
         }
         report.turns.push(row); save();
         log(`${t.person}: ${t.silent ? 'stops answering' : t.back ? 'answers again' : t.words.join(' ')}${t.floor ? ` -> floor: ${row.floor}` : ''}`);
@@ -393,8 +412,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
   } catch (error) { report.failure = String(error.stack ?? error); save(); throw error; }
   finally {
     if (camera) { report.take = await camera.stop().catch((e) => String(e)); save(); }
-    await Promise.allSettled(seats.map((s) => s.cli('quit')));
-    if (running) await running.stop();
+    await run.stop();
     report.stopped = true; save();
   }
 }

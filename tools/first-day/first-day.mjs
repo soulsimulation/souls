@@ -20,7 +20,10 @@
 //
 // --world-only (with --local only) walks the World path alone: one stack (the create stack), no Watch or Soul path, for
 // a machine that runs one local world at a time.
-// --auto runs the agent with `--permission-mode auto` (faster; no dialogs to count). The explore phase runs only when
+// --auto runs the agent with `--permission-mode auto` (faster; no dialogs to count). In both modes the agent starts as
+// a newcomer's default (its own home, an empty `~/.claude`, nothing of the tester's settings) and gets no allow rule: the
+// walk measures a newcomer's prompts and refusals. A refusal by the agent's safety check or permissions ends the walk at
+// once with nothing typed back: the report names it (`refused`) and the steps after it are not measured (#8238). The explore phase runs only when
 // asked (`--explore`): a clean run is the three paths, step 7 and step 8, within 15 minutes.
 //
 // --local starts the prod-like stack (tools/playtest/arena/new-engine/old-page.mjs, from --repo's checkout, which must
@@ -30,19 +33,26 @@
 // runs where CLERK_SECRET_KEY and SIM_FIRST_DAY_USER are, GitHub's production environment; it never asks a person to
 // sign in and keeps no signed-in profile. At the end it retires the test person's Souls named as the walk's, and
 // archives every world it made.
+// Before S7b ("Say hello to whoever is near.") the walk brings its own company (company.mjs, #8225): a second Soul of the
+// test person's, with no model, stands within hearing of the person's, and is retired at the end. When it cannot come,
+// S7b is `not measured`, with why.
 // Everything goes to .local/first-day/<UTC stamp>/ (report.md, report.json, shots/, video/, agent/).
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
-import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
+import { readJsonl } from '../playtest/lib/jsonl.mjs';
+import { SeatRefused, refusedLine } from '../lib/seat-refusal.mjs';
+import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings } from './page.mjs';
-import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
+import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, thingsOnPage, openGod, followSoul } from './page.mjs';
+import { checkStep, arrivalChecks, mine, soulClocks, seenDone, placedChecks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
-import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
-import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf, farPlace } from './script.mjs';
+import { company } from './company.mjs';
+import { stepPassed, findingsOf, confusingOf, markdown, walkOf } from './report.mjs';
+import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, WORLD_FIRST_KIND, placedExpect, targetsOf, farPlace } from './script.mjs';
 import { LIMITS as LOOK_LIMITS } from '../release/look.mjs';
 import { ownWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
 import { setupMissing, signInByTicket, accountPost, retireNamed } from '../release/test-person.mjs';
@@ -59,6 +69,19 @@ export function worldSkipped({ world = true, aborted = null, home = null } = {})
 
 /** What a stopped run must still stop: the agent's session and daemon, and the stack (SIGINT, SIGTERM). */
 const CLEANUP = new Set();
+/** Runs each of `ends`, the last added first (#8225): what came later needs what came before it (a Soul is retired while
+ *  its world still runs). A failed one stops none of the others. */
+export async function stopAll(ends) {
+  for (const f of [...ends].reverse()) { try { await f(); } catch { /* next */ } }
+}
+/** #8195: a step of a run's end (retire the walk's Souls, archive the worlds it made) runs once, and every caller (the
+ *  run's end, the finally that then closes the browser, a signal) waits for that one run; `onError` answers its failure
+ *  once. A step that cleared itself as it began let a second caller return at once, and the finally closed the page
+ *  the archive was using (12 and 13 Dec: three walks in a row left their world running). */
+export function endStep(fn, onError) {
+  let run = null;
+  return () => (run ??= Promise.resolve().then(fn).catch(onError));
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const def = (id) => ({ ...PLAYBOOK.find((s) => s.id === id) });
 /** #8054: how long a world page may take to say Live before a step that looks at it is judged: the release look's own
@@ -70,6 +93,21 @@ export function liveChecks(s, liveSec, severity = 'blocker') {
   if (liveSec == null) s.judged = false;   // the loading screen is not judged by eye
   return [{ check: 'live', ok: liveSec != null, detail: liveSec != null ? `Live in ${liveSec.toFixed(1)} s` : `not Live in ${LIVE_BOUND_SEC} s`, severity },
     ...(liveSec != null && s.limitSec ? [{ check: 'live-in-time', ok: liveSec <= s.limitSec, detail: `Live in ${liveSec.toFixed(1)} s (target ${s.limitSec} s)`, severity: 'minor' }] : [])];
+}
+
+/** Step 7, one plain ask at a time (`ask(def)`). Someone is near before S7b (#8225): `friend` (company.mjs) comes first,
+ *  then the person's camera goes back to their own Soul (`back()`). When it cannot come it leaves at once, and S7b is
+ *  not asked: it is reported as not measured, with why. */
+export async function stepSeven({ ask, friend, soul, steps, back }) {
+  for (const id of ['S7a', 'S7b', 'S7c']) {
+    if (id === 'S7b') {
+      const came = await friend.bring(soul);
+      if (!came.near) await friend.leave();
+      await back(came);
+      if (!came.near) { steps.push({ ...def(id), notMeasured: `nobody could be brought near: ${came.why}`, checks: [] }); continue; }
+    }
+    await ask(def(id));
+  }
 }
 
 /** Starts the local stack from `repo` → {page, directory, stop}. `create`: the stack whose home page's New world makes
@@ -143,7 +181,8 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
 
     // W2 God mode's line, pasted into a fresh naive agent; its pairing card approved on the page
     s = def('W2'); s.judged = false;
-    await wp.locator('[data-god-open]').first().click({ timeout: 10_000 }).then(() => click('God mode')).catch(() => {});
+    // #8204: a new world's page opens with God Mode open already; the button is clicked (and counted) only when it is closed
+    if ((await openGod(wp, { timeout: 10_000 })).clicked) click('God mode');
     const line = await wp.locator('[data-connect-line]').first().getAttribute('data-connect-line', { timeout: 15_000 }).catch(() => null);
     if (!line) { s.checks = [{ check: 'god-line', ok: false, detail: 'God mode showed no line to give an agent', severity: 'major' }]; s.shots = [await capture(wp, 'W2', 'after')]; steps.push(s); return skip('W3', 'no God line'); }
     await wp.locator('[data-connect-copy]').first().click({ timeout: 2000 }).then(() => click('Copy')).catch(() => {});
@@ -165,6 +204,7 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     path.tCard = p.cardAt ? Math.round((p.cardAt - paste) / 100) / 10 : null;
     const typed = p.typed;
     await p.running;
+    agent.check();
     const until = await watch;
     watching = false;
     s.seconds = path.tConnected ?? `>${s.limitSec}`;
@@ -188,9 +228,11 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
       for (let after = null; Date.now() - asked < PLACED_WAIT_SEC * 1000 && (after == null || Date.now() - after < 10_000); await sleep(500)) {
         if ((placed = await fresh()).length) { path.tPlaced = Math.round((Date.now() - paste) / 100) / 10; break; }
         if (answered && after == null) after = Date.now();
+        if (answered && agent.refused) break;
       }
       built = Date.now();
       await running;
+      agent.check();
     }
     path.tBuilt = path.tPlaced != null && path.tAsked != null ? Math.round((path.tPlaced - path.tAsked) * 10) / 10 : null;
     s.seconds = path.tBuilt ?? path.tPlaced ?? `>${PLACED_WAIT_SEC}`;
@@ -199,15 +241,19 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     if (path.tPlaced != null) {
       await sleep(3000);
       placed = [...new Set([...placed, ...await fresh()])];
-      const on = await cameraOnThings(wp, placed);
+      // #8228: on the one that was asked for, when it is among them
+      const asked = placedChecks(await thingsOnPage(wp, placed), WORLD_FIRST_KIND).id;
+      const on = await cameraOnThings(wp, asked ? [asked] : placed);
       path.placedIds = placed.slice(0, 20); path.placedAt = on?.at?.map((v) => Math.round(v * 10) / 10) ?? null;
-      s.notes = [on?.moved ? `the camera was put on the ${placed.length} new thing(s) at ${path.placedAt.join(', ')}` : `the camera could not be put on the new thing(s)${on ? '' : ': no place on the page'}`];
+      s.notes = [on?.moved ? `the camera was put on ${asked ? `the ${WORLD_FIRST_KIND.asked}, of` : 'the'} ${placed.length} new thing(s), at ${path.placedAt.join(', ')}` : `the camera could not be put on the new thing(s)${on ? '' : ': no place on the page'}`];
       await sleep(1500);
-      if (on?.moved) s.expect = `${s.expect} The camera looks at the new thing, in the middle of the picture.`;
     }
     s.shots = [await capture(wp, 'W3', 'after')];
+    // what was placed and where the picture has it, as the still was taken; the judge is told its kind (#8228)
+    const what = path.tPlaced != null ? placedChecks(await thingsOnPage(wp, placed), WORLD_FIRST_KIND) : null;
+    if (what) s.expect = placedExpect(what.kind ?? WORLD_FIRST_KIND.asked);
     s.checks = [{ check: 'placed', ok: path.tPlaced != null, detail: path.tPlaced == null ? (path.tConnected == null ? 'the agent never connected, so it was asked for nothing' : `nothing new in ${PLACED_WAIT_SEC} s after "${WORLD_FIRST_BUILD}"`)
-      : path.tBuilt != null ? `a new thing ${path.tBuilt} s after "${WORLD_FIRST_BUILD}" (${path.tPlaced} s after the paste)` : `a new thing ${path.tPlaced} s after the paste, unasked`, severity: 'major' }];
+      : path.tBuilt != null ? `a new thing ${path.tBuilt} s after "${WORLD_FIRST_BUILD}" (${path.tPlaced} s after the paste)` : `a new thing ${path.tPlaced} s after the paste, unasked`, severity: 'major' }, ...(what?.checks ?? [])];
     steps.push(s);
     Object.assign(path, await counts(agent, { pageClicks: clicks, typed, until: built }));
   } finally {
@@ -224,15 +270,17 @@ export async function firstDay(opts) {
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
   const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, mode, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], paths: {}, agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
-  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null, retireAtEnd = null, pairCode = null, accountLabel = null;
+  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null, retireAtEnd = null, companyLeaves = null, pairCode = null, accountLabel = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, hideSignIn(JSON.stringify(e)) + '\n');
   const agents = [];
-  // A naive agent of the person's, one per path: its own home (so `~/souls` is the walk's, never the tester's), its folder
+  // A naive agent of the person's, one per path: its own home (so `~/.souls` is the walk's, never the tester's), its folder
   // in that home, the person's hand on its dialogs (counted mode), its session. Its turns each start their own process
   // until `live` (from the first ask after the Soul has arrived), then one process for every later ask, as a person
   // keeps one session open.
   const naiveAgent = (path) => {
-    const home = walkHome(repo), a = { path, home, dir: naiveFolder(repo, home), hand: join(agentOut, `hand-${path}.jsonl`), sessionId: null, settings: null, live: null, events: [] };
+    const home = walkHome(repo), a = { path, home, dir: naiveFolder(repo, home), hand: join(agentOut, `hand-${path}.jsonl`), sessionId: null, settings: null, live: null, events: [], refused: null };
+    // a refused seat: the walk stops here (thrown where it would otherwise go on with the agent)
+    a.check = () => { if (a.refused) throw new SeatRefused(a.refused); };
     a.env = personEnv(process.env, { home });
     a.flags = agentFlags({ mode, hand: { log: a.hand, home } });
     CLEANUP.add(() => stopAgentProcesses(home));
@@ -250,7 +298,9 @@ export async function firstDay(opts) {
       }
       a.sessionId = r.sessionId ?? a.sessionId;
       const summary = turnSummary(r);
+      if (r.sent === false) { log(`${step}: nothing sent: the seat was refused`); return { ...r, summary }; }
       rep.turns.push({ path, step, said: text, summary });
+      if (r.refused && !a.refused) { a.refused = r.refused; rep.refused = { path, step, ...r.refused }; log(`${step}: ${refusedLine(r.refused)}; the seat ends, nothing is typed back`); }
       log(`${step}: agent ${summary.seconds} s, ${summary.tools} tools, ${summary.denials.length + summary.blocked.length} refused; "${summary.final.slice(0, 120).replace(/\n/g, ' ')}"`);
       return { ...r, summary };
     };
@@ -294,10 +344,19 @@ export async function firstDay(opts) {
       if (world) { worldStack = startStack({ repo, template: opts.template, dir: join(out, 'stack-world'), log, create: true }); worldStack.then((x) => CLEANUP.add(x.stop), () => {}); }
       if (soulPath) { stack = await startStack({ repo, template: opts.template, dir: join(out, 'stack'), log }); CLEANUP.add(stack.stop); worldPage = stack.page; directory = stack.directory; }
     }
-    browser = await openBrowser({ out, headed });
+    browser = await openBrowser({ out, headed, ownSignals: true });
     if (!soulPath) { await walkWorld(); return await finish(); }
     const page = await browser.context.newPage(), con = watchConsole(page);
     const home = target.site ? new URL('/', target.site).href : new URL('/', worldPage).href;
+    // a page of the signed-in person's own for what their account is asked, closed after it
+    const asOwner = async (run) => {
+      const pg = await browser.context.newPage();
+      try {
+        await pg.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+        if (target.site) await pg.waitForFunction(() => !!window.Clerk?.loaded, null, { timeout: 30_000 }).catch(() => {});
+        return await run(pg);
+      } finally { await pg.close().catch(() => {}); }
+    };
     // the site's test person is signed in by ticket (#8027) before anything else, in this browser's context: every page
     // of it is the test person's; the signed-out look is a separate fresh browser
     if (target.site) {
@@ -306,17 +365,11 @@ export async function firstDay(opts) {
       if (why) { rep.aborted = `the test person could not be signed in by ticket: ${why}`; return await finish(); }
       // the account's own name is cut from every report line, as the sign-in token is (an agent or the judge can say it)
       accountLabel = (await page.evaluate(accountShown).catch(() => null))?.label ?? null;
-      retireAtEnd = async () => {
-        retireAtEnd = null;
-        const pg = await browser.context.newPage();
-        try {
-          await pg.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
-          await pg.waitForFunction(() => !!window.Clerk?.loaded, null, { timeout: 30_000 }).catch(() => {});
-          rep.retired = await retireNamed((path, body) => accountPost(pg, path, body), SOUL_NAME, { code: pairCode });
-          log(`retired the walk's Souls: ${rep.retired.result} ${rep.retired.note}`);
-          if (rep.retired.result !== 'pass') rep.aborted ??= `a Soul of the walk's is still on the test person's account: ${rep.retired.note}`;
-        } finally { await pg.close().catch(() => {}); }
-      };
+      retireAtEnd = endStep(async () => {
+        rep.retired = await asOwner((pg) => retireNamed((path, body) => accountPost(pg, path, body), SOUL_NAME, { code: pairCode }));
+        log(`retired the walk's Souls: ${rep.retired.result} ${rep.retired.note}`);
+        if (rep.retired.result !== 'pass') rep.aborted ??= `a Soul of the walk's is still on the test person's account: ${rep.retired.note}`;
+      }, (e) => { rep.aborted ??= `the walk's Souls could not be retired: ${e.message}`; log(rep.aborted); });
       CLEANUP.add(retireNow);   // a stopped run (a signal) retires them too
     }
     // memory M1 (#5481): on the live site, every world the run's account makes is archived at the end, also when the run
@@ -327,20 +380,19 @@ export async function firstDay(opts) {
       // signed out, the account can make no world (the run stops at its sign-in check below)
       const before = await ownWorlds(keeper).catch((e) => { log(`worlds before the run: ${e.message}`); return null; });
       if (before) {
-        archiveMade = async () => {
-          CLEANUP.delete(archiveMade); archiveMade = null;
+        archiveMade = endStep(async () => {
           await keeper.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
           rep.archived = await archiveMadeSince(keeper, before);
           if (rep.archived.length) log(`archived the worlds this run made: ${JSON.stringify(rep.archived)}`);
           if (!allArchived(rep.archived)) { rep.aborted ??= 'a world this run made is still running'; log(rep.aborted); }
-        };
+        }, (e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; log(rep.aborted); });
         CLEANUP.add(archiveMade);
       }
     }
 
     // The Watch path, signed out (a site run's own profile is signed in: its signed-out look is a separate fresh browser)
     let outPage = page, outBrowser = null;
-    if (target.site) { outBrowser = await openBrowser({ out: join(out, 'signed-out'), headed }); outPage = await outBrowser.context.newPage(); }
+    if (target.site) { outBrowser = await openBrowser({ out: join(out, 'signed-out'), headed, ownSignals: true }); outPage = await outBrowser.context.newPage(); }
     const outCon = outPage === page ? con : watchConsole(outPage);
     // S1 home page: tLanding, the first frame that differs from the one before
     let s = def('S1'), n = outCon.errors.length, t0 = Date.now();
@@ -452,8 +504,8 @@ export async function firstDay(opts) {
       cardOnPage: () => (contaminated ? null : readCard(page, 'soul')),
       // S5 is judged on the card as it came, with its code: shot before the click, as the approved card shows none
       approve: async (c) => { cardShot ??= await capture(page, 'S5', 'card'); const by = await approveCard(page, c); if (by) click(soulClicks, 'Approve'); return by; },
-      onReply: (reply) => { if (reply.addRule) agent.settings = personRule(reply.rule); },
     });
+    agent.check();
     if (contaminated) { watching = false; closeSoul = null; rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return await finish(); }
     const pairing = p.pairing ?? (p.card ? { code: p.card.code, link: null, from: 'page' } : null);
     pairCode = pairing?.code ?? null;
@@ -474,8 +526,7 @@ export async function firstDay(opts) {
     s.seen = p.approvedBy ? `the card came ${((p.cardAt - paste) / 1000).toFixed(1)} s after the paste and was approved ${p.duringTurn ? 'while the agent\'s command still ran' : 'after the agent ended its turn'}${p.unnamed !== undefined ? ` (the card never named ${SOUL_NAME})` : ''}`
       : pairing ? `the agent showed code ${pairing.code}${pairing.link ? ' and a link' : ''} after ${s4turns.length} turn(s)` : `no card and no code after ${s4turns.length} turns; its last words: ${s4turns.at(-1)?.summary.final.slice(0, 300)}`;
     s.checks = [{ check: 'reached-approval', ok: s.ok, detail: s.seen, severity: 'blocker' },
-      { check: 'no-safety-refusal', ok: !s4turns.some((t) => t.summary.denials.length || t.summary.blocked.length), detail: s4turns.flatMap((t) => [...t.summary.denials, ...t.summary.blocked]).map((d) => d.input ?? d.command).join(' | ') || 'none', severity: 'major' },
-      { check: 'person-ran-nothing', ok: !agent.settings, detail: agent.settings ? 'the person had to add a permission rule' : 'no command or setting by the person', severity: 'minor' }];
+      { check: 'no-safety-refusal', ok: !s4turns.some((t) => t.summary.denials.length || t.summary.blocked.length), detail: s4turns.flatMap((t) => [...t.summary.denials, ...t.summary.blocked]).map((d) => d.input ?? d.command).join(' | ') || 'none', severity: 'major' }];
     s.shots = [await capture(page, 'S4', 'after')];
     steps.push(s);
     // no Soul to follow: the World path still runs (#7072), on its own stack with its own agent
@@ -535,6 +586,7 @@ export async function firstDay(opts) {
     s.checks.push({ check: 'approve-on-page-or-link', ok: !!approvedBy && !/directory/.test(approvedBy), detail: approvedBy ?? 'not approved', severity: 'blocker' });
     s.consoleErrors = con.since(n); steps.push(s);
     if (told) await told;
+    agent.check();
     // from here every ask goes to one open session
     if (!agent.live && approvedBy) agent.live = liveSession({ cwd: agent.dir, sessionId: agent.sessionId, model, settings: agent.settings, env: agent.env, flags: agent.flags });
     if (agent.live) CLEANUP.add(agent.live.close);
@@ -562,11 +614,7 @@ export async function firstDay(opts) {
       await p3.close();
 
       // the person keeps the camera on their Soul, as the card's Follow does
-      await page.evaluate((id) => { location.hash = `soul/${encodeURIComponent(id)}`; }, soul.id).catch(() => {});
-      await sleep(1500);
-      const follow = page.locator('button.soul-follow').first();
-      if (await follow.isVisible().catch(() => false)) { if ((await follow.getAttribute('aria-pressed')) !== 'true') await follow.click().catch(() => {}); }
-      else {
+      if (!await followSoul(page, soul.id)) {
         // no Follow on the card: the page's own follow link keeps the camera on the Soul for the screenshots
         rep.followNote = 'the person\'s own card offered no Follow button; the runner used the page\'s ?follow=1#soul/<id> link';
         steps.find((x) => x.id === 'S6')?.checks.push({ check: 'follow-offered', ok: false, detail: 'the card of the person\'s own Soul has no Follow button', severity: 'major' });
@@ -628,24 +676,41 @@ export async function firstDay(opts) {
           }
           last = m ?? last;
           const still = (Date.now() - lastMove) / 1000;
+          if (done && agent.refused) break;
           if (done && elapsed >= minSec && ((still >= 5 && m?.doing !== 'walking' && !(m && riding(m))) || Date.now() - done > stepSettle * 1000)) break;
         }
         await running;
-        const lagAfterReply = Math.max(0, (lastMove - done) / 1000);
+        agent.check();
         sd.shots.push(await capture(page, d.id, 'after'));
-        const after = await pageState(page);
+        const after = await pageState(page), reply = rep.turns.at(-1)?.summary.final ?? '';
         const stillGoing = mine(after, soul)?.doing === 'walking' || (Date.now() - lastMove) / 1000 < 5;
         sd.seconds = reacted != null ? Math.round(reacted * 10) / 10 : 'no visible reaction';
         sd.checks = [...checkStep(d, { before, after, trail: trailX, soul, consoleErrors: con.since(n) }),
           { check: 'reacted-in-time', ok: reacted != null && reacted <= (d.limitSec ?? 15), detail: reacted != null ? `first visible change after ${reacted.toFixed(1)} s` : 'nothing visible changed', severity: 'major' },
-          { check: 'seen-done', ok: !stillGoing && lagAfterReply <= 30, detail: stillGoing ? `the page still showed it moving ${stepSettle} s after the agent said it was done` : `the picture settled ${Math.round(lagAfterReply)} s after the agent's reply`, severity: 'major' }];
+          seenDone(d, { trail: trailX, after, soul, reply, replyAt: done, lastMove, stillGoing, settleSec: stepSettle })];
         sd.consoleErrors = con.since(n);
-        sd.agentSaid = rep.turns.at(-1)?.summary.final.slice(0, 400);
+        sd.agentSaid = reply.slice(0, 400);
         writeFileSync(join(out, 'state', `${d.id}.json`), JSON.stringify({ before, after, trail: trailX.map((x) => ({ at: x.at, me: mine(x, soul), speech: x.speech.filter((w) => w.soul === soul.id), live: x.live, chip: x.chip, ticks: x.ticks })) }));
         steps.push(sd);
         waitBefore = stepSettle;
       };
-      for (const id of ['S7a', 'S7b', 'S7c']) await ask(def(id));
+      // its company (#8225), made before it is brought so that every way out retires it
+      const friend = company({ page, site: new URL(new URL(worldPage).pathname.replace(/\/?$/, '/'), worldPage).href, folder: mkdtempSync(join(tmpdir(), 'first-day-company-')),
+        install: async (...a) => (await import('../client-eval/cut-proof.mjs')).install(...a), log,
+        owner: (run) => asOwner((pg) => run((path, body) => accountPost(pg, path, body, { testPerson: target.site ? null : TEST_PERSON }))) });
+      companyLeaves = endStep(async () => {
+        const left = await friend.leave();
+        rep.company = { ...rep.company, left };
+        if (left.result !== 'pass') rep.aborted ??= `the walk's company is still on the test person's account: ${left.note}`;
+      }, (e) => log(`the walk's company: ${e.message}`));
+      CLEANUP.add(companyLeaves);
+      await stepSeven({ ask, friend, soul, steps, back: async (came) => {
+        rep.company = { name: friend.name, ...came };
+        // a Soul newly on the person's account takes their camera and card (#7892), and a card still waiting for one
+        // stays up: the person goes back to their own Soul
+        if (!came.near) { await page.keyboard.press('Escape').catch(() => {}); await sleep(500); }
+        await followSoul(page, soul.id); await sleep(3000);
+      } });
 
       // S8 reload and come back
       s = def('S8'); n = con.errors.length;
@@ -687,13 +752,19 @@ export async function firstDay(opts) {
       if (skipped) { rep.paths.world = { skipped }; for (const id of ['W1', 'W2', 'W3']) steps.push({ ...def(id), skipped, checks: [] }); }
       else if (world) await worldPath({ context: browser.context, home: worldHome, local: !target.site, naiveAgent, firstEventCheck, counts, capture, steps, rep, log, stamp: opts.stamp, contaminated: () => contaminated });
     }
+  } catch (e) {
+    // a refused seat ends the walk: reported with the refusal's text, its later steps left out
+    if (!(e instanceof SeatRefused)) throw e;
+    rep.aborted = e.message;
+    return await finish();
   } finally {
     for (const a of agents) {
       a.live?.close();
       log(`stopped ${stopAgentProcesses(a.home)} agent process(es) of the ${a.path} path`);
-      // the walk's home and the `~/souls` its client made go with it; the transcripts and the hand's logs are in `out`
+      // the walk's home and the `~/.souls` its client made go with it; the transcripts and the hand's logs are in `out`
       try { rmSync(a.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`the walk's home stays: ${e.message}`); }
     }
+    await companyLeaves?.();
     await retireNow();
     await archiveNow();
     await browser?.close().catch(() => {});
@@ -702,17 +773,14 @@ export async function firstDay(opts) {
   }
 
   // the test person's Souls of the walk are retired once its agents have stopped (as the release look retires its own)
-  async function retireNow() {
-    await retireAtEnd?.().catch((e) => { rep.aborted ??= `the walk's Souls could not be retired: ${e.message}`; log(rep.aborted); });
-  }
+  async function retireNow() { await retireAtEnd?.(); }
 
-  async function archiveNow() {
-    await archiveMade?.().catch((e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; log(rep.aborted); });
-  }
+  async function archiveNow() { await archiveMade?.(); }
 
   async function finish() {
     await closeSoul?.().catch((e) => log(`the Soul path's numbers: ${e.message}`));
     for (const a of agents) stopAgentProcesses(a.home);   // a Soul is retired only once its client has stopped
+    await companyLeaves?.();
     await retireNow();
     await archiveNow();
     // a run that stopped before the World path names it skipped, with why (#7072), never a bare "-"
@@ -720,15 +788,16 @@ export async function firstDay(opts) {
     rep.targets = targetsOf(rep.paths);
     rep.endedAt = new Date().toISOString();
     rep.soul = soul;
-    const toJudge = steps.filter((x) => x.judged !== false && !x.skipped && x.shots?.length);
+    const toJudge = steps.filter((x) => x.judged !== false && !x.skipped && !x.notMeasured && x.shots?.length);
     log(`judging ${toJudge.length} steps by eye`);
     const verdicts = await judgeAll(toJudge.map((x) => ({ title: x.title, ask: x.ask, expect: x.expect, images: x.shots })), { cwd: shots, model: judgeModel });
     toJudge.forEach((x, i) => Object.assign(x, verdicts[i]));
-    for (const x of steps) x.pass = stepPassed(x);
+    for (const x of steps) x.pass = x.notMeasured ? null : stepPassed(x);
     rep.passed = steps.filter((x) => x.pass).length;
     const repro = (x) => `${x.ask ? `Pair a fresh agent from Eden's New Soul prompt, then tell it "${x.ask}" and watch the Soul on the page.` : `Walk the first day to step ${x.id} (${x.title}) on a fresh Eden.`} Rerun: node tools/first-day/first-day.mjs --local${x.id.startsWith('E') ? ` --explore ${x.id}` : ''}`;
     rep.findings = findingsOf(steps, { repro });
     rep.confusing = confusingOf(rep.turns);
+    rep.walk = walkOf(readJsonl(rep.agent.transcript));
     try { rep.videos = readdirSync(join(out, 'video')).map((f) => join(out, 'video', f)); } catch { rep.videos = []; }
     const cut = (text) => (accountLabel && accountLabel.length >= 3 ? hideSignIn(text).split(accountLabel).join('[the test person]') : hideSignIn(text));
     writeFileSync(join(out, 'report.json'), cut(JSON.stringify(rep, null, 1)));
@@ -752,7 +821,7 @@ if (isMain(import.meta.url)) {
   if (target.attach && !target.directory) { console.error('first-day: --attach needs --directory <url> (to approve as the local test person)'); process.exit(2); }
   let build = null;
   try { build = (await import('node:child_process')).execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
-  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { for (const f of CLEANUP) { try { await f(); } catch { /* next */ } } process.exit(130); });
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await stopAll(CLEANUP); process.exit(130); });
   const rep = await firstDay({ target, out, repo, stamp, build, settleSec: Number(opt('settle', 120)), headed: has('headed'), mode: has('auto') ? 'auto' : 'counted', world: !has('no-world'), soulPath: !has('world-only'), model: opt('model'), judgeModel: opt('judge-model'), explore, template: opt('template', 'worlds/templates/eden-2026.json') });
   console.log(JSON.stringify({ report: join(out, 'report.md'), passed: rep.passed, steps: rep.steps.length, findings: rep.findings.length, aborted: rep.aborted ?? null }));
   process.exit(rep.aborted ? 1 : 0);

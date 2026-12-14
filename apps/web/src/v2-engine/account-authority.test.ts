@@ -35,3 +35,18 @@ test('retirement never crosses an account change while credentials or the author
     assert.equal(requested.length,1);
   } finally { globalThis.fetch=fetchBefore; }
 });
+
+test('a retire the directory answered 200 stands when the same person\'s session is refreshed meanwhile (#8081)', async () => {
+  const fetchBefore = globalThis.fetch, dispatchBefore = globalThis.dispatchEvent;
+  try {
+    const answer = deferred<Response>(), sent = deferred<void>(); let reread = 0;
+    globalThis.dispatchEvent = () => { reread++; return true; };
+    globalThis.fetch = async url => { if (!String(url).endsWith('/retire')) return Response.json({ souls: [{ soul: grant, world: 'eden' }] }); sent.resolve(); return answer.promise; };
+    publishSession(person('a'));
+    const pending = v2Retire()!(id); await sent.promise;
+    publishSession({ ...person('a'), avatarUrl: 'https://images.invalid/a.png' });
+    answer.resolve(Response.json({ ok: true, soul: grant }));
+    assert.equal(await pending, true);
+    assert.equal(reread, 1, 'the lists are read again, without the retired Soul');
+  } finally { globalThis.fetch = fetchBefore; globalThis.dispatchEvent = dispatchBefore; }
+});

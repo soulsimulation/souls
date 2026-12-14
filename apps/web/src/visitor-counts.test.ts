@@ -72,10 +72,18 @@ test('a world visit sends one page view, then one enter event when the card goes
   assert.equal(sent.length, 2); const enter = new URL(sent[1]!);
   assert.equal(enter.searchParams.get('p'), 'enter world eden-2026'); assert.equal(enter.searchParams.get('e'), 'true');
   m.countEvent('soul paired'); assert.equal(new URL(sent[2]!).searchParams.get('p'), 'soul paired');
+  // #8161: the New Soul dialog opened and the agent line copied, as fixed names and nothing else of the page
+  m.countEvent('new soul opened'); m.countEvent('agent line copied');
+  for (const [i, name] of [[3, 'new soul opened'], [4, 'agent line copied']] as const) {
+    const e = new URL(sent[i]!);
+    assert.deepEqual([...e.searchParams.keys()].sort(), ['e', 'p', 'rnd', 's', 't']);
+    assert.equal(e.searchParams.get('p'), name); assert.equal(e.searchParams.get('t'), name); assert.equal(e.searchParams.get('e'), 'true');
+    assert.doesNotMatch(sent[i]!, /s_123|CODE|igsh|eden-2026/);
+  }
   for (const [href, o] of [['http://localhost:6960/worlds/w/eden-2026/', {}], ['http://127.0.0.1:6960/worlds/w/x/', {}],
     ['https://sim.eden.art/worlds/w/eden-2026/', { webdriver: true }], ['https://sim.eden.art/worlds/w/eden-2026/?shot=1', {}],
     ['https://sim.eden.art/worlds/w/eden-2026/', { skipgc: true }]] as const) {
-    const r = await visit(href, { ...o, tag: 'off' + Math.random() }); r.m.countEvent('god connected');
+    const r = await visit(href, { ...o, tag: 'off' + Math.random() }); r.m.countEvent('god connected'); r.m.countEvent('new soul opened'); r.m.countEvent('agent line copied');
     assert.deepEqual(r.sent, [], href + JSON.stringify(o));
   }
 });
@@ -91,6 +99,10 @@ test('wired: the page, the two pairings and the god approval count; the build de
   for (const f of ['./GodPanel.tsx', './OldWorldApprovals.tsx', './god-ui/ApprovalDialog.tsx']) assert.doesNotMatch(src(f), /countEvent\('soul paired'\)|onPaired/, f);
   assert.match(src('./PairApprove.tsx'), /setOk\(true\); countPairing\('pair:'\+code\);/);
   assert.match(src('./GodPanel.tsx'), /await G\.approve\(code\); countEvent\('god connected'\);/);
+  // #8161: the New Soul dialog counts its opening once per mount and each Copy press; the home page's for-agents line its Copy
+  assert.match(src('./BringAgent.tsx'), /useEffect\(\(\)=>\{countEvent\('new soul opened'\);\},\[\]\);/);
+  assert.match(src('./BringAgent.tsx'), /const copy=async\(\)=>\{countEvent\('agent line copied'\);/);
+  assert.match(src('./god-ui/HomeHero.tsx'), /const copy = \(\) => \{ countEvent\('agent line copied'\);/);
   assert.match(src('../vite.config.ts'), /__SIM_GOATCOUNTER__: JSON\.stringify\(process\.env\.SIM_GOATCOUNTER \?\? 'simeden'\)/);
   // The world pages' only CSP is the front door's frame-ancestors (v2/tools/ops/proxy/soul-game.caddy). A connect-src/img-src/
   // default-src added there must allow https://simeden.goatcounter.com, or no visit is counted.

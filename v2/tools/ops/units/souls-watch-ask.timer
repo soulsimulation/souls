@@ -1,0 +1,11 @@
+# Starts souls-watch-ask.service every five minutes, on the five (#8104). GitHub's own schedule of watch.yml, when it
+# keeps it, runs two minutes later.
+[Unit]
+Description=Souls watch: ask for a run every five minutes (#8104)
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

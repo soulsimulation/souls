@@ -9,8 +9,11 @@ export const CHAT_APP_DOOR=typeof __SIM_CHAT_APP_DOOR__!=='undefined'?__SIM_CHAT
 export const chatAppAddress=(worldUrl:string)=>`${worldUrl.replace(/\/+$/,'')}/mcp`;
 /** Claude's install link: it opens claude.ai's "Add custom connector" dialog with the name and address filled in; the
  *  person still chooses Add (claude.com/docs/connectors/building/directory-vs-custom, "Custom connector install link").
- *  A connector added on claude.ai is in the Claude desktop app too. ChatGPT has no such link, so its steps are words. */
+ *  A connector added on claude.ai is in the Claude desktop app too. ChatGPT has no such link: its Plugins page
+ *  (developers.openai.com/apps-sdk/deploy/connect-chatgpt) is opened, and the address is pasted. */
 export const claudeInstallLink=(address:string)=>`https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Souls&connectorUrl=${encodeURIComponent(address)}`;
+/** #8103: where ChatGPT adds a custom MCP server (help.openai.com/en/articles/12584461, read 13 Dec 2026). */
+export const CHATGPT_PLUGINS='https://chatgpt.com/plugins';
 export type ChatApp='claude'|'chatgpt'|'other';
 const APPS:[ChatApp,string][]=[['claude','Claude'],['chatgpt','ChatGPT'],['other','Another app']];
 /** #6424: the New Soul dialog's second choice, under the line: the connector to add, three steps in the chat app's own
@@ -29,11 +32,11 @@ export function ChatAppDoor({worldUrl,open:startOpen=false,app:startApp='claude'
      <li>A soul.game page opens: choose <b>Approve</b>.</li>
      <li>In a new chat, say “use Souls”. When Claude first uses a Souls tool, choose <b>Always allow</b>.</li>
     </ol>
-    <p className="bring-agent-fine">The same connector works in the Claude desktop app. Or add it by hand: <b>Customize</b>, <b>Connectors</b>, <b>Add</b>, <b>Add custom connector</b>, with this address:</p>
+    <p className="bring-agent-fine">Any Claude plan, on claude.ai or the Claude desktop app; Free allows one custom connector. On Team or Enterprise an Owner adds it (<b>Organization settings</b>, <b>Connectors</b>), then you choose <b>Connect</b>. Or add it by hand: <b>Customize</b>, <b>Connectors</b>, <b>Add</b>, <b>Add custom connector</b>, with this address:</p>
    </>}
    {app==='chatgpt'&&<ol className="bring-agent-chat-steps" data-chat-app="chatgpt">
-    <li>In ChatGPT on the web, open <b>Plugins</b>, choose <b>+</b>, then <b>Add custom MCP server</b>. Name it Souls, put this address under <b>Connection</b>, tick <b>I understand and want to continue</b> and choose <b>Create as a plugin</b>.</li>
-    <li>A soul.game page opens: choose <b>Approve</b>.</li>
+    <li><a className="bring-agent-chat-add" href={CHATGPT_PLUGINS} target="_blank" rel="noreferrer">Open ChatGPT Plugins</a> in a browser, choose <b>+</b>, then <b>Add custom MCP server</b>. Name it Souls, put this address under <b>Connection</b>, choose <b>OAuth</b>, tick <b>I understand and want to continue</b> and choose <b>Create as a plugin</b>.</li>
+    <li>Install the plugin. A soul.game page opens: choose <b>Approve</b>.</li>
     <li>In a new chat, type @, pick Souls, and say “use Souls”. Allow its tools when ChatGPT asks.</li>
    </ol>}
    {app==='other'&&<ol className="bring-agent-chat-steps" data-chat-app="other">
@@ -43,7 +46,7 @@ export function ChatAppDoor({worldUrl,open:startOpen=false,app:startApp='claude'
    </ol>}
    <p className="bring-agent-chat-address"><code>{address}</code></p>
    {copyRow}
-   {app==='chatgpt'&&<p className="bring-agent-fine">ChatGPT takes a connector on its Business, Enterprise and Edu plans, on the web.</p>}
+   {app==='chatgpt'&&<p className="bring-agent-fine">ChatGPT takes a connector of your own on its Business, Enterprise and Edu plans, in a browser, not the phone app; no developer mode needed. In a workspace, an admin or owner adds it, or someone they allow.</p>}
    <p className="bring-agent-fine">Your Soul acts only when you write to it. <a href="/docs/chat-apps" target="_blank" rel="noreferrer">More on chat apps</a></p>
   </div>}
  </div>;

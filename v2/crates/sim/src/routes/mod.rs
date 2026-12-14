@@ -406,6 +406,110 @@ pub struct Map {
     /// Each piece's part for a body with hands ([`Map::parts`]), found on first need and dropped when the map changes
     /// ([`Map::replace`], [`Map::replace_squares`]): [`Map::may_reach`] (#4072).
     hands_parts: std::sync::OnceLock<Vec<u32>>,
+    /// Where each held body's rise asked of ends on this map (#8000, `crate::edit::safety`), found on first need. Shared by
+    /// the maps cloned from this one, and a map that changes takes a new one, as it drops `hands_parts`.
+    pub(crate) rises: Arc<crate::edit::safety::Rises>,
+}
+
+/// One dry triangle of a node, µm: its corners (x and z, counter-clockwise), its box (least x and z, most x and z), its
+/// piece's height and its piece.
+struct DryTri {
+    corners: [[i64; 2]; 3],
+    bounds: [i64; 4],
+    y: i64,
+    piece: u32,
+}
+
+impl DryTri {
+    /// Whether `p` lies on the inner side of every side by `least` or more: 0 takes its edges in.
+    fn holds(&self, p: [i64; 2], least: i128) -> bool {
+        let (v, b, w) = (&self.corners, &self.bounds, p.map(i128::from));
+        b[0] <= p[0]
+            && b[1] <= p[1]
+            && p[0] <= b[2]
+            && p[1] <= b[3]
+            && (0..3).all(|k| {
+                let (a, b) = (v[k].map(i128::from), v[(k + 1) % 3].map(i128::from));
+                (b[0] - a[0]) * (w[1] - a[1]) - (b[1] - a[1]) * (w[0] - a[0]) >= least
+            })
+    }
+}
+
+/// The dry triangles of a node near a place ([`Map::ground_in`]).
+pub(crate) struct GroundIn {
+    tris: Vec<DryTri>,
+    /// The box it was read for: no point outside it is asked.
+    around: [i64; 4],
+    /// The triangle the last point asked of lay inside: the next one is mostly beside it.
+    last: std::cell::Cell<usize>,
+    /// How many points were asked, and, past [`GroundIn::FEW`], the triangles by the cell of the box they reach.
+    asked: std::cell::Cell<u32>,
+    cells: std::cell::OnceCell<Vec<Vec<usize>>>,
+    /// Whether there is water or wading ground in the squares (or floor) it was read from.
+    pub(crate) water: bool,
+}
+
+impl GroundIn {
+    /// The cells along each side of the box.
+    const CELLS: i64 = 16;
+    /// The points asked before the cells are made: a rise that steps off at once asks fewer.
+    const FEW: u32 = 100;
+
+    /// The piece that holds `p` (µm, x and z), its edges included, and its height: by the mover's rule, as
+    /// [`Map::spot_exact`] finds it. None outside the box it was read for.
+    pub(crate) fn at(&self, p: [i64; 2]) -> Option<(u32, i64)> {
+        let [x0, z0, x1, z1] = self.around;
+        if p[0] < x0 || p[1] < z0 || p[0] > x1 || p[1] > z1 {
+            return None;
+        }
+        // A point inside a triangle lies in no other; one on an edge is the first's that has it.
+        let of = |k: usize| self.tris.get(k).map(|t| (t.piece, t.y));
+        if (self.tris.get(self.last.get())).is_some_and(|t| t.holds(p, 1)) {
+            return of(self.last.get());
+        }
+        self.asked.set(self.asked.get().saturating_add(1));
+        let holds = |k: &usize| self.tris.get(*k).is_some_and(|t| t.holds(p, 0));
+        let k = if self.asked.get() <= Self::FEW {
+            (0..self.tris.len()).find(holds)?
+        } else {
+            let cells = self.cells.get_or_init(|| self.by_cell());
+            let [i, j] = self.cell(p);
+            cells
+                .get((i * Self::CELLS + j) as usize)?
+                .iter()
+                .copied()
+                .find(holds)?
+        };
+        self.last.set(k);
+        of(k)
+    }
+
+    /// The cell of the box holding `p`, or nearest it.
+    fn cell(&self, p: [i64; 2]) -> [i64; 2] {
+        let [x0, z0, x1, z1] = self.around;
+        let of = |v: i64, a: i64, b: i64| {
+            let wide = (b - a) / Self::CELLS + 1;
+            ((v - a).div_euclid(wide)).clamp(0, Self::CELLS - 1)
+        };
+        [of(p[0], x0, x1), of(p[1], z0, z1)]
+    }
+
+    /// The triangles whose box reaches each cell, in their order.
+    fn by_cell(&self) -> Vec<Vec<usize>> {
+        let mut out = vec![Vec::new(); (Self::CELLS * Self::CELLS) as usize];
+        for (k, t) in self.tris.iter().enumerate() {
+            let b = t.bounds;
+            let (lo, hi) = (self.cell([b[0], b[1]]), self.cell([b[2], b[3]]));
+            for i in lo[0]..=hi[0] {
+                for j in lo[1]..=hi[1] {
+                    if let Some(c) = out.get_mut((i * Self::CELLS + j) as usize) {
+                        c.push(k);
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 /// What a search writes as it goes (N17b, #3255): its working state, and the lines it measured that the map had not
@@ -690,6 +794,16 @@ impl Map {
         size: Size,
         version: &dyn Fn(Id) -> u64,
     ) -> Result<Map, String> {
+        Ok(Map::build_with_tops(tree, ground, size, version)?.0)
+    }
+
+    /// [`Map::build_for`], with the height a body on the open ground stands at (its terrain with its covers' tops).
+    pub(crate) fn build_with_tops(
+        tree: &Tree,
+        ground: Id,
+        size: Size,
+        version: &dyn Fn(Id) -> u64,
+    ) -> Result<(Map, Option<crate::ground::scene::Terrain>), String> {
         let scene = crate::ground::Scene::of(tree, ground)?;
         let tops = (scene.terrain.as_ref())
             .map(|t| t.with_tops(&[&scene.covers[..], &scene.tops[..]].concat()));
@@ -698,7 +812,8 @@ impl Map {
             open = open.on(t);
         }
         let cuts = open.cut_all(1);
-        Ok(Map::build_cut(tree, ground, size, version, &open, tops.as_ref(), &cuts, 1)?.0)
+        let map = Map::build_cut(tree, ground, size, version, &open, tops.as_ref(), &cuts, 1)?.0;
+        Ok((map, tops))
     }
 
     /// As [`Map::build_for`], on the open ground `open_ground` already cut into `cuts` (in its squares' order), and
@@ -731,6 +846,7 @@ impl Map {
             meets_elsewhere: 0,
             scratch: Scratch::default(),
             hands_parts: std::sync::OnceLock::new(),
+            rises: Arc::default(),
         };
         let mut ground_meets = Vec::new();
         // The open ground, square by square, and each piece's stretches along its square's edges.
@@ -909,6 +1025,7 @@ impl Map {
         version: &dyn Fn(Id) -> u64,
     ) {
         self.hands_parts = std::sync::OnceLock::new();
+        self.rises = Arc::default();
         let bs: Vec<&Building> = bs.into_iter().collect();
         for b in &bs {
             self.take_off(b.thing);
@@ -1008,6 +1125,7 @@ impl Map {
         link_of: &dyn Fn(Id) -> Option<Link>,
     ) -> Result<(), String> {
         self.hands_parts = std::sync::OnceLock::new();
+        self.rises = Arc::default();
         let set: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
         let keys: Vec<(i32, i32)> = set.iter().copied().collect();
         let again = self.check_squares(ground, &keys, link_of)?;
@@ -1882,6 +2000,53 @@ impl Map {
                 piece: q,
                 at: [mm(at.x), h, mm(at.z)],
             })
+    }
+
+    /// The dry ground of `node` whose triangles meet the box `b` (least x and z, most x and z, µm, the node's frame), for
+    /// many questions about one neighbourhood (#8000: a rise asks up to thousands of points round its place).
+    pub(crate) fn ground_in(&self, node: Id, b: [i64; 4]) -> GroundIn {
+        let lists: Vec<&Vec<u32>> = match self.by_patch.get(&(node, None)) {
+            Some(l) => vec![l],
+            None => {
+                let sq = |v: i64| v.div_euclid(SQUARE * 1000) as i32;
+                // A point on a square's line is held by the squares on both its sides.
+                (sq(b[0] - 1)..=sq(b[2]))
+                    .flat_map(|i| (sq(b[1] - 1)..=sq(b[3])).map(move |j| (i, j)))
+                    .filter_map(|k| self.by_patch.get(&(node, Some(k))))
+                    .collect()
+            }
+        };
+        let water = lists.iter().any(|l| l.iter().any(|&q| !self.dry(q)));
+        let mut out = Vec::new();
+        for &q in lists.into_iter().flatten().filter(|&&q| self.dry(q)) {
+            let rec = &self.pieces[q as usize];
+            let Some(y) = rec.piece.vertices.first().map(|v| i64::from(v[1]) * 1000) else {
+                continue;
+            };
+            for t in 0..rec.piece.triangles.len() as u32 {
+                let v = self.tri(q, t).map(|p| [p[0] * 1000, p[1] * 1000]);
+                let (xs, zs) = (v.map(|p| p[0]), v.map(|p| p[1]));
+                let least = |v: [i64; 3]| v.into_iter().fold(i64::MAX, i64::min);
+                let most = |v: [i64; 3]| v.into_iter().fold(i64::MIN, i64::max);
+                let bb = [least(xs), least(zs), most(xs), most(zs)];
+                if bb[0] <= b[2] && bb[1] <= b[3] && bb[2] >= b[0] && bb[3] >= b[1] {
+                    out.push(DryTri {
+                        corners: v,
+                        bounds: bb,
+                        y,
+                        piece: q,
+                    });
+                }
+            }
+        }
+        GroundIn {
+            tris: out,
+            around: b,
+            last: std::cell::Cell::new(0),
+            asked: std::cell::Cell::new(0),
+            cells: std::cell::OnceCell::new(),
+            water,
+        }
     }
 
     fn vert(&self, q: u32, k: u32) -> [i64; 2] {

@@ -345,6 +345,7 @@ fn creator_body(pose: Pose) -> sim::edit::safety::Who {
         pose,
         has: sim::routes::ALL,
         crossing: None,
+        rise: None,
     }
 }
 fn creator_box(field: u64, offset: i64, half: i64) -> Value {

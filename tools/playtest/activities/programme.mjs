@@ -93,7 +93,8 @@ async function main() {
     log(`verdict: ${JSON.stringify(run.verdict)}`);
   } finally {
     save();
-    if (!argv.includes('--hold')) await eden.stop();
+    if (argv.includes('--hold')) { log('holding: Ctrl-C to stop'); await new Promise(() => setInterval(() => {}, 1 << 30)); }
+    await eden.stop();
   }
   return run.verdict?.ok ? 0 : 1;
 }

@@ -369,6 +369,8 @@ if step stall "phone stall x4: no frame gap over 1 s"; then
 fi
 if step cdn-walk "every manifest asset from the CDN, desktop and phone"; then
   live cdn-walk "$OUT/cdn-walk.log" "$NODE" "$TOOLS/tools/cdn/cdn-walk.mjs" "$OUT/cdn-walk" "${URLS[@]}" --devices desktop1,phone2
+  # #8222: the reason a page failed, in the job log (a walk that ended before its verdict: its last lines)
+  case " $FAILED " in *" cdn-walk "*) { grep '^PROBLEM ' "$OUT/cdn-walk.log" || tail -5 "$OUT/cdn-walk.log"; } | sed 's/^/   /' ;; esac
   done_step
 fi
 

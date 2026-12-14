@@ -48,6 +48,7 @@
 //   POST /__sim/op/set-read-workers operator only: {slug, readWorkers: 0-4|null} → Stage B read workers from its next boot
 //                                (0 = off; null = the launcher's default: 1 with SIM_READ_WORKER=1, else off)
 //                                at its URL (listing.mjs; bench worlds, dev and test addresses and "… (scratch)" names are unlisted by default)
+//                                (#8240: a world with no old twin: set in its directory row, POST /v1/worlds/operator/settings)
 //   POST /__sim/op/archive-world operator only: {slug, reason?} → stop it, move <data>/worlds/<slug> to <data>/archive/<id>/world,
 //                                unregister it (never deletes; worldops.mjs). restore-world {id} puts it back; list-archive;
 //                                audit {slug?} reads <data>/audit.jsonl
@@ -123,7 +124,7 @@ import { readGlitches } from './glitches.mjs';
 import { usageRollup } from './usage.mjs';
 import { ownerOverview } from './owner-overview.mjs';
 import { connect, isIP } from 'node:net';
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync, constants as zlibConstants } from 'node:zlib';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
@@ -149,7 +150,7 @@ import { defaultSiteLog, newEngineClock, withInlineConfig, withWorldClock, withW
 import { addressKey, forwardedAddress } from './address-key.mjs';
 import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel } from './worldops.mjs';
 import { isUnlisted, publicWorlds } from './listing.mjs';
-import { NOINDEX, robotsTxt, sitemapXml } from './crawl.mjs';
+import { NOINDEX, SITE_REDIRECTS, faviconAsset, robotsTxt, securityTxt, sitemapXml } from './crawl.mjs';
 import { siteLlmsTxt, worldLlmsTxt } from './mcp-card.mjs';
 import { opSoul, opSetTest } from './op-souls.mjs';
 import { accountSouls, directorySouls, soulPhoto } from './my-souls.mjs';
@@ -721,9 +722,29 @@ export async function openLauncher(cfg = {}) {
     log(`${w.slug} is ${unlisted ? 'unlisted' : 'listed'} (${by})`);
     return [200, { ok: true, slug: w.slug, unlisted }];
   }
-  function opSetUnlisted(body) {
-    const w = registry.get(typeof body?.slug === 'string' ? body.slug : '');
-    return w ? setUnlisted(w, body?.unlisted, 'operator') : [404, { ok: false, code: 'not-found', message: 'no world by that slug' }];
+  /** #8240: an old world's flag is its registry row's; a world with no old twin (routeOnlyWorld) has no row here, and
+   *  its flag is its directory row's, set by the directory's operator switch (`POST /v1/worlds/operator/settings`,
+   *  answered only on the directory's own machine, as this launcher asks it), then read back as the owner's is. */
+  async function opSetUnlisted(body) {
+    const slug = typeof body?.slug === 'string' ? body.slug : '';
+    const w = registry.get(slug);
+    if (w) return setUnlisted(w, body?.unlisted, 'operator');
+    const v2 = routeOnlyWorld(slug);
+    if (!v2) return [404, { ok: false, code: 'not-found', message: 'no world by that slug' }];
+    if (typeof body?.unlisted !== 'boolean') return [400, { ok: false, code: 'invalid', message: 'unlisted: true or false' }];
+    let r, d;
+    try {
+      r = await fetch(`${directoryUrl}/v1/worlds/operator/settings`, { method: 'POST', signal: AbortSignal.timeout(3000),
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ world: v2.slug, unlisted: body.unlisted }) });
+      d = await r.json().catch(() => ({}));
+    } catch { return [503, { ok: false, code: 'directory.unreachable', message: 'The world list cannot be changed just now; try again.' }]; }
+    if (r.status !== 200 || typeof d?.world?.name !== 'string')
+      return [r.status === 404 ? 404 : 503, { ok: false, code: r.status === 404 ? 'not-found' : 'directory.unavailable', refused: d?.refused ?? null, message: `the directory did not set it: ${d?.refused ?? r.status}` }];
+    await directory.asking;
+    directory.rows.set(v2.slug, { ...d.world, unlisted: body.unlisted });
+    directory.at = 0; await directoryWorlds();
+    log(`${v2.slug} is ${body.unlisted ? 'unlisted' : 'listed'} (operator, in the directory)`);
+    return [200, { ok: true, slug: v2.slug, unlisted: body.unlisted }];
   }
   async function ownerSetUnlisted(w, body, authorization) {
     const a = await actorOf(w, authorization);
@@ -1387,6 +1408,13 @@ export async function openLauncher(cfg = {}) {
     const f = join(webDir, 'docs', 'pages.json'); let m = -1; try { m = statSync(f).mtimeMs; } catch { return []; }
     if (m !== docsList.at) { try { docsList = { at: m, pages: JSON.parse(readFileSync(f, 'utf8')).pages.map((p) => p.url).filter((u) => /^\/docs(\/[a-z0-9-]+)*$/.test(u)) }; } catch { docsList = { at: m, pages: [] }; } }
     return docsList.pages;
+  }
+  /** #8160: the build's 32 px icon (assets/sim-icon-32-<hash>.png), for /favicon.ico; re-read when the assets change. */
+  let iconFile = { at: -1, file: null };
+  function favicon() {
+    const d = join(webDir, 'assets'); let m = -1; try { m = statSync(d).mtimeMs; } catch { return null; }
+    if (m !== iconFile.at) { let n = null; try { n = faviconAsset(readdirSync(d)); } catch { /* unreadable: none */ } iconFile = { at: m, file: n && join(d, n) }; }
+    return iconFile.file;
   }
   /** #894: every response of an unlisted world says noindex, whatever the world sent (listing read per response, so
    *  listing or unlisting a world applies at once); a listed world's own headers pass unchanged. */
@@ -2140,6 +2168,10 @@ export async function openLauncher(cfg = {}) {
         // The retired list ignored hashes. An explicit empty fragment prevents browsers inheriting a hash that
         // would select single-world mode at the root; queries remain intact. No legacy HTML is sent.
         if (path === '/old' || path === '/old/') { res.writeHead(308, { location: `${B}/${url.search}#`, 'cache-control': 'no-store' }).end(); return; }
+        // #8160: the addresses people and tools try first (crawl.mjs): terms and privacy, the tab icon, security.txt
+        if (Object.hasOwn(SITE_REDIRECTS, path)) { res.writeHead(302, { location: `${B}${SITE_REDIRECTS[path]}`, 'cache-control': 'public, max-age=3600' }).end(); return; }
+        if (path === '/favicon.ico') { const f = favicon(); if (f && serveFile(res, f, 'public, max-age=86400', req)) return; json(res, 404, { ok: false, code: 'not-found' }); return; }
+        if (path === '/.well-known/security.txt') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=86400' }).end(req.method === 'HEAD' ? undefined : securityTxt({ origin: publicOrigin, base: B, now: Date.now() })); return; }
         // #894: what crawlers are told (crawl.mjs); answered here, no world is woken. The sitemap is read from the registry
         // per request, so a world listed or unlisted appears or drops out at once.
         if (path === '/robots.txt') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' }).end(req.method === 'HEAD' ? undefined : robotsTxt({ origin: publicOrigin, base: B })); return; }

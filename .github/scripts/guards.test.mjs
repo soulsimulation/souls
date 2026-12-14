@@ -35,9 +35,9 @@ test('scrub guard passes neutral and documentation values', () => {
 
 test('scrub guard allows the product folder ~/souls and nothing near it', () => {
   for (const line of [
-    'node ~/souls/soul.mjs pair <world> --name X',
-    'curl -fsS --create-dirs -o ~/souls/soul.mjs <world>/soul.mjs',
-    'the one home, ~/souls/.souls/',
+    'node ~/.souls/soul.mjs pair <world> --name X',
+    'curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs',
+    'the one home, ~/.souls/',
     'cd $HOME/souls && ls ${HOME}/souls/ %USERPROFILE%\\souls\\soul.mjs',
   ]) assert.deepEqual(scrubLine(line), [], line);
   for (const line of ['~/souls-work/x', '~/soulsX/y', '$HOME/work/souls/z', '~/Souls/x', '~/souls.bak/x'])

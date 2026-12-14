@@ -83,7 +83,7 @@ test('episode worlds survive a loaded host, and a live seat runs clean with only
   assert.equal(episodeEnv(env, false).SIM_HANG_KILL_MS, '120000');
   assert.equal(episodeEnv(env, false).SECRET_TOKEN, 'x');
   const live = episodeEnv({ ...env, SIM_HANG_KILL_MS: '60000' }, true);
-  assert.equal(live.SECRET_TOKEN, undefined); assert.equal(live.CLAUDE_CONFIG_DIR, '/seat'); assert.equal(live.SIM_HANG_KILL_MS, '60000'); assert.equal(live.SIM_LOAD_BLACK_MS, '900000');  // souls#7212: the client being measured and the build the worlds run pass through
+  assert.equal(live.SECRET_TOKEN, undefined); assert.equal(live.CLAUDE_CONFIG_DIR, undefined, '#8238: no seat runs on a config folder of the tester\'s'); assert.equal(live.SIM_HANG_KILL_MS, '60000'); assert.equal(live.SIM_LOAD_BLACK_MS, '900000');  // souls#7212: the client being measured and the build the worlds run pass through
   const measured = episodeEnv({ ...env, SOUL_CLIENT_SRC: '/soul/src', SOUL_CLIENT_FILE: '/b/soul.mjs', V2_BIN: '/v2' }, true);
   assert.deepEqual([measured.SOUL_CLIENT_SRC, measured.SOUL_CLIENT_FILE, measured.V2_BIN, measured.SECRET_TOKEN], ['/soul/src', '/b/soul.mjs', '/v2', undefined]);
 });
@@ -96,6 +96,7 @@ test('a retry replaces only an errored episode of the same item', (t) => {
   const s = scoreRun(`${join(root, 'a')},${join(root, 'b')}`);
   assert.deepEqual(s.retried, ['library']);
   assert.equal(s.totals.done, 2); assert.equal(s.totals.errored, 0);
+  assert.deepEqual(s.walk.errands.map((e) => e.id), ['sit-down', 'library']);
 });
 
 test('#6639: a new-engine run is scored from its seat folder: commands, bytes read and the ack words', (t) => {
@@ -126,6 +127,10 @@ test('#6639: a new-engine run is scored from its seat folder: commands, bytes re
   assert.equal(a.truthful, true, 'the ack words name the field');
   assert.deepEqual([b.commands, b.bytesRead], [2, 2 * '{"ok":true}'.length], 'only commands since the message, its own polls apart');
   assert.match(render(s), /spent \$0.42 of a \$2 cap/);
+  // #8121: the same run's intents: the live seat sent none, the scripted one said hello and nothing in its log answers it
+  assert.deepEqual([s.walk.intents, s.walk.unanswered, s.walk.askedErrands, s.walk.commands.median], [1, 1, 2, 2]);
+  assert.deepEqual(s.walk.errands.map((e) => [e.id, e.steps]), [['where-am-i', 2], ['say-hello', null]]);
+  assert.match(render(s), /## Intents, first tries and steps[\s\S]*\| sent \| 1 \|/);
   assert.equal(seatSideV2({ commands: [{ at: 1, words: ['ack', 'm', 'Moss is here'] }] }, 0).reportText, 'Moss is here');
 });
 
