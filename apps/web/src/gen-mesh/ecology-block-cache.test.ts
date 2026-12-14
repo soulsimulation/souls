@@ -145,3 +145,26 @@ test('a mesh with a footprint sidecar blocks its ground rooms, not its upper flo
   assert.equal(test(...at(2.5, 0)), false, 'a floor-1 loft is not ground');
   assert.equal(test(...at(-2.5, 4)), false, 'open ground beside the hall');
 });
+
+// #8249: a dance floor's tiles are 3 cm thick, too low for a collider, so the floor had no footprint and the meadow
+// grew through it; a thing's shapes lying on the ground block it, a raised one or a small one does not
+test('a kit thing\'s floor lying on the ground blocks the cover under it; a raised or small shape does not', async () => {
+  const { blockCellsOf, BLOCK_CELL } = await import('./ecology.mesh.ts');
+  const { blockTest } = await import('./block-test.ts');
+  const w = new WorldModel({ constants: { extent: 1000, ground: 'land' }, seed: 'block' });
+  const tile = (x: number, z: number) => ({ kind: 'box', at: [x, 0.015, z], size: [2, 0.03, 2] });
+  w.defineDef({ schema: 'def/1', name: 'floor', form: 'point', size: { box: [4, 1, 4] }, make: { kind: 'gen', gen: 'kit/2', args: { shapes: [
+    tile(-1, -1), tile(1, -1), tile(-1, 1), tile(1, 1),
+    { kind: 'box', at: [4, 0.8, 0], size: [2, 0.03, 2] },      // a shelf in the air
+    { kind: 'cyl', at: [-4, 0.01, 0], r: 0.1, h: 0.02 } ] } } } as never, 'god', 0);   // a coaster
+  const r = applyBatch(w, { ops: [{ op: 'place', def: 'floor@1', name: 'floor', p: [20, 30], r: Math.PI / 4 }] } as never, 'god', 0) as { result: { accepted: boolean } };
+  assert.equal(r.result.accepted, true, JSON.stringify(r.result));
+  const test = blockTest(blockCellsOf(w), BLOCK_CELL, '\u0000cover'), p = w.worldPose(w.get('floor')!);
+  const at = (lx: number, lz: number): [number, number] => [p.x + lx * Math.cos(p.yaw) + lz * Math.sin(p.yaw), p.z - lx * Math.sin(p.yaw) + lz * Math.cos(p.yaw)];
+  assert.equal(test(...at(0.5, 0.5)), true, 'a tile of the floor');
+  assert.equal(test(...at(1.9, -1.9)), true, 'a corner tile, turned with the thing');
+  assert.equal(test(...at(2.4, 0)), true, 'just off its edge: padded as a footprint (0.6 m)');
+  assert.equal(test(...at(2.8, 0)), false, 'beside the floor');
+  assert.equal(test(...at(4, 0)), false, 'under a shape in the air');
+  assert.equal(test(...at(-4, 0)), false, 'a shape too small to cover ground');
+});
