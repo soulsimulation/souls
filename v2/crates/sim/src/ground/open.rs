@@ -80,6 +80,9 @@ pub struct Recut {
     /// Whether the open ground's own doorways (its gates, placed by the buildings whose rooms they lead into) changed:
     /// a building with a doorway onto the ground placed, moved or removed (S13).
     pub gates_moved: bool,
+    /// The children near the change whose own part of the scene reads otherwise for it (a deck whose tread came or
+    /// went with what stands before it, #5906): their floors are read again too (#8213).
+    pub near: Vec<Id>,
 }
 
 impl Index {
@@ -106,9 +109,17 @@ impl Index {
             .map(|(k, _)| *k)
     }
 
-    /// The open ground's own doorways (its gates), as the index holds them.
+    /// The open ground's own doorways (its gates), as the index holds them: for tests.
+    #[cfg(test)]
     pub fn gates(&self) -> &[Doorway] {
         &self.gates
+    }
+
+    /// Each child's part of the scene, by child, as text: for tests, which hold an index cut alone against a whole one.
+    #[cfg(test)]
+    pub fn parts(&self) -> BTreeMap<Id, String> {
+        let text = |p: &Part| format!("{:?} {:?}", p.bb, p.scene);
+        self.parts.iter().map(|(k, p)| (*k, text(p))).collect()
     }
 
     /// Whether `other` is this very index (the same shared handles), for [`crate::walk::town::Basis::same`].
@@ -391,6 +402,7 @@ impl Index {
             })
             .map(|(k, _)| *k)
             .collect();
+        let mut reread = Vec::new();
         for k in near {
             let h = after.handle(k).ok_or("a child that cannot be read")?;
             let scene = Scene::of_child(after, gh, h, self.terrain.as_deref())
@@ -404,6 +416,7 @@ impl Index {
                     return Err("a water, a place's outline or ground cover");
                 }
             }
+            reread.push(k);
             let bb = bounds(&scene);
             changed_bbs.extend(old.bb);
             changed_bbs.extend(bb);
@@ -449,6 +462,7 @@ impl Index {
                 squares: Vec::new(),
                 index,
                 gates_moved,
+                near: reread,
             });
         }
         // Each change, grown, and every doorway near it (a box beside one sets its depth), as the squares it meets
@@ -536,6 +550,7 @@ impl Index {
             squares: out,
             index,
             gates_moved,
+            near: reread,
         })
     }
 

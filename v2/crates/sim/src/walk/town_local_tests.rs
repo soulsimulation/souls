@@ -472,20 +472,19 @@ fn rebuilt(t: &Town, p: &Part) -> (Rebuilt, f64) {
     (r, ms)
 }
 
+/// Piece `p` of a map by its node, its square and its outline, never by its number.
+fn piece_key(m: &Map, p: u32) -> String {
+    let at = m.patch_of(p);
+    format!("{:?} {:?} {:?}", at.node, at.square, m.piece(p).outline)
+}
+
 fn route_key(m: &Map, r: &Route) -> String {
     let hops: Vec<String> = r
         .hops
         .iter()
         .map(|h| match h {
             // A patch by its node and square: a town built whole numbers no versions (the local one bumps them).
-            Hop::Patch { at, piece } => {
-                format!(
-                    "{:?} {:?} {:?}",
-                    at.node,
-                    at.square,
-                    m.piece(*piece).outline
-                )
-            }
+            Hop::Patch { piece, .. } => piece_key(m, *piece),
             Hop::Link { id, kind } => format!("{id:?} {kind:?}"),
         })
         .collect();
@@ -590,6 +589,9 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
     if a.index.gates() != b.index.gates() {
         out.push("the index's gates".into());
     }
+    if a.index.parts() != b.index.parts() {
+        out.push("the index's parts".into());
+    }
     if a.flags != b.flags {
         out.push("flags".into());
     }
@@ -621,6 +623,21 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
         if of(&t) != of(&w) {
             out.push(format!("link_at {l:?}"));
         }
+    }
+    // The links on the map itself, each with the pieces its ends lie on: what a route and the safety judge read.
+    let on_map = |m: &Map| -> BTreeSet<String> {
+        let rows = m.links().into_iter().zip(m.link_pieces());
+        rows.map(|(l, pieces)| {
+            let mut on: Vec<String> = pieces.iter().map(|&p| piece_key(m, p)).collect();
+            on.sort();
+            let (id, kind, door, blocked, ends) = (l.id, l.kind, l.door, l.blocked, l.ends);
+            format!("{id:?} {kind:?} {door} {blocked:?} {ends:?} {on:?}")
+        })
+        .collect()
+    };
+    let (mt, mw) = (on_map(t.map), on_map(w.map));
+    if let Some(l) = mt.symmetric_difference(&mw).next() {
+        out.push(format!("the map's links; the first, {l}"));
     }
     let mut spots = Vec::new();
     for q in 0..w.map.counts().0 as u32 {
@@ -1082,6 +1099,194 @@ fn a_step_a_box_closed_opens_when_the_box_is_removed_and_equals_the_whole() {
         d.is_empty(),
         "after the wall was removed, the town equals the whole: {d:?}"
     );
+}
+
+/// The test world with a floor in its clear row that steps straight down onto the open ground: 3 m by 2 m, 200 mm up,
+/// its middle 5.5 m and 4 m in from the row's corner, with a sheet 600 mm up west of it (all within a [`STEP`] of the
+/// ground would be ground cover, and higher alone would get treads). Its thing, the row's corner, and the town.
+fn with_low_floor() -> (Town, Id, (i64, i64)) {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = clear_row(&town_of(&w.text));
+    let text = with_deck(&w.text, (x - 4, z + 3));
+    let deck = import_eden::load(&text).expect("the world loads").nodes["fixture-deck"];
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let kind = t
+        .tree
+        .node(t.tree.handle(deck).unwrap())
+        .unwrap()
+        .kind()
+        .clone();
+    let at = Vec3::new(x * M + 5_500_000, 0, z * M + 4 * M);
+    let mut p = platform(&t, &kind, at, (1500, 1000), 200, 20);
+    let sheet = |y: i64, x0: i64, x1: i64| Value::Array(vec![int(y), polygon(x0, x1, -1000, 1000)]);
+    for e in &mut p.effects {
+        let replica::effects::Body::Changes(cs) = &mut e.body else {
+            continue;
+        };
+        for c in cs {
+            if let Change::Create { fields, .. } = &mut c.change
+                && fields.contains_key(&F_SURFACES)
+            {
+                let both = vec![sheet(200, -1500, 1500), sheet(600, -4500, -2000)];
+                fields.insert(F_SURFACES, Value::Array(both));
+            }
+        }
+    }
+    apply(&mut t, &p);
+    let floor = new_id(&t, 20);
+    (t, floor, (x, z))
+}
+
+/// #8213: whether a step meets the open ground depends on the pieces under its meet, not on the meet alone. A floor's
+/// one open side is a gap at the end of a wall; a cart outside stands before the gap. The ground beside the cart is
+/// reached only past the gap, so the step's meet is the whole gap's width, as it is with the cart gone: its middle lies
+/// on no ground with the cart there, and on the ground without it. With the cart removed the meets are the same and the
+/// pieces are not: the floor is read again, and the town equals a town built whole, in every prepared class.
+#[test]
+fn a_step_whose_meets_stay_equal_opens_when_a_cart_is_removed_and_equals_the_whole() {
+    let (mut t, thing, (x, z)) = with_low_floor();
+    assert!(!steps_onto_ground(&t, thing).is_empty(), "it steps down");
+    // Three sides are walled 0.1 m out; the fourth's wall stands on the edge and stops 1.6 m short of its end, and the
+    // cart stands 0.5 m out from the gap.
+    let at = |dx: i64, dz: i64| Vec3::new(x * M + dx * 1000, 0, z * M + dz * 1000);
+    let boxes = [
+        (at(6_600, 5_800), 600, 300),
+        (at(5_500, 2_900), 1_700, 100),
+        (at(3_900, 4_000), 100, 1_200),
+        (at(7_100, 4_000), 100, 1_200),
+        (at(4_500, 5_000), 900, 100),
+    ];
+    let p = boxes_at(&t, 30, &boxes);
+    apply(&mut t, &p);
+    // The removal alone is judged: it starts from the town built whole with the boxes.
+    let mut t = whole_of(&t);
+    assert!(
+        steps_onto_ground(&t, thing).is_empty(),
+        "the walls and the cart close every step of the floor"
+    );
+    let meets = t.basis.open.meets.clone();
+    let cart = new_id(&t, 30);
+    let p = part_on(&t, cart, vec![Change::Remove { node: cart }]);
+    let (whole, why, _) = apply(&mut t, &p);
+    assert!(!whole, "the cart's removal is cut locally ({why:?})");
+    assert_eq!(
+        meets, t.basis.open.meets,
+        "no meet of the open ground changed"
+    );
+    let mut w = whole_of(&t);
+    assert!(
+        !steps_onto_ground(&w, thing).is_empty(),
+        "a town built whole has the step through the gap"
+    );
+    let d = differences(&mut t, &mut w, 300);
+    assert!(
+        d.is_empty(),
+        "after the cart was removed, the town equals the whole: {d:?}"
+    );
+}
+
+/// #8213: a floor's treads keep clear of what stands about it, so a crate taken from before a deck gives the deck a
+/// tread back, whether or not the tread leads anywhere. A deck is fenced 1.1 m out on its four sides, past a tread's
+/// depth, so no step of it ever meets the open ground, and a crate stands inside the fence. With the crate removed the
+/// deck has the tread a whole build gives it, and the town equals a town built whole, in every prepared class.
+#[test]
+fn a_decks_tread_grown_back_inside_a_fence_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = clear_row(&town_of(&w.text));
+    let text = with_deck(&w.text, (x + 4, z + 3));
+    let deck = import_eden::load(&text).expect("the world loads").nodes["fixture-deck"];
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let at = |dx: i64, dz: i64| Vec3::new(x * M + dx * 1000, 0, z * M + dz * 1000);
+    let boxes = [
+        (at(5_500, 5_500), 300, 300),
+        (at(5_500, 6_200), 2_800, 100),
+        (at(5_500, 1_800), 2_800, 100),
+        (at(2_800, 4_000), 100, 2_300),
+        (at(8_200, 4_000), 100, 2_300),
+    ];
+    let p = boxes_at(&t, 30, &boxes);
+    apply(&mut t, &p);
+    let mut t = whole_of(&t);
+    let floor = |t: &Town| {
+        let b = t.buildings.iter().find(|b| b.thing == deck);
+        let (_, patch) = b.unwrap().floors.values().next().unwrap();
+        patch.pieces.clone()
+    };
+    let before = floor(&t);
+    let crate_ = new_id(&t, 30);
+    let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+    let (whole, why, _) = apply(&mut t, &p);
+    assert!(!whole, "the crate's removal is cut locally ({why:?})");
+    let mut w = whole_of(&t);
+    assert!(floor(&w) != before, "a town built whole has the tread back");
+    let d = differences(&mut t, &mut w, 300);
+    assert!(
+        d.is_empty(),
+        "after the crate was removed, the town equals the whole: {d:?}"
+    );
+}
+
+/// The effects of `parts` as one part, numbered in turn from the zone's next sequence.
+fn together<const N: usize>(t: &Town, parts: [Part; N]) -> Part {
+    let mut parts = parts.into_iter();
+    let mut all = parts.next().expect("a part");
+    all.effects.extend(parts.flat_map(|p| p.effects));
+    for (k, e) in all.effects.iter_mut().enumerate() {
+        e.envelope.sequence = t.doors.next + k as u64;
+    }
+    all
+}
+
+/// #8213: several things changed in one edit. A walled deck with a platform beyond one wall: two of its walls and the
+/// platform are removed together, then one wall is removed while the platform is placed again before the side that
+/// opened. Each edit is cut locally and the town equals a town built whole, in every prepared class.
+#[test]
+fn several_removed_in_one_edit_and_one_removed_as_another_is_placed_equal_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = clear_row(&town_of(&w.text));
+    let text = with_deck(&w.text, (x + 4, z + 3));
+    let deck = import_eden::load(&text).expect("the world loads").nodes["fixture-deck"];
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let at = |dx: i64, dz: i64| Vec3::new(x * M + dx * 1000, 0, z * M + dz * 1000);
+    let walls = [
+        (at(5_500, 5_100), 1_700, 100),
+        (at(5_500, 2_900), 1_700, 100),
+        (at(3_900, 4_000), 100, 1_200),
+        (at(7_100, 4_000), 100, 1_200),
+    ];
+    let p = boxes_at(&t, 30, &walls);
+    apply(&mut t, &p);
+    let kind = t.tree.node(t.tree.handle(deck).unwrap()).unwrap();
+    let kind = kind.kind().clone();
+    let p = platform(&t, &kind, at(5_500, 6_900), (1000, 600), 400, 20);
+    apply(&mut t, &p);
+    let mut t = whole_of(&t);
+    assert!(steps_onto_ground(&t, deck).is_empty(), "the walls close it");
+    let gone = |t: &Town, n: u64| {
+        let node = new_id(t, n);
+        part_on(t, node, vec![Change::Remove { node }])
+    };
+    let judge = |t: &mut Town, what: &str, p: &Part| {
+        let before = steps_onto_ground(t, deck);
+        let (whole, why, _) = apply(t, p);
+        assert!(!whole, "{what}: cut locally ({why:?})");
+        assert_ne!(
+            before,
+            steps_onto_ground(t, deck),
+            "{what}: its steps change"
+        );
+        let d = differences(t, &mut whole_of(t), 300);
+        assert!(d.is_empty(), "{what}: the town equals the whole: {d:?}");
+    };
+    let p = together(&t, [gone(&t, 30), gone(&t, 32), gone(&t, 20)]);
+    judge(&mut t, "two walls and the platform removed", &p);
+    // The platform placed again (numbered anew), in front of the side that opened, as the wall across from it goes.
+    let again = platform(&t, &kind, at(5_500, 6_900), (1000, 600), 400, 40);
+    let p = together(&t, [gone(&t, 31), again]);
+    judge(&mut t, "a wall removed as the platform is placed", &p);
 }
 
 /// #8213: an undo or a redo of a front door is an Unlink or a Link alone. The test world's front doors onto the open
