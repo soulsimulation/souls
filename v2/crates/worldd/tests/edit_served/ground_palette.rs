@@ -1,6 +1,6 @@
 //! #8148 A1: a creator changes what the open ground is made of in one edit (its palette, `replica::ground_palette`),
-//! which an undo takes back; a palette not of the list, the field on another node, and a Soul's act are refused, with
-//! nothing written.
+//! which an undo takes back; a palette not of the list, the field on another node, a link's row into it and a Soul's act
+//! are refused, with nothing written.
 
 use super::*;
 use replica::ground_palette::{F_GROUND_PALETTE, UNKNOWN, unset};
@@ -122,12 +122,36 @@ async fn a_creator_sets_the_grounds_palette_in_one_edit_and_an_undo_takes_it_bac
     .0;
     assert_eq!(got.kind, 1, "undone: {got:?}");
     holds(&w, Some(&unset()));
-    let got = send(
-        &mut ws,
-        asked_intent(&w, creator, 5, got.version, &Asked::Redo),
-    )
-    .await
-    .0;
+
+    // A link appends its row to its owner's field, which after the undo is a list: into the palette it is refused,
+    // owned by the ground or by any other node, and the field stays none.
+    let link = |name: u64, owner: Id, other: Id| Op::Link {
+        name,
+        ty: Name::new("mars:joint").unwrap(),
+        ends: [Ref::Node(owner), Ref::Node(other)],
+        owner: replica::world_model::End::First,
+        field: F_GROUND_PALETTE,
+        row: vec![Value::Uint(7)],
+        door: None,
+        bare: false,
+    };
+    let mut version = got.version;
+    for (seq, op) in [
+        (6, link(1, w.ground, w.root)),
+        (7, link(2, w.root, w.ground)),
+    ] {
+        let (got, _) = send(&mut ws, edit_intent(&w, creator, seq, version, op)).await;
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, UNKNOWN),
+            "a link into the palette: {got:?}"
+        );
+        version = got.version;
+    }
+    holds(&w, Some(&unset()));
+    let got = send(&mut ws, asked_intent(&w, creator, 8, version, &Asked::Redo))
+        .await
+        .0;
     assert_eq!(got.kind, 1, "redone: {got:?}");
     holds(&w, Some(&text("souls:desert")));
     drop(s);

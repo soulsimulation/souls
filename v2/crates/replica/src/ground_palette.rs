@@ -6,8 +6,13 @@
 //! The palettes are one list, `content/ground/palettes.json`, which the page draws and the creator client offers.
 //! A set of the field is checked as it is written ([`check`]): on the open ground only, and a palette of that list or
 //! the empty list, which reads as none (the page's default), so an undo can take back a batch that added the field
-//! (`edit::claims::neutral`). Anything else is refused by name with the list. Only an edit writes it, and only the
-//! world's creator edits (`edit::claims::admits`); a Soul's act writes its kind's own state fields, never this one.
+//! (`edit::claims::neutral`). Anything else is refused by name with the list. A place that carries the field is checked
+//! the same way; rows and a link's row into it are refused. Only an edit writes it, and only the world's creator
+//! edits (`edit::claims::admits`); a Soul's act writes its kind's own state fields, never this one.
+//!
+//! "The open ground" is any node whose kind's name ends `:ground` (`arrival::is_ground`). The page colours the ground
+//! only from such a node that has tiles (field 25), so a set on a creator-defined `x:ground`, or on a flat world's
+//! ground with no tiles, is accepted and draws nothing.
 
 use crate::encode::Value;
 

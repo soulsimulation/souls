@@ -1591,6 +1591,12 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     if new.contains_key(name) || links.contains(name) {
                         return Err(("edit.name-twice", format!("{name} is placed twice")));
                     }
+                    if *field == crate::ground_palette::F_GROUND_PALETTE {
+                        return Err((
+                            crate::ground_palette::UNKNOWN,
+                            "the ground's palette is set whole, never a link's row".into(),
+                        ));
+                    }
                     if ty.as_str().starts_with("souls:")
                         || *field == crate::edit::DOOR_GEOMETRY
                         || *field == 7

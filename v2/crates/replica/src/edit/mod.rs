@@ -740,6 +740,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         "the arrival is a place's id or none, never a link's row",
                     );
                 }
+                if *field == crate::ground_palette::F_GROUND_PALETTE {
+                    return refuse(
+                        here,
+                        crate::ground_palette::UNKNOWN,
+                        "the ground's palette is set whole, never a link's row",
+                    );
+                }
                 if let Some((code, words)) = crate::fields::world_only(*field) {
                     return refuse(here, code, words);
                 }
