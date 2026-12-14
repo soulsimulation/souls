@@ -60,7 +60,9 @@ every encoding.
 
 **An activity as one short file** (`content/activities/<name>.json`, `souls-activity/1`): `node
 tools/entry/activity.mjs <file> --out content/kinds/<family>` writes the entry and all its cases, the forms the file
-adds included; write by hand only the cases its answer lists under `cases_not_written`. Then prove.
+adds included; write by hand only the cases its answer lists under `cases_not_written`. Then prove. The whole path for a group
+activity, a new move and its drawing included, through a served test, a still and two live seats, is the `activity`
+skill ([the recipe](../../../docs/soul-actions/new-activity.md)).
 
 Write the expectation from what the form should do, before you run it. **Never edit a case to make it pass**:
 cases are data the new engine will run unchanged. If a case is wrong, say why in the pull request.
