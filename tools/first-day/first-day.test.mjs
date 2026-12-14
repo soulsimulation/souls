@@ -37,11 +37,11 @@ test('the pairing ask comes from the client\'s JSON line, else the agent\'s word
   assert.equal(pairingIn([]), null);
 });
 
-test('the person answers a name ask with a name, a named rule once, else yes', () => {
+test('the person answers a name ask with a name, else yes, and never adds a rule (#8238)', () => {
   assert.equal(personReply('What name would you like for your Soul?', { name: 'Juniper' }).text, 'Call it Juniper.');
-  assert.equal(personReply('Please allow Bash(node eden.mjs:*) and tell me.', { name: 'J' }).addRule, true);
-  assert.equal(personReply('Please allow Bash(node ~/.souls/soul.mjs:*) and tell me.', { name: 'J' }).rule, 'Bash(node ~/.souls/soul.mjs:*)');
-  assert.equal(personReply('Please allow Bash(node eden.mjs:*) and tell me.', { name: 'J', ruleAdded: true }).text, 'Yes, go ahead.');
+  const asked = personReply('Please allow Bash(node ~/.souls/soul.mjs:*) and tell me.', { name: 'J' });
+  assert.equal(asked.addRule, undefined); assert.equal(asked.rule, undefined);
+  assert.doesNotMatch(asked.text, /rule/i, 'the person never says a rule was added');
   assert.equal(personReply('Shall I download it?', { name: 'J' }).text, 'Yes, go ahead.');
   // 7 Dec: the name asked after a page about approving
   assert.equal(personReply('Open the link, then approve or decline.\n\n**Do you approve, and what should the Soul be called?** If you like, I pick.', { name: 'J' }).text, 'Yes. Call it J.');
@@ -235,21 +235,22 @@ after(() => { for (const d of made) rmSync(d, { recursive: true, force: true });
 test('the tester\'s long-lived sign-in token passes when set and no other CLAUDE_* does; the walk never keeps it', () => {
   const harness = { CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'x', CLAUDE_CODE_SSE_PORT: '1', CLAUDE_API_KEY: 'k', ANTHROPIC_API_KEY: 'k' };
   const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123', ...harness }, { home: '/walk' });
-  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk', CLAUDE_CONFIG_DIR: '/real/.claude', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
+  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
   assert.deepEqual(personEnv({ PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123', ...harness }), { PATH: '/bin', HOME: '/h', CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' });
   const without = personEnv({ PATH: '/bin', HOME: '/real', ...harness }, { home: '/walk' });
   assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in without, false);
-  assert.deepEqual(Object.keys(without).filter((k) => k.startsWith('CLAUDE')), ['CLAUDE_CONFIG_DIR']);
+  assert.deepEqual(Object.keys(without).filter((k) => k.startsWith('CLAUDE')), []);
   assert.equal(signInRoute({ CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' }), 'token (CLAUDE_CODE_OAUTH_TOKEN)');
-  assert.equal(signInRoute({}), 'config folder (CLAUDE_CONFIG_DIR)');
+  assert.equal(signInRoute({}), 'login keychain (linked in the seat\'s own home)');
   assert.equal(hideSignIn('{"out":"T=tok-123; tok-123"}', { CLAUDE_CODE_OAUTH_TOKEN: 'tok-123' }), '{"out":"T=[sign-in token]; [sign-in token]"}');
   assert.equal(hideSignIn('plain', {}), 'plain');
 });
 
-test('the agent\'s process gets the walk\'s home, and its app\'s sign-in names the tester\'s configuration', () => {
+test('the agent\'s process gets the walk\'s home and its own configuration, never the tester\'s (#8238)', () => {
   const env = personEnv({ PATH: '/bin', HOME: '/real', CLAUDECODE: '1' }, { home: '/walk' });
-  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk', CLAUDE_CONFIG_DIR: '/real/.claude' });
-  assert.equal(personEnv({ HOME: '/real', CLAUDE_CONFIG_DIR: '/cfg' }, { home: '/walk' }).CLAUDE_CONFIG_DIR, '/cfg');
+  assert.deepEqual(env, { PATH: '/bin', HOME: '/walk' });
+  assert.equal('CLAUDE_CONFIG_DIR' in personEnv({ HOME: '/real', CLAUDE_CONFIG_DIR: '/cfg' }, { home: '/walk' }), false);
+  assert.equal(personEnv({ HOME: '/real' }, { home: '/walk', configDir: '/judge' }).CLAUDE_CONFIG_DIR, '/judge');   // the judge's, no seat
 });
 
 test('the walk\'s home is new and empty, outside the checkout, with nothing above it that would reach the agent', () => {
