@@ -18,8 +18,8 @@
 #                   sitting (#6499): each approved by its own pairing code, only when it asks for that creator or that
 #                   new Soul in the stage-world world `world`, else none is (tools/release/stage-world.mjs approve).
 #   stage-world     a world for a live sitting (#6499): made from the Empty plain under the name in `world`, or the one
-#                   already made under it, and taken off the public list, or the run fails. Its creator grant leaves only
-#                   sealed to the operator's public key (`key`), in the artifact's stage.json. A production change:
+#                   already made under it, and taken off the public list, or the run fails. Its address and its creator
+#                   grant leave only sealed to the operator's public key (`key`), in the artifact's stage.json. A production change:
 #                   dispatch it only with the coordinator's yes, and never while a release runs.
 #   stage-archive   ends that sitting: the test person's Souls in `world` retired for good, the world archived.
 #                   The operator's runbook for the three: docs/release.md, "A world for a live sitting".
@@ -71,7 +71,7 @@ on:
         description: 'approve, in a stage-world world: the exact requests, creator=<code>,<Soul>=<code> (in place of names)'
         required: false
       key:
-        description: 'stage-world: the operator''s public key (tools/release/stage-world.mjs key), to seal the creator grant to'
+        description: 'stage-world: the operator''s public key (tools/release/stage-world.mjs key), to seal the world''s address and the creator grant to'
         required: false
       args:
         description: 'film, rack-bay: more options for the runner, space-separated words without quotes (see its header)'
@@ -115,11 +115,17 @@ jobs:
           done
       # A pairing code is a key while its request waits, and this log is public: read from the event's own file, never
       # from an expression (a step's environment is printed before it runs, and a debug log prints conditions too), and
-      # masked before any step names them. No pairs, nothing to mask.
-      - name: Mask the pairing codes
+      # masked before any step names them. A sitting's world is masked the same way: it is unlisted, and an address
+      # strangers know lets them in. What cannot be masked whole stops the job, unprinted. The other modes' stay shown.
+      - name: Mask the pairing codes and the sitting's world
         if: github.event_name == 'workflow_dispatch'
         run: |
           pairs="$(sed -nE 's/.*"pairs": *"([^"]*)".*/\1/p' "$GITHUB_EVENT_PATH")"
+          if [ "$WHAT" = stage-world ] || [ "$WHAT" = stage-archive ] || { [ "$WHAT" = approve ] && [ -n "$pairs" ]; }; then
+            world="$(sed -nE 's/.*"world": *"([^"]*)".*/\1/p' "$GITHUB_EVENT_PATH")"
+            if ! grep -qE '^[A-Za-z0-9][A-Za-z0-9 -]*$' <<< "$world"; then echo '::error::world is letters, digits, spaces or dashes'; exit 1; fi
+            echo "::add-mask::$world"
+          fi
           if [ -z "$pairs" ]; then exit 0; fi
           if ! grep -qE '^[^=,]+=[A-Za-z]{4}-?[A-Za-z]{4}(,[^=,]+=[A-Za-z]{4}-?[A-Za-z]{4})*$' <<< "$pairs"; then echo '::error::pairs is not <name>=<code>,<name>=<code>'; exit 1; fi
           echo "::add-mask::$pairs"
@@ -218,7 +224,7 @@ jobs:
           { echo '### Approve'; tail -1 "$PER_RUN/out/approve.log"; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       # by hand only, as retire-leftovers below. Every input is a word in the environment, never evaluated; the tool
-      # prints only public lines (the world, the Souls' names, the answers), so its whole output is the summary.
+      # prints only public lines (the Souls' names and the answers, never the world's name or address), so its whole output is the summary.
       - name: A world for a live sitting
         if: github.event_name == 'workflow_dispatch' && (github.event.inputs.what == 'stage-world' || github.event.inputs.what == 'stage-archive' || (github.event.inputs.what == 'approve' && github.event.inputs.pairs != ''))
         env:

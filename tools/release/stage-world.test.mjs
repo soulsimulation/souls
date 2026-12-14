@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { approvePairs, endWorld, main, makeWorld, pairsOf, seal, publicKeyOf, worldName, wrongCard } from './stage-world.mjs';
+import { approvePairs, endWorld, main, makeWorld, pairsOf, publicKeyOf, quiet, seal, worldName, wrongCard } from './stage-world.mjs';
 
 const GRANT = `creator-${'ab'.repeat(16)}-0`, OTHERS = `creator-${'cd'.repeat(16)}-0`, SITE = 'https://soul.game';
 const dir = mkdtempSync(join(tmpdir(), 'stage-world-'));
@@ -151,7 +151,7 @@ test('the end: this world\'s Souls retired, then the world archived; a film\'s w
   assert.deepEqual(archived, ['rack-demo']);
 });
 
-test('no grant, code, key or device is printed; the grant opens only with the operator\'s key', async () => {
+test('no address, name, grant, code, key or device is public; the address and the grant open only with the operator\'s key', async () => {
   const lines = [], say = (l) => lines.push(String(l)), keys = join(dir, 'op');
   assert.equal(await main(['key', '--dir', keys], {}, { say }), 0);
   const pub = lines.pop();
@@ -161,13 +161,36 @@ test('no grant, code, key or device is printed; the grant opens only with the op
   const file = join(dir, 'out/stage.json'), text = readFileSync(file, 'utf8');
   assert.equal(await main(['approve', '--world', 'rack-demo'], { PAIRS: 'creator=GGGG-GGGG' }, io), 1);
   assert.equal(await main(['approve', '--world', 'rack-demo'], { PAIRS: 'creator=BBBB-BBBB,Ada=CCCC-CCCC' }, io), 0);
-  assert.equal(lines.at(-1), 'approved 2 of 2 in rack-demo: creator, Ada');
-  for (const secret of [GRANT, OTHERS, 'ab'.repeat(16), 'BBBB', 'CCCC', 'GGGG', 'a-machine', pub]) assert.ok(!`${lines.join('\n')}${text}`.includes(secret), 'a public line holds a private value');
-  assert.equal(JSON.parse(text).url, 'https://soul.game/w/rack-demo/');
+  assert.equal(lines.at(-1), 'approved 2 of 2 in the sitting\'s world: creator, Ada');
+  // every way a command that names the world can fail, and its end
+  for (const [argv, env] of [[['make', '--world', 'Rack demo', '--key', 'bad', '--out', dir], {}], [['make', '--world', 'Release look', '--key', pub, '--out', dir], {}],
+    [['approve', '--world', 'rack-demo'], { PAIRS: 'Ada=DDDD-DDDD' }], [['approve', '--world', 'rack-demo-9'], { PAIRS: 'Ada=DDDD-DDDD' }]]) assert.equal(await main(argv, env, io), 1);
+  const post = s.owner.post;
+  for (const [path, argv] of [['/__sim/worlds', ['make', '--world', 'Rack demo two', '--key', pub, '--out', dir]], ['/__sim/worlds/rack-demo/unlisted', ['make', '--world', 'Rack demo', '--key', pub, '--out', dir]],
+    ['/v1/worlds/mine', ['archive', '--world', 'rack-demo']], ['/v1/account/souls/retire', ['archive', '--world', 'rack-demo']], ['/v1/pair/show', ['approve', '--world', 'rack-demo']]]) {
+    s.owner.post = async (p, body) => { if (p === path) throw new Error(`${SITE}/w/rack-demo/ (Rack demo) refused 400 ${p}`); return post(p, body); };
+    assert.equal(await main(argv, { PAIRS: 'Bo=DDDD-DDDD' }, { ...io, request: async () => { throw new Error('rack-demo'); } }), 1, path);
+    assert.match(lines.at(-1), /^FAILED: /);
+  }
+  s.owner.post = async (p, body) => (p === '/__sim/worlds' ? { status: 409, body: { code: 'world-limit', message: 'no room for rack-demo-two, "Rack demo two"' } } : post(p, body));
+  assert.equal(await main(['make', '--world', 'Rack demo two', '--key', pub, '--out', dir], {}, io), 1);
+  assert.equal(lines.at(-1), 'FAILED: the sitting\'s world was not made (409 world-limit): run this again with the same name');
+  assert.deepEqual(Object.keys(JSON.parse(text)), ['template', 'unlisted', 'made', 'sealed']);
+  for (const secret of ['rack-demo', 'rack demo', 'release look', GRANT, OTHERS, 'ab'.repeat(16), 'BBBB', 'CCCC', 'DDDD', 'GGGG', 'a-machine', pub]) assert.ok(!`${lines.join('\n')}${text}`.toLowerCase().includes(secret.toLowerCase()), `a public line or file holds a private value: ${secret}`);
   assert.equal(await main(['open', '--dir', keys, '--file', file], {}, { say }), 0);
-  assert.equal(lines.at(-1), GRANT);
+  assert.equal(lines.at(-1), `https://soul.game/w/rack-demo/ rack-demo ${GRANT}`);
+  // the line goes into a shell: what anyone else sealed to the public key is not printed
+  writeFileSync(join(dir, 'forged.json'), JSON.stringify({ sealed: seal(JSON.stringify({ url: 'https://soul.game/w/$(id)/', grant: GRANT }), publicKeyOf(pub)) }));
+  assert.equal(await main(['open', '--dir', keys, '--file', join(dir, 'forged.json')], {}, { say }), 1);
+  assert.doesNotMatch(lines.at(-1), /id\)/);
   assert.throws(() => publicKeyOf('bm90IGEga2V5'), /not a public key/);
   assert.notEqual(seal(GRANT, publicKeyOf(pub)), seal(GRANT, publicKeyOf(pub)));
+});
+
+test('a line that names the world anyway is said without it, in any case and spacing', () => {
+  const out = [], names = new Set([' Rack  demo ']), tell = quiet((l) => out.push(l), names);
+  tell('new world rack-demo: RACK DEMO'); names.add('rd-7'); tell('at /w/rd-7/ and word-7');
+  assert.deepEqual(out, ['new world the sitting\'s world: the sitting\'s world', 'at /w/the sitting\'s world/ and word-7']);
 });
 
 test('a wrong input stops before anyone signs in', async () => {
@@ -180,19 +203,19 @@ test('a wrong input stops before anyone signs in', async () => {
 const yml = readFileSync(new URL('../../.github/workflows/first-day.yml', import.meta.url), 'utf8');
 const step = (name) => { const t = yml.slice(yml.indexOf(`- name: ${name}\n`)); return t.slice(0, t.slice(1).search(/\n {6}(?:- |# )/) + 1); };
 
-test('the workflow masks every pairing code, read from the event\'s file, before any step prints one', () => {
-  const mask = step('Mask the pairing codes'), script = mask.split('run: |\n')[1].replace(/^ {10}/gm, '');
+test('the workflow masks every pairing code and the sitting\'s world, read from the event\'s file, before any step prints one', () => {
+  const mask = step('Mask the pairing codes and the sitting\'s world'), script = mask.split('run: |\n')[1].replace(/^ {10}/gm, '');
   assert.ok(!mask.includes('${{'), 'no expression: a step prints its environment before it runs');
-  assert.ok(yml.indexOf('- name: Mask the pairing codes') < yml.indexOf('${{ inputs.pairs }}'), 'it runs first');
-  const run = (pairs, indent) => {
+  assert.ok(yml.indexOf('- name: Mask the pairing codes') < Math.min(yml.indexOf('${{ inputs.pairs }}'), yml.indexOf('${{ inputs.world }}')), 'it runs first');
+  const run = (pairs, indent, what = 'approve', world = 'rack-demo') => {
     const event = join(dir, 'event.json');
-    writeFileSync(event, JSON.stringify({ inputs: { names: '', pairs, what: 'approve' }, ref: 'refs/heads/main' }, null, indent));
-    return spawnSync('bash', ['-eo', 'pipefail', '-c', script], { env: { PATH: process.env.PATH, GITHUB_EVENT_PATH: event }, encoding: 'utf8' });
+    writeFileSync(event, JSON.stringify({ inputs: { names: '', pairs, what, world }, ref: 'refs/heads/main' }, null, indent));
+    return spawnSync('bash', ['-eo', 'pipefail', '-c', script], { env: { PATH: process.env.PATH, GITHUB_EVENT_PATH: event, WHAT: what }, encoding: 'utf8' });
   };
   for (const indent of [0, 2]) {
     const r = run('creator=BBBB-BBBB,Foreman=ccccdddd', indent);
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(r.stdout.trim().split('\n'), ['::add-mask::creator=BBBB-BBBB,Foreman=ccccdddd', '::add-mask::BBBB-BBBB', '::add-mask::ccccdddd']);
+    assert.deepEqual(r.stdout.trim().split('\n'), ['::add-mask::rack-demo', '::add-mask::creator=BBBB-BBBB,Foreman=ccccdddd', '::add-mask::BBBB-BBBB', '::add-mask::ccccdddd']);
   }
   assert.ok(!/^ +if:.*pairs/m.test(mask), 'its condition names none: a debug log prints conditions');
   assert.deepEqual([run('', 2).status, run('', 2).stdout, run(undefined, 2).status], [0, '', 0], 'a run with no pairs goes on');
@@ -201,6 +224,9 @@ test('the workflow masks every pairing code, read from the event\'s file, before
     assert.equal(r.status, 1);
     assert.ok(!/BBBB|CCCC/.test(r.stdout + r.stderr), 'a list that cannot be masked stops the job, unprinted');
   }
+  for (const what of ['stage-world', 'stage-archive']) assert.equal(run('', 2, what, 'Rack demo 7c').stdout, '::add-mask::Rack demo 7c\n');
+  for (const what of ['walk', 'retire-leftovers', 'approve']) assert.equal(run('', 2, what, 'eden').stdout, '', 'the other modes say their world as before');
+  for (const world of ['', 'Räck', 'a"b', 'a\nb']) { const r = run('', 2, 'stage-world', world); assert.equal(r.status, 1); assert.doesNotMatch(r.stdout, /add-mask|ck|a.*b"/); }
 });
 
 test('the workflow runs it by hand only, its inputs as words; approve by names is as it was', () => {

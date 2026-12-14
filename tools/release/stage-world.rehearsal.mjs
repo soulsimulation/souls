@@ -46,14 +46,17 @@ async function run() {
 
   await stage(['key', '--dir', join(dir, 'op')]);
   const key = said.pop(), make = ['make', '--world', 'Rack demo', '--key', key, '--out', join(dir, 'keep')];
-  const first = await stage(make), world = JSON.parse(readFileSync(join(dir, 'keep/stage.json'), 'utf8'));
-  must(first.code === 0 && world.made, first.line);
+  const first = await stage(make), stageFile = () => readFileSync(join(dir, 'keep/stage.json'), 'utf8');
+  must(first.code === 0 && JSON.parse(stageFile()).made, first.line);
+  const open = async () => { await stage(['open', '--dir', join(dir, 'op'), '--file', join(dir, 'keep/stage.json')]); const [url, address, grant] = said.pop().split(' '); return { url, world: address, grant }; };
+  const { grant, ...world } = await open(), files = [stageFile()];
+  must(grant, 'the operator could not open what was sealed');
   const list = (await (await fetch(`${stack.base}/__sim/worlds.json`)).json()).worlds.map((w) => w.slug);
   must(!list.includes(world.world), 'the world is on the public list');
   const again = await stage(make);
-  must(again.code === 0 && JSON.parse(readFileSync(join(dir, 'keep/stage.json'), 'utf8')).made === false && stack.made.rows.size === 1, 'the same name made a second world');
-  await stage(['open', '--dir', join(dir, 'op'), '--file', join(dir, 'keep/stage.json')]);
-  const grant = said.pop();
+  must(again.code === 0 && JSON.parse(stageFile()).made === false && stack.made.rows.size === 1, 'the same name made a second world');
+  files.push(stageFile());
+  must((await open()).url === world.url, 'the second run sealed another world');
   step('the world', { made: 1, askedAgain: 'kept', onPublicList: false });
 
   // one installation of the client the world serves, two homes: the creator's, and the five Souls'
@@ -62,7 +65,8 @@ async function run() {
   sharedRun().home(god, () => node([client, 'god', 'quit'], god, 10_000));
   sharedRun().home(souls, () => Promise.all(SOULS.map((name) => node([client, 'quit', '--soul', name], souls, 10_000))));
   writeFileSync(client, Buffer.from(await (await fetch(new URL('soul.mjs', world.url))).arrayBuffer()));
-  const ask = async (words, home) => { const { lines, answer } = await node([client, ...words], home); const a = lines.find((l) => l.code && l.step === 'approve'); must(a, `${words.slice(0, 2).join(' ')}: ${answer.code ?? answer.raw}`); return a.code; };
+  const asked = [];
+  const ask = async (words, home) => { const { lines, answer } = await node([client, ...words], home); const a = lines.find((l) => l.code && l.step === 'approve'); must(a, `${words.slice(0, 2).join(' ')}: ${answer.code ?? answer.raw}`); asked.push(a.code); return a.code; };
   const approve = async (pairs) => stage(['approve', '--world', world.world], { PAIRS: Object.entries(pairs).map(([n, c]) => `${n}=${c}`).join(',') });
 
   const codes = { creator: await ask(['god', 'pair', world.url, '--creator', grant], god) };
@@ -115,9 +119,9 @@ async function run() {
   must(placed.answer.ok === true, `site.mjs place: ${JSON.stringify(placed.answer).slice(0, 300)}`);
   step('the site placed by the creator', { plan: 'mars:deck_single', parts: Object.keys(placed.answer.stock).length });
 
-  const out = said.join('\n');
-  for (const secret of [grant, ...Object.values(codes), same, other, none]) must(!out.includes(secret), 'a public line held a code or the grant');
-  step('no code or grant in any public line', { lines: said.length });
+  const out = [...said, ...files].join('\n').toLowerCase();
+  for (const secret of ['Rack demo', world.world, world.url, grant, ...asked, same, other, none]) must(!out.includes(secret.toLowerCase()), 'a public line or file held the world\'s name or address, a code or the grant');
+  step('no name, address, code or grant in any public line or file', { lines: said.length, files: files.length, codes: asked.length + 3 });
 }
 
 let failed = null;

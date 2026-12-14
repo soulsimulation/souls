@@ -263,19 +263,22 @@ test person, and GitHub keeps only one more waiting: let each run end before the
 
 1. **O**, once, in a checkout: a key for this sitting. It prints the public half; the private half stays in the folder.
    `node tools/release/stage-world.mjs key --dir .local/sitting`
+   And a name nobody would guess, for instance `echo "Sitting $(openssl rand -hex 5)"`: letters, digits, spaces and
+   dashes, 40 at most. The address is made from it. Hand the name to **C** privately, as the codes below.
 2. **C**: the world. The same name again keeps the same world.
-   `gh workflow run first-day.yml --ref main -f what=stage-world -f world='Rack demo' -f key=<the printed key>`
-   The summary gives its address. The run fails while the world is on the public list: dispatch it again, the same.
-3. **O**: the creator's grant, sealed to that key in the run's artifact.
+   `gh workflow run first-day.yml --ref main -f what=stage-world -f world='<the name>' -f key=<the printed key>`
+   The run fails while the world is on the public list: dispatch it again, the same.
+3. **O**: the world's address and its creator's grant, sealed to that key in the run's artifact.
    `gh run download <run id> -n first-day-stage-world-<run id>-1 -D .local/sitting`
-   `GRANT=$(node tools/release/stage-world.mjs open --dir .local/sitting --file .local/sitting/keep/stage.json)`
-4. **O**: one client and two homes, in a new folder outside any checkout. `W` is the world's address, with its last `/`.
+   `read -r W WORLD GRANT <<< "$(node tools/release/stage-world.mjs open --dir .local/sitting --file .local/sitting/keep/stage.json)"`
+   `W` is its url, `WORLD` its address on the site: give **C** `WORLD`, privately.
+4. **O**: one client and two homes, in a new folder outside any checkout.
    `curl -fsSO "${W}soul.mjs"; export CREATOR=$PWD/creator/.souls CREW=$PWD/crew/.souls; mkdir -p "$CREATOR" "$CREW"`
 5. **O** asks for the creator and the first Soul. Each prints a `code`.
    `SOULS_HOME=$CREATOR node soul.mjs god pair "$W" --creator "$GRANT"`
    `SOULS_HOME=$CREW node soul.mjs pair "$W" --name Foreman`
-6. **C** approves exactly those two, within ten minutes of the asking (`world` is the address's last word):
-   `gh workflow run first-day.yml --ref main -f what=approve -f world=rack-demo -f pairs='creator=<code>,Foreman=<code>'`
+6. **C** approves exactly those two, within ten minutes of the asking:
+   `gh workflow run first-day.yml --ref main -f what=approve -f world=<WORLD> -f pairs='creator=<code>,Foreman=<code>'`
 7. **O**, when that run is green: `SOULS_HOME=$CREATOR node soul.mjs god start` and `SOULS_HOME=$CREW node soul.mjs start`.
 8. For each of Ada, Bo, Cy and Di, in turn (a home holds one waiting Soul request at a time):
    **O** `SOULS_HOME=$CREW node soul.mjs pair "$W" --name Ada --another`; **C** step 6 with `pairs='Ada=<code>'`;
@@ -286,14 +289,16 @@ test person, and GitHub keeps only one more waiting: let each run end before the
    `SOULS_HOME=$CREATOR node tools/playtest/rack-bay/site.mjs place --god '["node","<that folder>/soul.mjs","god"]' --list tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json --plan mars:deck_single --at 4,8.5`
 10. Afterwards **O** ends the clients (`god quit` in the creator's home; `quit --soul <name>` for each Soul), then **C**
     retires the world's Souls, for good, and archives the world (all its data is kept):
-    `gh workflow run first-day.yml --ref main -f what=stage-archive -f world=rack-demo`
+    `gh workflow run first-day.yml --ref main -f what=stage-archive -f world=<WORLD>`
     About 2 to 6 minutes. `pending` in the summary: dispatch it again. **O** then deletes `.local/sitting` and the homes.
 
 **What is public, what is not.** The run's log, summary and artifact are public. They show the
-world's address and the Souls' names, so whoever reads the run can open the world. A pairing code is a key while its
+Souls' names and the answers. The world's name and address are kept out of all three, and masked: strangers who know an
+unlisted world's address can walk their Souls into the set. (A new world is on the site's list for the few seconds
+before it is taken off.) A pairing code is a key while its
 request waits: whoever is signed in and holds a new Soul's code can approve that Soul as their own, and can decline any
-request. The job reads the codes from its event file and masks them before any step could print them; hand them to
-**C** privately and never write them in an issue. A card that is not exactly what was named (a creator or a new Soul,
+request. The job reads the codes from its event file and masks them before any step could print them. Hand codes, name
+and address to **C** privately and never write them in an issue. A card that is not exactly what was named (a creator or a new Soul,
 that name, that world, the test person's own grant) is refused, and then nothing in that run is approved. A request lives
 seven days at the directory; the client gives it up after ten minutes.
 

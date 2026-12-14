@@ -11,15 +11,16 @@
 //     stage-world.mjs archive --world <address> [--site …]
 //   on the operator's machine:
 //     stage-world.mjs key  --dir <folder>                         makes <folder>/key.pem, prints the public key
-//     stage-world.mjs open --dir <folder> --file <stage.json>     prints the creator grant that run sealed
+//     stage-world.mjs open --dir <folder> --file <stage.json>     prints one line: the world's url, its address, its creator grant
 //
 // The log, the summary and the artifact of a run are public, so:
 // - A pairing code is a key while its request waits: any signed-in account that has a new Soul's code can approve it
 //   as its own, or decline any request. Codes come in PAIRS (the workflow masks them first) and are never printed.
 // - A creator grant names the test person in every world they make. It is not a token (a pairing with it still needs
-//   the test person's approval), but the directory tells it to its owner alone, so it leaves only sealed to the
-//   operator's public key (RSA-OAEP), in stage.json.
-// - Every line printed names only the world, the Souls and the answer.
+//   the test person's approval), but the directory tells it to its owner alone.
+// - The world is unlisted, and an address that strangers know lets them walk Souls into the set.
+// So the grant and the address leave only sealed to the operator's public key (RSA-OAEP), in stage.json, and every line
+// printed names only the Souls and the answer: "the sitting's world" is all it says of the world (`quiet` sees to it).
 //
 // Exit 0 when everything asked was done, 1 when not (the last line says what is missing).
 import { constants, createPrivateKey, createPublicKey, generateKeyPairSync, privateDecrypt, publicEncrypt } from 'node:crypto';
@@ -36,6 +37,13 @@ export const TEMPLATE = 'empty';
 /** The word that stands for the world's creator in PAIRS; every other name there is a Soul's. */
 export const CREATOR = 'creator';
 
+/** What a public line calls the world. */
+const IT = 'the sitting\'s world';
+/** `say`, with every one of `names` (a label, an address; its words, however they are joined) said as "the sitting's world": the last hand on each public
+ *  line, for a message made elsewhere. `names` may grow while it runs. */
+export const quiet = (say, names) => (line) => say([...names].map((n) => String(n ?? '').split(/[^a-z0-9]+/i).filter(Boolean).join('[^a-z0-9]+')).filter(Boolean)
+  .sort((a, b) => b.length - a.length).reduce((l, n) => l.replace(new RegExp(`(?<![a-z0-9])${n}(?![a-z0-9])`, 'gi'), IT), String(line)));
+
 /** A refusal's own name, when the answer carries one that is safe to print. */
 const reasonOf = ({ status, body }) => [body?.refused, body?.code].find((x) => /^[a-z][a-z0-9.-]{0,60}$/.test(x ?? '')) ?? `http ${status}`;
 
@@ -46,7 +54,7 @@ const reasonOf = ({ status, body }) => [body?.refused, body?.code].find((x) => /
 export function worldName(text) {
   const name = String(text ?? '').trim().replace(/\s+/g, ' '), slug = name.toLowerCase().replace(/ /g, '-');
   if (!/^[a-z0-9][a-z0-9 -]{0,39}$/i.test(name)) throw new Error('the world\'s name is 1 to 40 letters, digits, spaces or dashes');
-  if (slug === 'eden' || slug === STANDING_WORLD || isCheckWorld(slug)) throw new Error(`"${name}" is another world's name: give this sitting's own`);
+  if (slug === 'eden' || slug === STANDING_WORLD || isCheckWorld(slug)) throw new Error('that is another world\'s name: give this sitting\'s own');
   return name;
 }
 
@@ -60,9 +68,9 @@ async function ownRows(owner) {
 /** The owner's own world at `world`, which must be a sitting's: from `template`, and off the list. */
 export async function stagedRow(owner, world, template = TEMPLATE) {
   const row = world === STANDING_WORLD ? null : (await ownRows(owner)).find((r) => r.name === world);
-  if (!row) throw new Error(`the test person holds no world for a sitting at "${world}"`);
-  if (row.template !== template) throw new Error(`"${world}" is not a world for a sitting: it was not made from ${template}`);
-  if (row.unlisted !== true) throw new Error(`"${world}" is on the public list: run stage-world again, which takes it off`);
+  if (!row) throw new Error('the test person holds no world for a sitting at that address');
+  if (row.template !== template) throw new Error(`that is not a world for a sitting: it was not made from ${template}`);
+  if (row.unlisted !== true) throw new Error(`${IT} is on the public list: run stage-world again, which takes it off`);
   return row;
 }
 
@@ -81,18 +89,22 @@ export async function makeWorld(owner, { site, name, template = TEMPLATE, reques
   const label = worldName(name), end = Date.now() + waitMs;
   const mine = async () => {
     const same = (await ownRows(owner)).filter((r) => r.label === label);
-    if (same.length > 1) throw new Error(`the test person holds ${same.length} worlds named "${label}": archive one first`);
+    if (same.length > 1) throw new Error(`the test person holds ${same.length} worlds of that name: archive one first`);
     return same[0] ?? null;
   };
   let row = await mine(), world = row?.name;
-  if (row && row.template !== template) throw new Error(`"${label}" exists and was not made from ${template}: give another name`);
+  if (row && row.template !== template) throw new Error(`a world of that name exists and was not made from ${template}: give another name`);
   const made = !row;
-  if (made) world = await newWorld(owner, { name: label, template, log, waitMs });
+  if (made) {
+    log(`${IT} is being made`);
+    // the site's own words for a refusal may hold the name: only its code is said
+    world = await newWorld(owner, { name: label, template, waitMs }).catch((e) => { throw new Error(`${IT} was not made (${/refused (\d+ [a-z0-9.-]*)/.exec(e.message)?.[1].trim() ?? 'it did not start'}): run this again with the same name`); });
+  }
   else {
-    log(`"${label}" exists at ${world}: no second one is made`);
+    log(`${IT} exists: no second one is made`);
     // a run that stopped while its world was being placed: the directory goes on placing it, or ends it
     while (row?.ready === false && Date.now() < end) { await sleep(everyMs); row = await mine(); }
-    if (!row || row.ready === false) throw new Error(`"${label}" was begun earlier and did not start: run this again`);
+    if (!row || row.ready === false) throw new Error(`${IT} was begun earlier and did not start: run this again`);
   }
   let said = null;
   for (let k = 0; k < 5; k++) {
@@ -103,7 +115,7 @@ export async function makeWorld(owner, { site, name, template = TEMPLATE, reques
     said = await listed(site, world, request).then((on) => (on ? 'the public list still shows it' : null), (e) => `the public list could not be read (${e.message})`);
     if (!said) return { world, made };
   }
-  throw new Error(`${world} was made and is NOT off the public list (${said}): run this again with the same name`);
+  throw new Error(`${IT} was made and is NOT off the public list (${said}): run this again with the same name`);
 }
 
 // ------------------------------------------------------------------------------------------------ the approvals
@@ -143,7 +155,7 @@ export async function approvePairs(owner, { world, pairs, template = TEMPLATE, l
   const grant = pairs.some((p) => p.name === CREATOR) ? creatorGrantOf(await owner.owned()) : null;
   const here = (await souls()).map((s) => String(s.name).toLowerCase()), wrong = [];
   for (const p of pairs) {
-    if (here.includes(p.name.toLowerCase())) { wrong.push(`${p.name}: ${world} already has this person's Soul of that name`); continue; }
+    if (here.includes(p.name.toLowerCase())) { wrong.push(`${p.name}: ${IT} already has this person's Soul of that name`); continue; }
     const r = await owner.post('/v1/pair/show', { code: p.code });
     const why = r.status === 200 ? wrongCard(r.body, p, { world, grant }) : `its request cannot be approved (${reasonOf(r)})`;
     if (why) wrong.push(`${p.name}: ${why}`);
@@ -154,7 +166,7 @@ export async function approvePairs(owner, { world, pairs, template = TEMPLATE, l
     const r = await owner.post('/v1/pair/approve', { code: p.code, confirm: true });
     if (r.status !== 200 || r.body.approved !== true || typeof r.body.soul !== 'string') { failed.push(`${p.name} (${reasonOf(r)})`); continue; }
     done.push({ name: p.name, grant: r.body.soul });
-    log(`approved ${p.name === CREATOR ? 'the creator' : p.name} in ${world}`);
+    log(`approved ${p.name === CREATOR ? 'the creator' : p.name} in ${IT}`);
   }
   // the directory's own list, not the answers above, says which Souls the test person now holds here
   const held = await souls();
@@ -174,16 +186,16 @@ export async function endWorld(owner, { world, template = TEMPLATE, archive = ar
     if (r.status !== 200 || !Array.isArray(r.body?.souls)) throw new Error(`the owner's Souls could not be read (${reasonOf(r)})`);
     for (const s of r.body.souls.filter((x) => x.world === world)) {
       const gone = await owner.post('/v1/account/souls/retire', { soul: s.soul, confirm: true });
-      if (gone.status !== 200) throw new Error(`a Soul in ${world} was not retired (${reasonOf(gone)}); the world is still there`);
+      if (gone.status !== 200) throw new Error(`a Soul in ${IT} was not retired (${reasonOf(gone)}); the world is still there`);
       log(`retired ${s.name ?? 'an unnamed Soul'}`);
     }
   }
   const answer = await archive(owner.page, world, { waitMs: 240_000, everyMs: 5000 });
-  if (answer !== 'archived') throw new Error(`${world} is not archived yet (${answer})${answer === 'pending' ? ': run this again' : ''}`);
-  log(`archived ${world}`);
+  if (answer !== 'archived') throw new Error(`${IT} is not archived yet (${answer})${answer === 'pending' ? ': run this again' : ''}`);
+  log(`archived ${IT}`);
 }
 
-// ------------------------------------------------------------------------------------------------ the grant's delivery
+// ------------------------------------------------------------------------------------------------ the delivery to the operator
 
 const oaep = (key) => ({ key, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' });
 
@@ -201,6 +213,7 @@ export const unseal = (sealed, pem) => privateDecrypt(oaep(createPrivateKey(pem)
 
 export async function main(argv = process.argv.slice(2), env = process.env, { signIn = ticketOwner, say = console.log, request = fetch, template = TEMPLATE } = {}) {
   let owner = null;
+  const named = argv.indexOf('--world'), names = new Set(named < 0 ? [] : [argv[named + 1]]), tell = quiet(say, names);
   try {
     const { values: v, positionals: [verb] } = parseArgs({ args: argv, allowPositionals: true, options: { site: { type: 'string', default: 'https://soul.game' }, world: { type: 'string' },
       key: { type: 'string' }, out: { type: 'string' }, dir: { type: 'string' }, file: { type: 'string' } } });
@@ -216,7 +229,11 @@ export async function main(argv = process.argv.slice(2), env = process.env, { si
     }
     if (verb === 'open') {
       need('dir', 'file');
-      say(unseal(JSON.parse(readFileSync(v.file, 'utf8')).grant, readFileSync(join(v.dir, 'key.pem'))));
+      const { url, grant } = JSON.parse(unseal(JSON.parse(readFileSync(v.file, 'utf8')).sealed, readFileSync(join(v.dir, 'key.pem'))));
+      // the line goes into a shell: anyone can seal to a public key, so only an address and a grant are printed
+      const world = /^https?:\/\/[a-z0-9.:-]+\/w\/([a-z0-9-]+)\/$/.exec(url)?.[1];
+      if (!world || !/^creator-[0-9a-f]+-\d+$/.test(grant)) throw new Error('what is sealed there is not a world and its creator');
+      say(`${url} ${world} ${grant}`);
       return 0;
     }
     if (!['make', 'approve', 'archive'].includes(verb)) throw new Error('usage: stage-world.mjs make | approve | archive | key | open (see its header)');
@@ -224,20 +241,20 @@ export async function main(argv = process.argv.slice(2), env = process.env, { si
     need('world', ...(verb === 'make' ? ['key', 'out'] : []));
     const key = verb === 'make' ? publicKeyOf(v.key) : null, pairs = verb === 'approve' ? pairsOf(env.PAIRS) : null;
     if (verb === 'make') worldName(v.world);
-    owner = await signIn(site, say, env);
+    owner = await signIn(site, tell, env);
     if (verb === 'make') {
-      const { world, made } = await makeWorld(owner, { site, name: v.world, template, request, log: say });
-      const url = `${site}/w/${world}/`;
+      const { world, made } = await makeWorld(owner, { site, name: v.world, template, request, log: tell });
+      names.add(world);
       mkdirSync(resolve(v.out), { recursive: true });
-      writeFileSync(join(v.out, 'stage.json'), JSON.stringify({ world, url, template, unlisted: true, made, grant: seal(creatorGrantOf(await owner.owned()), key) }, null, 1) + '\n');
-      say(`${made ? 'made' : 'kept'} ${url} from the Empty plain; it is off the public list; its creator grant is sealed in stage.json`);
+      writeFileSync(join(v.out, 'stage.json'), JSON.stringify({ template, unlisted: true, made, sealed: seal(JSON.stringify({ url: `${site}/w/${world}/`, grant: creatorGrantOf(await owner.owned()) }), key) }, null, 1) + '\n');
+      tell(`${made ? 'made' : 'kept'} ${IT}, from the Empty plain; it is off the public list; its address and its creator grant are sealed in stage.json`);
     } else if (verb === 'approve') {
-      const done = await approvePairs(owner, { world: v.world, pairs, template, log: say });
-      say(`approved ${done.length} of ${pairs.length} in ${v.world}: ${done.map((d) => d.name).join(', ')}`);
-    } else await endWorld(owner, { world: v.world, template, log: say });
+      const done = await approvePairs(owner, { world: v.world, pairs, template, log: tell });
+      tell(`approved ${done.length} of ${pairs.length} in ${IT}: ${done.map((d) => d.name).join(', ')}`);
+    } else await endWorld(owner, { world: v.world, template, log: tell });
     return 0;
   } catch (e) {
-    say(`FAILED: ${String(e?.message ?? e).split('\n')[0].slice(0, 400)}`);
+    tell(`FAILED: ${String(e?.message ?? e).split('\n')[0]}`);
     return 1;
   } finally { await owner?.close?.().catch(() => {}); }
 }
