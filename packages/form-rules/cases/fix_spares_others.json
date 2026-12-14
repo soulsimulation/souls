@@ -1,0 +1,678 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "#8294: a refusal never names a fix that would take another Soul off this thing (end their game, clear their interest, take down their poster), read from the fix's effects on the links others hold: an unlink not the actor's own, of a link a Soul holds, while another Soul holds it or the copy does not state it. The act itself stays allowed; only the suggestion goes. With the cases that keep their fix when only the actor holds the link.",
+ "cases": [
+  {
+   "name": "checkers_play_dark_by_a_bystander_at_a_game_in_play_names_no_fix",
+   "act": {
+    "this": "t1",
+    "form": "play_dark"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing"
+      },
+      "links": {
+       "dark": [
+        "b2"
+       ],
+       "light": [
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 0,
+    "detail": {
+     "link": "dark",
+     "count": 1
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "checkers_play_light_by_a_bystander_at_a_game_in_play_names_no_fix",
+   "act": {
+    "this": "t1",
+    "form": "play_light"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing"
+      },
+      "links": {
+       "dark": [
+        "b2"
+       ],
+       "light": [
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 0,
+    "detail": {
+     "link": "light",
+     "count": 1
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "checkers_begin_by_a_bystander_at_a_game_in_play_names_no_fix_and_says_it_is_already_begun",
+   "act": {
+    "this": "t1",
+    "form": "begin"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing"
+      },
+      "links": {
+       "dark": [
+        "b2"
+       ],
+       "light": [
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "playing",
+     "wanted": {
+      "is": "waiting"
+     },
+     "already": true
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "checkers_begin_by_a_player_whose_opponent_plays_names_no_fix_and_says_it_is_already_begun",
+   "act": {
+    "this": "t1",
+    "form": "begin"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing"
+      },
+      "links": {
+       "dark": [
+        "b1"
+       ],
+       "light": [
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "playing",
+     "wanted": {
+      "is": "waiting"
+     },
+     "already": true
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "checkers_begin_by_the_one_player_left_at_a_game_in_play_names_pack_up",
+   "act": {
+    "this": "t1",
+    "form": "begin"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing"
+      },
+      "links": {
+       "dark": [
+        "b1"
+       ],
+       "light": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "playing",
+     "wanted": {
+      "is": "waiting"
+     }
+    },
+    "fix": {
+     "form": "pack_up"
+    }
+   }
+  },
+  {
+   "name": "calendar_entry_post_by_its_poster_with_others_interested_names_no_fix",
+   "act": {
+    "this": "t1",
+    "form": "post",
+    "args": {
+     "words": "tea at four",
+     "start": 1,
+     "end": 2
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "fields": {},
+      "links": {
+       "poster": [
+        "b1"
+       ],
+       "interested": [
+        "b2",
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 0,
+    "detail": {
+     "link": "poster",
+     "count": 1
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "calendar_entry_post_by_its_poster_with_only_itself_interested_names_take_down",
+   "act": {
+    "this": "t1",
+    "form": "post",
+    "args": {
+     "words": "tea at four",
+     "start": 1,
+     "end": 2
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "fields": {},
+      "links": {
+       "poster": [
+        "b1"
+       ],
+       "interested": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 0,
+    "detail": {
+     "link": "poster",
+     "count": 1
+    },
+    "fix": {
+     "form": "take_down"
+    }
+   }
+  },
+  {
+   "name": "calendar_entry_post_by_its_poster_with_nobody_interested_names_take_down",
+   "act": {
+    "this": "t1",
+    "form": "post",
+    "args": {
+     "words": "tea at four",
+     "start": 1,
+     "end": 2
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "fields": {},
+      "links": {
+       "poster": [
+        "b1"
+       ],
+       "interested": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 0,
+    "detail": {
+     "link": "poster",
+     "count": 1
+    },
+    "fix": {
+     "form": "take_down"
+    }
+   }
+  },
+  {
+   "name": "poster_put_up_over_another_souls_out_of_date_poster_names_no_fix",
+   "act": {
+    "this": "t1",
+    "form": "put_up",
+    "args": {
+     "title": "t",
+     "detail": "d"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:poster",
+      "fields": {
+       "out_of_date": true
+      },
+      "links": {
+       "author": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 0,
+    "detail": {
+     "link": "author",
+     "count": 1
+    },
+    "fix": null
+   }
+  }
+ ]
+}

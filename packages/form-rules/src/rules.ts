@@ -124,7 +124,7 @@ export type Entry = {
   kind: string;
   state?: Record<string, { n: number; default: unknown; audience: Audience; type?: string; unit?: string; min?: number; max?: number }>;
   /** `most_per` with `per: "parent"`: how many things of this kind under one parent one end may be linked to. */
-  links?: Record<string, { n: number; most: number; most_per?: number; per?: string; audience: Audience }>;
+  links?: Record<string, { n: number; from?: string; most: number; most_per?: number; per?: string; audience: Audience }>;
   points?: Record<string, { at_mm: number[] }>;
   slots?: Record<string, { admits: string; most: number; at_mm?: number[]; stand?: string; posture?: string }>;
   forms?: Record<string, Form>;
@@ -304,10 +304,24 @@ export function decide(input: Input): Verdict {
   const role = form.who && typeof form.who === 'object' ? (form.who as { link?: unknown }).link : undefined;
   const losesRole = (f: Form): boolean => typeof role === 'string' && (f.effects ?? []).some((e, k) =>
     e.change === 'unlink' && e.link === role && (e.from === 'actor' || e.from === 'all') && !relinks(f, k, 'actor'));
+  // Whether `f` would take another Soul off this thing (#8294): an unlink not the actor's own, of a link a Soul or body
+  // holds (not a thing's), while another holds it, or the copy does not state its links or the asker may not see them.
+  // Ending two Souls' game or clearing everyone's interest is never suggested; the act itself stays allowed.
+  const takesFromOthers = (f: Form): boolean => (f.effects ?? []).some((e) => {
+    if (e.change !== 'unlink' || e.from === 'actor' || typeof e.link !== 'string') return false;
+    const def = has(entry.links, e.link) ? entry.links![e.link] : undefined;
+    if (!def || def.from === 'thing') return false;
+    if (!self.links || typeof self.links !== 'object' || !sees(def.audience)) return true;
+    const list = self.links[e.link];
+    const souls = actor.links?.soul;
+    const soul = Array.isArray(souls) && souls.length === 1 ? souls[0] : null;
+    return Array.isArray(list) && list.some((end) => end !== state.actor && end !== soul);
+  });
   // A fix taken only from data: a form of this kind that the actor may start as an act (`startBy`), whose own needs
   // here hold (`fixReady`) and that has an effect that meets the need. A holder's form refused for want of holding names
   // its own fix (take). A form that takes the actor off the link this act's `who` names is none, unless this act does so
-  // too (stop the piano, then leave the duet). A form that needs no argument (one the world does not choose by a
+  // too (stop the piano, then leave the duet). Nor is one that takes another Soul off the thing (`takesFromOthers`). A form
+  // that needs no argument (one the world does not choose by a
   // `select`) comes first, then name order; a fix that needs arguments names them in `takes` (#5980: switch_off, not
   // show, which needs words).
   const formFix = (meets: (e: Effect, f: Form, k: number) => boolean, anyone = false): Fix | null => {
@@ -315,7 +329,7 @@ export function decide(input: Input): Verdict {
     for (const name of sorted(entry.forms)) {
       const f = entry.forms![name];
       if (name === act.form || f.starts !== 'act' || !fixReady(f) || !(f.effects ?? []).some((e, k) => meets(e, f, k))) continue;
-      if (losesRole(f) && !losesRole(form)) continue;
+      if ((losesRole(f) && !losesRole(form)) || takesFromOthers(f)) continue;
       const via = startBy(name, f, anyone);
       if (via === null) continue;
       const g = entry.forms![via];

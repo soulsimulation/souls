@@ -1115,6 +1115,52 @@ impl<'a> Rules<'a> {
         })
     }
 
+    /// Whether `f` would take another Soul off this thing (#8294): an unlink not the actor's own, of a link a Soul or body
+    /// holds (not a thing's), while another holds it, or the copy does not state its links or the asker may not see
+    /// them. Ending two Souls' game or clearing everyone's interest is never suggested; the act itself stays allowed.
+    fn takes_from_others(&self, entry: &Value, f: &Value) -> bool {
+        let this = self.node(self.act.get("this"));
+        let links = this
+            .and_then(|t| t.get("links"))
+            .filter(|l| l.obj().is_some());
+        let actor = self.state.get("actor");
+        let soul = match self
+            .node(actor)
+            .and_then(|a| a.get("links"))
+            .and_then(|l| l.get("soul"))
+            .and_then(Value::arr)
+        {
+            Some([only]) => Some(only),
+            _ => None,
+        };
+        effects_of(f).iter().any(|e| {
+            if e.get("change").and_then(Value::str) != Some("unlink")
+                || e.get("from").and_then(Value::str) == Some("actor")
+            {
+                return false;
+            }
+            let Some(ty) = e.get("link").and_then(Value::str) else {
+                return false;
+            };
+            let Some(def) = has(entry.get("links"), ty) else {
+                return false;
+            };
+            if def.get("from").and_then(Value::str) == Some("thing") {
+                return false;
+            }
+            let Some(links) = links else { return true };
+            if !self.sees(def.get("audience")) {
+                return true;
+            }
+            links.get(ty).and_then(Value::arr).is_some_and(|l| {
+                l.iter().any(|end| {
+                    !actor.is_some_and(|a| strict_eq(end, a))
+                        && !soul.is_some_and(|s| strict_eq(end, s))
+                })
+            })
+        })
+    }
+
     /// A fix taken only from data: a form of this kind with an effect that `meets`, whose own needs here hold
     /// ([`Self::fix_ready`]), named as the actor would start it ([`Self::start_by`]; with `anyone`, only forms anyone
     /// or its holder may start). A form that needs no argument (one the world does not choose by a `select`) comes
@@ -1147,6 +1193,7 @@ impl<'a> Rules<'a> {
                     .enumerate()
                     .any(|(k, e)| meets(e, f, k))
                 || (keeps_role && loses_role(f, role))
+                || self.takes_from_others(entry, f)
             {
                 continue;
             }
