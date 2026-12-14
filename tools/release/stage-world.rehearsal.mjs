@@ -59,54 +59,50 @@ async function run() {
   must((await open()).url === world.url, 'the second run sealed another world');
   step('the world', { made: 1, askedAgain: 'kept', onPublicList: false });
 
-  // one installation of the client the world serves, two homes: the creator's, and the five Souls'
-  const client = join(dir, 'soul.mjs'), god = join(dir, 'god/.souls'), souls = join(dir, 'souls/.souls');
-  for (const h of [god, souls]) mkdirSync(h, { recursive: true });
-  sharedRun().home(god, () => node([client, 'god', 'quit'], god, 10_000));
-  sharedRun().home(souls, () => Promise.all(SOULS.map((name) => node([client, 'quit', '--soul', name], souls, 10_000))));
+  // one installation of the client the world serves; the operator's home holds the creator and the Foreman, and each
+  // builder has a home of its own, holding only its Soul (#6392)
+  const client = join(dir, 'soul.mjs'), god = join(dir, 'operator/.souls'), homeOf = (name) => (name === 'Foreman' ? god : join(dir, name, '.souls'));
+  for (const name of SOULS) mkdirSync(homeOf(name), { recursive: true });
+  sharedRun().home(god, () => Promise.all([node([client, 'god', 'quit'], god, 10_000), node([client, 'quit', '--soul', 'Foreman'], god, 10_000)]));
+  for (const name of SOULS.slice(1)) sharedRun().home(homeOf(name), () => node([client, 'quit', '--soul', name], homeOf(name), 10_000));
   writeFileSync(client, Buffer.from(await (await fetch(new URL('soul.mjs', world.url))).arrayBuffer()));
   const asked = [];
   const ask = async (words, home) => { const { lines, answer } = await node([client, ...words], home); const a = lines.find((l) => l.code && l.step === 'approve'); must(a, `${words.slice(0, 2).join(' ')}: ${answer.code ?? answer.raw}`); asked.push(a.code); return a.code; };
   const approve = async (pairs) => stage(['approve', '--world', world.world], { PAIRS: Object.entries(pairs).map(([n, c]) => `${n}=${c}`).join(',') });
 
+  // every request at once, each from its own home: one approval run answers all six
   const codes = { creator: await ask(['god', 'pair', world.url, '--creator', grant], god) };
-  codes.Foreman = await ask(['pair', world.url, '--name', 'Foreman'], souls);
+  for (const name of SOULS) codes[name] = await ask(['pair', world.url, '--name', name], homeOf(name));
   // a stranger who somehow has the grant asks in the same minutes, for this world and for another
   const stranger = async (over) => (await (await fetch(`${stack.base}/v1/pair/request`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ secret_hash: createHash('sha256').update(randomBytes(32)).digest('hex'), device: 'elsewhere', label: 'souls-god.mjs', creator: grant, scope: 'creator', ...over }) })).json()).code;
   const same = await stranger({ world: world.world }), other = await stranger({ world: 'dev' }), none = await stranger({});
   for (const [name, code] of [['another world', other], ['no world', none]]) {
-    const r = await approve({ creator: code, Foreman: codes.Foreman });
+    const r = await approve({ ...codes, creator: code });
     must(r.code === 1 && /nothing was approved/.test(r.line), `a creator request for ${name} was approved`);
   }
   must((await approve({ creator: codes.Foreman })).code === 1, 'a Soul\'s code was approved as the creator');
-  const two = await approve(codes);
-  must(two.code === 0, two.line);
+  must((await approve({ Ada: codes.Bo })).code === 1, 'Bo\'s request was approved as Ada');
+  const all = await approve(codes);
+  must(all.code === 0, all.line);
   const waits = await testOwner(stack.base).post('/v1/pair/show', { code: same });
   must(waits.status === 200 && waits.body.code === same, 'the stranger\'s request did not stay unanswered');
-  step('the creator and the foreman approved; three wrong requests refused, one of a stranger left unanswered');
+  step('the creator and five Souls approved in one run; four wrong requests refused, one of a stranger left unanswered');
 
   const seats = {};
-  const start = async (name) => { const { answer } = await node([client, 'start'], souls); must(answer.ok !== false, `start ${name}: ${answer.code ?? answer.raw}`); };
   const creator = async (...words) => (await node([client, 'god', ...words], god)).answer;
   const started = await creator('start');
   must(started.ok !== false, `god start: ${started.code ?? started.raw}`);
-  await start('Foreman');
-  for (const name of SOULS.slice(1)) {
-    const r = await approve({ [name]: await ask(['pair', world.url, '--name', name, '--another'], souls) });
-    must(r.code === 0, r.line);
-    await start(name);
-    step(`${name} approved and started`);
-  }
-  // always by name: in a home of several, a command without one moves the home's default Soul (#8283)
+  for (const name of SOULS) { const { answer } = await node([client, 'start', '--soul', name], homeOf(name)); must(answer.ok !== false, `start ${name}: ${answer.code ?? answer.raw}`); }
+  // always by name (#8283)
   for (const name of SOULS) {
     let s = null;
-    for (let i = 0; i < 60 && !s?.body; i++) { if (i) await new Promise((r) => setTimeout(r, 1000)); s = (await node([client, 'status', '--soul', name], souls)).answer; }
+    for (let i = 0; i < 60 && !s?.body; i++) { if (i) await new Promise((r) => setTimeout(r, 1000)); s = (await node([client, 'status', '--soul', name], homeOf(name))).answer; }
     must(s?.body, `${name} has no body: ${s?.code ?? s?.raw ?? 'none'}`);
     seats[name] = { soul: s.soul, body: s.body };
   }
   for (const k of ['soul', 'body']) must(new Set(SOULS.map((n) => seats[n][k])).size === SOULS.length, `two Souls share a ${k}`);
-  step('five Souls in one home', { distinctSouls: 5, distinctBodies: 5 });
+  step('five Souls, each builder in a home of its own', { homes: 5, distinctSouls: 5, distinctBodies: 5 });
   const twice = await approve({ Ada: same });
   must(twice.code === 1, 'a second Ada was approved');
 

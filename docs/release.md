@@ -257,7 +257,7 @@ the creator and the Souls run on the operator's machine. None of these drives a 
 run locally, with fake minds, by `node tools/release/stage-world.rehearsal.mjs`.
 
 Who: **C** is the coordinator, who dispatches; **O** the operator, whose machine runs the clients. An approval run takes
-about 2 minutes (one minute of it setup), making the world 2 to 5; the whole setup about 20. One run at a time holds the
+about 2 minutes (one minute of it setup), making the world 2 to 5; the whole setup about 15. One run at a time holds the
 test person, and GitHub keeps only one more waiting: let each run end before the next dispatch. Start only when
 `gh run list --workflow release.yml --status in_progress` is empty.
 
@@ -272,22 +272,25 @@ test person, and GitHub keeps only one more waiting: let each run end before the
    `gh run download <run id> -n first-day-stage-world-<run id>-1 -D .local/sitting`
    `read -r W WORLD GRANT <<< "$(node tools/release/stage-world.mjs open --dir .local/sitting --file .local/sitting/keep/stage.json)"`
    `W` is its url, `WORLD` its address on the site: give **C** `WORLD`, privately.
-4. **O**: one client and two homes, in a new folder outside any checkout.
-   `curl -fsSO "${W}soul.mjs"; export CREATOR=$PWD/creator/.souls CREW=$PWD/crew/.souls; mkdir -p "$CREATOR" "$CREW"`
-5. **O** asks for the creator and the first Soul. Each prints a `code`.
-   `SOULS_HOME=$CREATOR node soul.mjs god pair "$W" --creator "$GRANT"`
-   `SOULS_HOME=$CREW node soul.mjs pair "$W" --name Foreman`
-6. **C** approves exactly those two, within ten minutes of the asking:
-   `gh workflow run first-day.yml --ref main -f what=approve -f world=<WORLD> -f pairs='creator=<code>,Foreman=<code>'`
-7. **O**, when that run is green: `SOULS_HOME=$CREATOR node soul.mjs god start` and `SOULS_HOME=$CREW node soul.mjs start`.
-8. For each of Ada, Bo, Cy and Di, in turn (a home holds one waiting Soul request at a time):
-   **O** `SOULS_HOME=$CREW node soul.mjs pair "$W" --name Ada --another`; **C** step 6 with `pairs='Ada=<code>'`;
-   **O** `SOULS_HOME=$CREW node soul.mjs start`.
-   From here on every command in that home names its Soul (`--soul Ada`): one that does not moves the home's default
-   Soul (#8283).
-9. **O**, once `SOULS_HOME=$CREATOR node soul.mjs god describe` lists the ground (`scene.where` means not yet), in the checkout:
-   `SOULS_HOME=$CREATOR node tools/playtest/rack-bay/site.mjs place --god '["node","<that folder>/soul.mjs","god"]' --list tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json --plan mars:deck_single --at 4,8.5`
-10. Afterwards **O** ends the clients (`god quit` in the creator's home; `quit --soul <name>` for each Soul), then **C**
+4. **O**: one client and six homes, in a new folder outside any checkout. The operator's home holds the creator and
+   the Foreman; each builder has a home of its own, holding only its Soul.
+   `curl -fsSO "${W}soul.mjs"; for h in operator Ada Bo Cy Di; do mkdir -p "$PWD/$h/.souls"; done`
+5. **O** asks for all six, each in its home (`SOULS_HOME`); each prints a `code`. Ask only when **C** is ready to
+   dispatch: each approval must come within ten minutes of its request.
+   `SOULS_HOME=$PWD/operator/.souls node soul.mjs god pair "$W" --creator "$GRANT"`
+   `SOULS_HOME=$PWD/operator/.souls node soul.mjs pair "$W" --name Foreman`
+   `SOULS_HOME=$PWD/Ada/.souls node soul.mjs pair "$W" --name Ada`, and the same for Bo, Cy and Di.
+6. **C** approves exactly those six, in one run:
+   `gh workflow run first-day.yml --ref main -f what=approve -f world=<WORLD> -f pairs='creator=<code>,Foreman=<code>,Ada=<code>,Bo=<code>,Cy=<code>,Di=<code>'`
+   One wrong card and nothing is approved: the summary names it; ask again for that one and dispatch again.
+7. **O**, when that run is green: `SOULS_HOME=$PWD/operator/.souls node soul.mjs god start`, then for each Soul
+   `SOULS_HOME=<its home> node soul.mjs start --soul <Name>`. Every command names its Soul (`--soul <Name>`): in a home
+   of several, one that does not moves the home's default Soul (#8283).
+8. **O** waits until `SOULS_HOME=$PWD/operator/.souls node soul.mjs god describe` lists the ground; before that,
+   `place` is refused `scene.where`.
+9. **O**, in the checkout:
+   `SOULS_HOME=<that folder>/operator/.souls node tools/playtest/rack-bay/site.mjs place --god '["node","<that folder>/soul.mjs","god"]' --list tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json --plan mars:deck_single --at 4,8.5`
+10. Afterwards **O** ends the clients (`god quit` in the operator's home; `quit --soul <Name>` in each Soul's home), then **C**
     retires the world's Souls, for good, and archives the world (all its data is kept):
     `gh workflow run first-day.yml --ref main -f what=stage-archive -f world=<WORLD>`
     About 2 to 6 minutes. `pending` in the summary: dispatch it again. **O** then deletes `.local/sitting` and the homes.
