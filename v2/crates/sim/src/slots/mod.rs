@@ -1188,6 +1188,39 @@ impl Slots {
         out
     }
 
+    /// When the trip of ride `thing` under way next ends (#8184), world µs, as [`Slots::trip_ended`] will find it: when
+    /// its seats next all stand at a stop after being away, each seat's next arrival (a seat already stopped while
+    /// another moves waits where it is). `None` for a thing with no trip to end or no seats that move (a ride that
+    /// moves itself, a balloon's loop, is not read here).
+    pub fn trip_ends_at(&self, thing: Id, now: Micros) -> Option<Micros> {
+        let (_, was) = self.trips.get(&thing)?;
+        let runs: Vec<&Run> = self
+            .runs
+            .range((thing, 0)..=(thing, u64::MAX))
+            .map(|(_, r)| r)
+            .collect();
+        if runs.is_empty() {
+            return None;
+        }
+        let stopped = |r: &Run| matches!(r.table.stopped(now), Ok(Some(_)));
+        let away = runs.iter().any(|r| !stopped(r));
+        if *was && !away {
+            return Some(now);
+        }
+        let mut end = now;
+        for r in runs {
+            let at = if !stopped(r) {
+                r.table.next(now, None, 1).first()?.arrives
+            } else if away {
+                now
+            } else {
+                r.table.next(now, None, 2).get(1)?.arrives
+            };
+            end = end.max(at);
+        }
+        Some(end)
+    }
+
     /// Whether the seat of `thing` in `slot` moves with its cabin (N14).
     pub fn runs(&self, thing: Id, slot: u64) -> bool {
         self.runs.contains_key(&(thing, slot))

@@ -133,6 +133,8 @@ export type Entry = {
   motion?: { how?: string };
   /** A vehicle (SA-F14): `drive` names the body slot whose rider steers it. */
   vehicle?: { drive?: string; steer?: string };
+  /** A ride (N14): `start` names the form that sets it going; its trip's end sets back what that form set. */
+  ride?: { start?: string };
 };
 export type Node = {
   kind?: string;
@@ -149,6 +151,8 @@ export type Node = {
   loose?: string[];
   /** Pending timers this node owns (Engine v2 T6 rule 15): each named by the form it starts. */
   timers?: { id: string; form: string; due_us?: number }[];
+  /** When its trip under way next ends, world µs, supplied by the engine for a ride under way (N14, #8184). */
+  trip_ends_us?: number;
 };
 /** A field's audience: a rule object of the entry format (SA-F8), or a bare string left in old data. */
 export type Audience = string | { rule: 'everyone' | 'owner' | 'creator' } | { rule: 'linked'; link: string };
@@ -190,6 +194,67 @@ const flag = (def: { type?: string }, v: unknown): unknown => (def.type === 'boo
 /** Who may see a state field: the container's audience when the kind is closed and names it, else the field's own. */
 const audienceOf = (entry: Entry | undefined, field: string, def = entry?.state?.[field]): Audience =>
   entry?.closed?.fields?.includes(field) ? entry.closed.audience : (def?.audience as Audience);
+
+/** Up to how many of a thing's own changes [`changesOf`] follows. */
+const CHANGES_MOST = 32;
+
+/**
+ * When the world itself next changes `field` of node `self` (#8184), from the entry's data alone: a pending timer of a
+ * form the world starts (`who: world`, `starts: timer`) that sets the field, the timers that form sets in turn, and
+ * the end of a ride's trip under way (`trip_ends_us`), which sets each field the ride's `start` form sets back to its
+ * default. A form's own needs on this field must hold when it comes due, or it changes nothing; its needs on other
+ * fields are taken to hold. Says what it is (`form`, or `trip_end`), what it sets the field `to` and in how many whole
+ * seconds from `now_us` (`in_s`, rounded up), and `met_in_s` when `meets` first holds along the way. Null when nothing
+ * the world starts changes the field.
+ */
+function changesOf(entry: Entry, self: Node, field: string, value: unknown, meets: (v: unknown) => boolean, now_us: unknown): Record<string, unknown> | null {
+  const def = entry.state?.[field];
+  if (!int(now_us) || !def || def.type === 'timed') return null;
+  const forms = entry.forms ?? {};
+  const queue: { at: bigint; form: string | null }[] = [];
+  for (const t of Array.isArray(self.timers) ? self.timers : []) if (t && typeof t.form === 'string' && int(t.due_us)) queue.push({ at: BigInt(t.due_us), form: t.form });
+  const start = entry.ride?.start;
+  const rides = typeof start === 'string' && has(forms, start) && (forms[start].effects ?? []).some((e) => e.change === 'set' && e.field === field && !has(e, 'by'));
+  if (rides && int(self.trip_ends_us)) queue.push({ at: BigInt(self.trip_ends_us), form: null });
+  const holds = (m: Need, v: unknown) =>
+    (!has(m, 'is') || isRef(m.is) || flag(def, v) === flag(def, m.is)) &&
+    (!has(m, 'not') || isRef(m.not) || flag(def, v) !== flag(def, m.not)) &&
+    (!has(m, 'at_least') || (int(v) && v >= (m.at_least as number))) &&
+    (!has(m, 'at_most') || (int(v) && v <= (m.at_most as number)));
+  const inS = (at: bigint) => {
+    const left = at - BigInt(now_us);
+    return Number(left <= 0n ? 0n : (left + 999_999n) / 1_000_000n);
+  };
+  let v = value;
+  let first: Record<string, unknown> | null = null;
+  for (let k = 0; k < CHANGES_MOST && queue.length; k++) {
+    queue.sort((a, b) => (a.at !== b.at ? (a.at < b.at ? -1 : 1) : (a.form ?? '') < (b.form ?? '') ? -1 : (a.form ?? '') > (b.form ?? '') ? 1 : 0));
+    const due = queue.shift()!;
+    let to: unknown = v;
+    if (due.form === null) to = def.default;
+    else {
+      const f = has(forms, due.form) ? forms[due.form] : undefined;
+      if (!f || f.who !== 'world' || f.starts !== 'timer') continue;
+      if (!(f.needs ?? []).every((m) => m.need !== 'state' || has(m, 'of') || has(m, 'link') || m.field !== field || holds(m, v))) continue;
+      for (const e of f.effects ?? []) {
+        if (e.change === 'set' && e.field === field && has(e, 'by')) {
+          if (whole(e.by) && whole(to)) to = Math.max(def.min ?? 0, whole(def.max) ? Math.min(def.max, to + e.by) : to + e.by);
+        } else if (e.change === 'set' && e.field === field && (e.to === null || typeof e.to !== 'object')) to = e.to;
+        if (e.change === 'timer' && typeof e.form === 'string' && whole(e.after_us)) {
+          const name = e.form;
+          if (e.keep_pending && queue.some((q) => q.form === name)) continue;
+          for (let j = queue.length - 1; j >= 0; j--) if (queue[j].form === name) queue.splice(j, 1);
+          queue.push({ at: due.at + BigInt(e.after_us), form: name });
+        }
+      }
+    }
+    if (flag(def, to) === flag(def, v)) continue;
+    v = to;
+    first ??= { ...(due.form === null ? { trip_end: true } : { form: due.form }), to, in_s: inS(due.at) };
+    if (meets(v)) return { ...first, met_in_s: inS(due.at) };
+  }
+  return first;
+}
 
 /** Decide whether `input.act` can be done now. Never throws on bad data: it answers `bad_input`. */
 export function decide(input: Input): Verdict {
@@ -318,7 +383,9 @@ export function decide(input: Input): Verdict {
         // the fix's own needs on this field of this thing (not an argument's or the place's) must hold now, or it would be
         // refused in turn
         (f) => (f.needs ?? []).every((m) => m.need !== 'state' || has(m, 'of') || has(m, 'link') || m.field !== field || holds(m, value)));
-      return { ok: false, no: { verdict: 'no', reason: 'field_differs', need: i, detail: { field, found: value, wanted }, fix, read } };
+      // When the world itself next changes the field, and when that meets the need (#8184): waiting is a way out.
+      const changes = changesOf(entry, self, field, value, meets, state.now_us);
+      return { ok: false, no: { verdict: 'no', reason: 'field_differs', need: i, detail: { field, found: value, wanted, ...(changes ? { changes } : {}) }, fix, read } };
     },
 
     slot_free(n, i) {

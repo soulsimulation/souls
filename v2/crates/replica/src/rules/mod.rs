@@ -150,6 +150,161 @@ fn flag(def: Option<&Value>, v: Option<&Value>) -> Option<Value> {
     }
 }
 
+/// Up to how many of a thing's own changes [`changes_of`] follows.
+const CHANGES_MOST: usize = 32;
+
+/// When the world itself next changes `field` of node `this` (#8184), from the entry's data alone: a pending timer of
+/// a form the world starts (`who: world`, `starts: timer`) that sets the field, the timers that form sets in turn, and
+/// the end of a ride's trip under way (`trip_ends_us`), which sets each field the ride's `start` form sets back to its
+/// default. A form's own needs on this field must hold when it comes due, or it changes nothing; its needs on other
+/// fields are taken to hold. Says what it is (`form`, or `trip_end`), what it sets the field `to` and in how many whole
+/// seconds from `now_us` (`in_s`, rounded up), and `met_in_s` when `meets` first holds along the way. `None` when
+/// nothing the world starts changes the field.
+fn changes_of(
+    entry: &Value,
+    this: &Value,
+    field: &str,
+    value: Option<&Value>,
+    meets: &dyn Fn(Option<&Value>) -> bool,
+    now_us: Option<&Value>,
+) -> Option<Value> {
+    let now = int(now_us)?;
+    let def = has(entry.get("state"), field)?;
+    if def.get("type").and_then(Value::str) == Some("timed") {
+        return None;
+    }
+    let forms = entry.get("forms");
+    let mut queue: Vec<(i128, Option<String>)> = Vec::new();
+    for t in this.get("timers").and_then(Value::arr).unwrap_or(&[]) {
+        if let (Some(form), Some(at)) = (t.get("form").and_then(Value::str), int(t.get("due_us"))) {
+            queue.push((at, Some(form.to_owned())));
+        }
+    }
+    let sets_here = |e: &Value| {
+        e.get("change").and_then(Value::str) == Some("set")
+            && e.get("field").and_then(Value::str) == Some(field)
+    };
+    let rides = has(entry.get("ride"), "start")
+        .and_then(Value::str)
+        .and_then(|start| has(forms, start))
+        .and_then(|f| f.get("effects"))
+        .and_then(Value::arr)
+        .is_some_and(|es| es.iter().any(|e| sets_here(e) && e.get("by").is_none()));
+    if rides && let Some(at) = int(this.get("trip_ends_us")) {
+        queue.push((at, None));
+    }
+    let eq = |a: Option<&Value>, b: Option<&Value>| {
+        js_eq(flag(Some(def), a).as_ref(), flag(Some(def), b).as_ref())
+    };
+    let bound = |m: &Value, k, v: Option<&Value>, ge: bool| match (int(v), int(m.get(k))) {
+        (Some(x), Some(b)) => (ge && x >= b) || (!ge && x <= b),
+        _ => false,
+    };
+    let holds = |m: &Value, v: Option<&Value>| {
+        (m.get("is").is_none() || arg_ref(m.get("is")).is_some() || eq(v, m.get("is")))
+            && (m.get("not").is_none() || arg_ref(m.get("not")).is_some() || !eq(v, m.get("not")))
+            && (m.get("at_least").is_none() || bound(m, "at_least", v, true))
+            && (m.get("at_most").is_none() || bound(m, "at_most", v, false))
+    };
+    let in_s = |at: i128| {
+        let left = at - now;
+        Value::Int(if left <= 0 {
+            0
+        } else {
+            (left + MICROS - 1) / MICROS
+        })
+    };
+    let min = match def.get("min") {
+        None | Some(Value::Null) => 0,
+        m => whole(m).unwrap_or(0),
+    };
+    let max = whole(def.get("max"));
+    let mut v = value.cloned();
+    let mut first: Option<Obj> = None;
+    for _ in 0..CHANGES_MOST {
+        if queue.is_empty() {
+            break;
+        }
+        queue.sort_by(|a, b| {
+            a.0.cmp(&b.0).then_with(|| {
+                a.1.as_deref()
+                    .unwrap_or("")
+                    .cmp(b.1.as_deref().unwrap_or(""))
+            })
+        });
+        let (at, form) = queue.remove(0);
+        let mut to = v.clone();
+        match &form {
+            None => to = def.get("default").cloned(),
+            Some(name) => {
+                let Some(f) = has(forms, name) else { continue };
+                if f.get("who").and_then(Value::str) != Some("world")
+                    || f.get("starts").and_then(Value::str) != Some("timer")
+                {
+                    continue;
+                }
+                let ready = f
+                    .get("needs")
+                    .and_then(Value::arr)
+                    .unwrap_or(&[])
+                    .iter()
+                    .all(|m| {
+                        m.get("need").and_then(Value::str) != Some("state")
+                            || m.get("of").is_some()
+                            || m.get("link").is_some()
+                            || m.get("field").and_then(Value::str) != Some(field)
+                            || holds(m, v.as_ref())
+                    });
+                if !ready {
+                    continue;
+                }
+                for e in f.get("effects").and_then(Value::arr).unwrap_or(&[]) {
+                    if sets_here(e) && e.get("by").is_some() {
+                        if let (Some(by), Some(x)) = (whole(e.get("by")), whole(to.as_ref())) {
+                            let sum = x + by;
+                            to = Some(Value::Int(max.map_or(sum, |m| sum.min(m)).max(min)));
+                        }
+                    } else if sets_here(e)
+                        && !matches!(e.get("to"), Some(Value::Arr(_) | Value::Obj(_)))
+                    {
+                        to = e.get("to").cloned();
+                    }
+                    if e.get("change").and_then(Value::str) == Some("timer")
+                        && let (Some(next), Some(after)) =
+                            (e.get("form").and_then(Value::str), whole(e.get("after_us")))
+                    {
+                        let keep = matches!(e.get("keep_pending"), Some(Value::Bool(true)));
+                        if keep && queue.iter().any(|q| q.1.as_deref() == Some(next)) {
+                            continue;
+                        }
+                        queue.retain(|q| q.1.as_deref() != Some(next));
+                        queue.push((at + after, Some(next.to_owned())));
+                    }
+                }
+            }
+        }
+        if eq(to.as_ref(), v.as_ref()) {
+            continue;
+        }
+        v = to;
+        let first = first.get_or_insert_with(|| {
+            let mut o: Obj = match &form {
+                None => vec![("trip_end".into(), Value::Bool(true))],
+                Some(name) => vec![("form".into(), Value::s(name))],
+            };
+            o.push(("to".into(), v.clone().unwrap_or(Value::Null)));
+            o.push(("in_s".into(), in_s(at)));
+            o
+        });
+        if meets(v.as_ref()) {
+            let mut o = first.clone();
+            o.push(("met_in_s".into(), in_s(at)));
+            return Some(Value::Obj(o));
+        }
+    }
+    first.map(Value::Obj)
+}
+
 /// How JavaScript writes a value into a template string, for addresses.
 fn js_text(v: Option<&Value>) -> String {
     match v {
@@ -1167,7 +1322,19 @@ impl<'a> Rules<'a> {
                     })
             },
         );
-        Outcome::No(self.no("field_differs", i, detail(), fix))
+        // When the world itself next changes the field, and when that meets the need (#8184): waiting is a way out.
+        let mut detail = detail();
+        if let Some(changes) = changes_of(
+            entry,
+            this,
+            field,
+            value.as_ref(),
+            &meets,
+            self.state.get("now_us"),
+        ) {
+            detail.push(("changes".into(), changes));
+        }
+        Outcome::No(self.no("field_differs", i, detail, fix))
     }
 
     /// A field of the place this thing stands in, read through its link to the place, never from the tree: a parent

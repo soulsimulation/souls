@@ -245,6 +245,34 @@ impl State<'_> {
             out.push(("fields".into(), Value::Obj(fields)));
             out.push(("links".into(), Value::Obj(links)));
             out.push(("slots".into(), Value::Obj(slots)));
+            // Its pending timers and, for a ride under way, when its trip ends (#8184): the world's own next changes of
+            // its fields, so a refusal says when waiting is the way out. A timer is named by its form as the world pins
+            // it (`ns:form`); R2 reads the entry's own name.
+            let timers: Vec<Value> = self
+                .tree
+                .timers_on(id)
+                .map(|(t, s)| {
+                    Value::object([
+                        ("id", Value::Str(key(t))),
+                        (
+                            "form",
+                            Value::s(
+                                s.name
+                                    .as_str()
+                                    .rsplit_once(':')
+                                    .map_or(s.name.as_str(), |(_, f)| f),
+                            ),
+                        ),
+                        ("due_us", Value::Int(i128::from(s.due))),
+                    ])
+                })
+                .collect();
+            if !timers.is_empty() {
+                out.push(("timers".into(), Value::Arr(timers)));
+            }
+            if let Some(at) = self.bodies.and_then(|b| b.slots.trip_ends_at(id, self.now)) {
+                out.push(("trip_ends_us".into(), Value::Int(i128::from(at))));
+            }
         }
         Some(out)
     }

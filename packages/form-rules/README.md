@@ -32,6 +32,12 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
   first, then by name (a form's argument with a `select` is the world's to choose, so it needs none); a fix whose form
   needs arguments names them, sorted, in `takes` (`{"form": "show", "takes": ["words"]}`); the same form with another
   free slot; or a closed step (`walk_to` a point, `take`, `put`). Where the data offers none, `fix` is `null`.
+  A `state` need on this thing's own field that the world itself changes in time adds `detail.changes` (#8184): what
+  next changes it (`form`, a pending timer of a form the world starts on the node's `timers`, following the timers
+  that form sets; or `trip_end: true`, the end of a ride's trip under way at the node's `trip_ends_us`, which sets back
+  what the ride's `start` form set), the value it sets `to`, in how many whole seconds from `now_us` (`in_s`, rounded
+  up), and `met_in_s` when the need is first met along the way (absent when it never is). A form's own needs on the
+  field must hold when it comes due; its needs on other fields are taken to hold.
 - `{verdict: "unknown", need, node, field | link, read}`: a need read a field or link outside the asker's audience
   and no need was definitely unmet. A definite "no" from another need wins over "unknown".
 - Malformed input never throws: it is `no` with reason `bad_input` and `detail.what`.
