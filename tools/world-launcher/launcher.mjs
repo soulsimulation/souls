@@ -346,18 +346,13 @@ export async function openLauncher(cfg = {}) {
     return { name: w.name ?? slug, url: `${publicOrigin}${wp(slug)}/`, image, soul: soulPathId(rest) };
   };
   /** #8167: a shared Soul's card names it: the name its world publishes to every viewer, read from the world's public
-   *  stream as its page reads it (soul-names.mjs: within a fixed bound, kept a minute), else none ("A Soul in <world>").
-   *  Read where a viewer reads them: the stream and the replica's folder at the public origin (`soulNamesOrigin` names
-   *  another, a test's stand-in). Answers `meta` with `soulName` when one was read. */
-  const namesReader = soulNames({ waitMs: cfg.soulNameWaitMs ?? 1500, log: (s) => log(s) });
+   *  stream where a viewer reads it, at the public origin (`soulNamesOrigin` names another, a test's stand-in), within
+   *  a fixed bound (soul-names.mjs), else none ("A Soul in <world>"). Answers `meta` with `soulName` when one was read. */
+  const namesReader = soulNames({ log: (s) => log(s), ...cfg.soulNames });
   const withSoulName = async (w, meta) => {
-    if (!meta.soul || !cutover) return meta;
-    try {
-      const stream = cutover.v2Stream(w), replica = cutover.v2Fields(w)?.v2Replica, at = (cfg.soulNamesOrigin ?? publicOrigin).replace(/\/$/, '');
-      if (!stream || !replica) return meta;
-      const soulName = await namesReader.nameOf({ stream: new URL(stream, `${at}/`).href, replica: new URL('.', new URL(replica, `${at}/`)).href }, meta.soul);
-      return soulName ? { ...meta, soulName } : meta;
-    } catch { return meta; }
+    const stream = cutover?.v2Stream(w);
+    const soulName = stream ? await namesReader.nameOf(new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, meta.soul) : null;
+    return soulName ? { ...meta, soulName } : meta;
   };
   /** A world page (`html` of `meta`): at once, or on a Soul's path once its name is read or the bound has passed. */
   const sendPage = (req, res, w, meta, render, head) => {

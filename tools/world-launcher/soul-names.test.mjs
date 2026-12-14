@@ -3,6 +3,7 @@
 // to its viewers (its public stream) within a fixed bound, and keeps "A Soul in <world>" when it cannot.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,35 +35,35 @@ function enc(v) {
   return Uint8Array.from(out);
 }
 
-const scope = new Uint8Array(16).fill(0x11), soulScope = new Uint8Array(16).fill(0xab), words = new TextEncoder();
-const SOUL = `s_${'ab'.repeat(16)}-3`, OTHER = `s_${'ab'.repeat(16)}-4`;
-// a body named by reference (field 30 → {21: id}) and linked to its Soul (`souls:body-of`, public audience); one
-// body of a Soul that is named nowhere; and a thing that is no body
-const body = (n, soul, name) => new Map([[1, [scope, n]], [2, 'souls:humanoid@1'], [6, new Map(name ? [[30, new Map([[21, [scope, 100 + n]]])]] : [])],
-  [9, [[[scope, 50 + n], 'souls:body-of@1', [soulScope, soul], new Map([[1, 1]])]]]]);
-const records = [body(1, 3, true), body(2, 4, false), new Map([[1, [scope, 9]], [2, 'eden:place@1'], [6, new Map()]])];
-const said = [[[scope, 101], words.encode('Avery Quill')]];
-// the world's replica, a stand-in for its WASM: a player whose snapshot is these records
-const fakeReplica = (snapshot) => `export default async function init() {}
-const bytes = Uint8Array.from(atob(${JSON.stringify(Buffer.from(snapshot).toString('base64'))}), (c) => c.charCodeAt(0));
-export class StreamPlayer { static fromBaseline() { return new StreamPlayer(); } next() { return 0n; } playDeferred() {} verify() {} snapshot() { return bytes; } }`;
+const scope = new Uint8Array(16).fill(0x11), soulScope = new Uint8Array(16).fill(0xab), utf8 = new TextEncoder();
+const SOUL = `s_${'ab'.repeat(16)}-3`, OTHER = `s_${'ab'.repeat(16)}-4`, TWO = `s_${'ab'.repeat(16)}-5`, HELD = `s_${'ab'.repeat(16)}-6`;
+const publicly = new Map([[1, 1]]);
+// the public state: a body is a node whose name is a reference (field 30 → {21: id}), and a `souls:body-of` link joins
+// it to its Soul
+const node = (n, named) => [[scope, n], new Map([[1, 'souls:humanoid@1'], [5, new Map(named ? [[30, new Map([[21, [scope, 100 + n]]])]] : [])]])];
+const bodyOf = (n, soul, audience = publicly) => [[scope, 50 + soul], new Map([[1, 'souls:body-of@1'], [2, [[scope, n], [soulScope, soul]]], [4, audience]])];
+const baseline = enc(new Map([[1, 2], [2, new Uint8Array(34).fill(7)], [3, new Map([
+  [2, [node(1, true), node(2, false), node(3, true), node(9, true)]],
+  [3, [bodyOf(1, 3), bodyOf(2, 4), bodyOf(3, 5), bodyOf(3, 7), bodyOf(9, 6, new Map([[1, 2]]))]]])], [4, 0]]));
+const said = enc([1, 3, 9].map((n) => [[scope, 100 + n], utf8.encode(n === 1 ? 'Avery Quill' : `Name ${n}`)]));
+const generation = createHash('sha256').update(baseline).digest();
 
-/** A stand-in for a world's public addresses: its stream at /s/eden/, its replica at /w/eden/v2/replica/<v>/. */
-async function standIn(port, { delayMs = 0, words: w = said } = {}) {
-  const files = new Map([['/s/eden/pointer', enc(new Map([[2, 500000], [3, new Uint8Array(34).fill(7)], [8, new Uint8Array(32).fill(9)]]))],
-    [`/headers/${'07'.repeat(34)}`, new Uint8Array([1])], [`/s/eden/g/${'09'.repeat(32)}/baseline`, new Uint8Array([2])],
-    [`/s/eden/g/${'09'.repeat(32)}/baseline.text`, enc(w)]]);
+/** A stand-in for a world's public address: its stream at /s/eden/, and every address asked of it. */
+async function standIn(t, { delayMs = 0 } = {}) {
+  const files = new Map([['/s/eden/pointer', enc(new Map([[1, 200], [2, 500000], [3, new Uint8Array(34).fill(7)], [8, generation]]))],
+    [`/s/eden/g/${generation.toString('hex')}/baseline`, baseline], [`/s/eden/g/${generation.toString('hex')}/baseline.text`, said]]);
   const asked = [];
   const server = createServer((req, res) => {
-    asked.push(req.url);
-    const path = new URL(req.url, 'http://x').pathname;
-    const body = /^\/w\/eden\/v2\/replica\/[0-9a-f]{16}\/replica\.js$/.test(path) ? Buffer.from(fakeReplica(enc(records)))
-      : /^\/w\/eden\/v2\/replica\/[0-9a-f]{16}\/replica_bg\.wasm$/.test(path) ? Buffer.from([0]) : files.get(path);
-    setTimeout(() => (body ? res.writeHead(200).end(body) : res.writeHead(404).end()), delayMs);
+    asked.push(req.url.split('/').pop());
+    const body = files.get(req.url);
+    setTimeout(() => (body ? res.writeHead(200).end(body) : res.writeHead(404).end()), delayMs).unref();
   });
-  await new Promise((ok) => server.listen(port, '127.0.0.1', ok));
-  return { origin: `http://127.0.0.1:${port}`, asked, close: () => new Promise((ok) => server.close(ok)) };
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  return { origin, stream: `${origin}/s/eden/`, asked };
 }
+const timed = async (p) => { const began = performance.now(); const v = await p; return [v, performance.now() - began]; };
 
 test('grantOf takes the page\'s Soul ids of new-engine Souls and nothing else', () => {
   assert.equal(grantOf(SOUL), `soul-${'ab'.repeat(16)}-3`);
@@ -79,33 +80,61 @@ test('a Soul\'s card takes its name as text, and only on its Soul\'s path', () =
   assert.match(withWorldMeta(html, { name: 'Eden', url: 'https://soul.game/w/eden/', soul: SOUL, soulName: '  ' }), /<title>A Soul in Eden · Souls<\/title>/);
 });
 
-test('a Soul\'s name is read from its world\'s public stream, kept a while, and never waited on past the bound', async (t) => {
-  const P = await testPort(2);
-  const world = await standIn(P), slow = await standIn(P + 1, { delayMs: 2500 });
-  t.after(async () => { await world.close(); await slow.close(); });
-  const at = (s) => ({ stream: `${s.origin}/s/eden/`, replica: `${s.origin}/w/eden/v2/replica/${'0'.repeat(16)}/` });
-  const names = soulNames({ waitMs: 1500, readMs: 3000, keepMs: 60_000 });
-  assert.equal(await names.nameOf(at(world), SOUL), 'Avery Quill');
-  assert.equal(await names.nameOf(at(world), OTHER), null, 'a body with no name');
-  assert.equal(await names.nameOf(at(world), 's_Avery'), null, 'no new-engine Soul id: no read');
-  assert.equal(world.asked.filter((u) => u.endsWith('/pointer')).length, 1, 'one read, kept');
-  const began = Date.now();
-  assert.equal(await names.nameOf(at(slow), SOUL), null, 'a slow world: no name in time');
-  assert.ok(Date.now() - began < 2000, `answered in ${Date.now() - began} ms`);
+test('a Soul\'s name is read from its world\'s newest baseline alone, and kept', async (t) => {
+  const world = await standIn(t), names = soulNames();
+  assert.equal(await names.nameOf(world.stream, SOUL), 'Avery Quill');
+  assert.equal(await names.nameOf(world.stream, OTHER), null, 'a body with no name');
+  assert.equal(await names.nameOf(world.stream, TWO), null, 'a body two Souls\' links name');
+  assert.equal(await names.nameOf(world.stream, HELD), null, 'a link that is not public');
+  assert.deepEqual(world.asked.sort(), ['baseline', 'baseline.text', 'pointer'], 'one read, and none of its 200 parts');
+});
+
+test('one read per world at a time: asks that come meanwhile share it, and a failed read is kept too', async (t) => {
+  const world = await standIn(t, { delayMs: 100 }), names = soulNames({ mostReads: 50 });
+  const got = await Promise.all(Array.from({ length: 40 }, (_, i) => names.nameOf(world.stream, i % 2 ? SOUL : OTHER)));
+  assert.deepEqual([...new Set(got)], [null, 'Avery Quill']);
+  assert.equal(world.asked.filter((u) => u === 'pointer').length, 1);
+  const none = `${world.origin}/s/none/`;
+  for (let i = 0; i < 3; i++) assert.equal(await names.nameOf(none, SOUL), null);
+  assert.equal(world.asked.filter((u) => u === 'pointer').length, 2, 'the failed read is not asked again while kept');
+});
+
+test('a slow world: the ask is answered at its bound, and the read stops at its own', async (t) => {
+  const slow = await standIn(t, { delayMs: 60_000 }), names = soulNames({ waitMs: 200, readMs: 600 });
+  const [name, ms] = await timed(names.nameOf(slow.stream, SOUL));
+  assert.equal(name, null);
+  assert.ok(ms >= 190 && ms < 600, `answered in ${Math.round(ms)} ms`);
+  assert.equal(names.reads(), 1);
+  for (let i = 0; names.reads() && i < 100; i++) await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(names.reads(), 0, 'its thread is gone');
+});
+
+test('a fixed cap on reads across all worlds: past it an ask gets no name at once and starts nothing', async (t) => {
+  const slow = [await standIn(t, { delayMs: 60_000 }), await standIn(t, { delayMs: 60_000 })], third = await standIn(t);
+  const names = soulNames({ waitMs: 1000, readMs: 2000 });   // the default cap: 2
+  const held = slow.map((w) => names.nameOf(w.stream, SOUL));
+  assert.equal(names.reads(), 2);
+  const [name, ms] = await timed(names.nameOf(third.stream, SOUL));
+  assert.equal(name, null);
+  assert.ok(ms < 100, `answered in ${Math.round(ms)} ms`);
+  assert.equal(names.reads(), 2);
+  assert.deepEqual(third.asked, []);
+  await Promise.all(held);
+  for (let i = 0; names.reads() && i < 100; i++) await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(await names.nameOf(third.stream, SOUL), 'Avery Quill', 'read once a thread is free: the refusal is not kept');
 });
 
 test('a shared Soul link\'s card names the Soul, and a Soul the world names nowhere keeps "A Soul in <world>"', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'launcher-soul-names-'));
   const webDir = join(dir, 'web'), templatesDir = join(dir, 'templates'), dataDir = join(dir, 'data'); mkdirSync(webDir); mkdirSync(templatesDir);
   copyFileSync(new URL('../../apps/web/index.html', import.meta.url).pathname, join(webDir, 'index.html'));
-  writeFileSync(join(dir, 'replica.js'), 'export default 1;'); writeFileSync(join(dir, 'replica_bg.wasm'), 'wasm');   // the served replica, by version
-  const P = await testPort(6), base = `http://127.0.0.1:${P + 4}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-  const world = await standIn(P + 5);
+  const P = await testPort(5), base = `http://127.0.0.1:${P + 4}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname;
+  const world = await standIn(t);
   const binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
   const L = await openLauncher({ port: P + 4, range: [P, P + 3], dataDir, webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
     publicOrigin: base, soulNamesOrigin: world.origin,
     command: (w, port) => ({ cmd: process.execPath, args: [fake], env: { ...process.env, WORLD_KEY: w.slug, PORT: String(port) } }) });
-  t.after(async () => { await L.close(); await world.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { await L.close(); rmSync(dir, { recursive: true, force: true }); });
   const r = await fetch(`${base}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Eden' }) });
   assert.equal(r.status, 201);
   const eden = (await r.json()).slug;
@@ -115,6 +144,10 @@ test('a shared Soul link\'s card names the Soul, and a Soul the world names nowh
 
   const bot = { headers: { 'user-agent': 'Twitterbot/1.0', accept: '*/*' } };
   const tag = (html, k) => new RegExp(`<meta (?:property|name)="${k}" content="([^"]*)"`).exec(html)?.[1] ?? null;
+  // only a Soul-shaped id of a world that exists starts a read
+  for (const path of [`/w/${eden}/`, `/w/${eden}/soul/s_Avery`, `/w/${eden}/soul/soul-${'ab'.repeat(16)}-3`, `/w/${eden}/soul/${SOUL}x`, `/w/nowhere/soul/${SOUL}`]) await (await fetch(`${base}${path}`, bot)).text();
+  assert.equal((await fetch(`${base}/w/nowhere/soul/${SOUL}`, bot)).status, 404);
+  assert.deepEqual(world.asked, []);
   const got = {};
   for (const [id, title] of [[SOUL, 'Avery Quill in Eden · Souls'], [OTHER, 'A Soul in Eden · Souls'], ['s_Avery', 'A Soul in Eden · Souls']]) {
     const path = `/w/${eden}/soul/${id}`, res = await fetch(`${base}${path}`, bot);
@@ -126,6 +159,7 @@ test('a shared Soul link\'s card names the Soul, and a Soul the world names nowh
     assert.equal(tag(html, 'og:url'), `${base}${path}`, path);
   }
   if (process.env.SOUL_NAMES_OUT) writeFileSync(process.env.SOUL_NAMES_OUT, JSON.stringify(got, null, 1));
+  assert.equal(world.asked.length, 3, 'one read for them all');
   const page = await (await fetch(`${base}/w/${eden}/`, bot)).text();
   assert.equal(tag(page, 'og:title'), 'Eden · Souls', 'the world\'s own card is unchanged');
 });
