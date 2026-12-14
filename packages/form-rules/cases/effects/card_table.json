@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:card_table's turn (#6485): a turn link of most 1 passed to the next player in joining order with `from: {\"next\": \"player\"}`, wrapping to the first; a player who left is not in the order. A player who leaves holding the turn passes it on (`leave` unlinks it with `to: {\"next\": \"player\"}`); the last one leaving holding it only takes it down, and the round is over. The engine runs the same rule on the story circle's shared cases (turns.json, v2/crates/sim/src/forms/links_tests.rs, from the replica's form-rules snapshot). A round (#8132): `deal` shuffles the pack back to 52, sets the pile to 0 and the phase to playing, clears the last winner and takes the turn; `play_card` (a move drawn holding cards) lowers the pack, raises the pile and puts the player's card on top (`top`, most 1, taken over); after four cards `play_card` is refused and the player whose card is on top takes the pile: `winner` is linked and the phase is over, with nobody holding the turn, so the next deal is open.",
+ "about": "eden:card_table's turn (#6485): a turn link of most 1 passed to the next player in joining order with `from: {\"next\": \"player\"}`, wrapping to the first; a player who left is not in the order. A player who leaves holding the turn passes it on (`leave` unlinks it with `to: {\"next\": \"player\"}`); the last one leaving holding it only takes it down, and the round is over. The engine runs the same rule on the story circle's shared cases (turns.json, v2/crates/sim/src/forms/links_tests.rs, from the replica's form-rules snapshot). A round (#8132): `deal` shuffles the pack back to 52, sets the pile to 0 and the phase to playing, clears the last winner and takes the turn; `play_card` (a move drawn holding cards) lowers the pack, raises the pile and puts the player's card on top (`top`, most 1, taken over); after four cards `play_card` is refused and the player whose card is on top takes the pile: `winner` is linked and the phase is over, with nobody holding the turn, so the next deal is open. A hand (#8219): `sit_in` takes five cards from the pack into a new hand in the Soul's free hand (refused with a reason when both are full), and `leave` lays down whatever hand of cards the Soul holds; holding none, the leave takes nothing.",
  "cases": [
   {
    "name": "a1_four_play_one_card_each_in_joining_order_and_the_turn_comes_back_to_the_first",
@@ -73,6 +73,26 @@
          "node": "t1",
          "slot": "south"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 47
+       },
+       {
+        "change": "create",
+        "node": "ct1.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b3",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ]
      }
@@ -103,6 +123,26 @@
         "to": {
          "node": "t1",
          "slot": "north"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 42
+       },
+       {
+        "change": "create",
+        "node": "ct2.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
         }
        }
       ]
@@ -135,6 +175,26 @@
          "node": "t1",
          "slot": "west"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 37
+       },
+       {
+        "change": "create",
+        "node": "ct3.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b4",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ]
      }
@@ -165,6 +225,26 @@
         "to": {
          "node": "t1",
          "slot": "east"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 32
+       },
+       {
+        "change": "create",
+        "node": "ct4.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b2",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
         }
        }
       ]
@@ -637,11 +717,6 @@
    "after": {
     "t1": {
      "kind": "eden:card_table",
-     "fields": {
-      "cards": 48,
-      "pile": 4,
-      "phase": "playing"
-     },
      "links": {
       "player": [
        "b3",
@@ -669,6 +744,11 @@
       "east": [
        "b2"
       ]
+     },
+     "fields": {
+      "cards": 48,
+      "pile": 4,
+      "phase": "playing"
      }
     }
    }
@@ -744,6 +824,26 @@
          "node": "t1",
          "slot": "south"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 47
+       },
+       {
+        "change": "create",
+        "node": "cl1.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b3",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -759,6 +859,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -791,6 +905,26 @@
          "node": "t1",
          "slot": "north"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 42
+       },
+       {
+        "change": "create",
+        "node": "cl2.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -806,6 +940,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -838,6 +986,26 @@
          "node": "t1",
          "slot": "west"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 37
+       },
+       {
+        "change": "create",
+        "node": "cl3.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b4",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -853,6 +1021,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -885,6 +1067,26 @@
          "node": "t1",
          "slot": "east"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 32
+       },
+       {
+        "change": "create",
+        "node": "cl4.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b2",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -900,6 +1102,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -1004,6 +1220,10 @@
         "to": {
          "node": "room"
         }
+       },
+       {
+        "change": "remove",
+        "node": "cl3.0"
        }
       ],
       "events": [
@@ -1024,6 +1244,13 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:laid_the_cards_down",
+        "node": "t1",
+        "changes": [
+         2
         ]
        }
       ]
@@ -1255,6 +1482,10 @@
         "to": {
          "node": "room"
         }
+       },
+       {
+        "change": "remove",
+        "node": "cl4.0"
        }
       ],
       "events": [
@@ -1278,6 +1509,13 @@
         "node": "t1",
         "changes": [
          3
+        ]
+       },
+       {
+        "event": "eden:laid_the_cards_down",
+        "node": "t1",
+        "changes": [
+         4
         ]
        }
       ]
@@ -1497,11 +1735,6 @@
    "after": {
     "t1": {
      "kind": "eden:card_table",
-     "fields": {
-      "cards": 48,
-      "pile": 4,
-      "phase": "playing"
-     },
      "links": {
       "player": [
        "b3",
@@ -1523,6 +1756,11 @@
       ],
       "west": [],
       "east": []
+     },
+     "fields": {
+      "cards": 48,
+      "pile": 4,
+      "phase": "playing"
      }
     }
    }
@@ -1598,6 +1836,26 @@
          "node": "t1",
          "slot": "south"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 47
+       },
+       {
+        "change": "create",
+        "node": "ct-a3-1.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b3",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -1613,6 +1871,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -1645,6 +1917,26 @@
          "node": "t1",
          "slot": "north"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 42
+       },
+       {
+        "change": "create",
+        "node": "ct-a3-2.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -1660,6 +1952,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -1778,6 +2084,10 @@
         "to": {
          "node": "room"
         }
+       },
+       {
+        "change": "remove",
+        "node": "ct-a3-1.0"
        }
       ],
       "events": [
@@ -1801,6 +2111,13 @@
         "node": "t1",
         "changes": [
          3
+        ]
+       },
+       {
+        "event": "eden:laid_the_cards_down",
+        "node": "t1",
+        "changes": [
+         4
         ]
        }
       ]
@@ -1836,6 +2153,10 @@
         "to": {
          "node": "room"
         }
+       },
+       {
+        "change": "remove",
+        "node": "ct-a3-2.0"
        }
       ],
       "events": [
@@ -1858,6 +2179,13 @@
         "node": "t1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:laid_the_cards_down",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -1890,6 +2218,26 @@
          "node": "t1",
          "slot": "east"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 47
+       },
+       {
+        "change": "create",
+        "node": "ct-a3-6.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b2",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -1905,6 +2253,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -1990,11 +2352,6 @@
    "after": {
     "t1": {
      "kind": "eden:card_table",
-     "fields": {
-      "cards": 52,
-      "pile": 0,
-      "phase": "playing"
-     },
      "links": {
       "player": [
        "b2"
@@ -2009,6 +2366,11 @@
       "east": [
        "b2"
       ]
+     },
+     "fields": {
+      "cards": 52,
+      "pile": 0,
+      "phase": "playing"
      }
     }
    }
@@ -2083,6 +2445,26 @@
         "to": {
          "node": "t1",
          "slot": "west"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 47
+       },
+       {
+        "change": "create",
+        "node": "co1.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b2",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
         }
        }
       ]
@@ -2270,11 +2652,6 @@
    "after": {
     "t1": {
      "kind": "eden:card_table",
-     "fields": {
-      "cards": 51,
-      "pile": 1,
-      "phase": "playing"
-     },
      "links": {
       "player": [
        "b2"
@@ -2290,6 +2667,11 @@
       "west": [
        "b2"
       ]
+     },
+     "fields": {
+      "cards": 51,
+      "pile": 1,
+      "phase": "playing"
      }
     }
    }
@@ -2365,6 +2747,26 @@
          "node": "t1",
          "slot": "south"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 47
+       },
+       {
+        "change": "create",
+        "node": "cr1.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b3",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -2380,6 +2782,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -2412,6 +2828,26 @@
          "node": "t1",
          "slot": "north"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 42
+       },
+       {
+        "change": "create",
+        "node": "cr2.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -2427,6 +2863,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -2459,6 +2909,26 @@
          "node": "t1",
          "slot": "west"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 37
+       },
+       {
+        "change": "create",
+        "node": "cr3.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b4",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -2474,6 +2944,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -2506,6 +2990,26 @@
          "node": "t1",
          "slot": "east"
         }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 32
+       },
+       {
+        "change": "create",
+        "node": "cr4.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b2",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
        }
       ],
       "events": [
@@ -2521,6 +3025,20 @@
         "node": "t1",
         "changes": [
          1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
         ]
        }
       ]
@@ -3169,11 +3687,6 @@
    "after": {
     "t1": {
      "kind": "eden:card_table",
-     "fields": {
-      "cards": 52,
-      "pile": 0,
-      "phase": "playing"
-     },
      "links": {
       "player": [
        "b3",
@@ -3200,7 +3713,386 @@
       "east": [
        "b2"
       ]
+     },
+     "fields": {
+      "cards": 52,
+      "pile": 0,
+      "phase": "playing"
      }
+    }
+   }
+  },
+  {
+   "name": "b1_one_holding_a_cup_sits_in_and_takes_the_cards_in_its_free_hand_and_leaves_with_the_cup",
+   "about": "#8219: a Soul already holding a cup sits in; the hand of five goes into its free hand. When it leaves, the hand is laid down and the cup stays in its hand.",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table"
+     },
+     "cup": {
+      "kind": "eden:cup"
+     },
+     "b1": {
+      "hands": {
+       "left": "cup",
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "north"
+      }
+     },
+     "receipt": "cb1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "north"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 47
+       },
+       {
+        "change": "create",
+        "node": "cb1.0",
+        "kind": "eden:card_hand",
+        "to": {
+         "node": "b1",
+         "hand": "right"
+        },
+        "fields": {
+         "cards": 5,
+         "fanned": 1
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:took_up_a_hand",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "cb2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "room"
+        }
+       },
+       {
+        "change": "remove",
+        "node": "cb1.0"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:passed_the_turn",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stood_up",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:laid_the_cards_down",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "links": {
+      "player": []
+     },
+     "slots": {
+      "north": []
+     },
+     "fields": {
+      "cards": 47
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": "cup",
+      "right": null
+     },
+     "links": {
+      "soul": [
+       "s1"
+      ]
+     }
+    },
+    "cup": {
+     "kind": "eden:cup"
+    }
+   }
+  },
+  {
+   "name": "b2_a_player_holding_no_hand_leaves_mid_round_and_nothing_else_it_holds_is_touched",
+   "about": "#8219: a player who holds no hand of cards (it was put down) and holds a cup leaves on its turn mid-round: the turn passes on, and the leave takes nothing from its hands.",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "t1",
+       "b2"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table",
+      "links": {
+       "player": [
+        "b1",
+        "b2"
+       ],
+       "turn": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "north": [
+        "b1"
+       ],
+       "south": [
+        "b2"
+       ]
+      },
+      "fields": {
+       "cards": 42,
+       "phase": "playing",
+       "pile": 1
+      }
+     },
+     "cup": {
+      "kind": "eden:cup"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": "cup"
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "cb3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:passed_the_turn",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:stood_up",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:laid_the_cards_down",
+        "node": "t1",
+        "changes": []
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "links": {
+      "player": [
+       "b2"
+      ],
+      "turn": [
+       "b2"
+      ]
+     },
+     "slots": {
+      "north": [],
+      "south": [
+       "b2"
+      ]
+     },
+     "fields": {
+      "cards": 42,
+      "phase": "playing",
+      "pile": 1
+     }
+    },
+    "b1": {
+     "hands": {
+      "left": null,
+      "right": "cup"
+     },
+     "links": {
+      "soul": [
+       "s1"
+      ]
+     }
+    },
+    "cup": {
+     "kind": "eden:cup"
     }
    }
   }

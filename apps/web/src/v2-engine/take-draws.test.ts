@@ -6,10 +6,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { libraryPick } from '../../../../mars/viewer/app/engine-view/clip-library.ts';
-import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING, POSE_IDS, RETURNS, activityFrame, propFor, type KeyedDrawing } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
+import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING, POSE_IDS, RETURNS, activityFrame, type KeyedDrawing } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import { drawsOf, moduleOf } from '../../../../tools/entry/draws.mjs';
 import { DRAWS } from './draws.generated.ts';
-import { gameKitOf } from './take-bodies.ts';
+import { recordedHeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { GESTURES, LOOP_HOLD, LOOPS, SEATED_GESTURES, gestureFrom, gestureOf, juggleFrom } from './take-gestures.ts';
 import { chunkOf, TICK_US, type Body } from './takes.ts';
 
@@ -121,19 +121,19 @@ test('#8134: a band player playing music is drawn with the instrument it sits at
   assert.ok(activityFrame('play-music', 'sit', 1, 'a', { instrument: 'piano', since: 2 })!.piano, 'at a piano: the piano pose');
 });
 
-test('#8132: a player playing a card at a card table is drawn with a fan of cards in hand (a listed stand-in)', () => {
+test('#8219: a player playing a card at a card table is drawn holding the hand of cards the world put in its hand', () => {
   const g = gestureFrom({ name: 'eden:play_card@1', start: t0, ends: [t0 + 300_000, t0 + 1_500_000] })!;
   const seat = (of: string) => ({ height: 450, lie: false, of, in: 'e_seat' });
-  const drawn = (of: string, at = 0.5) => {
-    const body: Body = { entity: 'v2_p', soul: 's-p', name: 'Pi', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: seat(of) }], gestures: [g] } as Body;
-    const e = sampleTake(chunkOf([body], FROM + 20, frame).take as unknown as Take, at).entities.v2_p as { activity?: string; state?: { instrument?: string } };
-    return [e.activity, e.state?.instrument];
+  const hand = { id: 'n_hand', kind: 'eden:card_hand@3', parent: 'n_body', slot: 1, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], fields: { 28: 5, 29: true } };
+  const drawn = (of: string, entries: object[]) => {
+    const body: Body = { entity: 'v2_p', soul: 's-p', name: 'Pi', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: seat(of) }], gestures: [g],
+      heldEntries: [{ observedAt: t0 - 1_000_000, entries }] } as unknown as Body;
+    const e = sampleTake(chunkOf([body], FROM + 20, frame).take as unknown as Take, 0.5).entities.v2_p as { activity?: string; state?: { instrument?: string; heldEntries?: unknown } };
+    return { activity: e.activity, instrument: e.state?.instrument, held: recordedHeldSet(e.state?.heldEntries)?.entries.map((x) => x.kind) };
   };
-  assert.deepEqual(drawn('eden:card_table@2'), ['play-game', 'cards'], 'seated at the card table, playing: cards in hand');
-  assert.deepEqual(drawn('eden:chair@1'), ['play-game', undefined], 'a chair has no cards');
-  // the hands hold the pose's own prop, though the world says the hands are empty: the stand-in names it
-  assert.equal(propFor('play-game', undefined, 'cards'), 'cards');
-  assert.equal(gameKitOf('eden:card_table@2'), 'cards');
-  assert.equal(gameKitOf('eden:piano@2'), null);
+  // the cards in its hand are the world's hand of cards, a held thing like any other; the page names no stand-in
+  assert.deepEqual(drawn('eden:card_table@2', [hand]), { activity: 'play-game', instrument: undefined, held: ['eden:card_hand@3'] });
+  // with nothing in its hands (it put the hand down) the page draws none: the observed empty hand is not replaced
+  assert.deepEqual(drawn('eden:card_table@2', []), { activity: 'play-game', instrument: undefined, held: [] });
 });
 

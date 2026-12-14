@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { CASES } from './cases.mjs';
-import { commandFrom, floorOf, lineFor, metresTo, publishedEnd, sceneOf } from './join-once.mjs';
+import { commandFrom, floorOf, heldOf, lineFor, metresTo, publishedEnd, sceneOf } from './join-once.mjs';
 
 const entryOf = (c) => JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8'));
 
@@ -276,4 +276,10 @@ test('#8132: the card table: four sit in, one deals, four cards in turn round th
   assert.deepEqual(c.turns.at(-1).inspect.linked.player, order, 'the players in joining order');
   const { template } = sceneOf(c);
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/card_table@1']);
+  // #8219: the hand each holds is the one its sit-in makes in its hand, and its leave lays down what it holds of that kind
+  assert.ok(e.forms.sit_in.effects.some((x) => x.change === 'create' && x.kind === c.holds && x.into === 'actor_hand'), 'sitting in puts a hand of cards in a hand');
+  assert.ok(e.forms.sit_in.needs.some((n) => n.need === 'hand' && n.free === true), 'with both hands full, sitting in is refused with a reason');
+  assert.ok(e.forms.leave.effects.some((x) => x.change === 'remove' && x.what?.held === c.holds), 'leaving lays the hand down');
+  assert.deepEqual(heldOf({ holding: [{ id: 'n1', kind: `${c.holds}@3` }, { id: 'n2', kind: 'eden:cup@1' }] }, c.holds).map((h) => h.id), ['n1']);
+  assert.deepEqual(heldOf({ holding: 'nothing' }, c.holds), []);
 });

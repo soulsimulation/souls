@@ -34,11 +34,13 @@
       "takes": {
         "seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}
       },
-      "needs": [{"need": "slot_free", "slot": {"arg": "seat"}}],
+      "needs": [{"need": "slot_free", "slot": {"arg": "seat"}}, {"need": "hand", "free": true, "says": "hands_full"}, {"need": "state", "field": "cards", "at_least": 5, "says": "pack_low"}],
       "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
       "effects": [
         {"change": "link", "link": "player", "from": "actor", "event": "joined_the_game"},
-        {"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "sat_down"}
+        {"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "sat_down"},
+        {"change": "set", "field": "cards", "by": -5, "event": "took_up_a_hand"},
+        {"change": "create", "kind": "eden:card_hand", "into": "actor_hand", "set": [{"field": "cards", "to": 5}, {"field": "fanned", "to": true}], "event": "took_up_a_hand"}
       ]
     },
     "deal": {
@@ -88,7 +90,8 @@
       "effects": [
         {"change": "unlink", "link": "turn", "from": "actor", "to": {"next": "player"}, "event": "passed_the_turn"},
         {"change": "unlink", "link": "player", "from": "actor", "event": "left_the_game"},
-        {"change": "reparent", "what": "actor", "into": "here", "event": "stood_up"}
+        {"change": "reparent", "what": "actor", "into": "here", "event": "stood_up"},
+        {"change": "remove", "what": {"held": "eden:card_hand"}, "event": "laid_the_cards_down"}
       ]
     }
   },
@@ -146,7 +149,9 @@
     "game": "game",
     "cards": "cards",
     "card_game": "card game",
-    "howto_sit": "Sit in at a free place, then take up a hand of cards.",
+    "howto_sit": "Sit in at a free place with a hand free: you take up a hand of five cards from the pack, and lay it down when you leave.",
+    "hands_full": "both hands are full: put something down to take up a hand of cards",
+    "pack_low": "the pack is too low to take up a hand: a player deals to gather it",
     "howto_play": "Sit in, deal to take the first turn, then play a card on your turn: the turn passes to the next player round the table. When four cards are down, whoever played the card on top takes the pile and wins the round; deal again for the next.",
     "round_on": "a round is on: play your card on your turn",
     "no_round": "no round is on: deal first",
