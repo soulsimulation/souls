@@ -351,7 +351,7 @@ export async function openLauncher(cfg = {}) {
   const namesReader = soulNames({ log: (s) => log(s), ...cfg.soulNames });
   const withSoulName = async (w, meta) => {
     const stream = cutover?.v2Stream(w);
-    const soulName = stream ? await namesReader.nameOf(new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, meta.soul) : null;
+    const soulName = stream ? await namesReader.nameOf(new URL(stream, cfg.soulNamesOrigin ?? publicOrigin).href, meta.soul, cutover.replicaFiles(w)) : null;
     return soulName ? { ...meta, soulName } : meta;
   };
   /** A world page (`html` of `meta`): at once, or on a Soul's path once its name is read or the bound has passed. */

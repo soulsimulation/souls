@@ -1,10 +1,12 @@
 // #8167: a shared Soul link's card names the Soul ("Avery in Eden"). The launcher has no Soul's name by id; the world
 // publishes it to every viewer, in its public stream (replica::stream): a body's name is field 30 of its node, a
 // reference whose words travel beside the state in a text file, and a public `souls:body-of` link joins the body to its
-// Soul. The launcher reads the newest generation's baseline and its words, the public state whole as a new viewer gets
-// it, and none of the parts after it: a name almost never changes, and the baseline is one fetch on a world of any age.
-// A Soul that came, or was renamed, since that baseline reads as it did then, until the next one (a generation is 240
-// parts: 2 minutes of a busy world, longer in a quiet one). Nothing is read that a viewer is not given.
+// Soul. Nothing is read that a viewer is not given.
+//
+// A read is the newest generation's baseline and its words: the public state whole, as a new viewer gets it. A
+// generation is 240 parts, 2 minutes of a busy world and far longer in a quiet one, so a Soul asked for that has no
+// name there may have come since: the same read then goes on through the parts after it, played on the replica the
+// world's page loads. A name changed since the baseline may read as it was until the next one.
 //
 // The asks come from anyone on the internet, so the work they can cause is bounded: a card waits at most `waitMs`; a
 // world has one read at a time, shared by every ask that comes meanwhile, and its answer (or failure) is kept; at most
@@ -107,45 +109,86 @@ export function namesOf(baseline, words) {
 }
 
 /**
- * The names reader. `nameOf(stream, soulId)` answers within `waitMs` with the Soul's name or null: `stream` is the
- * world's public stream as its page reads it (an absolute URL). A read's answer is kept `keepMs`, a failed read's lack
- * of one too; a read is stopped at `readMs`; at most `mostReads` run at once. `reads()` is how many run now.
+ * The same of a replica's snapshot, its public state as node records (`6` a node's fields, `9` its links, each `[link,
+ * type, the other end, audience]`). `files` are the words files read, oldest first: a part's file holds its own part's
+ * words (or the whole world's again), so they are opened from the newest back, and no further than the names need.
+ */
+export function namesOfRecords(records, files) {
+  const wants = [];   // [grant, the name's reference]
+  for (const r of records) {
+    const fields = r.get(6), ref = fields instanceof Map ? fields.get(30) : null, links = r.get(9);
+    if (!(ref instanceof Map) || !Array.isArray(links)) continue;
+    const of = new Set(links.filter((l) => Array.isArray(l) && typeof l[1] === 'string' && l[1].split('@')[0] === 'souls:body-of' && isPublic(l[3]) && idKey(l[2])).map((l) => `soul-${hex(l[2][0])}-${String(l[2][1])}`));
+    if (of.size === 1) wants.push([[...of][0], idKey(ref.get(21))]);
+  }
+  const words = new Map();
+  let last = null;
+  for (let i = files.length - 1; i >= 0 && wants.some(([, ref]) => !words.has(ref)); i--) {
+    if (last && Buffer.compare(last, files[i]) === 0) continue;
+    const older = new Map(); addWords(older, last = files[i]);
+    for (const [ref, w] of older) if (!words.has(ref)) words.set(ref, w);
+  }
+  return new Map(wants.flatMap(([grant, ref]) => { const name = words.get(ref)?.trim().slice(0, 80); return name ? [[grant, name]] : []; }));
+}
+
+/**
+ * The names reader. `nameOf(stream, soulId, replica)` answers within `waitMs` with the Soul's name or null: `stream` is
+ * the world's public stream as its page reads it (an absolute URL), `replica` the page's replica as two files here
+ * (`{js, wasm}`; null: the parts after a baseline are not read). What a read found is kept `keepMs`, a failure too; a
+ * read is stopped at `readMs`; at most `mostReads` run at once. `reads()` is how many run now.
  */
 export function soulNames({ waitMs = 1500, readMs = 8000, keepMs = 60_000, mostReads = 2, log = () => {} } = {}) {
-  const kept = new Map();   // stream → { at, names, reading }
+  // stream → its newest read: `names` (grant → name), `whole` (the parts were read too, or could not be), `wanted` (the
+  // Souls asked for while it runs), `step` (settles when `names` next changes or the read ends)
+  const kept = new Map();
   let running = 0;
-  const read = (stream) => new Promise((done) => {
-    let w; try { w = new Worker(new URL('./soul-names-worker.mjs', import.meta.url), { workerData: { stream, readMs }, resourceLimits: { maxOldGenerationSizeMb: 256 } }); } catch (e) { log(`soul names: ${e?.message ?? e}`); return done(null); }
-    let over = false;
+  const read = (stream, replica, names) => {
+    const k = { at: 0, names, whole: false, reading: true, wanted: new Set() };
+    let next; const turn = () => { const was = next; k.step = new Promise((ok) => { next = ok; }); was?.(); };
+    turn();
+    let over = false, w, timer;
+    const end = (why) => {
+      if (over) return;
+      over = true; clearTimeout(timer); void w?.terminate();
+      if (why) { k.whole = true; log(`soul names of ${stream}: ${why}`); }   // a failure is kept, not tried again at each ask
+      k.at = Date.now(); k.reading = false; k.wanted.clear(); turn();
+    };
+    try { w = new Worker(new URL('./soul-names-worker.mjs', import.meta.url), { workerData: { stream, readMs, replica }, resourceLimits: { maxOldGenerationSizeMb: 256 } }); }
+    catch (e) { end(e?.message ?? 'no-worker'); return k; }
     running++;
     // the thread counts against the cap until it has gone, not only until it has answered
-    w.once('exit', () => { running--; end(null, 'worker-exit'); });
-    const end = (names, why) => { if (over) return; over = true; clearTimeout(timer); if (why) log(`soul names of ${stream}: ${why}`); void w.terminate(); done(names); };
-    const timer = setTimeout(() => end(null, 'read-timeout'), readMs);
-    w.once('message', (m) => end(m?.names ? new Map(m.names) : null, m?.error ?? null));
-    w.on('error', (e) => end(null, e?.message ?? 'worker-error'));
-  });
+    w.once('exit', () => { running--; end('worker-exit'); });
+    w.on('error', (e) => end(e?.message ?? 'worker-error'));
+    w.on('message', (m) => {
+      if (over) return;
+      if (!m?.names) return end(m?.error ?? 'worker-answer');
+      k.names = new Map(m.names); k.whole = m.whole || !replica;
+      if (k.whole || [...k.wanted].every((g) => k.names.has(g))) return end();
+      w.postMessage('parts');
+      turn();
+    });
+    timer = setTimeout(() => end('read-timeout'), readMs);
+    return k;
+  };
   return {
     reads: () => running,
-    async nameOf(stream, soulId) {
+    async nameOf(stream, soulId, replica = null) {
       const grant = grantOf(soulId);
       if (!grant || !stream) return null;
       let k = kept.get(stream);
-      if (!k?.reading && (!k || Date.now() - k.at > keepMs)) {
-        if (running >= mostReads) return k?.names?.get(grant) ?? null;
-        const before = k?.names ?? null;
-        k = { at: 0, names: before, reading: null };
+      if (!k?.reading && (!k || Date.now() - k.at > keepMs || (!k.whole && !k.names.has(grant)))) {
+        if (running >= mostReads) return k?.names.get(grant) ?? null;
         for (const [other, o] of kept) if (!o.reading && Date.now() - o.at > keepMs) kept.delete(other);   // the map holds only what was read lately
-        kept.set(stream, k);
-        const mine = k;
-        mine.reading = read(stream).then((names) => { mine.names = names ?? before; mine.at = Date.now(); mine.reading = null; });
+        kept.set(stream, k = read(stream, replica, k?.names ?? new Map()));
       }
       if (k.reading) {
-        let timer;
-        await Promise.race([k.reading, new Promise((ok) => { timer = setTimeout(ok, waitMs); })]);
+        k.wanted.add(grant);
+        let timer, late = false;
+        const bound = new Promise((ok) => { timer = setTimeout(() => { late = true; ok(); }, waitMs); });
+        while (k.reading && !late && !k.names.has(grant)) await Promise.race([k.step, bound]);
         clearTimeout(timer);
       }
-      return k.names?.get(grant) ?? null;
+      return k.names.get(grant) ?? null;
     },
   };
 }

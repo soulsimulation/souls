@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { openLauncher } from './launcher.mjs';
 import { cbor, grantOf, soulNames } from './soul-names.mjs';
 import { withWorldMeta } from './page-meta.mjs';
@@ -36,7 +36,7 @@ function enc(v) {
 }
 
 const scope = new Uint8Array(16).fill(0x11), soulScope = new Uint8Array(16).fill(0xab), utf8 = new TextEncoder();
-const SOUL = `s_${'ab'.repeat(16)}-3`, OTHER = `s_${'ab'.repeat(16)}-4`, TWO = `s_${'ab'.repeat(16)}-5`, HELD = `s_${'ab'.repeat(16)}-6`;
+const SOUL = `s_${'ab'.repeat(16)}-3`, OTHER = `s_${'ab'.repeat(16)}-4`, TWO = `s_${'ab'.repeat(16)}-5`, HELD = `s_${'ab'.repeat(16)}-6`, CAME = `s_${'ab'.repeat(16)}-8`;
 const publicly = new Map([[1, 1]]);
 // the public state: a body is a node whose name is a reference (field 30 → {21: id}), and a `souls:body-of` link joins
 // it to its Soul
@@ -48,14 +48,43 @@ const baseline = enc(new Map([[1, 2], [2, new Uint8Array(34).fill(7)], [3, new M
 const said = enc([1, 3, 9].map((n) => [[scope, 100 + n], utf8.encode(n === 1 ? 'Avery Quill' : `Name ${n}`)]));
 const generation = createHash('sha256').update(baseline).digest();
 
-/** A stand-in for a world's public address: its stream at /s/eden/, and every address asked of it. */
-async function standIn(t, { delayMs = 0 } = {}) {
-  const files = new Map([['/s/eden/pointer', enc(new Map([[1, 200], [2, 500000], [3, new Uint8Array(34).fill(7)], [8, generation]]))],
-    [`/s/eden/g/${generation.toString('hex')}/baseline`, baseline], [`/s/eden/g/${generation.toString('hex')}/baseline.text`, said]]);
+// The parts after that baseline, in which Soul 8 came: its words are in the 4th part's file, and the replica (a stand-in
+// for the page's WASM, two files) shows its body once every part has been played in order
+const CAME_AT = 3, partOf = (n) => utf8.encode(`part ${n}`), wordsOf = (n) => enc(n === CAME_AT ? [[[scope, 180], utf8.encode('Wren Hollis')]] : []);
+const record = (n, soul, ref) => new Map([[1, [scope, n]], [2, 'souls:humanoid@1'], [6, new Map([[30, new Map([[21, [scope, ref]]])]])], [9, [[[scope, 50 + soul], 'souls:body-of@1', [soulScope, soul], publicly]]]]);
+function replicaFiles(t, parts) {
+  const dir = mkdtempSync(join(tmpdir(), 'soul-names-replica-')), bytes = Buffer.from(enc([record(1, 3, 101), record(80, 8, 180)])).toString('base64');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'replica_bg.wasm'), 'wasm');
+  writeFileSync(join(dir, 'replica.js'), `export default async function init({ module_or_path }) { if (new TextDecoder().decode(module_or_path) !== 'wasm') throw Error('wasm'); }
+let n = 0;
+export class StreamPlayer {
+  static fromBaseline(header, baseline) { if (header[0] !== 1 || baseline.length !== ${baseline.length}) throw Error('start'); return new StreamPlayer(); }
+  playDeferred(b) { if (new TextDecoder().decode(b) !== 'part ' + n) throw Error('order'); n++; }
+  verify() { if (n !== ${parts}) throw Error('parts ' + n); }
+  snapshot() { return Uint8Array.from(atob('${bytes}'), (c) => c.charCodeAt(0)); }
+}`);
+  return { js: join(dir, 'replica.js'), wasm: join(dir, 'replica_bg.wasm') };
+}
+
+/** A stand-in for a world's public address: its stream at /s/eden/, `parts` of them after its baseline, joined as the
+ *  viewers' origin joins them; and every address asked of it. */
+async function standIn(t, { delayMs = 0, parts = 240 } = {}) {
+  const g = `/s/eden/g/${generation.toString('hex')}/`;
+  const files = new Map([['/s/eden/pointer', enc(new Map([[1, parts ? parts - 1 : null], [2, 500000], [3, new Uint8Array(34).fill(7)], [8, generation]]))],
+    [`/headers/${'07'.repeat(34)}`, Uint8Array.of(1)], [`${g}baseline`, baseline], [`${g}baseline.text`, said]]);
+  for (let n = 0; n < parts; n++) files.set(`${g}${n}`, partOf(n)).set(`${g}${n}.text`, wordsOf(n));
   const asked = [];
   const server = createServer((req, res) => {
     asked.push(req.url.split('/').pop());
-    const body = files.get(req.url);
+    const j = /^(.*\/)(\d+)-(\d+)\.(parts|words)$/.exec(req.url);
+    let body = files.get(req.url);
+    if (j) {
+      const from = Number(j[2]), to = Number(j[3]), most = j[4] === 'parts' ? 128 : 1024;   // joinedOf, v2/tools/origin/origin.mjs
+      if (from % most === 0 && to >= from && to - from < most && (to + 1) % 4 === 0 && to < parts) {
+        body = Buffer.concat(Array.from({ length: to - from + 1 }, (_, i) => { const b = files.get(`${j[1]}${from + i}${j[4] === 'words' ? '.text' : ''}`), size = Buffer.alloc(4); size.writeUInt32BE(b.length); return Buffer.concat([size, b]); }));
+      }
+    }
     setTimeout(() => (body ? res.writeHead(200).end(body) : res.writeHead(404).end()), delayMs).unref();
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -82,11 +111,44 @@ test('a Soul\'s card takes its name as text, and only on its Soul\'s path', () =
 
 test('a Soul\'s name is read from its world\'s newest baseline alone, and kept', async (t) => {
   const world = await standIn(t), names = soulNames();
-  assert.equal(await names.nameOf(world.stream, SOUL), 'Avery Quill');
+  // a replica that cannot be read: a Soul named in the baseline never needs it
+  assert.equal(await names.nameOf(world.stream, SOUL, { js: '/nowhere/replica.js', wasm: '/nowhere/replica_bg.wasm' }), 'Avery Quill');
+  assert.deepEqual(world.asked.sort(), ['baseline', 'baseline.text', 'pointer'], 'one read, and none of its 240 parts');
+});
+
+test('a Soul that came after the baseline gets its name from the parts since, in the same one read', async (t) => {
+  for (const parts of [5, 8, 11, 240]) {   // each alone; joined; joined and the last few alone; a whole generation
+    const world = await standIn(t, { parts }), names = soulNames(), files = replicaFiles(t, parts);
+    const got = await Promise.all([CAME, CAME, SOUL, CAME].map((id) => names.nameOf(world.stream, id, files)));
+    assert.deepEqual(got, ['Wren Hollis', 'Wren Hollis', 'Avery Quill', 'Wren Hollis'], `${parts} parts`);
+    assert.equal(world.asked.filter((u) => u === 'pointer').length, 1, 'one read for all of them');
+    assert.equal(new Set(world.asked).size, world.asked.length, 'nothing read twice');
+    const before = world.asked.length;
+    assert.equal(await names.nameOf(world.stream, OTHER, files), null, 'a Soul named nowhere');
+    assert.equal(world.asked.length, before, 'the parts were read: nothing more to look in while it is kept');
+  }
+  // first a Soul of the baseline, then the newcomer within the same minute: its parts are read then
+  const world = await standIn(t), names = soulNames(), files = replicaFiles(t, 240);
+  assert.equal(await names.nameOf(world.stream, SOUL, files), 'Avery Quill');
+  assert.equal(await names.nameOf(world.stream, CAME, files), 'Wren Hollis');
+  // no part since the baseline: nothing more to read
+  const still = await standIn(t, { parts: 0 });
+  assert.equal(await names.nameOf(still.stream, CAME, files), null);
+  assert.equal(still.asked.length, 3);
+  // the parts cannot be played: the baseline's names stay, and the failure is kept
+  const broken = await standIn(t), bad = replicaFiles(t, 239);
+  assert.equal(await names.nameOf(broken.stream, CAME, bad), null);
+  const asked = broken.asked.length;
+  assert.deepEqual([await names.nameOf(broken.stream, CAME, bad), await names.nameOf(broken.stream, SOUL, bad)], [null, 'Avery Quill']);
+  assert.equal(broken.asked.length, asked);
+});
+
+test('what a baseline does not name: no words, two Souls, a link that is not public', async (t) => {
+  const world = await standIn(t), names = soulNames();
   assert.equal(await names.nameOf(world.stream, OTHER), null, 'a body with no name');
   assert.equal(await names.nameOf(world.stream, TWO), null, 'a body two Souls\' links name');
   assert.equal(await names.nameOf(world.stream, HELD), null, 'a link that is not public');
-  assert.deepEqual(world.asked.sort(), ['baseline', 'baseline.text', 'pointer'], 'one read, and none of its 200 parts');
+  assert.equal(world.asked.length, 3, 'one read, and with no replica no part');
 });
 
 test('one read per world at a time: asks that come meanwhile share it, and a failed read is kept too', async (t) => {
@@ -129,7 +191,7 @@ test('a shared Soul link\'s card names the Soul, and a Soul the world names nowh
   const webDir = join(dir, 'web'), templatesDir = join(dir, 'templates'), dataDir = join(dir, 'data'); mkdirSync(webDir); mkdirSync(templatesDir);
   copyFileSync(new URL('../../apps/web/index.html', import.meta.url).pathname, join(webDir, 'index.html'));
   const P = await testPort(5), base = `http://127.0.0.1:${P + 4}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname;
-  const world = await standIn(t);
+  const world = await standIn(t), replica = replicaFiles(t, 240);
   const binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
   const L = await openLauncher({ port: P + 4, range: [P, P + 3], dataDir, webDir, templatesDir, eager: 0, log: () => {}, cutoverBindingFile: binding,
     publicOrigin: base, soulNamesOrigin: world.origin,
@@ -139,7 +201,7 @@ test('a shared Soul link\'s card names the Soul, and a Soul the world names nowh
   assert.equal(r.status, 201);
   const eden = (await r.json()).slug;
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical: true, stream: '/s/eden/' } } }));
-  writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir: dir }));
+  writeFileSync(binding, JSON.stringify({ oldWorldId: `${eden}-1`, canonicalSlug: 'eden', routesFile, clientDir: dirname(replica.js) }));
   await new Promise((ok) => setTimeout(ok, 1100));   // the launcher looks at the binding file once a second
 
   const bot = { headers: { 'user-agent': 'Twitterbot/1.0', accept: '*/*' } };
@@ -149,7 +211,7 @@ test('a shared Soul link\'s card names the Soul, and a Soul the world names nowh
   assert.equal((await fetch(`${base}/w/nowhere/soul/${SOUL}`, bot)).status, 404);
   assert.deepEqual(world.asked, []);
   const got = {};
-  for (const [id, title] of [[SOUL, 'Avery Quill in Eden · Souls'], [OTHER, 'A Soul in Eden · Souls'], ['s_Avery', 'A Soul in Eden · Souls']]) {
+  for (const [id, title] of [[SOUL, 'Avery Quill in Eden · Souls'], [CAME, 'Wren Hollis in Eden · Souls'], [OTHER, 'A Soul in Eden · Souls'], ['s_Avery', 'A Soul in Eden · Souls']]) {
     const path = `/w/${eden}/soul/${id}`, res = await fetch(`${base}${path}`, bot);
     assert.equal(res.status, 200, path);
     const html = await res.text();
@@ -159,7 +221,7 @@ test('a shared Soul link\'s card names the Soul, and a Soul the world names nowh
     assert.equal(tag(html, 'og:url'), `${base}${path}`, path);
   }
   if (process.env.SOUL_NAMES_OUT) writeFileSync(process.env.SOUL_NAMES_OUT, JSON.stringify(got, null, 1));
-  assert.equal(world.asked.length, 3, 'one read for them all');
+  assert.equal(world.asked.filter((u) => u === 'pointer').length, 2, 'the baseline for the first, the parts for the newcomer, and neither again');
   const page = await (await fetch(`${base}/w/${eden}/`, bot)).text();
   assert.equal(tag(page, 'og:title'), 'Eden · Souls', 'the world\'s own card is unchanged');
 });

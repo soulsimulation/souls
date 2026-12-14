@@ -275,6 +275,7 @@ export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING
     v2World: (w) => load()?.v2World(w) ?? null,
     gatewayAt: (w) => load()?.gatewayAt(w) ?? null,
     v2Bodies: (w) => load()?.v2Bodies(w) ?? null,
+    replicaFiles: (w) => load()?.replicaFiles(w) ?? null,
     v2Fields: (w) => load()?.v2Fields(w) ?? null,
     publish: (w, read) => load()?.publish(w, read) ?? Promise.resolve(null),
     published: (w) => load()?.published(w) ?? false,
@@ -344,6 +345,7 @@ function withRouteOnly(fence, bindings, edge, site) {
     v2World: (w) => (of(w) ?? fence).v2World(w),
     gatewayAt: (w) => (of(w) ?? fence).gatewayAt(w),
     v2Bodies: (w) => (of(w) ?? fence).v2Bodies(w),
+    replicaFiles: (w) => (of(w) ?? fence).replicaFiles(w),
     v2Fields: (w) => (of(w) ?? fence).v2Fields(w),
     publish: (w, read) => (of(w) ? Promise.resolve(null) : fence.publish(w, read)),
     published: (w) => (of(w) ? false : fence.published(w)),
@@ -385,6 +387,7 @@ function fenceOf(binding, edge) {
     v2World: (w) => of(w)?.v2World(w) ?? null,
     gatewayAt: (w) => of(w)?.gatewayAt(w) ?? null,
     v2Bodies: (w) => of(w)?.v2Bodies(w) ?? null,
+    replicaFiles: (w) => of(w)?.replicaFiles(w) ?? null,
     v2Fields: (w) => of(w)?.v2Fields(w) ?? null,
     publish: (w, read) => of(w)?.publish(w, read) ?? Promise.resolve(null),
     published: (w) => of(w)?.published(w) ?? false,
@@ -490,6 +493,8 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }, sit
     },
     /** #4177: the body catalogue's directory for the page, under the same rule as `v2Stream` (routed, else null). */
     v2Bodies(w) { return v2Bodies && this.v2Stream(w) ? v2Bodies : null; },
+    /** #8167: the replica the routed page loads, as its two files here (soul-names.mjs), under the same rule (routed, else null). */
+    replicaFiles(w) { return this.v2Stream(w) ? { js: join(clientDir, 'replica.js'), wasm: join(clientDir, 'replica_bg.wasm') } : null; },
     /** B3-2b: every v2 field the routed page's inline config carries beside `v2Stream` (null when not routed): the body
      *  catalogue's directory, the world's name in the new engine, and where the owner's box finds the gateway and the directory (the binding's, else the
      *  front door's paths: `/w/<world>/v2/ws` and `/`). */
