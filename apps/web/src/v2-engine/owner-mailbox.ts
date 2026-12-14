@@ -363,8 +363,20 @@ const PROTOCOL = 2;
 /** A box-only view socket, as v2/web/src/owner/mail-socket.ts `MailSocket` (that file's cborg resolves from v2/web,
  *  which this app does not install): hello, sign in with the view token, then only the box's text frames; the token
  *  is renewed on the open socket before it expires, and the socket comes back after a drop. */
+/** #8060: the most text frames a box socket keeps before anything reads them. */
+const HELD_MOST = 64;
+
 export class BoxSocket implements Sock {
-  onText: ((t: string) => void) | null = null;
+  /** #8060: the gateway's text frames that came before anything read them: an early socket signs in once its view
+   *  token comes, and the gateway says once whether the agent is connected, which can be before the box is attached
+   *  (`V2OwnerMailbox.attach`, after the creator exchange too). Kept, and given to the reader set first. */
+  private held: string[] = [];
+  private reader: ((t: string) => void) | null = null;
+  get onText(): ((t: string) => void) | null { return this.reader; }
+  set onText(f: ((t: string) => void) | null) {
+    this.reader = f;
+    if (f) for (const t of this.held.splice(0)) f(t);
+  }
   onOpen: ((open: boolean) => void) | null = null;
   private ws: WebSocket | null = null;
   /** A socket is open or being opened (#8060: `early` begins one before `start`). */
@@ -410,7 +422,10 @@ export class BoxSocket implements Sock {
     let step = 0; // 0 hello sent, 1 sign-in sent, 2 open
     ws.onopen = () => ws.send(encode(new Map<number, unknown>([[1, PROTOCOL], [2, new Uint8Array(0)]])));
     ws.onmessage = (ev) => {
-      if (typeof ev.data === 'string') return void this.onText?.(ev.data);
+      if (typeof ev.data === 'string') {
+        if (this.reader) return void this.reader(ev.data);
+        return void (this.held.length < HELD_MOST && this.held.push(ev.data));
+      }
       if (step === 0) {
         step = 1;
         // #8060: an early socket signs in once its token has come
