@@ -25,8 +25,9 @@ the short file writes.
 4. **The quick checks**: your row of `activity.mjs --check`, `draws.mjs --check`, the move and activity tests,
    `take-draws.test.ts`.
 5. **A served test** in `v2/crates/worldd/tests/acts/<name>.rs` from `toast_with`, registered at the end of
-   `role_part.rs`; with 2 and 20 members. `v2/tools/ci.sh quick` before pushing.
-6. **A still on a local Eden**: a plan in `worlds/patches/eden-2026-showcase-<area>-<date>/batch.json` with one view,
+   `role_part.rs`; with 2 and 20 members, every one within the roles' `within_mm` (not the toast's layout). `v2/tools/ci.sh quick` before pushing.
+6. **A still on a local Eden**: a plan in `worlds/patches/eden-2026-showcase-<area>-<date>/batch.json` with one view
+   (a real Eden plan: leave it uncommitted unless the task places the activity in Eden),
    an acts file with `shot` steps, `showcase.mjs --only <area> --bodies 2 --plain --act <file> --shots --exit`. Look at the
    picture yourself: both Souls at the thing, mid-move, in step.
 7. **Two seats** on the same local Eden, each in a folder outside the checkout. First play it yourself from the

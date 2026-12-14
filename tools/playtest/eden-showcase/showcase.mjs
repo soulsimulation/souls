@@ -13,7 +13,8 @@
 // 3. --bodies <n>: n test bodies, no minds, each paired and joined through the normal client (`seat.mjs`) and each
 //    wearing a different body preset from the catalogue `v2/tools/import-body/presets.ts` builds into the run folder;
 //    --presets names them, one per body, in order (#5848: three medium bodies). --plain: each keeps the default body,
-//    the person the page draws with the humanoid rig and its clips (#8130), and the world gets no body catalogue.
+//    the person the page draws with the humanoid rig and its clips (#8130), and the world gets no body catalogue;
+//    --presets is then ignored.
 // 4. --act <file>: acts for those bodies, through the normal client, one after another, each to its end, e.g.
 //      [{"body": 1, "do": ["act", "?dance floor", "--wait"]}, {"body": 2, "do": ["sit:?bench", "--wait"]},
 //       {"body": "*", "do": ["say", "hello"]}, {"do": ["sleep", 3]}]
@@ -134,7 +135,8 @@ async function heldPage({ page: url, view, log }) {
   const release = await chromeLease('eden-showcase');
   const args = ['--ignore-gpu-blocklist'];
   const browser = await chromium.launch({ channel: 'chromium', args }).catch(() => chromium.launch({ args }));
-  const close = async () => { await browser.close().catch(() => {}); release(); };
+  let closed = null;
+  const close = () => (closed ??= (async () => { await browser.close().catch(() => {}); release(); })());
   try {
     const page = await (await browser.newContext({ viewport: { width: SIZE[0], height: SIZE[1] }, deviceScaleFactor: 1, serviceWorkers: 'block' })).newPage();
     const shot = cameraShot({ fixed: { position: view.from, target: view.at, fov: view.fov ?? 55 } }, 3600, SIZE[0] / SIZE[1]);
@@ -259,7 +261,7 @@ async function main() {
     // a `shot` step: the page is held on the first view from before the first act (#8130)
     const held = views.length && acts.some((s) => s.do[0] === 'shot') ? await heldPage({ page: world.page, view: views[0], log }) : null;
     let shots = 0;
-    for (const step of acts) {
+    try { for (const step of acts) {
       if (step.do[0] === 'sleep') { await sleep(Number(step.do[1]) * 1000); continue; }
       if (step.do[0] === 'shot') {
         if (!held) { log('shot: no view (give --shots and a plan with a view)'); continue; }
@@ -278,9 +280,8 @@ async function main() {
         } catch (e) { run.acts.push({ body: k + 1, words: step.do, error: e.message }); log(`b${k + 1} ${step.do.join(' ')}: ${e.message}`); }
         save();
       }
-    }
-    if (held) await held.close();
-    else if (views.length) { run.shots = await takeShots({ page: world.page, views, out: dir, log }); save(); }
+    } } finally { await held?.close(); }   // a failed shot never leaves the browser open
+    if (!held && views.length) { run.shots = await takeShots({ page: world.page, views, out: dir, log }); save(); }
     console.log(`ready ${world.page}`);
     console.log(`run ${dir}`);
     if (argv.includes('--exit')) return;

@@ -173,14 +173,15 @@ body's gesture forms (`wave`, `clap`, `cheer`, ...) have no cases, and yours joi
 ## 4. The quick checks
 
 ```sh
-node tools/entry/activity.mjs --check | grep '"<name>.json"'    # your row: "differences":[]
+node tools/entry/activity.mjs --check | grep '/<name>.json"'    # your row, exactly one: "differences":[]
 node tools/entry/draws.mjs --check                                # exit 0
 node --test tools/entry/move.test.mjs tools/entry/activity.test.mjs
 node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/take-draws.test.ts
 ```
 
-`take-draws.test.ts` fails when a move in `content/moves` has no drawing. With a new move, also run the world's
-list test (step 5's build covers it): `cargo test -p worldd --test content_moves`.
+No line from the first command is not a pass: the row is missing (check the short file's name). `take-draws.test.ts`
+fails when a move in `content/moves` has no drawing. With a new move, also run the world's list test (step 5's build
+covers it): `cd v2 && cargo test -p worldd --test content_moves`.
 
 ## 5. A served test, from the template
 
@@ -195,7 +196,12 @@ read back. Your activity gets its own file beside it:
 2. Change the entry it reads (`include_str!("../../../../../content/kinds/<family>/<name>.json")`, renamed to
    `test:circle` as the toast is), the walker's own form to your part's act (a `wait` as long as your move), the
    form names (`test:join_<role>`, `test:<form>`) and the state field `switched_on_at` reads (field 28 set true).
-3. Assert what the activity promises: every member's part starts within a second of the state turning on, and ends
+3. Lay the members out for your roles, not the toast's. `toast_with` spreads members up to 14 m off and seats two
+   on a sofa about 3.3 m away, and its "nobody moved" check holds only because the toast's `within_mm` is 15000.
+   Drop the spread layout and the sofa, and place every member within your roles' `within_mm` (the trial put twenty
+   in four rows of five, 0.7 m apart, within 2.2 m of a bell whose `within_mm` is 3000). A member beyond it walks
+   on joining, and twenty doing that at once were refused `thing-reserved`.
+4. Assert what the activity promises: every member's part starts within a second of the state turning on, and ends
    when it turns off; nothing but the acts' own records (`other == 0`); and, with 2 and with 20 members, the same.
 
 Run it (a first build of worldd's tests takes minutes; a lane may run it on the farm instead, see the lane rules):
@@ -211,7 +217,9 @@ Before pushing a `v2/` change: `v2/tools/ci.sh quick`.
 The real page, on a local Eden with the activity placed by the world's creator, and two Souls doing it.
 
 1. **Place it in a plan.** Make `worlds/patches/eden-2026-showcase-<area>-<yyyymmdd>/batch.json` (copy
-   `eden-2026-showcase-exercise-20261205`'s shape): one `place` op on Eden's ground and one view.
+   `eden-2026-showcase-exercise-20261205`'s shape): one `place` op on Eden's ground and one view. A plan there is a
+   real Eden plan: the purpose audit reads it and it is applied to Eden by hand. Leave it uncommitted unless your
+   task places the activity in Eden.
 
    ```json
    { "schema": "souls-named-batch/1", "world": "eden-2026", "issue": <issue>,
