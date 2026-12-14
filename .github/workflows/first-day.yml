@@ -164,8 +164,8 @@ jobs:
           set -e
           node -e '
             const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-            const failed = r.steps.filter((s) => s.pass === false && !s.skipped).map((s) => s.id);
-            console.log(`### First day: ${r.aborted ? `stopped: ${r.aborted}` : `${r.passed} of ${r.steps.length} steps passed${failed.length ? `; failed: ${failed.join(", ")}` : ""}`}`);
+            const failed = r.steps.filter((s) => s.pass === false && !s.skipped).map((s) => s.id), unmeasured = r.steps.filter((s) => s.notMeasured).map((s) => s.id);
+            console.log(`### First day: ${r.aborted ? `stopped: ${r.aborted}` : `${r.passed} of ${r.steps.length} steps passed${failed.length ? `; failed: ${failed.join(", ")}` : ""}${unmeasured.length ? `; not measured: ${unmeasured.join(", ")}` : ""}`}`);
             if (r.retired) console.log(`\nThe walk'"'"'s Souls: ${r.retired.result}, ${r.retired.note}`);' "$PER_RUN/out/walk/report.json" > "$PER_RUN/out/verdict.md" 2> /dev/null || echo '### First day: the walk wrote no report' > "$PER_RUN/out/verdict.md"
           # the report goes public only when it holds no device detail: the run's and the checkout's paths (an agent's
           # words can quote them) are cut first, then publication.mjs must pass it

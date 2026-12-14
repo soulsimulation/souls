@@ -72,6 +72,17 @@ export async function waitLive(page, sec = 15) {
   try { await page.waitForFunction(() => /^Live/.test(document.querySelector('[data-viewer-status]')?.textContent?.trim() ?? ''), null, { timeout: sec * 1000 }); return (Date.now() - t0) / 1000; } catch { return null; }
 }
 
+/** Opens the Soul `id`'s card and keeps the person's camera on it, as the card's Follow does. → false when the card
+ *  offers no Follow. */
+export async function followSoul(page, id) {
+  await page.evaluate((id) => { location.hash = `soul/${encodeURIComponent(id)}`; }, id).catch(() => {});
+  await pause(1500);
+  const follow = page.locator('button.soul-follow').first();
+  if (!await follow.isVisible().catch(() => false)) return false;
+  if ((await follow.getAttribute('aria-pressed')) !== 'true') await follow.click().catch(() => {});
+  return true;
+}
+
 export async function shot(page, file) {
   await page.screenshot({ path: file }).catch(() => {});
   return file;

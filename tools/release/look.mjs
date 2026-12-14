@@ -38,11 +38,11 @@ import { isMain } from '../lib/is-main.mjs';
 import { godOpenOk, godOpenTakes } from '../god-skill/e2e/god-open-time.mjs';
 import { STANDING_WORLD } from './made-worlds.mjs';
 import { chromium, launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
-import { setupMissing, mintTicket, askProvider, useTicket, retireNamed } from './test-person.mjs';
+import { setupMissing, mintTicket, askProvider, useTicket, accountPost } from './test-person.mjs';
+import { until, askPair, approveAt, pressApprove, standing, actFollowing, retireSoul } from './test-soul.mjs';
 
-export { setupMissing, mintTicket, askProvider };
+export { setupMissing, mintTicket, askProvider, approveAt };
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (t0) => Math.round((Date.now() - t0) / 100) / 10;
 
 /** How long each step may take, in seconds. */
@@ -196,30 +196,12 @@ export const onTheHolds = (y, firstHold) => typeof y === 'number' && typeof firs
  *  world's samples, a tick at a time. */
 export const HOLD_SLACK = 0.05;
 
-/** An act sent by the client; a refusal that names the act to send (`try`) is followed once, as an agent would.
- *  → the act sent and accepted, or null with the refusal's code. */
-async function actFollowing(home, act) {
-  const w = await home.cli('act', act);
-  if (w.ok === true) return { sent: act, sequence: w.sequence };
-  const tried = [w.try?.act, ...(w.try?.acts ?? [])].find((x) => typeof x === 'string');
-  const t = tried ? await home.cli('act', tried) : null;
-  if (t?.ok === true) return { sent: tried, sequence: t.sequence };
-  return { sent: null, why: w.code ?? w.refused ?? JSON.stringify(w).slice(0, 80) };
-}
-
 /** The pill's text and the newest tick the page has. */
 function liveness(page) {
   return page.evaluate(() => ({ pill: document.querySelector('[data-viewer-status]')?.textContent?.trim() ?? null,
     // the newest tick the stream gave, or the one drawn: a quiet world's stream sends little, but its picture moves on
     tick: Math.max(window.__soulsV2?.takes?.serverTick ?? 0, (window.__soulsEntity ?? window.__simEntity)?.depictedTick ?? 0) || null,
     canvas: !!document.querySelector('canvas') })).catch(() => ({ pill: null, tick: null, canvas: false }));
-}
-
-async function until(fn, ms, every = 500) {
-  for (const end = Date.now() + ms; ; await sleep(every)) {
-    const v = await fn().catch(() => null);
-    if (v || Date.now() >= end) return v;
-  }
 }
 
 /** A step runner: each step returns [result, note] or throws (a fail with the error's first line). */
@@ -298,14 +280,6 @@ export async function look({ origin, world, browser, out, log = console.log }) {
   return rows;
 }
 
-/** Run in the page: which of the Approve buttons for `code` is the one to press, the one shown in a pending card,
- *  as {i, of}; null while none shows. A card for another code (an earlier run's request) is never pressed. */
-export function approveAt(code, doc = document) {
-  const buttons = [...doc.querySelectorAll('[data-pair-approve]')].filter((b) => b.dataset.pairApprove === code);
-  const i = buttons.findIndex((b) => b.getClientRects().length > 0 && !b.disabled && !!b.closest('[data-pair-state="pending"]'));
-  return i >= 0 ? { i, of: buttons.length } : null;
-}
-
 /** The scripted first day, signed in as the test person. `signIn`: {kind: 'ticket', ticket} | {kind: 'test-person', name}.
  *  → rows */
 export async function firstDay({ origin, world, browser, signIn, out, log = console.log, installHome }) {
@@ -323,13 +297,7 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
     return ok;
   };
   // a signed-in POST to the directory (the site's own origin), as the page sends it
-  const account = (path, body) => page.evaluate(async ({ path, body, name }) => {
-    const token = name ? null : await window.Clerk?.session?.getToken?.().catch(() => null);
-    if (!name && !token) return { status: 0 };
-    const r = await fetch(path, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify(name ? { ...body, test_person: name } : body) });
-    return { status: r.status, body: await r.json().catch(() => null) };
-  }, { path, body, name: signIn.kind === 'test-person' ? signIn.name : null });
+  const account = (path, body) => accountPost(page, path, body, { testPerson: signIn.kind === 'test-person' ? signIn.name : null });
   // #7741: the issue checks, each whatever the others and the walk gave; skipped only when what it needs is missing
   const check = async (issue, name, needs, fn) => {
     if (needs) return step('first day', name, fn, issue);
@@ -353,32 +321,21 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
     });
     await run('pair (the served client, a fake agent)', async () => {
       home = await installHome(site, folder);
-      const asked = await home.cli('pair', site, '--name', SOUL_NAME);
-      code = asked.code ?? null;
-      return asked.step === 'approve' && code ? ['pass', 'the client asks the owner\'s approval'] : ['fail', `pair asked no approval: ${asked.code ?? asked.step ?? JSON.stringify(asked).slice(0, 80)}`];
+      const asked = await askPair(home, site, SOUL_NAME);
+      code = asked.code;
+      return asked.why ? ['fail', asked.why] : ['pass', 'the client asks the owner\'s approval'];
     });
     await run('approve on the page', async () => {
       // the Approve of the look's own pending card, as shown (approveAt); an earlier request's card is never pressed
       const at = await until(() => page.evaluate(approveAt, code), LIMITS.approve * 1000);
       await shot('first-day-card');
       if (!at) return ['fail', `no approval card on the page in ${LIMITS.approve} s`];
-      const button = page.locator(`[data-pair-approve="${code}"]`).nth(at.i);
-      // a test person who owns the world (a local dry run) has God Mode open by itself on a first visit, over the card,
-      // whenever the world has loaded: it is closed, and the click tried once more
-      const godOver = async () => (await page.locator('dialog[data-god-modal][open]').count()) > 0;
-      let err = null;
-      for (let k = 0; k < 2; k++) {
-        if (await godOver()) { await page.keyboard.press('Escape'); await page.waitForTimeout(300); }
-        err = await button.click({ timeout: 10_000 }).then(() => null, (e) => String(e?.message ?? e).split('\n')[0].slice(0, 100));
-        if (!err || !await godOver()) break;
-      }
-      if (err) return ['fail', `Approve (${at.i + 1} of ${at.of}) did not take the click: ${err}`];
+      const err = await pressApprove(page, code, at);
+      if (err) return ['fail', err];
       return ['pass', 'the card\'s Approve clicked'];
     });
     await run('see the Soul', async () => {
-      await home.cli('start');
-      const s = await until(async () => { const x = await home.cli('status'); return x.connected && !x.syncing && x.body ? x : null; }, 90_000, 1000);
-      if (!s) return ['fail', 'the client never stood in the world'];
+      if (!await standing(home)) return ['fail', 'the client never stood in the world'];
       stood = true;
       const seen = await until(async () => (await souls(page)).find((x) => x.name === SOUL_NAME) ?? null, 30_000, 1000);
       await shot('first-day-seen');
@@ -466,19 +423,9 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
   } catch (e) {
     rows.push({ part: 'first day', step: 'issue checks', result: 'fail', s: null, note: String(e?.message ?? e).split('\n')[0].slice(0, 200) });
   } finally {
-    // the test Soul is retired, also when a step failed: by the owner, as the page's Retire sends it. Every Soul of the
-    // test person's named so goes, so one an interrupted run left behind goes with it.
+    // the test Soul is retired, also when a step failed (retireSoul)
     const t0 = Date.now();
-    let note = 'no Soul was made';
-    let result = 'pass';
-    if (home && code) {
-      try {
-        // its own request, when no Approve answered it, is declined: left waiting, its card was the next look's first
-        // card and that look's own request waited behind it (#7446)
-        ({ result, note } = await retireNamed(account, SOUL_NAME, { code }));
-      } catch (e) { result = 'fail'; note = String(e?.message ?? e).split('\n')[0].slice(0, 200); }
-      await home.cli('quit').catch(() => {});
-    }
+    const { result, note } = home && code ? await retireSoul(home, account, SOUL_NAME, code) : { result: 'pass', note: 'no Soul was made' };
     rows.push({ part: 'first day', step: 'remove the test Soul', result, s: secs(t0), note });
     log(`first day / remove the test Soul: ${result} ${note}`);
     await ctx.close().catch(() => {});

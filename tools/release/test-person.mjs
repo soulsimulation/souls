@@ -77,14 +77,16 @@ export async function signInByTicket(page, url, { env = process.env, request = f
   return useTicket(page, ticket);
 }
 
-/** A signed-in POST to the directory (the site's own origin), as the page sends it. → {status, body} */
-export function accountPost(page, path, body = {}) {
-  return page.evaluate(async ({ path, body }) => {
-    const token = await window.Clerk?.session?.getToken?.().catch(() => null);
-    if (!token) return { status: 0 };
-    const r = await fetch(path, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+/** A signed-in POST to the directory (the site's own origin), as the page sends it. `testPerson`: a local world's dev
+ *  sign-in name, which the directory takes in place of the provider's token. → {status, body} */
+export function accountPost(page, path, body = {}, { testPerson = null } = {}) {
+  return page.evaluate(async ({ path, body, name }) => {
+    const token = name ? null : await window.Clerk?.session?.getToken?.().catch(() => null);
+    if (!name && !token) return { status: 0 };
+    const r = await fetch(path, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(name ? { ...body, test_person: name } : body) });
     return { status: r.status, body: await r.json().catch(() => null) };
-  }, { path, body });
+  }, { path, body, name: testPerson });
 }
 
 /** Retires every Soul of the test person's named `name`, as the page's Retire sends it, so one an interrupted run left
