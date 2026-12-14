@@ -300,6 +300,9 @@
     "detail": {
      "link": "floor",
      "count": 1
+    },
+    "fix": {
+     "form": "yield_the_floor"
     }
    }
   },
