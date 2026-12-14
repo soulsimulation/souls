@@ -80,7 +80,7 @@ export function creatorGrantOf(owned) {
 /** The owner on a real site: the marked test person, signed in by a one-time ticket (tools/release/test-person.mjs,
  *  #8027) in a headless Chromium with no profile. Nothing waits for a person to sign in: without the key (it lives in
  *  GitHub's production environment only) this refuses at once and names where it runs. Each request is made in the
- *  page with a fresh session token, as the page's own requests are. → {post(path, body), owned(), close()} */
+ *  page with a fresh session token, as the page's own requests are. → {post(path, body), owned(), page, close()} */
 export async function ticketOwner(site, log = () => {}, env = process.env) {
   const missing = setupMissing(env);
   if (missing.length) throw new Error(`the owner is the test person, signed in by ticket, and ${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not set: run this in GitHub (${DISPATCH})`);
@@ -96,7 +96,7 @@ export async function ticketOwner(site, log = () => {}, env = process.env) {
       let b = null; try { b = await r.json(); } catch { /* not JSON */ }
       return { status: r.status, body: b ?? {} };
     }, [path, body]);
-    return { post, owned: async () => (await post('/v1/account/view-token')).body.owned, close: () => browser.close() };
+    return { post, owned: async () => (await post('/v1/account/view-token')).body.owned, page, close: () => browser.close() };
   } catch (e) { await browser.close().catch(() => {}); throw e; }
 }
 

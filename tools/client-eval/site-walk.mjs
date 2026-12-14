@@ -95,14 +95,15 @@ export function purse(maxUsd, each = PROCESS_USD) {
 export const costOf = (events) => events.filter((e) => e.type === 'result').map((e) => e.total_cost_usd).filter(Number.isFinite).at(-1) ?? null;
 
 /** One seat: the paste, the pairing, the errand, the end. `money` is the run's purse. → its row */
-export async function walkSeat({ errand, name, world, dir, model = 'sonnet', money, env = {}, local = null, bin = 'claude', approveMin = 20, log = () => {}, sleep = wait }) {
+export async function walkSeat({ errand, name, world, dir, model = 'sonnet', money, env = {}, local = null, leave = false, stills = false, bin = 'claude', approveMin = 20, log = () => {}, sleep = wait }) {
   const home = walkHome(REPO_ROOT), script = join(home, '.souls', 'soul.mjs');
   const settings = seatSettings({ home, world });
   const row = { id: errand.id, ask: errand.ask, name, measured: false, typed: [], costUsd: 0, refused: null, why: null, tokensIn: null };
   const agentEnv = { ...personEnv(process.env, { home }), ...env };
   const cli = (...words) => client(script, { ...agentEnv, LANG: 'en_US.UTF-8' }, words, { timeoutMs: 60_000 }).then((r) => r.lines.at(-1) ?? null).catch(() => null);
   const paired = () => { try { return readdirSync(join(home, '.souls', 'souls')).some((n) => n.startsWith('s_')); } catch { return false; } };
-  let chat = null, total = null, later = [];
+  let chat = null, total = null, later = [], seen = null;
+  const noPage = (x) => ({ error: String(x?.message ?? x).split('\n')[0] });
   const tell = async (text) => {
     row.typed.push(text);
     const r = await chat.say(text, { maxSec: 600 });
@@ -119,17 +120,24 @@ export async function walkSeat({ errand, name, world, dir, model = 'sonnet', mon
     let r = await tell(pastedLine(world, name));
     for (let n = 0; r && !r.refused && !paired() && n < 6 && Date.now() < until; n++) {
       const asked = pairingIn(r.events);   // a card was asked for: say nothing about it but to look again
+      if (asked && n === 0) row.asked = Date.now();
+      if (row.asked && Date.now() - row.asked > 180_000) log(`NOT APPROVED after 3 minutes: ${name}`);
       if (asked) await sleep(20_000);
       r = await tell(asked ? LOOK_AGAIN : personReply(r.final, { name }).text);
     }
     if (!r || r.refused) return row;
     if (!paired()) { row.why = 'it was never paired'; return row; }
+    row.soul = readdirSync(join(home, '.souls', 'souls')).find((n) => n.startsWith('s_'));
+    log(`${errand.id} (${name}) is paired: ${row.soul}`);
     await sleep(3000);
     later = [];
+    if (stills) seen = await watchSoul({ world, dir, soul: row.soul, id: errand.id }).catch((x) => { row.page = noPage(x); return null; });
     const e = await tell(errand.ask);
     if (!e || e.refused) return row;
     const log1 = () => logOf([...e.events, ...later]);
     const { look, ends } = await settle({ errand, log: log1, cli, sleep, over: () => !!chat.refused });
+    if (seen) row.page = await seen().catch(noPage);
+    seen = null;
     if (later.length) appendFileSync(join(dir, `${errand.id}.jsonl`), later.map((x) => JSON.stringify({ ...x, step: row.typed.length, between: true })).join('\n') + '\n');
     total = costOf(later) ?? total;
     if (chat.refused) { row.refused = chat.refused; row.why = `its own ${chat.refused.by === 'safety' ? 'safety check' : 'permissions'} refused: ${chat.refused.text}`; return row; }
@@ -141,10 +149,11 @@ export async function walkSeat({ errand, name, world, dir, model = 'sonnet', mon
     return row;
   } finally {
     chat?.close();
+    await seen?.().catch(() => {});
     // a refused or cut turn may have cost more than the last total says: counted in full
     const cost = row.refused || row.timedOut ? null : total;
     money.put(cost); row.costUsd = cost ?? PROCESS_USD;
-    if (paired()) {
+    if (paired() && !leave) {
       row.retire = (await cli('retire', name))?.retire ?? 'no answer';
       if (local) row.retire = await local.retire(name);
     }
@@ -189,6 +198,23 @@ async function localEden(dir, names, log) {
     stop: async () => { on = false; await hand; front.close(); await stopWorld(world); } };
 }
 
+/** Watches a Soul on the world's own page, in a headless browser nobody is signed in to: its video, and at the end a
+ *  still and what the page draws from (the Soul's record, what was said near it). */
+export async function watchSoul({ world, dir, soul, id }) {
+  const { openBrowser, waitLive, pageState } = await import('../first-day/page.mjs');
+  const b = await openBrowser({ out: join(dir, `${id}-page`) }), page = await b.context.newPage();
+  await page.goto(`${world}/?follow=1#soul/${encodeURIComponent(soul)}`);
+  const live = await waitLive(page, 60), took = [];
+  const look = async (n) => {
+    await page.screenshot({ path: join(dir, `${id}-${n}.png`) });
+    const s = await pageState(page), me = s.souls.find((x) => x.id === soul) ?? null;
+    const near = me?.p ? s.souls.filter((x) => x.p && x.id !== soul).map((x) => ({ name: x.name, m: Math.round(Math.hypot(x.p[0] - me.p[0], x.p[2] - me.p[2])) })).sort((x, y) => x.m - y.m).slice(0, 3) : [];
+    took.push({ still: `${id}-${n}.png`, live: s.live, card: s.card, me, near, speech: s.speech });
+  };
+  await look('before').catch(() => {});
+  return async () => { try { await wait(4000); await look('after'); } finally { await b.close(); } return { liveSec: live, took }; };
+}
+
 /** The names of a walk's Souls, one an errand, in order: `<prefix>-1` … */
 export const walkNames = (prefix, items) => items.map((_, i) => `${prefix}-${i + 1}`);
 
@@ -209,7 +235,10 @@ export async function siteWalk(o, { log = (m) => process.stderr.write(`[walk] ${
     const queue = items.map((errand, i) => ({ errand, name: names[i] }));
     // the local world serves fake minds only; a seat's own client says so too
     const env = isLocal ? { BRAIN_MODE: 'fake' } : {};
-    const worker = async () => { for (let q; (q = queue.shift());) rows.push(await walkSeat({ ...q, world, dir, model: typeof o.model === 'string' ? o.model : 'sonnet', bin: o.bin ?? 'claude', money, env, local, log, approveMin: Number(o['approve-min'] ?? 20) })); };
+    // two seats in a row that fail for the same reason: the rest would too
+    const failed = (x) => (x && (!x.measured || x.done === false) ? String(x.why).replace(/[\d.]+/g, '') : null);
+    const stuck = () => { const [a, b] = rows.slice(-2).map(failed), hit = !!a && a === b; if (hit && queue.length) log(`stopped: two in a row failed alike (${a})`); return hit; };
+    const worker = async () => { for (let q; !stuck() && (q = queue.shift());) rows.push(await walkSeat({ ...q, leave: !!o.leave, stills: !!o.stills, world, dir, model: typeof o.model === 'string' ? o.model : 'sonnet', bin: o.bin ?? 'claude', money, env, local, log, approveMin: Number(o['approve-min'] ?? 20) })); };
     await Promise.all(Array.from({ length: Math.min(Number(o.at ?? 2), items.length) }, worker));
     rows.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
     const meta = { site: isLocal ? 'a local Eden' : new URL(world).host, build: config.build ?? null, client: config.soulClient?.version ?? null, spent: money.spent, maxUsd };

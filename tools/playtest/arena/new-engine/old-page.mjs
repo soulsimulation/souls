@@ -195,7 +195,8 @@ export function genesisFor({ template, add = [], dir, checkout = REPO_ROOT }) {
  *  one stand-in in front of run.sh's directory. A create is answered `world-starting` once for its key (placement under
  *  way), then placed: its name routed like run.sh's world in the routes file (canonical) and activated in the front
  *  door's `slugs` folder, the row's creator the principal run.sh's directory signs that test person in as. `GET
- *  /v1/worlds` lists what was made; every other ask goes to run.sh's directory as it is. Only `template` is offered.
+ *  /v1/worlds` lists what was made and not unlisted (`POST /v1/worlds/settings`); every other ask goes to run.sh's
+ *  directory as it is. Only `template` is offered.
  *  → {url, rows, close()} */
 export async function localCreate({ directory, routesFile, slugs, template, from = WORLD, maker = 'Ada' }) {
   const rows = new Map(), placing = new Set();
@@ -203,7 +204,17 @@ export async function localCreate({ directory, routesFile, slugs, template, from
   const server = createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks);
-    if (req.url === '/v1/worlds' && req.method === 'GET') return answer(res, 200, { worlds: [...rows.values()].map((m) => m.row), templates: [template] });
+    if (req.url === '/v1/worlds' && req.method === 'GET') return answer(res, 200, { worlds: [...rows.values()].map((m) => m.row).filter((r) => r.unlisted !== true), templates: [template] });
+    // a world made here is this stand-in's row, which run.sh's directory does not have: its maker's own list, and the
+    // switch that takes it off the public one (directoryd `Worlds::mine`, `settings`)
+    const asker = /^Bearer test:(\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+    if (req.url === '/v1/worlds/mine' && asker === maker) return answer(res, 200, { worlds: [...rows.values()].map((m) => m.row) });
+    if (req.url === '/v1/worlds/settings' && req.method === 'POST') {
+      let ask; try { ask = JSON.parse(body.toString('utf8')); } catch { return answer(res, 400, { refused: 'bad-json' }); }
+      const row = rows.get(ask.world)?.row;
+      if (row && asker !== maker) return answer(res, 403, { refused: 'not-the-creator' });
+      if (row) { if (typeof ask.unlisted === 'boolean') row.unlisted = ask.unlisted; return answer(res, 200, { world: row }); }
+    }
     if (req.url !== '/v1/worlds' || req.method !== 'POST') {
       const r = await fetch(`${directory}${req.url}`, { method: req.method, headers: { ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}), 'content-type': req.headers['content-type'] ?? 'application/json' },
         ...(body.length ? { body } : {}) }).catch(() => null);

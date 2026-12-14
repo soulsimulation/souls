@@ -683,3 +683,7 @@ fn i8306_a_dj_playing_and_a_dancer_are_both_let_out_at_the_end_of_a_notice_tied_
     );
     world.stop();
 }
+
+/// #8315: a chess game in play ended by a notice tied to its table.
+#[path = "chess_leave.rs"]
+mod chess_leave;
