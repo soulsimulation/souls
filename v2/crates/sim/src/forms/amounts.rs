@@ -604,7 +604,7 @@ impl Cx<'_> {
                 Refusal {
                     name: "field-unknown",
                     detail: format!(
-                        "count {field} of {}: {of} has no count numbered so",
+                        "amount {field} of {}: {of} has no amount numbered so",
                         show(node)
                     ),
                 }

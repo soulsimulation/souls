@@ -79,8 +79,9 @@ export function wayOut(code, said, { fix = null, tried = null } = {}) {
   if (code === 'boarding-frame-away') return /wait/.test(String(tried ?? '')) ? null : 'no-way-named';
   if (code === 'not_held' || code === 'not_holding_kind' || code === 'thing.none-selected' || (code === 'not-permitted' && /whoever holds it/.test(words))) return IN_HAND.test(form ?? '') ? null : 'hand-try-elsewhere';
   if (code === 'out-of-reach') return /stand at/.test(words) ? null : 'reach-no-way';
-  // a state the act needs: a form that sets it (`fix`, or a `try` other than a take, which sets no state)
-  if (code === 'field_differs') return fix || (form && !IN_HAND.test(form)) ? null : raw ? 'raw-words' : 'state-no-way';
+  // a state the act needs: a form that sets it (`fix`, or a `try` other than a take, which sets no state), or the word
+  // that what the act does already holds, so no act is needed (`already`, #8183)
+  if (code === 'field_differs') return fix || (form && !IN_HAND.test(form)) || said?.already === true ? null : raw ? 'raw-words' : 'state-no-way';
   return (fix || form) && !raw ? null : raw ? 'raw-words' : 'no-way-named';
 }
 

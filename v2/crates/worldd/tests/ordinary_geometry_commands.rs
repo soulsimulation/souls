@@ -30,7 +30,7 @@ use worldd::engine::{Act, Engine, Verb};
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
 const BEAM_SHA: &str = "9318e23b2526064cc0c2ba3bca6f2e0fd1bc2f8dfa1796935ad2b8913664e7d2";
-const ENTRY_SHA: &str = "6ac71c65bcaac31a9e9580652a0eb4943b57bb6908898d7b4a3072d850d41e4f";
+const ENTRY_SHA: &str = "be08bdc215118992ca598f569981741402b4633ae04a8aeb0da94bffd37cf900";
 // Pinned on main with the entries as they are (#7126). Main 30a18b27 recorded these traces with the 29 Nov entries
 // (rack_upright and rack_upright_12ft at b0e51597, timber_bent at 0bf31d8f): today's code, given those entries, still
 // writes them byte for byte (e0eb061b, 73c8a3b7, 61da40e4, 8de68166). With today's entries only the entry hash at the
@@ -45,7 +45,9 @@ const ENTRY_SHA: &str = "6ac71c65bcaac31a9e9580652a0eb4943b57bb6908898d7b4a3072d
 // to the take/put trace's assembly facts. The combined pins retain every physical/contact assertion. Without those
 // origin/keeps writes, the traces match main's pins: 1f33da75 (rack_upright), 4e8244b4 (12ft), a603cccc (6m),
 // 960a2957 (timber_bent), dabe0885 (take/put).
-const MAIN_TRACE_SHA: &str = "1e8a928c6e2c177eff1facd412a0452c0b7e95db9dea0b04906753b232cbe1d2";
+// #5583 adds the web to each recorded pair of posts and changes the two entry digests.
+// The two lift traces grow by 96 bytes each, the take/put by 24. All other bytes match.
+const MAIN_TRACE_SHA: &str = "bc9c7ea8f9a8506f4f41b3aa0ec7b90fefdee1d8f5924a40da53b4db4fe6a1fd";
 
 struct Entry {
     label: &'static str,
@@ -64,12 +66,12 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
-        sha: "3ef6f47c8f381faae39ee44100cf80f97616cb6a49713105d05bf33aa2321325",
+        sha: "d27e85c2fcd21029252a01cd68cfcde7f82f2b6db04f869d4e69f971b30748ad",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
         // #7765 adds member_stand_mm. Only the entry digest changed (was 4141ae8c, trace 74221b4a).
         // #8141 adds member_raise_foot_mm (was 586208b1, trace 5bf3de84).
         // #6496 changes hold_crew and the card. Only the 32-byte entry digest differs from trace 6d488374.
-        expected_trace_sha: "c320ef0d4766759cdc217cbaa97cb8cc0fd31791aa44a5c941c380018d6da09e",
+        expected_trace_sha: "6d96a63d966c5b9a331cb154ae3c6a41f5fb5148a2844795dd2e1a3fa634c231",
     },
     Entry {
         label: "rack_upright_6m",
@@ -914,7 +916,7 @@ fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
             // Main before the approved projection: 651a910b7aba304f2a1e8e4986d18197fc473ffff7cfc3fa0f35b92cfc7550c1.
             // #7755 names the farther hand (1659 mm); the advised place is unchanged. #7792 adds origin and keeps.
             // No output is normalized; the physical and advice assertions above are unchanged.
-            expected_trace_sha: "5bf83110a4487d2aceda1dc014047cd90891a577bf45e26ed37ba32c23df174b",
+            expected_trace_sha: "60ea300c6659569f7ece4efb9dd4f60268e9b2cf6e5f9808f0d7a665f4253b27",
         },
         bytes,
     );

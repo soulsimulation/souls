@@ -848,7 +848,7 @@
       }
     },
     {
-      "name": "assemble_2kg_short_of_handles_names_take_apart_10kg",
+      "name": "assemble_2kg_short_of_handles_names_take_apart_2kg",
       "act": {
         "this": "t1",
         "form": "assemble_2kg"
@@ -898,7 +898,7 @@
           }
         },
         "fix": {
-          "form": "take_apart_10kg"
+          "form": "take_apart_2kg"
         }
       }
     },
@@ -1042,7 +1042,7 @@
       }
     },
     {
-      "name": "assemble_6kg_short_of_handles_names_take_apart_10kg",
+      "name": "assemble_6kg_short_of_handles_names_take_apart_2kg",
       "act": {
         "this": "t1",
         "form": "assemble_6kg"
@@ -1092,12 +1092,12 @@
           }
         },
         "fix": {
-          "form": "take_apart_10kg"
+          "form": "take_apart_2kg"
         }
       }
     },
     {
-      "name": "assemble_6kg_short_of_plates_names_take_apart_10kg",
+      "name": "assemble_6kg_short_of_plates_names_no_fix",
       "act": {
         "this": "t1",
         "form": "assemble_6kg"
@@ -1146,9 +1146,7 @@
             "at_least": 2
           }
         },
-        "fix": {
-          "form": "take_apart_10kg"
-        }
+        "fix": null
       }
     },
     {
@@ -1346,7 +1344,7 @@
       }
     },
     {
-      "name": "assemble_10kg_short_of_plates_names_take_apart_6kg",
+      "name": "assemble_10kg_short_of_plates_names_no_fix",
       "act": {
         "this": "t1",
         "form": "assemble_10kg"
@@ -1395,9 +1393,7 @@
             "at_least": 4
           }
         },
-        "fix": {
-          "form": "take_apart_6kg"
-        }
+        "fix": null
       }
     },
     {
@@ -1768,7 +1764,7 @@
       }
     },
     {
-      "name": "take_apart_6kg_handle_already_in_the_kit_names_assemble_10kg",
+      "name": "take_apart_6kg_handle_already_in_the_kit_names_assemble_2kg",
       "act": {
         "this": "t1",
         "form": "take_apart_6kg",
@@ -1821,12 +1817,12 @@
           }
         },
         "fix": {
-          "form": "assemble_10kg"
+          "form": "assemble_2kg"
         }
       }
     },
     {
-      "name": "take_apart_6kg_plates_would_not_fit_names_assemble_10kg",
+      "name": "take_apart_6kg_plates_would_not_fit_names_no_fix",
       "act": {
         "this": "t1",
         "form": "take_apart_6kg",
@@ -1878,9 +1874,7 @@
             "at_most": 2
           }
         },
-        "fix": {
-          "form": "assemble_10kg"
-        }
+        "fix": null
       }
     },
     {
@@ -2047,7 +2041,7 @@
       }
     },
     {
-      "name": "take_apart_10kg_handle_already_in_the_kit_names_assemble_10kg",
+      "name": "take_apart_10kg_handle_already_in_the_kit_names_assemble_2kg",
       "act": {
         "this": "t1",
         "form": "take_apart_10kg",
@@ -2100,12 +2094,12 @@
           }
         },
         "fix": {
-          "form": "assemble_10kg"
+          "form": "assemble_2kg"
         }
       }
     },
     {
-      "name": "take_apart_10kg_plates_would_not_fit_names_assemble_6kg",
+      "name": "take_apart_10kg_plates_would_not_fit_names_no_fix",
       "act": {
         "this": "t1",
         "form": "take_apart_10kg",
@@ -2157,9 +2151,7 @@
             "at_most": 0
           }
         },
-        "fix": {
-          "form": "assemble_6kg"
-        }
+        "fix": null
       }
     },
     {

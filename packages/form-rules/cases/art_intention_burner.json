@@ -269,7 +269,8 @@
           "found": true,
           "wanted": {
             "is": false
-          }
+          },
+          "already": true
         }
       }
     },
@@ -307,7 +308,7 @@
       }
     },
     {
-      "name": "intention_put_out_cold_names_light",
+      "name": "intention_put_out_cold_says_already",
       "act": {
         "this": "t1",
         "form": "put_out"
@@ -340,11 +341,10 @@
           "found": false,
           "wanted": {
             "is": true
-          }
+          },
+          "already": true
         },
-        "fix": {
-          "form": "light"
-        }
+        "fix": null
       }
     }
   ]

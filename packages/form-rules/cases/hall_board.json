@@ -35,7 +35,7 @@
       "act": { "this": "w1", "form": "clear" },
       "state": { "actor": "b1", "nodes": { "w1": { "kind": "eden:hall_board", "links": { "presenter": ["b1"] } }, "b1": { "hands": {} } } },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "page", "found": null, "wanted": { "not": null } } }
+      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "page", "found": null, "wanted": { "not": null }, "already": true} }
     },
     {
       "name": "stop_presenting_by_the_presenter",

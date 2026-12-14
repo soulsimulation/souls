@@ -9385,6 +9385,47 @@ fn i7375_a_soul_hides_in_a_wardrobe_out_of_another_souls_copy_and_steps_out() {
     );
 }
 
+/// #8187 (Eden's every-act sweep, 13 Dec, its recorded tries): a Soul walks to a garden bed (`walk:<it>`, done) and
+/// sows and weeds it, and walks to the football pitch and warms up there. A thing drawn over its own area in the
+/// world's frame is placed at the origin: its entry's points (the bed's soil, the pitch's centre spot) were measured
+/// there, 188 m and 103 m off, and each act was refused `out-of-reach`. They are measured laid on its area, as its walks
+/// go, and each act is done.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i8187_acts_at_a_drawn_thing_after_walking_to_it_are_done() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    // The abbey's kitchen garden and the town's football pitch.
+    for (at, today, verbs, tag) in [
+        (
+            "-150,80",
+            "e_9a0173d2",
+            &["eden:sow", "eden:weed"][..],
+            "i8187a",
+        ),
+        ("33,95", "e_bc4a74d3", &["eden:warm_up"][..], "i8187b"),
+    ] {
+        let thing = im.nodes[today];
+        let (served, mut soul, dir) = serve(&facts, at, tag, im.nodes["world"].scope());
+        soul.0
+            .set_read_timeout(Some(Duration::from_secs(300)))
+            .unwrap();
+        let walked = soul.act("eden:walk", Some(thing), BTreeMap::new());
+        println!("walk to {today}: {walked:?}");
+        walked.expect("walked to it");
+        let done: Vec<_> = verbs
+            .iter()
+            .map(|verb| (verb, soul.act(verb, Some(thing), BTreeMap::new())))
+            .collect();
+        println!("{today}: {done:?}");
+        drop(served);
+        let _ = std::fs::remove_dir_all(&dir);
+        for (verb, d) in done {
+            d.unwrap_or_else(|e| panic!("{verb} at {today}: {e}"));
+        }
+    }
+}
+
 /// #8275: born on the commons lawn, where a local world's Soul starts (`--at 0,0`, the errands battery's `field`), a
 /// Soul sits on the fire circle's bench 2 by the gateway's bare sit, and in another world on the street's bench 6, a
 /// seat 38 m past the fire circle the same way. Each walk was planned round the commons pavilion, and the line searched

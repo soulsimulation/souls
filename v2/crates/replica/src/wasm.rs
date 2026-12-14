@@ -893,6 +893,37 @@ pub fn wire_edit(
         basis,
         &crate::edit::wire::Asked::Batch(ops, None),
         claim.as_ref(),
+        false,
+    )
+}
+
+/// #8271: a creator's check-only edit, as [`wire_edit`] makes an edit, marked [`crate::edit::wire::CHECK`]: the world
+/// plans and judges it with every rule an edit meets (structure, overlap, build safety) and answers it as its commit
+/// would, writing nothing: a receipt with no entries and no names, or the refusal by name. A library
+/// without this function cannot ask it, so a client never sends a check as an edit.
+#[wasm_bindgen(js_name = wireEditCheck)]
+pub fn wire_edit_check(
+    scope: &[u8],
+    counter: u64,
+    sequence: u64,
+    basis: &[u8],
+    ops: &str,
+) -> Result<Vec<u8>, JsError> {
+    let scope = Scope(
+        scope
+            .try_into()
+            .map_err(|_| JsError::new("scope-not-16-bytes"))?,
+    );
+    let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
+    let (ops, claim) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
+    edit_intent(
+        id,
+        true,
+        sequence,
+        basis,
+        &crate::edit::wire::Asked::Batch(ops, None),
+        claim.as_ref(),
+        true,
     )
 }
 
@@ -931,7 +962,7 @@ pub fn wire_edit_asked(
         }
         _ => return Err(JsError::new("edit-asked: undo, redo or step")),
     };
-    edit_intent(id, true, sequence, basis, &asked, claim.as_ref())
+    edit_intent(id, true, sequence, basis, &asked, claim.as_ref(), false)
 }
 
 fn edit_intent(
@@ -941,7 +972,9 @@ fn edit_intent(
     basis: &[u8],
     asked: &crate::edit::wire::Asked,
     claim: Option<&Name>,
+    check: bool,
 ) -> Result<Vec<u8>, JsError> {
+    use crate::edit::wire::{parameters_of, with_check, with_claim};
     let intent = Intent {
         actor: if creator {
             Actor::Creator(id)
@@ -950,7 +983,7 @@ fn edit_intent(
         },
         verb: Name::new(crate::edit::wire::VERB).ok_or_else(|| JsError::new("verb"))?,
         target: None,
-        parameters: crate::edit::wire::with_claim(crate::edit::wire::parameters_of(asked), claim),
+        parameters: with_check(with_claim(parameters_of(asked), claim), check),
         sequence,
         basis: decode(basis).map_err(js)?.value,
         expiry: i64::MAX,
@@ -1264,7 +1297,8 @@ type Why = (&'static str, String);
 /// structure checks of `edit::check`, by its refusal names, with the world's kinds text (empty: the kinds are not
 /// known here, and only the nodes are checked). Answers JSON `{"ok": true, "kinds": bool}` or `{"ok": false, "code":
 /// "edit.<name>", "op": <place in the batch or null>, "detail": ".."}`. Not here: whether a node changed since the
-/// planned version (the world's `edit.stale`) and the safety rule (G2), which need the world's stamps and bodies.
+/// planned version (the world's `edit.stale`) and the safety rule (G2), which need the world's stamps and bodies:
+/// the world answers those for a check-only edit ([`wire_edit_check`], #8271).
 #[wasm_bindgen(js_name = editCheck)]
 pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     let no = |op: Option<usize>, code: &str, detail: &str| {
