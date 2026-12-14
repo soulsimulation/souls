@@ -130,7 +130,7 @@ import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync, constan
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { FORK_SLUGS, RESERVED, Registry, SLUG_RE, cachedTemplates, isTimeZone, listNewEngineTemplates, readWorkersOf, slugFor, worldHeapMb, worldIdOf } from './registry.mjs';
+import { FORK_SLUGS, NEW_ENGINE_TITLES, RESERVED, Registry, SLUG_RE, cachedTemplates, isTimeZone, listNewEngineTemplates, readWorkersOf, slugFor, worldHeapMb, worldIdOf } from './registry.mjs';
 import { ChildPool, PSS_EVERY_MS, UNLOADED, compileCacheDir, worldState } from './children.mjs';
 import { canonicalRequest } from './world-urls.mjs';
 import { DIRECTORY_WORLD_ROUTES, cutoverFence, routeOnlyId, searchPlaces, searchText, withV2Stream } from './cutover.mjs';
@@ -151,7 +151,7 @@ import { addressKey, forwardedAddress } from './address-key.mjs';
 import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel } from './worldops.mjs';
 import { isUnlisted, publicWorlds } from './listing.mjs';
 import { NOINDEX, SITE_REDIRECTS, faviconAsset, robotsTxt, securityTxt, sitemapXml } from './crawl.mjs';
-import { siteLlmsTxt } from './mcp-card.mjs';
+import { siteLlmsTxt, worldLlmsTxt } from './mcp-card.mjs';
 import { opSoul, opSetTest } from './op-souls.mjs';
 import { accountSouls, directorySouls, soulPhoto } from './my-souls.mjs';
 import { THUMB, THUMB_CACHE, THUMB_PATH, adminVetoes, clearThumbnail, intakeThumbnail, pruneThumbnails, rateRefusal, templateThumbs, thumbnailFile, thumbnailOf, thumbnailRate, writeThumbnail } from './thumbnail.mjs';
@@ -523,6 +523,8 @@ export async function openLauncher(cfg = {}) {
     const twin = registry.worlds.some((x) => x !== w && sameName(x.name, w.name)), v2 = moved(w);
     return { nameTag: twin ? w.slug : null, claimable: w.claimable !== false, unlisted: isUnlisted(w), key: w.slug, worldKey: w.slug, slug: w.slug, name: w.name, basePath: wp(w.slug), configPath: `${wp(w.slug)}/v1/config`, url: auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`, template: w.template, templateName: t?.name ?? (w.template === 'empty' ? 'Empty plain' : w.template), createdAt: w.createdAt, owner: w.owner ?? null, god: s?.god ?? w.god ?? false, entities: v2 ? null : s?.entities ?? w.entities ?? null, seq: v2 ? null : s?.seq ?? w.seq ?? null, souls: soulsOf(w), activities: activitiesOf(w), timeZone: w.timeZone ?? null, godName: (s?.god ?? w.god) ? (w.godName ?? null) : null, ...thumbView(w), status: st.status, state: stateOf(w.slug), restarts: st.restarts ?? 0, ...(v2 ? { ...v2Status(w), engine: 'new' } : {}) };   // #2233 A3: state; status kept for old readers; D2b: a moved world is on the new engine, as a world with no old twin: #6381 its status its gateway's, its seq none (the registry's is the old engine's)
   };
+  /** #8156: a template's one-line description: the plain one the New world dialog shows, else its genesis file's. */
+  const templateDescription = (id) => (id ? NEW_ENGINE_TITLES[id]?.description || templateList({ all: true }).find((t) => t.id === id)?.description || '' : '');
   async function worldsJson() {
     // D2: the directory names the worlds with no old twin, and counts the Souls in every world the new engine runs; the
     // list waits for it only until it has answered once
@@ -1440,7 +1442,7 @@ export async function openLauncher(cfg = {}) {
    *  listing or unlisting a world applies at once); a listed world's own headers pass unchanged. */
   /** #897: the site's docs index (the build's llms.txt plus every listed world's reader, from the registry per request); null when the web app is not built. */
   function siteIndex() { let idx; try { idx = readFileSync(join(webDir, 'llms.txt'), 'utf8'); } catch { return null; }
-    return siteLlmsTxt(idx, { origin: publicOrigin, base: B, worlds: publicWorlds(registry.worlds.filter((w) => !closing.has(w.slug))) }); }
+    return siteLlmsTxt(idx, { origin: publicOrigin, base: B, worlds: publicWorlds(registry.worlds.filter((w) => !closing.has(w.slug))).map((w) => ({ ...w, description: templateDescription(w.template) })) }); }
   /** #6198: the chat-app connector (soul's src/mcp/server.mjs) answers the site's MCP card and every world's /mcp; the
    *  front door routes them to it (v2/tools/ops/proxy). One that reaches this server anyway is not found here, and never
    *  reaches a world. */
@@ -2167,7 +2169,19 @@ export async function openLauncher(cfg = {}) {
         if (path === `/w/${world}`) { res.writeHead(308, { location: `${wp(world)}/${url.search}` }).end(); return; }
         // #897: an unlisted world has no public reader (its page and skills still answer at their URLs)
         let plain = path; try { plain = decodeURIComponent(path); } catch { /* malformed: compared as sent */ }
-        if (plain === `/w/${world}/llms.txt` && (req.method === 'GET' || req.method === 'HEAD')) { const w = registry.get(world); if (w && isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return; } }
+        // #8156: a world's llms.txt is a short page about the world from the facts the world list gives (worldLlmsTxt),
+        // answered here for any world the launcher knows; it links the pairing script (instructions.md), never is it
+        if (plain === `/w/${world}/llms.txt` && (req.method === 'GET' || req.method === 'HEAD')) {
+          const w = registry.get(world) ?? routeOnlyWorld(world);
+          if (w && isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return; }
+          if (w) {
+            if (oldCold(w)) await directoryWorlds();   // its Soul count is the directory's (at most every 10 s)
+            const row = w.routeOnly ? describeRouteOnly(w) : describe(w);
+            res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-cache' })
+              .end(req.method === 'HEAD' ? undefined : worldLlmsTxt({ ...row, description: templateDescription(row.template) }, { origin: publicOrigin, base: B }));
+            return;
+          }
+        }
         // a world's site routes answer the relay above, never the public proxy
         if (path.startsWith(`/w/${world}/v1/site/`)) { json(res, 404, { ok: false, code: 'not-found' }); return; }
         await toWorld(req, res, world, url); return;

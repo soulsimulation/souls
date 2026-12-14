@@ -6,8 +6,8 @@ import { worldIdOf } from './registry.mjs';
 import { scriptJson } from './page-meta.mjs';
 import { dialOf, machinesOrProblem } from './world-machines.mjs';
 
-// #6341: the client files a world serves are the ones its release's soul-client.json lists (`files[].name`), beside two
-// fixed addresses, /v1/config and /llms.txt (the instructions). No list of names is kept here; a file's type comes from
+// #6341: the client files a world serves are the ones its release's soul-client.json lists (`files[].name`), beside one
+// fixed address, /v1/config (a world's /llms.txt is the launcher's own page about the world, #8156). No list of names is kept here; a file's type comes from
 // its ending.
 const TYPE_BY_ENDING = { mjs: 'text/javascript; charset=utf-8', js: 'text/javascript; charset=utf-8', md: 'text/markdown; charset=utf-8',
   wasm: 'application/wasm', sha256: 'text/plain; charset=utf-8' };
@@ -43,7 +43,7 @@ function servedNames(dir) {
     return listed.names;
   } catch { return new Set(); }
 }
-const servedPath = (dir, path) => path === '/v1/config' || path === '/llms.txt' || (path.startsWith('/') && servedNames(dir).has(path.slice(1)));
+const servedPath = (dir, path) => path === '/v1/config' || (path.startsWith('/') && servedNames(dir).has(path.slice(1)));
 /**
  * #6398: `/v1/config`'s client part: the set's soul-client.json as `soulClient`, and, when the set carries the pin's copy
  * (release.json, v2/client/pin.mjs `served`), the world's window (minVersion, supported) laid over it and the world
@@ -64,7 +64,7 @@ function answer(dir, path) {
   if (!servedPath(dir, path)) return null;
   try {
     if (path === '/v1/config') return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify(clientConfig(dir))) };
-    const name = path === '/llms.txt' ? 'instructions.md' : path.slice(1);
+    const name = path.slice(1);
     return { status: 200, type: typeOf(name), body: readBounded(join(dir, name), 32 * 1024 * 1024) };
   } catch { return null; }
 }
