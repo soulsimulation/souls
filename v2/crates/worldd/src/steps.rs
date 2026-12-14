@@ -238,6 +238,11 @@ impl Engine {
                 continue;
             }
 
+            // A retained support may have no remaining placement goal. Its departure
+            // still owns the scope until the physical checkpoint and leave have committed.
+            if self.scope_leaving(&tree, activity) {
+                continue;
+            }
             let c = &b.runner.controller;
             let mut free: Vec<_> = members
                 .iter()
@@ -260,7 +265,7 @@ impl Engine {
                 Some(a) => self
                     .member_landing_clearance(&tree, b, a, &mut free, now)
                     .map(|p| (None, p)),
-                None => self.build_stations(&tree, c, plan, &kind, &free),
+                None => self.build_stations(&tree, c, plan, &kind, &members, &free),
             };
             let (job, places) = match work {
                 Ok(v) => v,
@@ -546,6 +551,7 @@ impl Engine {
         c: &Controller,
         plan: Id,
         kind: &Name,
+        members: &[Member],
         free: &[&Member],
     ) -> R<Work> {
         let missing = || refusal("member.crew-missing", "waiting for the required members");
@@ -555,9 +561,11 @@ impl Engine {
             .find(|k| &k.name == kind)
             .ok_or_else(missing)?
             .roles;
+        // A standing holder still fills their parent role. Only the unoccupied
+        // workers may join the fresh child, whose roles are checked at start_work.
         if roles
             .iter()
-            .any(|r| free.iter().filter(|m| m.role == r.name).count() < r.least)
+            .any(|r| members.iter().filter(|m| m.role == r.name).count() < r.least)
         {
             return Err(missing());
         }
@@ -1197,6 +1205,73 @@ impl Engine {
         }
     }
 
+    fn scope_leaving(&self, tree: &Tree, parent: Id) -> bool {
+        let pending = |a| {
+            self.held
+                .get(&a)
+                .is_some_and(|acts| acts.iter().any(|act| act.verb == Verb::Leave))
+                || !parked_leaves(tree, a).is_ok_and(|v| v.is_empty())
+        };
+        pending(parent)
+            || self
+                .activities
+                .ids()
+                .into_iter()
+                .any(|a| member_parent(tree, a) == Some(parent) && pending(a))
+    }
+
+    /// The follower moves under their own join even when the front asked for the walk.
+    /// A pending departure prevents new work, but a Follow already in flight
+    /// still belongs to the same member while both memberships stand.
+    pub fn follower_join(&self, tree: &Tree, body: Id, soul: Id) -> Option<(Id, Id)> {
+        let crew = self.activities.holder(body)?;
+        let parent = member_parent(tree, crew)?;
+        let (_, parents) = self.scope(tree, parent)?;
+        let m = self
+            .activities
+            .members(crew)?
+            .iter()
+            .find(|m| m.body == body && m.soul == soul)?;
+        (self.activities.started(crew) && parents.iter().any(|p| same_join(p, m)))
+            .then_some((crew, m.intent))
+    }
+
+    /// A joined place walk has no open receipt. Cancel the matching live walk only,
+    /// never a subsequent move that now owns that body's legs.
+    pub fn stop_member_walk(
+        &mut self,
+        live: &Tree,
+        b: &mut crate::bodies::Bodies,
+        crew: Id,
+        walk: Id,
+        why: Refusal,
+        now: Micros,
+    ) {
+        let Some((a, body)) = b.place_walks().into_iter().find(|&(a, body)| {
+            crew == a && b.moving(body) == Some(walk) && self.join_current(a, body, walk)
+        }) else {
+            return;
+        };
+        let Ok(mut tree) = self.member_tree(live) else {
+            return;
+        };
+        if member_parent(&tree, a).is_none() {
+            return;
+        };
+        b.retain_place_walks(|id, worker, joined| (id, worker, joined) != (a, body, Some(walk)));
+        if b.moving(body) == Some(walk) {
+            return;
+        }
+        if self
+            .led
+            .get(&a)
+            .is_some_and(|led| led.walk == walk && led.front == body)
+        {
+            self.led.remove(&a);
+        }
+        self.build_wait(&mut tree, a, Some(BuildWait::Refused(why)), now);
+    }
+
     /// Working authority follows the current grips and the part in the carry slot.
     /// The optional stock name is cleared at pickup.
     fn working_part(
@@ -1216,12 +1291,7 @@ impl Engine {
             || self.working(c, crew, now)
             || !self.activities.started(crew)
             || self.kept.contains_key(&crew)
-            || self.held.iter().any(|(a, acts)| {
-                [parent, crew].contains(a) && acts.iter().any(|a| a.verb == Verb::Leave)
-            })
-            || [parent, crew]
-                .iter()
-                .any(|&a| !parked_leaves(tree, a).is_ok_and(|v| v.is_empty()))
+            || self.scope_leaving(tree, parent)
             || holds.phase != grips::CARRY
             || holds.load != carry.board
             || crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT) != Some(carry.board)

@@ -1313,7 +1313,91 @@ fn approach(verb: Verb) {
     assert_eq!(w.engine.waits(change.id), verb == Verb::Leave);
     assert_eq!(w.engine.carry_follows(), [k]);
     assert!(!exact(&mut w, k));
+    // Both a changed goal and an outstanding parent departure stop exact
+    // approach. Neither changes who owns the existing follower's input.
+    assert_eq!(
+        w.engine.follower_join(&w.tree, k.walker, k.soul),
+        Some((w.crew, id(103)))
+    );
+    assert_eq!(w.engine.follower_join(&w.tree, k.walker, change.soul), None);
     std::mem::swap(&mut b.runner.controller, &mut w.controller);
     worldd::orders::accept(&mut b, &i, k.walker, id(902), w.now).unwrap();
     assert_eq!(b.orders.follow_arrival(k.walker), Ordinary);
+}
+
+#[test]
+fn working_crew_stops_only_the_joined_walk_and_names_the_obstruction() {
+    let (mut w, parent) = working_crew();
+    w.act(
+        0,
+        Verb::Take,
+        w.crew,
+        BTreeMap::from([(1, id(3).to_value())]),
+        "take",
+    )
+    .unwrap();
+    for at in (200_000..=2_000_000).step_by(50_000) {
+        w.tick(at);
+    }
+    let mut b = worldd::bodies::Bodies::new(w.town.copy().unwrap(), 50_000).unwrap();
+    std::mem::swap(&mut b.runner.controller, &mut w.controller);
+    let (crew, front, join) = (w.crew, id(4), id(102));
+    let key = (crew, front);
+    let goal = Vec3::new(3_000_000, 0, 0);
+    let walk = [(crew, front, id(10), id(1), goal, Quat::IDENTITY)];
+    let start = |b: &mut worldd::bodies::Bodies, intent| {
+        assert_eq!(
+            b.take_places_by(&walk, &BTreeMap::from([(key, intent)])).1,
+            [key]
+        );
+        assert_eq!(b.moving(front), Some(intent));
+    };
+    start(&mut b, join);
+    w.engine.walked(
+        &w.tree,
+        &mut b.runner.controller,
+        front,
+        join,
+        w.now,
+        true,
+        Some((id(1), goal)),
+        None,
+    );
+    let why = replica::effects::Refusal {
+        name: worldd::answers::CREW_HELD_UP,
+        detail: "blocked at the post".into(),
+    };
+    for (other, walk) in [(parent, join), (crew, id(333))] {
+        w.engine
+            .stop_member_walk(&w.tree, &mut b, other, walk, why.clone(), w.now);
+        assert_eq!(b.moving(front), Some(join));
+        assert_eq!(w.engine.carry_follows().len(), 1);
+        assert!(w.engine.out().is_empty());
+    }
+    w.engine
+        .stop_member_walk(&w.tree, &mut b, crew, join, why.clone(), w.now);
+    assert_eq!(b.moving(front), None);
+    assert!(b.place_walks().is_empty());
+    assert!(w.engine.carry_follows().is_empty());
+    let effects = w.engine.out();
+    let waits: Vec<_> = effects
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:member-waiting")
+        .collect();
+    assert_eq!(waits.len(), 1);
+    assert_eq!(waits[0].fields[&1], crew.to_value());
+    assert_eq!(
+        waits[0].fields[&2],
+        Value::Bytes(why.name.as_bytes().to_vec())
+    );
+    assert_eq!(
+        waits[0].fields[&3],
+        Value::Bytes(why.detail.as_bytes().to_vec())
+    );
+    start(&mut b, id(334));
+    w.engine
+        .stop_member_walk(&w.tree, &mut b, crew, join, why, w.now);
+    assert_eq!(b.moving(front), Some(id(334)));
+    assert!(w.engine.out().is_empty());
 }

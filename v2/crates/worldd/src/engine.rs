@@ -2570,10 +2570,10 @@ impl Engine {
                 let activity = self.leave_child(&tree, a).unwrap_or(request);
                 // Keep a parent request on its own node, even if a separate leave later
                 // releases the worker or removes the child altogether.
-                if (activity != request && self.working(c, activity, now))
+                if (activity != request
                     || (steps::member_parent(&tree, activity).is_some()
-                        && self.activities.holder(a.body) == Some(activity)
-                        && self.turning_crew(c, activity))
+                        && self.activities.holder(a.body) == Some(activity)))
+                    && self.working(c, activity, now)
                 {
                     return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
                 }
@@ -8911,7 +8911,7 @@ impl Engine {
     }
 
     /// The led carries that are over (set down, put, or broken off) since the last call, forgotten here: for each that
-    /// broke off, its front's body, its walk and why (`souls:partner-left`, `souls:carriers-apart`,
+    /// broke off, its crew, its front's walk and why (`souls:partner-left`, `souls:carriers-apart`,
     /// `souls:carry-blocked`), so the whole group stops with that one reason.
     pub fn led_over(&mut self) -> Vec<(Id, Id, &'static str, Option<String>)> {
         // A carry on its way down (#5067) is over for its front: its walk stops now, not when the load rests.
@@ -8927,7 +8927,7 @@ impl Engine {
                 continue;
             };
             if let Some(why) = self.broke.remove(&a) {
-                out.push((led.front, led.walk, why, self.broke_said.remove(&a)));
+                out.push((a, led.walk, why, self.broke_said.remove(&a)));
             }
         }
         self.broke.retain(|a, _| self.led.contains_key(a));
