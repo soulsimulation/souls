@@ -11,7 +11,8 @@ import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
 import { parseVerdict } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, walkOf } from './report.mjs';
 import { targetsOf, PLAYBOOK, farPlace } from './script.mjs';
-import { worldSkipped, liveChecks, LIVE_BOUND_SEC } from './first-day.mjs';
+import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep } from './first-day.mjs';
+import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
 import { thingIds, cameraOnThings } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
@@ -522,4 +523,73 @@ test('#8054: W3 puts the camera on the placed things, along its heading, from th
 test('#8054: the run\'s end (retire, archive, report) is awaited before the finally closes the browser', () => {
   const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /return finish\(\)/, 'an unawaited `return finish()` lets the finally close the keeper page mid-archive');
+});
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The keeper page of a site walk: the directory lists the account's worlds and archives one; once the browser is
+ *  closed every call fails as Playwright's does. */
+function keeperPage(worlds) {
+  const k = { worlds: [...worlds], archived: [], closed: false };
+  k.evaluate = async (_, arg) => {
+    await sleep(20);   // an archive takes longer than the retire before it
+    if (k.closed) throw new Error('page.evaluate: Target page, context or browser has been closed');
+    if (arg.path === OWN_WORLDS) return { status: 200, body: { worlds: k.worlds.map((name) => ({ name })) } };
+    k.archived.push(arg.world);
+    k.worlds = k.worlds.filter((w) => w !== arg.world);
+    return 'archived';
+  };
+  return k;
+}
+
+/** A walk's end as firstDay runs it: the run's end (`finish`, which retires before it archives) and the finally (retire,
+ *  archive, close the browser). `fail` throws part way, so only the finally runs; `unawaited` is a `return finish()`. */
+async function walkEnd(keeper, step, { fail = false, unawaited = false } = {}) {
+  const rep = {};
+  const retire = step(async () => { await sleep(10); });
+  const archive = step(async () => { rep.archived = await archiveMadeSince(keeper, ['eden']); },
+    (e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; });
+  const finish = async () => { await null; await retire?.(); await archive?.(); };   // closeSoul first
+  try {
+    if (fail) throw new Error('a step failed part way');
+    if (unawaited) { finish(); return rep; }
+    await finish();
+  } catch { /* the walk's own report */ } finally {
+    await retire?.(); await archive?.();
+    keeper.closed = true;
+  }
+  return rep;
+}
+
+/** The 12 Dec shape: a step cleared itself as it began, so a second caller returned at once. */
+const selfClearing = (fn, onError) => { let f = async () => { f = null; await fn(); }; return () => (f ? f().catch(onError) : Promise.resolve()); };
+
+test('#8195: the walk\'s own world is archived before the browser closes, at the end and when the run fails part way', async () => {
+  for (const how of [{}, { fail: true }, { unawaited: true }]) {
+    const keeper = keeperPage(['eden', 'first-day-213t041017']);
+    const rep = await walkEnd(keeper, endStep, how);
+    assert.equal(rep.aborted, undefined, JSON.stringify(how));
+    assert.deepEqual(rep.archived, [{ world: 'first-day-213t041017', answer: 'archived' }], JSON.stringify(how));
+    assert.ok(allArchived(rep.archived));
+    assert.deepEqual(keeper.worlds, ['eden'], 'the world is off the account\'s list: its slot is free');
+  }
+  // 12 and 13 Dec (runs 49034930478, 49047306822, 49060071140): the finally found the archive taken and closed the page
+  const keeper = keeperPage(['eden', 'first-day-213t041017']);
+  const rep = await walkEnd(keeper, selfClearing, { unawaited: true });
+  await sleep(100);
+  assert.match(rep.aborted, /could not be archived: page.evaluate: Target page, context or browser has been closed/);
+  assert.deepEqual(keeper.worlds, ['eden', 'first-day-213t041017'], 'the old shape leaves the world running');
+});
+
+test('#8195: a step of the run\'s end runs once, and its failure is answered once', async () => {
+  let runs = 0; const errors = [];
+  const step = endStep(async () => { runs++; await sleep(5); throw new Error('closed'); }, (e) => errors.push(e.message));
+  await Promise.all([step(), step(), step()]);
+  await step();
+  assert.equal(runs, 1);
+  assert.deepEqual(errors, ['closed']);
+  const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
+  assert.match(src, /retireAtEnd = endStep\(/);
+  assert.match(src, /archiveMade = endStep\(/);
+  assert.doesNotMatch(src, /archiveMade = null;|retireAtEnd = null;/, 'a step that clears itself lets the finally close the page under it');
 });

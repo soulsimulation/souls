@@ -80,3 +80,30 @@ export async function archiveMadeSince(page, before) {
 /** Whether every answer leaves no world of the check's running: archived, gone (`world-missing`), or not the
  *  check's to archive (`not-the-creator`). */
 export const allArchived = (rows) => rows.every((r) => ['archived', 'world-missing', 'not-the-creator'].includes(r.answer));
+
+/** The names the release's checks give the worlds they make: the first-day walk (`first-day-<stamp>`), the post-check
+ *  (`walk-<run>`), God Mode's walk (`god-walk-<n>`) and the recovery check (`recovery-release-<n>`). A film's or the
+ *  rack-bay stage's world, or any other, is not a check's and stays. Never the standing world. */
+export const CHECK_WORLD = /^(first-day|walk|god-walk|recovery-release)-[a-z0-9-]+$/;
+export const isCheckWorld = (name) => name !== STANDING_WORLD && CHECK_WORLD.test(name);
+
+/** Archives the check worlds a check left behind (#8195): every check's world the account still holds, and each world
+ *  named in `again` (one whose archive is pending is off the account's list, so only its name can ask for it again; the
+ *  directory then runs that same request, v2/docs/runbook/world-archive.md). A named world that is not a check's, and
+ *  the standing world, are never asked. → {rows: [{world, answer}], kept: [{world, why}], others}: `kept` names only the
+ *  standing world and the named ones; `others` counts the listed worlds that are not a check's (never named: one may be
+ *  unlisted). */
+export async function archiveLeftovers(page, { again = [], waitMs = 240_000, everyMs = 5000 } = {}) {
+  const held = await ownWorlds(page);
+  const kept = [], asked = [];
+  for (const world of [...held.filter(isCheckWorld), ...again]) {
+    if (asked.includes(world)) continue;
+    if (world === STANDING_WORLD) { kept.push({ world, why: 'the release look\'s standing world' }); continue; }
+    if (!isCheckWorld(world)) { kept.push({ world, why: 'not a check\'s world' }); continue; }
+    asked.push(world);
+  }
+  if (held.includes(STANDING_WORLD) && !kept.some((k) => k.world === STANDING_WORLD)) kept.push({ world: STANDING_WORLD, why: 'the release look\'s standing world' });
+  const rows = [];
+  for (const world of asked) rows.push({ world, answer: await archiveWorld(page, world, { waitMs, everyMs }) });
+  return { rows, kept, others: held.filter((w) => w !== STANDING_WORLD && !isCheckWorld(w)).length };
+}

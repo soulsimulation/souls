@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { liveSouls, pageIdOf, pageNameOf, pressRetire, retireLeftovers, said } from './retire-leftovers.mjs';
+import { liveSouls, pageIdOf, pageNameOf, pressRetire, retireLeftovers, said, worldLines } from './retire-leftovers.mjs';
 
 const HAZEL = { soul: 'soul-7.1', name: 'Hazel', world: 'eden' }, WREN = { soul: 'soul-7.2', name: 'Wren', world: 'eden' }, ROOK = { soul: 'soul-9.4', name: 'Rook', world: 'camp-x1' };
 
@@ -89,4 +89,17 @@ test('#8080: the workflow retires only when a person chose it, in a dispatch of 
   const yml = readFileSync(new URL('../../.github/workflows/first-day.yml', import.meta.url), 'utf8');
   assert.match(yml, /if: github\.event_name == 'workflow_dispatch' && github\.event\.inputs\.what == 'retire-leftovers'\n/);
   assert.equal(yml.split('retire-leftovers.mjs --site').length, 2);
+});
+
+test('#8195: the summary names each check world and its answer, the standing world kept, and only counts the others', () => {
+  assert.deepEqual(worldLines({ rows: [{ world: 'first-day-213t041017', answer: 'archived' }, { world: 'god-walk-6303', answer: 'pending' }, { world: 'walk-1', answer: 'world-missing' }],
+    kept: [{ world: 'release-look', why: 'the release look\'s standing world' }], others: 2 }), [
+    'archived first-day-213t041017', 'left god-walk-6303: pending', 'not running walk-1: world-missing',
+    'kept release-look: the release look\'s standing world', 'kept 2 other worlds (not a check\'s)', 'archived 1 check world; 1 still running']);
+  assert.deepEqual(worldLines({ rows: [], kept: [], others: 0 }), ['no check world to archive']);
+});
+
+test('#8195: the workflow passes the named worlds to retire-leftovers', () => {
+  const yml = readFileSync(new URL('../../.github/workflows/first-day.yml', import.meta.url), 'utf8');
+  assert.match(yml, /retire-leftovers\.mjs --site "\$SIM_ORIGIN" --out "\$PER_RUN\/out\/raw" --worlds "\$NAMES"/);
 });

@@ -60,6 +60,14 @@ export function worldSkipped({ world = true, aborted = null, home = null } = {})
 
 /** What a stopped run must still stop: the agent's session and daemon, and the stack (SIGINT, SIGTERM). */
 const CLEANUP = new Set();
+/** #8195: a step of a run's end (retire the walk's Souls, archive the worlds it made) runs once, and every caller (the
+ *  run's end, the finally that then closes the browser, a signal) waits for that one run; `onError` answers its failure
+ *  once. A step that cleared itself as it began let a second caller return at once, and the finally closed the page
+ *  the archive was using (12 and 13 Dec: three walks in a row left their world running). */
+export function endStep(fn, onError) {
+  let run = null;
+  return () => (run ??= Promise.resolve().then(fn).catch(onError));
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const def = (id) => ({ ...PLAYBOOK.find((s) => s.id === id) });
 /** #8054: how long a world page may take to say Live before a step that looks at it is judged: the release look's own
@@ -307,8 +315,7 @@ export async function firstDay(opts) {
       if (why) { rep.aborted = `the test person could not be signed in by ticket: ${why}`; return await finish(); }
       // the account's own name is cut from every report line, as the sign-in token is (an agent or the judge can say it)
       accountLabel = (await page.evaluate(accountShown).catch(() => null))?.label ?? null;
-      retireAtEnd = async () => {
-        retireAtEnd = null;
+      retireAtEnd = endStep(async () => {
         const pg = await browser.context.newPage();
         try {
           await pg.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
@@ -317,7 +324,7 @@ export async function firstDay(opts) {
           log(`retired the walk's Souls: ${rep.retired.result} ${rep.retired.note}`);
           if (rep.retired.result !== 'pass') rep.aborted ??= `a Soul of the walk's is still on the test person's account: ${rep.retired.note}`;
         } finally { await pg.close().catch(() => {}); }
-      };
+      }, (e) => { rep.aborted ??= `the walk's Souls could not be retired: ${e.message}`; log(rep.aborted); });
       CLEANUP.add(retireNow);   // a stopped run (a signal) retires them too
     }
     // memory M1 (#5481): on the live site, every world the run's account makes is archived at the end, also when the run
@@ -328,13 +335,12 @@ export async function firstDay(opts) {
       // signed out, the account can make no world (the run stops at its sign-in check below)
       const before = await ownWorlds(keeper).catch((e) => { log(`worlds before the run: ${e.message}`); return null; });
       if (before) {
-        archiveMade = async () => {
-          CLEANUP.delete(archiveMade); archiveMade = null;
+        archiveMade = endStep(async () => {
           await keeper.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
           rep.archived = await archiveMadeSince(keeper, before);
           if (rep.archived.length) log(`archived the worlds this run made: ${JSON.stringify(rep.archived)}`);
           if (!allArchived(rep.archived)) { rep.aborted ??= 'a world this run made is still running'; log(rep.aborted); }
-        };
+        }, (e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; log(rep.aborted); });
         CLEANUP.add(archiveMade);
       }
     }
@@ -703,13 +709,9 @@ export async function firstDay(opts) {
   }
 
   // the test person's Souls of the walk are retired once its agents have stopped (as the release look retires its own)
-  async function retireNow() {
-    await retireAtEnd?.().catch((e) => { rep.aborted ??= `the walk's Souls could not be retired: ${e.message}`; log(rep.aborted); });
-  }
+  async function retireNow() { await retireAtEnd?.(); }
 
-  async function archiveNow() {
-    await archiveMade?.().catch((e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; log(rep.aborted); });
-  }
+  async function archiveNow() { await archiveMade?.(); }
 
   async function finish() {
     await closeSoul?.().catch((e) => log(`the Soul path's numbers: ${e.message}`));
