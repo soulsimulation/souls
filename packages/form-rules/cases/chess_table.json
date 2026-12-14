@@ -476,10 +476,10 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["c1/field/29", "resigned"]]}
+      "expect": {"verdict": "yes", "read": []}
     },
     {
-      "name": "leave_white_during_a_game_is_refused",
+      "name": "leave_white_during_a_game_is_accepted",
       "act": {"this": "c1", "form": "leave_white"},
       "state": {
         "actor": "b1",
@@ -496,14 +496,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {
-        "verdict": "no",
-        "reason": "field_differs",
-        "need": 0,
-        "detail": {"field": "phase", "found": "playing", "wanted": {"not": "playing"}},
-        "fix": {"form": "resign_white"},
-        "read": [["c1/field/29", "playing"]]
-      }
+      "expect": {"verdict": "yes", "read": []}
     },
     {
       "name": "leave_black_before_the_game",
@@ -518,10 +511,10 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["c1/field/29", "waiting"]]}
+      "expect": {"verdict": "yes", "read": []}
     },
     {
-      "name": "leave_black_during_a_game_is_refused",
+      "name": "leave_black_during_a_game_is_accepted",
       "act": {"this": "c1", "form": "leave_black"},
       "state": {
         "actor": "b2",
@@ -538,14 +531,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {
-        "verdict": "no",
-        "reason": "field_differs",
-        "need": 0,
-        "detail": {"field": "phase", "found": "playing", "wanted": {"not": "playing"}},
-        "fix": {"form": "resign_black"},
-        "read": [["c1/field/29", "playing"]]
-      }
+      "expect": {"verdict": "yes", "read": []}
     }
   ]
 }

@@ -384,11 +384,12 @@ fn member_frame_restarts_after_the_lay_without_another_join() {
     let at = where_is(&y.w, stock);
     assert_eq!((at.0, at.1), (Some(y.w.ground), None));
     assert!(super::super::member_unloaded::flat(at.2, y.at(0, -1_508)) <= skills::route::AT_SPOT);
+    let tick = world_tick(&y.w);
     y._s.child.kill().unwrap();
     y._s.child.wait().unwrap();
     // A restarted test clock has already passed tick zero. As in the held-crew
     // restart control, exercise ordinary startup, with no new commands.
-    y._s = serve_with(&y.w, &y.w.dir.with_file_name("r"), None);
+    y._s = restart_on_time(&y.w, tick);
     y._s.line("listening ", 120);
     assert_eq!(where_is(&y.w, stock), at);
     let start = Instant::now();
@@ -401,6 +402,22 @@ fn member_frame_restarts_after_the_lay_without_another_join() {
     assert_eq!(where_is(&y.w, stock).0, Some(site));
     let job = (parent, site, stock, y.slots["upright_a"]);
     check(&y, job, &[(0, 1), (1, 1)], &joints, 0, 0);
+}
+
+/// #8268: world `w`, stopped on the test clock at `tick`, served again on the machine's clock as a prompt restart
+/// finds it: the clock reads the end of that tick, so the world catches up only its own start-up. The test clock's
+/// world time is real time from the epoch; on the machine's clock as it is, the world would find itself decades
+/// behind and run its ticks back to back, which a world's off-clock work (a part's maps) does not keep up with
+/// (#8305). A debug build's world reads the step (`WORLDD_TEST_CLOCK_STEP`).
+fn restart_on_time(w: &Seeded, tick: i64) -> Served {
+    let step = w.dir.with_file_name("clock-step");
+    let real = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let real = i64::try_from(real.as_micros()).unwrap();
+    std::fs::write(&step, ((tick + 1) * TICK_US - real).to_string()).unwrap();
+    let env = [("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap())];
+    serve_env(w, &w.dir.with_file_name("r"), None, &env)
 }
 
 pub(super) fn reason(w: &Seeded, name: &str) -> Option<(Id, String)> {
