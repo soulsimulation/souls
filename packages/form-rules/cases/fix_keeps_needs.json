@@ -1,9 +1,9 @@
 {
  "format": "souls-form-cases/1",
- "about": "#8294: a refusal names a fix that would undo another need of the refused act, one that holds now, only after every other fix, and never when that need is a place on a thing another Soul is on (leave the seat `begin` needs taken) or the act is already done, unless the fix does all the refused act would. A Soul left alone on a thing that needs another may be told to give up its own place. Read from the fix's effects on this thing's fields and links. With the cases that keep their fix: deal before taking the pile, switch on a dark lamp to brighten it, leave the piano's treble to stop.",
+ "about": "#8294: a refusal names a fix that would undo another need of the refused act, one that holds now, only after every other fix, and never when that need is a place on a thing another Soul is on (leave the seat `begin` needs taken) or the act is already done, unless the fix does all the refused act would. A Soul left alone on a thing that needs another may be told to give up its own place. Nor does it name a fix when the act sets a field to what it is, everyone it needs is there and another Soul is on the thing: it is already so (a game the other player began). Read from the fix's effects on this thing's fields and links. With the cases that keep their fix: deal before taking the pile, switch on a dark lamp to brighten it, leave the piano's treble to stop.",
  "cases": [
   {
-   "name": "chess_begin_by_a_player_mid_game_names_resign_not_leave_as_begin_needs_the_seat_taken",
+   "name": "chess_begin_by_the_second_player_of_a_game_begun_is_already_so_and_names_neither_resign_nor_leave",
    "act": {
     "this": "t1",
     "form": "begin"
@@ -64,11 +64,10 @@
      "found": "playing",
      "wanted": {
       "not": "playing"
-     }
+     },
+     "already": true
     },
-    "fix": {
-     "form": "resign_white"
-    },
+    "fix": null,
     "read": [
      [
       "t1/field/29",
@@ -304,7 +303,7 @@
    }
   },
   {
-   "name": "checkers_begin_by_a_player_on_the_other_sides_turn_names_no_fix_as_leaving_ends_the_game",
+   "name": "checkers_begin_by_a_player_on_the_other_sides_turn_is_already_so_as_leaving_ends_the_game",
    "act": {
     "this": "t1",
     "form": "begin"
@@ -366,7 +365,8 @@
      "found": "playing",
      "wanted": {
       "is": "waiting"
-     }
+     },
+     "already": true
     },
     "fix": null,
     "read": [
@@ -518,6 +518,304 @@
      ]
     ],
     "says": "already_playing"
+   }
+  },
+  {
+   "name": "checkers_begin_by_a_player_alone_as_far_as_stated_names_no_fix_when_the_other_side_is_not_stated",
+   "act": {
+    "this": "t1",
+    "form": "begin"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing"
+      },
+      "links": {
+       "dark": [
+        "s1"
+       ]
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "playing",
+     "wanted": {
+      "is": "waiting"
+     },
+     "already": true
+    },
+    "fix": null,
+    "read": [
+     [
+      "t1/field/28",
+      "playing"
+     ]
+    ],
+    "says": "already_playing"
+   }
+  },
+  {
+   "name": "checkers_begin_names_no_fix_when_no_side_is_stated",
+   "act": {
+    "this": "t1",
+    "form": "begin"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing"
+      },
+      "links": {},
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "playing",
+     "wanted": {
+      "is": "waiting"
+     },
+     "already": true
+    },
+    "fix": null,
+    "read": [
+     [
+      "t1/field/28",
+      "playing"
+     ]
+    ],
+    "says": "already_playing"
+   }
+  },
+  {
+   "name": "poster_take_down_a_fresh_one_is_not_already_so_as_it_is_still_up",
+   "act": {
+    "this": "t1",
+    "form": "take_down_out_of_date"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:poster",
+      "fields": {
+       "out_of_date": false
+      },
+      "links": {
+       "author": [
+        "b2"
+       ]
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "out_of_date",
+     "found": false,
+     "wanted": {
+      "is": true
+     }
+    },
+    "fix": null,
+    "read": [
+     [
+      "t1/link/1",
+      1
+     ],
+     [
+      "t1/field/30",
+      false
+     ]
+    ],
+    "says": "author_only"
+   }
+  },
+  {
+   "name": "cards_take_the_pile_with_no_round_on_keeps_deal_though_another_holds_the_last_rounds_win",
+   "act": {
+    "this": "t1",
+    "form": "take_the_pile"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:card_table",
+      "fields": {
+       "phase": "over",
+       "pile": 4,
+       "cards": 48
+      },
+      "links": {
+       "player": [
+        "b1",
+        "b2"
+       ],
+       "winner": [
+        "b2"
+       ],
+       "top": [
+        "b1"
+       ],
+       "turn": []
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "over",
+     "wanted": {
+      "is": "playing"
+     }
+    },
+    "fix": {
+     "form": "deal"
+    },
+    "read": [
+     [
+      "t1/field/29",
+      "over"
+     ]
+    ],
+    "says": "no_round"
    }
   },
   {

@@ -1190,7 +1190,7 @@
    }
   },
   {
-   "name": "card_table_deal_with_four_down_by_the_top_cards_player_names_no_fix_as_take_the_pile_takes_another_players_turn",
+   "name": "card_table_deal_with_four_down_by_the_top_cards_player_names_take_the_pile_which_frees_the_turn",
    "act": {
     "this": "t1",
     "form": "deal"
@@ -1253,7 +1253,9 @@
      "link": "turn",
      "count": 1
     },
-    "fix": null
+    "fix": {
+     "form": "take_the_pile"
+    }
    }
   },
   {

@@ -1137,14 +1137,29 @@ impl<'a> Rules<'a> {
         })
     }
 
-    /// Whether `f` would take another Soul off this thing (#8294): an unlink not the actor's own, of a link the entry says
-    /// a Soul or body holds (`from`; never a thing's, a place's or a kind's), while another holds it, or the copy does not state its links or
-    /// the asker may not see them. Ending two Souls' game or clearing everyone's interest is never suggested; the act itself stays allowed.
-    fn takes_from_others(&self, entry: &Value, f: &Value) -> bool {
-        let this = self.node(self.act.get("this"));
-        let links = this
-            .and_then(|t| t.get("links"))
-            .filter(|l| l.obj().is_some());
+    /// The types of this thing's links the entry says a Soul or body holds (`from`; never a thing's, a place's or a
+    /// kind's), #8294.
+    fn soul_links<'e>(&self, entry: &'e Value) -> Vec<&'e str> {
+        let defs = entry.get("links");
+        let mut types = sorted(defs);
+        types.retain(|ty| {
+            let from = has(defs, ty).and_then(|d| d.get("from"));
+            matches!(from.and_then(Value::str), Some("soul" | "body"))
+        });
+        types
+    }
+
+    /// The ends of this thing's link `ty`; `None` when the copy does not state that type or the asker may not see it.
+    /// The world states every type, an empty one as an empty list.
+    fn ends_of(&self, entry: &Value, ty: &str) -> Option<&'a [Value]> {
+        let links = self.node(self.act.get("this"))?.get("links");
+        let ends = has(links, ty)?.arr()?;
+        let def = has(entry.get("links"), ty)?;
+        self.sees(def.get("audience")).then_some(ends)
+    }
+
+    /// Whether `end` is neither the actor nor its one Soul.
+    fn is_other(&self, end: &Value) -> bool {
         let actor = self.state.get("actor");
         let soul = match self
             .node(actor)
@@ -1155,31 +1170,73 @@ impl<'a> Rules<'a> {
             Some([only]) => Some(only),
             _ => None,
         };
-        effects_of(f).iter().any(|e| {
-            if e.get("change").and_then(Value::str) != Some("unlink")
-                || e.get("from").and_then(Value::str) == Some("actor")
-            {
-                return false;
-            }
-            let Some(ty) = e.get("link").and_then(Value::str) else {
-                return false;
-            };
-            let Some(def) = has(entry.get("links"), ty) else {
-                return false;
-            };
-            if !matches!(def.get("from").and_then(Value::str), Some("soul" | "body")) {
-                return false;
-            }
-            let Some(links) = links else { return true };
-            if !self.sees(def.get("audience")) {
-                return true;
-            }
-            links.get(ty).and_then(Value::arr).is_some_and(|l| {
-                l.iter().any(|end| {
-                    !actor.is_some_and(|a| strict_eq(end, a))
-                        && !soul.is_some_and(|s| strict_eq(end, s))
+        !actor.is_some_and(|a| strict_eq(end, a)) && !soul.is_some_and(|s| strict_eq(end, s))
+    }
+
+    /// Whether another Soul is on this thing, as far as the asker can tell.
+    fn company(&self, entry: &Value) -> bool {
+        self.soul_links(entry).into_iter().any(|ty| {
+            self.ends_of(entry, ty)
+                .is_some_and(|l| l.iter().any(|e| self.is_other(e)))
+        })
+    }
+
+    /// Whether no other Soul is on this thing, for certain: every type stated, and seen.
+    fn alone(&self, entry: &Value) -> bool {
+        self.soul_links(entry).into_iter().all(|ty| {
+            self.ends_of(entry, ty)
+                .is_some_and(|l| !l.iter().any(|e| self.is_other(e)))
+        })
+    }
+
+    /// Whether the asked act needs somebody on this thing, and everyone it needs is there (both players of a game).
+    fn together(&self, entry: &Value, asked: &Value) -> bool {
+        let needs = asked.get("needs").and_then(Value::arr).unwrap_or(&[]);
+        let mut wanted = needs
+            .iter()
+            .filter(|m| m.get("need").and_then(Value::str) == Some("linked"))
+            .peekable();
+        wanted.peek().is_some()
+            && wanted.all(|m| {
+                let ends = m
+                    .get("link")
+                    .and_then(Value::str)
+                    .and_then(|ty| self.ends_of(entry, ty));
+                ends.is_some_and(|l| {
+                    if m.get("end").and_then(Value::str) == Some("actor") {
+                        let actor = self.state.get("actor");
+                        l.iter().any(|e| actor.is_some_and(|a| strict_eq(e, a)))
+                    } else {
+                        !l.is_empty()
+                    }
                 })
             })
+    }
+
+    /// Whether `f` would put another Soul off this thing (#8294): an unlink not the actor's own that leaves another with
+    /// no link on it, or of a type whose ends are not known. Ending two Souls' game or clearing everyone's interest is
+    /// never suggested; taking a mark from a Soul that keeps its place may be (the turn, as a round ends). The act itself
+    /// stays allowed.
+    fn takes_from_others(&self, entry: &Value, f: &Value) -> bool {
+        let types = self.soul_links(entry);
+        let ended = |ty: &str| {
+            effects_of(f).iter().any(|e| {
+                e.get("change").and_then(Value::str) == Some("unlink")
+                    && e.get("from").and_then(Value::str) != Some("actor")
+                    && e.get("link").and_then(Value::str) == Some(ty)
+            })
+        };
+        let keeps = |end: &Value| {
+            types.iter().any(|ty| {
+                !ended(ty)
+                    && self
+                        .ends_of(entry, ty)
+                        .is_some_and(|l| l.iter().any(|e| strict_eq(e, end)))
+            })
+        };
+        types.iter().filter(|ty| ended(ty)).any(|ty| {
+            self.ends_of(entry, ty)
+                .is_none_or(|l| l.iter().any(|e| self.is_other(e) && !keeps(e)))
         })
     }
 
@@ -1287,44 +1344,6 @@ impl<'a> Rules<'a> {
             }
             _ => false,
         }
-    }
-
-    /// Whether no other Soul or body holds a link on this thing, as far as the asker can tell: not when the copy states
-    /// no links, or the asker may not see one of them.
-    fn alone(&self, entry: &Value) -> bool {
-        let Some(links) = self
-            .node(self.act.get("this"))
-            .and_then(|t| t.get("links"))
-            .filter(|l| l.obj().is_some())
-        else {
-            return false;
-        };
-        let actor = self.state.get("actor");
-        let soul = match self
-            .node(actor)
-            .and_then(|a| a.get("links"))
-            .and_then(|l| l.get("soul"))
-            .and_then(Value::arr)
-        {
-            Some([only]) => Some(only),
-            _ => None,
-        };
-        let defs = entry.get("links");
-        sorted(defs).into_iter().all(|ty| {
-            let Some(def) = has(defs, ty) else {
-                return true;
-            };
-            if !matches!(def.get("from").and_then(Value::str), Some("soul" | "body")) {
-                return true;
-            }
-            self.sees(def.get("audience"))
-                && links.get(ty).and_then(Value::arr).is_none_or(|l| {
-                    l.iter().all(|end| {
-                        actor.is_some_and(|a| strict_eq(end, a))
-                            || soul.is_some_and(|s| strict_eq(end, s))
-                    })
-                })
-        })
     }
 
     /// How `f` stands as a fix by what it would undo of the asked act's needs: clean (nothing); last, named when no other
@@ -1661,15 +1680,61 @@ impl<'a> Rules<'a> {
         // An act that takes no argument and whose every effect already holds needs no act (#8183): its fix is only the
         // inverse act anyone may do (the old convention), and with none the refusal says `already`.
         let already = self.already(this, entry, form, field, set_meets(true));
-        let mut fix = self.form_fix(entry, |e, _, _| set_meets(false)(e), already);
-        if fix == Value::Null {
+        // What this act sets the field to, it already is, everyone the act needs is there and another Soul is on the
+        // thing: they are in the middle of it (a game begun by the other player), so no act is named that ends it
+        // (resign, leave); it is already so (#8294). Only an act that does nothing but set fields: one that would still
+        // take somebody off is not done.
+        let under_way = !already
+            && form.get("starts").and_then(Value::str) == Some("act")
+            && sorted(form.get("takes")).is_empty()
+            && def.get("type").and_then(Value::str) != Some("timed")
+            && effects_of(form)
+                .iter()
+                .all(|e| e.get("change").and_then(Value::str) == Some("set"))
+            && effects_of(form).iter().any(|e| {
+                e.get("field").and_then(Value::str) == Some(field)
+                    && e.get("by").is_none()
+                    && e.get("to").is_some_and(|to| {
+                        !matches!(to, Value::Arr(_) | Value::Obj(_))
+                            && js_eq(
+                                flag(Some(def), value.as_ref()).as_ref(),
+                                flag(Some(def), Some(to)).as_ref(),
+                            )
+                    })
+            })
+            && self.company(entry)
+            && self.together(entry, form);
+        let mut fix = Value::Null;
+        if !under_way {
+            fix = self.form_fix(entry, |e, _, _| set_meets(false)(e), already);
+        }
+        if fix == Value::Null && !under_way {
             fix = self.form_fix(entry, |e, _, _| set_meets(true)(e), already);
         }
         let mut detail = detail();
-        if fix == Value::Null && already {
+        let so = already || (under_way && !self.others_turn(entry, form, set_meets(true)));
+        if fix == Value::Null && so {
             detail.push(("already".into(), Value::Bool(true)));
         }
         Outcome::No(self.no("field_differs", i, detail, fix))
+    }
+
+    /// Whether an act of another role (another link's `who`) that could run now brings the asked act's need back
+    /// (`meets`): the other side's move gives the turn, so the actor waits; the act is not done.
+    fn others_turn(&self, entry: &Value, form: &Value, meets: impl Fn(&Value) -> bool) -> bool {
+        let current = js_text(self.act.get("form"));
+        let forms = entry.get("forms");
+        who_link(form).is_some_and(|role| {
+            sorted(forms).into_iter().any(|name| {
+                name != current
+                    && has(forms, name).is_some_and(|g| {
+                        g.get("starts").and_then(Value::str) == Some("act")
+                            && who_link(g).is_some_and(|by| by != role)
+                            && self.fix_ready(entry, g)
+                            && effects_of(g).iter().any(&meets)
+                    })
+            })
+        })
     }
 
     /// An act that takes no argument and whose every effect already holds (unlock an unlocked door, mend a whole tent)
@@ -1692,20 +1757,7 @@ impl<'a> Rules<'a> {
         {
             return false;
         }
-        let current = js_text(self.act.get("form"));
-        let forms = entry.get("forms");
-        let others_turn = who_link(form).is_some_and(|role| {
-            sorted(forms).into_iter().any(|name| {
-                name != current
-                    && has(forms, name).is_some_and(|g| {
-                        g.get("starts").and_then(Value::str) == Some("act")
-                            && who_link(g).is_some_and(|by| by != role)
-                            && self.fix_ready(entry, g)
-                            && effects_of(g).iter().any(&meets)
-                    })
-            })
-        });
-        if others_turn {
+        if self.others_turn(entry, form, meets) {
             return false;
         }
         let effects: &[Value] = form.get("effects").and_then(Value::arr).unwrap_or(&[]);

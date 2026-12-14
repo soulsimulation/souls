@@ -177,8 +177,8 @@
         "verdict": "no",
         "reason": "field_differs",
         "need": 0,
-        "detail": {"field": "phase", "found": "playing", "wanted": {"not": "playing"}},
-        "fix": {"form": "resign_white"},
+        "detail": {"field": "phase", "found": "playing", "wanted": {"not": "playing"}, "already": true},
+        "fix": null,
         "read": [["c1/field/29", "playing"]]
       }
     },
