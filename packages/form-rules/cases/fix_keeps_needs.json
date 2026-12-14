@@ -1,0 +1,605 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "#8294: a refusal names a fix that would undo another need of the refused act, one that holds now, only after every other fix, and never when that need is a link's (leave the seat `begin` needs taken) or the act is already done, unless the fix does all the refused act would. Read from the fix's effects on this thing's fields and links. With the cases that keep their fix: deal before taking the pile, switch on a dark lamp to brighten it, leave the piano's treble to stop.",
+ "cases": [
+  {
+   "name": "chess_begin_by_a_player_mid_game_names_resign_not_leave_as_begin_needs_the_seat_taken",
+   "act": {
+    "this": "t1",
+    "form": "begin"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:chess_table",
+      "fields": {
+       "phase": "playing"
+      },
+      "links": {
+       "white": [
+        "b1"
+       ],
+       "black": [
+        "b2"
+       ]
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "playing",
+     "wanted": {
+      "not": "playing"
+     }
+    },
+    "fix": {
+     "form": "resign_white"
+    },
+    "read": [
+     [
+      "t1/field/29",
+      "playing"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "cairn_undo_middle_under_an_upper_stone_names_undo_upper_not_dismantle",
+   "act": {
+    "this": "t1",
+    "form": "undo_middle"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:stone_cairn",
+      "fields": {
+       "lower": "flat",
+       "middle": "flat",
+       "upper": "flat"
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "upper",
+     "found": "flat",
+     "wanted": {
+      "is": "loose"
+     }
+    },
+    "fix": {
+     "form": "undo_upper"
+    },
+    "read": [
+     [
+      "t1/field/30",
+      "flat"
+     ]
+    ],
+    "says": "take_top_first"
+   }
+  },
+  {
+   "name": "binding_a_pierced_spine_names_no_fix_as_casing_clears_the_gathered_pages",
+   "act": {
+    "this": "t1",
+    "form": "pierce_spine"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:bookbinding_bench",
+      "fields": {
+       "gathered": true,
+       "pierced": true,
+       "stitches": 3,
+       "cover_pairs": 2
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "pierced",
+     "found": true,
+     "wanted": {
+      "is": false
+     },
+     "already": true
+    },
+    "fix": null,
+    "read": [
+     [
+      "t1/field/31",
+      true
+     ],
+     [
+      "t1/field/32",
+      true
+     ]
+    ],
+    "says": "already_pierced"
+   }
+  },
+  {
+   "name": "a_question_already_answered_names_no_fix_as_withdrawing_removes_it",
+   "act": {
+    "this": "t1",
+    "form": "mark_answered"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:conference_question",
+      "fields": {
+       "words": "x",
+       "pending": true,
+       "answered": true
+      },
+      "links": {
+       "asker": [
+        "b1"
+       ]
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 2,
+    "detail": {
+     "field": "answered",
+     "found": true,
+     "wanted": {
+      "is": false
+     },
+     "already": true
+    },
+    "fix": null,
+    "read": [
+     [
+      "t1/link/1",
+      1
+     ],
+     [
+      "t1/field/29",
+      true
+     ],
+     [
+      "t1/field/30",
+      true
+     ]
+    ],
+    "says": "already_answered"
+   }
+  },
+  {
+   "name": "checkers_begin_by_a_player_on_the_other_sides_turn_names_no_fix_as_leaving_ends_the_game",
+   "act": {
+    "this": "t1",
+    "form": "begin"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing",
+       "turn": "light"
+      },
+      "links": {
+       "dark": [
+        "b1"
+       ],
+       "light": [
+        "b2"
+       ]
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "playing",
+     "wanted": {
+      "is": "waiting"
+     }
+    },
+    "fix": null,
+    "read": [
+     [
+      "t1/field/28",
+      "playing"
+     ]
+    ],
+    "says": "already_playing"
+   }
+  },
+  {
+   "name": "cards_take_the_pile_with_no_round_on_keeps_deal_though_it_clears_the_pile",
+   "act": {
+    "this": "t1",
+    "form": "take_the_pile"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:card_table",
+      "fields": {
+       "phase": "over",
+       "pile": 4,
+       "cards": 48
+      },
+      "links": {
+       "player": [
+        "b1",
+        "b2"
+       ],
+       "winner": [
+        "b1"
+       ]
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "over",
+     "wanted": {
+      "is": "playing"
+     }
+    },
+    "fix": {
+     "form": "deal"
+    },
+    "read": [
+     [
+      "t1/field/29",
+      "over"
+     ]
+    ],
+    "says": "no_round"
+   }
+  },
+  {
+   "name": "lamp_brighten_when_dark_keeps_switch_on_though_it_is_then_at_its_brightest",
+   "act": {
+    "this": "t1",
+    "form": "brighten"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:floor_lamp",
+      "fields": {
+       "level": 0
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "level",
+     "found": 0,
+     "wanted": {
+      "at_least": 1
+     }
+    },
+    "fix": {
+     "form": "switch_on"
+    },
+    "read": [
+     [
+      "t1/field/28",
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "piano_stop_on_the_treble_keeps_leave_primo_which_does_all_that_stop_does",
+   "act": {
+    "this": "t1",
+    "form": "stop"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:piano",
+      "fields": {
+       "music": "happy"
+      },
+      "links": {
+       "player": [
+        "b1"
+       ],
+       "primo": [
+        "b1"
+       ],
+       "secondo": []
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "already_linked",
+    "need": 1,
+    "detail": {
+     "link": "primo",
+     "count": 1
+    },
+    "fix": {
+     "form": "leave_primo"
+    },
+    "read": [
+     [
+      "t1/field/28",
+      "happy"
+     ],
+     [
+      "t1/link/2",
+      1
+     ]
+    ]
+   }
+  }
+ ]
+}

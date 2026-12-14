@@ -318,28 +318,83 @@ export function decide(input: Input): Verdict {
     const soul = Array.isArray(souls) && souls.length === 1 ? souls[0] : null;
     return Array.isArray(list) && list.some((end) => end !== state.actor && end !== soul);
   });
+  // Whether `f` would undo need `m` of this act (#8294): one on this thing's own fields or links that holds now and
+  // would not after `f`'s effects, taken in order (leave the seat `begin` needs taken). Only what the entry states is
+  // counted: a field set to a plain value, a link made or ended; never a `by`, a transfer or a timed field.
+  const undoesNeed = (f: Form, m: Need): boolean => {
+    const effects = f.effects ?? [];
+    if (m.need === 'state' && !has(m, 'of') && !has(m, 'link')) {
+      const field = resolve(m.field, args) ?? '';
+      const d = has(entry.state, field) ? entry.state![field] : undefined;
+      if (!d || d.type === 'timed' || !sees(audienceOf(entry, field, d))) return false;
+      if ([m.is, m.not].some((v) => isRef(v) && !has(args, v.arg))) return false;
+      const last = effects.filter((e) => e.change === 'set' && e.field === field).pop();
+      if (!last || has(last, 'by') || !has(last, 'to') || (last.to !== null && typeof last.to === 'object')) return false;
+      const holds = (v: unknown): boolean =>
+        (!has(m, 'is') || flag(d, v) === flag(d, valueOf(m.is, args))) &&
+        (!has(m, 'not') || flag(d, v) !== flag(d, valueOf(m.not, args))) &&
+        (!has(m, 'at_least') || (int(v) && v >= (m.at_least as number))) &&
+        (!has(m, 'at_most') || (int(v) && v <= (m.at_most as number)));
+      return holds(has(self.fields, field) ? self.fields![field] : d.default) && !holds(last.to);
+    }
+    if ((m.need === 'linked' || m.need === 'unlinked') && typeof m.link === 'string') {
+      const def = has(entry.links, m.link) ? entry.links![m.link] : undefined;
+      if (!def || !sees(def.audience)) return false;
+      const list = self.links?.[m.link];
+      const ends = Array.isArray(list) ? list : [];
+      const mine = m.end === 'actor';
+      const now = mine ? Number(ends.includes(state.actor)) : ends.length;
+      let left = now;
+      for (const e of effects) {
+        if (e.link !== m.link || (e.change !== 'link' && e.change !== 'unlink')) continue;
+        if (mine && e.from !== 'actor' && e.from !== 'all') continue;
+        if (e.change === 'link') left = mine ? 1 : left + 1;
+        else if (mine || e.from !== 'actor') left = 0;
+        else if (isEnd(m.link) === true && !has(e, 'to')) left = Math.max(0, left - 1);
+      }
+      const want = m.need === 'linked';
+      return now > 0 === want && left > 0 !== want;
+    }
+    return false;
+  };
+  // What of this act's needs `f` would undo: `link` (a Soul's place, which is never a step toward the act), `field` (which
+  // may be one: deal the cards, then take the pile) or nothing.
+  const undoes = (f: Form): 'link' | 'field' | null => {
+    const undone = (form.needs ?? []).filter((m) => undoesNeed(f, m));
+    return undone.some((m) => m.need !== 'state') ? 'link' : undone.length ? 'field' : null;
+  };
+  // Whether `f` does all that this act would do, whatever its events are called: after it this act is not needed.
+  const doesAll = (f: Form): boolean => (form.effects ?? []).length > 0 && (form.effects ?? []).every((a) => (f.effects ?? []).some((b) =>
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => k === 'event' ||
+      JSON.stringify((a as Record<string, unknown>)[k]) === JSON.stringify((b as Record<string, unknown>)[k]))));
   // A fix taken only from data: a form of this kind that the actor may start as an act (`startBy`), whose own needs
   // here hold (`fixReady`) and that has an effect that meets the need. A holder's form refused for want of holding names
   // its own fix (take). A form that takes the actor off the link this act's `who` names is none, unless this act does so
-  // too (stop the piano, then leave the duet). Nor is one that takes another Soul off the thing (`takesFromOthers`). A form
-  // that needs no argument (one the world does not choose by a
-  // `select`) comes first, then name order; a fix that needs arguments names them in `takes` (#5980: switch_off, not
-  // show, which needs words).
+  // too (stop the piano, then leave the duet). Nor is one that takes another Soul off the thing (`takesFromOthers`). A
+  // form that undoes another need of this act (`undoes`) comes after every other fix. It is none at all if the need is a
+  // link's, or if this act is already done (`anyone`), unless it does all this act would (`doesAll`: leave the treble,
+  // for stop). A form that needs no argument (one the world does not choose by a `select`) comes first, then name order;
+  // a fix that needs arguments names them in `takes` (#5980: switch_off, not show, which needs words).
   const formFix = (meets: (e: Effect, f: Form, k: number) => boolean, anyone = false): Fix | null => {
     let first: Fix | null = null;
+    let instead: Fix | null = null;
     for (const name of sorted(entry.forms)) {
       const f = entry.forms![name];
       if (name === act.form || f.starts !== 'act' || !fixReady(f) || !(f.effects ?? []).some((e, k) => meets(e, f, k))) continue;
       if ((losesRole(f) && !losesRole(form)) || takesFromOthers(f)) continue;
+      const undone = undoes(f);
+      if (undone !== null && (undone === 'link' || anyone) && !doesAll(f)) continue;
       const via = startBy(name, f, anyone);
       if (via === null) continue;
       const g = entry.forms![via];
       const takes = g.takes && typeof g.takes === 'object' && !Array.isArray(g.takes) ? g.takes : {};
       const needed = sorted(takes).filter((k) => !has(takes[k], 'select'));
-      if (!needed.length) return { form: via };
-      first ??= { form: via, takes: needed };
+      const fix: Fix = needed.length ? { form: via, takes: needed } : { form: via };
+      if (undone !== null) instead ??= fix;
+      else if (!needed.length) return fix;
+      else first ??= fix;
     }
-    return first;
+    return first ?? instead;
   };
   // An unlink that takes the actor off link `type` leaves `count - 1` ends, so it meets a need for `left` or fewer
   // only when the actor is an end and the link moves to nobody else (`to`); an unlink from all leaves none; one that a

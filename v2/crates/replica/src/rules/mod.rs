@@ -165,6 +165,20 @@ fn loses_role(f: &Value, role: Option<&str>) -> bool {
         })
 }
 
+/// Whether `f` does all that `asked` would do, whatever its events are called: after it that act is not needed (#8294).
+fn does_all(f: &Value, asked: &Value) -> bool {
+    let same = |a: &Value, b: &Value| {
+        let (Some(x), Some(y)) = (a.obj(), b.obj()) else {
+            return false;
+        };
+        x.iter()
+            .chain(y)
+            .all(|(k, _)| k == "event" || a.get(k) == b.get(k))
+    };
+    let all = effects_of(asked);
+    !all.is_empty() && all.iter().all(|a| effects_of(f).iter().any(|b| same(a, b)))
+}
+
 /// JavaScript's `===` on JSON values: objects and arrays are never equal to one another.
 fn strict_eq(a: &Value, b: &Value) -> bool {
     !matches!(a, Value::Arr(_) | Value::Obj(_)) && a == b
@@ -250,6 +264,13 @@ fn audience_of<'a>(
 /// Whether the asker's copy holds this node at an index level only (E1).
 fn index_only(node: Option<&Value>) -> bool {
     has(node, "held").and_then(Value::str) == Some("index")
+}
+
+/// What a fix would undo of the act it is named for ([`Rules::undoes`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Undone {
+    Link,
+    Field,
 }
 
 enum Outcome {
@@ -1116,8 +1137,8 @@ impl<'a> Rules<'a> {
     }
 
     /// Whether `f` would take another Soul off this thing (#8294): an unlink not the actor's own, of a link the entry says
-    /// a Soul or body holds (`from`; never a thing's, a place's or a kind's), while another holds it, or the copy does not state its links or the asker may not see
-    /// them. Ending two Souls' game or clearing everyone's interest is never suggested; the act itself stays allowed.
+    /// a Soul or body holds (`from`; never a thing's, a place's or a kind's), while another holds it, or the copy does not state its links or
+    /// the asker may not see them. Ending two Souls' game or clearing everyone's interest is never suggested; the act itself stays allowed.
     fn takes_from_others(&self, entry: &Value, f: &Value) -> bool {
         let this = self.node(self.act.get("this"));
         let links = this
@@ -1161,12 +1182,138 @@ impl<'a> Rules<'a> {
         })
     }
 
+    /// Whether `f` would undo need `m` of this act (#8294): one on this thing's own fields or links that holds now and
+    /// would not after `f`'s effects, taken in order (leave the seat `begin` needs taken). Only what the entry states is
+    /// counted: a field set to a plain value, a link made or ended; never a `by`, a transfer or a timed field.
+    fn undoes_need(&self, entry: &Value, f: &Value, m: &Value) -> bool {
+        let this = self.node(self.act.get("this"));
+        match m.get("need").and_then(Value::str) {
+            Some("state") if m.get("of").is_none() && m.get("link").is_none() => {
+                let args = self.args();
+                let field = resolve(m.get("field"), args).unwrap_or_default();
+                let Some(d) = has(entry.get("state"), &field) else {
+                    return false;
+                };
+                if d.get("type").and_then(Value::str) == Some("timed")
+                    || !self.sees(audience_of(Some(entry), &field, Some(d)))
+                {
+                    return false;
+                }
+                if ["is", "not"]
+                    .iter()
+                    .any(|k| arg_ref(m.get(k)).is_some_and(|a| has(args, a).is_none()))
+                {
+                    return false;
+                }
+                let Some(last) = effects_of(f).iter().rev().find(|e| {
+                    e.get("change").and_then(Value::str) == Some("set")
+                        && e.get("field").and_then(Value::str) == Some(&field)
+                }) else {
+                    return false;
+                };
+                let Some(to) = last.get("to") else {
+                    return false;
+                };
+                if last.get("by").is_some() || matches!(to, Value::Arr(_) | Value::Obj(_)) {
+                    return false;
+                }
+                let holds = |v: Option<&Value>| {
+                    let eq = |k: &str| {
+                        js_eq(
+                            flag(Some(d), v).as_ref(),
+                            flag(Some(d), value_of(m.get(k), args)).as_ref(),
+                        )
+                    };
+                    let bound = |k: &str, ge: bool| match (int(v), int(m.get(k))) {
+                        (Some(x), Some(b)) => (ge && x >= b) || (!ge && x <= b),
+                        _ => false,
+                    };
+                    (m.get("is").is_none() || eq("is"))
+                        && (m.get("not").is_none() || !eq("not"))
+                        && (m.get("at_least").is_none() || bound("at_least", true))
+                        && (m.get("at_most").is_none() || bound("at_most", false))
+                };
+                let now = has(this.and_then(|t| t.get("fields")), &field).or(d.get("default"));
+                holds(now) && !holds(Some(to))
+            }
+            Some(need @ ("linked" | "unlinked")) => {
+                let Some(ty) = m.get("link").and_then(Value::str) else {
+                    return false;
+                };
+                let Some(def) = has(entry.get("links"), ty) else {
+                    return false;
+                };
+                if !self.sees(def.get("audience")) {
+                    return false;
+                }
+                let ends: &[Value] = this
+                    .and_then(|t| t.get("links"))
+                    .and_then(|l| l.get(ty))
+                    .and_then(Value::arr)
+                    .unwrap_or(&[]);
+                let mine = m.get("end").and_then(Value::str) == Some("actor");
+                let now = if mine {
+                    usize::from(
+                        self.state
+                            .get("actor")
+                            .is_some_and(|a| ends.iter().any(|e| strict_eq(e, a))),
+                    )
+                } else {
+                    ends.len()
+                };
+                let mut left = now;
+                for e in effects_of(f) {
+                    if e.get("link").and_then(Value::str) != Some(ty) {
+                        continue;
+                    }
+                    let from = e.get("from").and_then(Value::str);
+                    if mine && !matches!(from, Some("actor" | "all")) {
+                        continue;
+                    }
+                    match e.get("change").and_then(Value::str) {
+                        Some("link") => left = if mine { 1 } else { left + 1 },
+                        Some("unlink") if mine || from != Some("actor") => left = 0,
+                        Some("unlink")
+                            if self.is_end(Some(ty)) == Some(true) && e.get("to").is_none() =>
+                        {
+                            left = left.saturating_sub(1);
+                        }
+                        _ => {}
+                    }
+                }
+                let want = need == "linked";
+                (now > 0) == want && (left > 0) != want
+            }
+            _ => false,
+        }
+    }
+
+    /// What of the asked act's needs `f` would undo: a link (a Soul's place, which is never a step toward the act), only
+    /// fields (which may be one: deal the cards, then take the pile) or nothing.
+    fn undoes(&self, entry: &Value, f: &Value, asked: Option<&Value>) -> Option<Undone> {
+        let needs = asked
+            .and_then(|a| a.get("needs"))
+            .and_then(Value::arr)
+            .unwrap_or(&[]);
+        let mut undone = None;
+        for m in needs.iter().filter(|m| self.undoes_need(entry, f, m)) {
+            if m.get("need").and_then(Value::str) != Some("state") {
+                return Some(Undone::Link);
+            }
+            undone = Some(Undone::Field);
+        }
+        undone
+    }
+
     /// A fix taken only from data: a form of this kind with an effect that `meets`, whose own needs here hold
     /// ([`Self::fix_ready`]), named as the actor would start it ([`Self::start_by`]; with `anyone`, only forms anyone
     /// or its holder may start). A form that needs no argument (one the world does not choose by a `select`) comes
     /// first, then name order; a fix that needs arguments names them in `takes` (#5980).
     /// A form that takes the actor off the link this act's `who` names is no fix, unless this act does so too (stop the
-    /// piano, then leave the duet): after it the act is refused to the actor for good. `meets` is given the form and the
+    /// piano, then leave the duet): after it the act is refused to the actor for good. Nor is one that takes another Soul
+    /// off the thing ([`Self::takes_from_others`]). A form that undoes another need of this act ([`Self::undoes`]) comes
+    /// after every other fix. It is none at all if the need is a link's, or if this act is already done (`anyone`),
+    /// unless it does all this act would ([`does_all`]: leave the treble, for stop). `meets` is given the form and the
     /// place of the effect in it.
     fn form_fix(
         &self,
@@ -1180,6 +1327,7 @@ impl<'a> Rules<'a> {
         let role = asked.and_then(who_link);
         let keeps_role = role.is_none() || asked.is_some_and(|f| !loses_role(f, role));
         let mut first = Value::Null;
+        let mut instead = Value::Null;
         for name in sorted(forms) {
             let Some(f) = has(forms, name) else { continue };
             if name == current
@@ -1197,6 +1345,12 @@ impl<'a> Rules<'a> {
             {
                 continue;
             }
+            let undone = self.undoes(entry, f, asked);
+            if undone.is_some_and(|u| u == Undone::Link || anyone)
+                && !asked.is_some_and(|a| does_all(f, a))
+            {
+                continue;
+            }
             let Some(via) = self.start_by(entry, name, f, anyone) else {
                 continue;
             };
@@ -1207,14 +1361,20 @@ impl<'a> Rules<'a> {
                 .filter(|k| has(has(takes, k), "select").is_none())
                 .map(Value::s)
                 .collect();
-            if needed.is_empty() {
+            let clean = undone.is_none();
+            if clean && needed.is_empty() {
                 return Value::object([("form", Value::s(via))]);
             }
-            if first == Value::Null {
-                first = Value::object([("form", Value::s(via)), ("takes", Value::Arr(needed))]);
+            let slot = if clean { &mut first } else { &mut instead };
+            if *slot == Value::Null {
+                *slot = if needed.is_empty() {
+                    Value::object([("form", Value::s(via))])
+                } else {
+                    Value::object([("form", Value::s(via)), ("takes", Value::Arr(needed))])
+                };
             }
         }
-        first
+        if first == Value::Null { instead } else { first }
     }
 
     fn state_need(
