@@ -64,6 +64,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | work on god mode | [god mode](architecture/godmode.md), [safety](architecture/safety.md) |
 | know what Souls do by hand (lamps, doors, water, carrying, boards, music, play, tea) | the kinds in `content/kinds` ([entry format](soul-actions/entry-format.md)) |
 | add something a Soul can do | a kind's entry in `content/kinds` ([entry format](soul-actions/entry-format.md)), proved with the `entry` skill |
+| add an activity Souls do together, with a new move and its animation | [the recipe](soul-actions/new-activity.md), followed with the `activity` skill |
 | work on Souls building or acting together (rack builds, group activities) | [group builds](architecture/group-builds.md): join once, the world runs the steps |
 | work on worlds or the launcher | [worlds](architecture/worlds.md), [durability](../v2/docs/durability.md) |
 | make Souls carry more Souls, agents, viewers or worlds | [scaling](architecture/scaling.md): the goal and the rules, before any plan |

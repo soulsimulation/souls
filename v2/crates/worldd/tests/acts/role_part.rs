@@ -1452,5 +1452,181 @@ fn way_shut(tag: &str, hall: bool) {
     world.stop();
 }
 
+/// #8133 A1: a dance party on Eden's dance floor, a DJ and six dancers, each a Soul that sends one form. The DJ plays
+/// the deck and holds its place there; the world then runs its part (the walker's `play_music`, on the beat) while `playing`
+/// is true, and each dancer's (`dance`, on the beat). Each part's act begins on a tick that crosses a whole beat of the
+/// world's (120 a minute from world time 0), so at one world time the DJ and the six are all in their parts, each begun
+/// on the same beat grid. The dancers join one after another, so they begin on different beats of it.
+#[test]
+fn a8133_a_dj_plays_and_six_dancers_dance_on_its_beat() {
+    const N: usize = 6;
+    /// A beat at 120 a minute, and the tick a start may fall in after it.
+    const BEAT: Micros = 500_000;
+    const TICK: Micros = 50_000;
+    let dj = id(700);
+    let dancer = |k: usize| id(701 + k as u64);
+    let f = dance_floor_at();
+    let dj_at = Vec3::new(f.x, 0, f.z - 8_000_000);
+    let dancer_at =
+        move |k: usize| Vec3::new(f.x - 2_500_000 + k as i64 * 1_000_000, 0, f.z + 8_000_000);
+    let floor = || {
+        vec![(
+            dance_floor(),
+            DANCE_FLOOR,
+            dance_floor_at(),
+            BTreeMap::new(),
+        )]
+    };
+    let g = ground();
+    let mut built = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(dj, WALKER, g, dj_at),
+    ];
+    for k in 0..N {
+        built.push(create(dancer(k), WALKER, g, dancer_at(k)));
+    }
+    let old = world_of(zone_place(), built);
+    let header = hall_header(&old);
+    let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
+    initial
+        .apply(&made_part(&header, initial.version(), g, floor(), false))
+        .unwrap();
+    let mut rules = tree_rules();
+    rules.kinds.insert(
+        pinned(DANCE_FLOOR),
+        Kind {
+            owner: "thing".into(),
+            children: BTreeSet::new(),
+            slots: BTreeMap::from([
+                (1, BTreeSet::from(["body".to_owned()])),
+                (2, BTreeSet::from(["body".to_owned()])),
+            ]),
+            hands: None,
+            fields: Default::default(),
+        },
+    );
+    let mut kinds = entries();
+    let Json::Obj(loaded) = &mut kinds else {
+        unreachable!()
+    };
+    for kind in KINDS {
+        loaded.push((kind.into(), entry(kind)));
+    }
+    let store = Mem::default();
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (mut base, ground) = town();
+        let part = made_part(&header, base.tree.next(), ground, floor(), false);
+        base.tree.apply(&header, &part)?;
+        base.doors.header = header.clone();
+        base.doors.next = base.tree.next();
+        let mut town = Town::new(base.tree, ground, base.doors).expect("the town with the floor");
+        // The floor's places as a served world registers them from its entry: the deck, and the floor's grid.
+        let (places, ..) =
+            worldd::places::register(&mut town, &[(DANCE_FLOOR.to_owned(), entry(DANCE_FLOOR))]);
+        let planner = town.copy().expect("an independent planner town");
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let mut placed = vec![town.surfaces[&ground].place(dj, frame, dj_at, Quat::IDENTITY)?];
+        for k in 0..N {
+            placed.push(town.surfaces[&ground].place(
+                dancer(k),
+                frame,
+                dancer_at(k),
+                Quat::IDENTITY,
+            )?);
+        }
+        let mut b = Bodies::with_planner(town, planner, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        for p in places {
+            b.add_place(p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((rules, Vec::new()));
+    let world = answers::start(
+        initial.frozen(),
+        Rules {
+            kinds: kinds.into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the party's world starts");
+    let present: Vec<(Id, bool)> = std::iter::once(dj)
+        .chain((0..N).map(dancer))
+        .map(|b| (b, true))
+        .collect();
+    tell(&world, present.clone(), true);
+    // The DJ plays the deck: one form.
+    let play = intent_bytes(
+        dj,
+        1,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, mut t, _) = run_to(&world, 900, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "the deck plays: {done:?}");
+    let on_at = music_at(&store, true);
+    // Six dancers join, one after another: one form each, and nothing more from their clients.
+    for k in 0..N {
+        tell(&world, present.clone(), true);
+        let (done, next, _) = join_the_dance(&world, dancer(k), 1, t);
+        assert!(matches!(done, Some(Ok(_))), "dancer {k} joined: {done:?}");
+        t = next;
+    }
+    tell(&world, present.clone(), true);
+    let (_, t, seated) = run_to(&world, t + 10 * SECOND, None);
+    let now = at_tick(&store, t);
+    let r = replay(&initial, &store);
+    let dj_link = link_of(&r, dance_floor(), "dj", dj).expect("the DJ's link");
+    let links: Vec<Id> = (0..N)
+        .map(|k| link_of(&r, dance_floor(), "dancer", dancer(k)).expect("a dancer's link"))
+        .collect();
+    let (dj_runs, dj_other) = part_runs(&store, &[dj_link]);
+    let (runs, other) = part_runs(&store, &links);
+    println!(
+        "#8133 A1: music on at {on_at}, now {now}; {} in their places",
+        seated.len()
+    );
+    println!("#8133 A1: the DJ's part runs {dj_runs:?}");
+    println!("#8133 A1: the dancers' part runs {runs:?}");
+    // The DJ holds its place at the deck, the music is on, and the DJ plays: its part, begun on a beat.
+    assert!(seated.contains(&(dj, dance_floor())), "{seated:?}");
+    assert!(dancing(&dj_runs, dj, now), "the DJ plays");
+    assert!(dj_runs.iter().all(|r| r.body == dj));
+    assert_eq!(
+        (dj_other, other),
+        (0, 0),
+        "nothing but the acts' own records"
+    );
+    // Every dancer dances now, and every part's act (the DJ's and the dancers') began on a whole beat.
+    for k in 0..N {
+        assert!(dancing(&runs, dancer(k), now), "dancer {k} dances");
+    }
+    let off: Vec<Micros> = dj_runs
+        .iter()
+        .chain(runs.iter())
+        .map(|r| r.started.rem_euclid(BEAT))
+        .collect();
+    println!("#8133 A1: each start past its beat, µs: {off:?}");
+    assert!(
+        off.iter().all(|d| *d < TICK),
+        "every part begins on a beat: {off:?}"
+    );
+    let firsts: BTreeSet<Micros> = (0..N)
+        .filter_map(|k| runs.iter().find(|r| r.body == dancer(k)).map(|r| r.started))
+        .collect();
+    assert!(firsts.len() > 1, "the dancers joined on different beats");
+    world.stop();
+}
+
 #[path = "shared_meal.rs"]
 mod shared_meal;

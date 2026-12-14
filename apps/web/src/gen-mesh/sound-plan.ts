@@ -86,7 +86,9 @@ function tableSpecs(def: unknown): SoundSpec[] {
     const loud = Math.max(0, ...Object.values(r.at ?? {}).concat(r.to ?? []).filter((v): v is number => typeof v === 'number')) / 1000;
     const radius = Math.max(1, Math.min(120, (r.reach_mm as number) / 1000)), volume = Math.min(1, loud);
     // #6832: a tune names its tune, its mood or the field its piece is from (`tune_from`)
-    if (r.sound === 'tune') out.push({ kind: 'music', radius, volume, mode: 'loop', ...(r.tune !== undefined ? { tune: r.tune } : r.tune_from !== undefined ? { tune_from: r.tune_from } : { mood: r.mood }) });
+    // #8133: a tune of the dance mood is the dance track (`danceHits`), heard while its field is true (`when`)
+    if (r.sound === 'tune' && r.mood === DANCE_MOOD) out.push({ kind: 'music', radius, volume, mode: 'loop', mood: DANCE_MOOD, when: r.field });
+    else if (r.sound === 'tune') out.push({ kind: 'music', radius, volume, mode: 'loop', ...(r.tune !== undefined ? { tune: r.tune } : r.tune_from !== undefined ? { tune_from: r.tune_from } : { mood: r.mood }) });
     else if (isKind(r.sound) && r.at && Object.keys(r.at).every((k) => k === 'true' || k === 'false') && r.at.false === 0 && Number(r.at.true) > 0) out.push({ kind: r.sound, radius, volume, mode: r.mode === 'once' ? 'change' : 'loop', when: r.field });
   }
   return out;
@@ -145,7 +147,7 @@ export function tunesNow<T extends { id: string }>(things: Iterable<string>, sou
     const s = sounder(id); if (!s) continue;
     const yields = !!E && givesWay(id, ends, E);
     for (const [row, heard] of Object.values(lookTable({ table: [...s.table], state: s.state })).flatMap((p) => p.sounds ?? []).entries()) {
-      if (heard.sound !== 'tune' || (yields && heard.link === undefined)) continue;
+      if (heard.sound !== 'tune' || heard.mood === DANCE_MOOD || (yields && heard.link === undefined)) continue;   // the dance track plays on its own (sound.ts playDanceFloors)
       const piece = pieceOf(heard, s.state, s.values, tunes, (mood) => pick(mood, id)); if (piece) out.push({ id, row, heard, piece });
     }
   }
@@ -185,8 +187,6 @@ export function impliedSpecs(def: DefLike | undefined): SoundSpec[] {
   const tags = new Set(def.tags ?? []), name = String(def.name ?? '').replace(/^core[-/]/, '').replace(/@\d+$/, '');
   const has = (...t: string[]) => t.some((x) => tags.has(x));
   const own = specsOf(def), kinds = new Set(own.map((s) => s.kind)), out: SoundSpec[] = [];
-  // S04: a dance floor with no sound row of its own plays while its DJ field says so (sound.ts playDanceFloors)
-  if (!own.length && isDanceFloor(def)) return [S('music', DANCE_RADIUS, DANCE_VOLUME, { when: DJ_FIELD })];
   if (own.length) {
     // a second sound for things that already make one
     if (has('fountain') || /fountain/.test(name)) { out.push(S('water', 6, 0.22, { variant: 2 }), S('birds', 14, 0.12, { variant: 1, when: 'day' })); }
@@ -412,14 +412,12 @@ export class Movement {
  *  and each cycle of a dance loop starts on a whole beat of it (take-gestures.ts `LOOPS`), so the track's kick falls
  *  where the dancers' cycles begin. Half a beat is the piano score's step (piano-score.ts `PIANO_STEP`). */
 export const DANCE_BEAT = 0.5;
-/** The state field a dance floor plays by when its looks table has no sound row naming one: true while a DJ plays. */
-export const DJ_FIELD = 'playing';
-export const DANCE_RADIUS = 28, DANCE_VOLUME = 0.55;
-/** A dance floor or hall (`eden:dance_floor`, S03's hall): its kind is tagged `dance` and `floor`, or named so. */
-export function isDanceFloor(def: { name?: string; tags?: readonly string[] } | undefined): boolean {
-  const tags = def?.tags ?? [];
-  return (tags.includes('dance') && tags.includes('floor')) || /dance[-_](floor|hall)/.test(String(def?.name ?? ''));
-}
+/** #8133: the mood of a looks-table tune row that plays the dance track (`danceHits`) instead of a tune of the tunes list:
+ *  a dance floor's entry says `{"do": "sound", "sound": "tune", "mood": "dance", "field": "playing", ...}`, heard while
+ *  its field is true. The floor is found by its looks, never by its kind's tags or name. */
+export const DANCE_MOOD = 'dance';
+/** Whether an emitter's spec plays the dance track: a tune row of the dance mood. */
+export const isDanceTrack = (spec: Pick<SoundSpec, 'mood'>): boolean => spec.mood === DANCE_MOOD;
 export type DanceHit = { t: number; kind: 'kick' | 'clap' | 'hat' | 'bass' | 'lead'; midi?: number; vel: number };
 /** The score's pieces (piano-score.ts `pieceNotes` and `PIECE_COUNT`), passed in so this eager module does not pull the
  *  score into the page's first chunk. */
