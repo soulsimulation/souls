@@ -59,7 +59,8 @@ test('the pack names the library, the programs and the shared files in kit.json,
     assert.ok(names.includes(f), f);
   }
   assert.ok(!names.some(n => /\.test\./.test(n)), 'no test files');
-  assert.equal(names.filter(n => n.startsWith('share/packages/ground/src/')).length, 8);
+  assert.equal(names.filter(n => n.startsWith('share/packages/ground/src/')).length, 9);
+  assert.ok(names.includes('share/content/ground/palettes.json'), 'the one list of ground palettes palettes.ts reads (#8148)');
   assert.equal(readFileSync(join(dir, 'out', `souls-kit-${version}.sha256`), 'utf8'), `${sha256}  souls-kit-${version}.tar.gz\n`);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'out', 'kit.json'), 'utf8')), kit);
   assert.ok(tarball.endsWith(`souls-kit-${version}.tar.gz`));
