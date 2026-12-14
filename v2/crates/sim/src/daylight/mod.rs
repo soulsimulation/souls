@@ -270,13 +270,21 @@ pub struct Write {
 ///   configured calendar with the stored light table, weather seed and creator's weather, written, so the light, date
 ///   and weather are announced afresh on it, once, at the first tick;
 /// - otherwise the stored ones, unchanged: a world on its own made-up calendar (a day of other than 86,400 s) is never
-///   touched, nor one whose start configures none.
-pub fn settle(stored: Option<Config>, configured: Option<Config>) -> Option<(Config, bool)> {
+///   touched, nor one whose start configures none, nor one whose start's calendar is only a stand-in (`replace`
+///   false: its zone could not be read or resolved, #8253), which serves only a node that holds none.
+pub fn settle(
+    stored: Option<Config>,
+    configured: Option<Config>,
+    replace: bool,
+) -> Option<(Config, bool)> {
     const REAL_DAY_S: i64 = 86_400;
     match (stored, configured) {
         (None, c) => c.map(|c| (c, true)),
         (Some(s), Some(c))
-            if s.cal.day_s == REAL_DAY_S && c.cal.day_s == REAL_DAY_S && s.cal != c.cal =>
+            if replace
+                && s.cal.day_s == REAL_DAY_S
+                && c.cal.day_s == REAL_DAY_S
+                && s.cal != c.cal =>
         {
             Some((Config { cal: c.cal, ..s }, true))
         }

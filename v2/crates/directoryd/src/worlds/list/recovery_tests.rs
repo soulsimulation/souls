@@ -94,6 +94,7 @@ impl Fixture {
             name: "garden".into(),
             template: "fixture".into(),
             label: "Garden".into(),
+            time_zone: None,
         };
         assert_eq!(
             app.worlds
