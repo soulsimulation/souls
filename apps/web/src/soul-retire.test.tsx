@@ -1,5 +1,5 @@
 // #8081: the owner's Retire on a world that cannot be reached: the directory's answer decides, not the world's.
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 
@@ -98,4 +98,48 @@ test('a refused retire still says so, on the card and in the account panel', asy
     assert.match(page.text(), /Not retired\. You can try again\./);
     assert.ok(page.button('Retire Fern'), 'it stays on the list');
   } finally { await page.close(); }
+});
+
+test('#8060: while the directory cannot be asked, the owned list is the last this account was given, never another\'s, and it is asked again', async () => {
+  const { useV2OwnedSouls } = await import('./v2-engine/owner-mailbox.ts');
+  const { notifyAccountChanged } = await import('./account-refresh.ts');
+  const saved = globalThis.fetch;
+  let up = true, owned = [{ grant, follow: null }], asks = 0;
+  globalThis.fetch = async (input) => {
+    if (!new URL(String(input), 'http://localhost:5960').pathname.endsWith('/view-token')) return Response.json({}, { status: 503 });
+    asks++;
+    return up ? Response.json({ token: 'synthetic', expires: Math.floor(Date.now() / 1000) + 300, owned }) : Response.json({}, { status: 503 });
+  };
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_900_000_000_000 });
+  const sign = (scope: string) => publishSession({ mode: 'clerk', ready: true, authed: true, scope, label: scope, getToken: async () => `of-${scope}`, login() {}, logout() {} });
+  const Owned = () => <p>{useV2OwnedSouls().join(',')}</p>;
+  const settle = () => act(async () => { for (let i = 0; i < 12; i++) await new Promise((ok) => setImmediate(ok)); });
+  const pass = async (ms: number) => { await act(async () => mock.timers.tick(ms)); await settle(); };
+  sign('acct_one');
+  const box = create('div'), root = createRoot(box as unknown as Element);
+  try {
+    await act(async () => root.render(<Owned />)); await settle();
+    assert.equal(box.textContent, id);
+    // the directory goes: the list stands, also for a new sign-in of the same account
+    up = false; await pass(20_000);
+    await act(async () => notifyAccountChanged()); await settle();
+    assert.equal(box.textContent, id, 'the last list');
+    await act(async () => sign('acct_one')); await settle();
+    assert.equal(box.textContent, id, 'the same account, signed in again');
+    // asked again after 1 s, 2 s, 4 s
+    let was = asks;
+    await pass(999); assert.equal(asks, was); await pass(1); assert.equal(asks, was + 1);
+    await pass(1999); assert.equal(asks, was + 1); await pass(1); assert.equal(asks, was + 2);
+    // another account never sees it
+    await act(async () => sign('acct_two'));
+    assert.equal(box.textContent, '', 'at once');
+    await settle(); await pass(1000);
+    assert.equal(box.textContent, '', 'nor after a failure');
+    // the directory is back: that account's own list comes with no click; owning nothing is an answer, not asked again
+    up = true; owned = []; await pass(2000);
+    was = asks; await pass(120_000);
+    assert.equal(box.textContent, ''); assert.equal(asks, was);
+    owned = [{ grant, follow: null }]; await act(async () => sign('acct_one')); await settle();
+    assert.equal(box.textContent, id);
+  } finally { await act(async () => root.unmount()); mock.timers.reset(); globalThis.fetch = saved; }
 });
