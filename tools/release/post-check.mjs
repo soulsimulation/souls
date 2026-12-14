@@ -10,12 +10,13 @@
 //                                                            #5481) and must be off the list before the phase passes
 //   node tools/release/post-check.mjs archive <out> <name>   archive a world an earlier check left running
 //     [--site https://soul.game] [--gpu metal|swiftshader|hardware]
-// newworld with the standing world's name (release-look, #8017) makes the release look's world once and keeps it.
+// newworld with the standing world's name (release-look, #8017) makes the release look's world once and keeps it,
+// unlisted (#8240: served at its address, off the home page's list).
 // Exit 0 when the phase passed, 1 when it did not (its errors are in <phase>.json and on stdout).
 import { join, resolve } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolvePlaywright, browsersPath, launchArgs } from '../playtest/lib/platform.mjs';
-import { archiveWorld, ownWorlds, STANDING_WORLD } from './made-worlds.mjs';
+import { archiveWorld, ownWorlds, unlistWorld } from './made-worlds.mjs';
 import { launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 import { setupMissing, signInByTicket } from './test-person.mjs';
 import { publicShot, godCheck } from '../first-day/page.mjs';
@@ -63,7 +64,13 @@ const archive = async (world) => {
   await page.goto(`${SITE}/`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(5000);
   log.archive = { world, answer: await archiveWorld(page, world) };
-  if (log.archive.answer === 'standing-world') { console.log(`kept ${world}: the release look's standing world (#8017)`); return; }
+  if (log.archive.answer === 'standing-world') {
+    // #8240: kept, and off the home page's list (still served at its address)
+    log.archive.unlisted = await unlistWorld(page, world);
+    if (log.archive.unlisted !== 'unlisted') log.errors.push(`the standing world ${world} is still listed (unlisting answered ${log.archive.unlisted})`);
+    console.log(`kept ${world}: the release look's standing world (#8017), ${log.archive.unlisted}`);
+    return;
+  }
   log.archive.listed = (await ownWorlds(page)).includes(world);
   console.log('archive', JSON.stringify(log.archive));
   // `world-missing`: the directory has no such world (creation never got that far), so none is running

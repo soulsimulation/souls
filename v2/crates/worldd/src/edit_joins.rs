@@ -93,8 +93,7 @@ pub fn with_joins(
             named.entry(*p).or_default().push((i, *other));
         }
     }
-    let ty = structure.joint_type().and_then(Name::new);
-    // Named joints are checked as a put's are: of the world's joint type, between kinds whose connectors mate.
+    // Named joints are checked as a put's are: of the pair's declared joint type, between kinds whose connectors mate.
     for (i, op) in batch.ops.iter().enumerate() {
         let Op::Link {
             ty: t,
@@ -109,7 +108,15 @@ pub fn with_joins(
         let Some((_, _, pk, ..)) = places.iter().find(|(_, n, ..)| n == p) else {
             continue;
         };
-        if ty.as_ref() != Some(t) {
+        let ok = kind_of(*other)
+            .ok_or_else(|| refused(Some(i), "edit.node-missing", "the joint's other end".into()))?;
+        structure
+            .mates(pk.as_str(), ok.as_str())
+            .map_err(|r| refused(Some(i), r.name, r.detail))?;
+        let ty = structure
+            .joint_type(pk.as_str(), ok.as_str())
+            .and_then(Name::new);
+        if !structure.declares(pk.as_str(), ok.as_str(), t.as_str()) {
             return Err(refused(
                 Some(i),
                 "joint-undeclared",
@@ -120,11 +127,6 @@ pub fn with_joins(
                 ),
             ));
         }
-        let ok = kind_of(*other)
-            .ok_or_else(|| refused(Some(i), "edit.node-missing", "the joint's other end".into()))?;
-        structure
-            .mates(pk.as_str(), ok.as_str())
-            .map_err(|r| refused(Some(i), r.name, r.detail))?;
     }
     let defaulted: Vec<_> = places
         .iter()
@@ -185,9 +187,6 @@ pub fn with_joins(
         if joins.is_empty() {
             continue;
         }
-        let ty = ty
-            .clone()
-            .ok_or_else(|| refused(Some(i), "joint-undeclared", pk.as_str().to_owned()))?;
         let mut seen = BTreeSet::new();
         // A joint the batch names already, from the other part's own place, is not made twice (E209 review).
         let named_to = |o: &Id| {
@@ -209,6 +208,10 @@ pub fn with_joins(
             structure
                 .mates(pk.as_str(), ok.as_str())
                 .map_err(|r| refused(Some(i), r.name, r.detail))?;
+            let ty = structure
+                .joint_type(pk.as_str(), ok.as_str())
+                .and_then(Name::new)
+                .ok_or_else(|| refused(Some(i), "joint-undeclared", pk.as_str().to_owned()))?;
             next = next.checked_add(1).ok_or_else(|| {
                 refused(
                     Some(i),
@@ -218,7 +221,7 @@ pub fn with_joins(
             })?;
             added.push(Op::Link {
                 name: next,
-                ty: ty.clone(),
+                ty,
                 ends: [
                     Ref::New(name),
                     order
