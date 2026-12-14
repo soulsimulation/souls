@@ -107,7 +107,7 @@ between the two Souls (within the rounding each prints). Every route answers fro
 measured is that two clients' copies and their views agree, not the world itself. A route that does not answer counts
 as a disagreement; facts where both routes say nothing (no seat, empty hands) are listed and not counted. A
 disagreement is read again after the oldest copy's stated `age` and a second; one still there is a defect (`lasting`),
-and the run fails on any not already filed (filed ones, such as #8198, are listed as known). The share that agrees is
+and the run fails on any not already filed (filed ones, #8198 and #8203, are listed as known). The share that agrees is
 S8 on #8122. Eight clients and a world: run it on the build machine, not a laptop.
 
 ```sh

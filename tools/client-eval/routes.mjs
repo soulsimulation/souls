@@ -97,7 +97,8 @@ const indoors = (look) => !!look?.room?.name && !/ground$/.test(String(look.room
  * → [{fact, routes, on, agree, empty, known, said: [a, b], age}]
  * `on` is the thing a fact is about (a seat's or a held thing's id), so a second read matches the same fact. `empty`:
  * both routes say nothing (no seat, empty hands); the share is counted without them. `known`: the disagreement is one
- * already filed (#8198: a held thing named by its title in its holder's `look`, by its row name in `find` and `inspect`).
+ * already filed (#8198: a held thing named by its title in its holder's `look`, by its row name in `find` and `inspect`;
+ * #8203: a Soul standing in a room is `in` only its building by `find`).
  * A route that did not answer is a `read` row that disagrees, never a fact that agrees by saying nothing.
  */
 export function compare(name, r) {
@@ -134,7 +135,9 @@ export function compare(name, r) {
   // a building). Indoors the room is compared; outdoors the named place. (Indoors `look`'s place is the outdoor area
   // the building stands in, deeper than `find`'s three: no second route states it.)
   const ins = String(row.in ?? '').split(/,\s*/);
-  if (indoors(r.own)) push('room', 'own~find', r.own.room.name, ins.includes(r.own.room.name) ? r.own.room.name : row.in ?? null);
+  // #8203: a body standing on a floor is `in` its building by `find`, never the room `look` puts it in
+  const building = String(r.own.room?.in ?? '').split(/,\s*/).some((n) => n && ins.includes(n));
+  if (indoors(r.own)) push('room', 'own~find', r.own.room.name, ins.includes(r.own.room.name) ? r.own.room.name : row.in ?? null, { known: building ? '#8203' : null });
   else if (r.own.place?.name) push('place', 'own~find', r.own.place.name, ins.includes(r.own.place.name) ? r.own.place.name : row.in ?? null);
   const looked = nearOf(r.obs).get(name);
   if (looked != null && row.metres != null) push('metres', 'find~look', Number(row.metres), looked, { agree: sameMetres(Number(row.metres), looked) });

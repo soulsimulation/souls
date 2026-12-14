@@ -83,6 +83,8 @@ test('compare: indoors the room is compared, outdoors the named place', () => {
   assert.deepEqual(compare('Bea', r).filter((f) => /room|place/.test(f.fact)).map((f) => [key(f), f.agree]), [['room own~find', true]]);
   r.found.found[0].in = 'chair-3, Hall, school';
   assert.deepEqual(off(r), ['room own~find']);
+  r.own.room = { name: 'Kitchen', kind: 'eden:room', in: 'floor 853, house-1' }; r.found.found[0].in = 'house-1, housing, meadow';
+  assert.deepEqual(compare('Bea', r).filter((f) => !f.agree).map((f) => [key(f), f.known]), [['room own~find', '#8203']], 'find names the building only');
   const o = reading();
   o.found.found[0].in = 'bench-2, lawn';
   assert.deepEqual(off(o), ['place own~find']);
