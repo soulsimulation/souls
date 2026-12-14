@@ -985,18 +985,8 @@ mod tests {
             "../../../../content/kinds/gathering/lecture.json"
         ));
         let parent = p(include_str!("../../../../content/kinds/seating/bench.json"));
-        let cases = p(include_str!(
-            "../../../../packages/form-rules/cases/lecture.json"
-        ));
-        let case = cases
-            .get("cases")
-            .and_then(Value::arr)
-            .and_then(|cs| {
-                cs.iter().find(|c| {
-                    c.get("name").and_then(Value::str) == Some("attend_not_running_fixed_by_begin")
-                })
-            })
-            .expect("the case");
+        // The act, state and asker of the form rules' `attend_not_running_fixed_by_begin` case.
+        let case = p(include_str!("../tests/fixtures/needs-lecture-attend.json"));
         let name = |e: &Value| e.get("kind").and_then(Value::str).unwrap().to_owned();
         let kinds = Value::Obj(vec![(name(&entry), entry.clone()), (name(&parent), parent)]);
         let verdict = decide_parts(
@@ -1007,7 +997,7 @@ mod tests {
         );
         assert_eq!(
             verdict.get("fix"),
-            case.get("expect").and_then(|e| e.get("fix"))
+            Some(&p(r#"{"form": "begin", "takes": ["topic"]}"#))
         );
         let form = entry.get("forms").and_then(|f| f.get("attend")).unwrap();
         let need = form.get("needs").and_then(Value::arr).map(|n| &n[0]);
