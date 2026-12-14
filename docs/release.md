@@ -213,7 +213,10 @@ summary; look at the stills. `gh workflow run first-day.yml --ref main` runs it 
 `-f what=approve -f names=<Name>,<Name>` approves those pending Soul cards for a run whose Souls are the test person's.
 `-f what=retire-leftovers` retires every live Soul the test person owns, for good, through the page's own Retire
 ([`tools/release/retire-leftovers.mjs`](../tools/release/retire-leftovers.mjs)), and lists them: by hand only, when no
-release, film or day run is using one.
+release, film or day run is using one. It then archives the check worlds (`first-day-*`, `walk-*`, `god-walk-*`,
+`recovery-release-*`) the test person still holds, and asks again for each one named in `-f names=` (a world whose archive
+is pending is off the account's list, and only a completed archive frees one of its five worlds); never `release-look`,
+never a film's world. Each world and its answer are in the run's summary (#8195).
 `-f what=film` and `-f what=rack-bay` run a shoot ([`tools/playtest/films`](../tools/playtest/films/README.md)) or the
 rack-bay stage with the test person as the world's owner (#8029; worlds that stay: the coordinator's yes first).
 No check signs in by hand or keeps a signed-in browser profile: the ticket's key never leaves GitHub. The naive agent

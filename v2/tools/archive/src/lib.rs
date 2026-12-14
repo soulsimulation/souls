@@ -1252,6 +1252,13 @@ pub fn bundle_body(stored: &[u8]) -> R<Vec<u8>> {
         .or_else(|e| refuse("history-inflate", format!("{e:?}")))
 }
 
+/// A stored bundle's row in its day's index: its start, its key and its hash.
+struct Shelved {
+    start: i64,
+    key: String,
+    hash: [u8; 32],
+}
+
 /// Stores bundles and a day index per day (rule 3).
 pub struct Shelf<S: Store> {
     store: S,
@@ -1360,7 +1367,22 @@ impl<S: Store> Shelf<S> {
             self.write_index()?;
             self.day = None;
         }
-        let key = if hashed {
+        let key = self.bundle_key(b, hashed);
+        if hashed {
+            immutable_store(&self.store, &key, &bundle_stored(b))?;
+        } else {
+            put(&self.store, &key, &bundle_stored(b), None)?;
+        }
+        self.index_row(Shelved {
+            start: b.start,
+            key,
+            hash: b.hash(),
+        })
+    }
+
+    fn bundle_key(&self, b: &Bundle, hashed: bool) -> String {
+        let day = day_of(b.start);
+        if hashed {
             format!(
                 "{}bundles/{day:08}/{:020}-{}",
                 self.prefix,
@@ -1369,11 +1391,29 @@ impl<S: Store> Shelf<S> {
             )
         } else {
             format!("{}bundles/{day:08}/{:020}", self.prefix, b.start)
-        };
-        if hashed {
-            immutable_store(&self.store, &key, &bundle_stored(b))?;
-        } else {
-            put(&self.store, &key, &bundle_stored(b), None)?;
+        }
+    }
+
+    /// A bundle written under its content hash, which no index names yet (#7722): a re-derivation writes each one as
+    /// it is made and keeps only its row, so what it holds does not grow with the history. Its day index is written
+    /// with [`Shelf::index_row`] once every bundle is made.
+    fn put_unindexed(&self, b: &Bundle) -> R<Shelved> {
+        let key = self.bundle_key(b, true);
+        immutable_store(&self.store, &key, &bundle_stored(b))?;
+        Ok(Shelved {
+            start: b.start,
+            key,
+            hash: b.hash(),
+        })
+    }
+
+    /// A stored bundle's row in its day's index (written when the day changes, or at [`Shelf::flush`]).
+    fn index_row(&mut self, row: Shelved) -> R<()> {
+        let Shelved { start, key, hash } = row;
+        let day = day_of(start);
+        if self.day.as_ref().is_some_and(|(ix, _)| ix.day != day) {
+            self.write_index()?;
+            self.day = None;
         }
         self.writes.bundles += 1;
         if self.day.is_none() {
@@ -1400,8 +1440,8 @@ impl<S: Store> Shelf<S> {
             });
         }
         let (ix, _) = self.day.as_mut().expect("day index");
-        ix.bundles.retain(|(start, _, _)| *start != b.start);
-        ix.bundles.push((b.start, key, b.hash()));
+        ix.bundles.retain(|(s, _, _)| *s != start);
+        ix.bundles.push((start, key, hash));
         if self.based {
             ix.bundles.sort_by_key(|(start, _, _)| *start);
         }
@@ -1537,7 +1577,21 @@ impl<S: Store> Archiver<S> {
         };
         let mut bundler = Bundler::from_base_with_redactions(base, redactions.clone())?;
         let mut indexer = Indexer::new(redactions);
-        let mut bundles = Vec::new();
+        // #7722: each bundle is written as it is made, under its content hash, and only its row is kept; no index names
+        // it until every bundle is made. Held whole until the last (each with its decoded snapshot), a live fork's
+        // 1,150 minutes of history passed its 2 GB limit before the open finished, at every restart.
+        let mut rows = Vec::new();
+        let mut unhashed = Vec::new();
+        let mut keep = |shelf: &Shelf<S>, made: Vec<Bundle>| -> R<()> {
+            for b in made {
+                if b.observation.is_some() {
+                    rows.push(shelf.put_unindexed(&b)?);
+                } else {
+                    unhashed.push(b);
+                }
+            }
+            Ok(())
+        };
         let mut views = BTreeMap::new();
         let open = (self.packer.open_first, self.packer.open.as_slice());
         let closed = segments.iter().map(|s| (s.first, s.records.as_slice()));
@@ -1547,13 +1601,16 @@ impl<S: Store> Archiver<S> {
                     sim::recorder::read(raw)?;
                     continue;
                 }
-                bundles.extend(bundler.feed_based(&self.header, first + offset as u64, raw)?);
+                keep(
+                    &self.shelf,
+                    bundler.feed_based(&self.header, first + offset as u64, raw)?,
+                )?;
                 for effect in &Part::read(raw)?.effects {
                     views.extend(indexer.feed(effect)?);
                 }
             }
         }
-        bundles.extend(bundler.finish()?);
+        keep(&self.shelf, bundler.finish()?.into_iter().collect())?;
         views.extend(indexer.clone().finish()?);
         // A removed event may leave an old mutable index with no surviving rows. Publish its canonical empty form.
         for key in self
@@ -1582,7 +1639,10 @@ impl<S: Store> Archiver<S> {
             views.insert(relative.to_owned(), bytes);
         }
         // Derive/validate everything before publishing any replacement index.
-        for bundle in bundles {
+        for row in rows {
+            self.shelf.index_row(row)?;
+        }
+        for bundle in unhashed {
             self.shelf.put(&bundle)?;
         }
         for (key, bytes) in views {

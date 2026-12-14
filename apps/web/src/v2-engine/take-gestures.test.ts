@@ -26,7 +26,8 @@ test('every move a body form runs plays a pose of its own, never another move\'s
   }
   for (const [move, want] of [['souls:nod@1', 'nod'], ['shake_head', 'shake-head'], ['shrug', 'shrug'], ['look_around', 'look-around'], ['slump', 'slump']])
     assert.equal(gestureOf(move), want, move);
-  for (const move of ['consume', 'pour', 'souls:walk', 'hold_hand']) assert.equal(gestureOf(move), null, move);
+  for (const move of ['consume', 'souls:walk', 'hold_hand']) assert.equal(gestureOf(move), null, move);
+  assert.equal(gestureOf('pour'), 'clip:pour', 'a move made at a point of a thing may be drawn by a clip (#8128)');
 });
 
 test('a standing body plays the gesture from the move start to its end, then stands idle; a cancel ends it early', () => {
