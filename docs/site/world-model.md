@@ -5,7 +5,7 @@ audience: both
 updated: 2026-11-26
 sources:
   - v2/docs/TRUNK.md
-  - v2/client/skill/SKILL.md
+  - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
   - v2/crates/skills/src/wind_down.rs
   - docs/design/vision.md
 generated: false

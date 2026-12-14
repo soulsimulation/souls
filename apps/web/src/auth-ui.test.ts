@@ -111,8 +111,8 @@ await test('old worlds at the root (BASE \'\') resolve exactly as before the pre
   const path='/w/'+key;
   // identical to the pre-change results (no base argument, and an explicit '')
   for(const r of [clerkOriginRoute(origin,origin,path,'#join'),clerkOriginRoute(origin,origin,path,'#join','')])assert.deepEqual(r,{initialize:true,signInUrl:origin+path+'#join'});
-  assert.equal(publicSoulLink(origin,path,'s_Avery'),origin+path+'#soul/s_Avery');
-  assert.equal(publicSoulLink(origin,path,'s_Avery',''),origin+path+'#soul/s_Avery');
+  assert.equal(publicSoulLink(origin,path,'s_Avery'),origin+path+'/soul/s_Avery');
+  assert.equal(publicSoulLink(origin,path,'s_Avery',''),origin+path+'/soul/s_Avery');
  }
  assert.deepEqual(clerkHomeRoute(origin,origin),{initialize:true,signInUrl:origin+'/'});
  assert.equal(agentOnboarding(origin+'/w/littlemartians').world,'Little Martians');
@@ -123,7 +123,7 @@ await test('Share Soul and the onboarding name work on a prefixed launcher world
  const {publicSoulLink}=await import('./soul-link.ts');
  const {agentOnboarding}=await import('./auth-ui.ts');
  const origin='https://sim.eden.art',base='/worlds',path='/worlds/w/willow-hollow';
- assert.equal(publicSoulLink(origin,path,'s_Avery',base),origin+path+'#soul/s_Avery');
+ assert.equal(publicSoulLink(origin,path,'s_Avery',base),origin+path+'/soul/s_Avery');
  assert.throws(()=>publicSoulLink(origin,path,'s_Avery'));assert.throws(()=>publicSoulLink(origin,'/w/willow-hollow','s_Avery',base));
  assert.equal(agentOnboarding(origin+path).world,'Willow Hollow') // V1: slug words, never the raw slug;
 });
@@ -170,4 +170,14 @@ await test('#2516: a world page mounts Clerk only for a sign-in step, a signed-i
  const main=readFileSync(new URL('./main.tsx',import.meta.url),'utf8');
  assert.doesNotMatch(main,/whenArrivalCardGone/);
  assert.match(main,/login:\(\)=>\{writeAsked\(\{t:Date\.now\(\),sent:false\}\);pending\.current=true;setLoad\(true\);\}/);
+});
+await test('#8158: a shared Soul path opens the world on that Soul (#soul/<id>); other addresses are left as they are',async()=>{
+ const {soulFromFragment}=await import('./soul-link.ts');
+ const vm=await import('node:vm');
+ const code=/<script id="soul-path">([\s\S]*?)<\/script>/.exec(readFileSync(new URL('../index.html',import.meta.url),'utf8'))![1];
+ const open=(href:string)=>{const u=new URL(href);let to=null as string|null;vm.runInNewContext(code,{location:{pathname:u.pathname,search:u.search},history:{state:null,replaceState:(_s:unknown,_t:string,url:string)=>{to=url;}}});return to;};
+ assert.equal(open('https://soul.game/w/eden/soul/s_Avery'),'/w/eden/#soul/s_Avery');
+ assert.equal(open('https://soul.game/worlds/w/willow-hollow/soul/s_Avery/?follow=1'),'/worlds/w/willow-hollow/?follow=1#soul/s_Avery');
+ assert.equal(soulFromFragment('#'+open('https://soul.game/w/eden/soul/soul%3Aa.b')!.split('#')[1]),'soul:a.b');
+ for(const href of ['https://soul.game/w/eden/','https://soul.game/w/eden/#soul/s_Avery','https://soul.game/','https://soul.game/w/eden/soul/a/b'])assert.equal(open(href),null,href);
 });

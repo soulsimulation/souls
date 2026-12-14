@@ -49,3 +49,20 @@ test('a client the sent command does not end is stopped by the pid its home reco
   assert.deepEqual([code, left], [0, []], text);
   assert.equal(text.match(/did not end on quit; stopped by its pid/g)?.length, 2, text);
 });
+
+// #8262: seats told to the process's shared run (seat.mjs's pairSeat tells it each one), by a runner that never stops it.
+test('a runner that throws and never stops its shared run leaves no client running', async () => {
+  const { code, text, left } = await runs('shared-throw');
+  assert.deepEqual([code, left], [1, []], text);
+});
+
+test('a runner with no signal handler of its own, interrupted, leaves no client running', async () => {
+  const { code, text, left } = await runs('shared-hold', 'SIGINT');
+  assert.deepEqual([code, left], [130, []], text);
+});
+
+test('a runner whose own signal handler exits leaves no client running', async () => {
+  const { code, text, left } = await runs('shared-own', 'SIGTERM');
+  assert.deepEqual([code, left], [3, []], text);
+});
+

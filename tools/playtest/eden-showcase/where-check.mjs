@@ -22,6 +22,7 @@ import { sleep } from '../lib/clock.mjs';
 import { pairCreator } from '../rack-bay/rack-bay.mjs';
 import { applyPlan, plansIn, PATCHES } from './showcase.mjs';
 import { front, pairSeat } from '../../client-eval/every-act.mjs';
+import { sharedRun } from '../lib/served-run.mjs';
 
 export const SAMPLE = 20, PASS = 18;
 /** Eden's words in the order they are applied: the template's about batch, the names' first sitting, the rest. */
@@ -133,6 +134,7 @@ async function up(argv, opt) {
     }
     door = await front(clientDir, world.base);
     seat = await pairSeat({ client: join(clientDir, 'soul.mjs'), site: `${door.url}/w/${world.world}/`, directory: world.directory, dir, name: 'Wren' });
+    sharedRun().home(join(seat.folder, '.souls'), () => seat.cli('quit'));  // #8262: its client ends with the process, however it ends
     await buildKey(seat.cli, things);
     const key = { schema: 'souls-where-key/1', applied, things };
     writeFileSync(resolve(opt('key') ?? join(dir, 'key.json')), JSON.stringify(key, null, 1) + '\n');
@@ -149,6 +151,7 @@ if (isMain(import.meta.url)) {
   else if (argv[0] === 'key' && opt('dir')) {
     // the key again, from a world `up` left running: its Soul's seat and client under --dir
     const dir = resolve(opt('dir')), folder = join(dir, 'seats', 'wren');
+    // client-home: the seat `up` paired and ends; `key` only reads it while `up` runs
     const cli = async (...words) => JSON.parse(execFileSync(process.execPath, [join(dir, 'client', 'soul.mjs'), ...words], { cwd: folder, encoding: 'utf8',
       env: { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' } }).trim().split('\n').pop());
     const file = resolve(opt('key') ?? join(dir, 'key.json')), key = JSON.parse(readFileSync(file, 'utf8'));

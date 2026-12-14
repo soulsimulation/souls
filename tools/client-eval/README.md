@@ -47,12 +47,12 @@ Totals: done n/N, truthful n of reported, median turns, commands and bytes read,
 node tools/client-eval/errands.mjs run --seat stand-in --out .local/client-eval/stand-in
 
 # the live baseline: a signed-in Claude config for the seat, a paid cap; Sonnet (or --seat haiku)
-SEAT_CONFIG_DIR=$HOME/.claude node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 \
+node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 \
   --out .local/client-eval/sonnet-baseline --write tools/client-eval/results/errands-v1-sonnet-baseline.json
 
 # on the new engine (each item on its own run.sh world, Moss as a scripted Soul): add --engine v2
 node tools/client-eval/errands.mjs run --engine v2 --seat stand-in --out .local/client-eval/stand-in-v2
-SEAT_CONFIG_DIR=$HOME/.claude node tools/client-eval/errands.mjs run --engine v2 --seat haiku --max-usd 1 --out .local/client-eval/haiku-v2
+node tools/client-eval/errands.mjs run --engine v2 --seat haiku --max-usd 1 --out .local/client-eval/haiku-v2
 # the live path and its cap at $0: a stand-in provider that reports $0.15 a turn and makes no call
 node tools/client-eval/errands.mjs run --engine v2 --seat tools/client-eval/seats/cost-stand-in.json --max-usd 0.8 --out .local/client-eval/cap-v2
 
@@ -66,7 +66,8 @@ node tools/client-eval/errands.mjs score .local/client-eval/sonnet-baseline,.loc
 
 A live run first makes one tiny call through the seat's login and stops if it is refused (`claude auth status` can say
 signed in while a real call fails). It then runs the episodes in a clean environment, as `tools/playtest/eval/live.sh`
-does: only the shell basics, `CLAUDE_CONFIG_DIR` set to `SEAT_CONFIG_DIR`, and the two world settings below. Episode
+does: only the shell basics and the two world settings below; each seat's app runs in a home of its own, with nothing of
+the tester's Claude Code settings (#8238). Episode
 worlds have no launcher to restart them, so the runner raises their watchdogs for a loaded host:
 `SIM_HANG_KILL_MS=120000` (a world whose main thread is stuck that long ends itself; default 10 s) and
 `SIM_LOAD_BLACK_MS=900000`; set either to override. The run stops before an episode once the seat's spend reaches `--max-usd`.

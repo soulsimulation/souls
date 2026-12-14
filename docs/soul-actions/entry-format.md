@@ -1119,7 +1119,7 @@ amount draws no plants) and `wilt` (permille of how far those plants hang, 0 fre
 water runs out, `content/kinds/garden/planter.json`). The part
 is a role of the model (the closed list of roles of the shape language, the one the look gate draws with), not the
 thing's name. A plant draws on plant roles (`stem`, `leaf`, `bloom`, `fruit`, `root`, and `shoot.1` to `shoot.6`
-for shoots that go one by one), raked sand or soil on `furrow.1` to `furrow.4`; never on a creature's limbs (`arm`,
+for shoots that go one by one), raked sand or soil on `furrow.1` to `furrow.4`; a thing's further amounts beside `fill` on `fill.2` to `fill.5`, a part that slides along a guide on `slide`, one a hand turns or swings to clamp or lock on `handle`; never on a creature's limbs (`arm`,
 `wing`, `ear`, `leg`), which creature gaits move. The amount comes from `at` (field value to amount, for a bool or enum) or from
 `range` and `to` (a whole-number field, linear between its ends, clamped; a fractional field is carried in permille).
 `over_us` makes a part take that long to get there. Part names and look ids use letters, digits and `_ - . : / @`
@@ -1179,11 +1179,12 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `engine-names` | a name using a word of today's engine | closed lists of steps, needs, changes |
 | `no-waiting` | a timer form that arms itself, a time of day in a name | `wait` is stated microseconds |
 | `bounded` | a link without `most`; state, links, forms or parts over the budget (`BUDGET`: 32 forms, 48 for a body's family, which cannot be split) | slots and lists carry `most` |
-| `way-out` | a form no sequence of forms can reach (a chain of needs with no start) | no |
+| `way-out` | a form no sequence of forms can reach (a chain of needs with no start), or a form for its holder on a thing that offers no way to hold it (no take; for a vehicle, no drive seat a body can take) | no |
 | `moves` | a thing says neither how it moves nor how long it lasts loose | no |
 | `card` | no card, or a card whose purpose text is over 80 characters | no (a card that is given must name a text entry) |
 | `no-labels` | a mood word in the card | no |
 | `refs` | a kind that is not loaded, or kinds in a circle | no |
+| `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), so the page refuses the whole shape and the thing is not drawn | no |
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,

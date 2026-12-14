@@ -4,7 +4,7 @@
 // code, searches that found nothing, the longest stretch with no act (from the owner's first message to the episode's
 // end), and the seat's model turns, tokens and cost.
 //
-//   SEAT_CONFIG_DIR=<signed-in Claude config dir> node tools/client-eval/errands.mjs run --battery tools/client-eval/eden-alone-v1.json \
+//   node tools/client-eval/errands.mjs run --battery tools/client-eval/eden-alone-v1.json \
 //     --seat sonnet --engine v2 --items alone --max-usd 1.5 --out .local/<fresh>
 //   node tools/client-eval/alone.mjs <out>          the counts as Markdown (and <out>/alone.json)
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';

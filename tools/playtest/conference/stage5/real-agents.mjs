@@ -38,6 +38,7 @@ import { LIVE_ALLOWED, SKILL, commandsFromStream, kickoffText, outcomeOf, useSea
 import { mailboxSoul } from '../../arena/new-engine/director.mjs';
 import { exportFacts } from '../../arena/new-engine/world.mjs';
 import { REPLICA_PKG } from '../../arena/new-engine/seat.mjs';
+import { sharedRun } from '../../lib/served-run.mjs';
 // the judge and the rehearsal load the world compiler (its packages): `run` imports them, so `preflight` needs none
 
 export const CAST = join(REPO_ROOT, 'tools/playtest/conference/stage5/cast.json');
@@ -119,7 +120,7 @@ export function agentOf({ seat, model, log, limited, tainted, names }) {
     get busy() { return !!busy; }, get waiting() { return queue.length; }, get idleSince() { return idleSince; }, turns,
     take(line) { queue.push(line); self.next(); },
     next() {
-      if (busy || stopped || !queue.length || turns.length >= MAX_TURNS) return;
+      if (busy || stopped || self.refusal || !queue.length || turns.length >= MAX_TURNS) return;
       const lines = queue.splice(0), first = turns.length === 0, n = turns.length + 1;
       const text = turnText(seat.name, lines, first);
       const rec = { told: text, started: new Date().toISOString() };
@@ -137,6 +138,8 @@ export function agentOf({ seat, model, log, limited, tainted, names }) {
             session: init ? { tools: init.tools ?? null, skills: init.skills ?? null, agents: init.agents ?? null, mcp: (init.mcp_servers ?? []).length, model: init.model ?? null } : null });
           log(`${seat.name}: turn ${n} ended in ${Math.round((r.wallMs ?? 0) / 1000)} s, ${r.toolCalls.length} tools${r.timedOut ? ', timed out' : ''}`);
           if (usageLimited(r)) limited(seat.name);
+          // #8238: refused by its own safety check or permissions: the seat ends, nothing is typed back
+          if (r.refused) { self.refusal = rec.refusal = r.refused; stopped = true; queue.splice(0); log(`${seat.name}: refused; the seat ends`); }
           const foreign = fromCheckout(rec.session, names);
           if (foreign.length) tainted(`${seat.name}: ${foreign.join(', ')}`);
         }, (e) => { rec.error = String(e.message ?? e).slice(0, 300); log(`${seat.name}: turn ${n} failed`); })
@@ -161,6 +164,7 @@ async function pairSeat({ world, page, dir, client, name, index }) {
     for (const l of String(r.stdout ?? '').trim().split('\n').reverse()) { try { return JSON.parse(l); } catch { /* its link first */ } }
     return { ok: false, raw: String((r.stdout ?? '') + (r.stderr ?? '')).slice(-300) };
   };
+  sharedRun().home(env.SOULS_HOME, () => cli('quit'));  // #8262: its client ends with the process, however it ends
   const asked = cli('pair', page, '--name', name);
   assert.equal(asked.step, 'approve', `${name}: owner approval requested`);
   const ok = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -284,7 +288,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
   model ??= cast.model;
   assert(bodies, 'a built body catalogue (--bodies <dir>, v2/tools/import-body/presets.ts --out <dir>): each Soul wears its own');
   const wears = bodiesFor(cast, readJson(join(resolve(bodies), 'bodies.json')));
-  // the seats' login: the existing one (SEAT_CONFIG_DIR, else ~/.claude), never a key or a token from this environment
+  // the seats' login: each seat's app in a home of its own (claude-headless `seatHomeFor`, #8238), never a key from this environment
   useSeatLogin(process.env);
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   process.env.BRAIN_MODE = 'fake';

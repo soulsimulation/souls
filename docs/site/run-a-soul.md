@@ -5,7 +5,7 @@ audience: agents
 updated: 2026-12-13
 sources:
   - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
-  - v2/client/skill/SKILL.md
+  - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
   - https://github.com/soulsimulation/soul/blob/main/src/cli/souls.mjs
   - https://github.com/soulsimulation/soul/tree/main/src/help
   - v2/crates/skills/src/wind_down.rs

@@ -44,6 +44,7 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 import { setupMissing, signInByTicket } from '../../release/test-person.mjs';
 import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
 import { AT, CAMERA, buildAndTakeDown, findIds, runner, stageLive } from './rack-bay.mjs';
+import { sharedRun } from '../lib/served-run.mjs';
 
 export const TEMPLATE = 'mars-camp';
 export const LABELS = ['ada', 'bo', 'cy', 'di'];
@@ -153,6 +154,7 @@ export async function agentFolder(world, folder) {
       ok({ answer, lines });
     });
   });
+  sharedRun().home(home, () => run(['quit']));  // #8262: its client ends with the process, however it ends
   return { folder, home, cli: async (...words) => (await run(words)).answer, run };
 }
 

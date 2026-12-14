@@ -3992,7 +3992,18 @@ pub fn may(
                 .iter()
                 .map(|e| names(*e).unwrap_or_else(|| show(*e)))
                 .collect();
-            let words = who_may::sentence(&who, seen.then_some(named.as_slice()));
+            // #8186: a vehicle's holder is also whoever sits in its drive slot ([`drives`]): named by that slot, so
+            // the way to hold it is plain (a sit there), never only "whoever holds it".
+            let drive = entry
+                .get("vehicle")
+                .and_then(|v| v.get("drive"))
+                .and_then(replica::rules::json::Value::str);
+            let words = match (&who, drive) {
+                (Who::Holder, Some(s)) => {
+                    format!("whoever sits in its {s}, where it is driven from, or has it in hand")
+                }
+                _ => who_may::sentence(&who, seen.then_some(named.as_slice())),
+            };
             refuse("not-permitted", format!("who may: {words}"))
         }
     }
