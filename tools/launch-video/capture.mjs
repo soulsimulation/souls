@@ -56,8 +56,9 @@ const PRESERVE = () => { const orig = HTMLCanvasElement.prototype.getContext; HT
 const SEEDED = () => { let a = 0x6992; Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 
 /** The page's address for a take: `?hour=` for the light, `?track=` for a planned camera (served by the capture),
- *  `?camera-log=1` for the page's log of every drawn frame (apps/web/src/camera/log.ts). */
-export function takeUrl(url, { hour = null, shot = false, cameraLog = false, probe = false } = {}) {
+ *  `?camera-log=1` for the page's log of every drawn frame (apps/web/src/camera/log.ts), and `?sound=1` for a take that
+ *  records the game's sound (#8133: the page keeps a dance floor's track silent under automation unless asked). */
+export function takeUrl(url, { hour = null, shot = false, cameraLog = false, probe = false, sound = false } = {}) {
   const u = new URL(url);
   // one drawing-buffer pixel per canvas pixel throughout: the page's adaptive resolution would shrink the picture of a
   // busy scene mid-take (the copy then held a smaller frame in one corner)
@@ -66,6 +67,7 @@ export function takeUrl(url, { hour = null, shot = false, cameraLog = false, pro
   if (shot) u.searchParams.set('track', '/__lv/shot.json');
   if (cameraLog) u.searchParams.set('camera-log', '1');
   if (probe) u.searchParams.set('renderStats', '1'); // the page's own GPU counters (RendererDiagnostics.ts), local pages only
+  if (sound) u.searchParams.set('sound', '1');
   return u.href;
 }
 
@@ -147,7 +149,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       // base64 text on the page's thread (as before) held up a frame every chunk, a few each second
       await page.route((u) => u.pathname === '/__lv/chunk', (r) => { const b = r.request().postDataBuffer(); if (b) pending = pending.then(() => new Promise((ok) => file.write(b, ok))); return r.fulfill({ status: 204 }); });
       if (shot) await page.route((u) => u.pathname === '/__lv/shot.json', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(shot) }));
-      await page.goto(takeUrl(url, { hour, shot: !!shot, cameraLog, probe }), { waitUntil: 'domcontentloaded' });
+      await page.goto(takeUrl(url, { hour, shot: !!shot, cameraLog, probe, sound: !step }), { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(worldArrived, null, { timeout: 180_000 });
       // a real gesture loads the page's sound (#6854) and unlocks it: a key, not a click on the canvas, which would select
       // whatever Soul stands there and draw its selection ring through the take
