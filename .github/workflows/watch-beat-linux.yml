@@ -1,0 +1,26 @@
+# The watch's beat on real systemd (#8104; v2/docs/runbook/alerts.md, "The beat"): v2/tools/ops/watch/beat-linux.sh on a
+# disposable GitHub-hosted machine, since it needs root and systemd 254 or later. A stand-in takes GitHub's place: it asks
+# for no run of watch.yml and sends no message. Manual, or on a pull request that changes the beat's script or units.
+name: watch-beat-linux
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - v2/tools/ops/watch/beat*
+      - v2/tools/ops/units/souls-watch-ask.*
+      - v2/tools/ops/units/souls-watch-hear.*
+      - .github/workflows/watch-beat-linux.yml
+permissions:
+  contents: read
+jobs:
+  beat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            v2/tools/ops
+            tools/lib
+      - run: sudo env PATH="$PATH" bash v2/tools/ops/watch/beat-linux.sh

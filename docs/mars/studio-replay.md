@@ -1,9 +1,10 @@
-# Studio replay
+# Standalone Mars studio replay
 
 The `/studio/<year>` page replays recorded takes, plays long builds as chapter sets, and directs the camera over a take.
 Code: `mars/viewer/app/studio/{take-panel.tsx, take-host.ts, take-checks.ts, chapter-set.ts, chapter-set.worker.ts,
-chapter-panel.tsx, direct-panel.tsx, direct-camera*.ts, camera-verify.ts}`, `app/engine-view/take-replay.ts`. Specs:
-`e2e/studio-take.spec.ts`, `studio-build.spec.ts`, `studio-direct*.spec.ts`, `camera-verify.spec.ts`.
+chapter-panel.tsx, direct-panel.tsx, direct-camera*.ts, camera-verify.ts}`, `app/engine-view/take-replay.ts`.
+The standalone studio browser suite was retired in #6402. For the Souls world page's live take path, see
+[Camera and page](../architecture/camera-and-page.md).
 
 ## Take picker (manifest-driven)
 

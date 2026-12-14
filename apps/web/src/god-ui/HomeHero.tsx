@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BASE } from '../base-path.ts';
 import { copyText } from '../clipboard.ts';
+import { countEvent } from '../visitor-counts.ts';
 
 /** The film: one muted loop on the CDN and the still it opens on (the loop's first frame). These two are the first
  *  13.6 s of the README's film, 960x540, 1.35 MB. To change the film, put the new files on the CDN and change these two
@@ -55,7 +56,7 @@ function HeroPrompt() {
   const prompt = agentPrompt(location.origin), [copied, setCopied] = useState(false), box = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(t); }, [copied]);
   const selectLine = () => { const s = getSelection(); if (box.current && s) s.selectAllChildren(box.current); };
-  const copy = () => { void copyText(prompt).then((ok) => { if (ok) setCopied(true); else selectLine(); }); };
+  const copy = () => { countEvent('agent line copied'); void copyText(prompt).then((ok) => { if (ok) setCopied(true); else selectLine(); }); };
   return (
     <div className="lh-hero-prompt" data-hero-prompt="1">
       <p ref={box} className="lh-hero-prompt-line" aria-label="Prompt for your agent">{prompt}</p>

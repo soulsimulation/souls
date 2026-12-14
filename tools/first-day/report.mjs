@@ -1,6 +1,8 @@
 // The tester's report: a pass/fail table, what was confusing (from the naive agent's transcript), and the findings,
 // each written as text ready to file as a task.
 import { relative } from 'node:path';
+import { countRecording, walkTable } from '../client-eval/walk-counts.mjs';
+import { EXPLORE, PLAYBOOK } from './script.mjs';
 
 const RANK = { blocker: 0, major: 1, minor: 2 };
 
@@ -44,6 +46,14 @@ export function confusingOf(turns) {
     worldRefusals: rows.flatMap((r) => r.worldRefusals.map((d) => `${r.step}: ${String(d.command).slice(0, 120)} -> ${d.said.slice(0, 200)}`)),
     retries: rows.flatMap((r) => r.repeats.map((c) => `${r.step}: ran again: ${String(c).slice(0, 160)}`)),
   };
+}
+
+const STEPS = new Map([...PLAYBOOK, ...EXPLORE].map((s) => [s.id, s]));
+/** The Soul path's intents, first tries and steps (#8121), from the walk's transcript: each thing the person asked is an
+ *  errand. What the agent did while it paired (S4, S6) counts as intents but is no errand; the World path has no Soul. */
+export function walkOf(transcript) {
+  const mine = transcript.filter((e) => e.path === 'soul');
+  return mine.length ? countRecording(mine, (id) => ({ asked: !!(STEPS.get(id)?.ask ?? STEPS.get(id)?.places), simple: !!STEPS.get(id)?.simple })) : null;
 }
 
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n+/g, ' ');
@@ -104,6 +114,7 @@ export function markdown(rep, { root }) {
     L.push('', `**${h}:** ${list.length ? '' : 'none'}`);
     for (const x of list) L.push(`- ${cell(x)}`);
   }
+  if (rep.walk) L.push('', '## Intents, first tries and steps', '', walkTable(rep.walk));
   L.push('', '## Findings', '');
   if (!rep.findings.length) L.push('None.');
   rep.findings.forEach((f, i) => {

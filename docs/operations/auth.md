@@ -37,9 +37,9 @@ PUBLIC_URL=<public origin>
 Without `--auth-env` the launcher uses dev auth. With Clerk, `POST /__sim/worlds` needs the creator's session token,
 dev tokens are refused, and the new world is owned by that account from birth.
 
-## Server checks
+## Session checks
 
-At start, `apps/server/src/auth.ts` refuses to run Clerk mode unless:
+The launcher's session check (`verify-session.mjs`, with `clerk-session.mjs`) refuses Clerk mode unless:
 
 - `ACCOUNT_AUTH_REQUIRED=1`;
 - `CLERK_ISSUER_URL` is an `https` origin and the publishable key is `pk_live_` and encodes that same host;
@@ -53,8 +53,8 @@ parties. An email address or provider subject sent by a caller is never enough o
 rights; there is no email-based admin role and no merging of accounts across providers.
 
 The launcher checks a creator's session in a child process per check (`creator-auth.mjs`), with the auth env file by
-path and the token on stdin. Since #2839 that child is `verify-session.mjs`, which runs the same checks and the same
-registry binding with the launcher's own code (`clerk-session.mjs`, nothing from `apps/server`). A JWKS it cannot
+path and the token on stdin. That child is `verify-session.mjs`, which runs the checks above and the registry binding
+with the launcher's own code (`clerk-session.mjs`). A JWKS it cannot
 fetch or read refuses every token. The old server's check and its switch file were removed in #6380.
 
 `AUTH_PROVIDER` also accepts `none` (no provider tokens) and `privy` (the earlier provider, kept for compatibility);

@@ -10,8 +10,8 @@
 //
 // Each row is one of:
 //   done      the world took it and ended it, or took it and it goes on (`ongoing`: a nap), then stopped
-//   refused   refused by a rule the world states: a code in RULES, with its reason
-//   defect    refused with no usable reason, a code not in RULES, an act offered to nobody, an argument the offer
+//   refused   refused by a rule the world states: a code in RULES, with its reason and a way out (`wayOut`, #8123)
+//   defect    refused with no usable reason or no way out, a code not in RULES, an act offered to nobody, an argument the offer
 //             cannot be given (`argDefect`), a hang, a walk that never arrives, a thing `find` cannot name, a kind
 //             with things but none the catalog can point to
 //
@@ -59,7 +59,30 @@ export const RULES = {
   'round-blocked': 'going round a held point, something is in the way: the nearest thing, with its id and distance, or the edge of the ground, with where the Soul stopped (#7569)',
   'no-place-to-stand': 'the world found at its start that no body can stand where the act walks to (a boat moored out on open water), so it is refused before any walk',
   'arg-missing': 'the act needs an argument its offer\'s usage names (`thing=<id>`), and the sweep had none to give',
+  'held-by-another': 'the thing is in another Soul\'s hand, with who and what to ask (`next: ask <them> to give it`)',
 };
+
+/** Codes whose stated reason is itself what to do (go round the thing named, board elsewhere): no `try` is needed. */
+const SAID_ENOUGH = new Set(['round-blocked', 'no-place-to-stand']);
+/** A refusal's `try` as words: the client gives a string (`plan 'wait 9s' 'act board:<id>'`) or {act} / {command}. */
+export const tryOf = (a) => { const t = a?.try ?? a?.receipt?.try; return t == null ? null : typeof t === 'string' ? t : t.act ?? t.command ?? null; };
+const formOf = (t) => (t ? String(t).replace(/^plan '/, '').split(/[: ']/)[0] : null);
+const IN_HAND = /^(take|pick_up|get|find)$/;
+/** #8123: a refusal is by a stated rule only when it says what is wrong AND names a way an agent can take: a `fix`, a
+ *  `try` that addresses what it refused (a thing to take for a hand rule, a wait for a ride away), or the next step in
+ *  its words. → null, or the defect's why */
+export function wayOut(code, said, { fix = null, tried = null } = {}) {
+  const words = typeof said === 'string' ? said : '', form = formOf(tried);
+  // words no agent reads (`need 0 (unlinked) {...}`, a body's short id `a2:0`) count only when a way is named anyway
+  const raw = /^need \d+ \(/.test(words) || /(^|[\s,])[0-9a-f]{2}:\d+\b/.test(words);
+  if (SAID_ENOUGH.has(code) || /\bnext: |ends it|try again/.test(words)) return null;
+  if (code === 'boarding-frame-away') return /wait/.test(String(tried ?? '')) ? null : 'no-way-named';
+  if (code === 'not_held' || code === 'not_holding_kind' || code === 'thing.none-selected' || (code === 'not-permitted' && /whoever holds it/.test(words))) return IN_HAND.test(form ?? '') ? null : 'hand-try-elsewhere';
+  if (code === 'out-of-reach') return /stand at/.test(words) ? null : 'reach-no-way';
+  // a state the act needs: a form that sets it (`fix`, or a `try` other than a take, which sets no state)
+  if (code === 'field_differs') return fix || (form && !IN_HAND.test(form)) ? null : raw ? 'raw-words' : 'state-no-way';
+  return (fix || form) && !raw ? null : raw ? 'raw-words' : 'no-way-named';
+}
 
 /** The kind's words, as an agent would say them: `eden:floor_lamp` → `floor lamp`. */
 export const kindWords = (kind) => String(kind).split(':').at(-1).replace(/[_-]+/g, ' ').trim();
@@ -75,16 +98,19 @@ export function judge(a, rules = RULES, { actor = null } = {}) {
   const code = local?.reason ?? a.code ?? refusal?.reason ?? a.refused ?? null;
   const said = local ? local.detail : a.detail ?? a.why ?? refusal?.detail ?? null;
   const detail = said == null || said === '' ? null : typeof said === 'string' ? said : JSON.stringify(said);
-  const fix = local?.fix?.form ? `fix: ${local.fix.form}` : a.try?.act ? `try: ${String(a.try.act).split(':')[0]}` : null;
+  const tried = tryOf(a);
+  const fix = local?.fix?.form ? `fix: ${local.fix.form}` : tried ? `try: ${tried.replace(/[0-9a-f]{32}-\d+/g, '<id>')}` : null;
   const reason = [detail, fix].filter(Boolean).join('; ').slice(0, 200);
   if (!code) return { result: 'defect', why: 'no-reason', reason: JSON.stringify(a).slice(0, 160) };
-  if (!detail) return { result: 'defect', why: 'no-usable-reason', code, reason };
+  // a detail of one bare word is the name of what is missing (`into`, `thing`), not a reason (#8123)
+  if (!detail || (typeof said === 'string' && !/\s/.test(said.trim()))) return { result: 'defect', why: 'no-usable-reason', code, reason };
   // refused for being what the act would make it (its own sleeper, say): the act should be taken or be a no-op
   if (actor && code === 'already_linked' && detail.startsWith(`${actor} (`)) return { result: 'defect', why: 'already-its-own', code, reason };
   // offered, but no Soul may ever do it (`who: nobody`, it happens on its own): an offer an agent cannot take
   if (/^who may: nobody/.test(detail)) return { result: 'defect', why: 'offered-to-nobody', code, reason };
-  if (Object.hasOwn(rules, code)) return { result: 'refused', code, reason };
-  return { result: 'defect', why: 'unruled-refusal', code, reason };
+  if (!Object.hasOwn(rules, code)) return { result: 'defect', why: 'unruled-refusal', code, reason };
+  const no = wayOut(code, said, { fix: local?.fix?.form ?? null, tried });
+  return no ? { result: 'defect', why: no, code, reason } : { result: 'refused', code, reason };
 }
 
 /** The last JSON line of a command's output, or null. */

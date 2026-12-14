@@ -33,12 +33,21 @@ fn field<'a>(row: &'a Json, name: &str) -> R<&'a str> {
 }
 
 pub(super) fn ownership<S: Store>(store: &S, row: &Json) -> R<Ownership> {
-    let name = field(row, "name")?;
+    ownership_of(&record(store, field(row, "name")?)?, row)
+}
+
+/// The name record of the world called `name`: its immutable identity.
+pub(super) fn record<S: Store>(store: &S, name: &str) -> R<NameRecord> {
     let bytes = store.get(&NameRecord::key(name))?.ok_or_else(|| Refusal {
         name: "handoff-authority-missing",
         detail: "the immutable world identity is missing".into(),
     })?;
-    let identity = NameRecord::read(&bytes.bytes)?;
+    NameRecord::read(&bytes.bytes)
+}
+
+/// [`ownership`] of `row` with its world's name record already in hand.
+pub(super) fn ownership_of(identity: &NameRecord, row: &Json) -> R<Ownership> {
+    let name = field(row, "name")?;
     if identity.name != name
         || field(row, "lineage")? != to_hex(&identity.lineage)
         || field(row, "zone")? != principal_text(identity.zone)

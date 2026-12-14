@@ -117,7 +117,7 @@ async function pairSeat({ world, page, dir, client, name, index, record }) {
   await seat.cli('start');
   for (let until = Date.now() + 60_000; Date.now() < until; await sleep(250)) {
     const s = await seat.cli('status');
-    if (s.connected && !s.syncing && s.body) { seat.body = s.body; return seat; }
+    if (s.connected && !s.syncing && s.body) { seat.body = s.body; seat.soul = s.soul; return seat; }
   }
   throw new Error(`${name}: the paired Soul did not arrive`);
 }
@@ -323,6 +323,20 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
             if (row.floor === t.floor || Date.now() > until) break;
           }
           assert.equal(row.floor, t.floor, `after ${t.person}'s turn, ${observer.name} reads who has the floor`);
+        }
+        // #8132: what the thing says after the turn, read by the observer's own `inspect`: its fields (`state`), and
+        // who holds each named link (`linked`, people by name: a link from a Soul ends at that Soul, `s_<id>` in status)
+        if (t.inspect) {
+          const soulOf = (name) => String(at(name).soul ?? '').replace(/^s_/, '');
+          const holds = (seen) => Object.entries(t.inspect.state ?? {}).every(([f, v]) => seen?.state?.[f] === v)
+            && Object.entries(t.inspect.linked ?? {}).every(([l, names]) => JSON.stringify((seen?.linked?.[l] ?? []).map((e) => e.id)) === JSON.stringify(names.map(soulOf)));
+          let seen = null;
+          for (const until = Date.now() + 5000; ; await sleep(250)) {
+            seen = await observer.cli('inspect', id);
+            if (holds(seen) || Date.now() > until) break;
+          }
+          row.inspect = { state: seen?.state ?? null, linked: seen?.linked ?? null };
+          assert(holds(seen), `after ${t.person}'s turn, ${observer.name}'s inspect reads ${JSON.stringify(t.inspect)}: ${JSON.stringify(row.inspect)}`);
         }
         report.turns.push(row); save();
         log(`${t.person}: ${t.silent ? 'stops answering' : t.back ? 'answers again' : t.words.join(' ')}${t.floor ? ` -> floor: ${row.floor}` : ''}`);

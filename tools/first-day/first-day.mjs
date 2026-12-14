@@ -15,7 +15,7 @@
 //
 //   node tools/first-day/first-day.mjs --local [--repo <checkout>] [--template worlds/templates/eden-2026.json]
 //   node tools/first-day/first-day.mjs --local --attach <world page url> --directory <directory url> [--world-home <url>]
-//   node tools/first-day/first-day.mjs --site https://soul.game --profile <signed-in browser profile folder>
+//   node tools/first-day/first-day.mjs --site https://soul.game   (in GitHub: .github/workflows/first-day.yml)
 //     [--headed] [--settle <s>] [--model <agent model>] [--judge-model <model>] [--explore all | E1,E3] [--auto] [--no-world | --world-only] [--out <dir>]
 //
 // --world-only (with --local only) walks the World path alone: one stack (the create stack), no Watch or Soul path, for
@@ -25,22 +25,28 @@
 //
 // --local starts the prod-like stack (tools/playtest/arena/new-engine/old-page.mjs, from --repo's checkout, which must
 // be built) and approves as the local test person (the page's dev sign-in name). Its World path runs on a second stack
-// (`--create`: a home page whose New world makes worlds; it has no Eden), started beside the first. --site approves through an owner's
-// already signed-in browser profile; it never types a credential, and stops when that profile is not signed in.
+// (`--create`: a home page whose New world makes worlds; it has no Eden), started beside the first. --site signs the
+// marked test person in with a one-time ticket (tools/release/test-person.mjs, as the release look does: #8027), so it
+// runs where CLERK_SECRET_KEY and SIM_FIRST_DAY_USER are, GitHub's production environment; it never asks a person to
+// sign in and keeps no signed-in profile. At the end it retires the test person's Souls named as the walk's, and
+// archives every world it made.
 // Everything goes to .local/first-day/<UTC stamp>/ (report.md, report.json, shots/, video/, agent/).
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
+import { readJsonl } from '../playtest/lib/jsonl.mjs';
 import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { openBrowser, watchConsole, pageState, waitLive, shot, openTimed, readCard, approveCard, thingIds, godConnected } from './page.mjs';
+import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, openGod } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
-import { stepPassed, findingsOf, confusingOf, markdown } from './report.mjs';
-import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf } from './script.mjs';
+import { stepPassed, findingsOf, confusingOf, markdown, walkOf } from './report.mjs';
+import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf, farPlace } from './script.mjs';
+import { LIMITS as LOOK_LIMITS } from '../release/look.mjs';
 import { ownWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
+import { setupMissing, signInByTicket, accountPost, retireNamed } from '../release/test-person.mjs';
 
 /** Why the World path is skipped (#7072), or null when it runs or was not asked for (`world` false, --no-world). A
  *  failed Soul path is no reason: the World path has its own stack and agent. A stopped run (`aborted`) and no home
@@ -54,8 +60,26 @@ export function worldSkipped({ world = true, aborted = null, home = null } = {})
 
 /** What a stopped run must still stop: the agent's session and daemon, and the stack (SIGINT, SIGTERM). */
 const CLEANUP = new Set();
+/** #8195: a step of a run's end (retire the walk's Souls, archive the worlds it made) runs once, and every caller (the
+ *  run's end, the finally that then closes the browser, a signal) waits for that one run; `onError` answers its failure
+ *  once. A step that cleared itself as it began let a second caller return at once, and the finally closed the page
+ *  the archive was using (12 and 13 Dec: three walks in a row left their world running). */
+export function endStep(fn, onError) {
+  let run = null;
+  return () => (run ??= Promise.resolve().then(fn).catch(onError));
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const def = (id) => ({ ...PLAYBOOK.find((s) => s.id === id) });
+/** #8054: how long a world page may take to say Live before a step that looks at it is judged: the release look's own
+ *  bound (a runner's GPU took 16.8 s for Eden). A step's `limitSec` stays its target, a minor check; its still is taken
+ *  once Live, never of the loading screen, and a page never Live is not shown to the judge. */
+export const LIVE_BOUND_SEC = LOOK_LIMITS.world;
+/** The checks of a step whose still needs the world Live: `liveSec` (null: never Live within LIVE_BOUND_SEC). */
+export function liveChecks(s, liveSec, severity = 'blocker') {
+  if (liveSec == null) s.judged = false;   // the loading screen is not judged by eye
+  return [{ check: 'live', ok: liveSec != null, detail: liveSec != null ? `Live in ${liveSec.toFixed(1)} s` : `not Live in ${LIVE_BOUND_SEC} s`, severity },
+    ...(liveSec != null && s.limitSec ? [{ check: 'live-in-time', ok: liveSec <= s.limitSec, detail: `Live in ${liveSec.toFixed(1)} s (target ${s.limitSec} s)`, severity: 'minor' }] : [])];
+}
 
 /** Starts the local stack from `repo` → {page, directory, stop}. `create`: the stack whose home page's New world makes
  *  worlds on the new engine (old-page.mjs --create); it has no Eden, so a local run starts one of each. */
@@ -128,17 +152,19 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
 
     // W2 God mode's line, pasted into a fresh naive agent; its pairing card approved on the page
     s = def('W2'); s.judged = false;
-    await wp.locator('[data-god-open]').first().click({ timeout: 10_000 }).then(() => click('God mode')).catch(() => {});
+    // #8204: a new world's page opens with God Mode open already; the button is clicked (and counted) only when it is closed
+    if ((await openGod(wp, { timeout: 10_000 })).clicked) click('God mode');
     const line = await wp.locator('[data-connect-line]').first().getAttribute('data-connect-line', { timeout: 15_000 }).catch(() => null);
     if (!line) { s.checks = [{ check: 'god-line', ok: false, detail: 'God mode showed no line to give an agent', severity: 'major' }]; s.shots = [await capture(wp, 'W2', 'after')]; steps.push(s); return skip('W3', 'no God line'); }
     await wp.locator('[data-connect-copy]').first().click({ timeout: 2000 }).then(() => click('Copy')).catch(() => {});
     const agent = naiveAgent('world');
     const paste = Date.now();
-    let watching = true;
+    let watching = true, placed = [];
+    const fresh = async () => (await thingIds(wp)).filter((id) => !before.has(id));
     const watch = (async () => {
       for (; watching && Date.now() - paste < PLACED_WAIT_SEC * 1000; await sleep(1000)) {
         if (path.tConnected == null && await godConnected(wp)) path.tConnected = Math.round((Date.now() - paste) / 100) / 10;
-        if (path.tPlaced == null && (await thingIds(wp)).some((id) => !before.has(id))) path.tPlaced = Math.round((Date.now() - paste) / 100) / 10;
+        if (path.tPlaced == null && (placed = await fresh()).length) path.tPlaced = Math.round((Date.now() - paste) / 100) / 10;
         // connected, W3 asks for the first build at once (#6679: waiting out the 300 s here asked it 5 min late)
         if (path.tConnected != null) break;
       }
@@ -170,7 +196,7 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
       const running = agent.turn('W3', WORLD_FIRST_BUILD, { maxSec: PLACED_WAIT_SEC }).finally(() => { answered = true; });
       // after the agent's reply, the page is given a few seconds to show what it placed
       for (let after = null; Date.now() - asked < PLACED_WAIT_SEC * 1000 && (after == null || Date.now() - after < 10_000); await sleep(500)) {
-        if ((await thingIds(wp)).some((id) => !before.has(id))) { path.tPlaced = Math.round((Date.now() - paste) / 100) / 10; break; }
+        if ((placed = await fresh()).length) { path.tPlaced = Math.round((Date.now() - paste) / 100) / 10; break; }
         if (answered && after == null) after = Date.now();
       }
       built = Date.now();
@@ -178,6 +204,17 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     }
     path.tBuilt = path.tPlaced != null && path.tAsked != null ? Math.round((path.tPlaced - path.tAsked) * 10) / 10 : null;
     s.seconds = path.tBuilt ?? path.tPlaced ?? `>${PLACED_WAIT_SEC}`;
+    // #8054: the eye is shown the placed thing, not a busy scene: the page's own fly to a fresh build ends first, then
+    // the camera goes to the new things (what came with the first in a few seconds counts with it)
+    if (path.tPlaced != null) {
+      await sleep(3000);
+      placed = [...new Set([...placed, ...await fresh()])];
+      const on = await cameraOnThings(wp, placed);
+      path.placedIds = placed.slice(0, 20); path.placedAt = on?.at?.map((v) => Math.round(v * 10) / 10) ?? null;
+      s.notes = [on?.moved ? `the camera was put on the ${placed.length} new thing(s) at ${path.placedAt.join(', ')}` : `the camera could not be put on the new thing(s)${on ? '' : ': no place on the page'}`];
+      await sleep(1500);
+      if (on?.moved) s.expect = `${s.expect} The camera looks at the new thing, in the middle of the picture.`;
+    }
     s.shots = [await capture(wp, 'W3', 'after')];
     s.checks = [{ check: 'placed', ok: path.tPlaced != null, detail: path.tPlaced == null ? (path.tConnected == null ? 'the agent never connected, so it was asked for nothing' : `nothing new in ${PLACED_WAIT_SEC} s after "${WORLD_FIRST_BUILD}"`)
       : path.tBuilt != null ? `a new thing ${path.tBuilt} s after "${WORLD_FIRST_BUILD}" (${path.tPlaced} s after the paste)` : `a new thing ${path.tPlaced} s after the paste, unasked`, severity: 'major' }];
@@ -197,7 +234,7 @@ export async function firstDay(opts) {
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
   const rep = { target: target.site ? target.site : 'local', stamp: opts.stamp, mode, startedAt: new Date().toISOString(), build: opts.build ?? null, steps: [], turns: [], findings: [], videos: [], paths: {}, agent: { transcript: join(agentOut, 'transcript.jsonl') } };
   const steps = rep.steps;
-  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null;
+  let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null, retireAtEnd = null, pairCode = null, accountLabel = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, hideSignIn(JSON.stringify(e)) + '\n');
   const agents = [];
   // A naive agent of the person's, one per path: its own home (so `~/souls` is the walk's, never the tester's), its folder
@@ -250,7 +287,12 @@ export async function firstDay(opts) {
       bytesBeforeFirstAct: readBytes(t.fetches.filter((f) => f.beforeFirstAct)), fetches: t.fetches,
     };
   };
-  const capture = async (page, id, tag) => shot(page, join(shots, `${id}-${tag}.png`));
+  // the judge reads every still (shots/); only those that show no signed-in account leave a run (public/, #8027)
+  const capture = async (page, id, tag) => {
+    const file = await shot(page, join(shots, `${id}-${tag}.png`));
+    if (target.site) await publicShot(page, join(out, 'public', `${id}-${tag}.png`));
+    return file;
+  };
 
   try {
     // the world and the person's browser
@@ -262,10 +304,30 @@ export async function firstDay(opts) {
       if (world) { worldStack = startStack({ repo, template: opts.template, dir: join(out, 'stack-world'), log, create: true }); worldStack.then((x) => CLEANUP.add(x.stop), () => {}); }
       if (soulPath) { stack = await startStack({ repo, template: opts.template, dir: join(out, 'stack'), log }); CLEANUP.add(stack.stop); worldPage = stack.page; directory = stack.directory; }
     }
-    browser = await openBrowser({ out, headed, profile: target.profile ?? null });
-    if (!soulPath) { await walkWorld(); return finish(); }
+    browser = await openBrowser({ out, headed });
+    if (!soulPath) { await walkWorld(); return await finish(); }
     const page = await browser.context.newPage(), con = watchConsole(page);
     const home = target.site ? new URL('/', target.site).href : new URL('/', worldPage).href;
+    // the site's test person is signed in by ticket (#8027) before anything else, in this browser's context: every page
+    // of it is the test person's; the signed-out look is a separate fresh browser
+    if (target.site) {
+      // on a world's page, as the release look signs in (its Sign in loads the provider's script, #2516)
+      const why = await signInByTicket(page, new URL('/w/eden/', home).href, { env: opts.env ?? process.env });
+      if (why) { rep.aborted = `the test person could not be signed in by ticket: ${why}`; return await finish(); }
+      // the account's own name is cut from every report line, as the sign-in token is (an agent or the judge can say it)
+      accountLabel = (await page.evaluate(accountShown).catch(() => null))?.label ?? null;
+      retireAtEnd = endStep(async () => {
+        const pg = await browser.context.newPage();
+        try {
+          await pg.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+          await pg.waitForFunction(() => !!window.Clerk?.loaded, null, { timeout: 30_000 }).catch(() => {});
+          rep.retired = await retireNamed((path, body) => accountPost(pg, path, body), SOUL_NAME, { code: pairCode });
+          log(`retired the walk's Souls: ${rep.retired.result} ${rep.retired.note}`);
+          if (rep.retired.result !== 'pass') rep.aborted ??= `a Soul of the walk's is still on the test person's account: ${rep.retired.note}`;
+        } finally { await pg.close().catch(() => {}); }
+      }, (e) => { rep.aborted ??= `the walk's Souls could not be retired: ${e.message}`; log(rep.aborted); });
+      CLEANUP.add(retireNow);   // a stopped run (a signal) retires them too
+    }
     // memory M1 (#5481): on the live site, every world the run's account makes is archived at the end, also when the run
     // stops half way (a signal runs CLEANUP); a world left running holds about 1.9 GB for ever (fd-god-a, 27 Nov)
     if (target.site) {
@@ -274,13 +336,12 @@ export async function firstDay(opts) {
       // signed out, the account can make no world (the run stops at its sign-in check below)
       const before = await ownWorlds(keeper).catch((e) => { log(`worlds before the run: ${e.message}`); return null; });
       if (before) {
-        archiveMade = async () => {
-          CLEANUP.delete(archiveMade); archiveMade = null;
+        archiveMade = endStep(async () => {
           await keeper.goto(home, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
           rep.archived = await archiveMadeSince(keeper, before);
           if (rep.archived.length) log(`archived the worlds this run made: ${JSON.stringify(rep.archived)}`);
           if (!allArchived(rep.archived)) { rep.aborted ??= 'a world this run made is still running'; log(rep.aborted); }
-        };
+        }, (e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; log(rep.aborted); });
         CLEANUP.add(archiveMade);
       }
     }
@@ -311,12 +372,12 @@ export async function firstDay(opts) {
     else await outPage.goto(worldPage ?? home);
     if (!worldPage) worldPage = outPage.url().replace(/#.*$/, '');
     if (worldLink && target.attach && !outPage.url().startsWith(worldPage.replace(/\/$/, ''))) s.notes = [`the home page's first world link went to ${outPage.url()}, not the world under test`];
-    const liveSec = await waitLive(outPage, s.limitSec);
+    const liveSec = await waitLive(outPage, LIVE_BOUND_SEC);
     await sleep(3000);
-    s.seconds = liveSec ?? `>${s.limitSec}`;
+    s.seconds = liveSec ?? `>${LIVE_BOUND_SEC}`;
     s.shots = [await capture(outPage, 'S2', 'after')];
     st = await pageState(outPage);
-    s.checks = [...checkStep(s, { after: st, consoleErrors: outCon.since(n) }), { check: 'live', ok: liveSec != null, detail: liveSec != null ? `Live in ${liveSec.toFixed(1)} s` : `the pill says "${st.live}"`, severity: 'blocker' },
+    s.checks = [...checkStep(s, { after: st, consoleErrors: outCon.since(n) }), ...liveChecks(s, liveSec),
       { check: 'souls-in-world', ok: st.souls.length > 0, detail: `${st.souls.length} Souls in the page's picture`, severity: 'major' }];
     s.consoleErrors = outCon.since(n); steps.push(s);
     worldPage = outPage.url().replace(/#.*$/, '');
@@ -329,6 +390,7 @@ export async function firstDay(opts) {
     if (hasButton) await newSoul.click().catch(() => {});
     await sleep(1500);
     s.shots = [await capture(outPage, 'S3a', 'after')];
+    if (liveSec == null) { s.judged = false; s.notes = ['the world was never Live, so the still is not judged by eye']; }
     const outText = await outPage.locator('section.bring-agent, [role=dialog]').first().innerText({ timeout: 3000 }).catch(() => '');
     s.checks = [{ check: 'new-soul-button', ok: hasButton, detail: hasButton ? 'visible' : 'no New Soul button', severity: 'blocker' },
       { check: 'no-dead-end', ok: /sign in|instructions\.md|prompt/i.test(outText), detail: outText ? outText.slice(0, 200) : 'nothing opened', severity: 'major' }];
@@ -338,14 +400,14 @@ export async function firstDay(opts) {
     if (outBrowser) {
       rep.videos.push(await outPage.video()?.path()); await outBrowser.close();
       // the signed-in person's own page, on the same world
-      await page.goto(worldPage).catch(() => {}); await waitLive(page, 20); await sleep(3000);
+      await page.goto(worldPage).catch(() => {}); await waitLive(page, LIVE_BOUND_SEC); await sleep(3000);
     }
     st = await pageState(page);
     const baseline = new Set(st.souls.map((x) => x.id));
 
-    // sign in: locally the page's dev sign-in as the test person; on the site the profile must be signed in already
+    // sign in: locally the page's dev sign-in as the test person; on the site the ticket signed it in above
     if (!st.signedIn) {
-      if (target.site) { rep.aborted = `the browser profile is not signed in to ${target.site}: sign the test person in to that profile once, then run again`; return finish(); }
+      if (target.site) { rep.aborted = `the ticket's sign-in did not hold on ${target.site}'s world page`; return await finish(); }
       page.once('dialog', (d) => d.accept(TEST_PERSON).catch(() => {}));
       await page.locator('button.account-sign-in').first().click({ timeout: 5000 }).catch(() => {});
       await page.waitForSelector('summary.account-avatar', { timeout: 15_000 }).catch(() => {});
@@ -370,7 +432,7 @@ export async function firstDay(opts) {
     s.consoleErrors = con.since(n); steps.push(s);
     s.prompt = prompt;
     await page.locator('button.bring-agent-close').click({ timeout: 1000 }).catch(() => {});
-    if (!prompt) { rep.aborted = 'the page gave no prompt to give the agent'; return finish(); }
+    if (!prompt) { rep.aborted = 'the page gave no prompt to give the agent'; return await finish(); }
 
     // S4 the naive agent, from the prompt alone; from the paste the person watches the open page for the card (S5) and
     // the Soul's clocks run (tCard, tVisible, tMoving, tActing)
@@ -400,8 +462,9 @@ export async function firstDay(opts) {
       approve: async (c) => { cardShot ??= await capture(page, 'S5', 'card'); const by = await approveCard(page, c); if (by) click(soulClicks, 'Approve'); return by; },
       onReply: (reply) => { if (reply.addRule) agent.settings = personRule(reply.rule); },
     });
-    if (contaminated) { watching = false; closeSoul = null; rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return finish(); }
+    if (contaminated) { watching = false; closeSoul = null; rep.aborted = `the naive agent's session was contaminated: ${contaminated.join('; ')}`; s.ok = false; s.seen = rep.aborted; steps.push(s); return await finish(); }
     const pairing = p.pairing ?? (p.card ? { code: p.card.code, link: null, from: 'page' } : null);
+    pairCode = pairing?.code ?? null;
     const typed = p.typed;   // the pairing adds "I approved it." when the agent's turn ends waiting for the person
     // the Soul path's numbers, once its clocks have stopped (A4: before the scripted asks)
     closeSoul = async () => {
@@ -424,7 +487,7 @@ export async function firstDay(opts) {
     s.shots = [await capture(page, 'S4', 'after')];
     steps.push(s);
     // no Soul to follow: the World path still runs (#7072), on its own stack with its own agent
-    if (!s.ok) { await closeSoul?.(); await walkWorld(); return finish(); }
+    if (!s.ok) { await closeSoul?.(); await walkWorld(); return await finish(); }
 
     // S5 the approval card on the open page
     s = def('S5');
@@ -494,14 +557,14 @@ export async function firstDay(opts) {
       const p3 = await browser.context.newPage(), c3 = watchConsole(p3);
       t0 = Date.now();
       await p3.goto(`${worldPage}#soul/${encodeURIComponent(soul.id)}`).catch(() => {});
-      await waitLive(p3, 20);
+      const live3 = await waitLive(p3, LIVE_BOUND_SEC), t1 = Date.now();
       let on = null;
-      for (; Date.now() - t0 < s.limitSec * 1000 + 20_000; await sleep(1000)) { const x = await pageState(p3); if (arrivalChecks(x, soul).find((c) => c.check === 'camera-on-soul')?.ok) { on = x; break; } }
+      for (; live3 != null && Date.now() - t1 < s.limitSec * 1000 + 5000; await sleep(1000)) { const x = await pageState(p3); if (arrivalChecks(x, soul).find((c) => c.check === 'camera-on-soul')?.ok) { on = x; break; } }
       s.seconds = on ? Math.round((Date.now() - t0) / 100) / 10 : `>${s.limitSec}`;
       await sleep(5000);   // the arrival light fades before the person looks
       s.shots = [await capture(p3, 'S6b', 'after')];
       const x3 = on ?? await pageState(p3);
-      s.checks = [arrivalChecks(x3, soul).find((c) => c.check === 'camera-on-soul'), { check: 'card-open', ok: x3.card?.name === soul.name, detail: x3.card ? `card: ${x3.card.name}` : 'no card', severity: 'major' }];
+      s.checks = [...liveChecks(s, live3, 'major'), arrivalChecks(x3, soul).find((c) => c.check === 'camera-on-soul'), { check: 'card-open', ok: x3.card?.name === soul.name, detail: x3.card ? `card: ${x3.card.name}` : 'no card', severity: 'major' }];
       s.consoleErrors = c3.errors.slice(); steps.push(s);
       rep.videos.push(await p3.video()?.path());
       await p3.close();
@@ -547,6 +610,8 @@ export async function firstDay(opts) {
         if (wait == null) sd.notes.push(`before this ask the page still showed the previous one playing after ${waitBefore} s more`);
         else if (wait > 5) sd.notes.push(`the page took ${Math.round(wait)} s more to finish showing the previous ask`);
         const before = await pageState(page);
+        // S7a asks for the named place farther from where the Soul stands (#8054)
+        if (d.places) { d = farPlace(d, mine(before, soul)?.p); Object.assign(sd, { title: d.title, ask: d.ask, expect: d.expect, near: d.near }); delete sd.places; }
         sd.shots.push(await capture(page, d.id, 'before'));
         const t = Date.now();
         const running = agent.turn(d.id, d.ask, { maxSec: 300 });
@@ -622,7 +687,7 @@ export async function firstDay(opts) {
     rep.videos.push(await page.video()?.path());
 
     await walkWorld();
-    return finish();
+    return await finish();
 
     async function walkWorld() {
       const worldHome = target.site ? home : target.worldHome ?? (worldStack ? await worldStack.then((x) => x.page, (e) => { log(`the World path's stack: ${e.message.slice(0, 300)}`); return null; }) : null);
@@ -637,18 +702,22 @@ export async function firstDay(opts) {
       // the walk's home and the `~/souls` its client made go with it; the transcripts and the hand's logs are in `out`
       try { rmSync(a.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`the walk's home stays: ${e.message}`); }
     }
+    await retireNow();
     await archiveNow();
     await browser?.close().catch(() => {});
     await stack?.stop();
     await (await worldStack?.catch(() => null))?.stop();
   }
 
-  async function archiveNow() {
-    await archiveMade?.().catch((e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; log(rep.aborted); });
-  }
+  // the test person's Souls of the walk are retired once its agents have stopped (as the release look retires its own)
+  async function retireNow() { await retireAtEnd?.(); }
+
+  async function archiveNow() { await archiveMade?.(); }
 
   async function finish() {
     await closeSoul?.().catch((e) => log(`the Soul path's numbers: ${e.message}`));
+    for (const a of agents) stopAgentProcesses(a.home);   // a Soul is retired only once its client has stopped
+    await retireNow();
     await archiveNow();
     // a run that stopped before the World path names it skipped, with why (#7072), never a bare "-"
     if (world && !rep.paths.world) rep.paths.world = { skipped: worldSkipped({ world, aborted: rep.aborted ?? 'the run ended early' }) };
@@ -664,9 +733,11 @@ export async function firstDay(opts) {
     const repro = (x) => `${x.ask ? `Pair a fresh agent from Eden's New Soul prompt, then tell it "${x.ask}" and watch the Soul on the page.` : `Walk the first day to step ${x.id} (${x.title}) on a fresh Eden.`} Rerun: node tools/first-day/first-day.mjs --local${x.id.startsWith('E') ? ` --explore ${x.id}` : ''}`;
     rep.findings = findingsOf(steps, { repro });
     rep.confusing = confusingOf(rep.turns);
+    rep.walk = walkOf(readJsonl(rep.agent.transcript));
     try { rep.videos = readdirSync(join(out, 'video')).map((f) => join(out, 'video', f)); } catch { rep.videos = []; }
-    writeFileSync(join(out, 'report.json'), hideSignIn(JSON.stringify(rep, null, 1)));
-    writeFileSync(join(out, 'report.md'), hideSignIn(markdown(rep, { root: out })));
+    const cut = (text) => (accountLabel && accountLabel.length >= 3 ? hideSignIn(text).split(accountLabel).join('[the test person]') : hideSignIn(text));
+    writeFileSync(join(out, 'report.json'), cut(JSON.stringify(rep, null, 1)));
+    writeFileSync(join(out, 'report.md'), cut(markdown(rep, { root: out })));
     log(`report: ${join(out, 'report.md')}`);
     return rep;
   }
@@ -680,9 +751,9 @@ if (isMain(import.meta.url)) {
   const pick = opt('explore');
   const explore = has('no-explore') || !pick ? [] : pick === 'all' ? EXPLORE : EXPLORE.filter((e) => pick.split(',').includes(e.id));
   const repo = resolve(opt('repo', REPO_ROOT));
-  const target = has('site') ? { site: opt('site'), profile: opt('profile') } : { attach: opt('attach'), directory: opt('directory'), worldHome: opt('world-home') };
+  const target = has('site') ? { site: opt('site') } : { attach: opt('attach'), directory: opt('directory'), worldHome: opt('world-home') };
   if (has('world-only') && !has('local')) { console.error('first-day: --world-only is for --local (one local world instead of two)'); process.exit(2); }
-  if (target.site && !target.profile) { console.error('first-day: --site needs --profile <an owner\'s signed-in browser profile folder>'); process.exit(2); }
+  if (target.site && setupMissing().length) { console.error(`first-day: --site signs the test person in by ticket and needs ${setupMissing().join(' and ')}: it runs in GitHub (gh workflow run first-day.yml --ref main), where the key is`); process.exit(2); }
   if (target.attach && !target.directory) { console.error('first-day: --attach needs --directory <url> (to approve as the local test person)'); process.exit(2); }
   let build = null;
   try { build = (await import('node:child_process')).execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }

@@ -273,7 +273,8 @@ where it stepped off.
     `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them (4 left out when none). The kind is
     split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its
     creator (`edit.not-the-creator`), checks the rest off the clock thread and answers each batch once (rule 8): a
-    receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed. Code:
+    receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed (a
+    thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). Code:
     `replica::edit::wire`. This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
@@ -283,7 +284,7 @@ where it stepped off.
     judges it off the clock thread (E4's `sim::setdown` and G2's rule, on the edit checker's thread), then commits it
     at a tick with lookups only (still in the same hand, its new parent still there, the bodies judged by the kept
     guard) as one transfer under the intent: one receipt, or a refusal by name (`not-held`, `setdown.no-room`,
-    `edit.would-bury`, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
+    `edit.would-bury`, `edit.overlaps-thing` where it would rest inside another thing's solid, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
     that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
     `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
     near, the refusal says to move and try again, or to set it down on a surface. Code: `worldd::setdown`; the

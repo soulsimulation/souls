@@ -539,10 +539,10 @@ impl Row {
         }
     }
 
-    /// Waits (at most 20 s) until the row's `F_BRACED` names `frames`.
+    /// Waits (at most 20 s of the world's time) until the row's `F_BRACED` names `frames`.
     fn until_braced(&self, frames: &[&str]) {
         let want: BTreeSet<u64> = frames.iter().map(|f| self.plan.number(f)).collect();
-        let end = Instant::now() + Duration::from_secs(20);
+        let t0 = world_tick(&self.w);
         loop {
             let b = self.braced();
             if want.is_subset(&b) {
@@ -552,7 +552,10 @@ impl Row {
                 );
                 return;
             }
-            assert!(Instant::now() < end, "{frames:?} never braced: {b:?}");
+            assert!(
+                world_since(&self.w, t0) < Duration::from_secs(20),
+                "{frames:?} never braced: {b:?}"
+            );
             pass(&self.w, Duration::from_millis(200));
         }
     }
@@ -615,9 +618,9 @@ impl Row {
         ]);
         let got = self.hands[lifter].act("part:raise", crew, into);
         self.ok(&got, &format!("{place} raised"));
-        let t0 = Instant::now();
+        let t0 = world_tick(&self.w);
         while self.holds(crew).is_none_or(|h| h.phase != HELD) {
-            if t0.elapsed() > Duration::from_secs(60) {
+            if world_since(&self.w, t0) > Duration::from_secs(60) {
                 self.says();
                 panic!("{place} never held: {:?}", where_is(&self.w, frame));
             }
@@ -1319,11 +1322,11 @@ fn deck_beam_raised(tag: &str) -> (Row, Id, Id) {
     (r, crew, beam)
 }
 
-/// Runs the row's world on until crew `crew`'s contacts say `until`, at most 60 s of the test's time.
+/// Runs the row's world on until crew `crew`'s contacts say `until`, at most 60 s of the world's time.
 fn run_until(r: &Row, crew: Id, until: impl Fn(&Holds) -> bool, what: &str) {
-    let t0 = Instant::now();
+    let t0 = world_tick(&r.w);
     while r.holds(crew).is_none_or(|h| !until(&h)) {
-        if t0.elapsed() > Duration::from_secs(60) {
+        if world_since(&r.w, t0) > Duration::from_secs(60) {
             r.says();
             panic!("{what}: {:?}", r.holds(crew));
         }
@@ -1363,8 +1366,8 @@ fn a_deck_beam_is_raised_by_two_and_held_once_their_hands_are_there() {
 
 /// #7757: a leave while the deck beam's crew's hands are still sliding on to the standing hold ends that slide: the
 /// leave's own contacts stand, never overwritten by the slide's (no more said in its phase), and no later contacts name
-/// #7757: a holder leaving while the crew's hands slide on to their hold. A leave is refused while the part turns
-/// (`raise.under-way`) and taken once it stands, inside the slide: the leaver's contacts go and the one left slides on
+/// #7757: a holder leaving while the crew's hands slide on to their hold. A leave asked while the part turns is kept
+/// (the fifth order) and taken once it stands, inside the slide: the leaver's contacts go and the one left slides on
 /// to its hold; with every holder gone the slide ends and nothing is held. No contact said after names a leaver.
 #[test]
 fn a_leave_while_the_hands_settle_ends_the_slide() {
@@ -1375,24 +1378,13 @@ fn a_leave_while_the_hands_settle_ends_the_slide() {
             "deck-beam-leave"
         });
         run_until(&r, crew, |h| h.phase == RAISE, "the raise never began");
-        // Ask to leave each tick until the part stands: the first leave taken lands inside the 1 s slide.
-        let t0 = Instant::now();
-        let before = loop {
-            let before = logged(&r.w).len();
-            let got = r.hands[1].act("activity:leave", crew, BTreeMap::new());
-            if got.kind == 1 {
-                break before;
-            }
-            assert_eq!(
-                got.reason, "raise.under-way",
-                "a leave mid-raise waits: {got:?}"
-            );
-            assert!(
-                t0.elapsed() < Duration::from_secs(60),
-                "the part never stood"
-            );
-            pass(&r.w, Duration::from_millis(50));
-        };
+        // Asked mid-raise, the leave is kept and taken once the part stands: it lands inside the 1 s slide.
+        let before = logged(&r.w).len();
+        let got = r.hands[1].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(
+            got.kind, 1,
+            "a leave mid-raise is taken once it stands: {got:?}"
+        );
         let at = r.holds(crew).expect("contacts at the leave");
         assert_eq!(at.phase, RAISE, "the leave lands inside the slide: {at:?}");
         let mut gone = vec![body_of(&r.w, r.w.souls[1])];

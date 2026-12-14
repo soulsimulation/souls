@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { madeSince, archiveWorld, archiveMadeSince, allArchived, OWN_WORLDS } from './made-worlds.mjs';
+import { madeSince, archiveWorld, archiveMadeSince, allArchived, ownWorlds, OWN_WORLDS, STANDING_WORLD, archiveLeftovers, isCheckWorld } from './made-worlds.mjs';
 
 /** A page whose evaluate answers the archive and list asks in turn, as the directory would. */
 const fakePage = (answers, listed) => {
   const asked = [];
   return { asked, evaluate: async (fn, arg) => {
-    if (arg === OWN_WORLDS) return { status: 200, body: { worlds: listed.map((name) => ({ name })) } };
-    asked.push(arg);
+    if (arg.path === OWN_WORLDS) return { status: 200, body: { worlds: listed.map((name) => ({ name })) } };
+    asked.push(arg.world);
     const a = answers.shift();
     return a;
   } };
@@ -17,6 +17,14 @@ const fakePage = (answers, listed) => {
 test('madeSince is the worlds seen now that were not seen before', () => {
   assert.deepEqual(madeSince(['eden', 'a'], ['eden', 'a', 'fd-god-a', 'walk-0152']), ['fd-god-a', 'walk-0152']);
   assert.deepEqual(madeSince(['eden'], ['eden']), []);
+});
+
+test('#8017: the standing world is never cleaned up, even when it was not there before', async () => {
+  assert.deepEqual(madeSince([], ['eden', STANDING_WORLD, 'walk-0152']), ['eden', 'walk-0152']);
+  const page = fakePage(['archived'], ['eden', STANDING_WORLD, 'walk-0152']);
+  assert.deepEqual(await archiveMadeSince(page, ['eden']), [{ world: 'walk-0152', answer: 'archived' }]);
+  assert.equal(await archiveWorld(page, STANDING_WORLD), 'standing-world', 'asked by name, it is not archived');
+  assert.deepEqual(page.asked, ['walk-0152'], 'the directory was never asked to archive it');
 });
 
 test('archiveWorld asks again while the world is stopping, and returns the last answer', async () => {
@@ -65,7 +73,7 @@ const sitePage = (me, rows) => {
   };
   return { asked, evaluate: async (fn, arg) => {
     const saved = { window: globalThis.window, fetch: globalThis.fetch };
-    globalThis.window = { Clerk: { session: { getToken: async () => 'session-token' } } };
+    globalThis.window = { Clerk: { loaded: true, session: { getToken: async () => 'session-token' } } };
     globalThis.fetch = fetch;
     try { return await fn(arg); } finally { globalThis.window = saved.window; globalThis.fetch = saved.fetch; }
   } };
@@ -81,4 +89,59 @@ test("#7589: on the site's real routes the clean-up lists its own worlds, an unl
   assert.equal(allArchived(archived), true);
   assert.deepEqual(rows.map((r) => r.name), ['eden', 'kept', 'other-new'], 'its own older world and others\' worlds are left alone');
   assert.ok(page.asked.every((a) => !a.startsWith('GET ')), `never the public list: ${page.asked}`);
+});
+
+/** A page whose provider script loads `loadMs` after the clean-up first looks, signed in once it has. */
+const loadingPage = (loadMs, rows = [{ name: 'fd-god-a' }]) => ({ evaluate: async (fn, arg) => {
+  const saved = { window: globalThis.window, fetch: globalThis.fetch };
+  const clerk = {};
+  globalThis.window = { Clerk: clerk };
+  const timer = setTimeout(() => Object.assign(clerk, { loaded: true, session: { getToken: async () => 'session-token' } }), loadMs);
+  globalThis.fetch = async () => ({ status: 200, json: async () => ({ worlds: rows }) });
+  try { return await fn(arg); } finally { clearTimeout(timer); globalThis.window = saved.window; globalThis.fetch = saved.fetch; }
+} });
+
+test('#8017: ownWorlds waits for the provider to load before reading the session; one that never loads is signed out', async () => {
+  // on soul.game the provider's script can still be loading 16 s after domcontentloaded: read early, a signed-in run said
+  // "signed out" and then archived none of the worlds it made
+  assert.deepEqual(await ownWorlds(loadingPage(600), { clerkWaitMs: 5000 }), ['fd-god-a']);
+  await assert.rejects(ownWorlds(loadingPage(5000), { clerkWaitMs: 300 }), /made-worlds\.signed-out: .*did not load in 0 s/);
+});
+
+/** The test person's account as the directory holds it on 14 Dec (#8195): three walks' worlds never asked, two god walks
+ *  stuck archiving (off the account's list), the standing world and a film's world. An archive ask answers pending
+ *  once, then archived; a world is off the list once asked. */
+function leftoverAccount() {
+  const a = { listed: ['first-day-212t232427', 'first-day-213t014209', 'first-day-213t041017', STANDING_WORLD, 'mars-lab-7'],
+    pending: new Set(['god-walk-6303', 'god-walk-6303-b']), asked: [] };
+  a.page = { evaluate: async (_, arg) => {
+    if (arg.path === OWN_WORLDS) return { status: 200, body: { worlds: a.listed.map((name) => ({ name })) } };
+    a.asked.push(arg.world);
+    if (a.listed.includes(arg.world)) { a.listed = a.listed.filter((w) => w !== arg.world); a.pending.add(arg.world); return 'pending'; }
+    if (a.pending.delete(arg.world)) return 'archived';
+    return 'world-missing';
+  } };
+  return a;
+}
+
+test('#8195: leftovers archives every check world the account holds and asks again for named pending ones; release-look stays', async () => {
+  const a = leftoverAccount();
+  const done = await archiveLeftovers(a.page, { again: ['god-walk-6303', 'god-walk-6303-b', STANDING_WORLD, 'mars-lab-7', 'first-day-213t041017'], everyMs: 1 });
+  assert.deepEqual(done.rows, ['first-day-212t232427', 'first-day-213t014209', 'first-day-213t041017', 'god-walk-6303', 'god-walk-6303-b'].map((world) => ({ world, answer: 'archived' })));
+  assert.equal(allArchived(done.rows), true);
+  assert.deepEqual(done.kept, [{ world: STANDING_WORLD, why: 'the release look\'s standing world' }, { world: 'mars-lab-7', why: 'not a check\'s world' }]);
+  assert.equal(done.others, 1, 'the film\'s world is counted, not named');
+  assert.ok(!a.asked.includes(STANDING_WORLD) && !a.asked.includes('mars-lab-7'), 'the directory was never asked to archive them');
+  assert.deepEqual(a.listed, [STANDING_WORLD, 'mars-lab-7']);
+  // with nothing named, the standing world is still kept and said
+  const b = leftoverAccount();
+  const plain = await archiveLeftovers(b.page, { everyMs: 1 });
+  assert.deepEqual(plain.rows.map((r) => r.world), ['first-day-212t232427', 'first-day-213t014209', 'first-day-213t041017']);
+  assert.deepEqual(plain.kept, [{ world: STANDING_WORLD, why: 'the release look\'s standing world' }]);
+  assert.ok(!b.asked.includes(STANDING_WORLD));
+});
+
+test('#8195: a check world is one a check names; never the standing world', () => {
+  for (const w of ['first-day-213t041017', 'walk-0169b', 'walk-49201490117', 'god-walk-6303-b', 'recovery-release-175']) assert.ok(isCheckWorld(w), w);
+  for (const w of [STANDING_WORLD, 'eden', 'mars-lab-7', 'rna-studio', 'first-day', 'walk-', 'Walk-1']) assert.ok(!isCheckWorld(w), w);
 });

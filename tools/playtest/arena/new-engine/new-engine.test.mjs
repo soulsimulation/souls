@@ -4,7 +4,7 @@ import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { addresses, runArgs, stopWorld, WORLD } from './world.mjs';
+import { addresses, runArgs, stockFor, stopWorld, WORLD } from './world.mjs';
 import { lastJson, pairArgs, seatEnv } from './seat.mjs';
 import { noOldServer } from './smoke.mjs';
 import { frontDoor, genesisFor, templateName, withRoute, bindCanonicalAppearance, canonicalAppearanceNamed, localCreate, pinnedClient } from './old-page.mjs';
@@ -36,6 +36,11 @@ test("stopping a world removes its short socket link, never what it points to", 
 test('run.sh is given its port, folder and facts, and its programs are where its header says', () => {
   assert.deepEqual(runArgs({ dir: '/x/world', port: 7400, facts: '/x/g.facts.json' }), ['--port', '7400', '--dir', '/x/world', '--facts', '/x/g.facts.json']);
   assert.deepEqual(runArgs({ dir: '/x/world', port: 7400 }), ['--port', '7400', '--dir', '/x/world']);
+  // #8011: Eden is seeded with its stock, as a release seeds it, so its books carry their titles and first pages
+  assert.equal(stockFor('worlds/templates/eden-2026.json', '/r'), '/r/content/worlds/eden/stock.json');
+  assert.equal(stockFor('worlds/templates/other.json', '/r'), null);
+  assert.deepEqual(runArgs({ dir: '/x/world', port: 7400, facts: '/x/g.facts.json', stock: '/r/stock.json' }), ['--port', '7400', '--dir', '/x/world', '--facts', '/x/g.facts.json', '--stock', '/r/stock.json']);
+  assert.ok(existsSync(stockFor('worlds/templates/eden-2026.json')), 'Eden\'s stock is where stockFor says');
   const a = addresses(7400);
   assert.equal(a.page, `http://127.0.0.1:7400/w/${WORLD}/`);
   assert.equal(a.directory, 'http://127.0.0.1:7401');

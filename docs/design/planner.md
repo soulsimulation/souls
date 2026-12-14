@@ -29,7 +29,7 @@ under way, which read where people stand that tick, cannot move.
 
 Only the bind can move. The act's check stays on the clock: it asks the live engine (`canPerform`, again after
 putting a stand first, the door passage) and can write (an `edge-relocate` that steps a body clear before it starts),
-all in the act path of `apps/server/src/edge/ledger/ledger.ts` from the `checkAt` mark on. A replica cannot answer or
+all in the act path of the old server's `edge/ledger/ledger.ts` from the `checkAt` mark on. A replica cannot answer or
 write those.
 
 The act's accepted `decision` event already carries the bound programme (`steps`). A replay folds those steps and

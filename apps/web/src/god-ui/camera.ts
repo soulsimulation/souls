@@ -1,6 +1,7 @@
 // Fly the world camera somewhere (flags, preview ghosts). Uses the handles the
 // world page exposes as window.__soulsEntity; keeps the current viewing direction.
 import * as THREE from 'three';
+import { requestFlyTo } from '../look-at-request.ts';
 
 type Souls = { camera: THREE.PerspectiveCamera; controls: { target: THREE.Vector3; update?: () => void } };
 let flight = 0;
@@ -18,6 +19,8 @@ export function flyTo(x: number, y: number, z: number, { distance = 45, ms = 900
   if (dir.y < 0.35) { dir.y = 0.35; dir.normalize(); }   // never skim the ground
   const toT = new THREE.Vector3(x, y, z);
   if (aside) { const right = new THREE.Vector3().crossVectors(dir.clone().negate(), new THREE.Vector3(0, 1, 0)).normalize(); toT.addScaledVector(right, distance * aside * Math.tan(((camera.fov ?? 50) * Math.PI) / 360) * camera.aspect); }
+  // #8151: the viewer's own camera flies it when there is one (the gaze turns with it, and Broadcast lets it be)
+  if (requestFlyTo({ x: toT.x, y: toT.y, z: toT.z, distance })) return true;
   const toP = toT.clone().addScaledVector(dir, distance);
   const t0 = performance.now(), id = ++flight;
   const step = (now: number) => {

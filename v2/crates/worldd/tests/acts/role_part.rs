@@ -1216,3 +1216,414 @@ fn i7914_a_join_with_an_argument_from_beyond_its_reach_walks_there_first() {
     );
     world.stop();
 }
+
+/// The form runs whose step out was named `way-out-blocked` and that ended at or after `since` (µs after `since`, how).
+fn leaves_ended(store: &Mem, since: Micros) -> Vec<(Micros, String)> {
+    let mut blocked = BTreeSet::new();
+    let mut ended = Vec::new();
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            let Cause::Intent(intent) = e.envelope.cause else {
+                continue;
+            };
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str().ends_with("way-out-blocked") {
+                    blocked.insert(intent);
+                }
+                if ev.name.as_str() == "souls:form-ended"
+                    && e.envelope.at >= since
+                    && let Some(Value::Bytes(how)) = ev.fields.get(&3)
+                {
+                    ended.push((
+                        intent,
+                        e.envelope.at - since,
+                        String::from_utf8_lossy(how).into_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    ended
+        .into_iter()
+        .filter(|(i, ..)| blocked.contains(i))
+        .map(|(_, at, how)| (at, how))
+        .collect()
+}
+
+/// #7973: a dancer whose every way off its place is shut by a solid notice (one standing on its place, as a god's
+/// event posted with no point stands at its room's origin) leaves the dance at once. The DJ (the second walker) plays
+/// and the first walker joins the dance; the world is started again with the notice standing on the floor's first
+/// place, where the dancer stands, and dances it again. Its leave is answered at once: its `dancer` link goes in that
+/// tick and the world starts no dance for it again, while the body stays standing in its place, its step out named
+/// `way-out-blocked`. The act ends `done` once that wait's bound passes, not at its intent's expiry; the body is still
+/// in its place. The dance's roles are free to it: the DJ stops the music, steps off and walks away, and the dancer
+/// that left takes the deck by its own `play_the_deck` once the notice is gone (a world started again without it).
+#[test]
+fn i7973_a_dancer_whose_way_off_is_shut_leaves_at_once_and_its_role_is_free() {
+    way_shut("way-shut-floor", false);
+}
+
+/// #7973: as [`i7973_a_dancer_whose_way_off_is_shut_leaves_at_once_and_its_role_is_free`], the floor loaded by Eden's
+/// dance hall's own entry (`content/kinds/together/dance_hall.json`), a second kind whose dancers the world keeps
+/// dancing.
+#[test]
+fn i7973_a_dance_hall_dancer_whose_way_off_is_shut_leaves_at_once_and_its_role_is_free() {
+    way_shut("way-shut-hall", true);
+}
+
+fn way_shut(tag: &str, hall: bool) {
+    let (world, store, _, _) = hall_world_with(
+        tag,
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+        Some(false),
+        hall,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let t = music_on(&world, 1, 0);
+    let (done, _, seated) = join_the_dance(&world, w1(), 1, t);
+    assert!(matches!(done, Some(Ok(_))), "joined: {done:?}");
+    assert!(seated.contains(&(w1(), dance_floor())), "{seated:?}");
+    world.stop();
+    // the notice stands on the dancer's place
+    let (world, store, initial, _) = hall_world_with(
+        tag,
+        true,
+        store,
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+        Some(true),
+        hall,
+    );
+    let (_, now, seated) = run_to(&world, 0, None);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    assert!(
+        seated.contains(&(w1(), dance_floor())),
+        "on the floor again: {seated:?}"
+    );
+    let (_, t, _) = run_to(&world, now + 2 * SECOND, None);
+    let r = replay(&initial, &store);
+    let link = link_of(&r, dance_floor(), "dancer", w1()).expect("the dancer's link");
+    let (runs, _) = part_runs(&store, &[link]);
+    assert!(
+        dancing(&runs, w1(), at_tick(&store, t)),
+        "dancing again: {runs:?}"
+    );
+    let leave = intent_bytes(
+        w1(),
+        3,
+        "eden:leave_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let asked = at_tick(&store, t + 1);
+    let (answer, t, seated) = run_to(&world, t + SECOND, Some((t + 1, leave)));
+    let r = replay(&initial, &store);
+    println!(
+        "#7973: a second after the leave: answer {answer:?}, seated {seated:?}, dancer links {}",
+        linked(&r, dance_floor(), "dancer")
+    );
+    let blocked = recover(&store.0.lock().unwrap().bytes)
+        .unwrap()
+        .records
+        .iter()
+        .any(|rec| String::from_utf8_lossy(rec).contains("way-out-blocked"));
+    assert!(blocked, "its step out named `way-out-blocked`");
+    assert!(answer.is_none(), "not ended yet: its step out waits");
+    assert_eq!(
+        link_of(&r, dance_floor(), "dancer", w1()),
+        None,
+        "its role let go at once"
+    );
+    assert!(
+        seated.contains(&(w1(), dance_floor())),
+        "standing in its place"
+    );
+    let (_, t, _) = run_to(&world, t + 5 * SECOND, None);
+    let (after, _) = part_runs(&store, &[link]);
+    assert!(
+        after.iter().all(|r| r.ended.is_some()),
+        "no dance: {after:?}"
+    );
+    // while it waits, its place is still its own: the DJ steps off the deck, walks off and joins the dance, and is
+    // not admitted to the place the one that left still holds (#7973 second read)
+    let held = held_at(&replay(&initial, &store), w1());
+    let stop = intent_bytes(
+        w2(),
+        2,
+        "eden:stop_the_music",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 2 * SECOND, Some((t + 1, stop)));
+    assert!(matches!(done, Some(Ok(_))), "the music stops: {done:?}");
+    let off = intent_bytes(
+        w2(),
+        3,
+        "eden:stop_playing",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, off)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ steps off: {done:?}");
+    let away = intent_bytes(w2(), 4, "eden:walk", Some(ground()), point(at2()));
+    let (done, t, _) = run_to(&world, t + 900, Some((t + 1, away)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ walks off: {done:?}");
+    let (joined, t, _) = join_the_dance(&world, w2(), 5, t);
+    let r = replay(&initial, &store);
+    let (on, slot, place) = held_at(&r, w2());
+    println!(
+        "#7973: the DJ joins while the place is held: {joined:?}; held {:?}, the DJ {:?}",
+        held,
+        (on, slot, place)
+    );
+    assert_eq!(held_at(&r, w1()), held, "the one that left keeps its place");
+    assert!(matches!(joined, Some(Ok(_))), "the DJ joins: {joined:?}");
+    assert_eq!(
+        (on, slot),
+        (Some(dance_floor()), held.1),
+        "the DJ on the floor's dancer places"
+    );
+    {
+        let (a, b) = (
+            place.expect("a place").position,
+            held.2.expect("a place").position,
+        );
+        let apart = (a.x - b.x).abs() + (a.z - b.z).abs();
+        assert!(
+            apart >= 900_000,
+            "not admitted to its place: {apart} µm off"
+        );
+    }
+    let (_, _, seated) = run_to(&world, t + 60 * SECOND, None);
+    let ends = leaves_ended(&store, asked);
+    println!("#7973: the leave ended {ends:?} (µs after it was asked); seated {seated:?}");
+    let [(after_us, how)] = ends.as_slice() else {
+        panic!("ended once: {ends:?}")
+    };
+    assert_eq!(how, "souls:done");
+    assert!(
+        (59_000_000..=62_000_000).contains(after_us),
+        "by its step out's bound, not its expiry: {after_us} µs"
+    );
+    assert!(
+        seated.contains(&(w1(), dance_floor())),
+        "still in its place"
+    );
+    assert_eq!(
+        part_runs(&store, &[link]).0.len(),
+        after.len(),
+        "never danced again"
+    );
+    world.stop();
+    // the notice gone, the one that left takes the deck the DJ stepped off
+    let (world, store, initial, _) = hall_world_with(
+        tag,
+        true,
+        store,
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+        Some(false),
+        hall,
+    );
+    let (_, t, _) = run_to(&world, 0, None);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = intent_bytes(
+        w1(),
+        4,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, _, seated) = run_to(&world, t + 900, Some((t + 1, play)));
+    let r = replay(&initial, &store);
+    println!("#7973: the one that left plays the deck: {done:?}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "takes the deck: {done:?}");
+    assert_eq!(linked(&r, dance_floor(), "dj"), 1);
+    assert!(link_of(&r, dance_floor(), "dj", w1()).is_some(), "its own");
+    world.stop();
+}
+
+/// #8133 A1: a dance party on Eden's dance floor, a DJ and six dancers, each a Soul that sends one form. The DJ plays
+/// the deck and holds its place there; the world then runs its part (the walker's `play_music`, on the beat) while `playing`
+/// is true, and each dancer's (`dance`, on the beat). Each part's act begins on a tick that crosses a whole beat of the
+/// world's (120 a minute from world time 0), so at one world time the DJ and the six are all in their parts, each begun
+/// on the same beat grid. The dancers join one after another, so they begin on different beats of it.
+#[test]
+fn a8133_a_dj_plays_and_six_dancers_dance_on_its_beat() {
+    const N: usize = 6;
+    /// A beat at 120 a minute, and the tick a start may fall in after it.
+    const BEAT: Micros = 500_000;
+    const TICK: Micros = 50_000;
+    let dj = id(700);
+    let dancer = |k: usize| id(701 + k as u64);
+    let f = dance_floor_at();
+    let dj_at = Vec3::new(f.x, 0, f.z - 8_000_000);
+    let dancer_at =
+        move |k: usize| Vec3::new(f.x - 2_500_000 + k as i64 * 1_000_000, 0, f.z + 8_000_000);
+    let floor = || {
+        vec![(
+            dance_floor(),
+            DANCE_FLOOR,
+            dance_floor_at(),
+            BTreeMap::new(),
+        )]
+    };
+    let g = ground();
+    let mut built = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(dj, WALKER, g, dj_at),
+    ];
+    for k in 0..N {
+        built.push(create(dancer(k), WALKER, g, dancer_at(k)));
+    }
+    let old = world_of(zone_place(), built);
+    let header = hall_header(&old);
+    let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
+    initial
+        .apply(&made_part(&header, initial.version(), g, floor(), false))
+        .unwrap();
+    let mut rules = tree_rules();
+    rules.kinds.insert(
+        pinned(DANCE_FLOOR),
+        Kind {
+            owner: "thing".into(),
+            children: BTreeSet::new(),
+            slots: BTreeMap::from([
+                (1, BTreeSet::from(["body".to_owned()])),
+                (2, BTreeSet::from(["body".to_owned()])),
+            ]),
+            hands: None,
+            fields: Default::default(),
+        },
+    );
+    let mut kinds = entries();
+    let Json::Obj(loaded) = &mut kinds else {
+        unreachable!()
+    };
+    for kind in KINDS {
+        loaded.push((kind.into(), entry(kind)));
+    }
+    let store = Mem::default();
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (mut base, ground) = town();
+        let part = made_part(&header, base.tree.next(), ground, floor(), false);
+        base.tree.apply(&header, &part)?;
+        base.doors.header = header.clone();
+        base.doors.next = base.tree.next();
+        let mut town = Town::new(base.tree, ground, base.doors).expect("the town with the floor");
+        // The floor's places as a served world registers them from its entry: the deck, and the floor's grid.
+        let (places, ..) =
+            worldd::places::register(&mut town, &[(DANCE_FLOOR.to_owned(), entry(DANCE_FLOOR))]);
+        let planner = town.copy().expect("an independent planner town");
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let mut placed = vec![town.surfaces[&ground].place(dj, frame, dj_at, Quat::IDENTITY)?];
+        for k in 0..N {
+            placed.push(town.surfaces[&ground].place(
+                dancer(k),
+                frame,
+                dancer_at(k),
+                Quat::IDENTITY,
+            )?);
+        }
+        let mut b = Bodies::with_planner(town, planner, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        for p in places {
+            b.add_place(p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((rules, Vec::new()));
+    let world = answers::start(
+        initial.frozen(),
+        Rules {
+            kinds: kinds.into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the party's world starts");
+    let present: Vec<(Id, bool)> = std::iter::once(dj)
+        .chain((0..N).map(dancer))
+        .map(|b| (b, true))
+        .collect();
+    tell(&world, present.clone(), true);
+    // The DJ plays the deck: one form.
+    let play = intent_bytes(
+        dj,
+        1,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, mut t, _) = run_to(&world, 900, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "the deck plays: {done:?}");
+    let on_at = music_at(&store, true);
+    // Six dancers join, one after another: one form each, and nothing more from their clients.
+    for k in 0..N {
+        tell(&world, present.clone(), true);
+        let (done, next, _) = join_the_dance(&world, dancer(k), 1, t);
+        assert!(matches!(done, Some(Ok(_))), "dancer {k} joined: {done:?}");
+        t = next;
+    }
+    tell(&world, present.clone(), true);
+    let (_, t, seated) = run_to(&world, t + 10 * SECOND, None);
+    let now = at_tick(&store, t);
+    let r = replay(&initial, &store);
+    let dj_link = link_of(&r, dance_floor(), "dj", dj).expect("the DJ's link");
+    let links: Vec<Id> = (0..N)
+        .map(|k| link_of(&r, dance_floor(), "dancer", dancer(k)).expect("a dancer's link"))
+        .collect();
+    let (dj_runs, dj_other) = part_runs(&store, &[dj_link]);
+    let (runs, other) = part_runs(&store, &links);
+    println!(
+        "#8133 A1: music on at {on_at}, now {now}; {} in their places",
+        seated.len()
+    );
+    println!("#8133 A1: the DJ's part runs {dj_runs:?}");
+    println!("#8133 A1: the dancers' part runs {runs:?}");
+    // The DJ holds its place at the deck, the music is on, and the DJ plays: its part, begun on a beat.
+    assert!(seated.contains(&(dj, dance_floor())), "{seated:?}");
+    assert!(dancing(&dj_runs, dj, now), "the DJ plays");
+    assert!(dj_runs.iter().all(|r| r.body == dj));
+    assert_eq!(
+        (dj_other, other),
+        (0, 0),
+        "nothing but the acts' own records"
+    );
+    // Every dancer dances now, and every part's act (the DJ's and the dancers') began on a whole beat.
+    for k in 0..N {
+        assert!(dancing(&runs, dancer(k), now), "dancer {k} dances");
+    }
+    let off: Vec<Micros> = dj_runs
+        .iter()
+        .chain(runs.iter())
+        .map(|r| r.started.rem_euclid(BEAT))
+        .collect();
+    println!("#8133 A1: each start past its beat, µs: {off:?}");
+    assert!(
+        off.iter().all(|d| *d < TICK),
+        "every part begins on a beat: {off:?}"
+    );
+    let firsts: BTreeSet<Micros> = (0..N)
+        .filter_map(|k| runs.iter().find(|r| r.body == dancer(k)).map(|r| r.started))
+        .collect();
+    assert!(firsts.len() > 1, "the dancers joined on different beats");
+    world.stop();
+}

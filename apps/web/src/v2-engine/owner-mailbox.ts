@@ -367,19 +367,32 @@ export class BoxSocket implements Sock {
   onText: ((t: string) => void) | null = null;
   onOpen: ((open: boolean) => void) | null = null;
   private ws: WebSocket | null = null;
+  /** A socket is open or being opened (#8060: `early` begins one before `start`). */
+  private live = false;
   private open = false;
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly backoff = new Backoff();
-  private token: string;
-  private expires: number;
+  private token = '';
+  private expires = 0;
+  /** #8060: the view token while it is still being asked for (`early`); null once it is in hand. */
+  private coming: Promise<unknown> | null = null;
   private readonly url: string;
   private readonly renew: () => Promise<{ token: string; expires: number }>;
   constructor(url: string, g: { token: string; expires: number }, renew: () => Promise<{ token: string; expires: number }>) {
     this.url = url; this.token = g.token; this.expires = g.expires; this.renew = renew;
   }
+  /** #8060: a socket opened while the directory is still answering for its view token (1.5 s on soul.game): it connects
+   *  and says hello now, and signs in the moment `asked` gives the token, so the connection and the hello are not
+   *  waited for after it. `asked` failing stops it. → the socket, to `attach` once the token is in hand */
+  static early(url: string, asked: Promise<{ token: string; expires: number }>, renew: () => Promise<{ token: string; expires: number }>): BoxSocket {
+    const s = new BoxSocket(url, { token: '', expires: 0 }, renew);
+    s.coming = asked.then((g) => { s.token = g.token; s.expires = g.expires; s.coming = null; }, () => s.stop());
+    void s.connect();
+    return s;
+  }
   start(): void {
-    if (this.stopped) return;
+    if (this.stopped || this.live) return;   // #8060: opened early, it signs in on its own
     if (Date.now() < this.expires * 1000 - 1000) return void this.connect();
     this.renew().then((g) => ((this.token = g.token), (this.expires = g.expires), this.connect()), () => this.again());
   }
@@ -388,8 +401,9 @@ export class BoxSocket implements Sock {
     if (!this.stopped) this.timer = setTimeout(() => whenVisible(() => this.start()), this.backoff.next());
   }
   private async connect(): Promise<void> {
+    this.live = true;
     const { encode, decode } = await import('cborg');
-    if (this.stopped) return;
+    if (this.stopped) return void (this.live = false);
     const ws = new WebSocket(this.url);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
@@ -397,11 +411,16 @@ export class BoxSocket implements Sock {
     ws.onopen = () => ws.send(encode(new Map<number, unknown>([[1, PROTOCOL], [2, new Uint8Array(0)]])));
     ws.onmessage = (ev) => {
       if (typeof ev.data === 'string') return void this.onText?.(ev.data);
-      if (step === 0) return void ((step = 1), ws.send(encode(new Map([[1, this.token]]))));
+      if (step === 0) {
+        step = 1;
+        // #8060: an early socket signs in once its token has come
+        const signIn = () => { if (this.ws === ws && ws.readyState === 1) ws.send(encode(new Map([[1, this.token]]))); };
+        return void (this.coming ? this.coming.then(signIn) : signIn());
+      }
       const m = decode(new Uint8Array(ev.data as ArrayBuffer), { useMaps: true }) as Map<number, unknown>;
       if (step === 1 && m.get(4) === 'view.started') { step = 2; this.open = true; this.backoff.reset(); this.onOpen?.(true); this.renewLater(encode); }
     };
-    ws.onclose = () => { this.open = false; this.ws = null; this.onOpen?.(false); this.again(); };
+    ws.onclose = () => { this.open = false; this.live = false; this.ws = null; this.onOpen?.(false); this.again(); };
     ws.onerror = () => ws.close();
   }
   private renewLater(encode: (v: unknown) => Uint8Array<ArrayBuffer>): void {
@@ -531,14 +550,19 @@ export type DirectoryAct = 'retire' | 'revoke' | 'keep';
  *  `world.new-engine`: the directory does it instead (`/v1/account/souls/<act>`). A retire takes its token from the
  *  gateway and tells the world, whose body leaves by K10's one path (worldd directory.rs); a revoke takes only its
  *  token; a keep clears its agent's ask, so the agent's `retire wait` hears the owner kept it. Its grant is found in
- *  the person's own list; a Soul not on it is left alone. */
-export async function byDirectory(act: DirectoryAct, soulId: string, call: AccountCall, soulIdOf: (grant: string) => string): Promise<boolean> {
+ *  the person's own list; a Soul not on it is left alone, except that a retired one is no longer listed while a world
+ *  that cannot be reached still shows its body and its card (#8081): a retire of a Soul the person `owned` (the view
+ *  token's grants, which keep it) asks the directory, and its `soul-retired` is a retire done. */
+export async function byDirectory(act: DirectoryAct, soulId: string, call: AccountCall, soulIdOf: (grant: string) => string, owned?: () => Promise<readonly string[]>): Promise<boolean> {
   const listed = await call('/v1/account/souls', {});
   const rows = (listed?.body as { souls?: unknown } | null)?.souls;
-  const grant = Array.isArray(rows) ? rows.find((r) => r && typeof r.soul === 'string' && soulIdOf(r.soul) === soulId)?.soul as string | undefined : undefined;
-  if (listed?.status !== 200 || !grant) return false;
+  if (listed?.status !== 200 || !Array.isArray(rows)) return false;
+  let grant = rows.find((r) => r && typeof r.soul === 'string' && soulIdOf(r.soul) === soulId)?.soul as string | undefined;
+  if (!grant && act === 'retire' && owned) grant = (await owned()).find((g) => g.startsWith('soul-') && soulIdOf(g) === soulId);
+  if (!grant) return false;
   const done = await call(`/v1/account/souls/${act}`, act === 'retire' ? { soul: grant, confirm: true } : { soul: grant });
-  return done?.status === 200 && (done.body as { ok?: unknown } | null)?.ok === true;
+  const said = done?.body as { ok?: unknown; refused?: unknown } | null | undefined;
+  return (done?.status === 200 && said?.ok === true) || (act === 'retire' && said?.refused === 'soul-retired');
 }
 export const retireByDirectory = (soulId: string, call: AccountCall, soulIdOf: (grant: string) => string) => byDirectory('retire', soulId, call, soulIdOf);
 /** `byDirectory(act)` from this page, or null on an old-engine world. Each tells the navbar's list to ask again. */
@@ -549,9 +573,12 @@ export function v2Act(act: DirectoryAct): ((soulId: string) => Promise<boolean>)
   return async (soulId) => {
     if (pageSession() !== expected) return false;
     const { soulIdOf } = await import('./bridge.ts');
-    const call: AccountCall = async (path, body) => { const r = await accountPost(place, path, body, expected); return r && pageSession() === expected ? { status: r.status, body: await r.json().catch(() => null) } : null; };
-    const ok = await byDirectory(act, soulId, call, soulIdOf);
-    if (ok && pageSession() === expected) notifyAccountChanged();
+    // accountPost sends nothing once the session has changed; an answer to what was sent stands whatever the session
+    // does meanwhile (#8081: a 200 was dropped when the person's picture loaded during the retire)
+    const call: AccountCall = async (path, body) => { const r = await accountPost(place, path, body, expected); return r && { status: r.status, body: await r.json().catch(() => null) }; };
+    const owned = async () => pageSession() === expected ? (await viewToken(place)).owned.map((o) => o.grant) : [];
+    const ok = await byDirectory(act, soulId, call, soulIdOf, owned);
+    if (ok) notifyAccountChanged();
     return ok;
   };
 }

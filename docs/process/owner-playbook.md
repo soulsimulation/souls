@@ -6,7 +6,7 @@ their integration. [Planning and intake](planning.md) describes the underlying r
 
 V1 launches work only on an explicit request. Opening an issue or marking it ready starts no worker; there is no
 scheduled planner or automatic backlog consumption. CI and required PR checks still run normally. The plan
-([#6385](https://github.com/soulsimulation/souls/issues/6385)) is such a request: once you start its coordinator,
+([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) is such a request: once you start its coordinator,
 each lane takes the next unchecked task of its tracker without a new prompt.
 
 A launch records **scope, worker ceiling, budget/resource policy, stopping point, and merge/release authority**.
@@ -108,7 +108,7 @@ the model session stays with the app coordinator. This route needs no second rem
 remote agent or native Codex Cloud dispatch. Use one writer per checkout, reuse the existing checkout, and isolate
 test data. Preserve the exact source revision, commands, results and failed attempts for handoff. Return the patch or
 commit to the coordinator for publication through configured hooks; never copy credentials or bypass hooks. The
-fixture repair in [#609](https://github.com/soulsimulation/souls/issues/609) and [#610](https://github.com/soulsimulation/souls/pull/610)
+fixture repair in [#609](https://github.com/soulsimulation/soulsimulation/issues/609) and [#610](https://github.com/soulsimulation/soulsimulation/pull/610)
 demonstrates remote implementation and checks with local protected publication.
 
 ## Ship and recover
@@ -119,8 +119,8 @@ qualification and the established manual path are distinct: use the documented q
 still lacks configuration or receipts. [Operations](../operations.md) and [disaster recovery](../operations/disaster-recovery.md)
 cover service recovery; do not expose credentials in issues or ask the owner to paste them into chat.
 
-V1 acceptance is recorded in [#554](https://github.com/soulsimulation/souls/issues/554) and
-[#594](https://github.com/soulsimulation/souls/issues/594): usable intake/claims/proof, a real cloud task, a recoverable
+V1 acceptance is recorded in [#554](https://github.com/soulsimulation/soulsimulation/issues/554) and
+[#594](https://github.com/soulsimulation/soulsimulation/issues/594): usable intake/claims/proof, a real cloud task, a recoverable
 executor handoff, concurrent independent tasks, overview access verification, and the actual release path. Mark each
 completed, explicitly deferred or blocked with the missing capability. This page alone does not pass those checks.
 Full engine extraction, new body features and experience-report collection remain separately tracked outcomes.

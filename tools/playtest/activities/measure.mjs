@@ -30,6 +30,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
 import { worldArrived } from '../lib/arrival.mjs';
+import { browsersPath, launchArgs } from '../lib/platform.mjs';
 import { TEMPLATE, MAP, DRESS_AT, SIZE, applyPlan, plansIn, presetsFor, viewsOf } from '../eden-showcase/showcase.mjs';
 import { lineFor, commandFrom } from '../join-once/join-once.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
@@ -124,8 +125,8 @@ async function pair(seat, { world, page }) {
   throw Error(`${seat.name}: the paired Soul did not arrive`);
 }
 
-/** The world, its plans, the rack yard, the creator and n dressed seats. → {world, god, seats, served, stop} */
-export async function startEden({ dir, n = 8, dress = true, log }) {
+/** The world, its plans, the rack yard, the creator and n dressed seats (`named`: their presets, in order). → {world, god, seats, served, stop} */
+export async function startEden({ dir, n = 8, dress = true, named = null, log }) {
   const record = (row) => appendFileSync(join(dir, 'commands.jsonl'), JSON.stringify(row) + '\n');
   const served = join(dir, 'served');
   await exec(process.execPath, [join(REPO_ROOT, 'v2/client/pin.mjs'), 'served', '--out', served], { cwd: REPO_ROOT, maxBuffer: 16_000_000 });
@@ -136,7 +137,7 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
   // past the edit's 8 s, so its ops ended `act.timed-out` (#7058)
   const bodies = dress ? join(dir, 'bodies') : null;
   if (dress) await exec(process.execPath, [join(REPO_ROOT, 'v2/tools/import-body/presets.ts'), '--out', bodies], { cwd: REPO_ROOT, maxBuffer: 64_000_000 });
-  const presets = dress ? presetsFor(n, JSON.parse(readFileSync(join(bodies, 'bodies.json'), 'utf8'))) : [];
+  const presets = dress ? presetsFor(n, JSON.parse(readFileSync(join(bodies, 'bodies.json'), 'utf8')), named) : [];
   const facts = exportFacts(TEMPLATE, join(dir, 'eden.facts.json'), MAP);
   const { startOldPage, releaseBin } = await import('../arena/new-engine/old-page.mjs');
   const world = await startOldPage({ template: TEMPLATE, facts, dir: join(dir, 'world'), history: false, bodies, bin: releaseBin(), log });
@@ -173,9 +174,10 @@ export async function startEden({ dir, n = 8, dress = true, log }) {
 }
 
 /** One browser on the product page; per scenario a page with a fixed camera, loaded while the seats find and join. */
-async function browserFor(page, log) {
+export async function browserFor(page, log) {
   const chromium = createRequire(resolve(REPO_ROOT, 'apps/web/package.json'))('@playwright/test').chromium;
-  const args = ['--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'];
+  browsersPath();  // finds this machine's Playwright browsers
+  const args = [...launchArgs().args, '--autoplay-policy=no-user-gesture-required'];
   const browser = await chromium.launch({ channel: 'chromium', args }).catch(() => chromium.launch({ args }));
   const open = (camera) => {
     const sounds = [];

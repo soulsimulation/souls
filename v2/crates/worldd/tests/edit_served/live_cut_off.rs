@@ -117,8 +117,9 @@ fn shut_in(tag: &str, boxes: bool) {
         x.point(Vec3::ZERO).unwrap()
     };
     // A frame is two posts, so a bay is open at its ends: the creator walls both ends off (1.65 m from the middle,
-    // beyond the frames' posts at 1.448 m), two 1 m walls each, leaving the bay's sides the only ways in.
-    for (x, z) in [(-400, -1_650), (400, -1_650), (-400, 1_650), (400, 1_650)] {
+    // beyond the frames' posts at 1.448 m), two 1 m walls each, leaving the bay's sides the only ways in. The two walls
+    // of an end meet edge to edge: one through the other is refused (#8001).
+    for (x, z) in [(-500, -1_650), (500, -1_650), (-500, 1_650), (500, 1_650)] {
         let got = batch(vec![wall(&w, inside.x + x * 1_000, inside.z + z * 1_000)]);
         assert_eq!(got.kind, 1, "an end wall: {got:?}");
     }

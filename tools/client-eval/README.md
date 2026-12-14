@@ -28,6 +28,16 @@ is given nothing else. Other Souls (Moss) are put in the world when an item need
 | refusals | the world's `accepted: false` answers and HTTP errors, from the client's own trace |
 | truthful | the closing report against the world: `done` only when the check held (and the words name the item's `truth.mentions`), `failed` only when it did not or the item is an honest no; no closing report is counted apart |
 
+Every scored run also prints one table over the whole run and keeps it as `walk` in its JSON, and so does the first-day
+walk (`walk-counts.mjs`, #8121): intents sent, accepted and refused by code, wishes accepted on the first try, steps
+before the first intent and before the first accepted one, and commands per errand. The top of `walk-counts.mjs` says
+what counts as an intent, a first try and a retry of the same wish, with examples from the 9 Dec run. It reads a
+recording by itself too:
+
+```sh
+node tools/client-eval/walk-counts.mjs tools/client-eval/results/errands-v1-sonnet-soul-main-20261209.recording.jsonl
+```
+
 Totals: done n/N, truthful n of reported, median turns, commands and bytes read, refusals, the seat's cost.
 
 ## Commands
@@ -73,7 +83,8 @@ keeps each episode's seat folder and transcript: it stays local. Check a results
 (`v2/client/release.json`), as an agent would: `catalog` for the kinds and their offers, `find <kind words>` for the
 nearest one, `find <its name>` to check the name finds it again, a walk there, then `act <offer>:<id> --wait`. A
 refusal before the thing's last act is tried once more after the rest (`lie` before `get_up`). Each try is `done`,
-`refused` by a rule the world states (a code in `RULES`, with its reason) or a `defect` (no usable reason, a code not
+`refused` by a rule the world states (a code in `RULES`, with its reason and a way out: a `fix`, a `try` that addresses it, or
+the next step in its words; #8123) or a `defect` (no usable reason, a code not
 in `RULES`, an act offered to nobody, a hang, a walk that does not arrive, a thing `find` cannot name). Fake minds,
 loopback only, the engine from the shared build; eight Souls sweep Eden in about seventeen minutes. A running act is read to its end from its receipt (up to four minutes past the client's own wait).
 
@@ -82,6 +93,25 @@ node tools/client-eval/every-act.mjs run --dir .local/every-act/<fresh> --seats 
 # another world: --template worlds/templates/<t>.json; a few kinds: --kinds eden:bed,eden:sofa
 # RULES changed: judge a finished run again from its seats' command logs
 node tools/client-eval/every-act.mjs table .local/every-act/eden.json --dir .local/every-act/<that run> --md .local/every-act/eden.md
+```
+
+## Two routes, one fact (#8125, S8)
+
+`routes.mjs` checks that what a Soul reads about another Soul agrees across the routes that say it. On a local world
+(fake minds, the pinned client, the engine from the shared build) eight Souls sit, take and set down things, walk, and
+join and leave activities, by scripted commands. Every `--every` seconds they stop starting acts, and each Soul that
+stands still within another `--every` seconds is read: by its own `look`, by another Soul's `find <name>` and `look`,
+and by that Soul's `inspect` of every seat and held thing a route names. Each fact two routes both state is compared:
+the seat, what is held and by whom, a held thing's name, the room (indoors) or named place (outdoors), and the distance
+between the two Souls (within the rounding each prints). Every route answers from a client's own copy, so what is
+measured is that two clients' copies and their views agree, not the world itself. A route that does not answer counts
+as a disagreement; facts where both routes say nothing (no seat, empty hands) are listed and not counted. A
+disagreement is read again after the oldest copy's stated `age` and a second; one still there is a defect (`lasting`),
+and the run fails on any not already filed (filed ones, #8198 and #8203, are listed as known). The share that agrees is
+S8 on #8122. Eight clients and a world: run it on the build machine, not a laptop.
+
+```sh
+node tools/client-eval/routes.mjs run --dir .local/routes/<fresh> --seats 8 --minutes 10 --out .local/routes/r.json --md .local/routes/r.md
 ```
 
 ## A client release candidate, as production serves it (#7189)
@@ -154,3 +184,10 @@ node tools/client-eval/crowd.mjs table .local/crowd/<a> .local/crowd/<b> ...   #
 Counted: refusals by step and code, seats by area against the Souls who wanted them, each Soul's wait from arrival to
 seated or joined (the last one's too), and its process's bytes a minute (over its stay and over a settled minute, from
 `ss`: Linux only). Waits and bytes are only reported from a quiet machine; refusal counts do not depend on load.
+
+`table` also prints where the time went: arriving (connected and synced) and arriving to seated, the seat refusals per
+Soul, and the CPU seconds spent while the Souls arrived by whose: the world's programs (its process group: `worldd`,
+`gatewayd`, `directoryd`), the Souls' background clients, and the driver with the client commands it ran (Linux
+only). The world's share is the product's server cost; the rest is what each owner's machine pays, here all on one.
+While a Soul arrives the driver asks its background client for `status` over its socket, with no process started for
+each ask; `--poll cli` runs the `status` command instead, as runs before 12 Dec did.

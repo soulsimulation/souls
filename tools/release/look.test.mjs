@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt, onTheHolds, LIMITS } from './look.mjs';
+import { movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt, onTheHolds, godWorld, LIMITS, streamBehind, worldUp, STREAM_BEHIND_S } from './look.mjs';
+import { STANDING_WORLD } from './made-worlds.mjs';
 
 test('a Soul moves: a step on the ground, or a walk begun; a turn on the spot or a new Soul is not one', () => {
   const a = [{ id: 's1', name: 'Ada', p: [0, 0, 0], doing: 'standing' }];
@@ -109,4 +110,61 @@ test('#7454: the climb is seen when the drawn feet reach the line\'s first hold,
   assert.equal(onTheHolds(null, 0.47), false, 'not drawn');
   assert.equal(onTheHolds(1, null), false, 'no line');
   assert.ok(LIMITS.climbDrawn > 0 && LIMITS.climbDrawn < LIMITS.climb, 'the drawing has its own time after the walk');
+});
+
+test('#8017: the God Mode row opens the test person\'s standing world by name; without it the row is unproved', () => {
+  const mine = (...names) => ({ status: 200, body: { worlds: names.map((name) => ({ name })) } });
+  assert.deepEqual(godWorld('eden', mine()), { unproved: 'the test person owns no world' }, 'a missing fixture, never a fail');
+  assert.deepEqual(godWorld('eden', mine('walk-0152', STANDING_WORLD)), { at: STANDING_WORLD, owned: true });
+  assert.deepEqual(godWorld('eden', mine('walk-0152')), { unproved: 'the test person owns no world named release-look' }, 'never a world a check left behind');
+  assert.deepEqual(godWorld('eden', mine('eden', STANDING_WORLD)), { at: STANDING_WORLD, owned: true });
+  assert.deepEqual(godWorld('here', mine('here')), { at: 'here', owned: true }, 'a local world whose creator the test person is');
+  assert.deepEqual(godWorld('eden', { status: 404, body: null }), { at: 'eden', owned: false }, 'a local world serves no list');
+});
+
+// #8040: a pointer as the world writes it (replica::stream::Pointer's numbered fields), world time in µs
+const pointer = ({ to = null, quiet = null, world, wall }) => new Map([[2, 500000], [5, world], [6, wall], ...(to === null ? [] : [[4, to]]), ...(quiet === null ? [] : [[7, quiet]])]);
+
+test('#8040: a world is up when its stream reaches now: its newest part or its stillness, against its anchor', () => {
+  const wall = 1_000_000, world = wall * 1000;                        // anchored at wall 1000 s, world time in µs
+  assert.equal(streamBehind(pointer({ to: world - 1800e6, quiet: world, world, wall }), wall + 500), 0.5, 'a still world: its quiet reaches now');
+  assert.equal(streamBehind(pointer({ to: world, world, wall }), wall + 2000), 2, 'a busy one: its newest part');
+  assert.equal(streamBehind(pointer({ to: world, quiet: world, world, wall }), wall + 95_000), 95, 'a world stopped 95 s ago left its pointer behind');
+  assert.ok(streamBehind(pointer({ quiet: world + 600e6, world, wall }), wall + 60_000) < 0, 'asleep until a due change: ahead');
+  assert.equal(streamBehind(pointer({ world, wall }), wall), null, 'neither a part nor a stillness');
+  assert.equal(streamBehind(new Map(), wall), null);
+  assert.equal(streamBehind(null, wall), null);
+});
+
+test('#8040: the look waits for the world it draws to be up, and names what it last saw when it is not', async () => {
+  let t = 1_000_000;
+  const now = () => t;
+  // a release restarting the world: the front door answers 502, then the world's last pointer (stale), then a fresh one
+  const answers = [
+    { status: 502 },
+    { status: 200, body: { stream: '/s/w/abc/everyone/' } }, { status: 200, ptr: () => pointer({ to: (t - 90_000) * 1000, world: t * 1000, wall: t }) },
+    { status: 200, body: { stream: '/s/w/abc/everyone' } }, { status: 200, ptr: () => pointer({ quiet: t * 1000, world: t * 1000, wall: t }) },
+  ];
+  const asked = [];
+  const request = async (url) => {
+    asked.push(url); t += 1000;
+    const a = answers.shift();
+    return { status: a.status, json: async () => a.body, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify([...a.ptr().entries()])).buffer };
+  };
+  const decode = (bytes) => new Map(JSON.parse(new TextDecoder().decode(bytes)));
+  const up = await worldUp({ origin: 'https://example.test', world: 'eden', ms: 60_000, every: 1, request, decode, now });
+  assert.deepEqual(up, { up: true, behind: 0 });
+  assert.deepEqual(asked, ['https://example.test/w/eden/v1/bootstrap', 'https://example.test/w/eden/v1/bootstrap', 'https://example.test/s/w/abc/everyone/pointer',
+    'https://example.test/w/eden/v1/bootstrap', 'https://example.test/s/w/abc/everyone/pointer']);
+
+  const stale = async (url) => (url.endsWith('bootstrap') ? { status: 200, json: async () => ({ stream: '/s/x/' }) }
+    : { status: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify([...pointer({ quiet: 0, world: 0, wall: Date.now() - 300_000 }).entries()])).buffer });
+  const never = await worldUp({ origin: 'https://example.test', world: 'eden', ms: 30, every: 5, request: stale, decode });
+  assert.equal(never.up, false);
+  assert.match(never.why, /^its stream stops 30\d\.?\d? s ago$/);
+  assert.ok(STREAM_BEHIND_S < 300);
+
+  const down = await worldUp({ origin: 'https://example.test', world: 'eden', ms: 30, every: 5, request: async () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); }, decode });
+  assert.deepEqual(down, { up: false, why: 'ECONNREFUSED' });
+  assert.equal(LIMITS.world, 120, 'the draw keeps its own 120 s');
 });

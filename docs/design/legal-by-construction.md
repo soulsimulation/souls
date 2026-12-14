@@ -1,31 +1,32 @@
-# Legal by construction
+# Legal by construction (historical design)
 
 **A design note for a yes or no. Nothing here is built.** Issue
-[#1983](https://github.com/soulsimulation/souls/issues/1983), under [#1959](https://github.com/soulsimulation/souls/issues/1959).
-Code read at `6e68020db`.
+[#1983](https://github.com/soulsimulation/soulsimulation/issues/1983), under [#1959](https://github.com/soulsimulation/soulsimulation/issues/1959).
+Code read at `6e68020db`; the old server and its Mars adapter named below were deleted with #2839 (read them at that
+commit). The new engine refuses an edit that would cut a Soul off (`v2/crates/sim/src/edit/safety/mod.rs`).
 
-Today the engine moves, checks, then undoes poses only; anything else goes to the repair ladder (`recoverFault` in
-`apps/server/src/world.ts`). The goal: a state that breaks a rule is never committed.
+At that revision the engine moved, checked, and undid poses. Other failures went to the repair ladder
+(`recoverFault` in the old server's `world.ts`). The proposal aimed to refuse invalid states before commit.
 
-## Today's invariants
+## Invariants at the recorded revision
 
 Rule | Prevented before | Detected after | File that decides
 ---|---|---|---
-`collision.human-static` | Steps (step guard), placements (`placeClearV1`), arrivals; not god edits | Yes | `mars/viewer/engine/runtime/static-step.ts`, `runtime/invariants.ts`, `packages/engine-mars/src/arrival-search.ts`
+`collision.human-static` | Steps (step guard), placements (`placeClearV1`), arrivals; not god edits | Yes | `mars/viewer/engine/runtime/static-step.ts`, `runtime/invariants.ts`, the old Mars adapter's `arrival-search.ts`
 `collision.human-human` | Placements and arrivals, each its own spacing | Yes | `runtime/invariants.ts`
-`motion.teleport`, `motion.overspeed` | No | Yes | `runtime/invariants.ts`, `packages/engine-mars/src/ground-bridge.ts`
+`motion.teleport`, `motion.overspeed` | No | Yes | `runtime/invariants.ts`, the old Mars adapter's `ground-bridge.ts`
 `support.unsupported`, `support.holder-missing` | No | Yes | `runtime/invariants.ts`
 Sleep safety | At lie-down | Yes | `mars/viewer/engine/activities/sleep.ts`
 `carry.*`, `collision.human-load` | Set-down only | Yes | `mars/viewer/engine/carry/invariants.ts`, `carry/validate.ts`
-Construction (`support.*`, `frame.*`, `deck.*`, `stair.*` and others) | Plan feasibility | Yes | `mars/viewer/engine/construction/`, `packages/engine-mars/src/{beam-connect,deck-install,stair-install,raise-hold}.ts`
+Construction (`support.*`, `frame.*`, `deck.*`, `stair.*` and others) | Plan feasibility | Yes | `mars/viewer/engine/construction/`, the old Mars adapter's `{beam-connect,deck-install,stair-install,raise-hold}.ts`
 `vehicle.*`, `forklift.*`, `carrier.alight` | Carrier landing (marks only) | Yes | `mars/viewer/engine/vehicles/`
 Object inside a solid | God admission only (`overlap.solid`, `support.none`) | No | `packages/world-compiler/src/compile.ts`
-Ways a god edit cuts off | Repaired in the same batch | No | `apps/server/src/god/buildsafe.ts`
-Seat out of reach | God admission | No | `apps/server/src/god/use-check.ts`
+Ways a god edit cuts off | Repaired in the same batch | No | the old server's `god/buildsafe.ts`
+Seat out of reach | God admission | No | the old server's `god/use-check.ts`
 
 ## 1. God edits through the check-on-a-copy path
 
-**Today.** `commitBatch` (`apps/server/src/god/god.ts`) refuses an edit only for objects and for a resident's own body.
+**Today.** `commitBatch` (the old server's `god/god.ts`) refuses an edit only for objects and for a resident's own body.
 Residents in the way are walked out (`god/walkout.ts`, Gene's G1 rule of 15 October), and `applyWorldEditV1`
 (`engine.ts`) moves any standing body a new solid buries to clear ground; seated, sleeping and riding bodies are
 skipped, and buried upstairs bodies end `trapped`.
@@ -48,7 +49,7 @@ order named Souls off a site, as an ordinary walk that is itself refused when it
 - **Tasks:** 1a preview a world-edit on a copy and measure it (3 h); 1b refuse in `commitBatch` under a rules
   version (4 h); 1c the god client shows the refusal (1 h).
 
-**Sealed in, and the two moves that stay ([#2188](https://github.com/soulsimulation/souls/issues/2188)).** The preview
+**Sealed in, and the two moves that stay ([#2188](https://github.com/soulsimulation/soulsimulation/issues/2188)).** The preview
 judges each body by the geometry round it, and the walk-out planner sees only what an edit lands on. So under
 legal-edits/1 the last wall of a ring closed 15 m from a Soul was accepted, and nav-connect/1 then stepped her out.
 - **legal-edits/2** (a rules event adopted after legal-edits/1, at the end of the boot chain) refuses such an edit
@@ -76,17 +77,17 @@ legal-edits/1 the last wall of a ring closed 15 m from a Soul was accepted, and 
 **Today.** "May this stand here" has eight answers: the invariant (radius less 3 cm), the step guard (the same),
 `placeClearV1`, `applyWorldEditV1` (0.9 of the radius), `standableNearV1` (radius plus 12 cm), arrival search (0.8 m
 from anyone), walkout landing, and the carry and carrier checks. A body set down where the invariant rejects it halted Eden
-([#1325](https://github.com/soulsimulation/souls/issues/1325)).
+([#1325](https://github.com/soulsimulation/soulsimulation/issues/1325)).
 
 **Change.** One `legalAt(rt, entity, pose)` in `runtime/legal.ts`. Each invariant becomes "every entity is legal where
 it is". Admission and placement call it, and may want more room, never less. Objects inside solids become an
-invariant ([#1411](https://github.com/soulsimulation/souls/issues/1411), from `runtime/solid-overlaps.ts`).
+invariant ([#1411](https://github.com/soulsimulation/soulsimulation/issues/1411), from `runtime/solid-overlaps.ts`).
 
 - **Touches:** `runtime/invariants.ts`, `static-step.ts`, `solid-overlaps.ts`, `engine.ts`, `arrival-search.ts`,
   `carry/validate.ts`, `vehicles/carrier.ts`, `items/actions.ts`.
 - **Cost:** the body rules cost what they cost now. The object rule reads only objects moved this tick.
 - **Proof:** a property test that anything a placement accepts passes the invariants
-  (`tools/soul-actions/mover-fuzz-world.test.mjs`); the walk gate. Playtest: crowded arrivals and carries; bar 0
+  (the former mover fuzz test) and the walk gate. Playtest: crowded arrivals and carries; bar 0
   `collision.*` faults.
 - **Tasks:** 2a `legalAt` for bodies, read by the invariants and the step guard (3 h); 2b placements and arrival
   call it (4 h); 2c the object invariant (4 h).
@@ -123,7 +124,7 @@ writes outside it.
   refused tick. Proposed bar: busy Eden tick p50 up at most 10%.
 - **Proof:** a fuzz of every mover: each tick ends legal or exactly as it began; replay hashes agree;
   `refuse.test.ts` and `hold-settle.test.ts` carried over. Playtest: the 14-Soul bench that halted in
-  [#1120](https://github.com/soulsimulation/souls/issues/1120), and a construction scene; bar 0 rewinds, 0 halts.
+  [#1120](https://github.com/soulsimulation/soulsimulation/issues/1120), and a construction scene; bar 0 rewinds, 0 halts.
 - **Tasks:** 4a journal and completeness test, no behaviour change, measured (4 h); 4b roll back and re-run under a
   rules version (4 h); 4c refusal reasons for construction, vehicle and carry rules (3 h); 4d retire the pose copy
   (2 h).

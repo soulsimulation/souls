@@ -118,9 +118,10 @@ socket is group-writable and a world or a gateway running as souls can reach it.
 
 ```text
 WORLDS_ROOT=/var/lib/souls/worlds /usr/local/lib/souls/supervisor wake <world>   # wake one asleep now
-WORLDS_ROOT=/var/lib/souls/worlds /usr/local/lib/souls/supervisor stopped <world> # an operator stops it: not asleep
-cat /var/lib/souls/worlds/directory/alarms/local                                  # the alarms (folder store)
+bash v2/tools/ops/world-stop.sh <world>                                        # cancel its alarm and stop it
 ```
+
+On a folder-store installation, the alarm record is in the directory store under `alarms/<machine>`.
 
 ## Turning it on, one world at a time
 

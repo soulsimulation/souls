@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "Leaving eden:checkers_table: dark leaves on its own turn and the game is over; light leaves on dark's turn and the game is over; a player who leaves before the game begins frees the side, and the table still says game_over (a leave sets the phase whatever it was).",
+ "about": "Leaving eden:checkers_table: dark leaves on its own turn, light leaves on dark's turn, and a player leaves before the game begins. Each frees the side and sets the table waiting, said as waiting_for_players, which is true whether or not a game was on (#7984: it said game_over, false before a game). Only pack_up, which needs a game, says game_over.",
  "cases": [
   {
    "name": "dark_leaves_on_its_turn",
@@ -77,7 +77,7 @@
         ]
        },
        {
-        "event": "eden:game_over",
+        "event": "eden:waiting_for_players",
         "node": "c1",
         "changes": [
          1
@@ -179,7 +179,7 @@
         ]
        },
        {
-        "event": "eden:game_over",
+        "event": "eden:waiting_for_players",
         "node": "c1",
         "changes": [
          1
@@ -281,7 +281,7 @@
         ]
        },
        {
-        "event": "eden:game_over",
+        "event": "eden:waiting_for_players",
         "node": "c1",
         "changes": [
          1

@@ -999,6 +999,7 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   "is-active --quiet souls-place.service") [ -n "$BUSY" ] ;;
   "is-active --quiet souls-host.service") [ -z "$PATH_FAILED" ] && [ -z "$HOST_DOWN" ] ;;
   "is-failed --quiet souls-host.service") [ -n "$PATH_FAILED" ] ;;
+  "is-active --quiet souls-usage.timer") [ -z "$USAGE_DOWN" ] ;;
   "is-active --quiet "*) exit 0 ;;
   *) echo "$*" >> ${log} ;;
 esac`);
@@ -1040,20 +1041,23 @@ esac`);
   assert.equal(busy.status, 3, busy.stdout + busy.stderr);
   assert.match(busy.stdout, /refused: release\.placement-busy: souls-place\.service was still placing a world after 1 s; nothing renamed/);
   unchanged('a placement in flight');
-  // The release's host agent unit is laid before it is stopped, so the stop waits for a placement in flight.
-  assert.deepEqual(restarts(), ['daemon-reload', 'stop souls-host.service', 'start souls-host.service']);
+  // The release's host agent unit is laid before it is stopped, so the stop waits for a placement in flight; the usage
+  // counts' two units (#8161) beside it, with one reload of their own.
+  assert.deepEqual(restarts(), ['daemon-reload', 'daemon-reload', 'stop souls-host.service', 'start souls-host.service']);
+  for (const t of ['souls-usage.service', 'souls-usage.timer']) assert.equal(readFileSync(join(units, t), 'utf8'), readFileSync(join(here, '../units', t), 'utf8'));
   assert.equal(readFileSync(join(units, 'souls-host.service'), 'utf8'), readFileSync(join(here, '../units/souls-host.service'), 'utf8'));
   assert.match(readFileSync(join(units, 'souls-host.service'), 'utf8'), /^KillMode=mixed$/m);
   rmSync(log);
 
   // A host agent systemd failed for its start limit is cleared and started again, even when nothing is renamed.
-  const revived = run(['placement', sha, 'run'], { ...env, BUSY: '1', RELEASE_PLACE_WAIT_S: '1', PATH_FAILED: '1' });
+  // (A usage timer that is not running, #8161, is enabled and started on the way, its units already the release's.)
+  const revived = run(['placement', sha, 'run'], { ...env, BUSY: '1', RELEASE_PLACE_WAIT_S: '1', PATH_FAILED: '1', USAGE_DOWN: '1' });
   assert.equal(revived.status, 3, revived.stdout + revived.stderr);
   unchanged('a revived host agent');
   assert.match(revived.stdout, /^placement: souls-host\.service had failed \(New world was not placing\): reset/m);
   // The shim keeps it failed: the release names that it did not come back.
   assert.match(revived.stdout, /^placement: warning: souls-host\.service is not active after its reset/m);
-  assert.deepEqual(restarts(), ['reset-failed souls-host.service', 'start souls-host.service']);
+  assert.deepEqual(restarts(), ['enable --now --quiet souls-usage.timer', 'reset-failed souls-host.service', 'start souls-host.service']);
   rmSync(log);
 
   // A host agent never started (a machine installed before #6591) is started; one that does not come up stops it.

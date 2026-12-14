@@ -302,7 +302,9 @@ small_node2() {
 # Imported Souls approved again per day (X15, #3322): counts only, no Soul or account id.
 step ops-reapproved node --test tools/ops/reapproved.test.mjs
 # The watcher (O15, #2808): one message per trouble and recovery, none for a deploy, a stop or a sleep; no look wakes a world.
-step ops-watch node --test tools/ops/watch/watch.test.mjs
+# The watch's beat (#8104): one message when runs stop, one when they return, and what beat.sh lays and takes away.
+# The canary (#6532) and the hourly check (#8113): two failures in a row make one message, recovery one.
+step ops-watch node --test tools/ops/watch/watch.test.mjs tools/ops/watch/beat.test.mjs tools/ops/watch/canary.test.mjs tools/ops/watch/door.test.mjs
 # The log's sync table on this runner's disk (K4, #2668): one append and one sync per tick, 1,000 ticks, two repeats.
 step log-sync cargo run -p log-crash --locked --quiet -- sync target/log-sync 1000 2
 # The driver's loads (I10, #2693): the shared shapes imported, the stretch merged, every kind given a verb.

@@ -9,6 +9,7 @@ import { decode, encode } from 'cborg';
 import { publicSoul, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from '../sound/record.ts';
 import { readChanged } from './changed.ts';
+import { LateWords, readWords } from './late-words.ts';
 import { skyFields } from '../sky/record.ts';
 import { BEHIND_US, CUT_US } from '../clock/clock.ts';
 import { fieldsOf } from '../kinds/state.ts';
@@ -25,12 +26,23 @@ const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as n
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 type IdValue = [Uint8Array, number];
 const key = (id: IdValue) => `${hex(id[0])}.${num(id[1])}`;
+/** The id a `key` was made of. */
+const idOf = (k: string): IdValue => { const [tag, n] = k.split('.') as [string, string]; return [Uint8Array.from(tag.match(/../g) ?? [], (x) => parseInt(x, 16)), Number(n)]; };
 const rows = (v: unknown) => (v as unknown[][] | undefined)?.map((r) => r.map(num));
 
 async function get(url: URL): Promise<Uint8Array | null> {
   const res = await fetch(url, { cache: 'no-store' });
   return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
 }
+
+/** #7986: how many times words are read before the page goes on without them (late-words.ts then asks for them), and the
+ *  wait before the second (then twice it before the third); how long such a read may take, then and later. */
+const WORDS_TRIES = 3;
+const WORDS_RETRY_MS = 250;
+/** #7986: a world that has written no part for this long is still: it writes one each half second while anything moves. */
+const STILL_MS = 1000;
+const WORDS_MS = 5000;
+const LATE_MS = 90_000;
 
 function readPtr(bytes: Uint8Array): StreamPointer {
   const p = JSON.parse(readPointer(bytes));
@@ -119,15 +131,20 @@ async function run(stream: URL) {
   let busy = false;
   let quiet: number | null = null;
   const words = new Map<string, string>();
+  /** #7986: the known nodes that name words the page does not hold (lost, late or hidden), and whether any words have
+   *  come since those were last looked at: a node whose words came is said again with the next part (`filled`), or at once in a still world. */
+  const lacking = new Map<string, string[]>();
+  let came = false;
+  /** When a part was last played, by this page's clock. */
+  let playedAt = -Infinity;
   const known = new Map<string, NodeRec>();
   let drawn = new Set<string>();
   const text = new TextDecoder();
   const path = (p: StreamPointer, file: string) => p.generation ? `g/${p.generation}/${file}` : file;
   const addWords = (b: Uint8Array | null) => {
     if (!b) return;
-    for (const [id, w] of decode(b, { useMaps: true }) as [IdValue | Uint8Array, Uint8Array][]) words.set(id instanceof Uint8Array ? nameKey(id) : key(id), text.decode(w));
+    for (const [id, w] of decode(b, { useMaps: true }) as [IdValue | Uint8Array, Uint8Array][]) came = true, words.set(id instanceof Uint8Array ? nameKey(id) : key(id), text.decode(w));
   };
-  const readText = async (file: string, p = ptr) => addWords(await get(new URL(path(p, file), stream)));
   // A part's file (`suffix` '') or its words ('.text'), with the next AHEAD the pointer names already asked for.
   const fetching = new Map<string, Promise<Uint8Array | null>>();
   const partFile = (p: StreamPointer, n: number, suffix: string): Promise<Uint8Array | null> => {
@@ -140,9 +157,26 @@ async function run(stream: URL) {
     fetching.delete(file);
     return bytes;
   };
+  // #7986: a part's words file holds only the words new to a reader, so a lost one is not repaired by a later part. It is
+  // lost unless its bytes came whole (the writer puts one beside every part before the pointer names the part). It is
+  // read again at once, `tries` in all and only while such reads do not keep failing, and then left to `late`: the page plays on.
+  const late = new LateWords((b) => addWords(b), LATE_MS);
+  const wordsFile = async (file: string, first: Promise<Uint8Array | null>, tries: number): Promise<Uint8Array | null> => {
+    const url = new URL(file, stream);
+    let b = await first.catch(() => null);
+    for (let k = 1; !b && k < tries && !late.failing; k++) {
+      await new Promise((resolve) => setTimeout(resolve, WORDS_RETRY_MS * k));
+      b = await readWords(url, WORDS_MS);
+    }
+    if (!b) late.add(url);
+    return b;
+  };
+  const partWords = (p: StreamPointer, n: number, tries: number) => wordsFile(path(p, `${n}.text`), partFile(p, n, '.text'), tries);
   const query = (q: Map<number, unknown>) => decode(player.query(encode(q)), { useMaps: true });
   const resolveWords = (nodes: NodeRec[]) => {
     for (const r of nodes) {
+      const lacks = [r.name, r.description, r.placeName].filter((x): x is string => !!x && !words.has(x));
+      if (lacks.length) lacking.set(r.id, lacks); else lacking.delete(r.id);
       if (r.name) r.name = words.get(r.name) ?? null;
       if (r.description) r.description = words.get(r.description) ?? null;
       if (r.placeName) r.placeName = words.get(r.placeName) ?? null;
@@ -163,7 +197,7 @@ async function run(stream: URL) {
     return false;
   };
   const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>) => {
-    for (const id of removed) known.delete(id);
+    for (const id of removed) { known.delete(id); lacking.delete(id); }
     for (const node of nodes) known.set(node.id, node);
     const next = new Set([...known.keys()].filter(drawable));
     const changed = new Set(nodes.map(n => n.id));
@@ -192,7 +226,8 @@ async function run(stream: URL) {
       const baselineRecord = decode(baseline, { useMaps: true }) as Map<number, unknown>;
       nextVersion = num((baselineRecord.get(3) as Map<number, unknown>).get(1));
       if (p.legacyHash && nextPlayer.publicHash() !== p.legacyHash) throw new Error('stream-handoff-baseline');
-      await readText('baseline.text', p);
+      late.clear(); // this baseline's words hold all its state names; not had, the picture is shown without them
+      addWords(await wordsFile(path(p, 'baseline.text'), get(new URL(path(p, 'baseline.text'), stream)), WORDS_TRIES));
       nodes = (decode(nextPlayer.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec);
     } catch (error) { nextPlayer.free(); throw error; }
     const previous = player;
@@ -213,11 +248,13 @@ async function run(stream: URL) {
     let any = false;
     while (Number(player.next()) <= last) {
       const n = Number(player.next());
-      const [bytes, said] = await Promise.all([partFile(p, n, ''), partFile(p, n, '.text')]);
+      const said = partFile(p, n, '.text').catch(() => null);
+      const bytes = await partFile(p, n, '');
       if (!bytes) break;
       version = JSON.parse(player.playDeferred(bytes)).version;
-      addWords(said);
+      addWords(await wordsFile(path(p, `${n}.text`), said, 1));
       any = true;
+      playedAt = performance.now();
     }
     if (!any) return false;
     player.verify();
@@ -225,6 +262,19 @@ async function run(stream: URL) {
     resolveWords(nodes);
     showAll(nodes);
     return true;
+  };
+  // #7986: the nodes whose words came since they were last said, but those the part itself says, as they are now.
+  const filled = (said: Set<string>): NodeRec[] => {
+    if (!came) return [];
+    came = false;
+    const ids = [...lacking].filter(([id, refs]) => !said.has(id) && refs.some((x) => words.has(x))).map(([id]) => idOf(id));
+    if (!ids.length) return [];
+    const now = readChanged(ids, key,
+      (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
+      () => new Map((decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
+      nodeRec);
+    for (const id of now.removed) lacking.delete(id);
+    return now.nodes;
   };
   const playOne = async (p: StreamPointer): Promise<boolean> => {
     const n = Number(player.next());
@@ -234,6 +284,7 @@ async function run(stream: URL) {
     const played = JSON.parse(n < (p.newest ?? n) ? player.playDeferred(bytes) : player.play(bytes));
     const changed = query(new Map<number, unknown>([[1, 5], [2, version]])) as [IdValue, number][];
     version = played.version;
+    playedAt = performance.now();
     const { nodes, removed } = readChanged(
       changed.map(([id]) => id), key,
       (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
@@ -265,7 +316,12 @@ async function run(stream: URL) {
       if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
     }
     const refs = [...said.filter(x => !x.private).map(x => x.ref), ...nodes.flatMap(r => [r.name, r.description, r.placeName])].filter((r): r is string => !!r);
-    if (refs.some(r => !words.has(r))) await readText(`${n}.text`, p);
+    // #7986: while a known node lacks words, each part's are read, not waited for: a part may bring those of a node it
+    // does not change (words restored after a hide).
+    if (refs.some(r => !words.has(r))) addWords(await partWords(p, n, WORDS_TRIES));
+    else if (lacking.size) void partWords(p, n, 1).then(addWords).catch((e) => post({ t: 'error', message: String((e as Error)?.stack ?? e) }));
+    else fetching.delete(path(p, `${n}.text`)); // a read ahead not needed
+    nodes.push(...filled(new Set([...removed, ...nodes.map(r => r.id)])));
     for (const x of said) if (!x.private) x.words = words.get(x.ref) ?? null;
     resolveWords(nodes);
     observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds });
@@ -296,7 +352,11 @@ async function run(stream: URL) {
           if (!drained && active === undefined) return;
           // A live viewer on a generation holds the state the new baseline holds (the digest just checked): it goes on
           // in the new generation without fetching that baseline, and nothing on the page moves.
-          if (drained && active !== undefined) { player.cross(latest.generation!, latest.legacyHash!); active = latest.generation; }
+          if (drained && active !== undefined) {
+            player.cross(latest.generation!, latest.legacyHash!); active = latest.generation;
+            // #7986: words still missing are in the new baseline's, which holds all its state names
+            if (late.size) { late.clear(); late.add(new URL(path(latest, 'baseline.text'), stream)); }
+          }
           else await install(latest);
         } else if (!latest.generation) throw new Error('stream-generation-gap');
         else await install(latest);
@@ -311,6 +371,12 @@ async function run(stream: URL) {
         }
         if (!(await playOne(ptr))) break;
         if (Number(player.next()) > (ptr.newest ?? -1)) tell();
+      }
+      // #7986: a world that writes no part (none for STILL_MS) has none to say late words with: the page shows the whole
+      // picture again with them, as a baseline does. While parts come a part says them, so nothing in motion is cut.
+      if (came && performance.now() - playedAt >= STILL_MS && Number(player.next()) > (ptr.newest ?? -1)) {
+        const nodes = filled(new Set()).length ? (decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec) : [];
+        if (nodes.length) { resolveWords(nodes); showAll(nodes); }
       }
     } catch (e) { post({ t: 'error', message: String((e as Error)?.stack ?? e) }); }
     finally { busy = false; }

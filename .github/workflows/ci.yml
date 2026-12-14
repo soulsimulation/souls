@@ -167,6 +167,7 @@ jobs:
           tools/first-day/break.test.mjs
           tools/worlds/purpose.test.mjs
           tools/test-harness/e2e-controls/controls.test.mjs
+          v2/tools/ops/runbook-check.test.mjs
 
   # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
   # soul release v2/client/release.json pins. A PR may change under v2/client/ only the world's side, the paths below;
@@ -409,6 +410,7 @@ jobs:
               node --test --test-concurrency=4 tools/soul-runtime/*.test.mjs tools/soul-trace/*.test.mjs
               # the launcher test that reads content/kinds
               node --test --test-concurrency=4 tools/world-launcher/soul/card-search.test.mjs
+              node --test tools/physical-manifest/check.test.mjs
               ;;
             kinds)
               # The kinds' case files: the entry format and its gates (check, look, prove), and form-rules' own tests over
@@ -596,6 +598,9 @@ jobs:
       # caddy for run.sh and the front door: the pinned release, checked against its published checksums.
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Pair against the standalone local world
+        timeout-minutes: 5
+        run: node v2/tools/dev/pair.smoke.mjs
       - name: Local smoke
         timeout-minutes: 15
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci

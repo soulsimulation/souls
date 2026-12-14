@@ -275,7 +275,24 @@ fn entry(kind: &str) -> Json {
 /// Where `section`'s `name` (a slot or a point) of `kind`'s entry lies off its thing (`at_mm`, as µm, the thing
 /// unturned), and the entry's record of it.
 fn at_of(kind: &str, section: &str, name: &str) -> (Vec3, Json) {
-    let it = entry(kind)
+    at_of_as(kind, false, section, name)
+}
+
+/// The entry `kind` is loaded by: with `hall`, Eden's dance hall's (`content/kinds/together/dance_hall.json`) for the
+/// dance floor, the same forms and roles at a hall's size (#7973).
+fn entry_as(kind: &str, hall: bool) -> Json {
+    if hall && kind == DANCE_FLOOR {
+        return parse(include_str!(
+            "../../../../../content/kinds/together/dance_hall.json"
+        ))
+        .unwrap();
+    }
+    entry(kind)
+}
+
+/// [`at_of`] in the entry [`entry_as`] gives.
+fn at_of_as(kind: &str, hall: bool, section: &str, name: &str) -> (Vec3, Json) {
+    let it = entry_as(kind, hall)
         .get(section)
         .and_then(|s| s.get(name))
         .cloned()
@@ -302,6 +319,32 @@ fn slot_of(kind: &str, slot: &str) -> (Vec3, String) {
         at,
         format!("[{}, {}]", (to.x - at.x) / 1000, (to.z - at.z) / 1000),
     )
+}
+
+/// #7973: a notice (a solid sign 0.6 m square and 1.5 m tall, as a god's event posted with no point stands at its
+/// room's origin) standing on the dance floor's first place, where a dancer is handed in: every way off its place
+/// crosses it.
+fn floor_notice() -> Id {
+    id(77)
+}
+
+/// The furniture: (node, kind, where, fields); with `notice`, [`floor_notice`] too, solid when `Some(true)` (a world
+/// started again with it solid reads the same log: the same things, so the same sequence).
+fn furniture_with(notice: Option<bool>) -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
+    let mut all = furniture();
+    if let Some(solid) = notice {
+        let int = |n: i64| {
+            u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
+        };
+        let row = Value::Array([0, 0, 300, 300, 0, 0, 1_500].map(int).to_vec());
+        let fields = if solid {
+            BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
+        } else {
+            BTreeMap::new()
+        };
+        all.push((floor_notice(), NOTICE, dance_floor_at(), fields));
+    }
+    all
 }
 
 /// The furniture: (node, kind, where, fields).
@@ -407,37 +450,53 @@ fn hall_header(old: &Replica) -> Header {
 }
 
 /// The furniture's creates, numbered from `next`, as one part under `header`.
-fn furniture_part(header: &Header, next: u64, zone: Id) -> Part {
-    let made = furniture().len() as u64;
-    let links = entry_end::links()
-        .into_iter()
-        .enumerate()
-        .map(|(k, (link, ty, ends))| {
-            Effect {
-                envelope: Envelope {
-                    sequence: next + made + k as u64,
-                    at: 0,
-                    cause: Cause::World,
-                    actor: Actor::World,
+fn furniture_part(header: &Header, next: u64, zone: Id, notice: Option<bool>) -> Part {
+    made_part(header, next, zone, furniture_with(notice), true)
+}
+
+/// The creates of `things` (node, kind, where, fields), numbered from `next`, and the entry-end links when `links`, as
+/// one part under `header`.
+fn made_part(
+    header: &Header,
+    next: u64,
+    zone: Id,
+    things: Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)>,
+    links: bool,
+) -> Part {
+    let made = things.len() as u64;
+    let links = (if links {
+        entry_end::links()
+    } else {
+        Vec::new()
+    })
+    .into_iter()
+    .enumerate()
+    .map(|(k, (link, ty, ends))| {
+        Effect {
+            envelope: Envelope {
+                sequence: next + made + k as u64,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: ends[0],
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Link {
+                    link,
+                    ty: name(ty),
+                    ends,
+                    owner: replica::world_model::End::First,
                     audience: Audience::Everyone,
-                    node: ends[0],
                 },
-                body: Body::Changes(vec![ChangeRec {
-                    change: Change::Link {
-                        link,
-                        ty: name(ty),
-                        ends,
-                        owner: replica::world_model::End::First,
-                        audience: Audience::Everyone,
-                    },
-                    rest: Rest::new(),
-                }]),
-                events: None,
                 rest: Rest::new(),
-            }
-            .to_value()
-        });
-    let effects = furniture()
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }
+        .to_value()
+    });
+    let effects = things
         .into_iter()
         .enumerate()
         .map(|(k, (node, kind, position, fields))| {
@@ -490,10 +549,14 @@ fn furniture_part(header: &Header, next: u64, zone: Id) -> Part {
 
 /// The two walkers on the town with the furniture in it, and each bench's seats as places: `left` (slot 1) and
 /// `right` (slot 2) 465 mm up and 400 mm either side of its middle, each stood at 554 mm in front of it.
-fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
+fn hall_bodies(
+    standing: bool,
+    notice: Option<bool>,
+    hall: bool,
+) -> Result<Bodies, replica::effects::Refusal> {
     let (mut base, ground) = town();
     let header = hall_header(&world());
-    let part = furniture_part(&header, base.tree.next(), ground);
+    let part = furniture_part(&header, base.tree.next(), ground, notice);
     base.tree.apply(&header, &part)?;
     base.doors.header = header;
     base.doors.next = base.tree.next();
@@ -656,7 +719,7 @@ fn hall_bodies(standing: bool) -> Result<Bodies, replica::effects::Refusal> {
                 1,
                 "[0, 0]".to_owned(),
                 {
-                    let (d, _) = at_of(DANCE_FLOOR, "slots", "at_the_deck");
+                    let (d, _) = at_of_as(DANCE_FLOOR, hall, "slots", "at_the_deck");
                     let f = dance_floor_at();
                     Vec3::new(f.x + d.x, f.y + d.y, f.z + d.z)
                 },
@@ -724,11 +787,41 @@ fn hall_world(
     checkpoints: Option<std::path::PathBuf>,
     standing: bool,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
+    hall_world_with(
+        tag,
+        lockstep,
+        store,
+        gone_after,
+        checkpoints,
+        standing,
+        None,
+        false,
+    )
+}
+
+/// [`hall_world`], with `notice` the dance floor's [`floor_notice`] standing too, solid when `Some(true)`, and with
+/// `hall` the dance floor loaded by the dance hall's entry ([`entry_as`], #7973).
+#[allow(clippy::too_many_arguments)]
+fn hall_world_with(
+    tag: &str,
+    lockstep: bool,
+    store: Mem,
+    gone_after: replica::time::Micros,
+    checkpoints: Option<std::path::PathBuf>,
+    standing: bool,
+    notice: Option<bool>,
+    hall: bool,
+) -> (answers::World, Mem, Replica, std::path::PathBuf) {
     let old = world();
     let header = hall_header(&old);
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
     initial
-        .apply(&furniture_part(&header, initial.version(), ground()))
+        .apply(&furniture_part(
+            &header,
+            initial.version(),
+            ground(),
+            notice,
+        ))
         .unwrap();
     let mut rules = tree_rules();
     for kind in KINDS {
@@ -760,14 +853,14 @@ fn hall_world(
     cfg.lockstep = lockstep;
     cfg.gone_after = gone_after;
     cfg.checkpoints = checkpoints.map(|d| (d, 4_096));
-    cfg.bodies = Some(Box::new(move |_| hall_bodies(standing)));
+    cfg.bodies = Some(Box::new(move |_| hall_bodies(standing, notice, hall)));
     cfg.engine = Some((rules, Vec::new()));
     let mut kinds = entries();
     let Json::Obj(loaded) = &mut kinds else {
         unreachable!()
     };
     for kind in KINDS {
-        loaded.push((kind.into(), entry(kind)));
+        loaded.push((kind.into(), entry_as(kind, hall)));
     }
     let world = answers::start(
         initial.frozen(),

@@ -97,6 +97,8 @@ async function coldJoin(parts: number, answer?: (file: string, from: number, to:
       if (answer && !in2) return answer(file, from, to) ?? whole(null);
       return whole(joined(range(from, to).map(j[3] === 'parts' ? part : words)));
     }
+    // #7986: as the writer does, the baseline's words file holds the name its state gives the node
+    if (path.endsWith('/baseline.text')) return whole(encode([[ref, bytes('named at first')]]));
     if (file === 'baseline') return whole(baseline);
     const m = /^(\d+)(\.text)?$/.exec(file);
     return whole(m && (in2 || Number(m[1]) < parts) ? (m[2] ? words : part)(Number(m[1])) : null);

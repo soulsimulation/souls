@@ -131,9 +131,20 @@ export const NAV: { title: string; urls: string[] }[] = [
   { title: 'Reading room', urls: ['/docs/essays/mind-at-the-edge', '/docs/essays/canonical-history', '/docs/essays/meaning-over-depiction', '/docs/essays/few-rules', '/docs/essays/built-by-agents'] },
 ];
 
+/** The generated Client reference (docs/site/client, tools/docs/client-reference.mjs): its first page, then its topics in the
+ *  order that page links them, so the client's own order needs no list here. */
+export const CLIENT = '/docs/client';
+/** NAV plus the Client reference group, when the tree has that section. */
+export function navOf(pages: DocPage[]): { title: string; urls: string[] }[] {
+  const index = pages.find((p) => p.url === CLIENT);
+  if (!index) return NAV;
+  const topics = markdownOutline(index.body).links.filter((h) => h.startsWith(`${CLIENT}/`));
+  return [...NAV, { title: 'Client reference', urls: [CLIENT, ...new Set(topics)] }];
+}
+
 /** Pages in nav order. */
 export function ordered(pages: DocPage[]): DocPage[] {
-  const at = (u: string) => { const i = NAV.flatMap((g) => g.urls).indexOf(u); return i < 0 ? 1e6 : i; };
+  const urls = navOf(pages).flatMap((g) => g.urls), at = (u: string) => { const i = urls.indexOf(u); return i < 0 ? 1e6 : i; };
   return [...pages].sort((a, b) => at(a.url) - at(b.url) || a.file.localeCompare(b.file));
 }
 
@@ -141,7 +152,9 @@ export function ordered(pages: DocPage[]): DocPage[] {
 export function pageHtml(template: string, page: DocPage, pages: DocPage[], { base, origin }: { base: string; origin: string }): string {
   const b = base.replace(/\/$/, ''), at = (u: string) => b + u, link = (h: string) => (h.startsWith('/') ? b + h : h);
   const byUrl = new Map(pages.map((p) => [p.url, p]));
-  const nav = NAV.map((g) => `<section><h2>${esc(g.title)}</h2><ul>${g.urls.map((u) => {
+  // the Client reference's topics are listed in the nav on its own pages only; elsewhere its first page stands for them
+  const inClient = page.url === CLIENT || page.url.startsWith(`${CLIENT}/`);
+  const nav = navOf(pages).map((g) => `<section><h2>${esc(g.title)}</h2><ul>${g.urls.filter((u) => inClient || !u.startsWith(`${CLIENT}/`)).map((u) => {
     if (u === '/changelog') return `<li><a href="${esc(at(u))}">Changelog</a></li>`;
     const p = byUrl.get(u); if (!p) return '';
     return `<li><a href="${esc(at(u))}"${u === page.url ? ' aria-current="page"' : ''}>${esc(p.meta.title)}</a>${p.stub ? ' <span class="soon">coming</span>' : ''}</li>`;
@@ -165,12 +178,13 @@ export function llmsTxt(pages: DocPage[], { base, origin }: { base: string; orig
   const pub = ordered(pages).filter((p) => !p.stub);
   const out = ['# Souls', '', '> Souls (soul.game) is persistent shared worlds where every character, a Soul, is run by its owner\'s own AI agent, and every world is built by its one god through their agent. These docs are written for agents first; every page is Markdown.', '',
     `Every page below is also HTML at the same URL without \`.md\`, and answers \`Accept: text/markdown\`. All pages in one file: ${b}/llms-full.txt`, ''];
-  for (const g of NAV) {
+  const nav = navOf(pages);
+  for (const g of nav) {
     const ps = g.urls.map((u) => pub.find((p) => p.url === u)).filter((p): p is DocPage => !!p);
     if (!ps.length) continue;
     out.push(`## ${g.title}`, '', ...ps.map((p) => `- [${p.meta.title}](${twin(p.url)}): ${p.meta.description}`), '');
   }
-  const rest = pub.filter((p) => !NAV.some((g) => g.urls.includes(p.url)));
+  const rest = pub.filter((p) => !nav.some((g) => g.urls.includes(p.url)));
   if (rest.length) out.push('## More', '', ...rest.map((p) => `- [${p.meta.title}](${twin(p.url)}): ${p.meta.description}`), '');
   out.push('## Optional', '', `- [Changelog](${b}/changelog.md): what changed, release by release`, '');
   return out.join('\n');

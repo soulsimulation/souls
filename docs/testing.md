@@ -30,14 +30,10 @@ and JavaScript:
 pnpm typecheck                               # every package (tsc --noEmit)
 node --test tools/world-launcher/agents-relay.test.mjs   # one file
 node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.water.test.ts   # one web file, as CI runs it
-pnpm test:mars                               # the old engine's deterministic suite (mars/viewer/engine)
+pnpm test:mars                               # the legacy Mars runtime's regression suite (mars/viewer/engine)
 pnpm test:client                             # the client-eval suite (the legacy client's tests no longer run, #1754)
 pnpm test                                    # everything (slow; prefer the focused forms)
 ```
-
-In CI, every god-skill unit test (each `*.test.mjs` under `tools/god-skill/`, its `lib/`, `scripts/` and `e2e/`, the
-replay corpus among them; none needs a browser or a live server) runs on the `server-0` job (`godSkill` and
-`GOD_SKILL_TESTS` in `.github/scripts/ci-scope.mjs`), which any `apps/server/` or `tools/god-skill/` change selects.
 
 The Pip authoring example's renderer test is manual, not part of CI: it needs pulled media and loads renderer code
 with parameter properties, so run `node --experimental-transform-types --test tools/body-authoring/robot/robot.test.mjs`
@@ -166,33 +162,6 @@ SwiftShader the page draws at about 2 fps and the walk never finished), after th
 and `publish` needs it: a failure publishes nothing and the summary gives the rollback. `eyes_only=true` runs it alone
 against the live site.
 
-## Replay corpus
-
-The old engine's replay corpus, which leaves with `apps/server` (#2839); a new-engine world's history is kept by its
-own log ([durability](../v2/docs/durability.md)). `apps/server/test/fixtures/replay-corpus/` holds frozen event logs from fake-mind
-worlds recorded in a temporary database (never production): a toy world, a green-field god world with world-edits that
-adopts the boot runtime-policy chain at its first boot, and a Mars campus world with decisions, a body assignment and a
-retire that adopts the chain mid-history, so it has pins before and after. Each entry is `<name>.log.json` (the world
-row, every event, one snapshot; never rewritten) and `<name>.pins.json` (its reader, the policies its log adopts, and
-the state and kernel hashes at a few ticks and at its head). `apps/server/src/replay-corpus.test.ts` refolds every log
-with the current engine from genesis at each pinned tick, and boots it as a restarting server does, from genesis and from
-its snapshot, to the head. It runs in the server CI shards, which engine, fold, kernel and protocol paths select.
-
-A runtime policy adopted at boot (`adoptBootRuntimePoliciesV1`) is prospective: a log recorded before its adoption has
-no rules event for it and must refold to the same pins. A pin that moves means a change reached history that never
-adopted it: ship it as a logged rules fact or a documented reader instead.
-
-```sh
-node apps/server/test/fixtures/replay-corpus/record.ts <name> --recipe <toy|god-greenfield|mars-campus>   # add a log
-node apps/server/test/fixtures/replay-corpus/record.ts --check            # compare every entry's pins with this tree
-node apps/server/test/fixtures/replay-corpus/record.ts --write <name|all> # re-pin a deliberate change from the frozen logs
-```
-
-When a new boot-adopted policy merges, add an entry recorded after it under a new name (for example
-`mars-campus-2 --recipe mars-campus`); the older entries, recorded before it, and their pins stay as they are. A
-`--write` re-pin is its own reviewed commit with its reason, like the walk and bundle baselines. Logs are never
-re-recorded: the recorder refuses an existing name.
-
 ## Conformance
 
 `packages/conformance` bakes, places and furnishes every core library def revision at its parameter endpoints and
@@ -213,7 +182,7 @@ checks that a person is drawn with no console errors and no failed requests, wri
 under `.local/e2e/<timestamp>/`, and stops everything it started.
 
 ```sh
-PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter mars-campus-viewer exec playwright install chromium   # once
+PLAYWRIGHT_BROWSERS_PATH="$PWD/.e2e/browsers" pnpm --filter @souls/web exec playwright install chromium   # once
 node e2e/local-smoke.mjs --build                 # any free port; --port N or E2E_PORT=N to choose; --clip for a video
 ```
 
@@ -249,7 +218,7 @@ installed Google Chrome (`channel: 'chrome'` or an `executablePath` into Chrome.
 hardware GPU (ANGLE Metal); the bare default, the headless shell, falls back to SwiftShader, so always name the
 channel. A run that hangs on real Chrome leaves a headless copy of Chrome.app alive; macOS then treats the user's
 Chrome as open and shows no window. Install once per Playwright version in use:
-`pnpm --filter mars-campus-viewer exec playwright install chromium`. `tools/test-harness/browser-channel.test.mjs`
+`pnpm --filter @souls/web exec playwright install chromium`. `tools/test-harness/browser-channel.test.mjs`
 fails on any new real-Chrome launch outside its short allowlist (renderers whose last fallback is Chrome).
 
 ## CI window
@@ -339,13 +308,12 @@ which runs everything before a release. Until 18 Nov a push covered by a full me
 **Launcher test legs.** The launcher's unit tests (V3-launcher-unit) run in three parallel CI legs, `launcher-0` to
 `-2`, each file one at a time. `.github/scripts/test-legs.mjs` splits the directory listing by the seconds per file
 measured on one hosted run (`test-leg-durations.json`); a missing or stale entry only unbalances the legs, never drops
-or repeats a file. The old engine's Soul Action tests (`tools/soul-actions`, legs `soul-actions-0` to `-3`) were
-removed with the old engine (#2839).
+or repeats a file. The old engine's Soul Action test legs were retired in #2839.
 
 **Soul runtime and trace tests.** `tools/soul-runtime/*.test.mjs` and `tools/soul-trace/*.test.mjs` run as the CI job
 `soul-tools`, about 17 s measured on a loaded laptop. It is picked by its own paths (`tools/soul-runtime`,
-`tools/soul-trace`, `tools/world-launcher/soul`, `apps/server`) and by every full-scope run, and a failure blocks through
-`ci-ok`. Like `soul-actions`, it is not a gate step.
+`tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`) and by every full-scope run, and a failure blocks through
+`ci-ok`.
 
 **Engine v2 (`v2/`).** Seven parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
 on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every leg
@@ -367,17 +335,17 @@ each every second or seventh chosen test) and `v2-facts-tools` (the tools' crate
 `needs … facts`, chosen by that reason and checked by count; a measure starts its reason `a measure:` and stays out, and
 a test that fails is set aside as `fails: #<issue>, …` with its issue open. Each writes "facts tests: N ran, M set aside"
 to the job summary. On those runs only, `v2-worldd-slots` runs `tests/slot_exits.rs`'s served tests, `#[ignore]`
-for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793); `v2-wasm` the WASM build against the native answers; `v2-client` the client and page tests against the built binaries, among them
-the served-world gate (`v2/client/served/e2e/world.test.mjs`): a served Eden slice, two paired Souls acting through
-the thin command, the page's worker on the public stream and the client's copy, across a restart. Its assertions that
-wait on an open fix run under a named `PENDING #<issue>` marker: printed while they fail, and failing the run once
-they pass, so the fix's PR removes the marker. Together they
+for their own world each, one at a time (about 14 minutes; #5695; on `v2-worldd` they took it past 45 minutes, #6793).
+`v2-wasm` compares WASM with native answers. `v2-client` drives the pinned client through pairing, movement and
+owner messages. It also tests the served-set switch, calendar, climbing, ground walking and speech
+(`v2/client/served/`). The [client repository's served-world suite](https://github.com/soulsimulation/soul/blob/main/served/e2e/world.test.mjs)
+covers the client source across a world restart. Together the v2 legs
 run exactly what `ci.sh` with no argument runs, and `ci-ok` needs each leg that ran. Each leg is picked by its own
 inputs (`V2_PATHS` in `.github/scripts/ci-scope.mjs`), in pull request and merge group runs alike, and every leg by a
-full-scope run. `v2/crates`, `v2/tools`, the files at `v2/`'s root and `content/kinds`, `moves` and `worlds` run all
-six. A change only under `v2/client` or `v2/web` runs `v2-rust` (its origin tests import both) and `v2-client`, plus
-`v2-sim` for `src/hatch` and `v2-wasm` for `v2/client/src/history`; `v2/docs` runs none but `docs/site` (the client's
-MCP page, `v2-client`). When in doubt a path runs the leg. A change only under `v2/` runs v2 legs
+full-scope run. Changes to shared engine inputs pick the engine legs. The client pin selects `v2-client` and
+the client pick-up check. Other client and page inputs can also select `v2-rust`, the hatch tests in `v2-sim`,
+or `v2-wasm` for the pinned client compatibility source. The Rust legs have no path selection for `v2/docs`.
+A change only under `v2/` runs v2 legs
 alone, has release-gate scope `none` (no walk, bundle, conformance or remote gate) and is T1, its docs included. The
 strict tiers for the core (`v2/crates/sim`, `replica`, `skills` T3; `v2/web` T2) are written in
 `docs/process/PROOF-POLICY.yml` and switched on at the cut-over by X8 (#2839). The publication check and the secret
@@ -390,11 +358,8 @@ the branch changed against its merge base with `origin/main` (uncommitted and un
 toolchain file lints the whole workspace. It is not a CI leg and replaces none: it exists so a three-second rule
 never costs a CI run. A crate whose dependents break is still CI's catch.
 
-**Served-world end-to-end (being added).** The served-world e2e CI test (`ci/served-world-e2e`, its own lane) runs a
-representative Eden world through the real pairing and join path on every v2 PR and checks real Soul actions (walk,
-sit, gesture, say and whisper, a malformed word, a restart) against the public stream and the client's copy. With a
-full-Eden served smoke on every release head, it is the gate for what no unit test reaches: a real body through the
-world loop to the public stream.
+**Served-world end-to-end.** The pinned-client walk and owner-message tests run against built world, gateway and
+directory programs in `v2-client`. The client repository runs its own served-world suite on changes to the client.
 
 <a id="object-state"></a>**Object state: the test of record.** `v2/crates/worldd/tests/visible_state.rs` (#5436, in the
 `v2-worldd` leg, about 45 s) is the test of record for a thing's state: on a served N2 world with the library's own
@@ -427,15 +392,15 @@ commands, which need a core plan there, and `settled`. Viewer arms above 2,000 a
 - **If they race.** A narrow job's gate sees only its own CPUs, and a wide run leaves some of them nearly idle (most of
   the world's cores), so a narrow job can start during a wide run. Both then run on shared cores and neither timing
   counts; repeat the wide run. For a gate run, keep narrow jobs off those four: remove their `souls-timed` label for the
-  run and add it back after (`gh api -X DELETE repos/soulsimulation/souls/actions/runners/<id>/labels/souls-timed`, then
-  `gh api -X POST repos/soulsimulation/souls/actions/runners/<id>/labels -f 'labels[]=souls-timed'`; the ids come from
-  `gh api repos/soulsimulation/souls/actions/runners`).
+  run and add it back after (`gh api -X DELETE repos/soulsimulation/soulsimulation/actions/runners/<id>/labels/souls-timed`, then
+  `gh api -X POST repos/soulsimulation/soulsimulation/actions/runners/<id>/labels -f 'labels[]=souls-timed'`; the ids come from
+  `gh api repos/soulsimulation/soulsimulation/actions/runners`).
 - **Set up or change it** with `tools/ci/setup-runners.sh --count 1 --prefix souls-wide --label souls-wide --cpus-from
   souls-timed-3,souls-timed-4,souls-timed-5,souls-timed-6`, run as root on the host. Run it with `--dry-run` first: that
   prints the CPUs it read from each instance and every step, and changes nothing.
 - **Remove it.** On the host, in its install directory: `sudo ./svc.sh stop && sudo ./svc.sh uninstall`. Then delete its
   `<unit>.d` drop-in under `/etc/systemd/system`, run `sudo systemctl daemon-reload` and delete the directory. Finally,
-  delete the runner on GitHub (`gh api -X DELETE repos/soulsimulation/souls/actions/runners/<id>`).
+  delete the runner on GitHub (`gh api -X DELETE repos/soulsimulation/soulsimulation/actions/runners/<id>`).
 
 ## Remote gate
 
@@ -456,9 +421,7 @@ script, `.github/scripts/capacity-qualify.mjs`, stays for the ref check and scru
 
 ## A hundred worlds at once (#2301)
 
-The bench that booted a hundred old-engine worlds (`tools/bench/capacity/hundred/`), and the co-location bench
-(`colocate/`), were removed with v1 (0.134 D3): they measured the old engine's worlds, which no longer run. Their
-reports stay in #2301 and #2451.
+The hundred-world and co-location benches were retired with v1 (0.134 D3). Their results remain in #2301 and #2451.
 
 ## The 0.132 check (F5)
 
@@ -577,8 +540,8 @@ A PR's tier comes from the paths it changes, mapped in [process/PROOF-POLICY.yml
 `node tools/proof/tier.mjs` prints the tier of your diff, and a `tier:Tn` label can raise it. In short: T0 (docs,
 tools) needs lint; T1 (logic) focused tests and typecheck; T2 (visible behaviour) adds an uncut real-speed clip on a
 fake-mind world; T3 (Soul behaviour, navigation, engines) adds a scenario playtest, a reviewer pass and maintainer
-sign-off; T4 is the release head. "Done" means walked on the real URL with real input
-([agent lifecycle](process/agent-lifecycle.md)).
+sign-off; T4 is the release head. A task ends at merge; its capability is done when it has been walked on the real URL
+with real input ([agent lifecycle](process/agent-lifecycle.md)).
 
 ### Recording a proof clip on a GPU runner
 

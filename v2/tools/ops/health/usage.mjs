@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The daily usage table (Engine v2 O21, #3325; today's #1942 carried over): per Soul and UTC day, its acts, its
-// refusals and the client of its latest request, in one SQLite file, the operator's store. It keeps the owning
+// refusals, the client of its latest request and its hours (how many of the day's 24 UTC hours held at least one
+// answered intent, a receipt or a refusal: #8161's Soul-hours), in one SQLite file, the operator's store. It keeps the owning
 // account id there and nowhere else; nothing in it is published. No text, no token.
 //
 // Source: the gateway's receipts (I4), one JSON line per answered intent in `<worlds root>/worlds/<world>/receipts/
@@ -11,7 +12,8 @@
 //
 //   node usage.mjs rollup --root <worlds root> --store <usage.sqlite> [--day YYYY-MM-DD]   (default: yesterday)
 //   node usage.mjs report --store <usage.sqlite> [--days 7] [--json]
-import { isMain } from '../../../../tools/lib/is-main.mjs';
+// is-main.mjs is the ops folder's copy of tools/lib's: installed beside it ($LIB/ops/health, souls-usage.service).
+import { isMain } from '../is-main.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -21,11 +23,12 @@ export const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS usage_daily (day TEXT NOT NULL, world TEXT NOT NULL, soul TEXT NOT NULL, account TEXT,
-  acts INTEGER NOT NULL, refusals INTEGER NOT NULL, last_client TEXT, last_at INTEGER NOT NULL, PRIMARY KEY (day, world, soul));
+  acts INTEGER NOT NULL, refusals INTEGER NOT NULL, last_client TEXT, last_at INTEGER NOT NULL,
+  hours INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, world, soul));
 CREATE TABLE IF NOT EXISTS usage_worlds (day TEXT NOT NULL, world TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('read', 'skipped')), reason TEXT, PRIMARY KEY (day, world));`;
 
-/** One world's Souls for one day: [{soul, account, acts, refusals, last_client, last_at}]. Throws when it cannot read. */
+/** One world's Souls for one day: [{soul, account, acts, refusals, last_client, last_at, hours}]. Throws when it cannot read. */
 export function readWorld(root, world, day) {
   const dir = join(root, 'worlds', world, 'receipts');
   readdirSync(dir); // no receipts folder: cannot read
@@ -38,18 +41,22 @@ export function readWorld(root, world, day) {
     try { x = JSON.parse(line); } catch { continue; } // a torn last line
     if (typeof x?.soul !== 'string') continue;
     let r = souls.get(x.soul);
-    if (!r) souls.set(x.soul, r = { soul: x.soul, account: null, acts: 0, refusals: 0, last_client: null, last_at: -Infinity });
+    if (!r) souls.set(x.soul, r = { soul: x.soul, account: null, acts: 0, refusals: 0, last_client: null, last_at: -Infinity, hourSet: new Set() });
+    const answered = x.outcome === 'refusal' || x.outcome === 'receipt';
     if (x.outcome === 'refusal') r.refusals++; else if (x.outcome === 'receipt') r.acts++;
+    if (answered && Number.isFinite(x.t)) r.hourSet.add(new Date(x.t).getUTCHours());
     if (typeof x.account === 'string') r.account = x.account;
     if (x.t >= r.last_at) { r.last_at = x.t; if (typeof x.client === 'string') r.last_client = x.client; }
   }
-  return [...souls.values()];
+  return [...souls.values()].map(({ hourSet, ...r }) => ({ ...r, hours: hourSet.size }));
 }
 
 export function open(store) {
   const db = new DatabaseSync(store);
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
+  // a store made before #8161 gains the hours column; its earlier days keep 0 (not recorded then)
+  if (!db.prepare('PRAGMA table_info(usage_daily)').all().some((c) => c.name === 'hours')) db.exec('ALTER TABLE usage_daily ADD COLUMN hours INTEGER NOT NULL DEFAULT 0');
   return db;
 }
 
@@ -62,7 +69,7 @@ export function rollupDay(store, root, day) {
     db.exec('BEGIN');
     db.prepare('DELETE FROM usage_daily WHERE day = ?').run(day);
     db.prepare('DELETE FROM usage_worlds WHERE day = ?').run(day);
-    const put = db.prepare('INSERT INTO usage_daily VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    const put = db.prepare('INSERT INTO usage_daily (day, world, soul, account, acts, refusals, last_client, last_at, hours) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     const mark = db.prepare('INSERT INTO usage_worlds VALUES (?, ?, ?, ?)');
     for (const world of worlds) {
       let rows;
@@ -72,7 +79,7 @@ export function rollupDay(store, root, day) {
         result.skipped.push({ world, reason });
         continue;
       }
-      for (const r of rows) put.run(day, world, r.soul, r.account, r.acts, r.refusals, r.last_client, Number.isFinite(r.last_at) ? r.last_at : 0);
+      for (const r of rows) put.run(day, world, r.soul, r.account, r.acts, r.refusals, r.last_client, Number.isFinite(r.last_at) ? r.last_at : 0, r.hours);
       mark.run(day, world, 'read', null);
       result.read.push(world);
     }

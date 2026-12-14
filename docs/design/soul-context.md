@@ -1,13 +1,13 @@
 # Soul context: a durable home, one memory, relationships
 
 **Design intent and planning baseline, not implemented API documentation.** The outcome is tracked in
-[#1133](https://github.com/soulsimulation/souls/issues/1133). Direction by Gene, 6 November 2026. This document
+[#1133](https://github.com/soulsimulation/soulsimulation/issues/1133). Direction by Gene, 6 November 2026. This document
 authorizes no implementation; each milestone is its own issue with acceptance written before work.
 
 ## Decisions of 6 Dec 2026
 
 Gene's ruling: Souls are data, and the client is one SDK. Binding; built by #6415 in the first-run lane
-([#6387](https://github.com/soulsimulation/souls/issues/6387)) with the client lane ([#6388](https://github.com/soulsimulation/souls/issues/6388)).
+([#6387](https://github.com/soulsimulation/soulsimulation/issues/6387)) with the client lane ([#6388](https://github.com/soulsimulation/soulsimulation/issues/6388)).
 
 - A person has one Souls folder on a machine: `~/souls/`.
   It holds the one client, `soul.mjs`, and the one home, `.souls/`, with the layout of section 1. A Soul is data in
@@ -39,7 +39,7 @@ lives. The one shared seam is the resident client (`serve`), which assembles the
 |---|---|---|
 | Two CLI lines. The legacy `tools/edge-skill/eden-agent.mjs` (1.9) has `memory-folder.mjs`, lessons, cadence and `live`. The shipping SOUL3 line `tools/world-launcher/soul/eden.mjs` (2.14.0) has strict offers, `listen`, `serve` and plans, and **no memory at all**. | `docs/architecture/souls.md`, `docs/architecture/map.md` "Continuity" | Memory is a dead branch. This tranche brings it onto the shipping line, in a better shape, reusing the validated record format. |
 | One folder = one Soul = one world. `register` refuses a second world in a paired folder; `.eden-agent.json` holds the token. God mode keeps `.eden-god.json` beside it. | `eden.mjs` `register`, `tools/god-skill/cli.mjs` | God plus one Soul in one folder works by accident; two Souls never. |
-| Travel moves a passport and "switches the agent's folder to the new world". The passport already carries a cross-world identity: `traveller` = `<home>/<homeSoulId>`. | `apps/server/src/travel/travel.ts`, `docs/architecture/worlds.md` | The identity relationships need exists; it is not yet visible to other Souls. |
+| Travel moves a passport and "switches the agent's folder to the new world". The passport already carries a cross-world identity: `traveller` = `<home>/<homeSoulId>`. | the old server's `travel/travel.ts`, `docs/architecture/worlds.md` | The identity relationships need exists; it is not yet visible to other Souls. |
 | The server keeps no Soul memory by design: receipts, conversation turns, `edge_place_knowledge_v1`, the 140-character `now` line, and the public profile. `/v1/me` lists the account's Souls in that world. | `map.md` "Continuity", `account-*` routes | The account is the registry; the folder is a cache. |
 | The CLI writes a marked guide block into the folder's `CLAUDE.md` and `AGENTS.md`; a parent pointer only for a folder named `eden-soul`. | `client-folder-guide.mjs`, `eden.mjs` `writeGuide` | The discovery mechanism exists and stays; it lists one Soul. |
 

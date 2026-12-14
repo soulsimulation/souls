@@ -1,0 +1,17 @@
+# Asks GitHub for one run of the watcher, watch.yml (#8104; v2/docs/runbook/alerts.md, "The beat"). souls-watch-ask.timer
+# starts it every five minutes. beat.sh install lays it; @@TOKEN_FILE@@ is the root-only file with the token, which
+# systemd reads and hands to this unit alone: no account, environment or log holds it.
+[Unit]
+Description=Souls watch: ask for one run (#8104)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+LoadCredential=token:@@TOKEN_FILE@@
+ExecStart=/usr/bin/env node /usr/local/lib/souls/watch/watch/beat.mjs ask --token-file %d/token --repo soulsimulation/soulsimulation
+TimeoutStartSec=60s
+MemoryMax=256M
+ProtectSystem=strict
+ProtectHome=yes

@@ -1157,3 +1157,91 @@ fn one_unreadable_turned_thing_never_stops_a_set_down_elsewhere() {
         .unwrap_or_else(|r| panic!("make beside nothing: {}: {}", r.name, r.detail));
     assert_eq!(sd.chosen.parent, g);
 }
+
+/// #8001 on N2's small built world: a carry weight set down on a table's top touches the table and is allowed; the
+/// same weight set down into the table (its middle 300 mm under the top) would rest inside the table's box and is
+/// refused `edit.overlaps-thing`, naming both, by the set-down's judge, whole and on the town alike.
+#[test]
+fn a_set_down_onto_a_top_is_allowed_and_into_it_refused() {
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let mut e = built();
+    let holder = e.on_ground(spot);
+    let w = e.weight_for(holder);
+    // A table 2 m east of the holder: one box 1 m by 1 m, 750 mm high (N1's row, mm).
+    let g = e.ground;
+    let row = [0u64, 0, 500, 500, 0, 0, 750].map(Value::Uint).to_vec();
+    let solids = BTreeMap::from([(
+        crate::ground::scene::F_SOLIDS,
+        Value::Array(vec![Value::Array(row)]),
+    )]);
+    let table_at = Vec3::new(spot.x + 2_000_000, 0, spot.z);
+    let kind = e.names[3].clone();
+    let table = e.create_with(kind, g, table_at, g, solids);
+    let (sd, p) = e
+        .plan(
+            holder,
+            What::Held(w),
+            Word::On,
+            Some(table),
+            Facing::AsItWas,
+        )
+        .unwrap_or_else(|r| panic!("planned on the table: {}: {}", r.name, r.detail));
+    assert_eq!(
+        e.pos(table).y + 750_000,
+        root_y(&e, &sd),
+        "on the table's top"
+    );
+    let (whos, _) = e.bodies();
+    let known = Known::of(&e.town);
+    judge(&e.town.tree, &e.header(), Some(g), &p, &whos)
+        .unwrap_or_else(|r| panic!("on the top: {}: {}", r.name, r.detail));
+    judge_on(&e.town.tree, &e.header(), &p, &whos, &known)
+        .unwrap_or_else(|r| panic!("on the top, on the town: {}: {}", r.name, r.detail));
+    drop(known);
+    // Into it: the same weight put down where the table stands, its foot 450 mm up the table's box.
+    let soul = e.souls[&holder];
+    let into = Pose {
+        frame: Frame {
+            node: g,
+            slot: None,
+        },
+        position: Vec3::new(table_at.x, 450_000, table_at.z),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: table,
+            height: 0,
+        },
+    };
+    let id = e.mint.mint().unwrap();
+    let entries = crate::slots::hands::transfer_at(&e.header(), w, Audience::Everyone, into, id);
+    let p = part(
+        &e.header(),
+        e.town.doors.next,
+        e.at,
+        soul,
+        Cause::World,
+        entries.to_vec(),
+    )
+    .unwrap();
+    let known = Known::of(&e.town);
+    for r in [
+        judge(&e.town.tree, &e.header(), Some(g), &p, &whos),
+        judge_on(&e.town.tree, &e.header(), &p, &whos, &known),
+    ] {
+        let r = r.expect_err("into the table is refused");
+        assert_eq!(r.name, crate::edit::safety::OVERLAPS, "{}", r.detail);
+        assert!(
+            r.detail.contains(&show(w)) && r.detail.contains(&show(table)),
+            "{}",
+            r.detail
+        );
+    }
+}
+
+/// Where a planned set-down puts the thing, root height µm.
+fn root_y(e: &Eden, sd: &SetDown) -> i64 {
+    e.pos(sd.chosen.parent)
+        .plus(sd.chosen.pose.position)
+        .unwrap()
+        .y
+}

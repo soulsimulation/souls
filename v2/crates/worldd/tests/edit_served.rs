@@ -90,6 +90,11 @@ struct TestClock {
     answered: std::collections::BTreeSet<(Vec<u8>, u64)>,
 }
 
+/// The sockets of the worlds served on the test clock ([`serve_clocked`]): a gateway linked to one keeps no wall-clock
+/// deadlines ([`gateway`]).
+static CLOCKED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
 /// The test clocks of the worlds served on one ([`serve_clocked`]), by their folder.
 static CLOCKS: std::sync::Mutex<BTreeMap<PathBuf, Arc<std::sync::Mutex<TestClock>>>> =
     std::sync::Mutex::new(BTreeMap::new());
@@ -224,6 +229,7 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
     let mut all = envs.to_vec();
     all.push(("WORLDD_TEST_CLOCK", "1"));
     let s = serve_env(w, socket, None, &all);
+    CLOCKED.lock().unwrap().insert(socket.to_owned());
     CLOCKS.lock().unwrap().insert(
         w.dir.clone(),
         Arc::new(std::sync::Mutex::new(TestClock {
@@ -246,6 +252,17 @@ fn pass(w: &Seeded, d: Duration) {
             .run((d.as_micros() as i64 / TICK_US).max(1)),
         None => std::thread::sleep(d),
     }
+}
+
+/// The world's own time since tick `from` ([`world_tick`]) on the test clock: what a wait on a world served on it is
+/// bounded by, never the wall clock, which a busy machine stretches (#8007).
+fn world_since(w: &Seeded, from: i64) -> Duration {
+    Duration::from_micros(u64::try_from((world_tick(w) - from) * TICK_US).unwrap_or(0))
+}
+
+/// The tick the world on the test clock stands at (0 for a world on the wall clock).
+fn world_tick(w: &Seeded) -> i64 {
+    clock_of(&w.dir).map_or(0, |c| c.lock().unwrap().tick)
 }
 
 /// [`pass`] in an async test.
@@ -1322,7 +1339,15 @@ async fn gateway(socket: &Path, creators: &[Actor]) -> (String, Vec<Token>) {
     }
     let log: Log = Arc::new(|_: &str| {});
     let gw = Gateway::with_receipts(tokens, BUILD.to_vec(), log, Receipts::off());
-    tokio::spawn(world_link::run(gw.clone(), socket.to_owned()));
+    // A world on the test clock runs a tick only when the test asks, so the gateway's deadlines, on the wall clock, say
+    // nothing of it: on a busy machine they ran out before the world's ticks did, and the gateway answered an act
+    // still running in the world `act.timed-out` itself (#8007). Its link alone, then; the test clock bounds an answer
+    // in ticks (`ANSWER_MOST_TICKS`).
+    if CLOCKED.lock().unwrap().contains(socket) {
+        tokio::spawn(world_link::link(gw.clone(), socket.to_owned()));
+    } else {
+        tokio::spawn(world_link::run(gw.clone(), socket.to_owned()));
+    }
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}{}", tcp.local_addr().unwrap(), socket::PATH);
     tokio::spawn(axum::serve(tcp, socket::router(gw.clone())).into_future());
@@ -3508,6 +3533,8 @@ mod arrival_point;
 mod body_family;
 #[path = "edit_served/creator_timed.rs"]
 mod creator_timed;
+#[path = "edit_served/ground_palette.rs"]
+mod ground_palette;
 #[path = "edit_served/held_words.rs"]
 mod held_words;
 
@@ -6829,25 +6856,40 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
         assert_eq!(got.kind, 1, "a wall");
         walls.push(got.names[&1]);
     }
-    let got = leave(&mut hands, 3, crew_b);
-    refused(&got, "support.none", "Soul 4, alone, lets go of frame B");
-    // E16: the refusal names the step that frees it.
-    assert!(
-        got.detail.contains("next: lay it down first (part:unseat)"),
-        "the leave names its next step: {}",
-        got.detail
+    // The fifth order: Soul 4's leave is not refused. It is kept, Soul 4 holding on, and its lay-down of frame B, taken
+    // under it, waits while every way out passes through a wall: the world says why on the crew, once.
+    let from = logged(&w).len();
+    hands[3].send("activity:leave", crew_b, BTreeMap::new());
+    let waiting = |w: &Seeded| -> Vec<String> {
+        logged(w)[from..]
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:member-waiting"
+                    && ev.fields.get(&1) == Some(&crew_b.to_value())
+            })
+            .filter_map(|ev| match ev.fields.get(&2) {
+                Some(Value::Bytes(b)) => Some(String::from_utf8_lossy(b).into_owned()),
+                _ => None,
+            })
+            .collect()
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while waiting(&w).is_empty() {
+        assert!(
+            Instant::now() < end,
+            "the kept leave never said why it waits"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    pass(&w, Duration::from_millis(500));
+    assert_eq!(
+        waiting(&w),
+        vec!["laydown.no-room".to_owned()],
+        "every way out for frame B passes through a wall: said once"
     );
-    let got = hands[3].act("part:unseat", crew_b, part(fb));
-    refused(
-        &got,
-        "laydown.no-room",
-        "every way out for frame B passes through a wall",
-    );
-    assert!(
-        got.detail.contains("; next: "),
-        "the lay-down names its next step: {}",
-        got.detail
-    );
+    assert_eq!(where_is(&w, fb).0, Some(bay), "frame B still stands, held");
     for side in walls.drain(1..) {
         let got = creator_edit(Op::Remove {
             node: Ref::Node(side),
@@ -6855,9 +6897,9 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
         assert_eq!(got.kind, 1, "a side wall taken away: {got:?}");
     }
     let wall_id = walls[0];
-    let got = hands[3].act("part:unseat", crew_b, part(fb));
-    println!("Soul 4 lays frame B down beside the bay: {got:?}");
-    assert_eq!(got.kind, 1, "frame B laid down");
+    let got = socket_end(&mut hands[3].s);
+    println!("Soul 4's kept leave, frame B laid down beside the bay first: {got:?}");
+    assert_eq!(got.kind, 1, "Soul 4 leaves once frame B is down");
     let (parent, _, laid) = where_is(&w, fb);
     println!(
         "frame B lies at ({}, {}) mm, its slot at ({}, {})",
@@ -6872,7 +6914,6 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
         (laid.z - ub.z).abs() < 1_300_000 && (laid.x - ub.x).abs() > 1_500_000,
         "frame B on a side of its slot: not into the bay, not into the wall"
     );
-    assert_eq!(leave(&mut hands, 3, crew_b).kind, 1, "Soul 4 leaves");
     let got = creator_edit(Op::Remove {
         node: Ref::Node(wall_id),
     });
@@ -7247,12 +7288,8 @@ fn a2_souls_take_put_and_unseat_rack_parts_by_intents() {
     let got = hands[0].act("part:put", crew_i, into("upright_b"));
     assert_eq!(got.kind, 1, "frame B back in: {got:?}");
     assert_eq!(leave(&mut hands, 0, crew_i).kind, 1, "Soul 1 lets go");
-    let got = leave(&mut hands, 5, crew_i);
-    refused(
-        &got,
-        "support.none",
-        "Soul 6, frame B's last holder, lets go of it unbraced",
-    );
+    // Soul 6 holds frame B alone, unbraced. (Its leave would be kept and frame B laid down first: the fifth order,
+    // above.)
     // Crew J (Souls 1 and 7) puts beam 1 back, joined to both frames.
     let (p, q) = along(where_is(&w, b1).2);
     both(&mut hands, (0, 6), p, q, "Souls 1 and 7 to beam 1");
@@ -11797,7 +11834,7 @@ async fn a4_a_carrier_leaves_mid_carry_and_nobody_is_stuck() {
     let (facts, slots) = three_bays_world(&d);
     let w = seed_entries(&d, &facts, 6, (59, -34), Some(&d.join("entries")));
     let socket = d.join("s");
-    let served = serve_with(&w, &socket, None);
+    let served = serve_clocked(&w, &socket);
     served.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let (b1, b5) = (im.nodes["yard-beam-1"], im.nodes["yard-beam-5"]);
@@ -11844,16 +11881,23 @@ async fn a4_a_carrier_leaves_mid_carry_and_nobody_is_stuck() {
         take_along(&s, s4, s5, b5, beam_ends, &[], "team 2 takes beam 5"),
     );
     // Both carry towards the bays; 1.5 s into it, Soul 2 leaves team 1's crew.
-    let ((), (left, front)) = tokio::join!(
-        walk_two(&s, s4, s5, beam_ends(to_e), "team 2 carries beam 5 on"),
-        async {
-            let (p, q) = beam_ends(to_m);
-            s1.send("eden:walk", g, to_point(p)).await;
-            s2.send("eden:walk", g, to_point(q)).await;
-            tokio::time::sleep(Duration::from_millis(1500)).await;
-            let left = s2.act("activity:leave", c1, BTreeMap::new()).await;
-            (left, s1.end().await)
-        },
+    // Submit both walks before advancing the shared test clock. Waiting on either team's
+    // answer first would run that walk to completion before the mid-carry leave.
+    let (p, q) = beam_ends(to_e);
+    s4.send("eden:walk", g, to_point(p)).await;
+    s5.send("eden:walk", g, to_point(q)).await;
+    let (p, q) = beam_ends(to_m);
+    s1.send("eden:walk", g, to_point(p)).await;
+    s2.send("eden:walk", g, to_point(q)).await;
+    pass_async(&w, Duration::from_millis(1500)).await;
+    assert_eq!(where_is(&w, b1).0, Some(c1), "team 1 still carries beam 1");
+    let left = s2.act("activity:leave", c1, BTreeMap::new()).await;
+    let front = s1.end().await;
+    let (a, b) = (s4.end().await, s5.end().await);
+    assert_eq!(
+        (a.kind, b.kind),
+        (1, 1),
+        "team 2 carries beam 5 on: {a:?} {b:?}"
     );
     println!("Soul 2 leaves team 1's crew mid-carry: {left:?}; Soul 1's walk: {front:?}");
     assert_eq!(left.kind, 1, "Soul 2 may leave mid-carry");
@@ -13172,25 +13216,11 @@ async fn group_the_fronts_carry_to_alone_seats_a_beam_square_crews_of_four_and_t
             .act("part:put", c, in_slot(bay, slots[slot]))
             .await;
         assert_eq!(got.kind, 1, "frame seated in {slot}: {got:?}");
-        // #5067: seated, its crew still holds it, each carrier on its grip; neither may let go while it is unbraced.
+        // #5067: seated, its crew still holds it, each carrier on its grip.
         let (a, b) = (body_of(&w, w.souls[front]), body_of(&w, w.souls[other]));
         let held = grips_said(&w, c, |p, _| p == "souls:held");
         assert_eq!(held.1, [a, b], "frame in {slot}: both hold it");
-        let got = souls[front].act("activity:leave", c, BTreeMap::new()).await;
-        println!("one of frame {slot}'s two holders lets go: {got:?}");
-        assert_eq!(
-            (got.kind, got.reason.as_str()),
-            (2, "support.holders"),
-            "refused: {got:?}"
-        );
-        // A refused leave changes nothing: the crew's last word of who holds it still names both.
-        pass(&w, Duration::from_millis(500));
-        let last = grips_said(&w, c, |_, _| true);
-        assert_eq!(
-            last,
-            ("souls:held".to_owned(), vec![a, b]),
-            "frame in {slot}: both still hold it"
-        );
+        // (A holder's leave of it now would be kept and the frame taken down first: the fifth order.)
         // Each holder walks round to beside its end, its hands on that end (E209). The beams' puts wait for the world to
         // have ended those walks: a holder still on its way round stood where a beam is set in (`site.occupied`, a load
         // race on a busy runner).

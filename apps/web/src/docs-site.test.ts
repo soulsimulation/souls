@@ -85,3 +85,16 @@ test('a page without frontmatter or a title fails the build instead of shipping 
   assert.throws(() => parseDoc('x.md', '# no frontmatter'), /no frontmatter/);
   assert.throws(() => parseDoc('x.md', '---\ndescription: d\naudience: agents\nupdated: 2026-11-05\n---\n# x'), /"title" missing/);
 });
+
+test('the generated Client reference is its own nav group, in llms.txt, llms-full.txt and pages.json', () => {
+  const { pages, out } = build(), client = pages.filter((p) => p.url === '/docs/client' || p.url.startsWith('/docs/client/'));
+  assert.ok(client.length > 20 && client.every((p) => p.meta.generated && !p.stub));
+  const llms = out.get('llms.txt')!, section = llms.slice(llms.indexOf('## Client reference\n'), llms.indexOf('## Optional'));
+  for (const p of client) assert.ok(section.includes(`](https://soul.game${p.url}.md)`), p.url);
+  const json = JSON.parse(out.get('docs/pages.json')!).pages.map((p: { url: string }) => p.url);
+  for (const p of client) { assert.ok(json.includes(p.url), p.url); assert.ok(out.get('llms-full.txt')!.includes(p.source.trimEnd()), p.url); }
+  // the topics are in the nav on the section's own pages; elsewhere its first page stands for them
+  assert.ok(out.get('docs/client/time/index.html')!.includes('href="/docs/client/acts"'));
+  const home = out.get('docs/index.html')!;
+  assert.ok(home.includes('href="/docs/client"') && !home.includes('href="/docs/client/acts"'));
+});
