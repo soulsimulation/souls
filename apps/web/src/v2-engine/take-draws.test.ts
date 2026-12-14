@@ -124,7 +124,7 @@ test('#8134: a band player playing music is drawn with the instrument it sits at
 test('#8219: a player playing a card at a card table is drawn holding the hand of cards the world put in its hand', () => {
   const g = gestureFrom({ name: 'eden:play_card@1', start: t0, ends: [t0 + 300_000, t0 + 1_500_000] })!;
   const seat = (of: string) => ({ height: 450, lie: false, of, in: 'e_seat' });
-  const hand = { id: 'n_hand', kind: 'eden:card_hand@3', parent: 'n_body', slot: 1, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], fields: { 28: 5, 29: true } };
+  const hand = { id: 'n_hand', kind: 'eden:table_hand@1', parent: 'n_body', slot: 1, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], fields: { 28: 5, 29: true } };
   const drawn = (of: string, entries: object[]) => {
     const body: Body = { entity: 'v2_p', soul: 's-p', name: 'Pi', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: seat(of) }], gestures: [g],
       heldEntries: [{ observedAt: t0 - 1_000_000, entries }] } as unknown as Body;
@@ -132,7 +132,7 @@ test('#8219: a player playing a card at a card table is drawn holding the hand o
     return { activity: e.activity, instrument: e.state?.instrument, held: recordedHeldSet(e.state?.heldEntries)?.entries.map((x) => x.kind) };
   };
   // the cards in its hand are the world's hand of cards, a held thing like any other; the page names no stand-in
-  assert.deepEqual(drawn('eden:card_table@2', [hand]), { activity: 'play-game', instrument: undefined, held: ['eden:card_hand@3'] });
+  assert.deepEqual(drawn('eden:card_table@2', [hand]), { activity: 'play-game', instrument: undefined, held: ['eden:table_hand@1'] });
   // with nothing in its hands (it put the hand down) the page draws none: the observed empty hand is not replaced
   assert.deepEqual(drawn('eden:card_table@2', []), { activity: 'play-game', instrument: undefined, held: [] });
 });

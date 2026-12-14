@@ -254,7 +254,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       log(`${seats[k].name}: leave ${id} while ${running} still dance -> left`);
     }
     await Promise.all(joining);
-    // #8219: what a member holds once it is seated (a hand of cards the sit-in put in its free hand), read from its own
+    // #8219: what a member holds once it is seated (the table hand its sit-in dealt into its free hand), read from its own
     // look; the copy follows the world's stream, so read until it shows, 5 s at most
     const holdsNow = async (seat) => {
       let held = [];
@@ -416,7 +416,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       const a = await seat.cli('look'); await sleep(1500); const b = await seat.cli('look');
       const [ma, mb] = [metresTo(a, id), metresTo(b, id)], want = Math.hypot(c.people[i].away[0] - c.thing.p[0], c.people[i].away[1] - c.thing.p[2]);
       const free = !a.seat && !b.seat && !String(lineFor(b, id) ?? '').startsWith('you are the');
-      // #8219: its leave laid the hand down with it: nothing of that kind is left in its hands
+      // #8219: its leave gave the hand back: nothing of that kind is left in its hands
       const still = c.holds ? heldOf(b, c.holds) : [];
       report.seats[seat.name].rest = { metres: [ma, mb], target: Math.round(want * 100) / 100, free, ...(c.holds ? { holding: b.holding ?? null } : {}) }; save();
       assert.equal(still.length, 0, `${seat.name}: left holding no ${c.holds} (${JSON.stringify(b.holding)})`);

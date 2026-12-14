@@ -17,7 +17,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 52]]}
+      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null]]}
     },
     {
       "name": "sit_in_holding_one_thing_takes_the_cards_in_the_free_hand",
@@ -35,7 +35,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", null], ["t1/field/28", 52]]}
+      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", null]]}
     },
     {
       "name": "sit_in_with_both_hands_full_is_refused_with_a_reason",
@@ -55,23 +55,6 @@
       },
       "asker": {"sees": ["public"]},
       "expect": {"verdict": "no", "reason": "no_free_hand", "need": 1, "detail": {}, "says": "hands_full", "fix": {"step": "put"}, "read": [["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", "cup2"]]}
-    },
-    {
-      "name": "sit_in_when_the_pack_is_too_low_for_a_hand",
-      "act": {"this": "t1", "form": "sit_in", "args": {"seat": "south"}},
-      "state": {
-        "actor": "b1",
-        "nodes": {
-          "t1": {"kind": "eden:card_table", "links": {"player": ["b2"]}, "slots": {"north": ["b2"]}, "fields": {"cards": 4}},
-          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
-          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
-          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
-          "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
-          "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}}
-        }
-      },
-      "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"field": "cards", "found": 4, "wanted": {"at_least": 5}}, "says": "pack_low", "fix": null, "read": [["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 4]]}
     },
     {
       "name": "sit_in_at_a_taken_place_fixed_by_a_free_one",
@@ -136,7 +119,26 @@
           "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
           "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
           "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}},
-          "h1": {"kind": "eden:card_hand", "fields": {"fanned": true}}
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 5}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": []}
+    },
+    {
+      "name": "leave_holding_a_placed_hand_of_cards_and_the_tables_hand",
+      "act": {"this": "t1", "form": "leave"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b1"]}, "slots": {"north": ["b1"]}},
+          "b1": {"hands": {"left": "placed", "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
+          "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
+          "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 5}},
+          "placed": {"kind": "eden:card_hand", "fields": {"cards": 3}}
         }
       },
       "asker": {"sees": ["public"]},
@@ -154,7 +156,7 @@
           "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
           "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
           "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}},
-          "h1": {"kind": "eden:card_hand", "fields": {"fanned": true}}
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 5}}
         }
       },
       "asker": {"sees": ["public"]},
