@@ -1,0 +1,7 @@
+{
+  "pose": "lift-weights",
+  "whole_body": true,
+  "loop": false,
+  "seated_ok": false,
+  "pair": false
+}

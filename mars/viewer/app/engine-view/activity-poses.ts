@@ -19,7 +19,7 @@ const keyedIds = (wholeBody: boolean) => [...KEYED].filter(([, d]) => d.whole_bo
  *  this layer draws nothing of its own over it. An overlay, so the body keeps its posture (standing, or on its seat). */
 export const CLIPPED: ReadonlySet<string> = new Set(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [d.activity] : []));
 /** Overlay ids drawn on top of their base posture (sit / idle / sit-ground). */
-const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch'];
+const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'fist-bump', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch'];
 export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...keyedIds(false), ...CLIPPED]);
 /** Whole-body ids: the body point stays put and the viewer lays the body out from it along pose.yaw. */
 export const LYING: ReadonlySet<string> = new Set(['lie', 'nap', 'situps', 'bench-press', 'hammock', 'stargaze']);
@@ -52,19 +52,29 @@ export function propFor(activity: string, prop?: string, instrument?:string): Pr
 }
 /** Extra inputs of a frame: seconds since the activity began (one-shot gestures; undefined = cycle on take time) and
  *  the distance to the partner of a paired gesture (body points; undefined = the contract gap). */
-/** Recorded press phases; world µs, not a new action clock. An early cut gets only cosmetic recovery. */
-export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; end: number; cut?: number; current?: boolean };
+/** Recorded press phases; world µs, not a new action clock. An early cut gets only cosmetic recovery. #8129: a move with a
+ *  phase between its contact and its recovery (a slide, a turn, a tug) keeps the hand on the thing and carries it to a
+ *  second point by `second`, the end of that phase, then lowers it from there. */
+export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean };
 export function formPresses(value: unknown): readonly FormPress[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const valid = value.filter((p): p is FormPress => !!p && (p.hand === 'left' || p.hand === 'right') && [p.start,p.contact,p.end,p.cut ?? p.end].every(Number.isFinite) && p.start < p.contact && p.contact < p.end && (p.cut === undefined || p.cut >= p.start && p.cut <= p.end));
+  const valid = value.filter((p): p is FormPress => !!p && (p.hand === 'left' || p.hand === 'right') && [p.start,p.contact,p.end,p.cut ?? p.end].every(Number.isFinite) && p.start < p.contact && p.contact < p.end && (p.second === undefined || Number.isFinite(p.second) && p.contact < p.second && p.second < p.end) && (p.cut === undefined || p.cut >= p.start && p.cut <= p.end));
   return valid.length ? valid : undefined;
 }
 export function pressWeight(p: FormPress, seconds: number): number {
   const t = seconds * 1_000_000;
   if (![t,p.start,p.contact,p.end,p.cut ?? p.end].every(Number.isFinite) || !(p.start < p.contact && p.contact < p.end)) return 0;
   const ease = (x: number) => S(Math.max(0,Math.min(1,x)));
-  const at = (at: number) => at < p.contact ? ease((at-p.start)/(p.contact-p.start)) : 1-ease((at-p.contact)/(p.end-p.contact));
-  return p.cut !== undefined && t >= p.cut ? at(p.cut)*(1-ease((t-p.cut)/(p.end-p.contact))) : at(t);
+  const off = p.second ?? p.contact;
+  const at = (at: number) => at < p.contact ? ease((at-p.start)/(p.contact-p.start)) : at < off ? 1 : 1-ease((at-off)/(p.end-off));
+  return p.cut !== undefined && t >= p.cut ? at(p.cut)*(1-ease((t-p.cut)/(p.end-off))) : at(t);
+}
+/** #8129: how far the hand has gone from the press's first point to its second, 0 to 1: none before the contact, all of
+ *  it at `second`, where it stays while the hand lowers; a cut keeps the share it had reached. 0 for a press with one point. */
+export function pressAlong(p: FormPress, seconds: number): number {
+  if (p.second === undefined) return 0;
+  const t = Math.min(seconds * 1_000_000, p.cut ?? Infinity);
+  return Number.isFinite(t) ? S(Math.max(0, Math.min(1, (t - p.contact) / (p.second - p.contact)))) : 0;
 }
 
 export type FrameOpts = { /** #8127: drawn over a library clip, which keeps the legs and the torso: only the arms. */ overClip?: boolean; groundSeat?: boolean; since?: number; gap?: number;instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
@@ -86,7 +96,7 @@ export type DrawnClip = { clip: string; mode: 'loop' | 'once'; fit_us?: number; 
  *  clip; or a hand hold. `activity` is the activity id the take plays: the pose's id, `keys:<move>` for keys,
  *  `clip:<move>` for a clip; none for a hold. */
 export type Drawing = { activity?: string; pose?: string; keys?: readonly DrawKey[]; us?: number; clip?: DrawnClip; whole_body: boolean; loop: boolean; seated_ok: boolean; pair: boolean; hold: boolean; /** #5064: drawn as the held thing's pieces tossed hand to hand */ toss?: boolean };
-const GAP: Record<string, number> = { hug: 0.52, handshake: 0.85, 'high-five': 0.75, give: 0.9, take: 0.9 };
+const GAP: Record<string, number> = { hug: 0.52, handshake: 0.85, 'high-five': 0.75, 'fist-bump': 0.8, give: 0.9, take: 0.9 };
 /** #1977: a rider's hand on a basket's front rim, from the body root: [forward, outward, height above the floor]. */
 export const RIDE_RIM_HAND: HandGoal = [0.3, 0.16, 1.04];
 /** A thing carried in one hand (the engine's `human.prop` with no activity that poses the hands): that hand at the
@@ -332,6 +342,10 @@ export function activityFrame(activity: string, base: string, seconds: number, i
       f.hands = [null, [0.06 + (mid - 0.06) * k, 0.02 - (HALF + 0.02) * k, -0.62 + (1.0 - SH + 0.62) * k + pump]]; f.lean = 0.05 * k; f.look = 0.12; return f; }
     case 'high-five': { f.pairedContact = true; const k = since < 0.83 ? S(since / 0.83) : 1 - S((since - 0.9) / 0.9);
       f.hands = [null, [0.06 + (mid - 0.1 - 0.06) * k, 0.08 - (HALF + 0.03) * k, -0.55 + (1.95 - SH + 0.55) * k]]; f.look = -0.25 * k; return f; }
+    // #8129: the right fist out to the partner's at chest height, knuckles meeting on the line between the bodies, and back,
+    // inside the move's 0.8 s (content/moves/fist_bump.json): out by 0.3 s, held to 0.5 s, down by 0.8 s
+    case 'fist-bump': { f.pairedContact = true; const k = since < 0.3 ? S(Math.max(0, since / 0.3)) : 1 - S(Math.max(0, Math.min(1, (since - 0.5) / 0.3)));
+      f.hands = [null, [0.06 + (mid - 0.04 - 0.06) * k, 0.02 - (HALF + 0.02) * k, -0.6 + (1.18 - SH + 0.6) * k]]; f.curl = [0.6, 0.6 + 0.4 * k]; f.lean = 0.04 * k; f.look = 0.1 * k; return f; }
     case 'hug': { f.pairedContact = true; const k = env(0.9, 4.4), sway = Math.sin(since * 1.6) * 0.05 * k;
       // both arms around the other's upper back: one over the shoulder, one under the arm; a little forward lean and sway
       // the hands reach past the partner's flanks to the middle of their back (gap + a torso's depth ahead)

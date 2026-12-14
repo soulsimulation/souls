@@ -287,3 +287,27 @@ test('a thing removed in one part and placed again under its origin in a later p
   apply(d);
   assert.equal(ws.diff(l, 0), null, 'once drawn there, no diff again');
 });
+
+test('#8148: the open ground\'s palette set on v2 redraws the layer\'s ground with the part that says it, and back on its undo', () => {
+  const ground = (palette?: string) => ({ id: 'g.1', kind: 'eden:ground@ab', parent: 'w.1', tiles: [], ...(palette ? { groundPalette: palette } : {}) });
+  const ws = new WorldState(), { l, apply } = layer([]);
+  (l.model.state as { ground?: { palette?: string } }).ground = { palette: 'meadow' };
+  assert.equal(ws.diff(l, 0), null, 'no ground shown yet: drawn as the layer has it');
+  ws.receive(part([ground('souls:meadow')]));
+  assert.equal(ws.diff(l, 0), null, 'the layer draws it already');
+  ws.receive(part([ground('souls:desert')]));
+  const d = ws.diff(l, 0)!;
+  assert.deepEqual(d.diff.world, { ground: { palette: 'desert' } }, 'the ground alone: the weather is not sent');
+  assert.equal(d.tick, 500_000 / TICK_US, 'drawn when the picture reaches the part that says it');
+  apply(d);
+  assert.equal((l.model.state as { ground?: { palette?: string } }).ground?.palette, 'desert');
+  assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
+  ws.receive(part([ground()]));
+  apply(ws.diff(l, 0));
+  assert.equal((l.model.state as { ground?: { palette?: string } }).ground?.palette, undefined, 'undone to none: the default ground');
+  assert.equal(ws.diff(l, 0), null);
+  ws.receive(part([ground('souls:lava')]));
+  assert.equal(ws.diff(l, 0), null, 'a name the list does not hold reads as none');
+  ws.receive(part([{ ...ground('souls:snow'), tiles: undefined, kind: 'eden:bench' }]));
+  assert.equal(ws.diff(l, 0), null, 'only the open ground\'s palette');
+});
