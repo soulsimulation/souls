@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "#8183: a refused act names the act that sets the state it needs, from the entry's data alone. A form whose `who` is a link is a fix when the actor is an end of that link (a player's stop), and when it may join it the fix is the join (join a side to score), never when the thing's links are not stated; a fix's own needs on this thing hold now; an unlink of the actor fixes a count only when it is an end and that leaves the count wanted (a bed with two sleepers); a set with `by` is a fix when repeated toward the bound (score to 13); an act that takes no argument and whose every effect already holds says so (`already`) where no act anyone may do would fix it, even where a link's end could undo it (lock the owner's own door). Never `already`: a form the world starts (the meal's finish), or one whose need another role's act brings back (the other side's turn). An unlink that the same form links again frees nothing (a card played passes the turn on). The tries of the 13 Dec sweep (#8123), and the cases each widening must not reach.",
+ "about": "#8183: a refused act names the act that sets the state it needs, from the entry's data alone. A form whose `who` is a link is a fix when the actor is an end of that link (a player's stop), and when it may join it the fix is the join (join a side to score), never when the thing's links are not stated; a fix's own needs on this thing hold now; an unlink of the actor fixes a count only when it is an end and that leaves the count wanted (a bed with two sleepers); a set with `by` is a fix when repeated toward the bound (score to 13); an act that takes no argument and whose every effect already holds says so (`already`) where no act anyone may do would fix it, even where a link's end could undo it (lock the owner's own door). Never `already`: a form the world starts (the meal's finish), or one whose need another role's act brings back (the other side's turn), counting only such an act that could run now (a disc already at one's own end is fetched). An unlink that the same form links again frees nothing (a card played passes the turn on). The tries of the 13 Dec sweep (#8123), and the cases each widening must not reach.",
  "cases": [
   {
    "name": "music_stand_violin_play_sad_while_its_player_plays_happy_names_stop",
@@ -1573,6 +1573,158 @@
      "found": "end_2",
      "wanted": {
       "is": "end_1"
+     },
+     "already": true
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "frisbee_fetch_at_ones_own_end_of_a_disc_already_there_alone_says_already",
+   "act": {
+    "this": "t1",
+    "form": "fetch_at_end_a_from_end_b"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:frisbee",
+      "fields": {
+       "disc": "end_a"
+      },
+      "links": {
+       "end_a": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "disc",
+     "found": "end_a",
+     "wanted": {
+      "is": "end_b"
+     },
+     "already": true
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "frisbee_fetch_at_ones_own_end_of_a_disc_already_there_with_others_playing_says_already",
+   "act": {
+    "this": "t1",
+    "form": "fetch_at_end_a_from_end_b"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:frisbee",
+      "fields": {
+       "disc": "end_a"
+      },
+      "links": {
+       "end_a": [
+        "b1"
+       ],
+       "end_b": [
+        "b2"
+       ],
+       "corner": [
+        "b3"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s3"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "disc",
+     "found": "end_a",
+     "wanted": {
+      "is": "end_b"
      },
      "already": true
     },

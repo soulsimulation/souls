@@ -1443,7 +1443,8 @@ impl<'a> Rules<'a> {
     /// field of this thing (one of them `field`) to the value it has, a link of the actor it is already an end of, an
     /// unlink of one it is not. One that takes arguments does something particular (a move from a square), never already
     /// done. Nor is a form the world starts, nor one whose need another role's act brings back (`meets`; the other
-    /// side's move gives the turn): its effects hold only until then, so the actor waits, it is not done.
+    /// side's move gives the turn) and that could run now (its own needs here hold): its effects hold only until then,
+    /// so the actor waits, it is not done.
     fn already(
         &self,
         this: &Value,
@@ -1465,6 +1466,7 @@ impl<'a> Rules<'a> {
                     && has(forms, name).is_some_and(|g| {
                         g.get("starts").and_then(Value::str) == Some("act")
                             && who_link(g).is_some_and(|by| by != role)
+                            && self.fix_ready(entry, g)
                             && effects_of(g).iter().any(&meets)
                     })
             })

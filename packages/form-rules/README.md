@@ -41,7 +41,9 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
   already holds (unlock an unlocked door) names only an inverse fix anyone may do (switch off a lamp that is on, the
   convention kept on purpose), never one only a link's end may do, and with none says `detail.already: true`: no act
   is needed (#8183). Never `already`: a form the world starts, or one whose need an act of another role (another link's
-  `who`) brings back, as the other side's move gives the turn: the actor waits. A form that takes the actor off the link
+  `who`) brings back, as the other side's move gives the turn: the actor waits. Only such an act that could run
+  now counts. The limit, kept on purpose: a toggle split across two roles (one role sets a value, another sets it back)
+  would lose `already`; no kind has that shape, and losing it only withholds a hint. A form that takes the actor off the link
   the refused act's own `who` names is no fix, unless the refused act does so too. Nor is one that would take
   another Soul off the thing (#8294): an unlink not the actor's own, of a link a Soul holds, while another Soul holds it
   or the copy does not state the thing's links. A bystander at a game is not told to pack it up; the act stays allowed.
