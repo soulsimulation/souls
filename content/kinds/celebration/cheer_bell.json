@@ -1,0 +1,288 @@
+{
+  "from": "content/activities/cheer_bell.json",
+  "format": "souls-entry/1",
+  "kind": "eden:cheer_bell",
+  "owner": "thing",
+  "state": {
+    "rung": {
+      "n": 28,
+      "type": "bool",
+      "default": false,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "links": {
+    "ringer": {
+      "n": 1,
+      "from": "body",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "crowd": {
+      "n": 2,
+      "from": "body",
+      "most": 30,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "geometry": {
+    "bounds_mm": [
+      300,
+      1200,
+      300
+    ]
+  },
+  "roles": {
+    "ringer": {
+      "need": "replaceable",
+      "part": {
+        "act": "celebrate",
+        "while": {
+          "field": "rung",
+          "is": true
+        },
+        "on_beat": true
+      },
+      "leads": [
+        "crowd"
+      ],
+      "places": {
+        "in": "here",
+        "within_mm": 3000
+      }
+    },
+    "crowd": {
+      "need": "optional",
+      "open": true,
+      "part": {
+        "act": "celebrate",
+        "while": {
+          "field": "rung",
+          "is": true
+        },
+        "on_beat": true
+      },
+      "places": {
+        "in": "here",
+        "within_mm": 3000
+      }
+    }
+  },
+  "forms": {
+    "join_ringer": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "link",
+          "link": "ringer",
+          "from": "actor",
+          "event": "joined_as_ringer"
+        }
+      ]
+    },
+    "leave_ringer": {
+      "who": {
+        "link": "ringer"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "ringer",
+          "from": "actor",
+          "event": "left_as_ringer"
+        }
+      ]
+    },
+    "join_crowd": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "link",
+          "link": "crowd",
+          "from": "actor",
+          "event": "joined_as_crowd"
+        }
+      ]
+    },
+    "leave_crowd": {
+      "who": {
+        "link": "crowd"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "crowd",
+          "from": "actor",
+          "event": "left_as_crowd"
+        }
+      ]
+    },
+    "ring": {
+      "who": {
+        "link": "ringer"
+      },
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "rung",
+          "is": false
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "rung",
+          "to": true,
+          "event": "bell_rung"
+        },
+        {
+          "change": "timer",
+          "form": "hush",
+          "after_us": 6000000,
+          "event": "bell_timed"
+        }
+      ]
+    },
+    "hush": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [
+        {
+          "need": "state",
+          "field": "rung",
+          "is": true
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "rung",
+          "to": false,
+          "event": "bell_hushed"
+        }
+      ]
+    }
+  },
+  "motion": {
+    "how": "fixed"
+  },
+  "loose": {
+    "ever": true
+  },
+  "looks": {
+    "shape": {
+      "round": 4,
+      "shapes": [
+        {
+          "kind": "cyl",
+          "at": [
+            0,
+            0,
+            0
+          ],
+          "r": 120,
+          "h": 30,
+          "segments": 20,
+          "tint": "base"
+        },
+        {
+          "kind": "cyl",
+          "at": [
+            0,
+            30,
+            0
+          ],
+          "r": 25,
+          "h": 1000,
+          "segments": 12,
+          "tint": "post"
+        },
+        {
+          "kind": "lathe",
+          "at": [
+            0,
+            1030,
+            0
+          ],
+          "profile": [
+            [
+              0,
+              0
+            ],
+            [
+              90,
+              0
+            ],
+            [
+              80,
+              40
+            ],
+            [
+              55,
+              110
+            ],
+            [
+              20,
+              150
+            ],
+            [
+              0,
+              150
+            ]
+          ],
+          "segments": 18,
+          "tint": "bell"
+        }
+      ],
+      "palette": {
+        "base": "#5a4632",
+        "post": "#7a5c3e",
+        "bell": "#d4a93a"
+      },
+      "tags": [
+        "celebration",
+        "bell",
+        "object"
+      ]
+    }
+  },
+  "text": {
+    "card": "A hand bell on a post: one rings it and everyone joined celebrates.",
+    "celebration": "celebration",
+    "bell": "bell",
+    "cheer": "cheer",
+    "celebrate": "celebrate",
+    "ring": "ring"
+  },
+  "card": {
+    "text": "card",
+    "category": "celebration",
+    "synonyms": [
+      "bell",
+      "cheer",
+      "celebrate",
+      "ring"
+    ]
+  }
+}

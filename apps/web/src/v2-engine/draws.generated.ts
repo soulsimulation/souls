@@ -4,6 +4,7 @@ import type { Drawing } from '../../../../mars/viewer/app/engine-view/activity-p
 
 export const DRAWS: Readonly<Record<string, Drawing>> = {
   "bow": {"activity":"bow","pose":"bow","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
+  "celebrate": {"activity":"clip:celebrate","clip":{"clip":"Celebration","mode":"once","fit_us":3000000,"body":"stand"},"whole_body":true,"loop":false,"seated_ok":false,"pair":false,"hold":false},
   "cheer": {"activity":"cheer","pose":"cheer","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "clap": {"activity":"clap","pose":"clap","whole_body":false,"loop":false,"seated_ok":true,"pair":false,"hold":false},
   "craft": {"activity":"clip:craft","clip":{"clip":"Interact","mode":"loop","body":"stand"},"whole_body":true,"loop":true,"seated_ok":false,"pair":false,"hold":false},

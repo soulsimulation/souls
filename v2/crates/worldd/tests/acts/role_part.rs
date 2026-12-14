@@ -1451,3 +1451,6 @@ fn way_shut(tag: &str, hall: bool) {
     assert!(link_of(&r, dance_floor(), "dj", w1()).is_some(), "its own");
     world.stop();
 }
+
+#[path = "cheer_bell.rs"]
+mod cheer_bell;

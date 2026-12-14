@@ -1,0 +1,54 @@
+{
+  "format": "souls-activity/1",
+  "kind": "eden:cheer_bell",
+  "card": "A hand bell on a post: one rings it and everyone joined celebrates.",
+  "category": "celebration",
+  "synonyms": ["bell", "cheer", "celebrate", "ring"],
+  "geometry": { "bounds_mm": [300, 1200, 300] },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "state": {
+    "rung": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
+  },
+  "roles": {
+    "ringer": {
+      "need": "replaceable", "most": 1, "leads": ["crowd"],
+      "places": { "in": "here", "within_mm": 3000 },
+      "part": { "act": "celebrate", "while": { "field": "rung", "is": true }, "on_beat": true }
+    },
+    "crowd": {
+      "need": "optional", "open": true, "most": 30,
+      "places": { "in": "here", "within_mm": 3000 },
+      "part": { "act": "celebrate", "while": { "field": "rung", "is": true }, "on_beat": true }
+    }
+  },
+  "forms": {
+    "ring": {
+      "who": { "link": "ringer" }, "starts": "act",
+      "needs": [{ "need": "state", "field": "rung", "is": false }],
+      "steps": [],
+      "effects": [
+        { "change": "set", "field": "rung", "to": true, "event": "bell_rung" },
+        { "change": "timer", "form": "hush", "after_us": 6000000, "event": "bell_timed" }
+      ]
+    },
+    "hush": {
+      "who": "world", "starts": "timer",
+      "needs": [{ "need": "state", "field": "rung", "is": true }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "rung", "to": false, "event": "bell_hushed" }]
+    }
+  },
+  "looks": {
+    "shape": {
+      "round": 4,
+      "shapes": [
+        { "kind": "cyl", "at": [0, 0, 0], "r": 120, "h": 30, "segments": 20, "tint": "base" },
+        { "kind": "cyl", "at": [0, 30, 0], "r": 25, "h": 1000, "segments": 12, "tint": "post" },
+        { "kind": "lathe", "at": [0, 1030, 0], "profile": [[0, 0], [90, 0], [80, 40], [55, 110], [20, 150], [0, 150]], "segments": 18, "tint": "bell" }
+      ],
+      "palette": { "base": "#5a4632", "post": "#7a5c3e", "bell": "#d4a93a" },
+      "tags": ["celebration", "bell", "object"]
+    }
+  }
+}

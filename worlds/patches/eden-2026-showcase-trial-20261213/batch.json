@@ -1,0 +1,5 @@
+{ "schema": "souls-named-batch/1", "world": "eden-2026", "issue": 8130,
+  "note": "Trial of the activity recipe: a cheer bell on Eden's open ground by the entry. Only adds things.",
+  "views": [{ "name": "bell", "from": [6, 3, 14], "at": [6, 1, 8], "fov": 50 }],
+  "ops": [{ "op": "place", "name": "showcase-trial-cheer-bell", "kind": "eden:cheer_bell", "in": "ground",
+    "at": [6, 0, 8], "yaw": 0, "title": "Cheer bell" }] }

@@ -136,6 +136,18 @@
       ],
       "effects": []
     },
+    "celebrate": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "celebrate"
+        }
+      ],
+      "effects": []
+    },
     "toast": {
       "who": "anyone",
       "starts": "act",
