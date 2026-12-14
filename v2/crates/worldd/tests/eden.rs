@@ -9400,7 +9400,10 @@ fn i8275_a_soul_from_the_commons_lawn_sits_on_benches_past_the_pavilion() {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let mut failed = Vec::new();
     // Fire-circle bench 2 (social-eden-fire-bench-2) and street bench 6 (street-bench-6).
-    for (what, today) in [("fire-circle bench 2", "e_a6f09bba"), ("street bench 6", "e_e082ae46")] {
+    for (what, today) in [
+        ("fire-circle bench 2", "e_a6f09bba"),
+        ("street bench 6", "e_e082ae46"),
+    ] {
         let bench = im.nodes[today];
         let (served, dir, _) = seed_and_serve(
             &facts,
@@ -9412,7 +9415,8 @@ fn i8275_a_soul_from_the_commons_lawn_sits_on_benches_past_the_pavilion() {
         );
         let mut clock = Clock::connect(&dir);
         let mut soul = reconnect(&dir, 1, 0, lineage);
-        soul.act_clocked(&mut clock, JOIN, None).expect("born on the lawn");
+        soul.act_clocked(&mut clock, JOIN, None)
+            .expect("born on the lawn");
         let t0 = clock.tick;
         let sat = soul.act_clocked(&mut clock, "eden:sit", Some(bench));
         let seated = last_frames(&dir)
