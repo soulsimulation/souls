@@ -1697,6 +1697,12 @@ impl Town {
         // a meet joins the ground only where its middle lies on a piece, so the same meet may gain the ground or lose
         // it (#8213). Their buildings are read again on the new meets and pieces.
         let mut moved = BTreeSet::new();
+        // A link whose door on the open ground came, went or is another: the building that holds it names its door.
+        for l in open.doors.keys().chain(cut_open.doors.keys()) {
+            if open.doors.get(l) != cut_open.doors.get(l) {
+                moved.insert(*l);
+            }
+        }
         // The squares whose pieces the change changed, as boxes (µm).
         let mut reshaped = Vec::new();
         for (sq, pieces, meets, on, wet) in r.squares {

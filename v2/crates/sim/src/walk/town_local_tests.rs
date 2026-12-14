@@ -1336,6 +1336,56 @@ fn a_front_door_unlinked_and_linked_again_alone_equals_the_whole() {
     }
 }
 
+/// #8213: a door standing on the open ground (a thing of its own in a building's front doorway) is what the building's
+/// link holds as its door. Placed alone, then removed alone, it is cut locally each time and the building's link holds
+/// the door, then none, as a town built whole reads it, in every prepared class.
+#[test]
+fn a_door_on_the_open_ground_placed_and_removed_alone_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    // A front doorway onto the open ground, where its end on the ground stands, and the building's own door in it, which
+    // is taken out first.
+    let ground = t.ground;
+    let (link, at, own) = t
+        .buildings
+        .iter()
+        .filter(|b| b.thing != ground)
+        .flat_map(|b| &b.links)
+        .filter(|l| l.kind == Kind::Doorway)
+        .find_map(|l| {
+            let e = l.ends.iter().flatten().find(|e| e.floor == ground)?;
+            Some((l.id, e.middle(), l.door?))
+        })
+        .expect("a front doorway with a door");
+    let p = part_on(&t, own, vec![Change::Remove { node: own }]);
+    apply(&mut t, &p);
+    let mut t = whole_of(&t);
+    let door = new_id(&t, 30);
+    let place = Change::Create {
+        node: door,
+        kind: box_kind(&t),
+        pose: on_ground(&t, at),
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(crate::ground::scene::F_OPEN_DOOR_LINK, link.to_value())]),
+    };
+    let placed = part(&t, vec![place]);
+    for (what, p, stands) in [("placed", Some(placed), true), ("removed", None, false)] {
+        let p = p.unwrap_or_else(|| part_on(&t, door, vec![Change::Remove { node: door }]));
+        let (whole, why, _) = apply(&mut t, &p);
+        assert!(!whole, "the door {what} is cut locally ({why:?})");
+        let mut w = whole_of(&t);
+        let held = w.buildings.iter().flat_map(|b| &b.links);
+        let held = held.filter(|l| l.id == link).all(|l| l.door.is_some());
+        assert_eq!(held, stands, "the door {what}, as a whole build reads it");
+        let d = differences(&mut t, &mut w, 300);
+        assert!(
+            d.is_empty(),
+            "the door {what}: the town equals the whole: {d:?}"
+        );
+    }
+}
+
 /// #8213 on Eden: two removals a local cut once left differing from a town built whole. The shop `cd:3610`, whose
 /// removal opens a step off its neighbour's floor onto the open ground; and the cabin `cd:4964`, whose removal
 /// reshapes the open ground's pieces where its neighbour's step lands, moving that step's end by millimetres though its
