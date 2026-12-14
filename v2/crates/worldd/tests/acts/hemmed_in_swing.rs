@@ -16,7 +16,7 @@ fn second() -> Vec3 {
 
 /// The two Souls, and four more 0.6 m round the first, north, north-west, south-west and south: all staying by their
 /// own orders, as the second is.
-fn hemmed_in() -> Result<Bodies, replica::effects::Refusal> {
+pub(super) fn hemmed_in() -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
     let frame = Frame {
         node: ground,

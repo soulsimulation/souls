@@ -248,6 +248,10 @@ impl Case {
     fn served(tag: &str, recorded_solids: bool, clocked: bool) -> Self {
         let d = scratch(tag);
         let text = facts(&d, recorded_solids);
+        Self::from_facts(d, text, clocked)
+    }
+
+    fn from_facts(d: PathBuf, text: String, clocked: bool) -> Self {
         let nodes = import_eden::load(&text)
             .unwrap()
             .nodes
@@ -767,4 +771,179 @@ fn b8_a_set_down_cut_off_by_a_restart_is_answered_interrupted_once_by_its_own_id
             "a retry gets the same answer"
         );
     }
+}
+
+fn frame_web_case() -> Case {
+    let d = scratch("b8-frame-web");
+    let mut value = json::parse(&facts(&d, true)).unwrap();
+    let json::Value::Obj(top) = &mut value else {
+        panic!("facts")
+    };
+    let things = top.iter_mut().find(|(k, _)| k == "things").unwrap();
+    let json::Value::Arr(things) = &mut things.1 else {
+        panic!("things")
+    };
+    let frame = things
+        .iter_mut()
+        .find(|thing| thing.get("id").and_then(json::Value::str) == Some("standing"))
+        .unwrap();
+    let json::Value::Obj(fields) = frame else {
+        panic!("standing frame")
+    };
+    // This fresh frame gets the admitted entry's current rows at start-up.
+    fields.retain(|(key, _)| key != "solids");
+    things.push(
+        json::parse(
+            r#"{
+        "id":"bent","ref":"bent@1","def":"bent@1","parent":null,
+        "pose":[-30000,0,24000,0],"scale_ppm":1000000,"name":"bent"
+    }"#,
+        )
+        .unwrap(),
+    );
+    let kinds = top.iter_mut().find(|(k, _)| k == "kinds").unwrap();
+    let json::Value::Arr(kinds) = &mut kinds.1 else {
+        panic!("kinds")
+    };
+    let hash = replica::encode::to_hex(&replica::ids::sha256(b"bent@1"));
+    kinds.push(
+        json::parse(&format!(
+            r#"{{"ref":"bent@1","hash":"{hash}","name":"mars:timber_bent","form":"point"}}"#
+        ))
+        .unwrap(),
+    );
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../content/kinds/carpentry/timber_bent.json"),
+        d.join("entries/timber_bent.json"),
+    )
+    .unwrap();
+    Case::from_facts(d, value.to_json(), false)
+}
+
+/// The body's native rows, including parts whose only news is movement.
+fn frame_web_walk(c: &mut Case, middle: Vec3) -> Vec<Vec3> {
+    let point = |dz| Vec3::new(middle.x, 0, middle.z + dz);
+    let (from, to) = (point(-2 * M), point(2 * M));
+    let body = body_of(&c.w, c.w.souls[2]);
+    c.walk(2, from);
+    c.settle();
+    let start = c.at(2);
+    assert!(distance(start, from) <= 50_000, "walk start {start:?}");
+    let before = logged_all(&c.w).len();
+    c.walk(2, to);
+    c.settle();
+    let parts = logged_all(&c.w);
+    let rows = parts[before..]
+        .iter()
+        .filter_map(|part| match part.rest.get(&answers::BODIES) {
+            Some(Value::Array(rows)) => Some(rows),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(worldd::bodies::read_row)
+        .filter_map(|(id, pose, _)| {
+            if id != body {
+                return None;
+            }
+            assert_eq!(pose.frame.node, c.w.ground, "walk stays in ground frame");
+            Some(pose.position)
+        })
+        .collect::<Vec<_>>();
+    assert!(rows.len() > 5, "observed {} body rows", rows.len());
+    assert!(distance(*rows.last().unwrap(), to) <= 50_000);
+    std::iter::once(start).chain(rows).collect()
+}
+
+/// Strict distance from either endpoint to the opposite line segment, including interior intersections.
+fn web_segments_near(a: [i64; 2], b: [i64; 2], c: [i64; 2], d: [i64; 2], r: i64) -> bool {
+    let sub = |p: [i64; 2], q: [i64; 2]| [i128::from(p[0] - q[0]), i128::from(p[1] - q[1])];
+    let dot = |p: [i128; 2], q: [i128; 2]| p[0] * q[0] + p[1] * q[1];
+    let cross = |p: [i128; 2], q: [i128; 2]| p[0] * q[1] - p[1] * q[0];
+    let ab = sub(b, a);
+    let cd = sub(d, c);
+    if cross(ab, sub(c, a)).signum() * cross(ab, sub(d, a)).signum() < 0
+        && cross(cd, sub(a, c)).signum() * cross(cd, sub(b, c)).signum() < 0
+    {
+        return true;
+    }
+    let r2 = i128::from(r).pow(2);
+    let close = |p, u, v| {
+        let edge = sub(v, u);
+        let rel = sub(p, u);
+        let length = dot(edge, edge);
+        let projection = dot(rel, edge);
+        if projection <= 0 {
+            dot(rel, rel) < r2
+        } else if projection >= length {
+            let end = sub(p, v);
+            dot(end, end) < r2
+        } else {
+            cross(rel, edge).pow(2) < r2 * length
+        }
+    };
+    close(a, c, d) || close(b, c, d) || close(c, a, b) || close(d, a, b)
+}
+
+#[test]
+fn b8_a_walker_goes_round_a_standing_frame_not_between_its_posts() {
+    let mut c = frame_web_case();
+    let frame = p(6 * M, 0);
+    let bent = p(6 * M, -6 * M);
+    {
+        let (copy, _) = served_copy(&c.w);
+        let t = copy.tree();
+        for (label, file, middle) in [
+            ("standing", "rack_upright.json", frame),
+            ("bent", "timber_bent.json", bent),
+        ] {
+            let node = t.node(t.handle(c.nodes[label]).unwrap()).unwrap();
+            assert_eq!(node.parent(), Some(c.w.ground));
+            let pose = node.place().unwrap();
+            assert_eq!(pose.position, middle);
+            assert_eq!(pose.orientation, replica::pose::Quat::IDENTITY);
+            let entry = json::parse(
+                &std::fs::read_to_string(c.w.dir.parent().unwrap().join("entries").join(file))
+                    .unwrap(),
+            )
+            .unwrap();
+            let solids = sim::ground::scene::solids_for_entry(&entry).unwrap();
+            assert!(solids.is_some(), "{label} declares boxes");
+            assert_eq!(
+                node.fields().get(&sim::ground::scene::F_SOLIDS),
+                solids.as_ref(),
+                "{label} uses the admitted entry boxes"
+            );
+        }
+    }
+
+    // A timber bent's gap stays open. Check it first, including on the expected red run.
+    let rows = frame_web_walk(&mut c, bent);
+    assert!(
+        rows.iter().all(|at| (at.x - bent.x).abs() < 800_000),
+        "the walker detoured around the timber bent"
+    );
+
+    let rows = frame_web_walk(&mut c, frame);
+    let r = sim::ground::HUMAN_RADIUS * 1000;
+    let (hx, hz) = (610_000, 38_000);
+    let corners = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]];
+    let xz = |at: Vec3| [at.x - frame.x, at.z - frame.z];
+    for &at in &rows {
+        let [x, z] = xz(at);
+        let dx = (x.abs() - hx).max(0);
+        let dz = (z.abs() - hz).max(0);
+        assert!(
+            i128::from(dx).pow(2) + i128::from(dz).pow(2) >= i128::from(r).pow(2),
+            "between the frame's posts: authoritative row {at:?}"
+        );
+    }
+    assert!(
+        rows.windows(2).all(|p| {
+            (0..4).all(|k| {
+                !web_segments_near(xz(p[0]), xz(p[1]), corners[k], corners[(k + 1) % 4], r)
+            })
+        }),
+        "the segment between two authority rows crossed the frame"
+    );
 }

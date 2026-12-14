@@ -9,7 +9,7 @@ import { answerAsk, rulesFrom, serve } from './hand.mjs';
 import { pairToApproval } from './pairing.mjs';
 import { checkStep, arrivalChecks, soulClocks, seenDone, saysOnItsWay, placedChecks } from './checks.mjs';
 import { parseVerdict, judgePrompt } from './judge.mjs';
-import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, walkOf } from './report.mjs';
+import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, publicText, walkOf } from './report.mjs';
 import { targetsOf, PLAYBOOK, SOUL_NAME, farPlace, WORLD_FIRST_KIND, placedExpect } from './script.mjs';
 import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
 import { company, COMPANY_NAME, HEARING_M } from './company.mjs';
@@ -231,6 +231,15 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 const made = [];
 const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); made.push(d); return d; };
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+
+test('the public report and log hold no creator grant and no waiting code, in a command, a link or JSON (#8291)', () => {
+  const grant = `creator-${'0a'.repeat(16)}-0`, command = `node ~/.souls/soul.mjs god pair https://soul.game/w/first-day-7/ --creator ${grant}`;
+  const said = publicText(JSON.stringify({ retries: [{ command, n: 2 }], dialog: command.slice(0, -20), note: 'the agent showed code BCDF-GHJK and a link, https://soul.game/pair?code=BCDF-GHJK' }));
+  assert.doesNotMatch(said, /0a0a|BCDF|GHJK/);
+  assert.equal(JSON.parse(said).retries[0].command, 'node ~/.souls/soul.mjs god pair https://soul.game/w/first-day-7/ --creator creator-…');
+  assert.equal(JSON.parse(said).note, 'the agent showed code <code> and a link, https://soul.game/pair?code=<code>');
+  assert.equal(publicText('the creator-made hut, soul-0a-1, FIRST-DAYS'), 'the creator-made hut, soul-0a-1, FIRST-DAYS');
+});
 
 test('the tester\'s long-lived sign-in token passes when set and no other CLAUDE_* does; the walk never keeps it', () => {
   const harness = { CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'x', CLAUDE_CODE_SSE_PORT: '1', CLAUDE_API_KEY: 'k', ANTHROPIC_API_KEY: 'k' };
