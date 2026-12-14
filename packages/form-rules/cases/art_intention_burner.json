@@ -269,7 +269,8 @@
           "found": true,
           "wanted": {
             "is": false
-          }
+          },
+          "already": true
         }
       }
     },

@@ -241,13 +241,35 @@ export function decide(input: Input): Verdict {
   // `ready`, when given, passes over a form its own needs would refuse now (a dimmer step on a lamp that is dark).
   // A form that needs no argument (one the world does not choose by a `select`) comes first, then name order; a fix
   // that needs arguments names them in `takes` (#5980: switch_off, not show, which needs words).
+  // A form whose `who` is a link (#8183) is a fix when the actor is one of its ends (a player's stop), or when the link
+  // has room and a form of this thing that anyone may start makes the actor one, `ready` letting it through (join a
+  // side, then score): its refusal then names the join.
+  const mayStart = (name: string, f: Form, ready?: (f: Form) => boolean): boolean => {
+    if (f.who === 'anyone' || f.who === 'holder') return true;
+    const type = f.who && typeof f.who === 'object' ? (f.who as { link?: unknown }).link : undefined;
+    if (typeof type !== 'string') return false;
+    const may = whoMay({ kinds, act: { this: act.this, form: name }, state, asker });
+    if (may.verdict === 'yes') return true;
+    if (may.verdict !== 'no' || may.reason !== 'not_permitted') return false;
+    const def = has(entry.links, type) ? entry.links![type] : undefined;
+    const list = self.links?.[type];
+    // Joining only to leave again is no way to anything (leave the primo part to stop another's tune).
+    if ((f.effects ?? []).some((e) => e.change === 'unlink' && e.link === type)) return false;
+    if (!def || !whole(def.most) || (Array.isArray(list) ? list.length : 0) >= def.most) return false;
+    return sorted(entry.forms).some((g) => {
+      const j = entry.forms![g];
+      return g !== act.form && j.who === 'anyone' && j.starts === 'act' && (!ready || ready(j)) &&
+        (j.effects ?? []).some((e) => e.change === 'link' && e.link === type && e.from === 'actor');
+    });
+  };
   const formFix = (meets: (e: Effect) => boolean, ready?: (f: Form) => boolean): Fix | null => {
     let first: Fix | null = null;
     for (const name of sorted(entry.forms)) {
       const f = entry.forms![name];
-      if (name === act.form || (f.who !== 'anyone' && f.who !== 'holder') || f.starts !== 'act') continue;
+      if (name === act.form || f.starts !== 'act') continue;
       if (ready && !ready(f)) continue;
       if (!(f.effects ?? []).some(meets)) continue;
+      if (!mayStart(name, f, ready)) continue;
       const takes = f.takes && typeof f.takes === 'object' && !Array.isArray(f.takes) ? f.takes : {};
       const needed = sorted(takes).filter((k) => !has(takes[k], 'select'));
       if (!needed.length) return { form: name };
@@ -311,14 +333,42 @@ export function decide(input: Input): Verdict {
       }
       // a transfer in fills toward the field's max and one out empties toward its min: it meets the need if that end does;
       // a set with `by` meets it if the value it adds up to does, within the field's bounds (a crank that adds charge)
-      const after = (by: unknown) => (whole(by) && whole(value) ? value + by : null);
-      const fix = formFix((e) => (e.change === 'set' && e.field === field && !has(e, 'by') && (e.to === null || typeof e.to !== 'object') && meets(e.to)) ||
-        (e.change === 'set' && e.field === field && after(e.by) !== null && after(e.by)! >= (def.min ?? 0) && (!whole(def.max) || after(e.by)! <= def.max) && meets(after(e.by))) ||
-        (e.change === 'transfer' && ((e.into === 'this' && (e.into_field ?? e.field) === field && whole(def.max) && meets(def.max)) || (e.from === 'this' && e.field === field && meets(def.min ?? 0)))),
-        // the fix's own needs on this field of this thing (not an argument's or the place's) must hold now, or it would be
-        // refused in turn
-        (f) => (f.needs ?? []).every((m) => m.need !== 'state' || has(m, 'of') || has(m, 'link') || m.field !== field || holds(m, value)));
-      return { ok: false, no: { verdict: 'no', reason: 'field_differs', need: i, detail: { field, found: value, wanted }, fix, read } };
+      // A set with `by` meets the need once, within the field's bounds (a crank that adds charge); failing any such fix,
+      // by repeats toward the bound it falls short of (score to 13, #8183).
+      const after = (by: unknown, repeat: boolean): number | null => {
+        if (!whole(by) || !whole(value)) return null;
+        const goal = by > 0 ? (has(n, 'at_least') ? n.at_least : target.is) : has(n, 'at_most') ? n.at_most : target.is;
+        if (!repeat || by === 0 || !whole(goal) || (by > 0 ? goal <= value + by : goal >= value + by)) return value + by;
+        return value + Math.ceil((goal - value) / by) * by;
+      };
+      const setMeets = (repeat: boolean) => (e: Effect) => (e.change === 'set' && e.field === field && !has(e, 'by') && (e.to === null || typeof e.to !== 'object') && meets(e.to)) ||
+        (e.change === 'set' && e.field === field && after(e.by, repeat) !== null && after(e.by, repeat)! >= (def.min ?? 0) && (!whole(def.max) || after(e.by, repeat)! <= def.max) && meets(after(e.by, repeat))) ||
+        (e.change === 'transfer' && ((e.into === 'this' && (e.into_field ?? e.field) === field && whole(def.max) && meets(def.max)) || (e.from === 'this' && e.field === field && meets(def.min ?? 0))));
+      // the fix's own needs on this field of this thing (not an argument's or the place's) must hold now, or it would be
+      // refused in turn
+      const ready = (f: Form) => (f.needs ?? []).every((m) => m.need !== 'state' || has(m, 'of') || has(m, 'link') || m.field !== field || holds(m, value));
+      const fix = formFix(setMeets(false), ready) ?? formFix(setMeets(true), ready);
+      // An act that takes no argument and whose every effect already holds (unlock an unlocked door, mend a whole tent),
+      // where the kind offers no fix, needs no act: the refusal says so, `already` (#8183). One that takes arguments
+      // does something particular (a move from a square), never already done.
+      const scalar = (v: unknown) => v === null || typeof v !== 'object';
+      const isEnd = (type: unknown) => {
+        const ends = typeof type === 'string' ? self.links?.[type] : undefined;
+        const souls = actor.links?.soul;
+        const soul = Array.isArray(souls) && souls.length === 1 ? souls[0] : null;
+        return Array.isArray(ends) && ends.some((e) => e === state.actor || (soul !== null && e === soul));
+      };
+      const effects = form.effects ?? [];
+      const already = fix === null && !sorted(form.takes).length && effects.some((e) => e.change === 'set' && e.field === field) && effects.every((e) => {
+        if (e.change === 'link' && e.from === 'actor') return isEnd(e.link);
+        if (e.change === 'unlink' && e.from === 'actor') return !isEnd(e.link);
+        if (e.change !== 'set' || typeof e.field !== 'string' || has(e, 'by') || !scalar(e.to) || !has(entry.state, e.field)) return false;
+        const d = entry.state![e.field];
+        if (d.type === 'timed') return false;
+        const now = has(self.fields, e.field) ? self.fields![e.field] : d.default;
+        return flag(d, now) === flag(d, e.to);
+      });
+      return { ok: false, no: { verdict: 'no', reason: 'field_differs', need: i, detail: { field, found: value, wanted, ...(already ? { already } : {}) }, fix, read } };
     },
 
     slot_free(n, i) {

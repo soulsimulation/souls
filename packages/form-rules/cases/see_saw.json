@@ -191,7 +191,7 @@
         "verdict": "no",
         "reason": "field_differs",
         "need": 0,
-        "fix": null
+        "fix": {"form": "push_off_end_2"}
       }
     },
     {
@@ -267,7 +267,7 @@
         "verdict": "no",
         "reason": "field_differs",
         "need": 0,
-        "fix": null
+        "fix": {"form": "push_off_end_1"}
       }
     }
   ]

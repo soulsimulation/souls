@@ -911,9 +911,80 @@ impl<'a> Rules<'a> {
         }
     }
 
-    /// A fix taken only from data: a form of this kind that anyone may start as an act, that `ready` lets through,
-    /// with an effect that `meets`. A form that needs no argument (one the world does not choose by a `select`) comes
-    /// first, then name order; a fix that needs arguments names them in `takes` (#5980).
+    /// Whether the actor may start form `name` as a fix (#8183): anyone or its holder may; a form whose `who` is a link,
+    /// when the actor is one of its ends (a player's stop), or when the link has room and a form of this thing that
+    /// anyone may start makes the actor one, `ready` letting it through (join a side, then score): its refusal then names
+    /// the join. Joining only to leave again is no way to anything.
+    fn may_start(
+        &self,
+        entry: &Value,
+        name: &str,
+        f: &Value,
+        ready: &impl Fn(&Value) -> bool,
+    ) -> bool {
+        if matches!(f.get("who").and_then(Value::str), Some("anyone" | "holder")) {
+            return true;
+        }
+        let Some(ty) = f
+            .get("who")
+            .filter(|w| w.obj().is_some())
+            .and_then(|w| w.get("link"))
+            .and_then(Value::str)
+        else {
+            return false;
+        };
+        let act = Value::object([
+            ("this", self.act.get("this").cloned().unwrap_or(Value::Null)),
+            ("form", Value::s(name)),
+        ]);
+        let may = crate::who_may::who_may_parts(
+            Some(self.kinds),
+            Some(&act),
+            Some(self.state),
+            Some(self.asker),
+        );
+        match may.get("verdict").and_then(Value::str) {
+            Some("yes") => return true,
+            Some("no") if may.get("reason").and_then(Value::str) == Some("not_permitted") => {}
+            _ => return false,
+        }
+        let link_change = |e: &Value, change: &str| {
+            e.get("change").and_then(Value::str) == Some(change)
+                && e.get("link").and_then(Value::str) == Some(ty)
+        };
+        fn effects(f: &Value) -> &[Value] {
+            f.get("effects").and_then(Value::arr).unwrap_or(&[])
+        }
+        if effects(f).iter().any(|e| link_change(e, "unlink")) {
+            return false;
+        }
+        let count = self
+            .node(self.act.get("this"))
+            .and_then(|t| t.get("links"))
+            .and_then(|l| l.get(ty))
+            .and_then(Value::arr)
+            .map_or(0, |l| i128::try_from(l.len()).unwrap_or(i128::MAX));
+        let most = whole(has(has(entry.get("links"), ty), "most"));
+        if most.is_none_or(|m| count >= m) {
+            return false;
+        }
+        let forms = entry.get("forms");
+        let current = js_text(self.act.get("form"));
+        sorted(forms).into_iter().any(|g| {
+            let Some(j) = has(forms, g) else { return false };
+            g != current
+                && j.get("who").and_then(Value::str) == Some("anyone")
+                && j.get("starts").and_then(Value::str) == Some("act")
+                && ready(j)
+                && effects(j).iter().any(|e| {
+                    link_change(e, "link") && e.get("from").and_then(Value::str) == Some("actor")
+                })
+        })
+    }
+
+    /// A fix taken only from data: a form of this kind the actor may start as an act ([`Self::may_start`]), that
+    /// `ready` lets through, with an effect that `meets`. A form that needs no argument (one the world does not choose
+    /// by a `select`) comes first, then name order; a fix that needs arguments names them in `takes` (#5980).
     fn form_fix(
         &self,
         entry: &Value,
@@ -926,7 +997,6 @@ impl<'a> Rules<'a> {
         for name in sorted(forms) {
             let Some(f) = has(forms, name) else { continue };
             if name == current
-                || !matches!(f.get("who").and_then(Value::str), Some("anyone" | "holder"))
                 || f.get("starts").and_then(Value::str) != Some("act")
                 || !ready(f)
                 || !f
@@ -935,6 +1005,7 @@ impl<'a> Rules<'a> {
                     .unwrap_or(&[])
                     .iter()
                     .any(&meets)
+                || !self.may_start(entry, name, f, &ready)
             {
                 continue;
             }
@@ -1112,19 +1183,37 @@ impl<'a> Rules<'a> {
             }
         }
         // A transfer in fills toward the field's max and one out empties toward its min (SA #3021): it meets the need
-        // if that end does. A set with `by` meets it if the value it adds up to does, within the field's bounds.
+        // if that end does. A set with `by` meets it if the value it adds up to does, within the field's bounds; failing
+        // any such fix, by repeats toward the bound it falls short of (score to 13, #8183).
         let min = match def.get("min") {
             None | Some(Value::Null) => Some(0),
             m => int(m),
         };
         let max = whole(def.get("max"));
-        let after = |by: Option<&Value>| match (whole(by), whole(value.as_ref())) {
-            (Some(b), Some(v)) => Some(v + b),
-            _ => None,
+        let after = |by: Option<&Value>, repeat: bool| {
+            let (b, v) = (whole(by)?, whole(value.as_ref())?);
+            let goal = if b > 0 {
+                if n.get("at_least").is_some() {
+                    whole(n.get("at_least"))
+                } else {
+                    whole(target_is)
+                }
+            } else if n.get("at_most").is_some() {
+                whole(n.get("at_most"))
+            } else {
+                whole(target_is)
+            };
+            match goal {
+                Some(g) if repeat && b != 0 && (if b > 0 { g > v + b } else { g < v + b }) => {
+                    // whole steps of `by` from the value to the goal, rounded up (the sign of each is the sign of `by`)
+                    let steps = (g - v + b - b.signum()) / b;
+                    Some(v + steps * b)
+                }
+                _ => Some(v + b),
+            }
         };
-        let fix = self.form_fix(
-            entry,
-            |e| {
+        let set_meets = |repeat: bool| {
+            move |e: &Value| {
                 let change = e.get("change").and_then(Value::str);
                 let this_field = e.get("field").and_then(Value::str) == Some(field);
                 let is_this = |k| e.get(k).and_then(Value::str) == Some("this");
@@ -1138,7 +1227,7 @@ impl<'a> Rules<'a> {
                     && !matches!(e.get("to"), Some(Value::Arr(_) | Value::Obj(_)))
                     && meets(e.get("to")))
                     || (set
-                        && after(by).is_some_and(|a| {
+                        && after(by, repeat).is_some_and(|a| {
                             min.is_some_and(|m| a >= m)
                                 && max.is_none_or(|m| a <= m)
                                 && meets(Some(&Value::Int(a)))
@@ -1150,24 +1239,96 @@ impl<'a> Rules<'a> {
                             || (is_this("from")
                                 && this_field
                                 && meets(Some(&min.map_or(Value::Null, Value::Int))))))
-            },
-            // The fix's own needs on this field of this thing (not an argument's or the place's) must hold now, or
-            // it would be refused in turn.
-            |f| {
-                f.get("needs")
-                    .and_then(Value::arr)
-                    .unwrap_or(&[])
-                    .iter()
-                    .all(|m| {
-                        m.get("need").and_then(Value::str) != Some("state")
-                            || m.get("of").is_some()
-                            || m.get("link").is_some()
-                            || m.get("field").and_then(Value::str) != Some(field)
-                            || holds(m, value.as_ref())
-                    })
-            },
-        );
-        Outcome::No(self.no("field_differs", i, detail(), fix))
+            }
+        };
+        // The fix's own needs on this field of this thing (not an argument's or the place's) must hold now, or it would
+        // be refused in turn.
+        let ready = |f: &Value| {
+            f.get("needs")
+                .and_then(Value::arr)
+                .unwrap_or(&[])
+                .iter()
+                .all(|m| {
+                    m.get("need").and_then(Value::str) != Some("state")
+                        || m.get("of").is_some()
+                        || m.get("link").is_some()
+                        || m.get("field").and_then(Value::str) != Some(field)
+                        || holds(m, value.as_ref())
+                })
+        };
+        let mut fix = self.form_fix(entry, set_meets(false), ready);
+        if fix == Value::Null {
+            fix = self.form_fix(entry, set_meets(true), ready);
+        }
+        let mut detail = detail();
+        if fix == Value::Null && self.already(this, entry, form, field) {
+            detail.push(("already".into(), Value::Bool(true)));
+        }
+        Outcome::No(self.no("field_differs", i, detail, fix))
+    }
+
+    /// An act that takes no argument and whose every effect already holds (unlock an unlocked door, mend a whole tent)
+    /// needs no act, and a refusal with no fix says so, `already` (#8183): a `set` of a field of this thing (one of them
+    /// `field`) to the value it has, a link of the actor it is already an end of, an unlink of one it is not. One that
+    /// takes arguments does something particular (a move from a square), never already done.
+    fn already(&self, this: &Value, entry: &Value, form: &Value, field: &str) -> bool {
+        if !sorted(form.get("takes")).is_empty() {
+            return false;
+        }
+        let effects: &[Value] = form.get("effects").and_then(Value::arr).unwrap_or(&[]);
+        let actor = js_text(self.state.get("actor"));
+        let souls = self
+            .node(self.state.get("actor"))
+            .and_then(|a| a.get("links"))
+            .and_then(|l| l.get("soul"))
+            .and_then(Value::arr);
+        let soul = match souls {
+            Some([only]) => Some(only),
+            _ => None,
+        };
+        let is_end = |ty: Option<&Value>| {
+            let ends = ty
+                .and_then(Value::str)
+                .and_then(|t| this.get("links").and_then(|l| l.get(t)))
+                .and_then(Value::arr);
+            ends.is_some_and(|l| {
+                l.iter().any(|e| {
+                    e.str() == Some(actor.as_str()) || soul.is_some_and(|s| strict_eq(e, s))
+                })
+            })
+        };
+        let from_actor = |e: &Value| e.get("from").and_then(Value::str) == Some("actor");
+        let sets_field = effects.iter().any(|e| {
+            e.get("change").and_then(Value::str) == Some("set")
+                && e.get("field").and_then(Value::str) == Some(field)
+        });
+        sets_field
+            && effects
+                .iter()
+                .all(|e| match e.get("change").and_then(Value::str) {
+                    Some("link") if from_actor(e) => is_end(e.get("link")),
+                    Some("unlink") if from_actor(e) => !is_end(e.get("link")),
+                    Some("set") => {
+                        let Some(f) = e.get("field").and_then(Value::str) else {
+                            return false;
+                        };
+                        let Some(d) = has(entry.get("state"), f) else {
+                            return false;
+                        };
+                        if e.get("by").is_some()
+                            || matches!(e.get("to"), Some(Value::Arr(_) | Value::Obj(_)))
+                            || d.get("type").and_then(Value::str) == Some("timed")
+                        {
+                            return false;
+                        }
+                        let now = has(this.get("fields"), f).or(d.get("default"));
+                        js_eq(
+                            flag(Some(d), now).as_ref(),
+                            flag(Some(d), e.get("to")).as_ref(),
+                        )
+                    }
+                    _ => false,
+                })
     }
 
     /// A field of the place this thing stands in, read through its link to the place, never from the tree: a parent

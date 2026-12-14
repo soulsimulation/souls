@@ -1,0 +1,773 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "#8183: a refused act names the act that sets the state it needs, from the entry's data alone. A form whose `who` is a link is a fix when the actor is an end of that link (a player's stop) or may join it (score once on a side); a set with `by` is a fix when repeated toward the bound (score to 13); an act that takes no argument and whose every effect already holds says so (`already`) where no act would fix it. The tries of the 13 Dec sweep (#8123), and the cases each widening must not reach.",
+ "cases": [
+  {
+   "name": "music_stand_violin_play_sad_while_its_player_plays_happy_names_stop",
+   "act": {
+    "this": "t1",
+    "form": "play_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:music_stand_violin",
+      "fields": {
+       "music": "happy"
+      },
+      "links": {
+       "player": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "music",
+     "found": "happy",
+     "wanted": {
+      "is": "silent"
+     }
+    },
+    "fix": {
+     "form": "stop"
+    }
+   }
+  },
+  {
+   "name": "music_stand_cello_play_sad_while_its_player_plays_happy_names_stop",
+   "act": {
+    "this": "t1",
+    "form": "play_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:music_stand_cello",
+      "fields": {
+       "music": "happy"
+      },
+      "links": {
+       "player": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "music",
+     "found": "happy",
+     "wanted": {
+      "is": "silent"
+     }
+    },
+    "fix": {
+     "form": "stop"
+    }
+   }
+  },
+  {
+   "name": "music_stand_viola_play_sad_while_its_player_plays_happy_names_stop",
+   "act": {
+    "this": "t1",
+    "form": "play_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:music_stand_viola",
+      "fields": {
+       "music": "happy"
+      },
+      "links": {
+       "player": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "music",
+     "found": "happy",
+     "wanted": {
+      "is": "silent"
+     }
+    },
+    "fix": {
+     "form": "stop"
+    }
+   }
+  },
+  {
+   "name": "microphone_sing_sad_while_its_player_plays_happy_names_stop_singing",
+   "act": {
+    "this": "t1",
+    "form": "sing_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:microphone",
+      "fields": {
+       "voice": "happy"
+      },
+      "links": {
+       "singer": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "voice",
+     "found": "happy",
+     "wanted": {
+      "is": "silent"
+     }
+    },
+    "fix": {
+     "form": "stop_singing"
+    }
+   }
+  },
+  {
+   "name": "drum_kit_play_sad_while_its_player_plays_happy_names_stop",
+   "act": {
+    "this": "t1",
+    "form": "play_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:drum_kit",
+      "fields": {
+       "music": "happy"
+      },
+      "links": {
+       "player": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "music",
+     "found": "happy",
+     "wanted": {
+      "is": "silent"
+     }
+    },
+    "fix": {
+     "form": "stop"
+    }
+   }
+  },
+  {
+   "name": "keyboard_stand_play_sad_while_its_player_plays_happy_names_stop",
+   "act": {
+    "this": "t1",
+    "form": "play_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:keyboard_stand",
+      "fields": {
+       "music": "happy"
+      },
+      "links": {
+       "player": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "music",
+     "found": "happy",
+     "wanted": {
+      "is": "silent"
+     }
+    },
+    "fix": {
+     "form": "stop"
+    }
+   }
+  },
+  {
+   "name": "guitar_stool_play_sad_while_its_player_plays_happy_names_stop",
+   "act": {
+    "this": "t1",
+    "form": "play_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:guitar_stool",
+      "fields": {
+       "music": "happy"
+      },
+      "links": {
+       "player": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "music",
+     "found": "happy",
+     "wanted": {
+      "is": "silent"
+     }
+    },
+    "fix": {
+     "form": "stop"
+    }
+   }
+  },
+  {
+   "name": "piano_play_happy_while_its_player_plays_calm_names_stop",
+   "act": {
+    "this": "t1",
+    "form": "play_happy"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:piano",
+      "fields": {
+       "music": "calm"
+      },
+      "links": {
+       "player": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "music",
+     "found": "calm",
+     "wanted": {
+      "is": "silent"
+     }
+    },
+    "fix": {
+     "form": "stop"
+    }
+   }
+  },
+  {
+   "name": "music_stand_violin_play_sad_while_another_plays_names_no_fix",
+   "act": {
+    "this": "t1",
+    "form": "play_sad"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:music_stand_violin",
+      "fields": {
+       "music": "happy"
+      },
+      "links": {
+       "player": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "music",
+     "found": "happy",
+     "wanted": {
+      "is": "silent"
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "petanque_side_a_wins_at_one_point_names_scoring_to_a_side_a_player",
+   "act": {
+    "this": "t1",
+    "form": "side_a_wins"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:petanque_piste",
+      "fields": {
+       "side_a_score": 1
+      },
+      "links": {
+       "side_a": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "side_a_score",
+     "found": 1,
+     "wanted": {
+      "at_least": 13
+     }
+    },
+    "fix": {
+     "form": "score_side_a"
+    }
+   }
+  },
+  {
+   "name": "petanque_side_b_wins_at_one_point_names_scoring_to_one_who_may_join_side_b",
+   "act": {
+    "this": "t1",
+    "form": "side_b_wins"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:petanque_piste",
+      "fields": {
+       "side_b_score": 1
+      },
+      "links": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "side_b_score",
+     "found": 1,
+     "wanted": {
+      "at_least": 13
+     }
+    },
+    "fix": {
+     "form": "score_side_b"
+    }
+   }
+  },
+  {
+   "name": "petanque_side_a_wins_with_side_a_full_of_others_names_no_fix",
+   "act": {
+    "this": "t1",
+    "form": "side_a_wins"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:petanque_piste",
+      "fields": {
+       "side_a_score": 1
+      },
+      "links": {
+       "side_a": [
+        "b2",
+        "b3",
+        "b4"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b4": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "side_a_score",
+     "found": 1,
+     "wanted": {
+      "at_least": 13
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "wall_board_wipe_with_no_words_says_already_clean",
+   "act": {
+    "this": "t1",
+    "form": "wipe"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:wall_board",
+      "fields": {},
+      "links": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "words",
+     "found": null,
+     "wanted": {
+      "not": null
+     },
+     "already": true
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "door_unlock_an_unlocked_door_not_ones_own_says_already_unlocked",
+   "act": {
+    "this": "t1",
+    "form": "unlock"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:door",
+      "fields": {
+       "open": false,
+       "locked": false
+      },
+      "links": {
+       "owner": [
+        "s2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "locked",
+     "found": false,
+     "wanted": {
+      "is": true
+     },
+     "already": true
+    },
+    "fix": null
+   }
+  }
+ ]
+}

@@ -185,7 +185,7 @@
      "link": "player",
      "count": 1
     },
-    "fix": null
+    "fix": {"form": "leave_secondo"}
    }
   },
   {
@@ -391,7 +391,7 @@
      "link": "primo",
      "count": 1
     },
-    "fix": null
+    "fix": {"form": "leave_primo"}
    }
   },
   {
@@ -577,7 +577,7 @@
      "link": "player",
      "count": 1
     },
-    "fix": null
+    "fix": {"form": "leave_primo"}
    }
   },
   {
@@ -783,7 +783,7 @@
      "link": "secondo",
      "count": 1
     },
-    "fix": null
+    "fix": {"form": "leave_secondo"}
    }
   }
  ]

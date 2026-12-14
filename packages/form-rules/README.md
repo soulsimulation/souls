@@ -26,12 +26,15 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
 - `{verdict: "no", reason, need, detail, fix, read}`: the first unmet need, by its index in the form. `reason` is one
   of `REASONS`; `detail` says what is missing (the field, what was found and wanted; the slot; the point and move;
   the link and how many there are). `fix` is one act that would meet the need, taken only from data: a form of the
-  same thing that anyone, or its holder, may start and whose `set` (with `by`: the value it adds up to, within the field's bounds, so a crank that adds
-  charge fixes too little charge), `link` or `unlink` effect meets it, or whose
+  same thing that anyone, its holder or, for a `who` that is a link, an end of that link may start (the actor is one, or the
+  link has room and a form anyone may start makes it one: a player's `stop`, a side's score), whose `set` (with `by`: the
+  value it adds up to, within the field's bounds, so a crank that adds charge fixes too little charge; failing that, by
+  repeats toward the bound, so scoring fixes a win short of 13), `link` or `unlink` effect meets it, or whose
   `transfer` into the thing would meet it at the field's `max` (out of it: at its `min`), a form that needs no argument
   first, then by name (a form's argument with a `select` is the world's to choose, so it needs none); a fix whose form
   needs arguments names them, sorted, in `takes` (`{"form": "show", "takes": ["words"]}`); the same form with another
-  free slot; or a closed step (`walk_to` a point, `take`, `put`). Where the data offers none, `fix` is `null`.
+  free slot; or a closed step (`walk_to` a point, `take`, `put`). Where the data offers none, `fix` is `null`, and an act that takes no argument and whose every effect already holds (unlock an
+  unlocked door) says so with `detail.already: true`: no act is needed (#8183).
 - `{verdict: "unknown", need, node, field | link, read}`: a need read a field or link outside the asker's audience
   and no need was definitely unmet. A definite "no" from another need wins over "unknown".
 - Malformed input never throws: it is `no` with reason `bad_input` and `detail.what`.

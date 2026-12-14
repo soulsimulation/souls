@@ -735,7 +735,8 @@
           "found": "opened",
           "wanted": {
             "is": "sealed"
-          }
+          },
+          "already": true
         },
         "fix": null
       }
