@@ -15043,6 +15043,7 @@ mod commit_verdict_tests {
                 },
                 has: sim::routes::HANDS,
                 crossing: None,
+                rise: None,
             })
             .collect();
         let maps = PartMaps {
@@ -15129,6 +15130,7 @@ mod commit_verdict_tests {
             node: who[0].body,
             at: who[0].pose.position,
             thing: None,
+            slot: None,
         }];
         assert!(
             !set_down_on_the_clock(&in_the_way),

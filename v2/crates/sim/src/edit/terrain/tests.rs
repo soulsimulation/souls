@@ -449,6 +449,7 @@ fn who(b: &crate::mover::Body) -> Who {
         pose: b.pose,
         has: HANDS,
         crossing: None,
+        rise: None,
     }
 }
 
@@ -756,9 +757,14 @@ fn a3_a_terrain_edit_under_a_soul_is_refused_by_name() {
         },
         has: HANDS,
         crossing: None,
+        rise: None,
     };
     let r = e
-        .run(hill_ops(&e, box_id, true), &[soul], 1_000)
+        .run(
+            hill_ops(&e, box_id, true),
+            std::slice::from_ref(&soul),
+            1_000,
+        )
         .expect_err("under a Soul");
     println!("A3: {}: {}", r.name, r.detail);
     assert_eq!(r.name, UNDER_SOUL);

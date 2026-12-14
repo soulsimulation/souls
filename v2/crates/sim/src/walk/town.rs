@@ -378,6 +378,11 @@ impl Basis {
         }
         Ok(surface)
     }
+    /// The height a body on the open ground stands at, its covers' tops included: none on flat ground.
+    pub(crate) fn tops(&self) -> Option<Arc<Terrain>> {
+        self.open.tops.clone()
+    }
+
     /// The open ground's square `sq` as last cut: its dry pieces.
     pub fn square(&self, sq: (i32, i32)) -> Option<&[Piece]> {
         self.open.squares.get(&sq).map(|p| p.as_slice())
@@ -731,6 +736,11 @@ impl Rebuilt {
             .filter(|(_, (f, _))| matches!(f, Fresh::Whole(..)))
             .map(|(&size, (_, why))| (size, *why))
             .collect()
+    }
+
+    /// [`Basis::tops`] after the change.
+    pub(crate) fn tops(&self) -> Option<Arc<Terrain>> {
+        self.after.tops()
     }
 
     /// What this rebuild built for the prepared class `size` (S13b), none for a class it did not prepare (#6285).

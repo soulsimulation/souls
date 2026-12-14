@@ -174,6 +174,7 @@ fn bodies(w: &Eden, x: i64, z: i64) -> Vec<Who> {
             pose: b.pose,
             has: (k as u8) & ALL,
             crossing: None,
+            rise: None,
         });
     }
     out

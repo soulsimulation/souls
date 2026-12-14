@@ -772,6 +772,7 @@ fn an_edit_unsafe_for_a_soul_on_its_commit_tick_is_refused_by_name_with_nothing_
         },
         has: 0,
         crossing: None,
+        rise: None,
     }];
     let remove = vec![Op::Remove {
         node: Ref::Node(cr),

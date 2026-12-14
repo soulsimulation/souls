@@ -524,9 +524,9 @@ pub fn check_makes(
                 .iter()
                 .map(|w| {
                     if w.body == a.body {
-                        Who { pose, ..*w }
+                        Who { pose, ..w.clone() }
                     } else {
-                        *w
+                        w.clone()
                     }
                 })
                 .collect();
