@@ -9,19 +9,7 @@ use replica::activity::{Node, State};
 use sim::activity::carry::{F_GOAL, F_LOAD};
 use worldd::engine::steps::F_MEMBER_ACTIVITY;
 
-fn supported(tag: &str, shade: bool) -> (Yard, Id, Id, u64) {
-    let d = scratch(tag);
-    let (facts, slots) = if shade {
-        super::super::shade::shade_world(&d, true)
-    } else {
-        deck_world(&d)
-    };
-    let (site, file, stock, place) = if shade {
-        ("shade-site", "shade_site", "timber-rail-1", "rail_l")
-    } else {
-        ("deck-bay", "deck_bay", "deck-beam-low-l", "beam_low_l")
-    };
-    let entries = d.join("entries");
+fn admit_build(entries: &Path, file: &str) {
     for name in ["carry", file] {
         let path = entries.join(format!("{name}.json"));
         let mut e = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -36,6 +24,22 @@ fn supported(tag: &str, shade: bool) -> (Yard, Id, Id, u64) {
         }
         std::fs::write(path, e.to_json()).unwrap();
     }
+}
+
+fn supported(tag: &str, shade: bool) -> (Yard, Id, Id, u64) {
+    let d = scratch(tag);
+    let (facts, slots) = if shade {
+        super::super::shade::shade_world(&d, true)
+    } else {
+        deck_world(&d)
+    };
+    let (site, file, stock, place) = if shade {
+        ("shade-site", "shade_site", "timber-rail-1", "rail_l")
+    } else {
+        ("deck-bay", "deck_bay", "deck-beam-low-l", "beam_low_l")
+    };
+    let entries = d.join("entries");
+    admit_build(&entries, file);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let mut facts = json::parse(&facts).unwrap();
     let json::Value::Obj(top) = &mut facts else {
@@ -583,4 +587,406 @@ fn stranger(late: bool) {
     let both = frames(&y);
     let job = (parent, site, stock, slot);
     audit(&y, job, &[(0, 1), (5, 1)], &both, 1 + usize::from(late), 0);
+}
+
+/// Two actual supports and one high beam from the shipped bay. No lower beam or other stock.
+fn release_site(tag: &str) -> (Yard, Id) {
+    let d = scratch(tag);
+    let (facts, mut slots) = deck_world(&d);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let entries = d.join("entries");
+    let mut facts = json::parse(&facts).unwrap();
+    let json::Value::Obj(top) = &mut facts else {
+        panic!()
+    };
+    let json::Value::Arr(things) = &mut top.iter_mut().find(|(k, _)| k == "things").unwrap().1
+    else {
+        panic!()
+    };
+    things.retain_mut(|t| {
+        let id = t.get("id").and_then(json::Value::str).unwrap_or("");
+        match id {
+            "deck-bay" => {
+                let rows = t.get("slots").unwrap().arr().unwrap();
+                let mut high = rows[slots["beam_high_l"] as usize - 1].clone();
+                set(&mut high, "n", json::Value::Int(3));
+                set(
+                    t,
+                    "slots",
+                    json::Value::Arr(vec![rows[0].clone(), rows[1].clone(), high]),
+                );
+                true
+            }
+            "deck-frame-2" => true,
+            "deck-beam-high-l" => {
+                set(
+                    t,
+                    "pose",
+                    json::parse(&format!("[{},0,{z},0]", x + 400)).unwrap(),
+                );
+                true
+            }
+            _ => !["deck-beam-", "deck-frame-", "two-by-four", "plywood-sheet"]
+                .iter()
+                .any(|p| id.starts_with(p)),
+        }
+    });
+    slots.insert("beam_high_l".into(), 3);
+    let facts = facts.to_json();
+    admit_build(&entries, "deck_bay");
+    let path = entries.join("deck_bay.json");
+    let mut plan = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut places = plan.get("slots").unwrap().obj().unwrap().to_vec();
+    places.retain(|(n, _)| matches!(n.as_str(), "upright_a" | "upright_b" | "beam_high_l"));
+    set(&mut plan, "slots", json::Value::Obj(places));
+    std::fs::write(path, plan.to_json()).unwrap();
+    // Only the number who must stay changes. Both carriers still raise the frame.
+    let path = entries.join("rack_upright_12ft.json");
+    let mut entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut state = entry.get("state").unwrap().clone();
+    let mut crew = state.get("hold_crew").unwrap().clone();
+    set(&mut crew, "default", json::Value::Int(1));
+    set(&mut state, "hold_crew", crew);
+    set(&mut entry, "state", state);
+    std::fs::write(path, entry.to_json()).unwrap();
+    let nodes = served_nodes(&d, &facts);
+    let w = seed_entries(&d, &facts, 5, (x / 1000 - 4, z / 1000 - 5), Some(&entries));
+    let (maker_id, actor) = creator(0xe3);
+    static_creator(&w, maker_id);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let mut y = Yard {
+        w,
+        _s: server,
+        hands,
+        slots,
+        nodes,
+        x,
+        z,
+    };
+
+    let first = y.id("deck-frame-2");
+
+    // One already standing support, held by the first member when the parent opens.
+    y.walk(&[(0, (1060, 1448)), (4, (-1060, 1448))], "far support");
+    let hold = y.crew(0, &[4]);
+    y.ok(0, "part:take", hold, Yard::part(first), "grip");
+    y.ok(0, "part:put", hold, y.slot_in("upright_b", &[]), "seat");
+    y.leave(4, hold);
+    y.walk(&[(4, (-10000, -7500))], "opener clear");
+    assert_eq!(tree_members(&y.w, hold), Some(1));
+
+    let w = &y.w;
+    let (_, rules) = served_copy(w);
+    // Use the actual rest pose after the near frame was laid at its foot (#8234).
+    let mut op = on_ground(
+        w,
+        &rules,
+        "mars:rack_upright_12ft",
+        (x * 1000 - 9468, z * 1000 - 1_506_612),
+    );
+    let Op::Place { at, .. } = &mut op else {
+        unreachable!()
+    };
+    at.position.y = 38_000;
+    at.orientation = Quat::new(759_249_501, -759_249_501, -973_979, -973_979).unwrap();
+    let mut maker = connect_socket(&socket);
+    maker
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let mut basis = 0;
+    let second = (1..=20)
+        .find_map(|seq| {
+            let bytes = edit_intent(w, actor, seq, basis, op.clone());
+            maker
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            maker.write_all(&bytes).unwrap();
+            clock_sent(&maker, clock_of(&w.dir).as_ref(), maker_id, seq);
+            let got = socket_end(&mut maker);
+            basis = got.version;
+            if got.reason == "edit.stale" {
+                return None;
+            }
+            assert_eq!(got.kind, 1, "{got:?}");
+            Some(got.names[&1])
+        })
+        .unwrap();
+    (y, second)
+}
+
+fn transition(tag: &str, short: bool) {
+    use super::super::member_steps::SupportRelease;
+    use replica::effects::Cause;
+    use sim::activity::carry::grips;
+    let (mut y, second) = release_site(tag);
+    let site = y.id("deck-bay");
+    let first = y.id("deck-frame-2");
+    let beam = y.id("deck-beam-high-l");
+    let workers = if short { 3 } else { 4 };
+    let sequences = y.hands.iter().map(|h| h.sequence + 1).collect::<Vec<_>>();
+    let kind = pinned_activity(&y.w, "mars:carry_activity");
+    let got = y.hands[4].act("activity:propose", site, BTreeMap::from([(1, kind)]));
+    assert_eq!(got.kind, 1);
+    let parent = created_by(&y.w, &got.entries, "mars:carry_activity@");
+    for h in &mut y.hands[..workers] {
+        h.send("activity:join", parent, BTreeMap::new());
+    }
+    for h in &mut y.hands[..workers] {
+        assert_eq!(socket_end(&mut h.s).kind, 1);
+    }
+    let (copy, _) = served_copy(&y.w);
+    let t = copy.tree();
+    let members = Node::from_fields(t.node(t.handle(parent).unwrap()).unwrap().fields())
+        .unwrap()
+        .members;
+    assert_eq!(members.len(), workers);
+    let [holder, leader, spare] = [&members[0], &members[1], &members[2]];
+    let w = &y.w;
+    for (m, hand) in members.iter().zip(&y.hands) {
+        assert_eq!(m.soul, hand.soul);
+    }
+    assert_eq!(holder.body, body_of(w, y.hands[0].soul));
+    assert_eq!(where_is(w, first).1, Some(y.slots["upright_b"]));
+    assert_eq!(crews_on(w, first), (1, 0));
+    assert_eq!(where_is(w, beam).2, y.at(400, 0));
+    assert_eq!(where_is(w, second).0, Some(w.ground));
+    until(w, || phase(w, second, "souls:raised"));
+    until(w, || reason(w, "member.crew-missing").is_some());
+    until(w, || {
+        logged(w).iter().flat_map(|p| &p.effects).any(|e| {
+            e.events.iter().flatten().any(|v| {
+                v.name.as_str() == grips::GRIPS
+                    && grips::Holds::read(&Value::Map(v.fields.clone())).is_some_and(|h| {
+                        h.load == second
+                            && h.phase == grips::HELD
+                            && h.holds.len() == 1
+                            && h.holds[0].body == leader.body
+                    })
+            })
+        })
+    });
+    let mut release = SupportRelease::default();
+    let mut accepted = 0;
+    let prefix = logged(w);
+    for e in prefix.iter().flat_map(|p| &p.effects) {
+        accepted += usize::from(release.observe(e, parent, &members).unwrap());
+    }
+    assert_eq!(accepted, usize::from(!short));
+    assert_eq!(reason(w, "member.crew-missing").unwrap().0, parent);
+    assert_eq!(where_is(w, second).1, Some(y.slots["upright_a"]));
+    assert_eq!(crews_on(w, second), (1, 0));
+    assert_eq!(crews_on(w, first), (1, 0));
+    if short {
+        // The third worker is free but cannot lift the beam alone.
+        pass(w, Duration::from_secs(1));
+        assert_eq!(where_is(w, beam).0, Some(w.ground));
+        assert!(!phase(w, beam, "souls:lift"));
+        assert_eq!(tree_members(w, parent), Some(3));
+        y.ok(3, "activity:join", parent, BTreeMap::new(), "fourth joins");
+    }
+    let w = &y.w;
+    until(w, || phase(w, beam, "souls:fitted"));
+    let all = logged(w);
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let after = Node::from_fields(t.node(t.handle(parent).unwrap()).unwrap().fields())
+        .unwrap()
+        .members;
+    assert_eq!(after.len(), 4);
+    assert_eq!(&after[..workers], members);
+    assert!(
+        y.hands
+            .iter()
+            .zip(sequences)
+            .all(|(h, seq)| h.sequence == seq)
+    );
+    let mut waits = Vec::new();
+    let mut walks = Vec::new();
+    let mut fourth = None;
+    let mut lifts = 0;
+    let mut tracks = 0;
+    let mut proof = SupportRelease::default();
+    let mut physical_wait = false;
+    let mut result = Ok(false);
+    for e in all.iter().flat_map(|p| &p.effects) {
+        let env = e.envelope;
+        // Even if given the eventual four members, the matcher must reject a wait
+        // that persisted beyond release in the short-crew control.
+        if result.is_ok() {
+            result = proof.observe(e, parent, &after);
+            physical_wait |= result == Ok(true);
+        }
+        for v in e.events.iter().flatten() {
+            let f = &v.fields;
+            match v.name.as_str() {
+                "souls:activity-joined"
+                    if env.node == parent && env.actor == Actor::Soul(after[3].soul) =>
+                {
+                    fourth = Some(env.sequence)
+                }
+                "souls:member-waiting" => {
+                    assert_eq!(env.node, parent);
+                    assert_eq!((env.actor, env.cause), (Actor::World, Cause::World));
+                    waits.push((env.sequence, f[&2].clone()));
+                }
+                "souls:member-step" if env.node == parent => {
+                    walks.push((env.sequence, env.actor, env.cause))
+                }
+                "souls:carry-track"
+                    if f[&2] == beam.to_value()
+                        && matches!(&f[&3], Value::Text(n) if n.as_str() == "souls:lift") =>
+                {
+                    assert_eq!(waits.len(), 2);
+                    assert!(waits[1].0 < env.sequence);
+                    assert_eq!(
+                        (env.actor, env.cause),
+                        (Actor::Soul(spare.soul), Cause::Intent(spare.intent))
+                    );
+                    tracks += 1;
+                }
+                grips::GRIPS => {
+                    let h = grips::Holds::read(&Value::Map(f.clone())).unwrap();
+                    if h.load == beam && h.phase == grips::LIFT {
+                        assert_eq!(
+                            (env.actor, env.cause),
+                            (Actor::Soul(spare.soul), Cause::Intent(spare.intent))
+                        );
+                        assert_eq!(waits.len(), 2);
+                        assert!(waits[1].0 < env.sequence);
+                        assert_eq!(
+                            h.holds.iter().map(|g| g.body).collect::<Vec<_>>(),
+                            [spare.body, after[3].body]
+                        );
+                        lifts += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if !short {
+        refused_finish(&all, parent, &after, first, second);
+    }
+    assert!(physical_wait);
+    if short {
+        assert_eq!(result, Err("crew wait persisted after release"));
+    } else {
+        result.unwrap();
+    }
+    assert_eq!(proof.cleared(), !short);
+    let [(wait, why), (clear, empty)] = waits.as_slice() else {
+        panic!("{waits:?}")
+    };
+    assert_eq!(*why, Value::Bytes(b"member.crew-missing".to_vec()));
+    assert_eq!(*empty, Value::Bytes(vec![]));
+    assert!(fourth.unwrap() < *clear);
+    assert_eq!(*wait < fourth.unwrap(), short);
+    for m in [spare, &after[3]] {
+        assert!(walks.iter().any(|&(seq, actor, cause)| seq > *clear
+            && actor == Actor::Soul(m.soul)
+            && cause == Cause::Intent(m.intent)));
+    }
+    assert!(walks.iter().all(|(s, ..)| s < wait || s > clear));
+    assert_eq!(tracks, 1);
+    assert!(lifts > 0);
+    let mut expected = [first, second];
+    expected.sort();
+    assert_eq!(y.joined(beam), expected);
+    assert_eq!(where_is(w, beam).1, Some(y.slots["beam_high_l"]));
+    for frame in expected {
+        assert_eq!(crews_on(w, frame), (1, 0));
+    }
+}
+
+// A finishing hold can stall after the part seats. Even an otherwise perfect
+// release must not excuse that refusal, a substituted load or changed grips.
+fn refused_finish(
+    parts: &[replica::effects::Part],
+    parent: Id,
+    members: &[replica::activity::Member],
+    first: Id,
+    second: Id,
+) {
+    use super::super::member_steps::SupportRelease;
+    use replica::effects::{Cause, Effect};
+    use sim::activity::carry::grips;
+    let mut state = SupportRelease::default();
+    let mut landing = None;
+    let mut holding = None;
+    let mut raising = None;
+    let mut checked = 0;
+    for e in parts.iter().flat_map(|p| &p.effects) {
+        let accepted = state.observe(e, parent, members).unwrap();
+        for v in e.events.iter().flatten() {
+            if v.name.as_str() == grips::GRIPS
+                && v.fields[&2] == second.to_value()
+                && matches!(&v.fields[&3], Value::Text(n) if n.as_str() == "souls:raise")
+            {
+                raising = Some(e.clone());
+            }
+            if v.name.as_str() == grips::GRIPS
+                && v.fields[&2] == first.to_value()
+                && matches!(&v.fields[&3], Value::Text(n) if n.as_str() == grips::HELD)
+            {
+                holding = Some(e.clone());
+            }
+            let raised = v.name.as_str() == "souls:carry-track"
+                && matches!(&v.fields[&3], Value::Text(n) if n.as_str() == "souls:raised");
+            if raised {
+                landing = Some(e.clone());
+            }
+            if !raised && !accepted {
+                continue;
+            }
+            let reject = |mut copy: Effect| {
+                copy.envelope.at = e.envelope.at;
+                assert!(state.clone().observe(&copy, parent, members).is_err());
+            };
+            let mut stalled = landing.clone().unwrap();
+            stalled.envelope.actor = Actor::World;
+            stalled.envelope.cause = Cause::World;
+            let f = &mut stalled.events.as_mut().unwrap()[0].fields;
+            f.insert(3, Value::Text(Name::new("souls:raise-held").unwrap()));
+            f.insert(6, Value::Text(Name::new("souls:unreachable").unwrap()));
+            reject(stalled);
+            let mut lost = holding.clone().unwrap();
+            lost.events.as_mut().unwrap()[0]
+                .fields
+                .insert(3, Value::Text(Name::new(grips::RELEASED).unwrap()));
+            reject(lost);
+            let mut wrong = raising.clone().unwrap();
+            wrong.envelope.cause = Cause::Intent(members[2].intent);
+            reject(wrong);
+            let mut changed = raising.clone().unwrap();
+            changed.events.as_mut().unwrap()[0]
+                .fields
+                .insert(2, first.to_value());
+            reject(changed);
+            let mut interrupted = raising.clone().unwrap();
+            interrupted.events.as_mut().unwrap()[0]
+                .fields
+                .insert(3, Value::Text(Name::new(grips::RETURN).unwrap()));
+            reject(interrupted);
+            let mut replaced = holding.clone().unwrap();
+            replaced.events.as_mut().unwrap()[0]
+                .fields
+                .insert(2, second.to_value());
+            reject(replaced);
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 2);
+}
+
+#[test]
+fn a_second_raise_releases_a_spare_for_the_next_placement() {
+    transition("spare4", false);
+}
+
+#[test]
+fn a_third_member_still_needs_a_fourth_after_the_raise() {
+    transition("spare3", true);
 }
