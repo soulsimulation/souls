@@ -100,7 +100,7 @@
   "loose": {"ever": true},
   "looks": {
     "model": "look:card_table",
-    "table": [{"part": "fill", "field": "cards", "do": "scale", "axis": "y", "range": [0, 52], "to": [0, 1000]}, {"part": "pile", "field": "pile", "do": "scale", "axis": "y", "range": [0, 4], "to": [0, 1000]}],
+    "table": [{"part": "fill", "field": "cards", "do": "scale", "axis": "y", "range": [0, 52], "to": [0, 1000]}, {"part": "flip", "field": "pile", "do": "scale", "axis": "y", "range": [0, 4], "to": [0, 1000]}],
     "shape": {
       "round": 6,
       "shapes": [
@@ -111,7 +111,7 @@
         {"kind": "box", "at": [365, 350, -365], "size": [60, 700, 60], "tint": "leg"},
         {"kind": "box", "at": [365, 350, 365], "size": [60, 700, 60], "tint": "leg"},
         {"kind": "box", "at": [0, 760, 0], "size": [64, 30, 90], "tint": "back", "role": "fill"},
-        {"kind": "box", "at": [150, 747, 40], "size": [64, 8, 90], "tint": "face", "yaw": 12000, "role": "pile"},
+        {"kind": "box", "at": [150, 747, 40], "size": [64, 8, 90], "tint": "face", "yaw": 12000, "role": "flip"},
         {"kind": "box", "at": [0, 440, -620], "size": [440, 40, 440], "tint": "chair"},
         {"kind": "box", "at": [-180, 210, -800], "size": [40, 420, 40], "tint": "chair"},
         {"kind": "box", "at": [-180, 210, -440], "size": [40, 420, 40], "tint": "chair"},
