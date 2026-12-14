@@ -2562,23 +2562,23 @@ fn i6520_an_answer_for_a_run_that_ended_is_dropped_with_its_ask_and_plan() {
     assert!(m.back.is_empty(), "the answer is taken off the queue");
 }
 
-/// #6485: the away rule takes a member out of a thing only where the thing's own leave passes a link on (a turn): the
-/// card table's `leave` for a `player`, which hands the turn to the next player. A thing whose leave passes nothing on
-/// (the chess table's, the piano's, the stage's) is left as it was, and a Soul holding no link the leave is for is not
-/// taken out.
+/// #6485: the away rule takes a member out of a thing only where the thing's own leave does more than take links down:
+/// the card table's `leave` for a `player`, which hands the turn to the next player. A thing whose leave passes nothing
+/// on and takes nothing back (the chess table's, the piano's, the stage's) is left as it was, and a Soul holding no
+/// link the leave is for is not taken out.
 #[test]
-fn an_away_member_leaves_only_where_its_things_own_leave_passes_a_link_on() {
+fn an_away_member_leaves_only_where_its_things_own_leave_does_more_than_take_links_down() {
     use skills::form_runner::Effect as E;
     let table = content_entry("games/card_table");
     let held = |t: &[&str]| t.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    let leave = passing_leave(&table, "eden:card_table", &held(&["eden:player"]))
+    let leave = more_than_unlinks(&table, "eden:card_table", &held(&["eden:player"]))
         .expect("the table's leave");
     assert!(
         matches!(&leave[0], E::Unlink { ty, to: Some(r), all: false, .. }
         if ty.as_str() == "eden:turn" && r.as_str() == "eden:player")
     );
-    assert!(passing_leave(&table, "eden:card_table", &held(&["eden:turn"])).is_none());
-    assert!(passing_leave(&table, "eden:card_table", &held(&[])).is_none());
+    assert!(more_than_unlinks(&table, "eden:card_table", &held(&["eden:turn"])).is_none());
+    assert!(more_than_unlinks(&table, "eden:card_table", &held(&[])).is_none());
     for (path, plain_links) in [
         ("games/chess_table", vec!["white", "black"]),
         ("rest/piano", vec!["player"]),
@@ -2600,7 +2600,7 @@ fn an_away_member_leaves_only_where_its_things_own_leave_passes_a_link_on() {
                 .is_some_and(|w| links.contains(&replica::audience::link_type(kind, w)))),
             "{path}: a form for its links"
         );
-        assert!(passing_leave(&entry, kind, &links).is_none(), "{path}");
+        assert!(more_than_unlinks(&entry, kind, &links).is_none(), "{path}");
     }
 }
 
@@ -2959,13 +2959,9 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
         },
     );
     let out = acts.untie(&tree, Some(&bodies), 0);
-    // #8297: the circle's own leave passes the turn on, so the world leaves it as that leave would.
-    let mut ended: Vec<Id> = out.links.iter().map(|(_, l)| *l).collect();
-    ended.extend(unlinked(&out.written));
-    ended.sort();
     assert_eq!(
-        ended,
-        vec![member, teller],
+        out.links,
+        vec![(node, member), (node, teller)],
         "both links from the Soul end as the body leaves its place"
     );
     assert!(acts.ties.is_empty(), "the tie is over");
@@ -3214,13 +3210,9 @@ fn left_the_table_as_its_own_leave(
     );
 }
 
-/// #8297: a player who walks off the table, or stands up by another act (the body's own rise, a form of another
-/// thing), leaves its seat by another act than the table's `leave`: the world ends its tie and leaves the table as
-/// its own `leave` would. Before, its links were only taken down: it kept the table's hand, and with `top` gone the
-/// round stuck once the pile was full.
-#[test]
-fn i8297_a_player_who_leaves_its_seat_by_another_act_leaves_the_table_as_its_own_leave() {
-    let mut w = table_held(false);
+/// What [`Acts::untie`] ends when the bodies of the Souls `who` (51, 52 and 53 by place) have all left the seats their
+/// ties hold, in one tick.
+fn untied(w: &mut TableHeld, who: &[usize]) -> Untied {
     let generated = testworld::generate(1, 0).expect("the synthetic world");
     let imported = import_eden::load(&generated.text).expect("the imported world");
     let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
@@ -3230,48 +3222,111 @@ fn i8297_a_player_who_leaves_its_seat_by_another_act_leaves_the_table_as_its_own
         Doors::new(header, imported.rules, 0),
     )
     .expect("the town");
-    // The world's bodies, nobody in any seat: the body has left the seat its tie holds.
+    // The world's bodies, nobody in any seat: each body has left the seat its tie holds.
     let bodies = Bodies::new(town, 50_000).expect("the bodies");
-    let ty = |l: Id| w.tree.link(l).expect("a link").0.as_str().to_owned();
     w.acts.tied = true;
-    w.acts.ties.insert(
-        w.bodies[0],
-        Tie {
-            node: w.table,
-            on: w.table,
-            slot: 1,
-            links: vec![
-                ty(w.links["player51"]),
-                ty(w.links["turn52"]),
-                ty(w.links["top51"]),
-            ],
-            soul: w.souls[0],
-            seated: true,
-            stand: false,
-            own: false,
-            sets: Vec::new(),
-            near: None,
-        },
-    );
+    for &k in who {
+        w.acts.ties.insert(
+            w.bodies[k],
+            Tie {
+                node: w.table,
+                on: w.table,
+                slot: 1 + k as u64,
+                links: ["eden:player", "eden:turn", "eden:top"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                soul: w.souls[k],
+                seated: true,
+                stand: false,
+                own: false,
+                sets: Vec::new(),
+                near: None,
+            },
+        );
+    }
     let out = w.acts.untie(&w.tree, Some(&bodies), 1_000);
-    assert!(
-        out.links.is_empty(),
-        "every link it held there goes by the table's leave: {:?}",
-        out.links
-    );
+    assert!(w.acts.ties.is_empty(), "the ties are over");
+    out
+}
+
+/// The table's links `changes` leave, in order: each its type and who holds it. A link is taken down once, and only
+/// while it is there; a thing is removed once.
+fn links_after(w: &TableHeld, changes: &[replica::effects::Change]) -> Vec<(String, Id)> {
+    use replica::effects::Change;
+    let mut at: BTreeMap<Id, (String, Id)> = w
+        .tree
+        .links_at(w.table)
+        .iter()
+        .map(|l| (l.link, (w.tree.ty(l).as_str().to_owned(), l.other)))
+        .collect();
+    let mut removed = BTreeSet::new();
+    for c in changes {
+        match c {
+            Change::Link { link, ty, ends, .. } => {
+                let held = at.values().any(|(t, _)| t == ty.as_str());
+                assert!(!held, "{} held twice: {changes:?}", ty.as_str());
+                at.insert(*link, (ty.as_str().to_owned(), ends[0]));
+            }
+            Change::Unlink { link } => {
+                assert!(
+                    at.remove(link).is_some(),
+                    "{link:?} was not there: {changes:?}"
+                );
+            }
+            Change::Remove { node } => assert!(removed.insert(*node), "removed twice: {changes:?}"),
+            other => panic!("an unexpected change: {other:?}"),
+        }
+    }
+    let mut left: Vec<(String, Id)> = at.into_values().collect();
+    left.sort();
+    left
+}
+
+/// #8297: a player who walks off the table, or stands up by another act (the body's own rise, a form of another
+/// thing), leaves its seat by another act than the table's `leave`: the world ends its tie and leaves the table as
+/// its own `leave` would. Before, its links were only taken down: it kept the table's hand, and with `top` gone the
+/// round stuck once the pile was full.
+#[test]
+fn i8297_a_player_who_leaves_its_seat_by_another_act_leaves_the_table_as_its_own_leave() {
+    let mut w = table_held(false);
+    let out = untied(&mut w, &[0]);
     left_the_table_as_its_own_leave(&w, &changes_of(&out.written), &[]);
-    assert!(w.acts.ties.is_empty(), "the tie is over");
+}
+
+/// #8297: two players who leave in the same tick: the first passes `top` to the second, who is leaving too, so the
+/// second passes it on again with its own turn. Both links are with the player who stays, never with one who has gone.
+#[test]
+fn i8297_two_players_who_leave_in_one_tick_pass_everything_to_the_one_who_stays() {
+    let mut w = table_held(false);
+    let out = untied(&mut w, &[0, 1]);
+    let s53 = w.souls[2];
+    assert_eq!(
+        links_after(&w, &changes_of(&out.written)),
+        vec![
+            ("eden:player".to_owned(), s53),
+            ("eden:top".to_owned(), s53),
+            ("eden:turn".to_owned(), s53),
+        ]
+    );
+}
+
+/// #8297: every player leaving in the same tick leaves no link at the table, so the next to sit in can deal.
+#[test]
+fn i8297_every_player_leaving_in_one_tick_leaves_no_link_at_the_table() {
+    let mut w = table_held(false);
+    let out = untied(&mut w, &[0, 1, 2]);
+    assert_eq!(links_after(&w, &changes_of(&out.written)), vec![]);
 }
 
 /// #8297: a player whose Soul goes away is taken out of the table as its own `leave` would (#6485), the hand it was
-/// dealt taken back with it.
+/// dealt taken back with it. The cloakroom it is a guest of is left too, its leave taking a ticket back.
 #[test]
 fn i8297_an_away_player_leaves_the_table_as_its_own_leave() {
     let mut w = table_held(false);
     let out = w
         .acts
         .away_leaves(&w.tree, w.souls[0], w.bodies[0], 0, 1_000);
-    left_the_table_as_its_own_leave(&w, &member_gone(&out).1, &[]);
+    left_the_table_as_its_own_leave(&w, &member_gone(&out).1, &["guest51"]);
 }
 
 /// #8297: a retired player leaves the table as its own `leave` would: the hand is taken back, not set down where it
@@ -3286,26 +3341,73 @@ fn i8297_a_retired_player_leaves_the_table_as_its_own_leave() {
     left_the_table_as_its_own_leave(&w, &changes_of(&out), &["guest51"]);
 }
 
-/// #8297 on a thing that is not a game: a retired guest of a cloakroom gives its ticket back as the cloakroom's own
-/// `collect` would, and keeps what else it holds (the plank).
+/// #8297 on a thing that is not a game: a guest of a cloakroom whose Soul retires, or goes away, gives its ticket back as
+/// the cloakroom's own `collect` would, and keeps what else it holds (the plank).
 #[test]
-fn i8297_a_retired_guest_gives_a_cloakrooms_ticket_back() {
+fn i8297_a_guest_who_retires_or_goes_away_gives_a_cloakrooms_ticket_back() {
     use replica::effects::Change;
-    let mut w = table_held(true);
     let a = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
-    let changes = changes_of(
-        &w.acts
-            .retire_leaves(&w.tree, w.souls[0], w.bodies[0], 1_000),
-    );
-    assert!(
-        changes.contains(&Change::Remove { node: a(13) }),
-        "the ticket: {changes:?}"
-    );
-    assert!(changes.contains(&Change::Unlink {
-        link: w.links["guest51"]
-    }));
-    assert!(
-        !changes.contains(&Change::Remove { node: a(11) }),
-        "the plank is kept"
-    );
+    for away in [false, true] {
+        let mut w = table_held(true);
+        let (soul, body) = (w.souls[0], w.bodies[0]);
+        let changes = changes_of(&if away {
+            w.acts.away_leaves(&w.tree, soul, body, 0, 1_000)
+        } else {
+            w.acts.retire_leaves(&w.tree, soul, body, 1_000)
+        });
+        assert!(
+            changes.contains(&Change::Remove { node: a(13) }),
+            "the ticket, away {away}: {changes:?}"
+        );
+        assert!(changes.contains(&Change::Unlink {
+            link: w.links["guest51"]
+        }));
+        assert!(
+            !changes.contains(&Change::Remove { node: a(11) }),
+            "the plank is kept, away {away}"
+        );
+    }
+}
+
+/// #8297: what a leave takes back stays where it is while a form's run has it in use, as the form's own removal leaves
+/// it, and once the world's write of the leave was refused too often: then only the links are taken down.
+#[test]
+fn i8297_a_leave_takes_nothing_back_that_is_in_use_or_once_its_write_was_refused_too_often() {
+    use replica::effects::Change;
+    let ticket = Id::new(replica::ids::FIXTURE_SCOPE_A, 13).unwrap();
+    for refused in [false, true] {
+        let mut w = table_held(true);
+        let (soul, body) = (w.souls[0], w.bodies[0]);
+        let guest = w.links["guest51"];
+        let cloakroom = w.tree.link(guest).expect("the guest link").1[1];
+        let effects = w
+            .acts
+            .own_leave(&w.tree, cloakroom, soul, body)
+            .expect("its leave takes a ticket back");
+        let mut written = Vec::new();
+        sim::forms::leave_links(
+            &w.tree,
+            cloakroom,
+            soul,
+            body,
+            &effects,
+            if refused {
+                &[]
+            } else {
+                std::slice::from_ref(&ticket)
+            },
+            &mut written,
+            &mut w.acts.mint,
+            1_000,
+            refused.then(|| Refusal {
+                name: "away-leave-unwritten",
+                detail: String::new(),
+            }),
+        );
+        assert_eq!(
+            changes_of(&written),
+            vec![Change::Unlink { link: guest }],
+            "refused {refused}"
+        );
+    }
 }

@@ -5392,24 +5392,19 @@ impl Clock {
             }
             // #8297: and every thing whose own leave passes a link on or takes back what it gave, as that leave: a
             // table's turn goes to the next player and the hand it dealt is taken back, never set down with the rest.
+            // Written by itself: refused, the Soul still leaves, its links gone with its body.
             let left = self
                 .forms
                 .retire_leaves(self.replica.tree(), soul, body, now);
-            let removed: BTreeSet<Id> = left
-                .iter()
-                .flat_map(|e| match &e.body {
-                    Body::Changes(c) => c
-                        .iter()
-                        .filter_map(|r| match r.change {
-                            Change::Remove { node } => Some(node),
-                            _ => None,
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                })
-                .collect();
-            held.retain(|(thing, _)| !removed.contains(thing));
-            leaving.extend(left);
+            if !left.is_empty() {
+                if let Err(r) = self.try_own(left) {
+                    eprintln!(
+                        "worldd: leave-unwritten: things left by a retire keep what they gave: {r}"
+                    );
+                }
+                let tree = self.replica.tree();
+                held.retain(|(thing, _)| tree.handle(*thing).is_some());
+            }
         }
         let retired = match (self.life.as_mut(), self.bodies.as_mut()) {
             (Some(l), Some(b)) => b.retire(&mut l.life, soul, now),
@@ -6246,28 +6241,13 @@ impl Clock {
         } = self
             .forms
             .untie(self.replica.tree(), self.bodies.as_ref(), now);
-        if ends.is_empty() && written.is_empty() {
+        if ends.is_empty() {
             return;
         }
         let tree = self.replica.tree();
         // #6608: a thing whose last holder has gone is left as its own leave leaves it (a played thing falls silent):
         // its fields set in the same tick, once none of the tie's links is left at it after these.
-        let gone: BTreeSet<Id> = ends
-            .iter()
-            .map(|(_, l)| *l)
-            .chain(written.iter().flat_map(|e| {
-                match &e.body {
-                    Body::Changes(c) => c
-                        .iter()
-                        .filter_map(|r| match r.change {
-                            Change::Unlink { link } => Some(link),
-                            _ => None,
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                }
-            }))
-            .collect();
+        let gone: BTreeSet<Id> = ends.iter().map(|(_, l)| *l).collect();
         let left: Vec<Effect> = leaves
             .into_iter()
             .filter(|q| {
@@ -6307,44 +6287,69 @@ impl Clock {
                 rest: Rest::new(),
             })
             .collect();
-        // #8297: a thing whose own leave passes a link on or takes back what it gave is left as that leave leaves it.
-        let effects = written
-            .into_iter()
-            .chain(ends.into_iter().filter_map(|(node, link)| {
-                let (_, _, _, audience) = tree.link(link)?;
-                Some(Effect {
-                    envelope: Envelope {
-                        sequence: 0,
-                        at: now,
-                        cause: Cause::World,
-                        actor: Actor::World,
-                        audience,
-                        node,
-                    },
-                    body: Body::Changes(vec![ChangeRec {
-                        change: Change::Unlink { link },
-                        rest: Rest::new(),
-                    }]),
-                    // #7943: a near role's member gone beyond its reach is told why, at the thing
-                    events: out_of_reach.contains(&link).then(|| {
-                        vec![replica::effects::Event {
-                            name: Name::new(sim::activity::ENDED).expect("a name"),
-                            fields: BTreeMap::from([
-                                (1, node.to_value()),
-                                (
-                                    2,
-                                    Value::Text(Name::new(acts::OUT_OF_REACH).expect("a name")),
-                                ),
-                            ]),
-                            changes: vec![0],
-                            rest: Rest::new(),
-                        }]
-                    }),
+        // #7943: a near role's member gone beyond its reach is told why, at the thing
+        let told = |node: Id, at: u64| {
+            vec![replica::effects::Event {
+                name: Name::new(sim::activity::ENDED).expect("a name"),
+                fields: BTreeMap::from([
+                    (1, node.to_value()),
+                    (
+                        2,
+                        Value::Text(Name::new(acts::OUT_OF_REACH).expect("a name")),
+                    ),
+                ]),
+                changes: vec![at],
+                rest: Rest::new(),
+            }]
+        };
+        let plain = |(node, link): &(Id, Id)| {
+            let (_, _, _, audience) = tree.link(*link)?;
+            Some(Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node: *node,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Unlink { link: *link },
                     rest: Rest::new(),
-                })
-            }))
-            .collect();
-        self.write_own(effects, "links left with their place");
+                }]),
+                events: out_of_reach.contains(link).then(|| told(*node, 0)),
+                rest: Rest::new(),
+            })
+        };
+        let unlinks: Vec<Effect> = ends.iter().filter_map(plain).collect();
+        if written.is_empty() {
+            self.write_own(unlinks, "links left with their place");
+        } else {
+            // #8297: a thing whose own leave passes a link on or takes back what it gave is left as that leave leaves
+            // it, the other links only taken down. Refused, every link is still taken down: none stays with one gone.
+            let taken = acts::unlinked(&written);
+            let mut effects = written;
+            for e in &mut effects {
+                let Body::Changes(c) = &e.body else { continue };
+                let far = c.iter().position(
+                    |r| matches!(r.change, Change::Unlink { link } if out_of_reach.contains(&link)),
+                );
+                if let Some(i) = far {
+                    e.events = Some(told(e.envelope.node, i as u64));
+                }
+            }
+            effects.extend(
+                ends.iter()
+                    .filter(|(_, l)| !taken.contains(l))
+                    .filter_map(plain),
+            );
+            if let Err(r) = self.try_own(effects) {
+                eprintln!(
+                    "worldd: leave-unwritten: things left by another act keep what they gave, their links only taken down: {r}"
+                );
+                self.write_own(unlinks, "links left with their place");
+            }
+        }
         // Their own part, after the unlinks: a set refused never keeps a link alive.
         if !left.is_empty() {
             self.write_own(left, "things left as their own leave leaves them");

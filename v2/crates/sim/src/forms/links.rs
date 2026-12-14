@@ -268,26 +268,29 @@ pub(crate) fn pass(
     Ok((vec![(node, Audience::Everyone, changes(out))], passed))
 }
 
-/// What [`leave_links`] writes for an away member.
+/// How [`leave_links`] left a thing for a member who has gone.
 #[derive(Debug)]
 pub struct LeftLinks {
-    /// The world's entries, in order.
-    pub entries: Vec<Entry>,
     /// A link it passed on found nobody left to take it, or could not be passed on: the round it went round is over.
     pub ended: bool,
     /// #7028: why a link it held could not be passed on (the next holder's link not written, say no id left to mint).
-    /// That link is only taken down, so it never stays with the away member.
+    /// That link is only taken down, so it never stays with the member who has gone.
     pub unpassed: Option<Refusal>,
 }
 
-/// #6485: the links a thing's own leave (its `effects`, bound) takes down from an actor whose Soul is away, as the
-/// world writes them for it at `node` on `tree`: each unlink of the actor's own (its Soul's `soul`, its body's `body`),
-/// in order, a link it passes on going to the role's next holder ([`pass`]), and (#8297) each thing of a kind the
-/// leave removes from the actor's hands that its body holds. No other effect of the leave is written: the world takes
-/// the member out and never moves its body nor acts for it. Each entry sees the ones before it. Never
-/// refused: a pass the world cannot write (#7028) takes the link down only, the round over, with why
+/// #6485: a thing's own leave (its `effects`, bound) as the world writes it at `node` on `tree` for a member who has
+/// gone: each unlink of the actor's own (its Soul's `soul`, its body's `body`), in order, a link it passes on going to
+/// the role's next holder ([`pass`]), and (#8297) each thing of a kind the leave removes from the actor's hands that
+/// its body holds, but one a form's run has in use (`in_use`), as the form's own removal leaves it. No other effect of
+/// the leave is written: the world takes the member out and never moves its body nor acts for it.
+///
+/// The entries go on the end of `written`, the world's entries of this write so far, and each sees every one before
+/// it: of two members who leave in one tick, the first may pass its turn to the second, who then passes it on again.
+///
+/// Never refused: a pass the world cannot write (#7028) takes the link down only, the round over, with why
 /// ([`LeftLinks::unpassed`]), so a turn is never left with one who has gone. With `no_pass` (why the world passes
-/// nothing on: its write of this leave was refused too often), every link it would pass on is only taken down so.
+/// nothing on: its write of this leave was refused too often), the leave's links are only taken down, and nothing is
+/// removed.
 #[allow(clippy::too_many_arguments)]
 pub fn leave_links(
     tree: &replica::tree::Tree,
@@ -295,13 +298,14 @@ pub fn leave_links(
     soul: Id,
     body: Id,
     effects: &[skills::form_runner::Effect],
+    in_use: &[Id],
+    written: &mut Vec<replica::effects::Effect>,
     m: &mut Minter,
     at: replica::time::Micros,
     no_pass: Option<Refusal>,
 ) -> LeftLinks {
     use replica::effects::{Actor, Cause, Effect, Envelope};
-    let mut written: Vec<Effect> = Vec::new();
-    let mut out: Vec<Entry> = Vec::new();
+    use skills::form_runner::Effect as Bound;
     let mut ended = false;
     let mut unpassed = None;
     let taken_down = |view: &View, ty: &Name, end: Id| -> Vec<Entry> {
@@ -312,20 +316,19 @@ pub fn leave_links(
             .collect()
     };
     for e in effects {
-        // #8297: what the leave takes from the actor's hands (`remove` of `{"held": <kind>}`) goes as it would by the
-        // leave itself: every thing of that kind its body holds, and nothing else it holds.
-        if let skills::form_runner::Effect::RemoveHeld { kind } = e {
-            let view = View {
-                tree,
-                out: &written,
-            };
-            let gone: Vec<Entry> = view
+        let view = View {
+            tree,
+            out: written.as_slice(),
+        };
+        let entries: Vec<Entry> = match e {
+            Bound::RemoveHeld { kind } if no_pass.is_none() => view
                 .held_by(body)
                 .into_iter()
                 .filter(|t| {
                     view.kind(*t)
                         .is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
                 })
+                .filter(|t| !in_use.iter().any(|r| view.within(*r, *t)))
                 .map(|thing| {
                     (
                         thing,
@@ -333,80 +336,53 @@ pub fn leave_links(
                         changes(vec![Change::Remove { node: thing }]),
                     )
                 })
-                .collect();
-            for (n, audience, body) in gone {
-                written.push(Effect {
+                .collect(),
+            Bound::Unlink {
+                ty,
+                soul: from_soul,
+                all: false,
+                to,
+            } => {
+                let end = if *from_soul { soul } else { body };
+                match to {
+                    Some(role) => match no_pass
+                        .clone()
+                        .map_or_else(|| pass(&view, m, node, ty, role, end), Err)
+                    {
+                        Ok((entries, passed)) => {
+                            ended |= passed == Passed::Ended;
+                            entries
+                        }
+                        Err(r) => {
+                            let gone = taken_down(&view, ty, end);
+                            ended |= !gone.is_empty();
+                            unpassed.get_or_insert(r);
+                            gone
+                        }
+                    },
+                    None => taken_down(&view, ty, end),
+                }
+            }
+            _ => continue,
+        };
+        written.extend(
+            entries
+                .into_iter()
+                .filter(|(_, _, body)| !matches!(body, Body::Changes(c) if c.is_empty()))
+                .map(|(node, audience, body)| Effect {
                     envelope: Envelope {
                         sequence: 0,
                         at,
                         cause: Cause::World,
                         actor: Actor::World,
                         audience,
-                        node: n,
+                        node,
                     },
-                    body: body.clone(),
+                    body,
                     events: None,
                     rest: Rest::new(),
-                });
-                out.push((n, audience, body));
-            }
-            continue;
-        }
-        let skills::form_runner::Effect::Unlink {
-            ty,
-            soul: from_soul,
-            all: false,
-            to,
-        } = e
-        else {
-            continue;
-        };
-        let end = if *from_soul { soul } else { body };
-        let view = View {
-            tree,
-            out: &written,
-        };
-        let entries = match to {
-            Some(role) => match no_pass
-                .clone()
-                .map_or_else(|| pass(&view, m, node, ty, role, end), Err)
-            {
-                Ok((entries, passed)) => {
-                    ended |= passed == Passed::Ended;
-                    entries
-                }
-                Err(r) => {
-                    let gone = taken_down(&view, ty, end);
-                    ended |= !gone.is_empty();
-                    unpassed.get_or_insert(r);
-                    gone
-                }
-            },
-            None => taken_down(&view, ty, end),
-        };
-        for (n, audience, body) in entries {
-            if matches!(&body, Body::Changes(c) if c.is_empty()) {
-                continue;
-            }
-            written.push(Effect {
-                envelope: Envelope {
-                    sequence: 0,
-                    at,
-                    cause: Cause::World,
-                    actor: Actor::World,
-                    audience,
-                    node: n,
-                },
-                body: body.clone(),
-                events: None,
-                rest: Rest::new(),
-            });
-            out.push((n, audience, body));
-        }
+                }),
+        );
     }
-    LeftLinks {
-        entries: out,
-        ended,
-        unpassed,
-    }
+    LeftLinks { ended, unpassed }
 }

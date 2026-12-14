@@ -245,7 +245,7 @@ fn pair_kind() -> ActivityKind {
     .expect("an activity kind")
 }
 
-/// The forms' entries (`souls-entry/1`): the vessel's take and the rack's put.
+/// The forms' entries (`souls-entry/1`): the vessel's take, the rack's put, and its lending of a vessel (#8297).
 fn entries() -> Json {
     let vessel = parse(
         r#"{ "format": "souls-entry/1", "kind": "test:vessel", "owner": "thing",
@@ -264,7 +264,14 @@ fn entries() -> Json {
       "points": { "edge": { "role": "rest", "at_mm": [0, 400, 0] },
         "off": { "role": "stand", "at_mm": [0, 0, 5000000] } },
       "slots": { "rest": { "admits": "thing" } },
-      "forms": { "put": { "who": "anyone",
+      "links": { "guest": { "n": 1, "from": "soul", "most": 8, "audience": { "rule": "everyone" } } },
+      "forms": {
+        "lend": { "who": "anyone", "starts": "act", "steps": [],
+          "effects": [{ "change": "link", "link": "guest", "from": "actor", "event": "lent" }] },
+        "give_back": { "who": { "link": "guest" }, "starts": "act", "steps": [],
+          "effects": [{ "change": "unlink", "link": "guest", "from": "actor", "event": "gave_back" },
+                      { "change": "remove", "what": { "held": "test:vessel" }, "event": "took_the_vessel_back" }] },
+        "put": { "who": "anyone",
         "steps": [{ "step": "put", "move": "press", "at": "edge", "what": { "arg": "item" }, "slot": "rest" }] },
         "stray": { "who": "anyone", "steps": [{ "step": "walk_to", "point": "off" }] } } }"#,
     )
@@ -808,6 +815,34 @@ fn a2_a_leave_frees_the_seat_the_links_and_the_timers() {
         a.act(LEAVE, None, BTreeMap::new()),
         Err("soul-not-embodied".to_owned())
     );
+    run.stop();
+}
+
+/// #8297: a Soul that leaves the world holding what a thing lent it leaves that thing as the thing's own `give_back`
+/// would: the vessel is taken back with its body, never set down where it stood (as [`a2`] sees a vessel of its own
+/// is), and the leave is answered with its entry.
+///
+/// [`a2`]: a2_a_leave_frees_the_seat_the_links_and_the_timers
+#[test]
+fn i8297_a_soul_that_leaves_the_world_gives_back_what_a_thing_lent_it() {
+    let (run, mut a, _) = serve("i8297");
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("Ada takes the vessel");
+    a.act("test:lend", Some(rack()), BTreeMap::new())
+        .expect("it is the rack's, lent to her");
+    let r = run.replay();
+    assert_eq!(parent(&r, vessel()).0, Some(body), "in her hand");
+    assert_eq!(r.tree().links_at(rack()).len(), 1, "the rack's guest");
+
+    a.act(LEAVE, None, BTreeMap::new())
+        .expect("the leave is answered with its entry");
+    let r = run.replay();
+    assert!(r.tree().handle(body).is_none(), "the body is gone");
+    assert!(r.tree().handle(vessel()).is_none(), "the vessel with it");
+    assert!(r.tree().links_at(rack()).is_empty(), "no guest is left");
     run.stop();
 }
 

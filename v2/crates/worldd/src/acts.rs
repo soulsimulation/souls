@@ -2166,16 +2166,16 @@ struct Tie {
 /// What [`Acts::untie`] ends this tick (E14b, #6608).
 #[derive(Default)]
 pub struct Untied {
-    /// Each link to take down, `(node, link)`.
+    /// Each link to take down, `(node, link)`, those [`Untied::written`] takes down among them.
     pub links: Vec<(Id, Id)>,
     /// Each thing whose holder left by another act than its own leave by rising, with what that leave sets.
     pub leaves: Vec<Leave>,
     /// #7943: those of [`Untied::links`] ended because a member of a near role went beyond its reach: each is told
     /// why at the thing (`souls:activity-ended`, why [`OUT_OF_REACH`]).
     pub out_of_reach: BTreeSet<Id>,
-    /// #8297: the world's entries for a thing whose own leave does more than take links down ([`more_than_unlinks`]):
-    /// written as that leave would leave it ([`sim::forms::leave_links`]), its links passed on to the next holder and
-    /// what it removes from the actor's hands removed. The links they take down are not in [`Untied::links`].
+    /// #8297: the world's entries for each thing whose own leave does more than take links down ([`more_than_unlinks`]),
+    /// left as that leave would leave it ([`sim::forms::leave_links`]): its links passed on to the next holder and what
+    /// it removes from the actor's hands removed. Refused, [`Untied::links`] alone still ends every link.
     pub written: Vec<Effect>,
 }
 
@@ -2242,7 +2242,6 @@ fn near(tree: &Tree, body: Id, t: &Tie) -> bool {
     })
 }
 
-/// #7417: `body`'s Soul by its `souls:body-of` link; a body with none (a world without joins) is its own.
 /// Each thing that owns a link `soul` or its body `body` holds, once, in id order.
 fn linked_things(tree: &Tree, soul: Id, body: Id) -> Vec<Id> {
     let mut nodes: Vec<Id> = tree
@@ -2250,13 +2249,8 @@ fn linked_things(tree: &Tree, soul: Id, body: Id) -> Vec<Id> {
         .iter()
         .chain(tree.links_at(body).iter())
         .filter(|l| {
-            tree.link(l.link).is_some_and(|(_, ends, owner, _)| {
-                let owning = match owner {
-                    replica::world_model::End::First => ends[0],
-                    replica::world_model::End::Second => ends[1],
-                };
-                owning == l.other
-            })
+            tree.link(l.link)
+                .is_some_and(|(_, ends, owner, _)| owning(ends, owner) == l.other)
         })
         .map(|l| l.other)
         .collect();
@@ -2265,8 +2259,16 @@ fn linked_things(tree: &Tree, soul: Id, body: Id) -> Vec<Id> {
     nodes
 }
 
+/// The end that owns a link between `ends`.
+fn owning(ends: [Id; 2], owner: replica::world_model::End) -> Id {
+    match owner {
+        replica::world_model::End::First => ends[0],
+        replica::world_model::End::Second => ends[1],
+    }
+}
+
 /// The links `written` takes down.
-fn unlinked(written: &[Effect]) -> BTreeSet<Id> {
+pub(crate) fn unlinked(written: &[Effect]) -> BTreeSet<Id> {
     written
         .iter()
         .flat_map(|e| match &e.body {
@@ -2282,6 +2284,7 @@ fn unlinked(written: &[Effect]) -> BTreeSet<Id> {
         .collect()
 }
 
+/// #7417: `body`'s Soul by its `souls:body-of` link; a body with none (a world without joins) is its own.
 fn soul_of_body(tree: &Tree, body: Id) -> Id {
     tree.links_at(body)
         .iter()
@@ -2428,47 +2431,17 @@ fn tie_of(
 /// passes nothing on and only takes the member's links down: a turn never stays with one who has gone.
 pub const AWAY_TRIES: u32 = 6;
 
-/// #6485: the bound effects of `entry`'s own leave for one of the links `held` (their full types) that passes a link on:
-/// a form whose `who` is one of them, which only takes the actor out (every step a rise, every effect an unlink of
-/// the actor's own, its stand `here` or a removal of what it holds of a kind, #8219) and passes a link on (`unlink`
-/// with `to: {next: <role>}`). `None` when it has none ([`Acts::away_leaves`]).
-fn passing_leave(
-    entry: &Json,
-    kind: &str,
-    held: &[String],
-) -> Option<Vec<skills::form_runner::Effect>> {
-    own_leave(entry, kind, held, |effects| {
-        effects
-            .iter()
-            .any(|e| matches!(e, skills::form_runner::Effect::Unlink { to: Some(_), .. }))
-    })
-}
-
-/// #8297: the bound effects of `entry`'s own leave for one of the links `held` that does more than take links down:
-/// one that passes a link on (a turn) or removes what the actor holds of a kind (a table's hand). A Soul that leaves
-/// the thing by another way (a walk off, a rise, a retire) leaves it as that leave would ([`Acts::untie`],
-/// [`Acts::retire_leaves`]); a leave that only takes links down is left to the ways' own unlinks.
+/// The bound effects of `entry`'s own leave for one of the links `held` (their full types) when it does more than take
+/// links down: a form whose `who` is one of them, which only takes the actor out (every step a rise, every effect an
+/// unlink of the actor's own, its stand `here` or a removal of what it holds of a kind, #8219), and passes a link on
+/// (`unlink` with `to: {next: <role>}`, a turn, #6485) or makes such a removal (a table's hand, #8297). A Soul that
+/// leaves the thing by another way (a walk off, a rise, going away, a retire) leaves it as that leave would
+/// ([`Acts::untie`], [`Acts::away_leaves`], [`Acts::retire_leaves`]). `None` when it has none: a leave that only takes
+/// links down is left to each way's own unlinks.
 fn more_than_unlinks(
     entry: &Json,
     kind: &str,
     held: &[String],
-) -> Option<Vec<skills::form_runner::Effect>> {
-    use skills::form_runner::Effect as E;
-    own_leave(entry, kind, held, |effects| {
-        effects
-            .iter()
-            .any(|e| matches!(e, E::Unlink { to: Some(_), .. } | E::RemoveHeld { .. }))
-    })
-}
-
-/// The bound effects of `entry`'s own leave for one of the links `held` (their full types) that `wanted` takes: a form
-/// whose `who` is one of them and which only takes the actor out (every step a rise, every effect an unlink of the
-/// actor's own, its stand `here` or a removal of what it holds of a kind, #8219).
-fn own_leave(
-    entry: &Json,
-    kind: &str,
-    held: &[String],
-    wanted: impl Fn(&[skills::form_runner::Effect]) -> bool,
 ) -> Option<Vec<skills::form_runner::Effect>> {
     use skills::form_runner::Effect as E;
     entry
@@ -2497,7 +2470,10 @@ fn own_leave(
                     E::Unlink { all: false, .. } | E::Here | E::RemoveHeld { .. }
                 )
             });
-            (rises && only_out && wanted(&effects)).then_some(effects)
+            let more = effects
+                .iter()
+                .any(|e| matches!(e, E::Unlink { to: Some(_), .. } | E::RemoveHeld { .. }));
+            (rises && only_out && more).then_some(effects)
         })
 }
 
@@ -3509,11 +3485,10 @@ impl Acts {
             self.tie_from_state(tree, b);
         }
         let mut out = Untied::default();
-        let mut left: Vec<(Id, Id, Id, Vec<String>)> = Vec::new();
+        let mut left: Vec<(Id, Id, Id)> = Vec::new();
         let forms = &self.forms;
         let away = &mut self.away_stood;
         let mut end = |body: Id, t: &Tie| {
-            left.push((body, t.node, t.soul, t.links.clone()));
             let mut ended = false;
             for l in ends_at(tree, body, t.soul) {
                 if l.other == t.node
@@ -3523,6 +3498,9 @@ impl Acts {
                     out.links.push((t.node, l.link));
                     ended = true;
                 }
+            }
+            if ended {
+                left.push((body, t.node, t.soul));
             }
             if ended && !t.sets.is_empty() {
                 out.leaves.push(Leave {
@@ -3568,78 +3546,92 @@ impl Acts {
                     .filter(|l| out.links.contains(&(node, *l))),
             );
         }
-        // #8297: a thing whose own leave does more than take links down is left as that leave leaves it.
-        for (body, node, soul, links) in left {
-            let written = self.leave_as_its_own(tree, node, soul, body, &links, now);
-            let taken: BTreeSet<Id> = unlinked(&written);
-            out.links.retain(|(_, l)| !taken.contains(l));
-            out.written.extend(written);
+        // #8297: a thing whose own leave does more than take links down is left as that leave leaves it, each leaver
+        // after the ones before it.
+        if !left.is_empty() {
+            let in_use = self.forms.in_use();
+            for (body, node, soul) in left {
+                self.leave_as_its_own(tree, node, soul, body, &in_use, &mut out.written, now);
+            }
+            // One its leave takes down that the tie did not name ends with the rest should the entries be refused.
+            for link in unlinked(&out.written) {
+                if let Some((_, ends, owner, _)) = tree.link(link) {
+                    out.links.push((owning(ends, owner), link));
+                }
+            }
         }
         out.links.sort();
         out.links.dedup();
         out
     }
 
-    /// #8297: the world's entries that leave `node` as its own leave would for `soul` (its body `body`), holding the
-    /// links `held` there (their full types), when that leave does more than take links down ([`more_than_unlinks`]):
-    /// its unlinks in order, a link it passes on going to the role's next holder, and each thing of a kind it removes
-    /// from the actor's hands that the body holds ([`sim::forms::leave_links`]). Nothing else the body holds is
-    /// touched. None when the thing has no such leave.
+    /// #8297: leaves `node` as its own leave would for `soul` (its body `body`), by the links it holds there, when that
+    /// leave does more than take links down ([`more_than_unlinks`]): the world's entries are put on the end of `written`,
+    /// each seeing those before it ([`sim::forms::leave_links`]). Nothing is written when the thing has no such leave.
+    #[allow(clippy::too_many_arguments)]
     fn leave_as_its_own(
         &mut self,
         tree: &Tree,
         node: Id,
         soul: Id,
         body: Id,
-        held: &[String],
+        in_use: &[Id],
+        written: &mut Vec<Effect>,
         now: Micros,
-    ) -> Vec<Effect> {
-        use replica::effects::{Cause, Envelope, Rest};
-        let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
-            return Vec::new();
+    ) {
+        let Some(effects) = self.own_leave(tree, node, soul, body) else {
+            return;
         };
-        let Some(entry) = entry_in(&self.kinds, tree, &n) else {
-            return Vec::new();
-        };
-        let Some(kind) = entry.get("kind").and_then(Json::str).map(str::to_owned) else {
-            return Vec::new();
-        };
-        let Some(effects) = more_than_unlinks(&entry, &kind, held) else {
-            return Vec::new();
-        };
-        sim::forms::leave_links(tree, node, soul, body, &effects, &mut self.mint, now, None)
-            .entries
-            .into_iter()
-            .map(|(at, audience, body)| Effect {
-                envelope: Envelope {
-                    sequence: 0,
-                    at: now,
-                    cause: Cause::World,
-                    actor: Actor::World,
-                    audience,
-                    node: at,
-                },
-                body,
-                events: None,
-                rest: Rest::new(),
-            })
-            .collect()
+        let left = sim::forms::leave_links(
+            tree,
+            node,
+            soul,
+            body,
+            &effects,
+            in_use,
+            written,
+            &mut self.mint,
+            now,
+            None,
+        );
+        if let Some(r) = &left.unpassed {
+            eprintln!(
+                "worldd: {} left {}: link taken down, not passed on: {r}",
+                replica::world_model::show(soul),
+                replica::world_model::show(node)
+            );
+        }
+    }
+
+    /// The effects of `node`'s own leave for the links `soul` or its body `body` holds there ([`more_than_unlinks`]).
+    fn own_leave(
+        &self,
+        tree: &Tree,
+        node: Id,
+        soul: Id,
+        body: Id,
+    ) -> Option<Vec<skills::form_runner::Effect>> {
+        let n = tree.handle(node).and_then(|h| tree.node(h))?;
+        let entry = entry_in(&self.kinds, tree, &n)?;
+        let kind = entry.get("kind").and_then(Json::str)?;
+        let held: Vec<String> = tree
+            .links_at(soul)
+            .iter()
+            .chain(tree.links_at(body).iter())
+            .filter(|l| l.other == node)
+            .map(|l| tree.ty(l).as_str().to_owned())
+            .collect();
+        more_than_unlinks(&entry, kind, &held)
     }
 
     /// #8297: the world's entries that leave each thing `soul` (its body `body`) is linked to as the thing's own leave
     /// would, when that leave does more than take links down ([`Acts::leave_as_its_own`]), for a Soul retired at `now`:
     /// its turn passed on and the hand a table gave it taken back, never set down with what else it held.
     pub fn retire_leaves(&mut self, tree: &Tree, soul: Id, body: Id, now: Micros) -> Vec<Effect> {
+        let in_use = self.forms.in_use();
         let mut out = Vec::new();
         for node in linked_things(tree, soul, body) {
-            let held: Vec<String> = tree
-                .links_at(soul)
-                .iter()
-                .chain(tree.links_at(body).iter())
-                .filter(|l| l.other == node)
-                .map(|l| tree.ty(l).as_str().to_owned())
-                .collect();
-            out.extend(self.leave_as_its_own(tree, node, soul, body, &held, now));
+            self.leave_as_its_own(tree, node, soul, body, &in_use, &mut out, now);
         }
         out
     }
@@ -3692,11 +3684,9 @@ impl Acts {
     }
 
     /// #6485: the world's entries that take `soul` (its body `body`), away since `since`, out of each thing whose own
-    /// leave passes a link on: a form for a link the Soul (or its body) holds there, which only takes the actor out
-    /// (its steps rises, its effects unlinks of the actor's own and its stand `here`) and passes one of them on
-    /// (`unlink` with `to: {next: <role>}`, a turn). Its unlinks are written as the world, in order
-    /// ([`sim::forms::leave_links`]): the turn it held goes to the next member, or, when it was the last, is only taken
-    /// down. A membership change only: the body is not moved and the form is not run for it. The first entry at each
+    /// leave does more than take links down ([`more_than_unlinks`]): it passes a link on (a turn) or takes back what the
+    /// thing gave (#8297). It is written as the world, in order ([`sim::forms::leave_links`]): the turn it held goes to
+    /// the next member, or, when it was the last, is only taken down. A membership change only: the body is not moved and the form is not run for it. The first entry at each
     /// thing carries `souls:member-gone` (1 the thing, 2 the body, 3 the Soul, 4 since when it has been away, 5 `1` when a
     /// link it passed on found nobody left to take it: the round is over; 6, #7028, the refusal's name when a link could
     /// not be passed on and was only taken down, the round over), so the rest are told why. A member away
@@ -3709,7 +3699,7 @@ impl Acts {
         since: Micros,
         now: Micros,
     ) -> Vec<Effect> {
-        use replica::effects::{Cause, Envelope, Event, Rest};
+        use replica::effects::{Event, Rest};
         use replica::encode::Value;
         let nodes = linked_things(tree, soul, body);
         // #7028: its write refused [`AWAY_TRIES`] times since it went away, nothing is passed on: its links are only
@@ -3722,38 +3712,21 @@ impl Acts {
                 name: "away-leave-unwritten",
                 detail: format!("the world's write of this leave was refused {n} times"),
             });
+        let in_use = self.forms.in_use();
         let mut out = Vec::new();
         for node in nodes {
-            let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+            let Some(effects) = self.own_leave(tree, node, soul, body) else {
                 continue;
             };
-            let Some(entry) = entry_in(&self.kinds, tree, &n) else {
-                continue;
-            };
-            let Some(kind) = entry.get("kind").and_then(Json::str).map(str::to_owned) else {
-                continue;
-            };
-            let held: Vec<String> = tree
-                .links_at(soul)
-                .iter()
-                .chain(tree.links_at(body).iter())
-                .filter(|l| l.other == node)
-                .map(|l| tree.ty(l).as_str().to_owned())
-                .collect();
-            let leave = passing_leave(&entry, &kind, &held);
-            let Some(effects) = leave else {
-                continue;
-            };
-            let sim::forms::LeftLinks {
-                entries,
-                ended,
-                unpassed,
-            } = sim::forms::leave_links(
+            let first = out.len();
+            let sim::forms::LeftLinks { ended, unpassed } = sim::forms::leave_links(
                 tree,
                 node,
                 soul,
                 body,
                 &effects,
+                &in_use,
+                &mut out,
                 &mut self.mint,
                 now,
                 no_pass.clone(),
@@ -3777,33 +3750,17 @@ impl Acts {
                     fields.insert(6, Value::Text(why));
                 }
             }
-            let said = Event {
-                name: Name::new(replica::activity::MEMBER_GONE).expect("a name"),
-                fields,
-                changes: Vec::new(),
-                rest: Rest::new(),
-            };
-            for (i, (at, audience, body)) in entries.into_iter().enumerate() {
-                let events = (i == 0).then(|| {
-                    let mut e = said.clone();
-                    if let Body::Changes(c) = &body {
-                        e.changes = (0..c.len() as u64).collect();
-                    }
-                    vec![e]
-                });
-                out.push(Effect {
-                    envelope: Envelope {
-                        sequence: 0,
-                        at: now,
-                        cause: Cause::World,
-                        actor: Actor::World,
-                        audience,
-                        node: at,
-                    },
-                    body,
-                    events,
+            if let Some(e) = out.get_mut(first) {
+                let changes = match &e.body {
+                    Body::Changes(c) => (0..c.len() as u64).collect(),
+                    _ => Vec::new(),
+                };
+                e.events = Some(vec![Event {
+                    name: Name::new(replica::activity::MEMBER_GONE).expect("a name"),
+                    fields,
+                    changes,
                     rest: Rest::new(),
-                });
+                }]);
             }
         }
         out

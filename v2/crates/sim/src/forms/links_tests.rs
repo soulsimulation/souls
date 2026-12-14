@@ -872,29 +872,15 @@ fn i6485_an_away_member_holding_the_turn_passes_it_on_and_the_last_ends_the_roun
             soul(50 + k),
             id(1 + k),
             &leave,
+            &[],
+            &mut b.forms.out,
             &mut m,
             b.now,
             None,
         );
         assert_eq!(left.unpassed, None);
-        let ended = left.ended;
-        for (node, audience, body) in left.entries {
-            b.forms.out.push(Effect {
-                envelope: replica::effects::Envelope {
-                    sequence: 0,
-                    at: b.now,
-                    cause: replica::effects::Cause::World,
-                    actor: Actor::World,
-                    audience,
-                    node,
-                },
-                body,
-                events: None,
-                rest: replica::effects::Rest::new(),
-            });
-        }
         b.flush();
-        ended
+        left.ended
     };
     // The holder (joined second) goes away: the turn goes to the one who joined after it.
     assert!(!away(&mut b, 1));
@@ -950,6 +936,8 @@ fn i7028_an_away_holders_pass_that_cannot_be_written_takes_the_turn_down_and_nam
         soul(51),
         id(2),
         &leave,
+        &[],
+        &mut b.forms.out,
         &mut spent,
         b.now,
         None,
@@ -959,21 +947,6 @@ fn i7028_an_away_holders_pass_that_cannot_be_written_takes_the_turn_down_and_nam
         Some("id-counter-exhausted")
     );
     assert!(left.ended, "the round is over");
-    for (node, audience, body) in left.entries {
-        b.forms.out.push(Effect {
-            envelope: replica::effects::Envelope {
-                sequence: 0,
-                at: b.now,
-                cause: replica::effects::Cause::World,
-                actor: Actor::World,
-                audience,
-                node,
-            },
-            body,
-            events: None,
-            rest: replica::effects::Rest::new(),
-        });
-    }
     b.flush();
     // The turn is not stranded with the away member: nobody holds it, and it is out of the circle.
     assert_eq!(b.joined(circle, "test:teller"), vec![]);
