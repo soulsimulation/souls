@@ -27,6 +27,34 @@ fn racks() -> Replica {
     world_of(zone_place(), changes)
 }
 
+/// The tick the walk to the sofa ends blocked in, when sent at tick 1 (5.6 s of world time).
+const BLOCKED_AT: i64 = 112;
+
+/// The first Soul's stop of its act `sequence`.
+fn stop(sequence: u64, of: u64) -> Vec<u8> {
+    let i = Intent {
+        actor: Actor::Soul(w1()),
+        verb: name("souls:cancel"),
+        target: None,
+        parameters: BTreeMap::new(),
+        sequence,
+        basis: Version {
+            lineage: LINEAGE,
+            zone: Id::new(LINEAGE, 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        expiry: far(),
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: Some(of),
+        body: None,
+        reflex: false,
+    };
+    encode(&i.to_value()).unwrap()
+}
+
 /// The first Soul's act of `ranks`, best first.
 fn listed(sequence: u64, ranks: &[(&str, Id)], expiry: i64) -> Vec<u8> {
     let bytes = intent_bytes(
@@ -311,6 +339,92 @@ fn i8276_a_replay_takes_the_same_next_one_and_a_restart_begins_the_list_again() 
     assert_eq!(
         at[..3],
         [sofa(), east_rack(), sofa()],
+        "from its first again"
+    );
+    run.stop();
+}
+
+/// The Soul's own walk, sent as the first walk ends blocked (the tick before, that tick or the next), goes on: the list
+/// gives way to it and is not tried further, never taking the legs from it.
+#[test]
+fn i8276_a_walk_sent_as_the_first_is_blocked_is_never_taken_over_by_the_list() {
+    for tick in BLOCKED_AT - 1..=BLOCKED_AT + 1 {
+        let run = lockstep_on(racks(), hemmed_in);
+        let ranks = [("test:sit_first", sofa()), ("test:ring_by_hand", rack())];
+        let first = arrive(&run, 1, listed(1, &ranks, far()));
+        let east = point(Vec3::new(at1().x + 3_000_000, 0, at1().z));
+        let walk = arrive(
+            &run,
+            tick,
+            intent_bytes(w1(), 2, "test:walk", Some(ground()), east),
+        );
+        run_to(&run, 1_000);
+        let (list, walked) = (ended(&first).1, ended(&walk).1);
+        let (at, _) = runs(&run.store);
+        println!("#8276 walk at tick {tick}: list {list:?}, walk {walked:?}, runs {at:?}");
+        assert_eq!(walked, Ok(()), "the walk sent at tick {tick} is done");
+        assert!(list.is_err(), "the list is not done");
+        assert_eq!(at, [sofa()], "no other alternative started");
+        run.stop();
+    }
+}
+
+/// A stop in the tick between one alternative and the next ends the list there; one during the second's walk leaves it.
+#[test]
+fn i8276_a_stop_ends_the_list_in_the_gap_and_in_the_second_walk() {
+    for (tick, started) in [(BLOCKED_AT + 1, 1), (BLOCKED_AT + 20, 2)] {
+        let run = lockstep_on(racks(), hemmed_in);
+        let ranks = [
+            ("test:sit_first", sofa()),
+            ("test:ring_by_hand", east_rack()),
+        ];
+        let first = arrive(&run, 1, listed(1, &ranks, far()));
+        let stopped = arrive(&run, tick, stop(2, 1));
+        run_to(&run, 1_000);
+        let (list, (at, how)) = (ended(&first).1, runs(&run.store));
+        println!("#8276 stop at tick {tick}: list {list:?}, runs {at:?} {how:?}");
+        assert_eq!(list, Err(worldd::answers::STOPPED.to_owned()));
+        assert_eq!(ended(&stopped).1, Ok(()));
+        assert_eq!(at.len(), started, "stopped at tick {tick}");
+        assert_eq!(
+            how[0], "souls:walk.blocked",
+            "the first had ended before the stop"
+        );
+        run.stop();
+    }
+}
+
+/// A world stopped in the tick between the first's blocked walk and the second's start has lost the open act: sent
+/// again, the list begins from its first.
+#[test]
+fn i8276_a_restart_in_the_gap_begins_the_list_again() {
+    let ranks = [
+        ("test:sit_first", sofa()),
+        ("test:ring_by_hand", east_rack()),
+    ];
+    let bytes = listed(1, &ranks, far());
+    let store = Mem::with(Vec::new());
+    let run = lockstep_from(racks(), hemmed_in, store.clone());
+    let _open = arrive(&run, 1, bytes.clone());
+    let mut tick = BLOCKED_AT - 10;
+    run_to(&run, tick);
+    while runs(&store).1.is_empty() {
+        tick += 1;
+        run_to(&run, tick);
+    }
+    assert_eq!(
+        runs(&store),
+        (vec![sofa()], vec!["souls:walk.blocked".to_owned()]),
+        "in the gap"
+    );
+    run.world.stop();
+    let run = lockstep_from(racks(), hemmed_in, store.clone());
+    let rx = arrive(&run, tick + 5, bytes);
+    run_to(&run, tick + 1_500);
+    assert_eq!(ended(&rx).1, Ok(()));
+    assert_eq!(
+        runs(&store).0,
+        [sofa(), sofa(), east_rack()],
         "from its first again"
     );
     run.stop();
