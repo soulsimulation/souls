@@ -29,7 +29,7 @@ import { RADIO_STATIONS, stationEvents, TUNE, type RadioEvent } from './radio-st
 import { makeSinger, micChain, type Singer } from './voice.ts';
 import { pickTune, tuneNotes, type Tune } from '../../../../packages/form-rules/src/looks.ts';
 import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' };
-import { ambienceAt, condition, danceAudible, danceHits, endsGain, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceFloor, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
+import { ambienceAt, condition, danceAudible, danceHits, endsGain, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceTrack, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
@@ -198,13 +198,13 @@ function playJukeboxes(host: Host, x: number, y: number, z: number) {
 }
 // S04 (#6221): a dance floor whose DJ plays is heard as a looping dance track (sound-plan.ts danceHits: kick on the world's
 // beat, the beat the dancers' loops start on), falling off with distance like a jukebox. Floors are picked out of the
-// emitter scan; each tick reads their DJ field live. A hit scheduled but not begun is cancelled when the DJ stops, the
+// emitter scan by their looks row (a tune of the dance mood, #8133); each tick reads their DJ field live. A hit scheduled but not begun is cancelled when the DJ stops, the
 // music switch goes off or the floor drops out of earshot. It follows the music switch and plays nothing under automation.
 const DANCE_SCORE = { notes: pieceNotes, pieces: PIECE_COUNT }, DANCE_AHEAD = 0.35, danceDone = new Map<string, number>(), danceQueued = new QueuedNotes<AudioNode>(), danceLog: { t: number; at: number; kind: string; gain: number }[] = [];
 let danceIds = new Set<string>(), danceNear = false, danceFloors: { id: string; playing: boolean; gain: number }[] = [];
-function danceFloorsOf(model: WorldModel, list: Emitter[]) {
+function danceFloorsOf(list: Emitter[]) {
   const ids = new Set<string>();
-  for (const e of list) if (e.spec.kind === 'music' && !e.cloud) { const ent = model.entities.get(e.id), def = ent && model.resolvedDef(ent.def); if (def && isDanceFloor(def)) ids.add(e.id); }
+  for (const e of list) if (e.spec.kind === 'music' && !e.cloud && isDanceTrack(e.spec)) ids.add(e.id);   // #8133: by its looks row
   return ids;
 }
 function danceSound(c: AudioContext, out: AudioNode, at: number, h: DanceHit, peak: number): AudioNode[] {
@@ -623,7 +623,7 @@ function unlock() {
 function step(host: Host) {
   const model = host.layer.model; if (!model) return;
   const now = performance.now(), seq = (model as unknown as { editSeq?: number }).editSeq ?? -2;
-  if (now - lastScan > 2000 || seq !== lastSeq) { objects = emittersOf(model); jukeboxIds = jukeboxesOf(model, objects); danceIds = danceFloorsOf(model, objects); radioIds = radiosOf(model, objects); if (seq !== lastSeq || now - lastScan > 10000 || !trees.count) scanWorld(model); lastScan = now; lastSeq = seq; }
+  if (now - lastScan > 2000 || seq !== lastSeq) { objects = emittersOf(model); jukeboxIds = jukeboxesOf(model, objects); danceIds = danceFloorsOf(objects); radioIds = radiosOf(model, objects); if (seq !== lastSeq || now - lastScan > 10000 || !trees.count) scanWorld(model); lastScan = now; lastSeq = seq; }
   const { x, y, z } = host.camera.position;
   listener = [x, y, z];
   const ground = host.layer.groundAt?.(x, z) ?? null;

@@ -27,7 +27,7 @@
   },
   "geometry": { "bounds_mm": [10800, 200, 13800] },
   "roles": {
-    "dj": { "need": "required", "leads": ["dancer"], "places": { "in": "this", "slots": ["at_the_deck"] } },
+    "dj": { "need": "required", "leads": ["dancer"], "part": {"act": "dj", "while": {"field": "playing", "is": true}, "on_beat": true}, "places": { "in": "this", "slots": ["at_the_deck"] } },
     "dancer": { "need": "optional", "part": {"act": "dance", "while": {"field": "playing", "is": true}, "on_beat": true}, "places": { "in": "this", "slots": ["on_the_floor"] } }
   },
   "forms": {
@@ -179,7 +179,8 @@
     },
     "table": [
       { "part": "light", "field": "playing", "do": "glow", "at": { "false": 150, "true": 1000 } },
-      { "part": "wheel", "field": "playing", "do": "glow", "at": { "false": 400, "true": 1000 } }
+      { "part": "wheel", "field": "playing", "do": "glow", "at": { "false": 400, "true": 1000 } },
+      { "do": "sound", "sound": "tune", "mood": "dance", "mode": "loop", "field": "playing", "at": { "false": 0, "true": 550 }, "reach_mm": 28000 }
     ]
   },
   "text": {
