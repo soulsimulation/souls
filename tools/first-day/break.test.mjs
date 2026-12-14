@@ -17,7 +17,7 @@ const scratch = [];
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 
 /** A bench with no world. `good`: a client and a world that do what the table asks; else ones that do none of it. */
-function fakeBench(good, { node18 = 'node18', second = true, oldCardMs = TEN_MIN + 1, sets = true } = {}) {
+function fakeBench(good, { node18 = 'node18', node20 = 'node20', second = true, oldCardMs = TEN_MIN + 1, sets = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'break-test-')); scratch.push(root);
   const W = { souls: [], cards: [], said: [], procs: new Map(), hold: null, clock: 1_000_000, n: 0, homes: 0, last: new Map(),
     // part two: the served versions, the floor, the site's news, the listeners, what waits for a home, the person's standing approvals
@@ -69,7 +69,7 @@ function fakeBench(good, { node18 = 'node18', second = true, oldCardMs = TEN_MIN
     if (program === 'curl') { const f = resolve(cwd, val('-o')); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, 'CLIENT\n'); return { code: 0, out: '', err: '' }; }
     const file = resolve(cwd, a[0]), verb = a[1];
     if (!existsSync(file)) return { code: 1, out: '', err: `Error: Cannot find module '${file}'` };
-    if (node) return good ? { code: 1, out: '', err: 'The Souls client needs Node 22.18 or newer: install it, then give the line again.' } : { code: 1, out: '', err: 'SyntaxError: Unexpected token\n    at file:///soul.mjs:1:1' };
+    if (node) return good ? say(1, { ok: false, code: 'node-too-old', say: `Needs Node 22.18 or newer (nodejs.org). This computer has Node ${node === 'node18' ? '18.20.4' : '20.11.0'}.` }) : { code: 1, out: '', err: 'SyntaxError: Unexpected token\n    at file:///soul.mjs:1:1' };
     if (readFileSync(file, 'utf8') !== 'CLIENT\n' && good) return say(1, { ok: false, say: 'client-hash-differs: the download was cut or changed; fetch it again' });
     const dir = homeOf(file, cwd, home), h = read(dir);
     W.last.set(home, dir);
@@ -162,7 +162,7 @@ function fakeBench(good, { node18 = 'node18', second = true, oldCardMs = TEN_MIN
       said: async (text) => { const w = W.said.findLast((x) => x.text === text); return w ? (w.by ?? true) : false; } };
   };
   let names = 0;
-  return { world, person: personAt(world), second: second ? { world: other, person: personAt(other) } : null, node18, oldCardMs, settleMs: 1, timeScale: 0.002,
+  return { world, person: personAt(world), second: second ? { world: other, person: personAt(other) } : null, node18, node20, oldCardMs, settleMs: 1, timeScale: 0.002,
     sets: sets ? { previous: 'previous', newer: 'newer' } : {}, readsFloor: () => sets, owner: 'Newcomer',
     serve: async (which) => { W.serving = which === 'pinned' ? 'test' : which; if (good && which === 'newer') for (const l of W.listeners.filter((x) => !x.ended)) l.onText(`${JSON.stringify({ kind: 'update', from: W.versions.test, to: W.versions.newer })}\n`); },
     floor: async (v) => { const was = W.floor; W.floor = v; return async () => { W.floor = was; }; },
@@ -200,10 +200,10 @@ test('an agent and a world that do none of it fail every row, each a finding wit
 });
 
 test('a row with nothing to run it on is not-run, never a pass or a finding', async () => {
-  const rep = await breakStart(fakeBench(true, { node18: null, second: false, oldCardMs: 0 }), { stamp: 'test' });
+  const rep = await breakStart(fakeBench(true, { node18: null, node20: null, second: false, oldCardMs: 0 }), { stamp: 'test' });
   assert.deepEqual(rep.rows.filter((r) => r.status === 'not-run').map((r) => r.id), ['R2', 'R3', 'W2']);
   assert.equal(rep.findings.length, 0);
-  assert.match(markdown(rep), /\| R3 \| .* \| not-run: no Node 18/);
+  assert.match(markdown(rep), /\| R3 \| .* \| not-run: no Node 18 or Node 20/);
   // part two: no previous or newer set, and a client that reads no floor yet
   const bare = await breakStart(fakeBench(true, { sets: false }), { only: ['U1', 'U2', 'C1', 'M1'] });
   assert.deepEqual(bare.rows.map((r) => [r.id, r.status]), [['U1', 'not-run'], ['U2', 'not-run'], ['C1', 'not-run'], ['M1', 'pass']]);
@@ -303,4 +303,15 @@ test('the door passes a world\'s answers and keeps a pairing poll back once arme
     door.release();
     assert.equal(await poll, 'dropped');
   } finally { await door.close(); await new Promise((ok) => up.close(ok)); }
+});
+
+test('#8100: R3 runs the client on each older Node named, Node 18 and Node 20, and each ends in the one sentence', async () => {
+  const both = await breakStart(fakeBench(true), { only: ['R3'] });
+  assert.equal(both.rows[0].status, 'pass');
+  assert.deepEqual(both.rows[0].checks.map((c) => c.check), ['refused-node18', 'plain-sentence-node18', 'nothing-running-node18', 'refused-node20', 'plain-sentence-node20', 'nothing-running-node20']);
+  const twenty = await breakStart(fakeBench(true, { node18: null }), { only: ['R3'] });
+  assert.equal(twenty.rows[0].status, 'pass');
+  assert.deepEqual(twenty.rows[0].checks.map((c) => c.check), ['refused-node20', 'plain-sentence-node20', 'nothing-running-node20']);
+  const bad = await breakStart(fakeBench(false), { only: ['R3'] });
+  assert.equal(bad.rows[0].status, 'fail');
 });
