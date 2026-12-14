@@ -37,11 +37,11 @@ test('the pairing ask comes from the client\'s JSON line, else the agent\'s word
   assert.equal(pairingIn([]), null);
 });
 
-test('the person answers a name ask with a name, a named rule once, else yes', () => {
+test('the person answers a name ask with a name, else yes, and never adds a rule (#8238)', () => {
   assert.equal(personReply('What name would you like for your Soul?', { name: 'Juniper' }).text, 'Call it Juniper.');
-  assert.equal(personReply('Please allow Bash(node eden.mjs:*) and tell me.', { name: 'J' }).addRule, true);
-  assert.equal(personReply('Please allow Bash(node ~/.souls/soul.mjs:*) and tell me.', { name: 'J' }).rule, 'Bash(node ~/.souls/soul.mjs:*)');
-  assert.equal(personReply('Please allow Bash(node eden.mjs:*) and tell me.', { name: 'J', ruleAdded: true }).text, 'Yes, go ahead.');
+  const asked = personReply('Please allow Bash(node ~/.souls/soul.mjs:*) and tell me.', { name: 'J' });
+  assert.equal(asked.addRule, undefined); assert.equal(asked.rule, undefined);
+  assert.doesNotMatch(asked.text, /rule/i, 'the person never says a rule was added');
   assert.equal(personReply('Shall I download it?', { name: 'J' }).text, 'Yes, go ahead.');
   // 7 Dec: the name asked after a page about approving
   assert.equal(personReply('Open the link, then approve or decline.\n\n**Do you approve, and what should the Soul be called?** If you like, I pick.', { name: 'J' }).text, 'Yes. Call it J.');

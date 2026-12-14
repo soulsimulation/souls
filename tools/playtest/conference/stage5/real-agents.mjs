@@ -119,7 +119,7 @@ export function agentOf({ seat, model, log, limited, tainted, names }) {
     get busy() { return !!busy; }, get waiting() { return queue.length; }, get idleSince() { return idleSince; }, turns,
     take(line) { queue.push(line); self.next(); },
     next() {
-      if (busy || stopped || !queue.length || turns.length >= MAX_TURNS) return;
+      if (busy || stopped || self.refusal || !queue.length || turns.length >= MAX_TURNS) return;
       const lines = queue.splice(0), first = turns.length === 0, n = turns.length + 1;
       const text = turnText(seat.name, lines, first);
       const rec = { told: text, started: new Date().toISOString() };
@@ -137,6 +137,8 @@ export function agentOf({ seat, model, log, limited, tainted, names }) {
             session: init ? { tools: init.tools ?? null, skills: init.skills ?? null, agents: init.agents ?? null, mcp: (init.mcp_servers ?? []).length, model: init.model ?? null } : null });
           log(`${seat.name}: turn ${n} ended in ${Math.round((r.wallMs ?? 0) / 1000)} s, ${r.toolCalls.length} tools${r.timedOut ? ', timed out' : ''}`);
           if (usageLimited(r)) limited(seat.name);
+          // #8238: refused by its own safety check or permissions: the seat ends, nothing is typed back
+          if (r.refused) { self.refusal = rec.refusal = r.refused; stopped = true; queue.splice(0); log(`${seat.name}: refused; the seat ends`); }
           const foreign = fromCheckout(rec.session, names);
           if (foreign.length) tainted(`${seat.name}: ${foreign.join(', ')}`);
         }, (e) => { rec.error = String(e.message ?? e).slice(0, 300); log(`${seat.name}: turn ${n} failed`); })

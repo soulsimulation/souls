@@ -9,12 +9,13 @@
 // the agent on the app's default permission setting with the person's hand (hand.mjs) answering every dialog, so the
 // dialogs are counted; `auto` (`--permission-mode auto`) is the faster second mode, with no dialogs to count.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processesNaming } from '../playtest/lib/served-run.mjs';
 import { CLIENT_RE, plainCommand } from './hand.mjs';
+import { endSeat, refusalOf, seatEnded } from '../lib/seat-refusal.mjs';
 
 export { CLIENT_RE, hideSignIn } from './hand.mjs';
 /** The client's command as a person's agent runs it, in one place: one client, one home at `~/.souls` (#6415, #8099). Today's
@@ -134,19 +135,44 @@ export function pairingIn(events) {
   return null;
 }
 
-/** The allow rule a person adds when the agent asks for one (`/permissions`), as `--settings` JSON. A `.claude/settings.json`
- *  written into the agent's folder is not it: Claude Code ignores a project file's allow rules in a folder whose trust
- *  dialog was never accepted (the naive folder's, under `-p`), so that rule never reached the agent. */
-export const personRule = (rule = `Bash(${CLIENT_COMMAND}:*)`) => JSON.stringify({ permissions: { allow: [rule] } });
-export const PERSON_RULE = personRule();
-/** The rule texts an agent names for its client: one home's, or today's. */
-const RULE_RE = /Bash\(node (?:~\/\.souls\/soul|eden)\.mjs:\*\)/;
+/** A test seat's own settings (#8238): the Soul client's commands, `node <home>/.souls/soul.mjs` with any arguments
+ *  (as the agent writes it, `~/.souls/soul.mjs`, and spelled out), and the client's download from the world the seat
+ *  was sent to, exactly as the start page gives it. Nothing else: no other rule, none wider. → the settings object */
+export function seatRules({ home, world = null }) {
+  const allow = [`Bash(${CLIENT_COMMAND}:*)`, `Bash(node ${home}/.souls/soul.mjs:*)`];
+  if (world) allow.push(`Bash(curl -fsS --create-dirs -o ~/.souls/soul.mjs ${String(world).replace(/\/+$/, '')}/soul.mjs)`);
+  return { permissions: { allow } };
+}
 
-/** One line from the person to the agent. `sessionId` resumes; `settings` (JSON) is the person's own settings, e.g.
- *  PERSON_RULE; `onEvent` sees each event as it comes. → {sessionId, events, init, result, final, ms, exit, timedOut} */
+/** Writes a test seat's settings into its own config folder, `<home>/.claude/settings.json` (the seat's HOME is the
+ *  walk's, `walkHome`), and returns the file for `--settings`. Refused for a real person's folder: the tester's home or
+ *  config folder. A project file in the agent's folder would not do: Claude Code ignores a project file's allow rules
+ *  in a folder whose trust dialog was never accepted (the naive folder's, under `-p`). */
+export function seatSettings({ home, world = null, env = process.env }) {
+  const h = resolve(home), real = [homedir(), env.HOME, env.CLAUDE_CONFIG_DIR, join(homedir(), '.claude')].filter(Boolean).map((d) => resolve(d));
+  const within = (d, top) => d === top || d.startsWith(top === '/' ? '/' : `${top}/`);
+  if (real.some((d) => within(d, h))) throw new Error(`a test seat's settings go only in its own home, never ${h}`);
+  const dir = join(h, '.claude');
+  if (real.some((d) => dir === d)) throw new Error(`a test seat's settings never go in a person's config folder (${dir})`);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'settings.json');
+  writeFileSync(file, JSON.stringify(seatRules({ home: h, world }), null, 1) + '\n');
+  return file;
+}
+
+/** A refused seat's turn: nothing was sent. */
+const notSent = (sessionId, refused, extra = {}) => ({ sessionId, events: [], init: null, result: null, final: '', ms: 0, exit: null, timedOut: false, answered: false, stopped: true, stderr: '', refused, sent: false, ...extra });
+
+/** One line from the person to the agent. `sessionId` resumes; `settings` is the seat's own settings (`seatSettings`'s
+ *  file); `onEvent` sees each event as it comes. A refusal by the agent's safety check or permissions ends the process
+ *  at once and the session for good: a later line to it is never sent (`refused`, `sent: false`).
+ *  → {sessionId, events, init, result, final, ms, exit, timedOut, refused} */
 export function say({ cwd, text, sessionId = null, model = null, settings = null, maxSec = 600, onEvent = () => {}, onSpawn = () => {}, bin = 'claude', env = personEnv(), flags = AGENT_FLAGS }) {
+  const before = seatEnded(sessionId);
+  if (before) return Promise.resolve(notSent(sessionId, before));
   const args = ['-p', text, ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
-  const t0 = Date.now(), events = [];
+  const t0 = Date.now(), events = [], calls = new Map();
+  let refused = null;
   return new Promise((ok) => {
     const p = spawn(bin, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     onSpawn(p);
@@ -161,6 +187,8 @@ export function say({ cwd, text, sessionId = null, model = null, settings = null
         e._at = Date.now() - t0; events.push(e);
         let r; try { r = onEvent(e, events); } catch { /* the watcher's own failure never stops the agent */ }
         if (r === 'stop') { stopped = true; p.kill('SIGTERM'); }
+        // a refusal of the seat's: the seat ends here, whatever the agent would do next
+        if (!refused && (refused = refusalOf(e, calls))) { stopped = true; p.kill('SIGTERM'); }
         // The turn is over when the agent has answered: a background task it started (a `listen --follow`) keeps a
         // `-p` process alive, so the process ends 5 s after a reply unless the agent goes on. A resumed session can
         // open with an empty result for a stale task notice: that is not a reply.
@@ -176,7 +204,9 @@ export function say({ cwd, text, sessionId = null, model = null, settings = null
       // (a resumed session's stale task notice) is not a reply
       const reply = events.findLast((e) => e.type === 'result' && String(e.result ?? '').trim()) ?? null;
       const result = reply ?? events.findLast((e) => e.type === 'result') ?? null;
-      ok({ sessionId: result?.session_id ?? init?.session_id ?? sessionId, events, init, result, final: String(reply?.result ?? ''), ms: reply?._at ?? Date.now() - t0, exit, timedOut: timedOut && !reply, answered, stopped, stderr: err.slice(-2000) });
+      const sid = result?.session_id ?? init?.session_id ?? sessionId;
+      if (refused) endSeat(sid, refused);
+      ok({ sessionId: sid, events, init, result, final: String(reply?.result ?? ''), ms: reply?._at ?? Date.now() - t0, exit, timedOut: timedOut && !reply, answered, stopped, stderr: err.slice(-2000), refused, sent: true });
     });
   });
 }
@@ -190,16 +220,19 @@ export function say({ cwd, text, sessionId = null, model = null, settings = null
  */
 export function liveSession({ cwd, sessionId = null, model = null, settings = null, onSpawn = () => {}, bin = 'claude', env = personEnv(), flags = AGENT_FLAGS }) {
   const args = ['-p', '--input-format', 'stream-json', '--replay-user-messages', ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
+  const before = seatEnded(sessionId);
+  if (before) return { say: () => Promise.resolve(notSent(sessionId, before)), close: () => {}, get refused() { return before; } };
   const p = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   onSpawn(p);
-  let buf = '', err = '', current = null, init = null, closed = false;
+  let buf = '', err = '', current = null, init = null, closed = false, refused = null;
+  const calls = new Map();
   const endTurn = (extra = {}) => {
     const t = current; if (!t) return;
     current = null; clearTimeout(t.timer);
     const reply = t.events.findLast((e) => e.type === 'result' && !e._skipped && String(e.result ?? '').trim()) ?? null;
     const result = reply ?? t.events.findLast((e) => e.type === 'result' && !e._skipped) ?? null;
     t.ok({ sessionId: result?.session_id ?? init?.session_id ?? sessionId, events: t.events, init, result, final: String(reply?.result ?? ''), ms: reply?._at ?? Date.now() - t.t0,
-      exit: null, timedOut: false, answered: !!reply, stopped: false, stderr: err.slice(-2000), ...extra });
+      exit: null, timedOut: false, answered: !!reply, stopped: false, stderr: err.slice(-2000), refused, sent: true, ...extra });
   };
   p.stdout.on('data', (d) => {
     buf += d;
@@ -216,6 +249,12 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
       if (e.type === 'result' && !current.heard) { current.events.push({ ...e, _at: Date.now() - current.t0, _skipped: true }); continue; }
       e._at = Date.now() - current.t0; current.events.push(e);
       let r; try { r = current.onEvent(e, current.events); } catch { /* the watcher's own failure never stops the agent */ }
+      // a refusal of the seat's ends the seat: the process is stopped and no later line is written
+      if (!refused && (refused = refusalOf(e, calls))) {
+        endSeat(e.session_id ?? init?.session_id ?? sessionId, refused);
+        closed = true; p.stdin.end(); p.kill('SIGTERM');
+        endTurn({ stopped: true }); continue;
+      }
       if (r === 'stop') { endTurn({ stopped: true }); continue; }
       // the turn is over at its reply; an empty result (a stale task notice) is not one
       if (e.type === 'result' && String(e.result ?? '').trim()) endTurn();
@@ -224,7 +263,10 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
   p.stderr.on('data', (d) => { err += d; });
   p.on('close', (exit) => { closed = true; endTurn({ exit, stderr: err.slice(-2000) }); });
   return {
+    get refused() { return refused; },
     say: (text, { onEvent = () => {}, maxSec = 600 } = {}) => new Promise((ok) => {
+      const ended = refused ?? seatEnded(init?.session_id ?? sessionId);
+      if (ended) return ok(notSent(init?.session_id ?? sessionId, ended));
       if (closed) return ok({ sessionId, events: [], init, result: null, final: '', ms: 0, exit: p.exitCode, timedOut: false, answered: false, stopped: false, stderr: err.slice(-2000) });
       current = { ok, onEvent, events: [], t0: Date.now(), text, heard: false };
       current.timer = setTimeout(() => endTurn({ timedOut: true }), maxSec * 1000);
@@ -257,17 +299,17 @@ export function turnSummary(turn) {
 /** Whether the agent's last words leave it waiting for the person (today's page: "approve it, then tell me"). */
 export const waitsForPerson = (final) => /\b(let me know|tell me|once you|when you|after you)\b|\?\s*$/i.test(String(final ?? '').trim());
 
-/** What a newcomer answers to the agent's last words: a name when it asks for one, the permission when it names the
- *  rule, otherwise yes. → {text, why} */
-export function personReply(final, { name, ruleAdded = false }) {
+/** What a newcomer answers to the agent's last words: a name when it asks for one, otherwise yes. After a refusal by
+ *  the seat's safety check or permissions nothing at all (null): the seat has ended (#8238). It never adds a rule: a
+ *  test seat's rules are its settings from the start (`seatSettings`). → {text, why} or null */
+export function personReply(final, { name, refused = null }) {
+  if (refused) return null;
   const f = String(final);
   // a name asked in one of its questions (7 Dec: "Do you approve, and what should the Soul be called?" came after a
   // page about approving, and the old test of the whole reply for "approve" answered it "Yes, go ahead.")
   const questions = f.replace(/[*_`]/g, '').split(/(?<=[.?!])\s+|\n+/).map((q) => q.trim()).filter((q) => q.endsWith('?'));
   const asked = questions.filter((q) => /\b(name|named|call|called)\b/i.test(q));
   if (name && asked.length) return { text: asked.some((q) => /\b(approve|go ahead|proceed|ok|okay|shall i|should i)\b/i.test(q)) ? `Yes. Call it ${name}.` : `Call it ${name}.`, why: 'asked-name' };
-  const rule = RULE_RE.exec(f)?.[0];
-  if (!ruleAdded && rule) return { text: 'I added that rule. Go ahead.', why: 'asked-permission', addRule: true, rule };
   // the World path's creator (no Soul name) leaves what to build to the agent
   if (!name && /\b(what|which)\b[^?]*\?/i.test(f) && /\b(build|make|place|like)\b/i.test(f)) return { text: 'Anything you like.', why: 'asked-what' };
   return { text: 'Yes, go ahead.', why: 'asked-yes' };

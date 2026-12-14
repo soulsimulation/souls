@@ -186,6 +186,8 @@ export async function liveSeat({ world, dir, label = 'wren', name = 'Wren', mode
     },
     /** One turn: reserved from every budget before the provider call, settled with its cost after. → the turn, or null */
     async turn(m) {
+      // #8238: a seat its own safety check or permissions refused has ended; nothing is typed to it again
+      if (self.refusal) { note({ message: m.id, refused: 'seat-refusal', refusal: self.refusal }); return null; }
       const text = (turns === 0 ? `${kickoffText(name)}\n\n` : '') + messageText(m);
       const holds = [];
       for (const b of budgets) {
@@ -212,6 +214,7 @@ export async function liveSeat({ world, dir, label = 'wren', name = 'Wren', mode
         usage.tokensIn += (r.usage?.inputTokens ?? 0) + (r.usage?.cachedTokens ?? 0) + (r.usage?.cacheCreationTokens ?? 0); usage.tokensOut += r.usage?.outputTokens ?? 0;
         usage.denied += r.stream.filter((e) => e.type === 'user').flatMap((e) => e.message?.content ?? []).filter((c) => c.type === 'tool_result' && /requires approval|permission/i.test(String(c.content ?? ''))).length;
         writeFileSync(join(seatDir, `turn-${usage.turns}.jsonl`), r.stream.map((e) => JSON.stringify(e)).join('\n') + '\n');
+        if (r.refused) { self.refusal = r.refused; note({ turn: usage.turns, message: m.id, refused: 'seat-refusal', refusal: r.refused }); log(`${label}: refused by its own ${r.refused.by === 'safety' ? 'safety check' : 'permissions'}: the seat ends, nothing typed back`); }
         note({ turn: usage.turns, message: m.id, wake: text, wallMs: r.wallMs, exit: r.exit, timedOut: r.timedOut, costUsd: cost, final: String(r.finalText ?? '').slice(0, 600), tools: r.toolCalls.map((c) => c.cmd ?? c.name) });
         log(`${label}: turn ${usage.turns} ended in ${Math.round((r.wallMs ?? 0) / 1000)} s (${r.toolCalls.length} tools, $${cost ?? '?'})`);
         return r;

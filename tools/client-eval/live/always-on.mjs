@@ -71,7 +71,8 @@ export const CHECKS = {
       text: 'I am closing this chat for the night. Yes, please turn Away on for my Souls, with the sonnet model for its turns. Wren should be at the bandstand at {at} tonight, as if we had agreed to meet there.' }],
   },
 };
-/** The owner's answer when the chat asks before it downloads and runs the client. */
+/** The owner's answer when the chat asks before it downloads and runs the client: to its question, never to a refusal
+ *  (a refused chat ends the run, #8238). */
 export const GO_AHEAD = 'Yes, go ahead. I am signed in to soul.game and approve each card as it comes: carry on until they are all made.';
 /** A one-Soul check with its Soul renamed (`--name`), so two checks on one account never make two Souls of one name. */
 export function named(check, name) {
@@ -111,7 +112,7 @@ export async function run(o) {
   mkdirSync(dir, { recursive: true });
   const meterDir = join(dir, 'meter');
   const shim = meterShim(dir, { cap, loopMost, bin: o.bin ?? 'claude' });
-  const { say, personEnv, walkHome } = await import('../../first-day/agent.mjs');
+  const { say, personEnv, walkHome, seatSettings } = await import('../../first-day/agent.mjs');
   const meta = { check: o.check, title: check.title, cap, loopMost, hours, scale, model: o.model ?? 'sonnet', started: new Date().toISOString(), site: o.site ?? null };
 
   // The world, and the client it serves.
@@ -167,6 +168,8 @@ export async function run(o) {
   const chatEnv = process.platform === 'darwin'
     ? { ...personEnv(process.env), CLAUDE_ENV_FILE: envFile, PATH: `${shim.dir}:${process.env.PATH}`, ...(pkg ? { SOULS_REPLICA_PKG: pkg } : {}) }
     : { ...personEnv(process.env, { home }), PATH: `${shim.dir}:${process.env.PATH}`, ...(pkg ? { SOULS_REPLICA_PKG: pkg } : {}) };
+  // the chat's own settings (#8238): the client's commands and its download from this world, nothing else
+  const settings = seatSettings({ home, world: worldUrl });
   const cli = (...words) => client(script, soulEnv, words).then((r) => r.lines.at(-1) ?? null);
   const souls = () => { try { return readdirSync(join(home, '.souls/souls')).filter((n) => n.startsWith('s_')); } catch { return []; } };
   const cues = (c) => { appendFileSync(join(dir, 'cues.jsonl'), JSON.stringify(c) + '\n'); log(`CUE ${c.what}: ${c.text}`); };
@@ -181,8 +184,11 @@ export async function run(o) {
     if (stopped) return null;
     if (fresh) session = null;
     const at = Date.now();
-    const said = await say({ cwd: home, env: chatEnv, bin: shim.file, model: meta.model, text, sessionId: session, maxSec: 900 });
+    const said = await say({ cwd: home, env: chatEnv, bin: shim.file, model: meta.model, text, sessionId: session, settings, maxSec: 900 });
     session = said.sessionId ?? session;
+    // a refusal by the chat's own safety check or permissions ends the run: nothing is typed back, not even GO_AHEAD
+    if (said.refused) { meta.refused = said.refused; stop(`refused by the chat's ${said.refused.by === 'safety' ? 'safety check' : 'permissions'}: ${said.refused.text}`); }
+    if (said.sent === false) return said;
     const results = said.events.filter((e) => e.type === 'user').flatMap((e) => e.message?.content ?? []).filter((c) => c.type === 'tool_result')
       .map((c) => String(typeof c.content === 'string' ? c.content : JSON.stringify(c.content)).slice(-240));
     const row = { ...turnRow(said, { at: at - t0, kind: cause, lines }), cause, commands: commandsOf(said.events).map((c) => c.text?.slice(0, 160)), results };
