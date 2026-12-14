@@ -456,27 +456,25 @@ const SLEEP_DRAIN: std::time::Duration = std::time::Duration::from_secs(3);
 /// The stream writer's queue in the tier: deliveries it may fall behind by before it is handed a snapshot.
 #[cfg(test)]
 const BOUND: usize = 1 << 16;
-/// Eden's zone, America/New_York (today's default, `apps/server/src/god/real-clock.ts`): standard time is UTC−5, and
-/// from 2 AM on March's second Sunday to 2 AM on November's first it is UTC−4. Offsets are written to 2100.
-const EST_US: i64 = -5 * HOUR_US;
-const HOUR_US: i64 = 3_600_000_000;
-const SKY_UNTIL_YEAR: i64 = 2100;
+/// Where the tz database is read (#8250): `$TZDIR`, else the system's.
+fn tz_root() -> PathBuf {
+    std::env::var_os("TZDIR").map_or_else(|| PathBuf::from("/usr/share/zoneinfo"), PathBuf::from)
+}
 
-/// Today's sky on Eden's calendar: world time is the machine's clock (µs from the Unix epoch, [`answers::now`]), so the
-/// civil origin is 0 and a day is 86,400 s; the weather is seeded from the world's lineage.
-fn eden_sky(lineage: Scope) -> sim::daylight::Config {
-    use replica::sky::{Calendar, DAY_US, days_from_civil};
-    // The day number of the `n`th Sunday on or after day `d` (1970-01-01, day 0, was a Thursday).
-    let sunday = |d: i64, n: i64| d + (7 - (d + 4).rem_euclid(7)) % 7 + 7 * (n - 1);
-    let mut offsets = vec![(0, EST_US)];
-    for y in 1970..=SKY_UNTIL_YEAR {
-        let spring = sunday(days_from_civil(y, 3, 1), 2) * DAY_US + 2 * HOUR_US - EST_US;
-        let autumn =
-            sunday(days_from_civil(y, 11, 1), 1) * DAY_US + 2 * HOUR_US - (EST_US + HOUR_US);
-        offsets.push((spring, EST_US + HOUR_US));
-        offsets.push((autumn, EST_US));
-    }
-    let cal = Calendar {
+/// Today's sky on the world's calendar (#8250): world time is the machine's clock (µs from the Unix epoch,
+/// [`answers::now`]), so the civil origin is 0 and a day is 86,400 s; the offsets are the world's own time zone's
+/// (`time_zone` in its `world.json`, an IANA name), New York's when it names none (Eden's, as always) or one the
+/// machine's tz database does not hold, said once; the weather is seeded from the world's lineage.
+fn world_sky(lineage: Scope, zone: Option<&str>) -> sim::daylight::Config {
+    use crate::time_zone::{NEW_YORK, UNTIL_YEAR, offsets, rule_of};
+    let rule = zone.map_or_else(|| Ok(NEW_YORK.to_owned()), |z| rule_of(&tz_root(), z));
+    let offsets = rule
+        .and_then(|r| offsets(&r, UNTIL_YEAR))
+        .unwrap_or_else(|e| {
+            eprintln!("worldd: {e}; the sky keeps New York's time");
+            offsets(NEW_YORK, UNTIL_YEAR).expect("New York's rule is read")
+        });
+    let cal = replica::sky::Calendar {
         day_s: 86_400,
         origin: 0,
         offsets,
@@ -4767,8 +4765,12 @@ fn serve(args: &[String]) -> R<()> {
     cfg.synced_to = Some(Arc::clone(&synced_to));
     // A failed log or text store ends the process by name; the unit restarts the world from its log (#4134).
     cfg.halted = Some(answers::exit_on_halt());
-    // E6's day, night and weather on Eden's calendar, written at the first tick of a world whose node holds none (C5).
-    cfg.sky = Some(eden_sky(built.header.lineage));
+    // E6's day, night and weather on the world's calendar in its own zone, written at the first tick of a world whose
+    // node holds none (C5) or holds another real-time calendar (#8250, `sim::daylight::settle`).
+    cfg.sky = Some(world_sky(
+        built.header.lineage,
+        meta.get("time_zone").and_then(Json::str),
+    ));
     cfg.hatches = hatches(&dir.join("hatches"))?;
     // The engine's own acts (C2) and the activities they run (C30).
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));

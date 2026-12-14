@@ -351,3 +351,68 @@ fn deck_keeps_agree_with_a_real_take_out_at_three_stages() {
     assert_eq!(keeps["sheet"], list(&[]), "the sheet leaves first");
     assert_eq!(keeps["joist_back"], list(&["sheet"]));
 }
+
+#[test]
+fn each_pair_uses_its_own_declared_joint_in_a_mixed_catalogue() {
+    let sheet = like_the_sheet("atelier:sheet", "mars:timber_rail", 2)
+        .replace("sheet_edge", "cloth_edge")
+        .replace("sheet_seat", "cloth_seat");
+    let mut w = World::of(shade_with(&[("atelier:sheet", &sheet)], "mars:shade_site"));
+    let s = &w.s.structure;
+    let rail = "mars:timber_rail";
+    let bent = "mars:timber_bent";
+    for (a, b, ty) in [
+        (rail, bent, "mars:joint"),
+        ("atelier:sheet", rail, "atelier:joint"),
+    ] {
+        assert!(s.mates(a, b).is_ok());
+        assert_eq!(s.joint_type(a, b), Some(ty));
+        assert_eq!(s.joint_type(b, a), Some(ty));
+        assert!(s.declares(&w.s.full[a], &w.s.full[b], ty));
+    }
+    assert_eq!(s.joint_type("atelier:sheet", bent), None);
+    assert!(!s.declares(rail, bent, "atelier:joint"));
+    assert!(!s.declares("atelier:sheet", rail, "mars:joint"));
+
+    let create = |node, kind, parent, slot| Change::Create {
+        node,
+        kind,
+        pose: pose(parent, slot),
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let unrelated = |link, ends| Change::Link {
+        link,
+        ty: n("atelier:joint"),
+        ends,
+        owner: replica::world_model::End::First,
+        audience: Audience::Everyone,
+    };
+    // The shade fixture mints the root first. A link on loose parts is ordinary data.
+    let root = replica::ids::Minter::new(w.site().scope()).mint().unwrap();
+    let (x, y, link) = (w.id(), w.id(), w.id());
+    let loose = vec![
+        create(x, n(&w.s.full[rail]), root, None),
+        create(y, n(&w.s.full[bent]), root, None),
+        unrelated(link, [x, y]),
+    ];
+    accepted(w.write(root, loose), "unrelated link on loose parts");
+
+    accepted(w.raise(0, "bent_a", 1), "left bent");
+    accepted(w.raise(1, "bent_b", 1), "right bent");
+    let [a, b] = w.bents;
+    let left = w.rails[0];
+    let slot = Some(w.s.slots["rail_l"]);
+    let unsupported = vec![
+        create(left, n(&w.s.full[rail]), w.site(), slot),
+        unrelated(w.id(), [left, a]),
+        unrelated(w.id(), [left, b]),
+    ];
+    refused(
+        w.write(w.site(), unsupported),
+        "support.none",
+        "would hang by nothing",
+        "another pair's type cannot support the rail",
+    );
+    accepted(w.put(left, rail, "rail_l", &[a, b]), "original rail");
+}
