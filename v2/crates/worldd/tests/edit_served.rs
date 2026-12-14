@@ -11831,7 +11831,7 @@ async fn a4_a_carrier_leaves_mid_carry_and_nobody_is_stuck() {
     let (facts, slots) = three_bays_world(&d);
     let w = seed_entries(&d, &facts, 6, (59, -34), Some(&d.join("entries")));
     let socket = d.join("s");
-    let served = serve_with(&w, &socket, None);
+    let served = serve_clocked(&w, &socket);
     served.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let (b1, b5) = (im.nodes["yard-beam-1"], im.nodes["yard-beam-5"]);
@@ -11878,16 +11878,23 @@ async fn a4_a_carrier_leaves_mid_carry_and_nobody_is_stuck() {
         take_along(&s, s4, s5, b5, beam_ends, &[], "team 2 takes beam 5"),
     );
     // Both carry towards the bays; 1.5 s into it, Soul 2 leaves team 1's crew.
-    let ((), (left, front)) = tokio::join!(
-        walk_two(&s, s4, s5, beam_ends(to_e), "team 2 carries beam 5 on"),
-        async {
-            let (p, q) = beam_ends(to_m);
-            s1.send("eden:walk", g, to_point(p)).await;
-            s2.send("eden:walk", g, to_point(q)).await;
-            tokio::time::sleep(Duration::from_millis(1500)).await;
-            let left = s2.act("activity:leave", c1, BTreeMap::new()).await;
-            (left, s1.end().await)
-        },
+    // Submit both walks before advancing the shared test clock. Waiting on either team's
+    // answer first would run that walk to completion before the mid-carry leave.
+    let (p, q) = beam_ends(to_e);
+    s4.send("eden:walk", g, to_point(p)).await;
+    s5.send("eden:walk", g, to_point(q)).await;
+    let (p, q) = beam_ends(to_m);
+    s1.send("eden:walk", g, to_point(p)).await;
+    s2.send("eden:walk", g, to_point(q)).await;
+    pass_async(&w, Duration::from_millis(1500)).await;
+    assert_eq!(where_is(&w, b1).0, Some(c1), "team 1 still carries beam 1");
+    let left = s2.act("activity:leave", c1, BTreeMap::new()).await;
+    let front = s1.end().await;
+    let (a, b) = (s4.end().await, s5.end().await);
+    assert_eq!(
+        (a.kind, b.kind),
+        (1, 1),
+        "team 2 carries beam 5 on: {a:?} {b:?}"
     );
     println!("Soul 2 leaves team 1's crew mid-carry: {left:?}; Soul 1's walk: {front:?}");
     assert_eq!(left.kind, 1, "Soul 2 may leave mid-carry");
