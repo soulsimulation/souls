@@ -1774,6 +1774,12 @@ struct Clock {
     open: BTreeMap<Id, Open>,
     in_flight: BTreeMap<(Vec<u8>, u64), Id>,
     next_intent: u64,
+    /// #8271: the counter a check-only edit's ids come from, in place of `next_intent` while it is taken
+    /// ([`Clock::arrival_as`]): from [`CHECK_IDS`] up, in this run only. A check is not an input, so a world fed back
+    /// its log never sees one: had it taken the world's ids, the next edit's would differ on the replay.
+    check_next: u64,
+    /// While a check's arrival is taken, `next_intent` holds `check_next`'s counter and this is set.
+    checking: bool,
     lineage: Scope,
     zone: Id,
     epoch: u64,
@@ -2251,6 +2257,10 @@ fn sets_weather(part: &Part) -> bool {
         _ => false,
     })
 }
+
+/// #8271: the first counter of a check-only edit's ids: half the counters an id may have, far past any the world
+/// gives (its own count from 1, one per intent and new thing).
+pub const CHECK_IDS: u64 = replica::ids::COUNTER_LIMIT / 2;
 
 /// Reserves only existing creator name counters at recorded intake; the live counter never rewinds. `parts` more are
 /// reserved for the parts placed buildings bring, which the edit checker adds to the edit (#5006,
@@ -2911,7 +2921,7 @@ impl Clock {
 
     /// [`Clock::answered`], or with `check` (a check-only edit, #8271) to its asker alone: no log row and no kept
     /// answer, so the log stands as if it was never sent (a repeat is checked again). Its intent id, and the ids
-    /// reserved for its places, are used up: no record names them, though a checkpoint carries the counters past them.
+    /// reserved for its places, come from its own counter ([`CHECK_IDS`]), never the world's.
     #[allow(clippy::too_many_arguments)]
     fn answered_as(
         &mut self,
@@ -2982,8 +2992,24 @@ impl Clock {
         self.arrival_as(bytes, None, reply, stamps, now);
     }
 
-    /// An intent's arrival, numbered under `key` when given (the directory's, W11b), else its actor's.
+    /// An intent's arrival, numbered under `key` when given (the directory's, W11b), else its actor's. A check-only
+    /// edit's ids are taken from [`Clock::check_next`], never the world's (#8271).
     fn arrival_as(
+        &mut self,
+        bytes: &[u8],
+        key: Option<Vec<u8>>,
+        reply: Reply,
+        stamps: Stamps,
+        now: Micros,
+    ) {
+        self.arrival_taken(bytes, key, reply, stamps, now);
+        if self.checking {
+            std::mem::swap(&mut self.next_intent, &mut self.check_next);
+            self.checking = false;
+        }
+    }
+
+    fn arrival_taken(
         &mut self,
         bytes: &[u8],
         key: Option<Vec<u8>>,
@@ -3008,6 +3034,10 @@ impl Clock {
         // #8271: a creator's edit marked check only: answered to its asker alone, refused or not ([`Clock::answered_as`]).
         let check = intent.verb.as_str() == edit::wire::VERB
             && edit::wire::check_only(&intent.parameters) == Ok(true);
+        if check {
+            std::mem::swap(&mut self.next_intent, &mut self.check_next);
+            self.checking = true;
+        }
         // Sent again while still open (a gateway's resend after a reconnect): answered once, to both.
         if let Some(id) = self.in_flight.get(&(key.clone(), sequence)) {
             if let Some(o) = self.open.get_mut(id) {
@@ -10530,6 +10560,8 @@ pub fn start<S: Storage + 'static>(
         open: resumed_open,
         in_flight: resumed_in_flight,
         next_intent,
+        check_next: CHECK_IDS,
+        checking: false,
         lineage: cfg.lineage,
         zone,
         epoch: cfg.epoch,
@@ -13968,6 +14000,182 @@ mod tests {
         assert!(!entries.is_empty(), "the edit writes its entries");
         assert_ne!(store.bytes(), before, "the edit is logged");
         world.stop();
+    }
+
+    /// #8271: a check is not an input, so a world fed back its recorded inputs never sees it. A check, then an edit
+    /// that adds a thing: fed back the inputs the log recorded, the world writes the same effects and names the thing
+    /// by the same id; restarted from the log, it goes on from the same tree.
+    #[test]
+    fn a_check_then_an_edit_replays_and_restarts_to_the_same_ids_and_tree() {
+        use replica::edit::wire::{VERB, parameters, with_check};
+        use replica::edit::{Op, Ref, Spot};
+        use replica::pose::{Quat, Support, Vec3};
+        let fixture = toggles::World::build(1, 1, 0);
+        let tree = fixture.replica.tree();
+        let room = tree
+            .node(tree.children(tree.root()).unwrap()[0])
+            .unwrap()
+            .id();
+        let kinds = toggles::kinds();
+        let item = Name::new(kinds.keys().find(|k| k.starts_with("souls:item@")).unwrap()).unwrap();
+        let creator = Id::new(Scope([0xc3; 16]), 1).unwrap();
+        let place = |sequence: u64, check: bool| {
+            let op = Op::Place {
+                name: 1,
+                kind: item.clone(),
+                parent: Ref::Node(room),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new(sequence as i64 * 1_000_000, 0, 0),
+                    orientation: Quat::IDENTITY,
+                    support: Support::None,
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            };
+            let i = Intent {
+                actor: Actor::Creator(creator),
+                verb: Name::new(VERB).unwrap(),
+                target: None,
+                parameters: with_check(parameters(&[op]), check),
+                sequence,
+                basis: Version {
+                    lineage: LINEAGE,
+                    zone: Id::new(LINEAGE, 0).unwrap(),
+                    epoch: 1,
+                    sequence: 0,
+                }
+                .to_value(),
+                expiry: i64::MAX,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            };
+            encode(&i.to_value()).unwrap()
+        };
+        let cfg = || {
+            let mut cfg = Config::new(LINEAGE, 1);
+            cfg.lockstep = true;
+            cfg.measures = false;
+            cfg.edits = Some(edit::World {
+                creator,
+                kinds: kinds.clone(),
+            });
+            cfg
+        };
+        let execute = |store: Held, script: &[(i64, Vec<u8>)], to: i64| {
+            let world = start(
+                toggles::World::build(1, 1, 0).replica,
+                toggles::rules(),
+                store.clone(),
+                cfg(),
+            )
+            .unwrap();
+            let answers: Vec<_> = script
+                .iter()
+                .map(|(tick, bytes)| {
+                    let (reply, rx) = channel();
+                    world
+                        .events
+                        .send(Event::ArrivalAt {
+                            tick: *tick,
+                            bytes: bytes.clone(),
+                            reply,
+                        })
+                        .unwrap();
+                    rx
+                })
+                .collect();
+            let (done, ran) = channel();
+            world.events.send(Event::RunTo { tick: to, done }).unwrap();
+            ran.recv_timeout(Duration::from_secs(30)).unwrap();
+            let frames: Vec<_> = answers.iter().map(answer).collect();
+            world.stop();
+            (store.bytes(), frames)
+        };
+        let placed = |frame: &[u8]| {
+            let Value::Map(mut f) = decode(frame).unwrap().value else {
+                panic!("frame")
+            };
+            let Value::Map(a) = f.remove(&2).unwrap() else {
+                panic!("answer")
+            };
+            let Value::Map(names) = &a[&6] else {
+                panic!("names: {a:?}")
+            };
+            replica::effects::read_id(&names[&1]).unwrap()
+        };
+        let tree_of = |log: &[u8]| {
+            let mut t = toggles::World::build(1, 1, 0).replica.tree().frozen();
+            let header = toggles::World::build(1, 1, 0).replica.header().clone();
+            sim::checkpoint::replay(&mut t, &header, &recover(log).unwrap().records, 0).unwrap();
+            t.to_state()
+        };
+        // Live: a check at one tick, the edit at a later one.
+        let (live, frames) = execute(
+            Held::new(Vec::new()),
+            &[(1, place(1, true)), (3, place(2, false))],
+            5,
+        );
+        assert_eq!(read(&frames[0]).0, 1, "the check is taken");
+        assert_eq!(read(&frames[1]).0, 1, "the edit commits");
+        let id = placed(&frames[1]);
+        // Fed back what the log recorded: the intents its answer rows logged, at the ticks its inputs name.
+        let records = recover(&live).unwrap().records;
+        let mut logged = BTreeMap::new();
+        for record in records.iter().filter(|r| !recorder::is_input(r)) {
+            let part = Part::read(record).unwrap();
+            let Some(Value::Array(rows)) = part.rest.get(&ANSWERED) else {
+                continue;
+            };
+            for row in rows {
+                let Value::Map(fields) = row else { continue };
+                if let (Some(id), Some(input)) = (fields.get(&3), fields.get(&5)) {
+                    logged.insert(
+                        replica::effects::read_id(id).unwrap(),
+                        encode(input).unwrap(),
+                    );
+                }
+            }
+        }
+        let fed: Vec<_> = recorder::inputs(&records)
+            .unwrap()
+            .into_iter()
+            .flat_map(|(tick, inputs)| {
+                inputs
+                    .into_iter()
+                    .filter_map(|i| match i {
+                        Input::Intent { id, .. } => Some((tick as i64, logged[&id].clone())),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(fed.len(), 1, "the log recorded the edit alone");
+        let (again, refed) = execute(Held::new(Vec::new()), &fed, 5);
+        assert_eq!(placed(&refed[0]), id, "fed back, the thing has its live id");
+        assert_eq!(
+            recorder::effect_hash(&records),
+            recorder::effect_hash(&recover(&again).unwrap().records),
+            "fed back, the same effects"
+        );
+        assert_eq!(tree_of(&again), tree_of(&live), "fed back, the same tree");
+        // Restarted from the live log: the same tree, and the next edit's thing a new id.
+        let (restarted, next) = execute(Held::new(live.clone()), &[(7, place(3, false))], 9);
+        let (refed_on, refed_next) = execute(Held::new(again), &[(7, place(3, false))], 9);
+        assert_eq!(
+            placed(&next[0]),
+            placed(&refed_next[0]),
+            "after a restart, the same next id"
+        );
+        assert!(placed(&next[0]).counter() > id.counter());
+        assert_eq!(
+            tree_of(&restarted),
+            tree_of(&refed_on),
+            "after a restart, the same tree"
+        );
     }
 
     /// #3699: a creator's edit may carry words (an event's): the world keeps them in its text store for everyone and
