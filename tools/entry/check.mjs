@@ -201,6 +201,15 @@ function wayOut(entry, add) {
       }
     }
   }
+  // #8186: a form for its holder needs a way to come to hold the thing: a form of its own that puts it in the actor's hand
+  // (a take), or, for a vehicle, a drive seat a body can take (its holder is whoever sits there, replica's who_may).
+  const takes = Object.values(forms).some(f => (f.effects ?? []).some(e => e?.change === 'reparent' && e.what === 'this' && e.into === 'actor_hand'));
+  const drive = entry.vehicle?.drive, seat = typeof drive === 'string' && entry.slots?.[drive]?.admits === 'body';
+  if (entry.owner === 'thing' && !takes && !seat) {
+    for (const [fn, f] of Object.entries(forms)) {
+      if (f.who === 'holder' && (f.starts ?? 'act') === 'act') add('way-out', `forms.${fn}.who`, `"${fn}" is for whoever holds it, and nothing this kind offers puts it in a hand`, 'add a take: {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": [{"step": "take"}], "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]}');
+    }
+  }
   for (const [fn, f] of Object.entries(forms)) {
     if (on.has(fn)) continue;
     const i = (f.needs ?? []).findIndex(n => !ok(n, f));
