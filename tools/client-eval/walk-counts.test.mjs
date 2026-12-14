@@ -66,7 +66,7 @@ test('accepted is the world\'s answer, not how it ended; only an answer counts i
 
 test('the client\'s commands are read from a shell line as an agent writes it', () => {
   assert.deepEqual(shellCommands(`cd souls && node soul.mjs act sit:"fire circle" --wait 2>&1 | head -c 400; ls`), [['cd', 'souls'], ['node', 'soul.mjs', 'act', 'sit:fire circle', '--wait', '2>&1'], ['head', '-c', '400'], ['ls']]);
-  assert.deepEqual(clientCommands(`/bin/zsh -lc 'node ~/souls/soul.mjs act "walk:stone fountain" --wait'`), [['act', 'walk:stone fountain', '--wait']]);
+  assert.deepEqual(clientCommands(`/bin/zsh -lc 'node ~/.souls/soul.mjs act "walk:stone fountain" --wait'`), [['act', 'walk:stone fountain', '--wait']]);
   assert.deepEqual(clientCommands(`node soul.mjs ack m_1 "I'm here; it's \\"lovely\\"" --close done 2>&1`), [['ack', 'm_1', `I'm here; it's "lovely"`, '--close', 'done']]);
   assert.deepEqual(clientCommands('node soul.mjs --soul s_1 look; node soul.mjs Juniper act wave; cat skill.md'), [['look'], ['act', 'wave']]);
   assert.deepEqual(clientCommands('node eden-god.mjs place bench'), []);

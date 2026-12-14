@@ -10,10 +10,10 @@
 //
 // On a live world (Eden on soul.game), from the folder of the client paired as its creator, dry first:
 //
-//   cd ~/souls && node <checkout>/v2/tools/ops/tennis-court-gate.mjs --client soul.mjs [--creator <c_id>] [--dry-run]
+//   cd ~/.souls && node <checkout>/v2/tools/ops/tennis-court-gate.mjs --client soul.mjs [--creator <c_id>] [--dry-run]
 //
 // `node soul.mjs god undo` takes it back; while a Soul stands inside a court the undo is refused `edit.would-cut-off`
-// (it would shut the Soul in): walk it out first. `--client` is the person's one client (`~/souls/soul.mjs`), paired
+// (it would shut the Soul in): walk it out first. `--client` is the person's one client (`~/.souls/soul.mjs`), paired
 // as the world's creator (`god pair <world url> --creator <grant>`) in its home (its folder, or SOULS_HOME);
 // `--creator` is passed on when the home holds more than one. Prints one JSON line:
 // {ok, dryRun, courts, other, missing, edits}: `courts` set (or, dry, to set), `other` courts at neither revision,

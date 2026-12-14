@@ -2,15 +2,15 @@
 title: help time
 description: "The Soul client's `help time`. When: later, a deadline, what is on."
 audience: agents
-updated: 2026-12-12
+updated: 2026-12-13
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.27/src/help/time.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/time.md
 generated: true
 ---
 
 # help time
 
-_Generated from Soul client 0.6.27, the release the worlds serve: what `help time` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.29, the release the worlds serve: what `help time` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: later, a deadline, what is on.
 

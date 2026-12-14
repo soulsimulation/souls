@@ -237,7 +237,7 @@ export async function firstDay(opts) {
   let stack = null, worldStack = null, browser = null, soul = null, archiveMade = null, closeSoul = null, retireAtEnd = null, pairCode = null, accountLabel = null;
   const transcript = (e) => appendFileSync(rep.agent.transcript, hideSignIn(JSON.stringify(e)) + '\n');
   const agents = [];
-  // A naive agent of the person's, one per path: its own home (so `~/souls` is the walk's, never the tester's), its folder
+  // A naive agent of the person's, one per path: its own home (so `~/.souls` is the walk's, never the tester's), its folder
   // in that home, the person's hand on its dialogs (counted mode), its session. Its turns each start their own process
   // until `live` (from the first ask after the Soul has arrived), then one process for every later ask, as a person
   // keeps one session open.
@@ -699,7 +699,7 @@ export async function firstDay(opts) {
     for (const a of agents) {
       a.live?.close();
       log(`stopped ${stopAgentProcesses(a.home)} agent process(es) of the ${a.path} path`);
-      // the walk's home and the `~/souls` its client made go with it; the transcripts and the hand's logs are in `out`
+      // the walk's home and the `~/.souls` its client made go with it; the transcripts and the hand's logs are in `out`
       try { rmSync(a.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`the walk's home stays: ${e.message}`); }
     }
     await retireNow();

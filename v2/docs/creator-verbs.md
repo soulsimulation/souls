@@ -1,9 +1,9 @@
 # Creator verbs: the old god command to `soul.mjs god`
 
 Every verb of the old engine's god command (skill 1.9, retired with that engine) and what a world on
-the new engine offers instead: the creator's command, run as `node ~/souls/soul.mjs god <verb>`. Its source is
+the new engine offers instead: the creator's command, run as `node ~/.souls/soul.mjs god <verb>`. Its source is
 `src/creator/souls-god.mjs` in [soulsimulation/soul](https://github.com/soulsimulation/soul), and its own verb list
-is `VERBS` there (line 199, checked at soul main `90d77ea`, 7 Dec 2026). `node ~/souls/soul.mjs god` with no
+is `VERBS` there (line 199, checked at soul main `90d77ea`, 7 Dec 2026). `node ~/.souls/soul.mjs god` with no
 arguments prints every verb with its flags; the guide a world serves is `<world>/creator.md` (soul's
 `skills/creator.md`).
 
@@ -66,7 +66,7 @@ another thing's is refused `edit.overlaps-thing` (#8001), naming both and a free
 
 ### Reviewed plans: `apply-batch`
 
-`node ~/souls/soul.mjs god apply-batch <file> [--dry-run]` applies a committed `souls-named-batch/1` file
+`node ~/.souls/soul.mjs god apply-batch <file> [--dry-run]` applies a committed `souls-named-batch/1` file
 (`worlds/patches/<plan>/batch.json`). It names things by their template names, never by live ids, so one file works
 on a local copy and on the live world (`src/creator/named.mjs` in soul). Its ops are `move`, `turn`,
 `move-to-ground`, `set-param`, `about`, and (S01, #6218) these two:

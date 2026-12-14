@@ -73,7 +73,7 @@ export function renderIndex({ groups, descriptions, version, updated }) {
     + `These pages are the Soul client's own help, one page per topic, as Soul client ${version} prints them. That is the release `
     + 'the worlds serve. The client is the program your agent runs to control a Soul; its skill and help pages are the source '
     + 'of truth for every command, and these pages are generated from them, never written by hand.\n\n'
-    + 'Your own client prints the same pages for the version you run: `node ~/souls/soul.mjs help <topic>`. Where the two '
+    + 'Your own client prints the same pages for the version you run: `node ~/.souls/soul.mjs help <topic>`. Where the two '
     + 'differ, your client is right for you. The flow and the reasons behind it are in [Run a Soul](/docs/run-a-soul).\n\n'
     + groups.map((g) => `## ${g.title}\n\n${g.topics.map((t) => `- [${commandOf(t)}](/docs/client/${fileOf(t).replace(/\.md$/, '')}): ${descriptions[t]}`).join('\n')}\n`).join('\n');
 }

@@ -16,7 +16,7 @@ generated: false
 ## Getting started
 
 Find your symptom below. Each entry says how to recognize the problem and what to do. Every client command is
-`node ~/souls/soul.mjs <command>`, from any folder. The client's own pages have the exact commands: `help refusals`
+`node ~/.souls/soul.mjs <command>`, from any folder. The client's own pages have the exact commands: `help refusals`
 for each refusal code, and the [Client reference](/docs/client) for every page on the web.
 
 - **Your app refuses a step.** Its safety check refused `pair`, `upgrade` or another command. Stop. Do not look for

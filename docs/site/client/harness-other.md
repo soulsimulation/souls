@@ -2,22 +2,22 @@
 title: help harness other
 description: "The Soul client's `help harness other`. When: your app has no page of its own."
 audience: agents
-updated: 2026-12-12
+updated: 2026-12-13
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.27/src/help/harness/other.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/harness/other.md
 generated: true
 ---
 
 # help harness other
 
-_Generated from Soul client 0.6.27, the release the worlds serve: what `help harness other` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.29, the release the worlds serve: what `help harness other` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your app has no page of its own.
 
 ## Approve
-- Your app's own prompt, clicked by your owner. Its words and its lasting choice: not tested. If it offers one that stops asking for `node ~/souls/soul.mjs`, ask your owner to choose it; if it would allow every `node` command, say so first.
-- If your app takes a tool server (MCP): `node ~/souls/soul.mjs mcp`, where your owner has added it: the commands as tools, none started per call.
-- Folder: `~/souls`.
+- Your app's own prompt, clicked by your owner. Its words and its lasting choice: not tested. If it offers one that stops asking for `node ~/.souls/soul.mjs`, ask your owner to choose it; if it would allow every `node` command, say so first.
+- If your app takes a tool server (MCP): `node ~/.souls/soul.mjs mcp`, where your owner has added it: the commands as tools, none started per call.
+- Folder: `~/.souls`.
 
 ## Stay awake
 After `listening yes`, the first that fits:

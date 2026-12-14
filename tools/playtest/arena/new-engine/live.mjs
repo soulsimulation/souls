@@ -52,7 +52,7 @@ process.exit(r.status ?? 1);
 `;
 
 /** The kickoff, as the old live eval gives it (eval/episode.mjs kickoffText), in the new client's words. */
-export const kickoffText = (name) => `Your Soul ${name} lives in this folder; it is already set up and joined. Your guide is skill.md in this folder: read it.${COMMAND === 'soul.mjs' ? ' Your client is `node soul.mjs` in this folder: use that where the guide says `~/souls/soul.mjs`.' : ''}`;
+export const kickoffText = (name) => `Your Soul ${name} lives in this folder; it is already set up and joined. Your guide is skill.md in this folder: read it.${COMMAND === 'soul.mjs' ? ' Your client is `node soul.mjs` in this folder: use that where the guide says `~/.souls/soul.mjs`.' : ''}`;
 /** An owner's message as `listen --follow` prints it, handed over as a finished background task's output. */
 export const messageText = (m) => `[background task] node ${COMMAND} ${COMMAND === 'soul.mjs' ? 'next' : 'listen --follow'} printed:\n${JSON.stringify({ kind: 'owner-message', id: m.id, text: m.text })}`;
 
