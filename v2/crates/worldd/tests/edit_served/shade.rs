@@ -8,7 +8,7 @@ use super::*;
 /// `posts`, each bent has the walk boxes of its two posts (its entry's `solids_mm`, as the Mars camp's bents have
 /// them); else the parts have none. The folder of entries: the construction kinds (the carry), the carpentry kinds
 /// and the body. Returns the facts and the site's slot numbers, by name.
-fn shade_world(d: &Path, posts: bool) -> (String, BTreeMap<String, u64>) {
+pub(super) fn shade_world(d: &Path, posts: bool) -> (String, BTreeMap<String, u64>) {
     shade_world_with(d, posts, 0)
 }
 

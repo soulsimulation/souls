@@ -142,6 +142,558 @@ impl Engine {
     }
 }
 
+use replica::activity::Member;
+use replica::pose::Quat;
+
+type Place = (Id, Id, Id, Id, Vec3, Quat);
+
+/// Retain a refusal for as long as it applies. Once the place walker gives up, the same join cannot
+/// launch another round of retries to that same place on the next tick.
+#[derive(PartialEq, Eq)]
+pub(super) enum BuildWait {
+    Refused(Refusal),
+    Off { join: Id, node: Id, at: Vec3 },
+}
+
+impl Engine {
+    pub(crate) fn join_current(&self, a: Id, body: Id, id: Id) -> bool {
+        self.activities
+            .members(a)
+            .is_some_and(|ms| ms.iter().any(|m| m.body == body && m.intent == id))
+    }
+
+    /// The plan is the actual parent. An activity of the same kind on open ground is an ordinary crew.
+    fn build_parent(&self, tree: &Tree, activity: Id) -> Option<Id> {
+        let plan = tree.node(tree.handle(activity)?)?.parent()?;
+        let parent = tree.node(tree.handle(plan)?)?;
+        self.asm
+            .as_ref()?
+            .structure()
+            .is_assembly(parent.kind().as_str())
+            .then_some(plan)
+    }
+
+    /// Start the parent under the opening member's join and append only the places that still need a walk.
+    /// A regular start owns its roles and never becomes a membership scope.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn member_builds(
+        &mut self,
+        live: &Tree,
+        b: &mut crate::bodies::Bodies,
+        now: Micros,
+        todo: &mut Vec<Place>,
+        joins: &mut BTreeMap<(Id, Id), Id>,
+        busy: impl Fn(Id, Id) -> bool,
+        walking: &BTreeSet<(Id, Id)>,
+    ) {
+        let candidates: Vec<_> = self
+            .activities
+            .memberships()
+            .filter(|(_, kind, m)| !m.is_empty() && self.member_mode(kind) == Some("assembly"))
+            .map(|(a, k, m)| (a, k.clone(), m.to_vec()))
+            .collect();
+        self.build_waits
+            .retain(|a, _| candidates.iter().any(|(id, _, _)| id == a));
+        if candidates.is_empty() {
+            return;
+        }
+        let Ok(mut tree) = self.member_tree(live) else {
+            return;
+        };
+        let mut assigned = BTreeSet::new();
+        for (activity, kind, members) in candidates {
+            let Some(plan) = self.build_parent(&tree, activity) else {
+                continue;
+            };
+            if !self.activities.started(activity) {
+                let first = &members[0];
+                self.activities.next = tree.next();
+                let ask = Ask {
+                    soul: first.soul,
+                    intent: first.intent,
+                    at: now,
+                };
+                if self
+                    .activities
+                    .start_members(&mut tree, &mut b.runner.controller, ask, activity)
+                    .is_err()
+                {
+                    continue;
+                }
+                self.collect(None);
+            }
+            if tree
+                .handle(activity)
+                .and_then(|h| tree.node(h))
+                .and_then(|n| n.fields().get(&sim::activity::F_MEMBER_SCOPE))
+                != Some(&Value::Uint(1))
+            {
+                continue;
+            }
+
+            let c = &b.runner.controller;
+            let free: Vec<_> = members
+                .iter()
+                .filter(|m| {
+                    self.activities.holder(m.body).is_none()
+                        && !c.carried(m.body)
+                        && c.body(m.body).is_some_and(|b| b.pose.frame.slot.is_none())
+                        && !b.asking(m.body)
+                        && b.moving(m.body).is_none_or(|id| id == m.intent)
+                        && !assigned.contains(&m.body)
+                        && !busy(activity, m.body)
+                        && !todo.iter().any(|t| t.1 == m.body)
+                })
+                .collect();
+            let places = match self.build_stations(&tree, c, plan, &kind, &free) {
+                Ok(v) => v,
+                Err(r) => {
+                    self.build_wait(&mut tree, activity, Some(BuildWait::Refused(r)), now);
+                    continue;
+                }
+            };
+            // A member at its station is still working for this scope, even without a pending walk.
+            assigned.extend(free.iter().take(places.len()).map(|m| m.body));
+            if let Some(BuildWait::Off { join, node, at }) = self.build_waits.get(&activity)
+                && free
+                    .iter()
+                    .zip(&places)
+                    .any(|(m, (n, p, _))| m.intent == *join && n == node && p == at)
+            {
+                continue;
+            }
+            self.build_wait(&mut tree, activity, None, now);
+            for (m, (node, point, facing)) in free.iter().zip(places) {
+                let key = (activity, m.body);
+                if !walking.contains(&key)
+                    && c.body(m.body)
+                        .is_some_and(|b| apart(b.pose.position, point) <= crate::bodies::ON_PLACE)
+                {
+                    continue;
+                }
+                todo.push((activity, m.body, m.soul, node, point, facing));
+                joins.insert(key, m.intent);
+            }
+        }
+    }
+
+    /// The ordinary placement pass advances roles. A build only learns that a walk ended off its place.
+    pub(crate) fn build_places_taken(
+        &mut self,
+        live: &Tree,
+        places: &[Place],
+        joins: &BTreeMap<(Id, Id), Id>,
+        taken: &mut crate::bodies::Taken,
+        now: Micros,
+    ) {
+        if places.is_empty() {
+            return;
+        }
+        let owns = |&(a, b): &(Id, Id)| places.iter().find(|p| p.0 == a && p.1 == b);
+        taken.placed.retain(|key| owns(key).is_none());
+        taken.off.retain(|key| {
+            let Some(&(_, _, _, node, at, _)) = owns(key) else {
+                return true;
+            };
+            if let Ok(mut tree) = self.member_tree(live) {
+                self.build_wait(
+                    &mut tree,
+                    key.0,
+                    Some(BuildWait::Off {
+                        join: joins[key],
+                        node,
+                        at,
+                    }),
+                    now,
+                );
+            }
+            false
+        });
+    }
+
+    fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
+        if self.build_waits.get(&activity) == next.as_ref() {
+            return;
+        }
+        let reason = match &next {
+            Some(BuildWait::Refused(r)) => r.clone(),
+            Some(BuildWait::Off { .. }) => refusal(
+                "member.place-unreachable",
+                "a member could not reach the working place",
+            ),
+            None => refusal("", ""),
+        };
+        self.activities.next = tree.next();
+        if self
+            .activities
+            .member_wait(tree, activity, now, &reason)
+            .is_ok()
+        {
+            if let Some(wait) = next {
+                self.build_waits.insert(activity, wait);
+            } else {
+                self.build_waits.remove(&activity);
+            }
+            self.collect(None);
+        }
+    }
+
+    /// Pick stock for the first ready place that can be served. Within that place prefer the nearest
+    /// loose admitted part on the members' ground. Re-read the plan and the stock on every pass.
+    fn build_stations(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        plan: Id,
+        kind: &Name,
+        free: &[&Member],
+    ) -> R<Vec<(Id, Vec3, Quat)>> {
+        let missing = || refusal("member.crew-missing", "waiting for the required members");
+        let roles = &self
+            .kinds
+            .iter()
+            .find(|k| &k.name == kind)
+            .ok_or_else(missing)?
+            .roles;
+        if roles
+            .iter()
+            .any(|r| free.iter().filter(|m| m.role == r.name).count() < r.least)
+        {
+            return Err(missing());
+        }
+        let (ground, origin) = stands(c, free.first().ok_or_else(missing)?.body)?;
+        let Some(gh) = tree.handle(ground) else {
+            return Err(missing());
+        };
+        let Some(parent) = tree.handle(plan).and_then(|h| tree.node(h)) else {
+            return Err(missing());
+        };
+        if parent.parent() != Some(ground) {
+            return Err(refusal(
+                "member.ground",
+                "members and plan need the same ground",
+            ));
+        }
+        let asm = self
+            .asm
+            .as_ref()
+            .ok_or_else(|| refusal("seating-off", "no part rule"))?;
+        let ready = asm.structure().waits(tree, plan).unwrap_or_default();
+        let mut waiting = None;
+        for (&slot, needs) in &ready {
+            if !needs.is_empty() {
+                continue;
+            }
+            let allowed = self
+                .rules
+                .kinds
+                .get(parent.kind().as_str())
+                .and_then(|k| k.slots.get(&slot))
+                .ok_or_else(|| refusal("slot.unknown", slot.to_string()))?;
+            let stock = tree
+                .children(gh)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|h| {
+                    let n = tree.node(*h)?;
+                    let k = plain(n.kind().as_str());
+                    if n.slot().is_some() || !allowed.contains(k) {
+                        return None;
+                    }
+                    let load = self.loads.get(k)?;
+                    let pos = n.place()?.position;
+                    let distance = (i128::from(origin.x) - i128::from(pos.x))
+                        .unsigned_abs()
+                        .pow(2)
+                        .saturating_add(
+                            (i128::from(origin.z) - i128::from(pos.z))
+                                .unsigned_abs()
+                                .pow(2),
+                        );
+                    Some((distance, n.id(), *h, load))
+                })
+                .min_by_key(|(d, id, _, _)| (*d, *id));
+            let Some((_, part, h, load)) = stock else {
+                waiting
+                    .get_or_insert_with(|| refusal("member.part-missing", format!("place {slot}")));
+                continue;
+            };
+            let Some(hands) = free.get(..load.crew as usize) else {
+                waiting.get_or_insert_with(missing);
+                continue;
+            };
+            asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
+            let n = tree
+                .node(h)
+                .ok_or_else(|| refusal("part-nowhere", show(part)))?;
+            let pose = n
+                .place()
+                .ok_or_else(|| refusal("part-nowhere", show(part)))?;
+            let k = plain(n.kind().as_str());
+            let grips = self.grips.get(k).map_or(&[][..], Vec::as_slice);
+            let bodies: Vec<_> = hands.iter().map(|m| m.body).collect();
+            let center = pose
+                .orientation
+                .rotate(load.middle)
+                .and_then(|v| pose.position.plus(v))
+                .map_err(|_| invalid_station())?;
+            let stations = stations(
+                load,
+                grips,
+                pose.position,
+                pose.orientation,
+                &self.entries,
+                n.kind(),
+                &bodies,
+            )?;
+            return hands
+                .iter()
+                .zip(stations)
+                .map(|(m, point)| {
+                    let (floor, feet) = stands(c, m.body)?;
+                    if floor != ground {
+                        return Err(missing());
+                    }
+                    check_delta(feet, point)?;
+                    check_delta(center, point)?;
+                    let face =
+                        sim::activity::carry::yaw_toward([center.x - point.x, center.z - point.z])?;
+                    Ok((ground, point, face))
+                })
+                .collect();
+        }
+        match waiting {
+            Some(r) => Err(r),
+            None => match ready.first_key_value() {
+                Some((slot, needs)) => Err(refusal(
+                    "member.support-missing",
+                    format!("place {slot} waits for {needs:?}"),
+                )),
+                None => Ok(Vec::new()),
+            },
+        }
+    }
+}
+
+fn invalid_station() -> Refusal {
+    refusal(
+        "member.stance-invalid",
+        "a working place or its displacement is not representable",
+    )
+}
+
+fn check_delta(from: Vec3, to: Vec3) -> R<()> {
+    // Map cells are signed 32-bit indices. Leave room for the entire spot search and mm rounding.
+    let limit = i64::from(i32::MAX) * sim::ground::SQUARE * 1000
+        - sim::spots::PITCH * sim::spots::RINGS
+        - 500;
+    if [to.x, to.z].iter().any(|v| v.unsigned_abs() > limit as u64) {
+        return Err(invalid_station());
+    }
+    let x = from.x.checked_sub(to.x).ok_or_else(invalid_station)?;
+    let z = from.z.checked_sub(to.z).ok_or_else(invalid_station)?;
+    i128::from(x)
+        .pow(2)
+        .checked_add(i128::from(z).pow(2))
+        .ok_or_else(invalid_station)?;
+    Ok(())
+}
+
+fn station_distance(entry: Option<&Json>, field: &str) -> R<Option<i64>> {
+    let Some(f) = entry
+        .and_then(|e| e.get("state"))
+        .and_then(|s| s.get(field))
+    else {
+        return Ok(None);
+    };
+    let bad = || {
+        refusal(
+            "member.stance-invalid",
+            format!("{field} needs a representable integer default in mm"),
+        )
+    };
+    if f.get("type").and_then(Json::str) != Some("int")
+        || f.get("unit").and_then(Json::str) != Some("mm")
+    {
+        return Err(bad());
+    }
+    let Some(Json::Int(n)) = f.get("default") else {
+        return Err(bad());
+    };
+    let d = i64::try_from(*n)
+        .ok()
+        .and_then(|n| n.checked_mul(1000))
+        .ok_or_else(bad)?;
+    if field == "member_stand_mm" && d <= 0 {
+        return Err(refusal(
+            "member.stance-invalid",
+            "member_stand_mm must be positive",
+        ));
+    }
+    Ok(Some(d))
+}
+
+/// End stations follow the lying load's own axis. Standing carriers approach the existing grips.
+fn stations(
+    load: &Load,
+    grips: &[Grip],
+    origin: Vec3,
+    turn: Quat,
+    entries: &Json,
+    kind: &Name,
+    bodies: &[Id],
+) -> R<Vec<Vec3>> {
+    if bodies.len() < 2 || bodies.len() > load.most() {
+        return Err(refusal("crew.size", "the load needs a grip per carrier"));
+    }
+    let entry = entries.get(plain(kind.as_str()));
+    let span = station_distance(entry, "member_stand_mm")?;
+    let across = station_distance(entry, "member_across_mm")?.unwrap_or(0);
+    let world = |p| {
+        turn.rotate(p)
+            .and_then(|v| origin.plus(v))
+            .map_err(|_| invalid_station())
+    };
+    let sides: Vec<_> = bodies[2..]
+        .iter()
+        .copied()
+        .zip(load.side_places())
+        .collect();
+    if let Some(axis) = load.lies_along(turn)? {
+        let center = world(load.middle)?;
+        let [back, front] = span.map_or_else(|| load.places(), |n| [-n, n]);
+        return [[front, across], [back, -across]]
+            .into_iter()
+            .chain(sides.iter().map(|(_, p)| *p))
+            .map(|[along, cross]| {
+                let a = Load::stand_at([0, 0], axis, [along, 0]);
+                let b = Load::stand_at([0, 0], axis, [0, cross]);
+                Vec3::new(a[0], 0, a[1])
+                    .plus(Vec3::new(b[0], 0, b[1]))
+                    .and_then(|d| d.plus(Vec3::new(center.x, 0, center.z)))
+                    .map_err(|_| invalid_station())
+            })
+            .collect();
+    }
+    let holds = grips::assign(
+        grips,
+        load,
+        (Vec3::ZERO, Quat::IDENTITY),
+        bodies[0],
+        bodies[1],
+        &sides,
+    )?;
+    let missing = || refusal("member.grip-missing", "the part has no hold for a carrier");
+    let ends = grips::standing(holds.get(..2).ok_or_else(missing)?, load.half);
+    bodies
+        .iter()
+        .enumerate()
+        .map(|(i, body)| {
+            if i < 2 {
+                return world(grips::stance(&ends[i]).0);
+            }
+            let p = holds
+                .iter()
+                .find(|h| h.body == *body)
+                .ok_or_else(missing)?
+                .middle();
+            let off = sides[i - 2].1[1].signum() * sim::activity::carry::SIDE_REACH;
+            world(Vec3::new(p.x, 0, p.z + off))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod station_tests {
+    use super::*;
+    use replica::rules::json::parse;
+
+    #[test]
+    fn lying_end_stations_use_the_part_fields_from_the_served_catalogue() {
+        let bytes = include_str!("../../../../content/kinds/construction/deck_beam.json");
+        let entry = parse(bytes).unwrap();
+        let k = entry.get("kind").and_then(Json::str).unwrap().to_owned();
+        let text = replica::kinds::entry::entry_to_kind(bytes).unwrap();
+        let mut kinds = replica::kinds::Kinds::default();
+        let names = kinds.load(&[(&k, &text)]);
+        let full = &names[0];
+        let entries = Json::Obj(vec![(k.clone(), entry)]);
+        let stated = Stated::read(&entries);
+        let bodies = [1, 2].map(|n| Id::new(Scope([7; 16]), n).unwrap());
+        let positions = |origin| {
+            stations(
+                &stated.loads[&k],
+                &stated.grips[&k],
+                origin,
+                Quat::IDENTITY,
+                &entries,
+                full,
+                &bodies,
+            )
+        };
+        let points = positions(Vec3::ZERO).unwrap();
+        assert_eq!(
+            points,
+            [
+                Vec3::new(-450_000, 0, 850_000),
+                Vec3::new(450_000, 0, -850_000)
+            ]
+        );
+        assert_eq!(
+            positions(Vec3::new(0, 0, i64::MAX)).unwrap_err().name,
+            "member.stance-invalid"
+        );
+    }
+
+    #[test]
+    fn absent_defaults_and_invalid_stations_are_distinct() {
+        for key in ["member_stand_mm", "member_across_mm"] {
+            assert_eq!(station_distance(None, key), Ok(None));
+            let distance = |field: &str| {
+                let entry = Json::object([("state", Json::object([(key, parse(field).unwrap())]))]);
+                station_distance(Some(&entry), key)
+            };
+            for bad in [
+                r#"{"type":"int","unit":"mm"}"#,
+                r#"{"type":"int","unit":"cm","default":5}"#,
+                r#"{"type":"bool","unit":"mm","default":5}"#,
+                r#"{"type":"int","unit":"mm","default":"5"}"#,
+                r#"{"type":"int","unit":"mm","default":9223372036854776}"#,
+            ] {
+                let r = distance(bad).unwrap_err();
+                assert_eq!(r.name, "member.stance-invalid");
+                assert!(r.detail.contains(key));
+            }
+            let negative = distance(r#"{"type":"int","unit":"mm","default":-5}"#);
+            if key == "member_stand_mm" {
+                assert!(negative.is_err());
+                assert!(distance(r#"{"type":"int","unit":"mm","default":0}"#).is_err());
+            } else {
+                assert_eq!(negative, Ok(Some(-5000)));
+            }
+        }
+        assert!(check_delta(Vec3::new(i64::MIN, 0, i64::MIN), Vec3::ZERO).is_err());
+        assert!(check_delta(Vec3::ZERO, Vec3::new(i64::MIN, 0, 0)).is_err());
+    }
+
+    #[test]
+    fn station_grid_rejects_wrapping_cells_and_extreme_search_rings() {
+        for mm in [34_359_738_368_000_i64, 9_223_372_036_854_775] {
+            for sign in [1, -1] {
+                let n = sign * 1000 * mm;
+                for target in [Vec3::new(n, 0, 0), Vec3::new(0, 0, n)] {
+                    assert_eq!(
+                        check_delta(Vec3::new(sign * 1_000_000, 0, sign * 1_000_000), target)
+                            .unwrap_err()
+                            .name,
+                        "member.stance-invalid"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The leaves kept waiting for a safe moment (the fifth order: a leave is always accepted, and while what its member
 /// holds still needs it, it waits for the next safe checkpoint), on the activity's node: `[1, [[[intent, Soul, body,
 /// activity], answer], ...]]`, ordered by intent, each answer the accepted request's identity ([`PendingLeaveAnswer`]).
