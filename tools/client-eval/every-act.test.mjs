@@ -161,6 +161,8 @@ test('#8123: a refusal is by a stated rule only when it names a way; today\'s `t
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'on', found: 0, wanted: { is: true } }, fix: { form: 'switch_on' } }] }).result, 'refused');
   // out of reach with no place to stand; a body's short id or a raw need with no way
   assert.equal(refused('out-of-reach', 'souls:press: 1721 mm to logs of fire (a-1), reach 600 mm', { act: 'add_fuel:a-1' }).why, 'reach-no-way');
+  // #8185: out of reach with the next step in its words (a selector told only within reach) is a stated rule
+  assert.equal(refused('out-of-reach', 'linen: any thing in it is told only within reach; next: walk to it, then ask again', { act: 'hang:a-1' }).result, 'refused');
   assert.equal(refused('not-permitted', 'who may: its player, a2:0', { act: 'play_primo:a-1' }).why, 'raw-words');
   // words that are the next step; held by another Soul, now a stated rule
   assert.equal(refused('resource-held', 'souls:leg-left is held by souls:seated; try again once that ends: a stop, a leave or a rise ends it').result, 'refused');
