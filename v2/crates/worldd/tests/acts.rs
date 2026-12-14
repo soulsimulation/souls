@@ -569,11 +569,17 @@ fn entries() -> Json {
         (SOFA.into(), sofa_entry()),
         (
             "eden:wildflowers".into(),
-            parse(include_str!("../../../../content/kinds/plants/wildflowers.json")).unwrap(),
+            parse(include_str!(
+                "../../../../content/kinds/plants/wildflowers.json"
+            ))
+            .unwrap(),
         ),
         (
             CUT_FLOWER.into(),
-            parse(include_str!("../../../../content/kinds/containers/cut_flower.json")).unwrap(),
+            parse(include_str!(
+                "../../../../content/kinds/containers/cut_flower.json"
+            ))
+            .unwrap(),
         ),
     ])
 }
@@ -667,9 +673,9 @@ fn built() -> Vec<(Id, Change)> {
             g,
             Vec3::new(at1().x + 2_500_000, 0, at1().z - 500_000),
         ),
-        // #8267, 50 m south of the first walker, its blooms its entry's default.
+        // #8267, 10 m south-west of the first walker, clear of the others, its blooms its entry's default.
         borrowing(
-            create(meadow(), MEADOW, g, south(50_000_000)),
+            create(meadow(), MEADOW, g, Vec3::new(-48_000_000, 0, 24_000_000)),
             "eden:wildflowers",
             &[],
         ),

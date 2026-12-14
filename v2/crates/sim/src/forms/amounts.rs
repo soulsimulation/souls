@@ -563,11 +563,12 @@ impl Cx<'_> {
                     Some(Value::Text(e)) => Some(e.as_str().to_owned()),
                     _ => self.view.kind(node).map(|k| plain(k.as_str()).to_owned()),
                 };
-                let of = of.map_or_else(|| "no kind".to_owned(), |k| format!("a {k}"));
+                let of =
+                    of.map_or_else(|| "it has no kind".to_owned(), |k| format!("its kind {k}"));
                 Refusal {
                     name: "field-unknown",
                     detail: format!(
-                        "count {field} of {}: {of} has no count of that number loaded",
+                        "count {field} of {}: {of} has no count numbered so",
                         show(node)
                     ),
                 }

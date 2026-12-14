@@ -2206,7 +2206,10 @@ fn i8267_every_content_entry_loads_as_a_kind_with_its_fields() {
             }
         }
     }
-    println!("#8267 {} entries, left out: {left_out:#?}", all.obj().unwrap().len());
+    println!(
+        "#8267 {} entries, left out: {left_out:#?}",
+        all.obj().unwrap().len()
+    );
     assert!(left_out.is_empty(), "entries left out: {left_out:#?}");
 }
 
