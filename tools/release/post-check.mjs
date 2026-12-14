@@ -3,7 +3,8 @@
 // (tools/release/test-person.mjs; it runs where the key is: .github/workflows/first-day.yml, `what: post-check`;
 // docs/release.md, "Post-checks"). Each phase writes screenshots and <phase>.json to <out>; look at every screenshot.
 //
-//   node tools/release/post-check.mjs eden <out>             home page, Eden draws, God Mode for the test person
+//   node tools/release/post-check.mjs eden <out>             home page, Eden draws, no God Mode (the test person is not
+//                                                            Eden's god, #8206)
 //   node tools/release/post-check.mjs newworld <out> <name>  New world from the home page (Eden village), it draws, its
 //                                                            maker has God Mode; then the world is archived (memory M1,
 //                                                            #5481) and must be off the list before the phase passes
@@ -17,7 +18,7 @@ import { resolvePlaywright, browsersPath, launchArgs } from '../playtest/lib/pla
 import { archiveWorld, ownWorlds, STANDING_WORLD } from './made-worlds.mjs';
 import { launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 import { setupMissing, signInByTicket } from './test-person.mjs';
-import { publicShot } from '../first-day/page.mjs';
+import { publicShot, godCheck } from '../first-day/page.mjs';
 
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 const [phase, outArg, name] = argv.filter((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
@@ -47,11 +48,14 @@ const shot = async (label) => {
   log.steps.push({ label, s: Math.round((Date.now() - t0) / 100) / 10, path: p, text });
   console.log(`${label} @${Math.round((Date.now() - t0) / 1000)}s: ${text.slice(0, 200)}`);
 };
-const godMode = async (label) => {
-  const god = page.locator('[data-god-open], [aria-label^="God mode"]').first();
-  log.godButton = await god.count().then((n) => n > 0).catch(() => false);
-  await god.click({ timeout: 15000 }).catch((e) => log.errors.push('god click: ' + e.message.split('\n')[0]));
-  await page.waitForTimeout(8000);
+// #8204: a new world's page opens with God Mode open over its button; the button is clicked only when the panel is closed,
+// and the step fails only when no God Mode panel is visible after that. #8206: `want` false (Eden, which the test person
+// does not own): nothing is clicked, and the step fails only when the page offers God Mode.
+const godMode = async (label, want) => {
+  const god = await godCheck(page, { want, timeout: 15000 });
+  Object.assign(log, { godButton: god.button, godAlreadyOpen: god.already, godClicked: god.clicked, godOpen: god.open });
+  log.errors.push(...god.errors);
+  if (want) await page.waitForTimeout(8000);
   await shot(label);
 };
 /** Archive `world`, then read the list again: the phase passes only when it is archived and off the list. */
@@ -86,7 +90,7 @@ try {
     await shot('02-eden-a');
     await page.waitForTimeout(20000);
     await shot('03-eden-b');
-    await godMode('04-god');
+    await godMode('04-no-god', false);
   } else if (phase === 'newworld') {
     try {
       await page.goto(`${SITE}/`, { waitUntil: 'domcontentloaded' });
@@ -117,8 +121,7 @@ try {
       if (drawn === null) log.errors.push('the new world did not draw in 3 min');
       await page.waitForTimeout(3000);
       await shot('14-drawn');
-      await godMode('15-god');
-      if (!log.godButton) log.errors.push('no God Mode button for the new world\'s maker');
+      await godMode('15-god', true);
     } finally {
       // archived also when a step above failed: a world the check made never stays running (memory M1)
       // the world's name is its address's (/w/<name>/) when the page went there, else the name typed
@@ -132,7 +135,7 @@ try {
 }
 log.pass = log.errors.length === 0;
 writeFileSync(join(out, `${phase}.json`), JSON.stringify(log, null, 2));
-console.log(JSON.stringify({ pass: log.pass, errors: log.errors, pageErrors: log.pageErrors.length, stream: log.stream, navigatedS: log.navigatedS, drawnS: log.drawnS, url: log.url, godButton: log.godButton, archive: log.archive }));
+console.log(JSON.stringify({ pass: log.pass, errors: log.errors, pageErrors: log.pageErrors.length, stream: log.stream, navigatedS: log.navigatedS, drawnS: log.drawnS, url: log.url, godButton: log.godButton, godOpen: log.godOpen, archive: log.archive }));
 await ctx.close();
 await browser.close();
 process.exitCode = log.pass ? 0 : 1;

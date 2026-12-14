@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { libraryPick } from '../../../../mars/viewer/app/engine-view/clip-library.ts';
 import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING, POSE_IDS, RETURNS, activityFrame, type KeyedDrawing } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import { drawsOf, moduleOf } from '../../../../tools/entry/draws.mjs';
 import { DRAWS } from './draws.generated.ts';
@@ -31,7 +32,7 @@ test('every move draws its drawing, and a move with none draws nothing: the page
     // a hold is drawn with the member it reaches; a toss (#5064) from the held thing and the clock: neither is a pose
     if (!d || d.hold || d.toss) { assert.equal(activity, null, `${move} plays no pose`); if (d?.toss) assert.ok(juggleFrom({ name: `eden:${move}@1`, start: 1, ends: [2, 3], target: 'set' })?.juggle, `${move} tosses the held thing`); continue; }
     assert.equal(activity, d.activity, move);
-    assert.equal(d.activity, d.pose ?? `keys:${move}`, `${move}: a keyed move has its own id space`);
+    assert.equal(d.activity, d.pose ?? (d.clip ? `clip:${move}` : `keys:${move}`), `${move}: a keyed or clip-drawn move has its own id space`);
     assert.ok(known.has(activity!), `${move}'s ${activity} is drawn`);
     if (d.pose) assert.ok(POSE_IDS.has(d.pose), `${move}'s pose ${d.pose} is the page's`);
     assert.ok(activityFrame(activity!, 'idle', 1, 'a', { since: 0.5 }), `${move} gives a frame`);
@@ -39,6 +40,15 @@ test('every move draws its drawing, and a move with none draws nothing: the page
     assert.equal(LOOPS.has(activity!), d.loop, `${move} loops`);
   }
   assert.equal(Object.keys(GESTURES).length, Object.values(DRAWS).filter((d) => !d.hold && !d.toss).length);
+});
+
+// #8129: a move the page does not draw is not an action. Every move has a drawing file, but those drawn on a path of
+// their own, which this list names.
+const OWN_PATH: Readonly<Record<string, string>> = { consume: 'held-entry.ts: the held thing to the mouth, from the world\'s consume record' };
+test('every move in content/moves is drawn: a drawing file, or its own path', () => {
+  const undrawn = moves.filter((m) => !DRAWS[m] && !(m in OWN_PATH));
+  assert.deepEqual(undrawn, [], `moves the page does not draw: ${undrawn.join(', ')}`);
+  for (const m of Object.keys(OWN_PATH)) { assert.ok(moves.includes(m), `${m} is a move`); assert.ok(!DRAWS[m], `${m} is drawn on its own path, not by a drawing file`); }
 });
 
 // A drawing made of keys that loops: one hand from rest up to the head and back, over a 2 s move.
@@ -75,4 +85,37 @@ test('a move whose drawing loops is drawn for as long as its record runs, and on
     for (const s of [0.5, 10, 29]) assert.equal(at(s), d.activity, `${move} at ${s} s`);
     assert.equal(at(30 + LOOP_HOLD / 2e6), d.loop ? d.activity : 'idle', `${move} just past its record's end`);
   }
+});
+
+test('#8128: a move drawn by a clip plays that clip as a library pick, in its own body only, from data alone', () => {
+  const clipped = Object.entries(DRAWS).filter(([, d]) => d.clip);
+  assert.ok(clipped.length >= 2, 'two moves are drawn by clips');
+  const ctx = { base: 'idle', seated: false, ground: false, speaking: false, speed: 0 };
+  for (const [move, d] of clipped) {
+    const activity = gestureOf(`eden:${move}@1`)!, c = d.clip!;
+    assert.equal(activity, `clip:${move}`);
+    const pick = libraryPick({ ...ctx, activity, ...(c.body === 'seat' ? { base: 'sit', seated: true } : {}) });
+    assert.deepEqual(pick, { clip: c.clip, mode: c.mode, ...(c.fit_us ? { fit: c.fit_us / 1e6 } : {}), body: c.body }, move);
+    // a standing clip never plays on a seat or the grass: the posture's own clip does
+    if (c.body === 'stand') {
+      assert.notEqual(libraryPick({ ...ctx, activity, base: 'sit', seated: true })?.clip, c.clip, `${move} seated`);
+      assert.notEqual(libraryPick({ ...ctx, activity, base: 'sit-ground', ground: true })?.clip, c.clip, `${move} on the grass`);
+    }
+  }
+});
+
+test('#8134: a band player playing music is drawn with the instrument it sits at, or the one in its hand', () => {
+  const g = gestureFrom({ name: 'eden:play_music@1', start: t0, ends: [t0 + 400_000, t0 + 30_000_000] })!;
+  const seat = (of: string) => ({ height: 450, lie: false, of, in: 'e_seat' });
+  const drawn = (b: Partial<Body>) => {
+    const body: Body = { entity: 'v2_p', soul: 's-p', name: 'Pi', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 0] }], gestures: [g], ...b };
+    const e = sampleTake(chunkOf([body], FROM + 20, frame).take as unknown as Take, 0.5).entities.v2_p as { activity?: string; state?: { instrument?: string } };
+    return [e.activity, e.state?.instrument];
+  };
+  assert.deepEqual(drawn({ samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: seat('eden:drum_kit@3') }] }), ['play-music', 'drums']);
+  assert.deepEqual(drawn({ samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: seat('eden:piano@2') }] }), ['play-music', 'piano']);
+  assert.deepEqual(drawn({ held: [{ at: t0 - 2_000_000, prop: 'guitar' }] }), ['play-music', 'guitar']);
+  assert.deepEqual(drawn({ samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: seat('eden:chair@1') }] }), ['play-music', undefined], 'a chair is no instrument');
+  // the piano's keys and the drum kit's sticks are the music pose's own (activity-poses.ts)
+  assert.ok(activityFrame('play-music', 'sit', 1, 'a', { instrument: 'piano', since: 2 })!.piano, 'at a piano: the piano pose');
 });

@@ -31,6 +31,7 @@ export const LIBRARY = ['replica.js', 'replica_bg.wasm'];
 export const SHARE = [
   'content/kinds/**',
   'packages/ground/src',
+  'content/ground/palettes.json',          // packages/ground/src/palettes.ts reads it: the ground's palettes (#8148)
   'tools/god-skill/recipes/furnish',
   'tools/world-launcher/owner-overview-data.mjs',   // v2/tools/origin/ops.mjs imports it
   'tools/world-launcher/world-machines.mjs',        // v2/tools/origin/world-routes.mjs imports it (#6537)

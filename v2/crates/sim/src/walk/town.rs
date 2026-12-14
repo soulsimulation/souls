@@ -1378,6 +1378,14 @@ impl Town {
         let prerequisites = Arc::new(Self::prerequisites(base, part));
         let words = Arc::new(Self::word_sets(base, part));
         let ids = changed(base, part);
+        // The open ground's squares are cut again alone unless the part changes the ground's own node: a link that
+        // only ends on it (a building's front door) changes its doorways, which the cut reads again with the squares
+        // about them (`Index::recut`'s gates), not the ground itself (#8150).
+        let cut_ids: Vec<Id> = if crate::ground::changed_itself(base, part).contains(&ground) {
+            ids.clone()
+        } else {
+            ids.iter().copied().filter(|&n| n != ground).collect()
+        };
         // A part that holds a floor, a stair or a ladder of its own, or a frame whose standing place a joint makes or
         // unmakes (racks T9, T6), changes what is ground where it is: the ground is built again from the tree, as a
         // start builds it, never left as it was. A part is in a thing (a bay, a crew) before or after the change; a
@@ -1439,7 +1447,7 @@ impl Town {
                     .map(|&f| parent(base, f).or_else(|| parents.get(&f).copied()))
                     .collect();
                 let r = match things {
-                    Some(things) => Town::recut(&kids, base, &ids, basis, &things, &edge_scene),
+                    Some(things) => Town::recut(&kids, base, &cut_ids, basis, &things, &edge_scene),
                     None => Err("a floor of no building"),
                 };
                 match r {

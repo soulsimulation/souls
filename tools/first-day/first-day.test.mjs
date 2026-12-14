@@ -11,8 +11,9 @@ import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
 import { parseVerdict } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, walkOf } from './report.mjs';
 import { targetsOf, PLAYBOOK, farPlace } from './script.mjs';
-import { worldSkipped, liveChecks, LIVE_BOUND_SEC } from './first-day.mjs';
-import { thingIds, cameraOnThings } from './page.mjs';
+import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep } from './first-day.mjs';
+import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
+import { thingIds, cameraOnThings, openGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -463,6 +464,46 @@ test('thingIds: every thing the entity layer draws, not only the moving ones of 
   assert.deepEqual(await thingIds({ evaluate: async () => { throw new Error('page closed'); } }), [], 'a closed page: nothing');
 });
 
+test('#8204 openGod: an open God Mode panel is not clicked through; a closed one is opened by its button', async () => {
+  // a page with God Mode's button and its panel: the panel covers the button while it is open, so a click there times out
+  const fakePage = ({ open }) => {
+    const st = { open, clicks: 0 };
+    const panel = { first: () => panel, isVisible: async () => st.open, waitFor: async () => { if (!st.open) throw new Error('Timeout: not visible'); } };
+    const button = { first: () => button, count: async () => 1,
+      click: async () => { if (st.open) throw new Error('locator.click: Timeout 15000ms exceeded.\n  - element intercepts pointer events'); st.clicks++; st.open = true; } };
+    return { st, locator: (sel) => (sel === GOD_PANEL ? panel : sel === GOD_BUTTON ? button : assert.fail(`unexpected selector ${sel}`)) };
+  };
+  const already = fakePage({ open: true });
+  assert.deepEqual(await openGod(already, { timeout: 10 }), { button: true, already: true, clicked: false, open: true, error: null });
+  assert.equal(already.st.clicks, 0, 'open already (a new world at #god): no click');
+  const closed = fakePage({ open: false });
+  assert.deepEqual(await openGod(closed, { timeout: 10 }), { button: true, already: false, clicked: true, open: true, error: null });
+  assert.equal(closed.st.clicks, 1, 'closed: one click opens it');
+  // the page has no God Mode for this person: no button, no panel, so the step's caller fails it
+  const none = { locator: () => ({ first() { return this; }, count: async () => 0, isVisible: async () => false, waitFor: async () => { throw new Error('Timeout'); }, click: async () => { throw new Error('Timeout 10ms exceeded.'); } }) };
+  assert.deepEqual(await openGod(none, { timeout: 10 }), { button: false, already: false, clicked: false, open: false, error: 'Timeout 10ms exceeded.' });
+});
+
+test('#8206 godCheck: Eden passes with no God Mode for the test person; the maker\'s new world still fails without its panel', async () => {
+  const page = ({ button, open = false }) => {
+    const st = { clicks: 0 };
+    const panel = { first: () => panel, isVisible: async () => open, waitFor: async () => { if (!open) throw new Error('Timeout: not visible'); } };
+    const btn = { first: () => btn, count: async () => (button ? 1 : 0), click: async () => { st.clicks++; throw new Error('Timeout 10ms exceeded.'); } };
+    return { st, locator: (sel) => (sel === GOD_PANEL ? panel : sel === GOD_BUTTON ? btn : assert.fail(`unexpected selector ${sel}`)) };
+  };
+  // Eden: the test person is not one of its gods, so the page offers no God Mode and nothing is clicked
+  const eden = page({ button: false });
+  const e = await godCheck(eden, { want: false, timeout: 10 });
+  assert.deepEqual(e.errors, []);
+  assert.equal(e.button, false);
+  assert.equal(eden.st.clicks, 0);
+  assert.match((await godCheck(page({ button: true }), { want: false, timeout: 10 })).errors[0], /God Mode offered/);
+  // the new world's maker: no God Mode panel fails the step, as before
+  const made = await godCheck(page({ button: false }), { want: true, timeout: 10 });
+  assert.deepEqual(made.errors, ['no God Mode panel (god click: Timeout 10ms exceeded.)']);
+  assert.deepEqual((await godCheck(page({ button: true, open: true }), { want: true, timeout: 10 })).errors, []);
+});
+
 test('#7784: the first-day walk never asks about looks, and its person gives none', () => {
   for (const step of PLAYBOOK.filter((s) => /^S[1-6]/.test(s.id))) assert.doesNotMatch(`${step.ask ?? ''} ${step.expect}`, /\blooks? (like|as)\b|photo|appearance|\bbeard\b|`look set`/i, step.id);
   const reply = personReply('What should it be called, and what does it look like?', { name: 'J' }).text;
@@ -522,4 +563,73 @@ test('#8054: W3 puts the camera on the placed things, along its heading, from th
 test('#8054: the run\'s end (retire, archive, report) is awaited before the finally closes the browser', () => {
   const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /return finish\(\)/, 'an unawaited `return finish()` lets the finally close the keeper page mid-archive');
+});
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The keeper page of a site walk: the directory lists the account's worlds and archives one; once the browser is
+ *  closed every call fails as Playwright's does. */
+function keeperPage(worlds) {
+  const k = { worlds: [...worlds], archived: [], closed: false };
+  k.evaluate = async (_, arg) => {
+    await sleep(20);   // an archive takes longer than the retire before it
+    if (k.closed) throw new Error('page.evaluate: Target page, context or browser has been closed');
+    if (arg.path === OWN_WORLDS) return { status: 200, body: { worlds: k.worlds.map((name) => ({ name })) } };
+    k.archived.push(arg.world);
+    k.worlds = k.worlds.filter((w) => w !== arg.world);
+    return 'archived';
+  };
+  return k;
+}
+
+/** A walk's end as firstDay runs it: the run's end (`finish`, which retires before it archives) and the finally (retire,
+ *  archive, close the browser). `fail` throws part way, so only the finally runs; `unawaited` is a `return finish()`. */
+async function walkEnd(keeper, step, { fail = false, unawaited = false } = {}) {
+  const rep = {};
+  const retire = step(async () => { await sleep(10); });
+  const archive = step(async () => { rep.archived = await archiveMadeSince(keeper, ['eden']); },
+    (e) => { rep.aborted ??= `the worlds this run made could not be archived: ${e.message}`; });
+  const finish = async () => { await null; await retire?.(); await archive?.(); };   // closeSoul first
+  try {
+    if (fail) throw new Error('a step failed part way');
+    if (unawaited) { finish(); return rep; }
+    await finish();
+  } catch { /* the walk's own report */ } finally {
+    await retire?.(); await archive?.();
+    keeper.closed = true;
+  }
+  return rep;
+}
+
+/** The 12 Dec shape: a step cleared itself as it began, so a second caller returned at once. */
+const selfClearing = (fn, onError) => { let f = async () => { f = null; await fn(); }; return () => (f ? f().catch(onError) : Promise.resolve()); };
+
+test('#8195: the walk\'s own world is archived before the browser closes, at the end and when the run fails part way', async () => {
+  for (const how of [{}, { fail: true }, { unawaited: true }]) {
+    const keeper = keeperPage(['eden', 'first-day-213t041017']);
+    const rep = await walkEnd(keeper, endStep, how);
+    assert.equal(rep.aborted, undefined, JSON.stringify(how));
+    assert.deepEqual(rep.archived, [{ world: 'first-day-213t041017', answer: 'archived' }], JSON.stringify(how));
+    assert.ok(allArchived(rep.archived));
+    assert.deepEqual(keeper.worlds, ['eden'], 'the world is off the account\'s list: its slot is free');
+  }
+  // 12 and 13 Dec (runs 49034930478, 49047306822, 49060071140): the finally found the archive taken and closed the page
+  const keeper = keeperPage(['eden', 'first-day-213t041017']);
+  const rep = await walkEnd(keeper, selfClearing, { unawaited: true });
+  await sleep(100);
+  assert.match(rep.aborted, /could not be archived: page.evaluate: Target page, context or browser has been closed/);
+  assert.deepEqual(keeper.worlds, ['eden', 'first-day-213t041017'], 'the old shape leaves the world running');
+});
+
+test('#8195: a step of the run\'s end runs once, and its failure is answered once', async () => {
+  let runs = 0; const errors = [];
+  const step = endStep(async () => { runs++; await sleep(5); throw new Error('closed'); }, (e) => errors.push(e.message));
+  await Promise.all([step(), step(), step()]);
+  await step();
+  assert.equal(runs, 1);
+  assert.deepEqual(errors, ['closed']);
+  const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
+  assert.match(src, /retireAtEnd = endStep\(/);
+  assert.match(src, /archiveMade = endStep\(/);
+  assert.doesNotMatch(src, /archiveMade = null;|retireAtEnd = null;/, 'a step that clears itself lets the finally close the page under it');
 });

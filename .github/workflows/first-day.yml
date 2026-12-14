@@ -18,6 +18,10 @@
 #   retire-leftovers  retires every live Soul the test person owns, through the page's own Retire, and lists them
 #                   (tools/release/retire-leftovers.mjs, #8080): what a stopped walk or run left in a world. A production
 #                   change that cannot be undone: by hand only, with no release's look, film or day run using a Soul.
+#                   Then archives the check worlds (first-day-*, walk-*, god-walk-*, recovery-release-*) the account still
+#                   holds, and asks again for each world in `names` (a pending archive is off the account's list); never
+#                   release-look, never a film's world; archive keeps all data (#8195). Each world and its answer are in
+#                   the summary.
 #   post-check      tools/release/post-check.mjs eden, then newworld (a world made and archived), signed in by ticket.
 #   standing-world  makes the release look's standing world (#8017: release-look) once, through New World, and keeps it.
 #                   A production change: dispatch it only with the coordinator's yes.
@@ -40,12 +44,12 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: walk (the naive-agent first day), approve (pending Soul cards by name), retire-leftovers (every live Soul of the test person, for good), post-check, or standing-world (#8017; production change)
+        description: walk (the naive-agent first day), approve (pending Soul cards by name), retire-leftovers (every live Soul of the test person, for good; its leftover check worlds archived), post-check, or standing-world (#8017; production change)
         type: choice
         options: [walk, approve, retire-leftovers, post-check, standing-world, film, rack-bay]
         default: walk
       names:
-        description: 'approve: the Soul names to approve, comma-separated'
+        description: 'approve: the Soul names to approve; retire-leftovers: check worlds whose archive to ask again (comma-separated)'
         required: false
       minutes:
         description: 'approve: how long to wait for the cards'
@@ -189,15 +193,16 @@ jobs:
           { echo '### Approve'; tail -1 "$PER_RUN/out/approve.log"; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       # by hand only: the event's own input, which a called run (the release's, itself a dispatch) does not have
-      - name: Retire the test person's leftover Souls
+      - name: Retire the test person's leftover Souls, archive its leftover check worlds
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.what == 'retire-leftovers'
         env:
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+          NAMES: ${{ inputs.names }}
         run: |
           export HOME="$PER_RUN/home"
           set +e
-          node tools/release/retire-leftovers.mjs --site "$SIM_ORIGIN" --out "$PER_RUN/out/raw" | tee "$PER_RUN/out/retire.log"
+          node tools/release/retire-leftovers.mjs --site "$SIM_ORIGIN" --out "$PER_RUN/out/raw" --worlds "$NAMES" | tee "$PER_RUN/out/retire.log"
           rc=${PIPESTATUS[0]}
           set -e
           { echo '### Retire leftovers'; sed 's/^/- /' "$PER_RUN/out/retire.log"; [ "$rc" = 0 ] || echo "**FAILED** (see the job's log)"; } >> "$GITHUB_STEP_SUMMARY"

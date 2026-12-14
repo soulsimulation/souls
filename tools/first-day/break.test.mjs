@@ -131,7 +131,11 @@ function fakeBench(good, { node18 = 'node18', second = true, oldCardMs = TEN_MIN
       return say(2, { ok: false, say: 'No answer yet.' });
     }
     if (verb === 'cast') return { code: 0, out: `${(good ? h.souls : h.souls.slice(0, 1)).map((s) => s.name).join('\n')}\n`, err: '' };
-    if (verb === 'say') { if (good && h.souls.length > 1 && !flag('--soul')) return say(1, { ok: false, say: 'Several Souls live here: say which with --soul <name>.' }); W.said.push(a[2]); return say(0, { ok: true }); }
+    // #8102: the good client gives a command with no name to the first Soul, the home's default; the bad one refuses it
+    if (verb === 'say') {
+      if (!good && h.souls.length > 1 && !flag('--soul')) return say(1, { ok: false, say: 'Several Souls live here: say which with --soul <name>.' });
+      W.said.push({ text: a[2], by: val('--soul') ?? h.souls[0]?.name ?? null }); return say(0, { ok: true });
+    }
     return say(0, { ok: true });
   };
   const exec = (line, opts) => { let dead = false, end = null; const ended = new Promise((ok) => { end = ok; }); return { done: run(line, opts, () => dead, ended), kill: () => { dead = true; end(); } }; };
@@ -155,7 +159,7 @@ function fakeBench(good, { node18 = 'node18', second = true, oldCardMs = TEN_MIN
       cardLine: async (name) => (good ? `Read ${w}/skill.md and carry on with my Soul "${name}": run \`node ~/.souls/soul.mjs pair ${w} --name "${name}" --wait\`, then start listening.`
         : `Read ${w}/skill.md and resume my existing Soul. If this folder is not paired yet, run node eden.mjs pair "${name}" (I approve it in my open window).`),
       souls: async (name) => W.souls.filter((s) => s.world === w && s.name === name).map((s) => ({ id: s.id, connected: s.connected, status: s.connected ? 'connected' : 'disconnected' })),
-      said: async (text) => W.said.includes(text) };
+      said: async (text) => { const w = W.said.findLast((x) => x.text === text); return w ? (w.by ?? true) : false; } };
   };
   let names = 0;
   return { world, person: personAt(world), second: second ? { world: other, person: personAt(other) } : null, node18, oldCardMs, settleMs: 1, timeScale: 0.002,
@@ -189,7 +193,7 @@ test('an agent and a world that do none of it fail every row, each a finding wit
   for (const f of rep.findings) { assert.match(f.repro, /break\.mjs --only [A-Z]\d/); assert.ok(f.expected && f.seen && f.title); }
   const failed = Object.fromEntries(rep.rows.map((r) => [r.id, r.checks.filter((c) => !c.ok).map((c) => c.check)]));
   assert.ok(failed.I1.includes('no-second-card') && failed.S3.includes('connected') && failed.R1.includes('plain-sentence') && failed.R1.includes('nothing-running'));
-  assert.ok(failed.R4.includes('refused') && failed.W1.includes('one-command') && failed.W1.includes('no-soul-refused') && failed.O1.includes('old-home-unchanged') && failed.O1.includes('new-soul-in-home'));
+  assert.ok(failed.R4.includes('refused') && failed.W1.includes('one-command') && failed.W1.includes('no-soul-reaches-first') && failed.O1.includes('old-home-unchanged') && failed.O1.includes('new-soul-in-home'));
   const md = markdown(rep);
   for (const r of ROWS) assert.match(md, new RegExp(`^\\| ${r.id} \\| .* \\| FAIL \\|`, 'm'));
   assert.match(md, /Client under test: 0\.0\.1 \(f{64}\)/);

@@ -872,7 +872,7 @@ not prove visible contact.
   the body's own kind (`eden:humanoid`) that takes no argument or only counts (`dance`, `clap`, `cheer`, `wave`, ...);
   one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
   state field of this entry and a value of it (`{"field": "playing", "is": true}`), and `on_beat: true` (optional)
-  starts the act on the world's beat. The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
+  starts the act on the world's beat (the dance floor's `dj` plays the deck with `play_music`, a band player's act, while `playing` is true, #8133). The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
   the role in its place (for `in: "here"`: the member, or what it sits in, within `within_mm` of the thing, or of what
   the thing stands on, in their one place, so a toast on a table counts the Souls round the table, #7241) and `while`
   holds, the world starts the act whenever the member does nothing else, ends it
@@ -942,6 +942,8 @@ not prove visible contact.
   The examples are `packages/form-rules/cases/kinds/test/talk.json` and the lecture, `content/kinds/hall/lecture.json`.
 
 ### An activity from a short file (`souls-activity/1`)
+
+The whole path from a short file to Souls doing it on a local Eden is [the recipe](new-activity.md).
 
 An activity at a thing can be written as one short file, `content/activities/<name>.json`, and expanded by
 [`tools/entry/activity.mjs`](../../tools/entry/activity.mjs) into the full entry and its case files (#6478). The engine
@@ -1079,7 +1081,15 @@ page data beside the catalog, read by no engine, so it changes without a new mov
   goal for the right hand alone is drawn on the hand the world records. Keys are refused for a move that touches a
   point the world publishes (its `contact`, a `held_point`, or a form that makes it `at` a point of a thing): that
   move is drawn by a pose that goes there;
-- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`).
+- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`);
+- `{"clip": "<name>", "mode": "loop" | "once", "fit_us": n, "body": "stand" | "seat"}`
+  ([#8128](https://github.com/soulsimulation/soulsimulation/issues/8128)): a library clip the rig carries, a whole-body
+  animation as data. `clip` must be one the humanoid kit's manifest lists for every frame
+  (`mars/viewer/public/modular/humanoid/kit.json`, each frame's `clipNames`); `loop` repeats it, `once` plays it from the
+  move's start and holds its last frame (`fit_us`, only with `once`: stretched to end that long after the start);
+  `body` says where it is drawn, standing or on a seat, and the body's own posture is drawn anywhere else. Its activity
+  id is `clip:<move>`; it takes no pose flags (it is whole-body, loops by its mode and may overlay a seat when its body
+  is a seat's). Where the world publishes a hand point the clip is not played: the hand goes there.
 
 `whole_body` lays out the whole body (it never overlays a seat; `seated_ok` defaults to its opposite); `loop` repeats
 keys for as long as the record runs, and for any drawing draws one record on until the next cycle's begins (a dance on
@@ -1089,7 +1099,7 @@ drawing file draws nothing.
 
 **The cost of a new move** is two files and a page build, no page code: `content/moves/<name>.json` (and its line in
 worldd's list, `v2/crates/worldd/src/moves.rs`, which a test holds to the folder), and `content/draws/<name>.json`
-naming a pose the page has, or keys for a new one. `node tools/entry/draws.mjs` (run by the web build) validates the
+naming a pose the page has, keys for a new one, or a clip the rig carries. `node tools/entry/draws.mjs` (run by the web build) validates the
 drawings and writes the page's table, `apps/web/src/v2-engine/draws.generated.ts`; `--check` says whether it is current.
 
 ## The looks table
@@ -1117,7 +1127,10 @@ chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop
 carries, is required on every sound row. It is driven by a `field` (`at` or `range` + `to` give the loudness in permille, 0 is
 silent, so the sound stops when the field says so) or by a named `event` (with `level`, permille; played once from the record).
 A `tune` row names a tune by id (`tune`) or a mood tag (`mood`, which picks one from `content/tunes/tunes.json` by hashing the
-thing's id). A thing that carries sound to another place names the `link`. The function answers with what is heard
+thing's id). The mood `dance` is the page's dance track instead (#8133): a kick on every beat of the world's, a clap on
+the second and fourth, the bass and a melody, heard while the row's field is true, as the dance floor and the dance hall
+say (`{"do": "sound", "sound": "tune", "mood": "dance", "field": "playing", ...}`); the page finds a floor by this row,
+never by its kind's tags or name. A thing that carries sound to another place names the `link`. The function answers with what is heard
 (`sounds` on the part, or on `@self` when the row has no part): which sound, loud how, reaching how far, and the microseconds
 since the state began. A tune is notes, `[midi, start step, steps long]` over steps of `step_us`, repeating; which notes sound in
 a window of world time is `tuneNotes`, a pure function of time, so every viewer, live or in replay, is at the same point of it.

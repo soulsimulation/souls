@@ -453,6 +453,126 @@ impl Engine {
         }
     }
 
+    /// Whether crew `activity`'s part is on its way (taken, set in, turning) or a step of it waits for its commit.
+    pub(super) fn crew_busy(&self, activity: Id) -> bool {
+        self.taking.contains_key(&activity)
+            || (self.raising.contains_key(&activity) && !self.raise_parked(activity))
+            || self
+                .asm
+                .as_ref()
+                .is_some_and(|s| s.busy(activity) || s.ready.iter().any(|r| r.activity == activity))
+    }
+
+    /// The fifth order for a holder: member `a`'s leave of crew `activity`, whose part would stand held by too few
+    /// (B18) or is turning, is accepted and kept ([`Engine::keep_parked_leave`]), the member holding on meanwhile
+    /// (no holder is invented), and asked again each tick. Its safe step, if any, is taken under the leave: `step` on
+    /// the crew's part, as its holder would ask it (an unseat: a lone holder lays the part down beside its place, a crew
+    /// takes it out; a lower: a part stopped held standing turns down). Its commit is not the leave's answer: the
+    /// leave goes through once the part rests, and is answered then. A step refused is said once by the world on the
+    /// crew (`souls:member-waiting`) and tried again at the next ask, so a leave stalled by what is in the way goes
+    /// through once it clears; its Soul may cancel it, and then it stays a member, holding.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn holder_leave_step(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        activity: Id,
+        a: &Act,
+        step: Option<Verb>,
+        now: Micros,
+    ) -> R<()> {
+        let mut tree = live.frozen();
+        self.keep_parked_leave(&mut tree, activity, a, now)?;
+        self.leave_waits.insert(a.id, activity);
+        let Some(verb) = step else {
+            return Ok(());
+        };
+        // The part it holds: what its crew's grips name (a turning part), else the part its node is under.
+        let part = holds_on(live, activity).map(|h| h.load).or_else(|| {
+            live.handle(activity)
+                .and_then(|h| live.node(h))
+                .and_then(|n| n.parent())
+        });
+        let Some(part) = part else {
+            let why = Refusal {
+                name: "part.missing",
+                detail: format!("no part found that {} holds", show(activity)),
+            };
+            self.say_leave_wait(&mut tree, activity, a.id, Some(&why), now);
+            self.collect(None);
+            return Ok(());
+        };
+        let act = Act {
+            id: a.id,
+            soul: a.soul,
+            body: a.body,
+            verb,
+            target: Some(activity),
+            params: BTreeMap::from([(1, part.to_value())]),
+        };
+        // Prepared, its step is not yet done: what was said stands until its commit ([`Engine::kept_step_done`]).
+        if let Err(why) = self.act(live, c, slots, town, &act, now) {
+            self.say_leave_wait(&mut tree, activity, a.id, Some(&why), now);
+            self.collect(None);
+        }
+        Ok(())
+    }
+
+    /// Says on crew `activity` why kept leave `intent`'s step waits (`souls:member-waiting`), once per reason, into
+    /// the activities' stream; `why` None, after a reason was said, says it waits no more (an empty reason).
+    fn say_leave_wait(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        intent: Id,
+        why: Option<&Refusal>,
+        now: Micros,
+    ) {
+        let again = match why {
+            Some(r) => self.leave_said.insert(intent, r.name) == Some(r.name),
+            None => self.leave_said.remove(&intent).is_none(),
+        };
+        if again {
+            return;
+        }
+        let none = Refusal {
+            name: "",
+            detail: String::new(),
+        };
+        self.activities.next = tree.next();
+        if let Err(r) = self
+            .activities
+            .member_wait(tree, activity, now, why.unwrap_or(&none))
+        {
+            eprintln!("worldd: why a leave waits was not said: {r}");
+        }
+    }
+
+    /// The commit of kept leave `intent`'s own safe step: written (`why` None) or refused for `why`, at its commit or
+    /// its track's end. It is not the leave's answer: a refusal is said on its crew once, as a refused preparation is
+    /// ([`Engine::holder_leave_step`]), and its step is tried again at the next ask; once written, a reason said is
+    /// taken back. None when `intent` is no kept leave waiting (the caller answers it as usual); else the entries to
+    /// write.
+    pub fn kept_step_done(
+        &mut self,
+        live: &Tree,
+        intent: Id,
+        why: Option<&Refusal>,
+        now: Micros,
+    ) -> Option<Vec<Effect>> {
+        // Kept on its crew still (its commit may already have let it run again).
+        let activity = *self.leave_waits.get(&intent)?;
+        if !parked_leaves(live, activity).is_ok_and(|ls| ls.iter().any(|l| l.id == intent)) {
+            return None;
+        }
+        let start = self.activities.stream.len();
+        let mut tree = live.frozen();
+        self.say_leave_wait(&mut tree, activity, intent, why, now);
+        Some(self.activities.stream.drain(start..).collect())
+    }
+
     /// Whether leave `intent` was kept on an activity's node: however its request ends, its row goes with its answer.
     pub fn leave_kept(&self, intent: Id) -> bool {
         self.kept_leaves.contains(&intent)
@@ -463,6 +583,7 @@ impl Engine {
     /// the same part as its answer.
     pub fn kept_leave_ended(&mut self, live: &Tree, intent: Id, now: Micros) -> Vec<Effect> {
         self.kept_leaves.remove(&intent);
+        self.leave_said.remove(&intent);
         for acts in self.held.values_mut() {
             acts.retain(|a| a.id != intent);
         }

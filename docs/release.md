@@ -213,7 +213,10 @@ summary; look at the stills. `gh workflow run first-day.yml --ref main` runs it 
 `-f what=approve -f names=<Name>,<Name>` approves those pending Soul cards for a run whose Souls are the test person's.
 `-f what=retire-leftovers` retires every live Soul the test person owns, for good, through the page's own Retire
 ([`tools/release/retire-leftovers.mjs`](../tools/release/retire-leftovers.mjs)), and lists them: by hand only, when no
-release, film or day run is using one.
+release, film or day run is using one. It then archives the check worlds (`first-day-*`, `walk-*`, `god-walk-*`,
+`recovery-release-*`) the test person still holds, and asks again for each one named in `-f names=` (a world whose archive
+is pending is off the account's list, and only a completed archive frees one of its five worlds); never `release-look`,
+never a film's world. Each world and its answer are in the run's summary (#8195).
 `-f what=film` and `-f what=rack-bay` run a shoot ([`tools/playtest/films`](../tools/playtest/films/README.md)) or the
 rack-bay stage with the test person as the world's owner (#8029; worlds that stay: the coordinator's yes first).
 No check signs in by hand or keeps a signed-in browser profile: the ticket's key never leaves GitHub. The naive agent
@@ -224,8 +227,10 @@ fd-god-a) were 9.5 GB of the 19.9 GB the worlds held, until the memory limit end
 
 0. **Before the release**, the worlds running on the machine: `tools/release/running-worlds.mjs`, run there as root
    (`node - list` with this checkout's copy on its input), into `.local/release-<v>/worlds-before.json`.
-1. **Eden:** `post-check.mjs eden` (`what: post-check`): the home page, Eden draws, God Mode for the test person,
-   stream requests 200.
+1. **Eden:** `post-check.mjs eden` (`what: post-check`): the home page, Eden draws, stream requests 200, and no God
+   Mode: the test person is not Eden's god, so the page offers none and the check records `godButton` and expects it
+   false (#8206). God Mode is checked in a world the test person owns: step 2's new world and the release look's
+   `release-look` (#8017).
 2. **New world, God Mode for its maker:** `post-check.mjs newworld <out> walk-<run>` (`what: post-check`): made from the home page's New world (Eden village), it draws, its maker sees God Mode; then the check
    **archives the world it made**, also when a step failed, and passes only when the directory says `archived` and the
    world is off the account's list. The archive is the creator's own (`POST /v1/worlds/archive`, as God Mode's Forsake

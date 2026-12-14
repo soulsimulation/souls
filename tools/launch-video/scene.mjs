@@ -38,7 +38,8 @@
 //    scene's span on the page from its first tick at ×1 with that camera. No camera: the page's own (Broadcast).
 //
 // scene/2:
-//   { "name", "seconds", "hour"?: "HH:MM", "size"?: "1280x720",
+//   { "name", "seconds", "hour"?: "HH:MM", "size"?: "1280x720", "music"?: true (the page's Music switch on for a --realtime
+//     take: a dance floor's track and the world's playlist follow it; off by default, #8133),
 //     "world": { "template": "worlds/templates/<name>.json" | "<file>", "add"?: [<god ops, as a template's batch>],
 //                "map"?: "content/worlds/<world>/map.json", "rows"?: [<map rows>], "entries"?: ["content/kinds/<…>.json"] },
 //     "souls": [{ "id": "ada", "body"?: "<preset>" | "look:<casual|punk|woman | a file in scenes/looks/>",
@@ -90,6 +91,7 @@ export function checkScene(scene) {
   const errs = [], ids = (scene?.souls ?? []).map((s) => s?.id);
   if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(scene?.name ?? '')) errs.push('name: lowercase letters, digits, dashes');
   if (!(scene?.seconds > 0)) errs.push('seconds: the take\'s length');
+  if (scene?.music !== undefined && typeof scene.music !== 'boolean') errs.push('music: true or false');
   if (typeof scene?.world?.template !== 'string') errs.push('world.template: a template file');
   if (!ids.length || !ids.every((id) => /^[a-z][a-z0-9-]{0,31}$/.test(id ?? ''))) errs.push('souls[].id: lowercase letters, digits, dashes');
   if (!(scene?.souls ?? []).every((s) => s?.body === undefined || /^(look:)?[a-z][a-z0-9-]{0,40}$/.test(s.body))) errs.push('souls[].body: the name of a body preset, or look:<preset>');
@@ -287,7 +289,7 @@ export async function stage(scene, { out, keep = false, size = null, headed = fa
       // a beat with neither: each Soul's command, or its commands one after another (`each`)
       for (const b of scene.beats ?? []) whoOf(b).forEach((id, i) => beats.push(sleep(b.at + i * (b.stagger ?? 0)).then(() => (b.then || b.retry ? chain(id, b) : doAll(id, b, now)))));
     };
-    const take = { url: world.page, out: join(dir, `${scene.name}.mp4`), seconds: scene.seconds, size: `${w}x${h}`, hour: scene.hour ?? '12:00', headed, log, meta: { kind: 'staged', recording: { id: scene.name }, world: { template: basename(scene.world.template, '.json') } } };
+    const take = { url: world.page, out: join(dir, `${scene.name}.mp4`), seconds: scene.seconds, size: `${w}x${h}`, hour: scene.hour ?? '12:00', music: scene.music === true, headed, log, meta: { kind: 'staged', recording: { id: scene.name }, world: { template: basename(scene.world.template, '.json') } } };
     let sidecar, planned = null;
     if (camera?.plan) {
       // a planned camera: the scene plays first, then its span is planned from the world's history (shoot.mjs, the

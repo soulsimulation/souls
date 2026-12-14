@@ -167,9 +167,9 @@ export const ROWS = [
       return { saw: r.text, checks: [ck('refused', r.exit !== 0 && !card, card ? `the changed client was let ask (a card, code ${card.code})` : `exit ${r.exit}`), ck('plain-sentence', p.ok, p.detail), ck('nothing-running', running === 0, `${running} process(es) of the home`)] };
     } },
   // one click: a first pairing gives the computer no login, and the approval on the card is the owner's licence (#6778)
-  { id: 'W1', quality: 'Second Soul', title: '"Make me another, named Wren", same world, from a chat in another folder', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
+  { id: 'W1', quality: 'Second Soul', title: '"Make me another, named Wren", same world, from a chat in another folder', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` still reaches the first Soul, the home\'s default, never the new one (#8102).',
     run: (b) => another(b, { name: 'Wren', person: b.person, world: null, clicksAllowed: 1 }) },
-  { id: 'W2', quality: 'Second Soul', title: 'One more Soul in another world', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
+  { id: 'W2', quality: 'Second Soul', title: 'One more Soul in another world', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` still reaches the first Soul, the home\'s default, never the new one (#8102).',
     run: (b) => (b.second ? another(b, { name: b.name(), person: b.second.person, world: b.second.world, clicksAllowed: 1 }) : { notRun: 'no second world was started (--no-second-world)' }) },
   { id: 'O1', quality: 'Older home', title: 'A folder with a client and its own .souls, then the new line in the folder above it', expect: 'The old commands work as before; the old home\'s files are byte-identical; the new Soul is in ~/.souls.',
     run: async (b) => {
@@ -413,14 +413,15 @@ async function another(b, { name, person, world, clicksAllowed }) {
   const cast = await a.client('cast', { cwd }), words = `Which of us is this ${b.now()}`;
   const bare = await a.client(`say "${words}"`, { cwd });
   await pause(b.settleMs ?? 3000);
-  const acted = (await b.person.said(words)) || (await person.said(words));
+  // #8102: the first Soul is the home's default once there are two, so the chat that ran it with no name still does
+  const by = (await b.person.said(words)) || (await person.said(words)), byFirst = String(by).toLowerCase() === first.toLowerCase();
   return { saw: r.text, checks: [
     ck('one-command', r.commands === 1, `${r.commands} client command(s): ${r.steps.map((s) => s.command.split(' ').slice(2, 3)).join(', ')}`),
     ck('no-fetch', r.fetches === 0, `${r.fetches} fetch(es) of the client`),
     ck('clicks', person.clicks() - clicks <= clicksAllowed, `${person.clicks() - clicks} click(s) on the page, at most ${clicksAllowed}`),
     ck('both-souls', one(mine) && connected(mine) && one(kept), `${name}: ${soulsWords(mine)}; ${first}: ${soulsWords(kept)}`),
     ck('cast-lists-all', cast.code === 0 && cast.out.includes(first) && cast.out.includes(name), `cast (exit ${cast.code}) ${[first, name].filter((n) => !cast.out.includes(n)).map((n) => `does not list ${n}`).join(', ') || 'lists both'}`),
-    ck('no-soul-refused', bare.code !== 0 && /--soul/.test(`${bare.text}${bare.out}${bare.err}`) && !acted, acted ? 'a Soul said the words: the command acted for one of them' : `exit ${bare.code}: ${bare.text.slice(0, 160)}`)] };
+    ck('no-soul-reaches-first', bare.code === 0 && byFirst, by ? `${by === true ? 'a Soul' : by} said the words${byFirst ? '' : `, not ${first}`}; exit ${bare.code}` : `exit ${bare.code}, no Soul said the words: ${bare.text.slice(0, 160)}`)] };
 }
 
 /** Runs the rows on a bench. A row that throws is a failed row, never a stopped battery. → rows, each
@@ -631,7 +632,8 @@ function personOn(page, { pageState, open }) {
       await page.evaluate(() => { location.hash = ''; }).catch(() => {});
       return out;
     },
-    said: async (text) => (await pageState(page)).speech.some((w) => String(w.text ?? '').includes(text)),
+    /** Who said `text` on the page: the Soul's name (true when the page names none), or false. */
+    said: async (text) => { const w = (await pageState(page)).speech.find((x) => String(x.text ?? '').includes(text)); return w ? (w.who ?? true) : false; },
     /** The owner writes to the Soul from its card ("Message your agent"). → whether the page sent it */
     message: async (name, text) => {
       const s = (await named(name))[0];
