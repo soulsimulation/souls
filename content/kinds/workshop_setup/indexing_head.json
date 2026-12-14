@@ -205,7 +205,7 @@
         "over_us": 350000
       },
       {
-        "part": "pin",
+        "part": "slide",
         "field": "pin_engaged",
         "do": "slide",
         "axis": "z",
@@ -266,7 +266,7 @@
             160
           ],
           "tint": "handle",
-          "role": "pin",
+          "role": "slide",
           "pivot": [
             260,
             880,
