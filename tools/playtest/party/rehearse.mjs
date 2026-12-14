@@ -226,6 +226,7 @@ async function pairServedSeat({ run, world, page, directory, index, record }) {
     body: JSON.stringify({ code: pairing.code, confirm: true, test_person: `party-owner-${index}` }),
   });
   assert.equal(approved.status, 200);
+  await seat.cli('start'); // #5335: pair returns at once; start waits for the approval and starts the client
   for (const until = Date.now() + 30000; Date.now() < until;) {
     const status = await seat.cli('status');
     if (status.connected && !status.syncing && status.body) { seat.body = status.body; record({ person: seat.label, status }); return seat; }
