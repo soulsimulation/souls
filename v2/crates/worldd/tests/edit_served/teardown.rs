@@ -84,7 +84,7 @@ const STAIR_AT: [i64; 2] = [-2_164, -572];
 /// What each part is walked on and up is its kind's (`geometry.floors`, `stairs`, `ladders`): a sheet's top, the
 /// flight's stair from the ground to the deck's top, each frame's ladders. Returns the facts and
 /// the bay's slot numbers, by name.
-fn bay_world(d: &Path) -> (String, BTreeMap<String, u64>) {
+fn bay_world(d: &Path, one_frame: bool) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -160,6 +160,10 @@ fn bay_world(d: &Path) -> (String, BTreeMap<String, u64>) {
     }
     for (k, sz) in SHEETS_Z.iter().enumerate() {
         things.push((format!("sheet-{}", k + 1), 4, [x, 0, z + sz, 0]));
+    }
+    if one_frame {
+        // Only the plan and its first frame, so no stock blocks a lay-down.
+        things.retain(|(id, _, _)| matches!(id.as_str(), "bay" | "frame-1"));
     }
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
@@ -245,7 +249,7 @@ impl Bay {
     /// [`Bay::serve`], with `more` writing the test's own entries into the world's entries folder before it is seeded.
     fn serve_entries(tag: &str, souls: u64, more: impl FnOnce(&Path)) -> Bay {
         let d = scratch(tag);
-        let (facts, slots) = bay_world(&d);
+        let (facts, slots) = bay_world(&d, false);
         more(&d.join("entries"));
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let w = seed_entries(
@@ -843,29 +847,177 @@ fn gap_a_frame_under_a_soul_on_the_deck_is_refused_support_none_not_part_stood_o
 }
 
 /// With every beam out, frame 1 stands only while held. `test_deck_frame`'s `hold_crew` is 1 (its card: one holds it
-/// up for its beams, as the build has it), so one of its two holders lets go and the other holds it up alone; the
-/// last holder letting go is refused `support.none`, with the step that frees it, and the frame stays in its slot. A
-/// frame two must hold refuses the first leave `support.holders` (the 12 ft upright, in the take-down below).
+/// up for its beams, as the build has it), so one of its two holders lets go and the other holds it up alone. The last
+/// holder's leave is not refused (the fifth order): it is kept, the holder holding on, and frame 1 is to be laid down
+/// beside the bay under it first. Here no side of the bay is clear to lay it on, so the world says once why the leave
+/// waits, and frame 1 stays standing in its slot, held: never left unheld. (Laid down once room is made:
+/// `a2_souls_take_put_and_unseat_rack_parts_by_intents`; a frame two must hold: `closed_held_admission`'s post.)
 #[test]
-fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_is_refused() {
+fn teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_with_no_room_waits_holding_it() {
     let (mut k, crews) = Bay::down_to("tdw4", 6);
     let c = crews.unwrap()[0];
     k.leave(2, c);
-    let got = k.hands[3].act("activity:leave", c, BTreeMap::new());
-    refused_as(
-        &got,
-        "support.none",
-        "the last holder lets go of unbraced frame 1",
-    );
-    assert!(
-        got.detail.contains("part:unseat"),
-        "names the step that frees it: {got:?}"
+    let from = logged(&k.w).len();
+    k.hands[3].send("activity:leave", c, BTreeMap::new());
+    pass(&k.w, Duration::from_secs(5));
+    let said: Vec<Vec<u8>> = logged(&k.w)[from..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+        .filter_map(|ev| match ev.fields.get(&2) {
+            Some(Value::Bytes(b)) => Some(b.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        vec![b"laydown.no-room".to_vec()],
+        "the kept leave says once why it waits"
     );
     assert_eq!(
         where_is(&k.w, k.frames[0]).0,
         Some(k.bay),
-        "frame 1 still in its slot"
+        "frame 1 still standing in its slot, held"
     );
+    // Its leaver is still a member, and its leave is unanswered.
+    let leaver = body_of(&k.w, k.hands[3].soul);
+    let (copy, _) = served_copy(&k.w);
+    let t = copy.tree();
+    let Some(Value::Array(members)) = t
+        .handle(c)
+        .and_then(|h| t.node(h))
+        .and_then(|n| n.fields().get(&replica::activity::F_MEMBERS).cloned())
+    else {
+        panic!("the crew's members")
+    };
+    assert!(
+        members.iter().any(|m| matches!(m, Value::Array(m)
+            if replica::effects::read_id(&m[1]).ok() == Some(leaver))),
+        "the leaver still holds frame 1"
+    );
+    let clock = clock_of(&k.w.dir).expect("a test clock");
+    let key = (
+        encode(&k.hands[3].soul.to_value()).unwrap(),
+        k.hands[3].sequence,
+    );
+    assert!(
+        !clock.lock().unwrap().answered.contains(&key),
+        "the leave is kept, not answered"
+    );
+}
+
+/// #7764: a final holder asks once to leave. The former carrier stands in the sweep of all three
+/// possible lay-downs. The 60 s way-out bound on a departing body cannot end the hold on its part.
+#[test]
+fn a_holders_leave_waits_past_61_seconds_then_lays_down_once_the_sweep_is_clear() {
+    use worldd::engine::steps::pending_member_leave_answers;
+
+    let d = scratch("holder61");
+    let (facts, slots) = bay_world(&d, true);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &facts,
+        2,
+        ((x - 4_000) / 1000, (z - 5_000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let im = import_eden::load(&facts).unwrap();
+    let (bay, frame) = (im.nodes["bay"], im.nodes["frame-1"]);
+    let mut hands: Vec<_> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let at = |x, z: i64| Bay::at(x, z - 1_448);
+    walk_all(
+        &mut hands,
+        w.ground,
+        &[(0, at(1_060, 0)), (1, at(-1_060, 0))],
+        "beside the frame",
+    );
+    let crew = crew_of_all(&w, &mut hands, 0, &[1]);
+    let take = hands[0].act("part:take", crew, part_of(frame));
+    assert_eq!(take.kind, 1, "take: {take:?}");
+    let into = BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots["upright_a"]))]);
+    let put = hands[0].act("part:put", crew, into);
+    assert_eq!(put.kind, 1, "put: {put:?}");
+    let gone = hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(gone.kind, 1, "one holder is enough: {gone:?}");
+    walk_all(&mut hands, w.ground, &[(0, at(0, -1_200))], "in the sweep");
+
+    hands[1].send("activity:leave", crew, BTreeMap::new());
+    pass(&w, Duration::from_millis(50));
+    let pending = || pending_member_leave_answers(served_copy(&w).0.tree());
+    let [leave]: [_; 1] = pending().try_into().expect("one pending leave");
+    assert_eq!(leave.body, body_of(&w, hands[1].soul));
+    assert_eq!(leave.request.actor, Actor::Soul(hands[1].soul));
+    assert_eq!(leave.request.sequence, hands[1].sequence);
+    assert_eq!(leave.request.target, Some(Target::Node(crew)));
+    assert_eq!(leave.request.verb.as_str(), "activity:leave");
+    let last_tick = || {
+        logged_all(&w)
+            .iter()
+            .rev()
+            .find_map(|p| match p.rest.get(&answers::TICK) {
+                Some(Value::Uint(tick)) => Some(*tick),
+                _ => None,
+            })
+            .expect("a logged tick")
+    };
+    let from = last_tick();
+    let finals = || {
+        logged_all(&w)
+            .iter()
+            .flat_map(|p| match p.rest.get(&answers::ANSWERED) {
+                Some(Value::Array(rows)) => rows.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|row| {
+                let Value::Map(row) = row else { return None };
+                if row.get(&3) != Some(&leave.intent.to_value()) {
+                    return None;
+                }
+                let Value::Bytes(frame) = &row[&4] else {
+                    panic!("a recorded answer")
+                };
+                (!answers::is_progress(frame))
+                    .then(|| read_answer(&decode(frame).unwrap().value).kind)
+            })
+            .collect::<Vec<_>>()
+    };
+    pass(&w, Duration::from_secs(61));
+    // Make the idle clock visible in the log without moving either body.
+    let probe = hands[0].act("test:clock-probe", w.ground, BTreeMap::new());
+    assert_eq!(probe.kind, 2, "the clock probe changes nothing");
+    let elapsed = (last_tick() - from) * TICK_US as u64;
+    assert!(elapsed >= 61_000_000 && elapsed > sim::forms::WAY_OUT_WAIT as u64);
+    assert_eq!(pending(), vec![leave.clone()], "same leave still pending");
+    assert!(finals().is_empty(), "no receipt or refusal while blocked");
+    assert_eq!(where_is(&w, frame).0, Some(bay), "frame still seated");
+    assert_eq!(where_is(&w, crew).0, Some(frame), "crew holds the frame");
+    assert_eq!(tree_members(&w, crew), Some(1), "one holder");
+    let reasons: Vec<_> = logged(&w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:member-waiting" && ev.fields[&1] == crew.to_value())
+        .map(|ev| ev.fields[&2].clone())
+        .collect();
+    assert_eq!(reasons, vec![Value::Bytes(b"laydown.no-room".to_vec())]);
+
+    walk_all(
+        &mut hands,
+        w.ground,
+        &[(0, at(0, -5_000))],
+        "outside the sweep",
+    );
+    let got = socket_end(&mut hands[1].s);
+    assert_eq!(got.kind, 1, "the original leave completes: {got:?}");
+    assert_eq!(where_is(&w, frame).0, Some(w.ground), "frame laid down");
+    assert!(pending().is_empty(), "the leave is cleared");
+    pass(&w, Duration::from_secs(1));
+    assert_eq!(finals(), vec![1], "one receipt");
 }
 
 // --- Take-down by joined members (#5453). -----------------------------------------------------------------------------
@@ -1564,18 +1716,8 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         k.leave(5, c);
     }
 
-    // Wrong: a holder lets go of frame 1, braced by nothing now.
-    let got = k.hands[2].act("activity:leave", crews[0], BTreeMap::new());
-    refused_as(
-        &got,
-        "support.holders",
-        "a holder lets go of unbraced frame 1",
-    );
-    assert_eq!(
-        where_is(&k.w, k.frames()[0]).0,
-        Some(bay),
-        "frame 1 still in its slot"
-    );
+    // (A holder's leave of frame 1, braced by nothing now, would be kept and frame 1 taken down first: the fifth order,
+    // `teardown_wrong_a_holder_letting_go_of_an_unbraced_frame_with_no_room_waits_holding_it`.)
 
     // (4) Each frame lowered out of its slot, away from the bay, by its holders (the asker its lifter).
     for (f, (a, b)) in [(1, 2), (3, 4)].into_iter().enumerate() {
