@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { startOldPage } from '../arena/new-engine/old-page.mjs';
+import { servedRun } from '../lib/served-run.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { defOf } from '../../entry/look.mjs';
@@ -376,17 +377,17 @@ export async function lecternTurns({ seats, lecture, slide = SLIDES[0], record =
 }
 
 /** Fresh homes run the exact client downloaded from the served world, including its normal pairing flow. */
-async function pairServedSeat({ world, page, directory, folder, index, record }) {
+async function pairServedSeat({ run, world, page, directory, folder, index, record }) {
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: join(folder, '.souls'), BRAIN_MODE: 'fake' };
   mkdirSync(folder, { recursive: true });
-  const seat = { label: names[index], body: null, cli: async (...words) => {
+  const seat = { label: names[index], body: null, cli: run.seat(env.SOULS_HOME, async (...words) => {
     const result = await exec(process.execPath, [join(directory, 'served-client.mjs'), ...words], {
       cwd: folder, env, timeout: 90000, maxBuffer: 8000000,
     });
     const lines = result.stdout.trim().split('\n');
     for (const line of lines.reverse()) { try { return JSON.parse(line); } catch { /* pair also prints its approval link */ } }
     throw new Error('the served client returned no JSON answer');
-  } };
+  }) };
   const pairing = await seat.cli('pair', page, '--name', names[index]);
   assert.equal(pairing.step, 'approve', 'ordinary owner approval requested');
   const response = await fetch(new URL('/v1/pair/approve', world.directory), {
@@ -475,9 +476,11 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
   writeFileSync(template, JSON.stringify(rehearsalTemplate(JSON.parse(readFileSync(join(REPO_ROOT, 'worlds/templates/eden-2026.json'), 'utf8')))));
   const facts = exportFacts(template, join(directory, 'facts.json'), join(REPO_ROOT, 'content/worlds/eden/map.json'));
   let running, filming = null;
-  const seats = [];
+  const seats = [], run = servedRun({ log: (l) => console.error(l) });  // #8220: every client and the world end with the run, however it ends
   try {
-    running = await startOldPage({ template, facts, dir: join(directory, 'page'), bodies });
+    const starting = startOldPage({ template, facts, dir: join(directory, 'page'), bodies, signal: run.signal });
+    run.onStop(() => starting.then((w) => w.stop(), () => {}));  // a start that fails has stopped what it started
+    running = await starting;
     report.page = running.page; save();
     const configResponse = await fetch(running.page + 'v1/config');
     const config = await configResponse.json();
@@ -486,7 +489,7 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
     assert.equal(clientResponse.status, 200); assert.equal(hash(client), config.soulClient.sha256, 'served client hash');
     writeFileSync(join(directory, 'served-client.mjs'), client);
     report.clientSHA256 = hash(client);
-    for (let index = 0; index < 5; index++) seats.push(await pairServedSeat({ world: running.world, page: running.page, directory, folder: join(directory, 'people', String(index)), index, record }));
+    for (let index = 0; index < 5; index++) seats.push(await pairServedSeat({ run, world: running.world, page: running.page, directory, folder: join(directory, 'people', String(index)), index, record }));
     const find = async (words, kind) => (await seats[0].cli('find', words)).found.filter((node) => node.kind === kind);
     const lecture = (await find('presentation-lectern', 'eden:screen_lecture'))[0]?.id;
     const question = (await find('question-stand', 'eden:conference_question'))[0]?.id;
@@ -541,8 +544,7 @@ export async function rehearse({ directory, startFile = null, onReady = () => {}
   } catch (error) { report.failure = String(error.stack ?? error); save(); throw error; }
   finally {
     if (filming) await filming.stop().catch(() => {});
-    await Promise.allSettled(seats.map((seat) => seat.cli('quit')));
-    if (running) await running.stop();
+    await run.stop();
     report.stopped = true; save();
   }
 }

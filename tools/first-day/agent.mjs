@@ -8,11 +8,12 @@
 // tester's configuration (proved on 7 Dec: `claude -p` answers with `HOME` empty). Two modes (#6411): `counted` runs
 // the agent on the app's default permission setting with the person's hand (hand.mjs) answering every dialog, so the
 // dialogs are counted; `auto` (`--permission-mode auto`) is the faster second mode, with no dialogs to count.
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { processesNaming } from '../playtest/lib/served-run.mjs';
 import { CLIENT_RE, plainCommand } from './hand.mjs';
 
 export { CLIENT_RE, hideSignIn } from './hand.mjs';
@@ -275,11 +276,7 @@ export function personReply(final, { name, ruleAdded = false }) {
 /** The agent's own Soul daemon(s), started by its client in its folder: stopped by pid, never by a pattern. */
 export function stopAgentProcesses(dir) {
   let n = 0;
-  for (const l of execFileSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n')) {
-    if (!l.includes(dir)) continue;
-    const pid = Number(l.trim().split(/\s+/)[0]);
-    if (pid && pid !== process.pid) { try { process.kill(pid); n++; } catch { /* gone */ } }
-  }
+  for (const { pid } of processesNaming(dir)) { try { process.kill(pid); n++; } catch { /* gone */ } }
   return n;
 }
 
