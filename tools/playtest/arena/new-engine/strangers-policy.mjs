@@ -172,6 +172,7 @@ async function main() {
   if (!folder || !soul) { console.error('usage: strangers-policy.mjs --folder <seat folder> --soul <id> [--think 2-90] [--seed n] [--late s] [--minutes m]'); process.exit(2); }
   const think = String(opt('think', '2-90')).split('-').map(Number), late = Number(opt('late', 0)), minutes = Number(opt('minutes', 20));
   const home = join(folder, '.souls'), log = join(folder, 'commands.jsonl'), turns = join(folder, 'policy.jsonl');
+  // client-home: the seat the parent run (strangers.mjs) paired, and ends with its served run
   const seat = seatOf({ label: soul, folder, home, soul, env: seatEnv(home), log });
   let stopping = false;
   const end = async () => { if (stopping) return; stopping = true; await seat.stop(); process.exit(0); };

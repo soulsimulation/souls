@@ -162,7 +162,8 @@ test('dedicated support controls remain random-access and preserve recorded inpu
     draw(controls[6]);
     const paired=views.bones()[id].arms.find(a=>a.side==='right')!;
     assert.equal(paired.source,'expression');assert.equal(paired.contact,1);assert.equal(paired.err,0);
-    assert.deepEqual(paired.palm,[1.4737,1.0036,-.9292],'the paired contact retains its clean-source target');
+    // #8249: the paired hand meets on the line between the bodies, from this body's own shoulder width
+    assert.deepEqual(paired.palm,[1.4628,1.0036,-.8863],'the paired contact retains its clean-source target');
     assert.deepEqual(paired.target,paired.palm);
     draw(controls[9]);
     const kneeling=views.bones()[id];
