@@ -6,6 +6,12 @@
 //   const cli = run.seat(home, send);        // before `pair`: a seat that fails while it pairs is stopped too
 //   run.onStop(() => world.stop());          // after the clients, the last added first
 //   try { … } finally { await run.stop(); }
+//
+// A runner that pairs its seats through arena/new-engine/seat.mjs (`pairSeat`, `seatOf`) gets this for nothing: each
+// seat's home is told to the process's one shared run (`sharedRun`, #8262). Whatever happens, a client a run's home
+// records is not left running once the process has gone: on its exit, one still running is stopped by its pid.
+// lib/client-starts.test.mjs fails a runner under tools/playtest that names a client's home (`SOULS_HOME`) and uses
+// neither.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -48,23 +54,41 @@ function within(promise, ms) {
 async function endHome(home, quit, quitMs) {
   const pids = clientsOf(home);
   if (!pids.length) return false;
-  await within(Promise.resolve().then(quit).catch(() => {}), quitMs);
+  const sent = Promise.resolve().then(quit).catch(() => {});
+  await within(sent, quitMs);
   if (await gone(pids, quitMs / 6)) return false;
-  for (const signal of ['SIGTERM', 'SIGKILL']) {
-    for (const pid of clientsOf(home)) { try { process.kill(pid, signal); } catch { /* gone */ } }
-    if (await gone(pids, 5000)) break;
-  }
+  const kill = async () => {
+    for (const signal of ['SIGTERM', 'SIGKILL']) {
+      const now = clientsOf(home);
+      for (const pid of now) { try { process.kill(pid, signal); } catch { /* gone */ } }
+      if (await gone(now, 5000)) break;
+    }
+  };
+  await kill();
+  // a command still answering when the clients were stopped starts one again to answer (#8262): once it has, end that too
+  await within(sent, 10_000);
+  if (clientsOf(home).length) await kill();
   return true;
 }
 
+/** Each client the homes record that still runs, sent SIGTERM at once: what a process can still do as it exits. */
+function endAtExit(homes) {
+  for (const dir of homes) for (const pid of clientsOf(dir)) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
+}
+
 /**
- * One served run. SIGHUP, SIGINT and SIGTERM stop it and end the process. `quitMs`: how long a client has for `quit`.
+ * One served run. SIGHUP, SIGINT and SIGTERM stop it and end the process; with `shared`, only when no other handler
+ * listens for the signal (a runner's own handler ends the process, and the exit stops the clients). On the process's
+ * exit before the stop has ended (a throw with no `finally`, a `process.exit`), each client still running is stopped by
+ * its pid. `quitMs`: how long a client has for `quit`.
  * → {signal: aborts as the stop begins, home(dir, quit): a client home to end, seat(dir, send): a seat's home and its
  *    `cli`, starting(promise): what may still be starting a client, onStop(end), stop()}
  */
-export function servedRun({ log = () => {}, quitMs = 30_000 } = {}) {
+export function servedRun({ log = () => {}, quitMs = 30_000, shared = false } = {}) {
   const ending = new AbortController(), homes = new Map(), ends = [], going = new Set();
   let stopped = null;
+  const atExit = () => endAtExit(homes.keys());
+  process.on('exit', atExit);
   const end = async () => {
     ending.abort(new Error('the run is stopping'));
     await within(Promise.allSettled(going), 30_000);  // a client being started is recorded once its command has answered
@@ -73,9 +97,13 @@ export function servedRun({ log = () => {}, quitMs = 30_000 } = {}) {
     }));
     for (const f of ends.splice(0).reverse()) await Promise.resolve().then(f).catch((e) => log(`stopping: ${e.message}`));
     for (const s of Object.keys(EXITS)) process.off(s, interrupted);
+    process.off('exit', atExit);
   };
   const stop = () => (stopped ??= end());
-  const interrupted = (s) => { log(`${s}: stopping`); stop().finally(() => process.exit(EXITS[s])); };
+  const interrupted = (s) => {
+    if (shared && process.listenerCount(s) > 1) return;  // the runner's own handler ends the process; its exit ends the clients
+    log(`${s}: stopping`); stop().finally(() => process.exit(EXITS[s]));
+  };
   for (const s of Object.keys(EXITS)) process.on(s, interrupted);
   const home = (dir, quit) => { homes.set(dir, quit); };
   const starting = (promise) => { const done = () => going.delete(promise); going.add(promise); promise.then(done, done); return promise; };
@@ -90,4 +118,11 @@ export function servedRun({ log = () => {}, quitMs = 30_000 } = {}) {
       };
     },
   };
+}
+
+let theShared = null;
+/** The process's one shared run (#8262): what `pairSeat` and `seatOf` tell each seat's home to, and a runner that starts
+ *  a client by hand may too (`sharedRun().home(home, quit)`). Stopped by a signal, or at the process's exit. */
+export function sharedRun() {
+  return (theShared ??= servedRun({ log: (l) => console.error(`served-run: ${l}`), shared: true }));
 }

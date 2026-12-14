@@ -21,6 +21,7 @@ import { pathToFileURL } from 'node:url';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { creatorSeat, newWorld, soulSeat, testOwner, ticketOwner } from '../rack-bay/staged.mjs';
 import { AT, AT_LIVE, buildAndTakeDown, findIds, runner, stageLive } from '../rack-bay/rack-bay.mjs';
+import { servedRun } from '../lib/served-run.mjs';
 
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 if (!opt('dir')) { console.error('usage: films.mjs --dir <dir> [options]: see the header and README.md'); process.exit(2); }
@@ -168,6 +169,16 @@ async function haulGeneratorFirst(ls, r, bodies) {
 
 const seats = {}, fronts = new Map(), lastGrip = new Map();
 let owner = null, god = null, stack = null, tunnel = null, localGod = null;
+// #8262: the agents' clients (a seat on the camera host is ended by its own quit), the creator, the owner and the stack
+// end with the run, on a pass, a failure or a signal.
+const run = servedRun({ log });
+run.onStop(async () => {
+  for (const s of Object.values(seats)) await s.quit().catch(() => null);
+  await god?.quit().catch(() => null);
+  await owner?.close().catch(() => null);
+  if (stack && !argv.includes('--keep')) await stack.stop();
+  tunnel?.kill();
+});
 try {
   if (argv.includes('--local')) {
     const { startOldPage } = await import('../arena/new-engine/old-page.mjs');
@@ -367,11 +378,7 @@ try {
 } catch (e) { out.failed = e.message; log(`stopped: ${e.stack ?? e.message}`); }
 finally {
   save();
-  for (const s of Object.values(seats)) await s.quit().catch(() => null);
-  await god?.quit().catch(() => null);
-  await owner?.close().catch(() => null);
-  if (stack && !argv.includes('--keep')) await stack.stop();
-  tunnel?.kill();
+  await run.stop();
   log('end');
   process.exitCode = out.failed ? 1 : 0;
 }

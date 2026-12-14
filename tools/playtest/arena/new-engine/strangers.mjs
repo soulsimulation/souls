@@ -317,7 +317,7 @@ async function main(args, use, running) {
       // a cast's seat runs its case's program with its part and times; any other, the one policy
       const args = c.cast ? [c.policy, '--folder', s.folder, '--soul', s.soul, '--seed', String(seed * 100 + k), ...c.castArgs(k, c.cast, bodies ? c.bodies : null)]
         : [POLICY, '--folder', s.folder, '--soul', s.soul, '--think', th.join('-'), '--seed', String(seed * 100 + k), '--minutes', String(minutes)];
-      const p = spawn(process.execPath, args,
+      const p = spawn(process.execPath, args,  // client-home: s.home, pairSeat's, ended with this process's served run
         { cwd: s.folder, env: seatEnv(s.home), stdio: ['ignore', 'ignore', 'pipe'] });
       p.stderr.on('data', (d) => log(c.quiet ? `${s.label}: wrote ${d.length} bytes of errors` : `${s.label}: ${String(d).trim().slice(0, 300)}`));
       procs.push(p); s.proc = p;
