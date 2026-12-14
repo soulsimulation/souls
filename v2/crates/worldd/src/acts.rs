@@ -2475,6 +2475,10 @@ fn seat_args(entry: &Json, form: &str, on: Id, slot: u64) -> skills::form_runner
         .collect()
 }
 
+/// The sections of an entry read from the entry itself (`sim`'s areas, rides and vehicles, a stocked container's
+/// stock), which the kind format does not read ([`replica::kinds::entry::entry_to_kind`]): [`loaded`] leaves them out.
+const BESIDE_THE_KIND: [&str; 4] = ["stock", "areas", "ride", "vehicle"];
+
 /// The entries' amounts as F4 reads them (`Forms::kinds`): each entry without its forms and roles, a timed field left
 /// out. An activity's roles are not part of its kind (`Structure::from_entries` leaves them out too): kept, the kind
 /// loader refused the whole entry, and a form's `set ... by` on a harvest's basket was refused `field-unknown`. The
@@ -2494,9 +2498,11 @@ pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
                 // Nor a schedule (a stall's open times), which no form reads as an amount (#6369).
                 state.retain(|(_, f)| f.get("type").and_then(Json::str) != Some("schedule"));
             }
-            // Nor a stock section, which the kind format does not read: without it a stocked container's amounts load,
-            // so its take's fall of the count is bound against them (#6369).
-            o.retain(|(k, _)| k != "stock");
+            // Nor the sections read from the entry itself, beside the kind, which the kind format does not read: a
+            // stock (#6369), the areas a Soul stands, sits or lies in, a ride's and a vehicle's (#8267). Without them the
+            // entry loads, so a stocked container's take, or a meadow's pick, has its count bound against its fields;
+            // with one the loader refused the whole entry and each change of a count was refused `field-unknown`.
+            o.retain(|(k, _)| !BESIDE_THE_KIND.contains(&k.as_str()));
         }
         if let Ok(text) = replica::kinds::entry::entry_to_kind(&e.to_json()) {
             loaded.load(&[("entry", text.as_str())]);
