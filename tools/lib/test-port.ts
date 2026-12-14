@@ -2,9 +2,11 @@
 // takes its ports at load and keeps them, because a test often stops a server and starts it again, or hands a port to a
 // child before anything listens. So they come from below the OS ephemeral range (Linux 32768+, macOS 49152+): a port
 // taken from listen(0) and released could go to any outbound connection on the host before the file binds it again.
+// They start above 10080, the one port here that fetch refuses unasked ("bad port", a browser rule): a test server that
+// drew it was never reached, and its test failed as if the server were down (#8158's create-new-engine run).
 import { createServer } from 'node:net';
 
-const LOW = 10_000, HIGH = 32_000;
+const LOW = 10_081, HIGH = 32_000;
 
 const free = (port: number) => new Promise<boolean>((resolve) => {
   const probe = createServer();
