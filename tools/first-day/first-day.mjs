@@ -51,7 +51,7 @@ import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accou
 import { checkStep, arrivalChecks, mine, soulClocks, seenDone, placedChecks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { company } from './company.mjs';
-import { stepPassed, findingsOf, confusingOf, markdown, walkOf } from './report.mjs';
+import { stepPassed, findingsOf, confusingOf, markdown, publicText, walkOf } from './report.mjs';
 import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, WORLD_FIRST_KIND, placedExpect, targetsOf, farPlace } from './script.mjs';
 import { LIMITS as LOOK_LIMITS } from '../release/look.mjs';
 import { ownWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
@@ -264,7 +264,7 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
 
 export async function firstDay(opts) {
   const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = [], mode = 'counted', world = true, soulPath = true, log: writeLog = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
-  const log = (m) => writeLog(hideSignIn(m));
+  const log = (m) => writeLog(publicText(hideSignIn(m)));
   log(`sign-in: ${signInRoute()}`);
   const shots = join(out, 'shots'), agentOut = join(out, 'agent');
   for (const d of [shots, agentOut, join(out, 'state')]) mkdirSync(d, { recursive: true });
@@ -799,7 +799,7 @@ export async function firstDay(opts) {
     rep.confusing = confusingOf(rep.turns);
     rep.walk = walkOf(readJsonl(rep.agent.transcript));
     try { rep.videos = readdirSync(join(out, 'video')).map((f) => join(out, 'video', f)); } catch { rep.videos = []; }
-    const cut = (text) => (accountLabel && accountLabel.length >= 3 ? hideSignIn(text).split(accountLabel).join('[the test person]') : hideSignIn(text));
+    const cut = (text) => publicText(accountLabel && accountLabel.length >= 3 ? hideSignIn(text).split(accountLabel).join('[the test person]') : hideSignIn(text));
     writeFileSync(join(out, 'report.json'), cut(JSON.stringify(rep, null, 1)));
     writeFileSync(join(out, 'report.md'), cut(markdown(rep, { root: out })));
     log(`report: ${join(out, 'report.md')}`);
@@ -823,6 +823,6 @@ if (isMain(import.meta.url)) {
   try { build = (await import('node:child_process')).execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await stopAll(CLEANUP); process.exit(130); });
   const rep = await firstDay({ target, out, repo, stamp, build, settleSec: Number(opt('settle', 120)), headed: has('headed'), mode: has('auto') ? 'auto' : 'counted', world: !has('no-world'), soulPath: !has('world-only'), model: opt('model'), judgeModel: opt('judge-model'), explore, template: opt('template', 'worlds/templates/eden-2026.json') });
-  console.log(JSON.stringify({ report: join(out, 'report.md'), passed: rep.passed, steps: rep.steps.length, findings: rep.findings.length, aborted: rep.aborted ?? null }));
+  console.log(publicText(JSON.stringify({ report: join(out, 'report.md'), passed: rep.passed, steps: rep.steps.length, findings: rep.findings.length, aborted: rep.aborted ?? null })));
   process.exit(rep.aborted ? 1 : 0);
 }
