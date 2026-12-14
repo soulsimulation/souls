@@ -77,7 +77,12 @@ export function pressAlong(p: FormPress, seconds: number): number {
   return Number.isFinite(t) ? S(Math.max(0, Math.min(1, (t - p.contact) / (p.second - p.contact)))) : 0;
 }
 
-export type FrameOpts = { /** #8127: drawn over a library clip, which keeps the legs and the torso: only the arms. */ overClip?: boolean; groundSeat?: boolean; since?: number; gap?: number;instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
+export type FrameOpts = { /** #8127: drawn over a library clip, which keeps the legs and the torso: only the arms. */ overClip?: boolean; groundSeat?: boolean; since?: number; gap?: number;
+  /** #8249: a paired gesture's meeting point is on the line between the two bodies at the height between their shoulders:
+   *  how far above this body's shoulders that is (half the partner's shoulder height less its own, m), and this body's
+   *  shoulder half-width, so a short and a tall Soul's fists meet. Undefined: the frames' standard body. */
+  meetUp?: number; shHalf?: number;
+instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:string;
   /** Entry 36: whom a singer sings along with (her voice and the head/breath motion follow its sung notes), and, after
    *  her singing ended, the seconds since (the hand lets go of the mic and the pose eases out). */
   accompanist?: Accompanist | null; released?: number; priorAge?:number;
@@ -105,6 +110,10 @@ export const RIDE_RIM_HAND: HandGoal = [0.3, 0.16, 1.04];
 export const CARRY_HAND: HandGoal = [0.28, -0.03, -0.34];
 /** The hand a carried prop is in: a plate in the left (as placeProp puts it), everything else in the right. */
 export const carrySide = (kind: PropKind): 'left' | 'right' => (kind === 'plate' ? 'left' : 'right');
+/** #8249: an instrument held across the body, its neck in one hand and its body at the other (placeProp). While a
+ *  frame poses both hands it spans them, though the world holds it in one: that hand keeps its body. */
+const ACROSS = new Set<string>(['guitar', 'bass', 'violin', 'viola', 'cello']);
+export const spansHands = (kind: string | null | undefined, hands: readonly (unknown | null)[] | null | undefined): boolean => !!kind && ACROSS.has(kind) && !!hands?.[0] && !!hands?.[1];
 /** The prop drawn for a carried `kind` outside the activities that use it: a book is carried closed, read open. */
 export const carriedProp = (kind: PropKind, activity: string): PropKind => (kind === 'book' && activity !== 'read' && activity !== 'browse' ? 'tome' : kind);
 /** Shoulder height and half width the hand goals below are written for (BODY_MODEL: shoulders at 1.34 m). */
@@ -215,6 +224,7 @@ export const danceStyle = (id: string): 0 | 1 | 2 => Math.floor(idPhase(id) * 3)
 export function activityFrame(activity: string, base: string, seconds: number, id: string, opts: FrameOpts = {}): ActivityFrame | null {
   const inStep = id === WORLD_BEAT, ph = inStep ? 0 : idPhase(id), t = inStep ? seconds * (ON_BEAT[activity] ?? 1) : seconds + ph * 7, seated = base === 'sit' || base === 'sit-ground';
   const gap = Math.max(0.3, Math.min(1.6, opts.gap ?? GAP[activity] ?? 0.9)), mid = gap / 2;
+  const MEET = opts.meetUp ?? 0, MH = opts.shHalf ?? HALF;
   const since = opts.since ?? ((seconds + ph * 7) % 5), env = (a: number, b: number) => S(Math.max(0, Math.min(1, since / a))) * (1 - S(Math.min(1, Math.max(0, since - b) / 0.5)));
   const f: ActivityFrame = { hands: null, feetOut: 0, hop: 0, lean: 0, side: 0, lying: null, look: 0 };
   if (opts.released !== undefined && RETURNS.has(activity)) {
@@ -339,20 +349,20 @@ export function activityFrame(activity: string, base: string, seconds: number, i
       f.hands = [[0.24, -0.1, down + 0.02], [0.26, -0.08, down + 0.02]]; f.look = 0.05 + 0.15 * nod; return f; }
     // together/1 paired gestures: the meeting points are on the line between the two bodies (mid = half the gap)
     case 'handshake': { f.pairedContact = true; const pump = Math.sin(since * 9) * 0.035 * S(Math.min(1, since / 0.6)), k = env(0.6, 2.9);
-      f.hands = [null, [0.06 + (mid - 0.06) * k, 0.02 - (HALF + 0.02) * k, -0.62 + (1.0 - SH + 0.62) * k + pump]]; f.lean = 0.05 * k; f.look = 0.12; return f; }
+      f.hands = [null, [0.06 + (mid - 0.06) * k, 0.02 - (MH + 0.02) * k, -0.62 + (1.0 - SH + MEET + 0.62) * k + pump]]; f.lean = 0.05 * k; f.look = 0.12; return f; }
     case 'high-five': { f.pairedContact = true; const k = since < 0.83 ? S(since / 0.83) : 1 - S((since - 0.9) / 0.9);
-      f.hands = [null, [0.06 + (mid - 0.1 - 0.06) * k, 0.08 - (HALF + 0.03) * k, -0.55 + (1.95 - SH + 0.55) * k]]; f.look = -0.25 * k; return f; }
+      f.hands = [null, [0.06 + (mid - 0.1 - 0.06) * k, 0.08 - (MH + 0.03) * k, -0.55 + (1.95 - SH + MEET + 0.55) * k]]; f.look = -0.25 * k; return f; }
     // #8129: the right fist out to the partner's at chest height, knuckles meeting on the line between the bodies, and back,
     // inside the move's 0.8 s (content/moves/fist_bump.json): out by 0.3 s, held to 0.5 s, down by 0.8 s
     case 'fist-bump': { f.pairedContact = true; const k = since < 0.3 ? S(Math.max(0, since / 0.3)) : 1 - S(Math.max(0, Math.min(1, (since - 0.5) / 0.3)));
-      f.hands = [null, [0.06 + (mid - 0.04 - 0.06) * k, 0.02 - (HALF + 0.02) * k, -0.6 + (1.18 - SH + 0.6) * k]]; f.curl = [0.6, 0.6 + 0.4 * k]; f.lean = 0.04 * k; f.look = 0.1 * k; return f; }
+      f.hands = [null, [0.06 + (mid - 0.04 - 0.06) * k, 0.02 - (MH + 0.02) * k, -0.6 + (1.18 - SH + MEET + 0.6) * k]]; f.curl = [0.6, 0.6 + 0.4 * k]; f.lean = 0.04 * k; f.look = 0.1 * k; return f; }
     case 'hug': { f.pairedContact = true; const k = env(0.9, 4.4), sway = Math.sin(since * 1.6) * 0.05 * k;
       // both arms around the other's upper back: one over the shoulder, one under the arm; a little forward lean and sway
       // the hands reach past the partner's flanks to the middle of their back (gap + a torso's depth ahead)
       f.hands = [[0.08 + (mid * 2 + 0.02 - 0.08) * k, 0.1 - (HALF + 0.02) * k, -0.55 + (-0.1 + 0.55) * k], [0.08 + (mid * 2 - 0.04 - 0.08) * k, 0.1 - (HALF + 0.05) * k, -0.55 + (-0.36 + 0.55) * k]];
       f.lean = 0.1 * k; f.side = sway; f.look = -0.05; return f; }
     case 'give': case 'take': { f.pairedContact = true; const k = env(0.7, 2.0), right = activity === 'give' ? 0.06 : -0.06;
-      f.hands = [null, [0.1 + (mid - 0.1) * k, 0.04 - (HALF + right) * k, -0.6 + (1.05 - SH + 0.6) * k]]; f.look = 0.3 * k; return f; }
+      f.hands = [null, [0.1 + (mid - 0.1) * k, 0.04 - (MH + right) * k, -0.6 + (1.05 - SH + MEET + 0.6) * k]]; f.look = 0.3 * k; return f; }
     case 'clap': { const c = Math.abs(Math.sin(t * Math.PI * 2.2)), k = S(Math.min(1, since / 0.4));
       f.hands = [[0.32 * k + 0.02, (-HALF + 0.02 + 0.07 * c) * k + 0.08 * (1 - k), -0.18 * k - 0.5 * (1 - k)], [0.32 * k + 0.02, (-HALF + 0.02 + 0.07 * c) * k + 0.08 * (1 - k), -0.2 * k - 0.5 * (1 - k)]];
       f.look = 0.05; return f; }
@@ -490,7 +500,7 @@ export function placeProp(obj: THREE.Object3D, kind: PropKind, left: THREE.Vecto
   }
   const two = kind === 'book' || kind === 'cards', at = two && left && right ? _a.copy(left).add(right).multiplyScalar(0.5) : kind === 'plate' ? (left ?? right) : (right ?? left);
   if (!at) { obj.visible = false; return; }
-  if(['guitar','bass','violin','viola','cello'].includes(kind)&&left&&right){
+  if(ACROSS.has(kind)&&left&&right){
     const neck=new THREE.Vector3().subVectors(left,right).normalize();
     const face=fwd.clone().addScaledVector(neck,-fwd.dot(neck)).normalize();
     if(neck.lengthSq()>.9&&face.lengthSq()>.9){_rgt.crossVectors(face,neck).normalize();_m.makeBasis(face,neck,_rgt).setPosition(right);obj.matrixAutoUpdate=false;obj.matrix.copy(_m);obj.matrixWorldNeedsUpdate=true;obj.visible=true;return;}
