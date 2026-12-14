@@ -6235,6 +6235,8 @@ impl Clock {
         // The loads being carried, where their last samples have them: walkers keep apart from each (moving-group rule
         // 3), as the walkers' map learns a load's place only when it is set down or seated.
         if let Some(e) = self.engine.as_ref() {
+            // An act may have ended a join after the previous place pass, even if the body joined again.
+            b.retain_place_walks(|a, body, join| join.is_none_or(|id| e.join_current(a, body, id)));
             b.runner.carrying(e.carried_loads());
             b.runner.crews(e.crew_bodies(self.replica.tree()));
             // Two walking hand in hand hold each other: a follow with a place beside its leader.
@@ -6344,14 +6346,34 @@ impl Clock {
             // a seated member.
             let moving = b.runner.running_bodies();
             let place_walks = b.place_walks();
-            let (acting, todo): (Vec<_>, Vec<_>) = e
+            let (acting, mut todo): (Vec<_>, Vec<_>) = e
                 .pending_places(&b.runner.controller, &moving, &place_walks, &mut b.town)
                 .into_iter()
                 .partition(|t| self.forms.acting(t.1));
             // The members of an activity whose entry gives them their steps walk under their joins (the fifth order),
             // each walk said as its step once it is under way.
-            let joins = e.member_joins(&todo);
+            let mut joins = e.member_joins(&todo);
+            let regular = todo.len();
+            e.member_builds(
+                self.replica.tree(),
+                b,
+                now,
+                &mut todo,
+                &mut joins,
+                |a, body| {
+                    self.forms.acting(body)
+                        || (moving.contains(&body) && !place_walks.contains(&(a, body)))
+                },
+                &place_walks,
+            );
             let (mut taken, walked) = b.take_places_by(&todo, &joins);
+            e.build_places_taken(
+                self.replica.tree(),
+                &todo[regular..],
+                &joins,
+                &mut taken,
+                now,
+            );
             taken.placed.extend(acting.iter().map(|t| (t.0, t.1)));
             e.placed(self.replica.tree(), &mut b.runner.controller, &taken, now);
             if !joins.is_empty() {
