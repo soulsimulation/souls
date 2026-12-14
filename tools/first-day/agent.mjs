@@ -221,9 +221,10 @@ export function say({ cwd, text, sessionId = null, model = null, settings = null
  * did not, and each fresh process lost its folder and the listener it had started, so every ask began by redoing
  * `cd`, `pwd` and `listen --follow`. `claude -p --input-format stream-json` reads each line as one user message on its
  * stdin; a turn ends at that turn's `result` event. `sessionId` resumes the session the earlier turns made.
+ * `onBetween` sees each event that comes while no line is being answered (a listener woke the agent).
  * → {say(text, {onEvent, maxSec}) → the shape `say` gives, with `_at` from the moment the line was written; close()}
  */
-export function liveSession({ cwd, sessionId = null, model = null, settings = null, onSpawn = () => {}, bin = 'claude', env = personEnv(), flags = AGENT_FLAGS }) {
+export function liveSession({ cwd, sessionId = null, model = null, settings = null, onSpawn = () => {}, onBetween = () => {}, bin = 'claude', env = personEnv(), flags = AGENT_FLAGS }) {
   const args = ['-p', '--input-format', 'stream-json', '--replay-user-messages', ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
   const before = seatEnded(sessionId);
   if (before) return { say: () => Promise.resolve(notSent(sessionId, before)), close: () => {}, get refused() { return before; } };
@@ -247,7 +248,11 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
       if (!line.trim()) continue;
       let e; try { e = JSON.parse(line); } catch { continue; }
       if (e.type === 'system' && e.subtype === 'init') init ??= e;
-      if (!current) continue;   // between turns: a background task's notice, not the person's ask
+      if (!current) {   // between turns: a background task's notice, not the person's ask; a refusal there ends the seat too
+        try { onBetween(e); } catch { /* the watcher's own failure never stops the agent */ }
+        if (!refused && (refused = refusalOf(e, calls))) { endSeat(e.session_id ?? init?.session_id ?? sessionId, refused); closed = true; p.stdin.end(); p.kill('SIGTERM'); }
+        continue;
+      }
       // the ask counts from its echo (`--replay-user-messages`), when the agent takes it up: a result before it is a
       // background notice's turn (a run's "say hello" was answered by the notice's "no change" and then never done);
       // an ask taken up inside a running notice's turn is answered by that turn's one result, after the echo

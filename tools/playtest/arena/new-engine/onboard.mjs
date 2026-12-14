@@ -29,6 +29,7 @@ import { sleep } from '../../lib/clock.mjs';
 import { turn } from '../adapters/claude-headless.mjs';
 import { startWorld, stopWorld, exportFacts } from './world.mjs';
 import { pairSeat } from './seat.mjs';
+import { answer } from '../../../../v2/client/served/serve.mjs';
 import { LIVE_ALLOWED, useSeatLogin, commandsFromStream, intentsOf, refusalRate } from './live.mjs';
 
 /** The one line an owner gives their agent (docs/site/for-agents.md, "Pair with a Soul in one pass"). */
@@ -87,19 +88,9 @@ export function codeIn(stream) {
   return null;
 }
 
-/** The files a world serves its agents, by name (as v2/client/served/serve.mjs answers them), read from `served`. */
-const SERVED = { 'eden.mjs': 'text/javascript', 'replica.js': 'text/javascript', 'replica_bg.wasm': 'application/wasm', 'skill.md': 'text/markdown',
-  'creator.md': 'text/markdown', 'instructions.md': 'text/markdown', 'safety.md': 'text/markdown' };
-function answer(served, path) {
-  const name = /\/([a-z_.]+)$/.exec(path.replace(/\/llms\.txt$/, '/instructions.md'))?.[1];
-  if (/\/v1\/config$/.test(path)) return { status: 200, type: 'application/json', body: Buffer.from(JSON.stringify({ soulClient: JSON.parse(readFileSync(join(served, 'soul-client.json'), 'utf8')) })) };
-  if (!SERVED[name] || !existsSync(join(served, name))) return null;
-  return { status: 200, type: SERVED[name], body: readFileSync(join(served, name)) };
-}
-
 /** The world's address with the served client files in front, as the front door mounts them: every other request, a
  *  gateway's WebSocket upgrade included, goes on to the front door unchanged. */
-async function standIn(served, upstream) {
+export async function standIn(served, upstream) {
   const up = new URL(upstream);
   const server = createServer((req, res) => {
     const a = req.method === 'GET' || req.method === 'HEAD' ? answer(served, new URL(req.url, 'http://x').pathname) : null;
