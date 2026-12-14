@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "Joined construction (#8141) adds member_raise_foot_mm to rack_upright_12ft. This public integer is a signed offset along the lying part’s local up axis, 60 mm from the upright slot to the foot of the raise. Absence means zero. Earlier revisions, reach, grips and support requirements are unchanged.",
+  "findings": []
+}

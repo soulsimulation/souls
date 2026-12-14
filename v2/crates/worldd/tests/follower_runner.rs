@@ -277,3 +277,98 @@ fn a_standing_follow_order_passes_a_stranger_with_every_input_guarded() {
     }
     assert!(passed, "the standing order actually passes the stranger");
 }
+
+#[test]
+fn precise_follow_closes_the_final_residual_at_both_parts_working_offsets() {
+    use sim::activity::carry::Load;
+    use skills::close::{Follow, FollowArrival};
+    let entry = replica::rules::json::parse(include_str!(
+        "../../../../content/kinds/carpentry/timber_rail.json"
+    ))
+    .unwrap();
+    let [back, front] = Load::of(&entry).unwrap().places();
+    // From the end stations at (-450,850) and (450,-850) mm, then the straight load defaults.
+    for offset in [[900_000, -1_700_000], [0, back - front]] {
+        for [dx, dz] in [[0, 0], [-453, 190], [10_000, 0]] {
+            for exact in [false, true] {
+                let initial = [1_400_000 + offset[0] - 19, offset[1]];
+                let (mut town, mut runner, [follower, leader, _]) = bodies_at(initial);
+                let c = &runner.controller;
+                let feet = c.body(leader).unwrap().pose.position;
+                let requested = Vec3::new(feet.x + dx, 0, feet.z + dz);
+                let floor = town.ground;
+                let arrived = worldd::engine::steps::arrived_at(
+                    c,
+                    &mut town,
+                    leader,
+                    floor,
+                    requested,
+                    Some(feet),
+                );
+                assert_eq!(arrived, dx != 10_000);
+                if exact && !arrived {
+                    continue; // No exact profile for a leader short of the native endpoint.
+                }
+                let end = Vec3::new(feet.x + offset[0], feet.y, feet.z + offset[1]);
+                let start = c.body(follower).unwrap().pose.position;
+                assert_eq!(start.x + 19, end.x);
+                let arrival = if exact {
+                    FollowArrival::Exact { tick: runner.tick }
+                } else {
+                    FollowArrival::Ordinary
+                };
+                let skill = Follow::at(leader, offset, Some(20_000_000)).with_arrival(arrival);
+                runner.start(follower, Box::new(skill)).unwrap();
+                for _ in 0..5 {
+                    runner.tick(&mut town).unwrap();
+                    assert_eq!(runner.controller.body(leader).unwrap().pose.position, feet);
+                    assert!(!runner.ended.contains_key(&follower));
+                }
+                let actual = runner.controller.body(follower).unwrap();
+                assert_eq!(actual.pose.position, if exact { end } else { start });
+                assert_eq!(actual.linear, Vec3::ZERO);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_precise_offset_follow_keeps_native_stranger_clearance() {
+    use skills::close::{Follow, FollowArrival};
+    let (mut town, mut runner, [follower, leader, stranger]) = bodies_at([85_000, 0]);
+    let pose = |runner: &Runner, id| runner.controller.body(id).unwrap().pose;
+    let (before, still, other) = (
+        pose(&runner, follower),
+        pose(&runner, leader),
+        pose(&runner, stranger),
+    );
+    let goal = Vec3::new(before.position.x + 19, before.position.y, before.position.z);
+    let room = 2 * skills::route::ROOM + skills::route::SLACK;
+    assert_eq!(room, 315_000);
+    let mut previous = before.position;
+    let profile = FollowArrival::Exact { tick: runner.tick };
+    let skill = Follow::at(leader, [-1_315_000 + 19, 0], Some(20_000_000)).with_arrival(profile);
+    runner.start(follower, Box::new(skill)).unwrap();
+    for _ in 0..8 {
+        runner.tick(&mut town).unwrap();
+        let actual = pose(&runner, follower);
+        assert!(sim::spots::to_segment(other.position, previous, actual.position) >= room);
+        assert_eq!(actual.frame, before.frame);
+        let build = runner.controller.build(follower).unwrap();
+        let supported = town.surfaces[&actual.frame.node]
+            .place_built(
+                follower,
+                actual.frame,
+                actual.position,
+                actual.orientation,
+                build,
+            )
+            .unwrap();
+        assert_eq!(actual, supported.pose);
+        assert_ne!(actual.position, goal);
+        assert_eq!(pose(&runner, stranger), other);
+        assert_eq!(pose(&runner, leader), still);
+        assert!(!runner.ended.contains_key(&follower));
+        previous = actual.position;
+    }
+}

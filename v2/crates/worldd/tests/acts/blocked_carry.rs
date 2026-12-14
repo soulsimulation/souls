@@ -38,6 +38,9 @@ fn fixed(blocked: bool) -> carry::Fixed {
 }
 
 fn built(blocked: bool, load: bool) -> Replica {
+    built_with(blocked, load, None)
+}
+fn built_with(blocked: bool, load: bool, stranger: Option<(Id, Vec3)>) -> Replica {
     let g = ground();
     let (_, mut floor) = create(g, OPEN_GROUND, zone_place(), Vec3::ZERO);
     if let Change::Create { fields, .. } = &mut floor {
@@ -60,6 +63,9 @@ fn built(blocked: bool, load: bool) -> Replica {
     let mut changes = vec![(zone_place(), floor)];
     for (body, p) in positions() {
         changes.push(create(body, WALKER, g, p));
+    }
+    if let Some((body, at)) = stranger {
+        changes.push(create(body, WALKER, g, at));
     }
     // A created load carries its canonical resting solids, as a creator's edit records them. Left unrecorded, the
     // world writes them at startup before its first tick, and a lockstep clock waits for that unpublished part.

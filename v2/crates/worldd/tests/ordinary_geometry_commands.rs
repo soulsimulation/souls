@@ -64,10 +64,11 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
-        sha: "586208b1200a3c61a06bbec43c4554f26b3c957f6f637338f4a723abf6c08104",
+        sha: "485f6ef96ddb2ea68ed08bc3679835a25666c6cb0187e4245926bea60fe5301a",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
         // #7765 adds member_stand_mm. Only the entry digest changed (was 4141ae8c, trace 74221b4a).
-        expected_trace_sha: "5bf3de848d9e97505356c10ff9b71609b39b94c87676158880d59c9bdef99bff",
+        // #8141 adds member_raise_foot_mm (was 586208b1, trace 5bf3de84).
+        expected_trace_sha: "6d488374d02425b7b6d0d8d2d2032ba9212c3e0749b84e9b84967f4649aca887",
     },
     Entry {
         label: "rack_upright_6m",
@@ -170,9 +171,9 @@ fn surface() -> sim::mover::Surface {
     )
 }
 
-fn controller(load: &Load) -> Controller {
+fn controller(load: &Load, walking: bool) -> Controller {
     let surface = surface();
-    let family = Family {
+    let mut family = Family {
         name: full("test:walker"),
         resources: vec![
             Resource {
@@ -187,6 +188,13 @@ fn controller(load: &Load) -> Controller {
             },
         ],
     };
+    if walking {
+        family.resources.push(Resource {
+            name: name("test:legs"),
+            class: Class::Locomotion,
+            slot: None,
+        });
+    }
     let mut c = Controller::new();
     for (who, place) in places(load).into_iter().enumerate() {
         let body = id(4 + who as u64);
@@ -235,6 +243,9 @@ impl World {
         Self::configured(spec, false)
     }
     fn configured(spec: &Entry, assembly: bool) -> Self {
+        Self::setup(spec, assembly, false)
+    }
+    fn setup(spec: &Entry, assembly: bool, joined: bool) -> Self {
         let crew_name = if assembly {
             "mars:carry_activity"
         } else {
@@ -266,6 +277,12 @@ impl World {
                     "beam":{"n":2,"admits":"thing","kinds":["mars:rack_beam"],"most":1,"at_mm":[0,0,0]}
                 }
             }"#).unwrap()));
+        }
+        if joined {
+            entries.push((
+                "mars:carry".into(),
+                json::parse(r#"{"state":{"member_steps":{"default":"assembly"}}}"#).unwrap(),
+            ));
         }
         let entries = Arc::new(Json::Obj(entries));
         let mut header_kinds = vec!["eden:ground", crew_name, kind, "test:walker"];
@@ -350,6 +367,11 @@ impl World {
                     ..Kind::default()
                 },
             );
+            if joined {
+                let site = rules.kinds.get_mut(full("test:site").as_str()).unwrap();
+                site.children.insert(crew_name.into());
+                site.slots.get_mut(&1).unwrap().insert(kind.into());
+            }
             let structure = sim::structure::Structure::from_entries(&entries);
             assert!(
                 structure.is_bay("test:site")
@@ -471,7 +493,7 @@ impl World {
             header,
             rules,
             engine,
-            controller: controller(&load),
+            controller: controller(&load, joined),
             slots: Slots::new(),
             town,
             crew: id(99),
@@ -490,7 +512,7 @@ impl World {
         w.act(
             0,
             Verb::Propose,
-            id(1),
+            if joined { id(20) } else { id(1) },
             BTreeMap::from([(1, Value::Text(full(crew_name)))]),
             "propose",
         )
@@ -512,6 +534,9 @@ impl World {
                 "join",
             )
             .unwrap();
+        }
+        if joined {
+            return w;
         }
         w.act(0, Verb::Start, w.crew, BTreeMap::new(), "start")
             .unwrap();
@@ -728,7 +753,7 @@ impl World {
             original,
             "recovery preserves the entire stored world"
         );
-        self.controller = controller(&self.load);
+        self.controller = controller(&self.load, false);
         self.slots = Slots::new();
         // A fixed fresh allocation scope after restart; identical on both builds, with no ID normalization.
         let mut engine = Engine::new(
@@ -892,6 +917,64 @@ fn legacy_upright_take_put_keeps_the_approved_projected_ground_advice() {
         },
         bytes,
     );
+}
+
+fn working_crew() -> (World, Id) {
+    let mut w = World::setup(&UPRIGHT, true, true);
+    let mut b = worldd::bodies::Bodies::new(w.town.copy().unwrap(), 50_000).unwrap();
+    std::mem::swap(&mut b.runner.controller, &mut w.controller);
+    let mut walks = vec![];
+    w.engine.member_builds(
+        &w.tree,
+        &mut b,
+        w.now,
+        &mut walks,
+        &mut BTreeMap::new(),
+        |_, _| false,
+        &Default::default(),
+    );
+    std::mem::swap(&mut b.runner.controller, &mut w.controller);
+    w.flush();
+    assert!(walks.is_empty(), "{walks:?}");
+    let parent = w.crew;
+    let state = w.tree.to_state();
+    let field = worldd::engine::steps::F_MEMBER_ACTIVITY;
+    w.crew = *state
+        .nodes
+        .iter()
+        .find(|(_, n)| n.fields.get(&field) == Some(&parent.to_value()))
+        .unwrap()
+        .0;
+    (w, parent)
+}
+
+fn track(point: Vec3, hold: bool) -> sim::controller::Track {
+    sim::controller::Track {
+        link: None,
+        line: vec![point],
+        to: id(1),
+        arrive: None,
+        speed: 2_000_000,
+        hold,
+    }
+}
+
+#[test]
+fn working_crew_releases_an_idle_member_even_if_a_partner_has_an_unrelated_track() {
+    let (mut w, parent) = working_crew();
+    w.controller
+        .carry_on(id(5), track(Vec3::ZERO, true))
+        .unwrap();
+    w.act(0, Verb::Leave, parent, BTreeMap::new(), "leave")
+        .unwrap();
+    assert!(w.controller.carried(id(5)));
+    assert!(!w.engine.waits(id(w.serial)));
+    for a in [w.crew, parent] {
+        let n = w.tree.node(w.tree.handle(a).unwrap()).unwrap();
+        let m = replica::activity::Node::from_fields(n.fields()).unwrap();
+        assert_eq!(m.members.len(), 1);
+        assert_eq!(m.members[0].body, id(5));
+    }
 }
 
 fn act_value(act: &Act) -> Value {
@@ -1118,4 +1201,119 @@ fn check_trace(spec: &Entry, bytes: Vec<u8>) {
         bytes.len(),
         spec.sha
     );
+}
+#[test]
+fn working_crew_admits_only_the_joined_walk_at_the_supported_approach() {
+    approach(Verb::Goal);
+    approach(Verb::Leave);
+}
+
+fn approach(verb: Verb) {
+    use replica::intents::{Intent, Target};
+    use skills::close::FollowArrival::{Exact, Ordinary};
+    let (mut w, parent) = working_crew();
+    let part = BTreeMap::from([(1, id(3).to_value())]);
+    w.act(0, Verb::Take, w.crew, part, "take").unwrap();
+    for at in (200_000..=2_000_000).step_by(50_000) {
+        w.tick(at);
+    }
+    let destination = |site| BTreeMap::from([(1, id(site).to_value()), (2, Value::Uint(1))]);
+    let answer = w
+        .act(0, Verb::Put, w.crew, destination(20), "put")
+        .unwrap_err();
+    assert!(answer.detail.contains("x=-50 z=-50 mm"), "{answer:?}");
+    let first = id(4);
+    let crew = w.tree.node(w.tree.handle(w.crew).unwrap()).unwrap();
+    let pos = crew.place().unwrap().position;
+    let front = w.controller.body(first).unwrap().pose.position;
+    let goal = Vec3::new(front.x - 50_000 - pos.x, 0, front.z - 50_000 - pos.z);
+    let join = id(102); // The first join in the fixture, immediately after the proposal.
+    w.engine.walked(
+        &w.tree,
+        &mut w.controller,
+        first,
+        join,
+        w.now,
+        true,
+        Some((id(1), goal)),
+        None,
+    );
+    let k = w.engine.carry_follows()[0];
+    let exact = |w: &mut World, k| {
+        w.engine
+            .member_follow_arrival(&w.tree, &w.controller, &mut w.town, &k, w.now)
+    };
+    assert!(!exact(&mut w, k));
+    w.controller.carry_on(first, track(goal, false)).unwrap();
+    for i in 1..=5 {
+        w.controller.step(
+            &BTreeMap::from([(id(1), surface())]),
+            50_000,
+            w.now + i * 50_000,
+        );
+    }
+    assert_eq!(w.controller.body(first).unwrap().pose.position, goal);
+    assert!(exact(&mut w, k));
+    let mut other = k;
+    other.led.walk = id(334);
+    assert!(!exact(&mut w, other));
+    let mut b = worldd::bodies::Bodies::new(w.town.copy().unwrap(), 50_000).unwrap();
+    std::mem::swap(&mut b.runner.controller, &mut w.controller);
+    let mut i = Intent {
+        actor: Actor::Soul(k.soul),
+        verb: name("souls:follow"),
+        target: Some(Target::Node(first)),
+        parameters: BTreeMap::from([(
+            4,
+            Value::Array(vec![Value::Nint(1_399_999), Value::Uint(0)]),
+        )]),
+        sequence: 0,
+        basis: Value::Uint(0),
+        expiry: 12_000_000,
+        resources: vec![],
+        fallbacks: vec![],
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    worldd::orders::accept(&mut b, &i, k.walker, id(900), w.now).unwrap();
+    i.replaces = Some(0);
+    worldd::orders::accept_with_arrival(&mut b, &i, k.walker, id(901), w.now, true).unwrap();
+    assert_eq!(b.orders.follow_arrival(k.walker), Exact { tick: 50_000 });
+    std::mem::swap(&mut b.runner.controller, &mut w.controller);
+    // A stranger stands in the cut. The parent leave is held in this tick's
+    // outbox. No committed row or change of grip can explain the downgrade.
+    let frame = w.controller.body(first).unwrap().pose.frame;
+    let intruder = surface()
+        .place(id(80), frame, Vec3::ZERO, Quat::IDENTITY)
+        .unwrap();
+    let family = Family {
+        name: full("test:walker"),
+        resources: vec![],
+    };
+    w.controller.add(family, intruder).unwrap();
+    let (target, params) = if verb == Verb::Goal {
+        (w.crew, destination(21))
+    } else {
+        (parent, BTreeMap::new())
+    };
+    let change = Act {
+        id: id(999),
+        soul: id(10),
+        body: first,
+        verb,
+        target: Some(target),
+        params,
+    };
+    assert!(exact(&mut w, k));
+    let c = &mut w.controller;
+    w.engine
+        .act(&w.tree, c, &mut w.slots, &w.town, &change, w.now)
+        .unwrap();
+    assert_eq!(w.engine.waits(change.id), verb == Verb::Leave);
+    assert_eq!(w.engine.carry_follows(), [k]);
+    assert!(!exact(&mut w, k));
+    std::mem::swap(&mut b.runner.controller, &mut w.controller);
+    worldd::orders::accept(&mut b, &i, k.walker, id(902), w.now).unwrap();
+    assert_eq!(b.orders.follow_arrival(k.walker), Ordinary);
 }

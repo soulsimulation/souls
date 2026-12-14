@@ -2102,6 +2102,9 @@ impl Engine {
         }
         self.collect(None);
         for e in &mut self.out[first..] {
+            if steps::own_leave_row(e) {
+                continue;
+            }
             e.envelope.cause = Cause::World;
             e.envelope.actor = Actor::World;
         }
@@ -2167,7 +2170,12 @@ impl Engine {
         a: &Act,
         now: Micros,
     ) -> R<()> {
-        let r = self.act_on(live, c, slots, town, a, now);
+        // A leave reads the memberships and the whole pending-leave field. Earlier acts may
+        // already have changed both this tick, including rows awaiting their answer context.
+        let current = (a.verb == Verb::Leave && !self.out.is_empty())
+            .then(|| self.member_tree(live))
+            .transpose()?;
+        let r = self.act_on(current.as_ref().unwrap_or(live), c, slots, town, a, now);
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()
         {
@@ -2290,6 +2298,18 @@ impl Engine {
         };
         self.activities.next = tree.next();
         let e = &mut self.activities;
+        // Only the original parent joins may form a working crew. A new membership
+        // link alone would count as support without the corresponding physical grip.
+        if matches!(a.verb, Verb::Join | Verb::Accept)
+            && let Some(child) = a.target
+            && steps::member_parent(&tree, child).is_some()
+            && !e.members(child).is_some_and(|ms| {
+                ms.iter()
+                    .any(|m| (m.soul, m.body, m.intent) == (a.soul, a.body, a.id))
+            })
+        {
+            return Err(refusal("member.join-parent", show(child)));
+        }
         match a.verb {
             Verb::Propose => {
                 let kind = param_kind(&a.params, 1, "propose-needs-a-kind")?;
@@ -2543,11 +2563,24 @@ impl Engine {
             }
             Verb::Start => e.start(&mut tree, c, ask, target("start-needs-an-activity")?)?,
             Verb::Leave => {
-                let activity = target("leave-needs-an-activity")?;
+                if self.answered.contains(&a.id) {
+                    return Ok(());
+                }
+                let request = target("leave-needs-an-activity")?;
+                let activity = self.leave_child(&tree, a).unwrap_or(request);
+                // Keep a parent request on its own node, even if a separate leave later
+                // releases the worker or removes the child altogether.
+                if (activity != request && self.working(c, activity, now))
+                    || (steps::member_parent(&tree, activity).is_some()
+                        && self.activities.holder(a.body) == Some(activity)
+                        && self.turning_crew(c, activity))
+                {
+                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
+                }
                 // #7128: a member's leave cancels its crew's lift waiting for its commit (nothing of it is written);
                 // a leave while the crew's landing waits for its commit runs again once it is written or refused.
                 if self.carry_landings.contains_key(&activity) {
-                    self.keep_parked_leave(&mut tree, activity, a, now)?;
+                    self.keep_parked_leave(&mut tree, request, a, now)?;
                     return Ok(());
                 }
                 if self.carry_commits.contains_key(&activity)
@@ -2562,8 +2595,8 @@ impl Engine {
                 // The fifth order: a holder's kept leave waits while its crew's part is on its way, or its own safe step
                 // waits for its commit; it is asked again each tick ([`Engine::holder_leave_step`]).
                 if self.kept_leaves.contains(&a.id) && self.crew_busy(activity) {
-                    self.keep_parked_leave(&mut tree, activity, a, now)?;
-                    self.leave_waits.insert(a.id, activity);
+                    self.keep_parked_leave(&mut tree, request, a, now)?;
+                    self.leave_waits.insert(a.id, request);
                     return Ok(());
                 }
                 // A member's leave while its crew's part turns is kept, and taken once it stands or lies, or (stopped
@@ -2593,7 +2626,7 @@ impl Engine {
                         .members(activity)
                         .is_some_and(|m| m.len() == 1 && m[0].body == a.body)
                 {
-                    self.keep_parked_leave(&mut tree, activity, a, now)?;
+                    self.keep_parked_leave(&mut tree, request, a, now)?;
                     return Ok(());
                 }
                 // 0.135 C3: a carrier's leave breaks the carry off; its load is set down where it is (a lift's track
@@ -2617,7 +2650,7 @@ impl Engine {
                     );
                     self.say_waiting(&mut tree, (activity, load), why, who, in_way, w);
                     // Not kept, nothing of it is said.
-                    if let Err(r) = self.keep_parked_leave(&mut tree, activity, a, now) {
+                    if let Err(r) = self.keep_parked_leave(&mut tree, request, a, now) {
                         self.activities.stream.truncate(said);
                         match before {
                             Some(b) => self.waiting_said.insert(activity, b),
@@ -2625,7 +2658,7 @@ impl Engine {
                         };
                         return Err(r);
                     }
-                    self.leave_waits.insert(a.id, activity);
+                    self.leave_waits.insert(a.id, request);
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
@@ -2633,18 +2666,7 @@ impl Engine {
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
                 self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), true)?;
-                let e = &mut self.activities;
-                e.next = tree.next();
-                let left = e.leave(
-                    &mut tree,
-                    c,
-                    &mut self.moves,
-                    &mut self.due,
-                    &mut self.mint,
-                    ask,
-                    a.body,
-                    activity,
-                );
+                let left = self.leave_member(&mut tree, c, ask, a.body, activity);
                 if let Err(r) = left {
                     self.activities.stream.truncate(said);
                     // The fifth order: a holder whose part would stand held by too few (B18) is not refused. Its leave
@@ -2656,7 +2678,10 @@ impl Engine {
                     }
                     return Err(r);
                 }
-                self.clear_parked_leave(&mut tree, activity, a, now);
+                if activity != request {
+                    self.leave_member(&mut tree, c, ask, a.body, request)?;
+                }
+                self.clear_parked_leave(&mut tree, request, a, now);
                 // A carry ends with its activity: what it carried stays where the last sample put it.
                 if self.activities.members(activity).is_none() {
                     self.carries.remove(&activity);
@@ -2758,6 +2783,9 @@ impl Engine {
                     ));
                 }
                 self.set_goal(&mut tree, now, activity, sets)?;
+                if let Some(asm) = self.asm.as_mut() {
+                    asm.approaches.remove(&activity);
+                }
                 self.goals.insert(activity, held.is_some());
             }
             Verb::Raise | Verb::Lower => {
@@ -4280,7 +4308,9 @@ impl Engine {
 
     fn push(&mut self, effects: Vec<Effect>, by: Option<(Id, Id)>) {
         for mut e in effects {
-            if let Some((intent, soul)) = by {
+            if let Some((intent, soul)) = by
+                && !steps::own_leave_row(&e)
+            {
                 e.envelope.cause = Cause::Intent(intent);
                 e.envelope.actor = Actor::Soul(soul);
             }
@@ -5416,17 +5446,7 @@ impl Engine {
             {
                 eprintln!("worldd: a carry was not set down at a retire: {r}");
             }
-            self.activities.next = tree.next();
-            let left = self.activities.leave(
-                &mut tree,
-                c,
-                &mut self.moves,
-                &mut self.due,
-                &mut self.mint,
-                ask,
-                body,
-                activity,
-            );
+            let left = self.leave_member(&mut tree, c, ask, body, activity);
             // The last holder of a part B18 would leave hanging: the part is set down as its retire's first step
             // (laid beside its bay, or where it stands), each part that hangs by it laid down before it, all checked by
             // B18 together; when that cannot be done whole, the structure is kept as it stands, its hold left for
@@ -5474,6 +5494,9 @@ impl Engine {
             .stream
             .drain(..)
             .map(|mut e| {
+                if steps::own_leave_row(&e) {
+                    return e;
+                }
                 e.envelope.cause = Cause::Intent(intent);
                 e.envelope.actor = Actor::Soul(soul);
                 e
@@ -5532,6 +5555,9 @@ impl Engine {
             .collect();
         self.collect(None);
         for e in &mut self.out[first..] {
+            if steps::own_leave_row(e) {
+                continue;
+            }
             e.envelope.cause = Cause::World;
             e.envelope.actor = Actor::World;
         }
@@ -5632,17 +5658,7 @@ impl Engine {
             );
             return Left::Again;
         }
-        self.activities.next = tree.next();
-        let mut left = self.activities.leave(
-            tree,
-            c,
-            &mut self.moves,
-            &mut self.due,
-            &mut self.mint,
-            ask,
-            m.body,
-            activity,
-        );
+        let mut left = self.leave_member(tree, c, ask, m.body, activity);
         let mut kept = false;
         if left.as_ref().is_err_and(|r| r.name == "support.holders") {
             // Its share of the hold stays on the crew's node, so the rest hold the part as B18 had it.
