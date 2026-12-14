@@ -674,7 +674,7 @@ export class V2Bridge {
       // body sits on the world's slot point with its feet off the floor (a carousel's horse), not on the floor under it
       if (seat && !seat.lie && !seat.ride && seat.height > SEAT_REACH) seat = { ...seat, height: SEAT_REACH };
       // #6812: the body is drawn in the drawn frame of the thing it is in (a moored boat's bob and roll)
-      if (seat) seat.in = this.pageKey(thing);
+      if (seat) { seat.in = this.pageKey(thing); seat.of = thing.kind; }
       if (seat) p[1] -= seat.height;
       // A sitter faces out of its seat: the thing's +z turned by the slot's yaw (as a stand point lies in front of it)
       if (seat && !seat.lie && !seat.ride) {

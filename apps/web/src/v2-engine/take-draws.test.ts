@@ -103,3 +103,19 @@ test('#8128: a move drawn by a clip plays that clip as a library pick, in its ow
     }
   }
 });
+
+test('#8134: a band player playing music is drawn with the instrument it sits at, or the one in its hand', () => {
+  const g = gestureFrom({ name: 'eden:play_music@1', start: t0, ends: [t0 + 400_000, t0 + 30_000_000] })!;
+  const seat = (of: string) => ({ height: 450, lie: false, of, in: 'e_seat' });
+  const drawn = (b: Partial<Body>) => {
+    const body: Body = { entity: 'v2_p', soul: 's-p', name: 'Pi', heading: 0, samples: [{ at: t0 - 1_000_000, p: [0, 0, 0] }], gestures: [g], ...b };
+    const e = sampleTake(chunkOf([body], FROM + 20, frame).take as unknown as Take, 0.5).entities.v2_p as { activity?: string; state?: { instrument?: string } };
+    return [e.activity, e.state?.instrument];
+  };
+  assert.deepEqual(drawn({ samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: seat('eden:drum_kit@3') }] }), ['play-music', 'drums']);
+  assert.deepEqual(drawn({ samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: seat('eden:piano@2') }] }), ['play-music', 'piano']);
+  assert.deepEqual(drawn({ held: [{ at: t0 - 2_000_000, prop: 'guitar' }] }), ['play-music', 'guitar']);
+  assert.deepEqual(drawn({ samples: [{ at: t0 - 1_000_000, p: [0, 0, 0], seat: seat('eden:chair@1') }] }), ['play-music', undefined], 'a chair is no instrument');
+  // the piano's keys and the drum kit's sticks are the music pose's own (activity-poses.ts)
+  assert.ok(activityFrame('play-music', 'sit', 1, 'a', { instrument: 'piano', since: 2 })!.piano, 'at a piano: the piano pose');
+});
