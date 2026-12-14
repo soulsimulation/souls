@@ -39,7 +39,7 @@ import { REPO_ROOT } from '../lib/paths.mjs';
 import { readJsonl } from '../playtest/lib/jsonl.mjs';
 import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings } from './page.mjs';
+import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, openGod } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, walkOf } from './report.mjs';
@@ -152,7 +152,8 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
 
     // W2 God mode's line, pasted into a fresh naive agent; its pairing card approved on the page
     s = def('W2'); s.judged = false;
-    await wp.locator('[data-god-open]').first().click({ timeout: 10_000 }).then(() => click('God mode')).catch(() => {});
+    // #8204: a new world's page opens with God Mode open already; the button is clicked (and counted) only when it is closed
+    if ((await openGod(wp, { timeout: 10_000 })).clicked) click('God mode');
     const line = await wp.locator('[data-connect-line]').first().getAttribute('data-connect-line', { timeout: 15_000 }).catch(() => null);
     if (!line) { s.checks = [{ check: 'god-line', ok: false, detail: 'God mode showed no line to give an agent', severity: 'major' }]; s.shots = [await capture(wp, 'W2', 'after')]; steps.push(s); return skip('W3', 'no God line'); }
     await wp.locator('[data-connect-copy]').first().click({ timeout: 2000 }).then(() => click('Copy')).catch(() => {});
