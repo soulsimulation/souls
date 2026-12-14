@@ -1,7 +1,7 @@
-// #8151: the sentence timer's pure parts: the stand-in agent's script, the message it heard, and the three times.
+// #8151 (tools/god-skill/e2e/god-sentence-time.mjs; tools/god-skill holds no tests, #6562): the sentence timer's pure parts: the stand-in agent's script, the message it heard, and the three times.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CAFE, fill, mailOf, pick, sentenceOk, takeTimes } from './god-sentence-time.mjs';
+import { CAFE, fill, mailOf, pick, sentenceOk, takeTimes } from '../god-skill/e2e/god-sentence-time.mjs';
 
 test('the script fills from what earlier commands answered', () => {
   const kept = { fountain: 'e1', fx: 70, fz: 19, at: '75,28' };
