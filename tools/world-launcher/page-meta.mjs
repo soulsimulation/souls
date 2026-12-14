@@ -47,15 +47,39 @@ const attr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</
 /** #894: the world page's own title, description, canonical URL and Open Graph/Twitter fields. The web build's index.html
  *  carries the home page's (it is both pages); without this every world page canonicalises to the home page and cannot be
  *  indexed on its own. `url` comes from configuration, never from a request header. */
+/** #8158: the Soul a shared Soul link names, from the path below its world (`/soul/<id>`, apps/web/src/soul-link.ts
+ *  publicSoulLink), with the id rule the page's `#soul/<id>` has; else null. */
+export function soulPathId(rest) {
+  const m = /^\/soul\/([^/]+)\/?$/.exec(rest ?? '');
+  if (!m) return null;
+  try { const id = decodeURIComponent(m[1]); return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(id) ? id : null; } catch { return null; }
+}
+
+/** #8158: `world.image` ({url, width?, height?}, an absolute URL), when given, is the card's picture (og:image and
+ *  twitter:image, with alt text naming the world; width and height only when known). `world.soul`, a Soul's public id,
+ *  makes it that Soul's page (`<world url>soul/<id>`): the launcher can read no Soul's name by id, so the title names
+ *  the world ("A Soul in <world>"). */
 export function withWorldMeta(html, world) {
   if (!/<link rel="canonical" href="/i.test(html)) return html;   // not the web build's page (a fixture, an old build): left as is
-  const title = `${world.name} · Souls`, description = `${world.name}, a persistent world in Souls. Watch it live, or pair your own agent with a Soul and live here.`;
+  const soul = typeof world.soul === 'string' ? world.soul : null;
+  const title = soul ? `A Soul in ${world.name} · Souls` : `${world.name} · Souls`;
+  const description = soul ? `A Soul living in ${world.name}, a persistent world in Souls. Watch it live.` : `${world.name}, a persistent world in Souls. Watch it live, or pair your own agent with a Soul and live here.`;
+  const url = soul ? new URL(`soul/${encodeURIComponent(soul)}`, world.url.endsWith('/') ? world.url : `${world.url}/`).href : world.url;
   const set = (tag, value) => { html = html.replace(tag, (_m, a, b) => a + attr(value) + b); };
+  const meta = (k) => new RegExp(`(<meta (?:property|name)="${k}" content=")[^"]*(")`, 'i');
   html = html.replace(/<title>[^<]*<\/title>/i, () => `<title>${attr(title)}</title>`);
-  set(/(<link rel="canonical" href=")[^"]*(")/i, world.url);
-  set(/(<meta property="og:url" content=")[^"]*(")/i, world.url);
-  for (const k of ['og:title', 'twitter:title']) set(new RegExp(`(<meta (?:property|name)="${k}" content=")[^"]*(")`, 'i'), title);
-  for (const k of ['description', 'og:description', 'twitter:description']) set(new RegExp(`(<meta (?:property|name)="${k}" content=")[^"]*(")`, 'i'), description);
+  set(/(<link rel="canonical" href=")[^"]*(")/i, url);
+  set(/(<meta property="og:url" content=")[^"]*(")/i, url);
+  for (const k of ['og:title', 'twitter:title']) set(meta(k), title);
+  for (const k of ['description', 'og:description', 'twitter:description']) set(meta(k), description);
+  if (world.image?.url) {
+    for (const k of ['og:image', 'twitter:image']) set(meta(k), world.image.url);
+    for (const k of ['og:image:alt', 'twitter:image:alt']) set(meta(k), `A view of ${world.name}`);
+    for (const [k, v] of [['og:image:width', world.image.width], ['og:image:height', world.image.height]]) {
+      if (Number.isSafeInteger(v) && v > 0) set(meta(k), String(v));
+      else html = html.replace(new RegExp(`[ \\t]*<meta property="${k}" content="[^"]*" />\\n?`, 'i'), '');
+    }
+  }
   // #7451: an agent that reads the page as text finds the world's instructions (the alternate link, and the off-screen
   // line for agents), in the words New Soul's prompt uses; the home page's own point to the site's docs for agents
   const instructions = new URL('instructions.md', world.url.endsWith('/') ? world.url : `${world.url}/`).href;

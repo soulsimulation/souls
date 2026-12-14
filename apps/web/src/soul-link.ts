@@ -15,7 +15,9 @@ export function publicSoulLink(origin:string,path:string,id:string,base=''){
   if(!worldLinkPath(path,base))throw new Error('Invalid world path');
   const url=new URL(origin);
   if(url.username||url.password||!['https:','http:'].includes(url.protocol))throw new Error('Invalid public origin');
-  return url.origin+path+'#'+soulFragment(id);
+  // #8158: a real path, so the shared link has its own card (the server never sees a fragment); index.html's first
+  // script turns it back into `#soul/<id>` before anything reads the address, so old `#soul/<id>` links still work
+  return url.origin+path+'/'+soulFragment(id);
 }
 /** True when `path` is exactly `<base>/w/<slug>`. */
 export function worldLinkPath(path:string,base=''){
