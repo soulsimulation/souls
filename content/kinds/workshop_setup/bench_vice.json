@@ -190,7 +190,7 @@
     "model": "look:bench_vice",
     "table": [
       {
-        "part": "jaw",
+        "part": "slide",
         "field": "jaw_gap",
         "do": "slide",
         "axis": "x",
@@ -260,7 +260,7 @@
             400
           ],
           "tint": "steel",
-          "role": "jaw",
+          "role": "slide",
           "pivot": [
             -120,
             950,

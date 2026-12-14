@@ -393,7 +393,7 @@
     "model": "look:bookbinding_bench",
     "table": [
       {
-        "part": "thread_supply",
+        "part": "fill",
         "field": "thread_lengths",
         "do": "scale",
         "axis": "y",
@@ -741,7 +741,7 @@
             58
           ],
           "tint": "thread",
-          "role": "thread_supply",
+          "role": "fill",
           "pivot": [
             65,
             926,

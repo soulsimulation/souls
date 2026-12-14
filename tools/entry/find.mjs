@@ -6,7 +6,7 @@
 //   pnpm entry find <family> ... (the same)
 //
 // Per arm and repeat: a fresh Soul is made in a fresh seat folder (the playtest seat, tools/playtest/arena/seat.mjs,
-// `claude -p` on the signed-in login in CLAUDE_CONFIG_DIR, or SEAT_CONFIG_DIR when set); the creator places one thing of
+// `claude -p` in a home of its own with nothing of the tester's settings, #8238); the creator places one thing of
 // the kind beside it with the fields of the form's met case (run.mjs's transport); the seat gets one turn that says the
 // goal and nothing about the entry. The run has finished when the thing's fields read as the form's `set` changes, read
 // from outside as an agent reads them, at any point in the turn. Counted from the seat's own tool calls:
@@ -153,7 +153,6 @@ export async function find(target, {world, kind, form, goal, repeats = 2, arms =
   const {done, start} = goalOf(entry, fullKind, form, casesFor(rows));
   const card = cardOf(entry);
   if (arms.includes('card') && !card) throw new Error(`${fullKind} has no card`);
-  if (process.env.SEAT_CONFIG_DIR) process.env.CLAUDE_CONFIG_DIR = process.env.SEAT_CONFIG_DIR;
   const t = todayTransport({world, god: resolve(god ?? '.')});
   await t.start(rows);
   const v = {target, kind: fullKind, form, goal, done, start, world: '<local world>', model, repeats, arms, runs: [], startedAt: new Date().toISOString()};

@@ -14,6 +14,7 @@ mod log_stall;
 mod serve;
 mod sleep;
 mod stopped;
+mod time_zone;
 mod watchdog;
 
 /// M3 (#5483): the world's allocator is jemalloc, which gives freed memory back by itself. A busy world keeps freeing,
