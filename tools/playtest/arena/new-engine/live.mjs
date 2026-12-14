@@ -1,6 +1,7 @@
 // A live agent seat on the new engine (0.133 Q1): a real Claude Code agent (`claude -p`, arena/adapters/claude-headless)
-// drives one Soul through the new client, as an owner's own agent would. Live seats run on the existing Claude login
-// (`SEAT_CONFIG_DIR`, default `$HOME/.claude`); this is for measuring the models only, everything else stays fake.
+// drives one Soul through the new client, as an owner's own agent would. Live seats run as a newcomer's default, each in
+// a home of its own with nothing of the tester's settings (claude-headless `seatHomeFor`, #8238), signed in through the
+// login keychain or the tester's long-lived token; this is for measuring the models only, everything else stays fake.
 //
 //   battery seat  `liveSeat`: the Soul is paired as arena/new-engine/seat.mjs pairs one, and the agent's folder gets
 //                 `eden.mjs` (a wrapper that runs the new client's thin command for this home and logs each command
@@ -29,11 +30,11 @@ export const COMMAND = SKILL.startsWith(join(REPO_ROOT, 'v2/client')) ? 'eden.mj
 export const LIVE_ALLOWED = [`Bash(node ${COMMAND}:*)`, 'Bash(node:*)', 'Bash(cd:*)', 'Bash(curl:*)', 'Bash(ls:*)', 'Bash(cat:*)', 'Bash(pwd:*)', 'Bash(head:*)', 'Bash(tail:*)',
   'Bash(grep:*)', 'Bash(sleep:*)', 'Bash(echo:*)', 'Bash(mkdir:*)', 'Read(./**)', 'Write(./**)', 'Edit(./**)'];
 
-/** The live seats' Claude login: SEAT_CONFIG_DIR, else the existing one. */
+/** The live seats' Claude login: the subscription's, never a key from the launcher's environment. A seat's app runs in
+ *  a home of its own (claude-headless `seatHomeFor`): no config folder of the tester's reaches it (#8238). */
 export function useSeatLogin(env = process.env) {
-  env.CLAUDE_CONFIG_DIR = env.SEAT_CONFIG_DIR || join(env.HOME, '.claude');
-  delete env.ANTHROPIC_API_KEY;   // the subscription's login, never a key from the launcher's environment
-  return env.CLAUDE_CONFIG_DIR;
+  delete env.ANTHROPIC_API_KEY;
+  return null;
 }
 
 /** `eden.mjs` for a seat folder: the new client's thin command for this home, each call logged as seat.mjs logs one. */

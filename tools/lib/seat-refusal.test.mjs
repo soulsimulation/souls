@@ -9,7 +9,6 @@ import { join } from 'node:path';
 import { refusalOf, refusalIn, seatEnded, SeatRefused } from './seat-refusal.mjs';
 import { liveSession, personReply, say, seatRules, seatSettings, walkHome, CLIENT_COMMAND } from '../first-day/agent.mjs';
 import { pairToApproval } from '../first-day/pairing.mjs';
-import { worldOf } from '../first-day/first-day.mjs';
 import * as headless from '../playtest/arena/adapters/claude-headless.mjs';
 import { onboardSeat } from '../playtest/arena/new-engine/onboard.mjs';
 import { makeHarness } from '../client-eval/harness/claude-code.mjs';
@@ -150,7 +149,6 @@ test('a test seat\'s settings hold exactly the client\'s rule, in its own config
   assert.deepEqual(seatRules({ home: '/h' }).permissions.allow, ['Bash(node ~/.souls/soul.mjs:*)', 'Bash(node /h/.souls/soul.mjs:*)'], 'no world: no download rule');
   assert.throws(() => seatSettings({ home: homedir(), world }), /only in its own home/);
   assert.throws(() => seatSettings({ home: '/', world }), /only in its own home/);
-  assert.equal(worldOf('Read the instructions at http://127.0.0.1:18795/w/eden/instructions.md to create a new soul named Wren.'), world);
 });
 
 test('a seat starts with its settings: the app is given the file, and its rules are the client\'s', async () => {

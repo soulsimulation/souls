@@ -10,9 +10,10 @@
 // `--soul-src` is a checkout of soulsimulation/soul: its served client is built (`served/build.mjs`) as `~/.souls/soul.mjs`. The
 // chat's `HOME` is a new empty folder outside the checkout whose `~/.souls` is the Soul's home; the client's own
 // `skill install` writes the stub skill there (`~/.claude/skills/souls/SKILL.md`), the chat's folder is that `HOME`,
-// so the app attaches the stub as a skill of its folder, and the stub prints the core with `help skill`. On macOS the
-// app keeps the person's HOME for its sign-in and its shell commands get the chat's (`CLAUDE_ENV_FILE`); elsewhere
-// the sign-in comes through `CLAUDE_CONFIG_DIR` (first-day's `personEnv`).
+// so the app attaches the stub as a skill of its folder, and the stub prints the core with `help skill`. The app runs in
+// that HOME too, as a newcomer's default (#8238): its own empty `~/.claude`, nothing of the tester's settings, signed in
+// through the login keychain the home links (first-day's `walkHome`) or the tester's long-lived token. Its own settings
+// allow the client's commands only (`seatSettings`), as this unattended run needs.
 //
 // Each turn is one row in `<dir>/turns.jsonl`: tokens in (input + cache written + cache read), tokens read from cache,
 // the context at the turn's last call, cost (the app's `total_cost_usd`), seconds from the turn's start to its first
@@ -20,6 +21,7 @@
 // whether the chat ran `help skill` or the Skill tool in it. `table` folds the rows by hour. The run stops at
 // `--max-usd` (default 3) spent, or at `--hours`. Loopback only; everything stays under --dir and the chat's HOME.
 import { spawn, spawnSync } from 'node:child_process';
+import { assertNewcomer } from '../../lib/seat-home.mjs';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -285,14 +287,11 @@ export async function run({ dir, soulSrc, hours = '8h', every = '30m', wake = '1
   const script = join(home, '.souls', 'soul.mjs');
   copyFileSync(join(dir, 'client', 'soul.mjs'), script);
   const soulEnv = { PATH: process.env.PATH, HOME: home, SOULS_REPLICA_PKG: pkg, BRAIN_MODE: 'fake', LANG: 'en_US.UTF-8' };
-  // The app's sign-in: on macOS it is in the login keychain, which the app finds only under the person's own HOME, so
-  // the app keeps that HOME and each of its shell commands gets the chat's (`CLAUDE_ENV_FILE`, sourced before each
-  // one); elsewhere the app's HOME is the chat's and its sign-in comes through CLAUDE_CONFIG_DIR.
+  // The app's HOME is the chat's on every platform (#8238: on macOS it used to keep the tester's, and with it the tester's
+  // settings); its sign-in is the login keychain `walkHome` links. Its shell commands source the same (`CLAUDE_ENV_FILE`).
   const envFile = join(dir, 'chat-env.sh');
   writeFileSync(envFile, `export HOME='${home}'\nexport SOULS_REPLICA_PKG='${pkg}'\nexport BRAIN_MODE=fake\n`);
-  const chatEnv = process.platform === 'darwin'
-    ? { ...personEnv(process.env), CLAUDE_ENV_FILE: envFile, SOULS_REPLICA_PKG: pkg, BRAIN_MODE: 'fake' }
-    : { ...personEnv(process.env, { home }), SOULS_REPLICA_PKG: pkg, BRAIN_MODE: 'fake' };
+  const chatEnv = assertNewcomer({ ...personEnv(process.env, { home }), CLAUDE_ENV_FILE: envFile, SOULS_REPLICA_PKG: pkg, BRAIN_MODE: 'fake' });
   const meta = { home, client: version, model, hours, every, wake, maxUsd, soulSrc, started: new Date().toISOString() };
   writeFileSync(join(dir, 'run.json'), JSON.stringify(meta, null, 2));
   log(`chat HOME ${home}`);

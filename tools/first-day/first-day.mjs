@@ -20,10 +20,10 @@
 //
 // --world-only (with --local only) walks the World path alone: one stack (the create stack), no Watch or Soul path, for
 // a machine that runs one local world at a time.
-// --auto runs the agent with `--permission-mode auto` (faster; no dialogs to count), with the test seat's own settings
-// (`seatSettings`: the client's commands and its download from the world, nothing else). In every mode a refusal by the
-// agent's safety check or permissions ends the walk at once with nothing typed back: the report names it (`refused`)
-// and the walk's steps after it are not measured (#8238). The explore phase runs only when
+// --auto runs the agent with `--permission-mode auto` (faster; no dialogs to count). In both modes the agent starts as
+// a newcomer's default (its own home, an empty `~/.claude`, nothing of the tester's settings) and gets no allow rule: the
+// walk measures a newcomer's prompts and refusals. A refusal by the agent's safety check or permissions ends the walk at
+// once with nothing typed back: the report names it (`refused`) and the steps after it are not measured (#8238). The explore phase runs only when
 // asked (`--explore`): a clean run is the three paths, step 7 and step 8, within 15 minutes.
 //
 // --local starts the prod-like stack (tools/playtest/arena/new-engine/old-page.mjs, from --repo's checkout, which must
@@ -38,14 +38,14 @@
 // S7b is `not measured`, with why.
 // Everything goes to .local/first-day/<UTC stamp>/ (report.md, report.json, shots/, video/, agent/).
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
 import { readJsonl } from '../playtest/lib/jsonl.mjs';
 import { SeatRefused, refusedLine } from '../lib/seat-refusal.mjs';
-import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, seatSettings, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
+import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
 import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, thingsOnPage, openGod, followSoul } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks, seenDone, placedChecks } from './checks.mjs';
@@ -186,7 +186,7 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     const line = await wp.locator('[data-connect-line]').first().getAttribute('data-connect-line', { timeout: 15_000 }).catch(() => null);
     if (!line) { s.checks = [{ check: 'god-line', ok: false, detail: 'God mode showed no line to give an agent', severity: 'major' }]; s.shots = [await capture(wp, 'W2', 'after')]; steps.push(s); return skip('W3', 'no God line'); }
     await wp.locator('[data-connect-copy]').first().click({ timeout: 2000 }).then(() => click('Copy')).catch(() => {});
-    const agent = naiveAgent('world', { line });
+    const agent = naiveAgent('world');
     const paste = Date.now();
     let watching = true, placed = [];
     const fresh = async () => (await thingIds(wp)).filter((id) => !before.has(id));
@@ -262,13 +262,6 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
   }
 }
 
-/** The world a pasted line sends the agent to: its first address without the last part (`<world>/instructions.md`
- *  → `<world>`), or null. */
-export function worldOf(line) {
-  const url = /(https?:\/\/[^\s'"`)<>]+)/.exec(String(line ?? ''))?.[1];
-  return url ? url.replace(/[.,;:]+$/, '').replace(/\/[^/]*$/, '') : null;
-}
-
 export async function firstDay(opts) {
   const { target, out, repo = REPO_ROOT, headed = false, settleSec = 120, model = null, judgeModel = null, explore = [], mode = 'counted', world = true, soulPath = true, log: writeLog = (m) => process.stderr.write(`[first-day] ${m}\n`) } = opts;
   const log = (m) => writeLog(hideSignIn(m));
@@ -284,10 +277,8 @@ export async function firstDay(opts) {
   // in that home, the person's hand on its dialogs (counted mode), its session. Its turns each start their own process
   // until `live` (from the first ask after the Soul has arrived), then one process for every later ask, as a person
   // keeps one session open.
-  const naiveAgent = (path, { line = null } = {}) => {
+  const naiveAgent = (path) => {
     const home = walkHome(repo), a = { path, home, dir: naiveFolder(repo, home), hand: join(agentOut, `hand-${path}.jsonl`), sessionId: null, settings: null, live: null, events: [], refused: null };
-    // auto mode: the test seat's own settings; counted mode counts the dialogs a person sees, so it adds no rule
-    if (mode === 'auto') { a.settings = seatSettings({ home, world: worldOf(line) }); (rep.agent.settings ??= {})[path] = JSON.parse(readFileSync(a.settings, 'utf8')); }
     // a refused seat: the walk stops here (thrown where it would otherwise go on with the agent)
     a.check = () => { if (a.refused) throw new SeatRefused(a.refused); };
     a.env = personEnv(process.env, { home });
@@ -489,7 +480,7 @@ export async function firstDay(opts) {
 
     // S4 the naive agent, from the prompt alone; from the paste the person watches the open page for the card (S5) and
     // the Soul's clocks run (tCard, tVisible, tMoving, tActing)
-    const agent = naiveAgent('soul', { line: prompt });
+    const agent = naiveAgent('soul');
     rep.agent.folder = agent.dir; rep.agent.home = agent.home;
     s = def('S4'); s.judged = false;
     const paste = Date.now();

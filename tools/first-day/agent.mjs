@@ -4,8 +4,9 @@
 // line (`liveSession`), as a person's own session does. `--bare` is not used: it skips the subscription login.
 //
 // The agent has a home folder of its own (`walkHome`): `HOME` is a new empty folder, so the client's one home (`~/.souls`,
-// #6415) is the walk's and never the tester's, and the app's sign-in comes through `CLAUDE_CONFIG_DIR` pointed at the
-// tester's configuration (proved on 7 Dec: `claude -p` answers with `HOME` empty). Two modes (#6411): `counted` runs
+// #6415) is the walk's and never the tester's, and so is the app's own configuration (`~/.claude`, empty): a newcomer's
+// default, with nothing of the tester's settings, sandbox or rules (#8238, #8239). The app signs in through the login
+// keychain the home links (macOS), or the tester's long-lived token. Two modes (#6411): `counted` runs
 // the agent on the app's default permission setting with the person's hand (hand.mjs) answering every dialog, so the
 // dialogs are counted; `auto` (`--permission-mode auto`) is the faster second mode, with no dialogs to count.
 import { spawn } from 'node:child_process';
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { processesNaming } from '../playtest/lib/served-run.mjs';
 import { CLIENT_RE, plainCommand } from './hand.mjs';
 import { endSeat, refusalOf, seatEnded } from '../lib/seat-refusal.mjs';
+import { assertNewcomer } from '../lib/seat-home.mjs';
 
 export { CLIENT_RE, hideSignIn } from './hand.mjs';
 /** The client's command as a person's agent runs it, in one place: one client, one home at `~/.souls` (#6415, #8099). Today's
@@ -72,18 +74,20 @@ export function keychainsOf(platform = process.platform, home = homedir()) {
 }
 
 /** A terminal's environment, not this session's: no CLAUDE_*, SOULS_*, SIM_* or other harness variables reach the agent.
- *  With `home`, `HOME` is the walk's and the app's own sign-in setting (`CLAUDE_CONFIG_DIR`) names the tester's. The
- *  tester's long-lived sign-in token (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`) passes when set, for a
+ *  With `home`, `HOME` is the walk's, and so is the app's configuration (its `~/.claude`): no `CLAUDE_CONFIG_DIR`, so
+ *  nothing of the tester's settings reaches a seat (#8238). `configDir` names another (the judge's, which is no seat).
+ *  The tester's long-lived sign-in token (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`) passes when set, for a
  *  workstation whose keychain cannot store a login (#7018); the walk never writes it down (`hideSignIn`). */
 export function personEnv(env = process.env, { home = null, configDir = null } = {}) {
   const keep = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'CLAUDE_CODE_OAUTH_TOKEN'];
   const out = Object.fromEntries(keep.filter((k) => env[k] != null).map((k) => [k, env[k]]));
-  if (home) { out.CLAUDE_CONFIG_DIR = configDir ?? env.CLAUDE_CONFIG_DIR ?? join(env.HOME ?? homedir(), '.claude'); out.HOME = home; }
+  if (home) { out.HOME = home; if (configDir) out.CLAUDE_CONFIG_DIR = configDir; }
   return out;
 }
 
-/** Which sign-in the agent's app gets, by name only: the token route when it is set, else the configuration folder. */
-export const signInRoute = (env = process.env) => (env.CLAUDE_CODE_OAUTH_TOKEN ? 'token (CLAUDE_CODE_OAUTH_TOKEN)' : 'config folder (CLAUDE_CONFIG_DIR)');
+/** Which sign-in the agent's app gets, by name only: the token route when it is set, else the login keychain the walk's
+ *  home links. */
+export const signInRoute = (env = process.env) => (env.CLAUDE_CODE_OAUTH_TOKEN ? 'token (CLAUDE_CODE_OAUTH_TOKEN)' : 'login keychain (linked in the seat\'s own home)');
 
 /** The skills a person's own home folder would give a Claude Code session (`~/.claude/skills`), by name. */
 export function homeSkills(home = homedir()) {
@@ -170,6 +174,7 @@ const notSent = (sessionId, refused, extra = {}) => ({ sessionId, events: [], in
 export function say({ cwd, text, sessionId = null, model = null, settings = null, maxSec = 600, onEvent = () => {}, onSpawn = () => {}, bin = 'claude', env = personEnv(), flags = AGENT_FLAGS }) {
   const before = seatEnded(sessionId);
   if (before) return Promise.resolve(notSent(sessionId, before));
+  if (bin === 'claude') assertNewcomer(env);   // the real app: a seat never starts on the tester's settings
   const args = ['-p', text, ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
   const t0 = Date.now(), events = [], calls = new Map();
   let refused = null;
@@ -222,6 +227,7 @@ export function liveSession({ cwd, sessionId = null, model = null, settings = nu
   const args = ['-p', '--input-format', 'stream-json', '--replay-user-messages', ...flags, ...(settings ? ['--settings', settings] : []), ...(sessionId ? ['--resume', sessionId] : []), ...(model ? ['--model', model] : [])];
   const before = seatEnded(sessionId);
   if (before) return { say: () => Promise.resolve(notSent(sessionId, before)), close: () => {}, get refused() { return before; } };
+  if (bin === 'claude') assertNewcomer(env);
   const p = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   onSpawn(p);
   let buf = '', err = '', current = null, init = null, closed = false, refused = null;

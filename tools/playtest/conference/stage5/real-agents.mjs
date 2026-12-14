@@ -286,7 +286,7 @@ export async function run({ dir, minutes = 15, filmIt = false, model = null, bod
   model ??= cast.model;
   assert(bodies, 'a built body catalogue (--bodies <dir>, v2/tools/import-body/presets.ts --out <dir>): each Soul wears its own');
   const wears = bodiesFor(cast, readJson(join(resolve(bodies), 'bodies.json')));
-  // the seats' login: the existing one (SEAT_CONFIG_DIR, else ~/.claude), never a key or a token from this environment
+  // the seats' login: each seat's app in a home of its own (claude-headless `seatHomeFor`, #8238), never a key from this environment
   useSeatLogin(process.env);
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   process.env.BRAIN_MODE = 'fake';

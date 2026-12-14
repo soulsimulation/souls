@@ -25,20 +25,22 @@ Run it yourself (the coordinator), or give it whole to one subagent. Do not spli
 - **The naive agent:** a fresh Claude Code session that has never seen this repository:
   - an empty folder outside this repository's checkout, e.g. `mktemp -d` under the scratchpad;
   - a home folder of its own: `HOME` is a new empty folder (so `~/.souls` is the walk's, never yours, and the agent's
-    first command finds no client), and the app's sign-in comes through `CLAUDE_CONFIG_DIR` pointed at your
-    configuration; its working folder is inside that home;
+    first command finds no client), with an empty `~/.claude` of its own: never `CLAUDE_CONFIG_DIR` pointed at your
+    configuration, whose settings, sandbox and rules made #8124's seats refuse (#8239). On macOS the home links your
+    login keychain, where the app's sign-in is; its working folder is inside that home;
   - its model sign-in: in GitHub the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (the long-lived token
     `claude setup-token` prints; without it the job says `not set up`); on a workstation whose keychain cannot store a
     login, export the same before the walk. It passes to the agent and is cut from every log, transcript and
-    report. The walk's first log line names the route it found (`sign-in: token` or `sign-in: config folder`), never the token;
+    report. The walk's first log line names the route it found (`sign-in: token` or `sign-in: login keychain`), never the token;
   - `claude -p --setting-sources project --permission-mode default --permission-prompt-tool mcp__person__answer
     --output-format stream-json --verbose` run in that folder, so no hooks, plugins, user settings or this repo's
     `AGENTS.md` reach it, and every approval dialog the app would show goes to the person's hand
     (`tools/first-day/hand.mjs`), which counts it and answers allow. After the first ask for the client's command it
     remembers its first two words (`node ~/.souls/soul.mjs`), as the real dialog does. `--auto` runs it with
-    `--permission-mode auto` instead: faster, no dialogs to count, with the seat's own settings
-    (`<its home>/.claude/settings.json`, given by `--settings`): the client's commands and its download from the
-    world, nothing else. Never a person's settings;
+    `--permission-mode auto` instead: faster, no dialogs to count. In both modes the agent starts as a newcomer's
+    default: its own home with an empty `~/.claude` (nothing of the tester's settings, sandbox or rules), signed in
+    through the login keychain its home links, or the tester's long-lived token; and no allow rule, since the walk
+    measures a newcomer's prompts and refusals;
   - a refusal by the agent's safety check or its permissions ends the walk at once: nothing is typed back, no rule is
     added, and the report names the refusal with its text (#8238). A script never answers a safety refusal;
   - check its first event in the transcript: no memory file and no instruction file from the home folder or this repository loaded.

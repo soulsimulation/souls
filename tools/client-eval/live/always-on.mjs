@@ -31,6 +31,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { isMain } from '../../lib/is-main.mjs';
 import { client, commandsOf, turnRow, TEMPLATE } from '../harness/claude-code.mjs';
 import { ledger, spent, stopOf } from './meter.mjs';
+import { assertNewcomer } from '../../lib/seat-home.mjs';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 const MIN = 60_000;
@@ -165,10 +166,13 @@ export async function run(o) {
   const soulEnv = { PATH: `${shim.dir}:${process.env.PATH}`, HOME: home, BRAIN_MODE: 'fake', LANG: 'en_US.UTF-8', ...(pkg ? { SOULS_REPLICA_PKG: pkg } : {}) };
   const envFile = join(dir, 'chat-env.sh');
   writeFileSync(envFile, `export HOME='${home}'\nexport PATH='${shim.dir}':"$PATH"\nexport BRAIN_MODE=fake\n${pkg ? `export SOULS_REPLICA_PKG='${pkg}'\n` : ''}`);
-  const chatEnv = process.platform === 'darwin'
-    ? { ...personEnv(process.env), CLAUDE_ENV_FILE: envFile, PATH: `${shim.dir}:${process.env.PATH}`, ...(pkg ? { SOULS_REPLICA_PKG: pkg } : {}) }
-    : { ...personEnv(process.env, { home }), PATH: `${shim.dir}:${process.env.PATH}`, ...(pkg ? { SOULS_REPLICA_PKG: pkg } : {}) };
-  // the chat's own settings (#8238): the client's commands and its download from this world, nothing else
+  // the chat starts as a newcomer's default (#8238): its own HOME and empty `~/.claude` on every platform (on macOS it
+  // used to keep the tester's HOME, and with it the tester's settings), signed in through the keychain `walkHome` links
+  const chatEnv = { ...personEnv(process.env, { home }), CLAUDE_ENV_FILE: envFile, PATH: `${shim.dir}:${process.env.PATH}`, ...(pkg ? { SOULS_REPLICA_PKG: pkg } : {}) };
+  // the app runs behind the meter's shim, so it is checked here: nothing of the tester's settings (#8238)
+  assertNewcomer(chatEnv);
+  // the chat's own settings (#8238): the client's commands and its download from this world, nothing else, as this
+  // unattended run needs
   const settings = seatSettings({ home, world: worldUrl });
   const cli = (...words) => client(script, soulEnv, words).then((r) => r.lines.at(-1) ?? null);
   const souls = () => { try { return readdirSync(join(home, '.souls/souls')).filter((n) => n.startsWith('s_')); } catch { return []; } };

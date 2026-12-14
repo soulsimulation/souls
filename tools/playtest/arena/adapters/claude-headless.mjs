@@ -2,6 +2,12 @@
 // DESIGN §4.1. One session per seat: first turn --session-id, then --resume.
 import { run, start } from '../../lib/proc.mjs';
 import { endSeat, refusalOf, seatEnded } from '../../../lib/seat-refusal.mjs';
+import { assertNewcomer } from '../../../lib/seat-home.mjs';
+import { signInFrom } from '../../../first-day/agent.mjs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // The ordinary shell verbs a human would approve for their own agent in its own folder; a compound command is allowed
 // only when every part is (so echo/mkdir/cp/chmod/head/tail/grep/wc/date/sleep/true/mv/touch/rm-free list matters).
@@ -91,6 +97,16 @@ export function seatEnv(src = process.env) {
   const pass = String(src.PLAYTEST_SEAT_ENV_PASS ?? '').split(/[\s,]+/).filter(Boolean);
   return Object.fromEntries([...SEAT_ENV_KEEP, ...pass].filter((k) => src[k] != null).map((k) => [k, src[k]]));
 }
+/** A seat's own HOME for its session (#8238): a folder of its own, its `~/.claude` empty at the start, so nothing of the
+ *  tester's Claude Code settings, sandbox or rules reaches the seat; on macOS it links the tester's login keychain for the
+ *  sign-in (first-day's `signInFrom`). Named by the session, so a resumed turn (even from a new process) finds the
+ *  session's transcript where its first turn left it. → the folder */
+export function seatHomeFor(sessionId, base = tmpdir()) {
+  const home = join(base, `souls-seat-${createHash('sha256').update(String(sessionId)).digest('hex').slice(0, 16)}`);
+  if (!existsSync(home)) { mkdirSync(home, { recursive: true, mode: 0o700 }); signInFrom(home); }
+  return home;
+}
+
 /** The first-call context limit for a new session (PLAYTEST_SEAT_CTX_MAX, tokens; 0 turns the check off). #1098 CTRL: 17.4k. */
 export const seatCtxMax = (src = process.env) => { const v = Number(src.PLAYTEST_SEAT_CTX_MAX ?? 20000); return Number.isFinite(v) && v >= 0 ? v : 20000; };
 const callCtx = (u) => (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
@@ -98,13 +114,16 @@ const callCtx = (u) => (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0
 /** turn({cwd, sessionId, resume, model, effort, text, allowedTools, maxWallSec}) → {stream, usage, finalText, sessionId, exit, wallMs, timedOut, toolCalls, effortApplied, refused}
  *  A refusal by the seat's safety check or permissions (#8238) ends the process at once and the session for good: a
  *  later turn of that session sends nothing (`refused`, `sent: false`); the runner ends the seat. */
-export async function turn({ cwd, sessionId, resume = false, model = 'haiku', effort = null, text, allowedTools = DEFAULT_ALLOWED, maxWallSec = 240, resultGraceMs = 3000, maxBudgetUsd = null, maxOutputTokens = null, ctxMax = seatCtxMax() }) {
+export async function turn({ cwd, sessionId, resume = false, model = 'haiku', effort = null, text, allowedTools = DEFAULT_ALLOWED, maxWallSec = 240, resultGraceMs = 3000, maxBudgetUsd = null, maxOutputTokens = null, ctxMax = seatCtxMax(), home = null }) {
   const ended = seatEnded(sessionId);
   if (ended) return { stream: [], usage: null, finalText: null, sessionId, exit: null, rawExit: null, wallMs: 0, timedOut: false, endedAfterResult: false, toolCalls: [], effortApplied: null, seatCheck: null, refused: ended, sent: false };
   const effortOk = effort ? await supportsEffort() : false;
   const args = buildArgs({ sessionId, resume, model, effort, text, allowedTools, effortOk, maxBudgetUsd });
   // CLAUDE_CODE_DISABLE_CLAUDE_MDS: a seat must not load the user's or a parent folder's CLAUDE.md (--setting-sources does not stop it).
-  const env = { ...seatEnv(), CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' };
+  // #8238: the seat's own HOME and `~/.claude`, never the tester's (CLAUDE_CONFIG_DIR is dropped, whatever set it)
+  const env = { ...seatEnv(), HOME: home ?? seatHomeFor(sessionId), CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1' };
+  delete env.CLAUDE_CONFIG_DIR;
+  assertNewcomer(env);
   if (maxOutputTokens != null) env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(maxOutputTokens);   // #1098: bounds the one call that can land past the turn's cap
   const stream = [{ type: 'harness_user', text, _rx: Date.now() }];
   // `claude -p` does not exit while the agent's own background Bash tasks (its `listen`) run: the turn is over at the final
