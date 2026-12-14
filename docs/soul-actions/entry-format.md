@@ -943,6 +943,8 @@ not prove visible contact.
 
 ### An activity from a short file (`souls-activity/1`)
 
+The whole path from a short file to Souls doing it on a local Eden is [the recipe](new-activity.md).
+
 An activity at a thing can be written as one short file, `content/activities/<name>.json`, and expanded by
 [`tools/entry/activity.mjs`](../../tools/entry/activity.mjs) into the full entry and its case files (#6478). The engine
 reads only the full entry. The short file has `format` (`"souls-activity/1"`), `kind`, `card` (one sentence),
