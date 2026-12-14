@@ -3930,6 +3930,10 @@ fn n14_an_act_refused_while_the_lift_is_under_way_says_when_its_trip_ends() {
         said.contains(r#""changes":{"trip_end":true,"to":false,"in_s":5,"met_in_s":5}"#),
         "says its trip ends in 5 s: {said}"
     );
+    assert!(
+        said.ends_with("; its under way becomes false in 5 s, when its trip ends; next: wait 5 s, then ask again"),
+        "names the wait as its next step: {said}"
+    );
     run.stop();
 }
 
@@ -3948,6 +3952,11 @@ fn a_refused_state_need_says_when_the_worlds_own_timer_changes_it() {
         said.contains(r#""changes":{"form":"fade","to":false,"in_s":"#)
             && said.contains(r#""met_in_s":"#),
         "names the fade and when it is quiet: {said}"
+    );
+    assert!(
+        said.contains("; its ringing becomes false in ")
+            && said.contains(" s, by the world's fade; next: wait "),
+        "says it in words, with the wait as its next step: {said}"
     );
     run.stop();
 }
