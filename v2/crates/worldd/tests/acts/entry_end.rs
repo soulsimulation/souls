@@ -726,6 +726,20 @@ fn i8306_a_dj_playing_and_a_dancer_are_both_let_out_at_the_end_of_a_notice_tied_
     assert!(r.tree().link(dancing).is_none(), "the dancer is let out");
     assert!(refused.is_empty(), "no exit is refused: {refused:?}");
     assert!(r.tree().link(djing).is_none(), "the DJ is let out");
+    // A client told of the end waits 3 s for this exit before it hands its agent a line that says to leave.
+    let said = told(&store, floor_notice())[0].3;
+    let out: Vec<_> = spans(&store, floor_notice(), &[djing, dancing])
+        .into_iter()
+        .map(|(_, ended)| ended.map(|at| at - said))
+        .collect();
+    println!("#8306 dance: out {out:?} us after they are told");
+    assert!(
+        out.len() == 2
+            && out
+                .iter()
+                .all(|us| us.is_some_and(|us| us < 3_000_000)),
+        "each is out within 3 s of being told: {out:?}"
+    );
     assert_eq!(
         field_of(&r, floor_notice(), worldd::entry_ends::F_ENDED),
         Some(Value::Uint(end as u64)),
