@@ -42,7 +42,7 @@ export const wrapperSource = ({ cli, pkg = REPLICA_PKG, log }) => `#!/usr/bin/en
 // The Soul client for this folder (a playtest seat): runs the new client's command and passes its answer through.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
-const t = Date.now(), words = process.argv.slice(2);
+const t = Date.now(), words = process.argv.slice(2); // client-home: pairSeat's, ended with the run that paired it
 const env = { ...process.env, SOULS_HOME: new URL('./.souls', import.meta.url).pathname, SOULS_REPLICA_PKG: ${JSON.stringify(pkg)}, BRAIN_MODE: 'fake' };
 const r = spawnSync(process.execPath, [${JSON.stringify(cli)}, ...words], { env, encoding: 'utf8', maxBuffer: 64 << 20 });
 process.stdout.write(r.stdout ?? ''); process.stderr.write(r.stderr ?? '');

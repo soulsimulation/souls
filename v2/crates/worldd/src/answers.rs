@@ -1082,6 +1082,9 @@ pub struct Config {
     /// The day, night and weather (E6) a start writes on the world node when it holds none; a world node that holds
     /// its settings keeps them. `None`: a world without settings has no sky.
     pub sky: Option<daylight::Config>,
+    /// `sky`'s calendar is a stand-in (#8253): the world's zone could not be read or resolved, so it is written only on
+    /// a node that holds none, and a stored calendar is kept (`daylight::settle`'s `replace`, false).
+    pub sky_stand_in: bool,
     /// The kinds the release added to the world's entries since its header was made (#4954, `serve::added_kinds`), by
     /// pin: written at this start's first tick as definitions in the world's history ([`Clock::put_kinds`]), so things
     /// and activities of them are made and every copy applies them.
@@ -1418,6 +1421,7 @@ impl Config {
             planned: BTreeMap::new(),
             batch_bytes: BATCH_BYTES,
             sky: None,
+            sky_stand_in: false,
             define: Vec::new(),
             served_activities: None,
             served: None,
@@ -2200,13 +2204,14 @@ const SKY_TIMERS: Scope = Scope([0xe6; 16]);
 impl Heavens {
     /// The sky of `replica`'s world node: its settings as the node holds them (a restart rebuilds the due list from
     /// the timers the tree holds), else `new`'s, written at the first tick; `None` with neither.
-    fn of(replica: &Replica, new: Option<daylight::Config>) -> Option<Heavens> {
+    fn of(replica: &Replica, new: Option<daylight::Config>, replace: bool) -> Option<Heavens> {
         let tree = replica.tree();
         let root = tree.node(tree.root())?;
         let world = root.id();
         // #8250: a real-time world whose node holds another calendar than its start configures takes the configured one
         // (`daylight::settle`); its old sky timers are cleared by the first tick's writes, not fired.
-        let (cfg, first) = daylight::settle(daylight::Config::read(root.fields()), new)?;
+        // A stand-in calendar (#8253, `replace` false) never replaces a stored one.
+        let (cfg, first) = daylight::settle(daylight::Config::read(root.fields()), new, replace)?;
         let names = [sky::T_LIGHT, sky::T_DAY, sky::T_WEATHER];
         let mut due = DueList::new();
         let mut timers = BTreeMap::new();
@@ -10283,7 +10288,7 @@ pub fn start<S: Storage + 'static>(
             )
         })
         .map_err(io)?;
-    let sky = Heavens::of(&world, cfg.sky.take());
+    let sky = Heavens::of(&world, cfg.sky.take(), !cfg.sky_stand_in);
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
     let served_activities = cfg.served_activities.take().map(served_writer);
     let clock_measures = measures.clone();

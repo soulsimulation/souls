@@ -31,6 +31,7 @@ import { SKILL, wrapperSource, outcomeOf, readJsonl, useSeatLogin } from '../are
 import { mailboxSoul } from '../arena/new-engine/director.mjs';
 import { DEFAULT_BODY, QUIET_S, agentOf, checkoutNames, dress, summaryOf, sweep } from '../conference/stage5/real-agents.mjs';
 import { CASES } from '../join-once/cases.mjs';
+import { sharedRun } from '../lib/served-run.mjs';
 
 export const CAST = join(REPO_ROOT, 'tools/playtest/e502/cast.json');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -144,6 +145,7 @@ async function pairSeat({ world, page, dir, client, name, index }) {
     for (const l of String(r.stdout ?? '').trim().split('\n').reverse()) { try { return JSON.parse(l); } catch { /* its link first */ } }
     return { ok: false, raw: String((r.stdout ?? '') + (r.stderr ?? '')).slice(-300) };
   };
+  sharedRun().home(env.SOULS_HOME, () => cli('quit'));  // #8262: its client ends with the process, however it ends
   const asked = cli('pair', page, '--name', name);
   assert.equal(asked.step, 'approve', `${name}: owner approval requested`);
   const ok = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },

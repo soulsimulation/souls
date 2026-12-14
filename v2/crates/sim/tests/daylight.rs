@@ -473,6 +473,7 @@ fn b8250_a_real_time_world_runs_on_its_configured_zone_and_a_made_up_calendar_ke
     let (mars, write) = settle(
         Some(stored.clone()),
         Some(Config::today(real(0, &los_angeles), 1)),
+        true,
     )
     .unwrap();
     assert!(
@@ -494,7 +495,8 @@ fn b8250_a_real_time_world_runs_on_its_configured_zone_and_a_made_up_calendar_ke
         "souls:day",
         "RnA Studio was drawn at 13:17"
     );
-    let (rna, write) = settle(Some(stored), Some(Config::today(real(0, &lisbon), 1))).unwrap();
+    let (rna, write) =
+        settle(Some(stored), Some(Config::today(real(0, &lisbon), 1)), true).unwrap();
     assert!(write);
     assert_eq!(
         light(&rna, at),
@@ -507,6 +509,7 @@ fn b8250_a_real_time_world_runs_on_its_configured_zone_and_a_made_up_calendar_ke
     let (kept, write) = settle(
         Some(eden.clone()),
         Some(Config::today(real(0, &new_york), 1)),
+        true,
     )
     .unwrap();
     assert!(!write, "Eden: not written");
@@ -518,6 +521,7 @@ fn b8250_a_real_time_world_runs_on_its_configured_zone_and_a_made_up_calendar_ke
     let (kept, write) = settle(
         Some(fast.clone()),
         Some(Config::today(real(0, &los_angeles), 1)),
+        true,
     )
     .unwrap();
     assert!(
@@ -525,7 +529,20 @@ fn b8250_a_real_time_world_runs_on_its_configured_zone_and_a_made_up_calendar_ke
         "a made-up calendar is never touched"
     );
     // A first start writes the configured settings; a world whose start configures none keeps its own.
-    assert!(settle(None, Some(eden.clone())).unwrap().1);
-    assert_eq!(settle(Some(eden.clone()), None), Some((eden, false)));
-    assert_eq!(settle(None, None), None);
+    assert!(settle(None, Some(eden.clone()), true).unwrap().1);
+    assert_eq!(settle(Some(eden.clone()), None, true), Some((eden, false)));
+    assert_eq!(settle(None, None, true), None);
+    // #8253: a stand-in (the zone could not be read or resolved) keeps Mars's stored Los Angeles calendar, and serves
+    // only a node that holds none.
+    let la = Config::today(real(0, &los_angeles), 8250);
+    let stand_in = Config::today(real(0, &new_york), 1);
+    assert_eq!(
+        settle(Some(la.clone()), Some(stand_in.clone()), false),
+        Some((la, false)),
+        "a stored calendar is kept"
+    );
+    assert_eq!(
+        settle(None, Some(stand_in.clone()), false),
+        Some((stand_in, true))
+    );
 }

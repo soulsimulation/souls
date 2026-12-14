@@ -331,7 +331,13 @@ fn a2_the_sky_in_the_running_tick_and_a_48_hour_jump_writes_what_stepping_writes
 
 /// A world of the lamps' tree, one-second ticks, its sky on `cal`, in lockstep.
 fn world_on(store: Mem, cal: Calendar) -> World {
+    world_with(store, cal, false)
+}
+
+/// [`world_on`], its calendar a stand-in when `stand_in` (#8253: the start could not read or resolve its zone).
+fn world_with(store: Mem, cal: Calendar, stand_in: bool) -> World {
     let mut cfg = Config::new(LINEAGE, 1);
+    cfg.sky_stand_in = stand_in;
     cfg.lockstep = true;
     cfg.tick = std::time::Duration::from_secs(1);
     cfg.sky = Some(daylight::Config::today(cal, 8250));
@@ -398,6 +404,16 @@ fn b8250_a_restart_on_the_configured_real_time_calendar_announces_the_light_once
     assert!(
         !sets_calendar(&same, n),
         "a start on the stored calendar writes no settings"
+    );
+
+    // #8253: a start whose zone could not be read or resolved has only a stand-in calendar: the stored one is kept.
+    let unsure = Mem::with(before.clone());
+    let w = world_with(unsure.clone(), configured.clone(), true);
+    run_to(&w, restart);
+    w.stop();
+    assert!(
+        !sets_calendar(&unsure.0.lock().unwrap().bytes, n),
+        "a stand-in calendar never replaces the stored one"
     );
 
     let after = Mem::with(before);
