@@ -8,7 +8,7 @@
 //     [--hours 8] [--every 30m] [--wake 1h] [--max-usd 3] [--model sonnet] [--bin claude]
 //
 // `--soul-src` is a checkout of soulsimulation/soul: its served client is built (`served/build.mjs`) as `~/.souls/soul.mjs`. The
-// chat's `HOME` is a new empty folder outside the checkout whose `souls/` holds the Soul's home; the client's own
+// chat's `HOME` is a new empty folder outside the checkout whose `~/.souls` is the Soul's home; the client's own
 // `skill install` writes the stub skill there (`~/.claude/skills/souls/SKILL.md`), the chat's folder is that `HOME`,
 // so the app attaches the stub as a skill of its folder, and the stub prints the core with `help skill`. On macOS the
 // app keeps the person's HOME for its sign-in and its shell commands get the chat's (`CLAUDE_ENV_FILE`); elsewhere
@@ -302,13 +302,13 @@ export async function run({ dir, soulSrc, hours = '8h', every = '30m', wake = '1
     // seat.mjs reads the client's source once, when it is first imported
     process.env.SOUL_CLIENT_SRC = join(soulSrc, 'src');
     const { pairSeat } = await import('../../playtest/arena/new-engine/seat.mjs');
-    const seat = await pairSeat({ world, dir: home, label: 'souls', name: 'Wren', pkg });
+    const seat = await pairSeat({ world, at: join(home, '.souls'), label: 'souls', name: 'Wren', pkg });
     const cli = (...words) => client(script, soulEnv, [...words]).then((r) => r.lines.at(-1) ?? { ok: false, raw: r.out.slice(-300) });
     log(`paired ${seat.soul}; join ${JSON.stringify((await cli('act', 'life:join', '--wait', '--soul', seat.soul))?.phase ?? null)}`);
     // The stub skill, by the client's own install (the owner's yes to `skillOffer`).
     // The home's core skill, as the served client's own pairing leaves it (`<home>/bin/skill.md`, what `help skill` prints)
-    mkdirSync(join(home, 'souls/.souls/bin'), { recursive: true });
-    copyFileSync(join(dir, 'client', 'skill.md'), join(home, 'souls/.souls/bin/skill.md'));
+    mkdirSync(join(home, '.souls/bin'), { recursive: true });
+    copyFileSync(join(dir, 'client', 'skill.md'), join(home, '.souls/bin/skill.md'));
     const core = await client(script, soulEnv, ['help', 'skill']);
     if (core.code !== 0 || !/^---\nname: souls/.test(core.out)) throw new Error(`help skill prints no core: ${core.out.slice(0, 300)}`);
     const status = await cli('status', '--soul', seat.soul);

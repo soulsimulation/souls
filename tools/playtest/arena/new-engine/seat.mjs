@@ -55,10 +55,12 @@ function runNode(args, { env, cwd, timeoutMs = 120_000, onText } = {}) {
 /** Pairs one Soul: pair.mjs asks, the test person `owner` (default `label`) approves, the token comes back into the
  *  seat's home. `name`: the Soul's name, saved by its owner on the directory (`/v1/account/souls/profile`), which the
  *  world gives its body (the page's name tag, its search).
+ *  `at`: the one folder that is both the seat's folder and its home, as a person's `~/.souls` is; by default the home is
+ *  `<dir>/<label>/.souls`.
  *  `approve(code)`: how the owner approves instead of the directory's dev approval (the smoke clicks the page's card). */
-export async function pairSeat({ world, dir, label, owner = label, name = null, pkg = REPLICA_PKG, approveMs = 60_000, approve = null }) {
+export async function pairSeat({ world, dir, label, owner = label, name = null, pkg = REPLICA_PKG, approveMs = 60_000, approve = null, at = null }) {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(label ?? '')) throw new Error('label: lowercase letters, digits, dashes');
-  const folder = resolve(dir, label), home = join(folder, '.souls'), log = join(folder, 'commands.jsonl');
+  const folder = at ? resolve(at) : resolve(dir, label), home = at ? folder : join(folder, '.souls'), log = join(folder, 'commands.jsonl');
   mkdirSync(folder, { recursive: true });
   const env = seatEnv(home, pkg);
   let asked = null;

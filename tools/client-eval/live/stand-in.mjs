@@ -28,7 +28,7 @@ writeFileSync(counter, String(turn));
 const usage = { input_tokens: 3, cache_creation_input_tokens: 500, cache_read_input_tokens: 20000, output_tokens: 40 };
 const events = [];
 const out = (e) => { events.push(e); if (!json) process.stdout.write(JSON.stringify(e) + '\n'); };
-const client = (words) => spawnSync(process.execPath, [join(home, 'souls/soul.mjs'), ...words], { encoding: 'utf8', cwd: home, env: { ...process.env, HOME: home }, timeout: 300_000 });
+const client = (words) => spawnSync(process.execPath, [join(home, '.souls/soul.mjs'), ...words], { encoding: 'utf8', cwd: home, env: { ...process.env, HOME: home }, timeout: 300_000 });
 let k = 0;
 const run = (words) => {
   k++;
