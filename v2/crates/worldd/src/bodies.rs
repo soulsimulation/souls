@@ -3565,15 +3565,18 @@ impl Bodies {
             let mut on = gap <= i128::from(skills::route::ON_SPOT);
             if let Some(&(id, goal, joined)) = self.place_moves.get(&key) {
                 let live = self.live.get(&body).is_some_and(|(i, _)| *i == id);
+                let displaced = self
+                    .runner
+                    .granted
+                    .get(&body)
+                    .map(|g| flat(*g, goal))
+                    .filter(|&distance| distance > i128::from(ON_PLACE));
                 if live || self.waiting.iter().any(|w| w.id == id) {
                     // Granted a spot off its place and no nearer it than the member stands: the walk ends here. One
                     // granted a nearer spot (its place kept by a wider body's room) walks to it, and ends off its place.
                     let stands = flat(m.pose.position, goal);
                     let astray = self.runner.overflow.contains(&body)
-                        || self.runner.granted.get(&body).is_some_and(|g| {
-                            let d = flat(*g, goal);
-                            d > i128::from(ON_PLACE) && d >= stands
-                        });
+                        || displaced.is_some_and(|distance| distance >= stands);
                     if !(live && astray) {
                         continue;
                     }
@@ -3581,7 +3584,8 @@ impl Bodies {
                     self.live.remove(&body);
                     self.place_moves.remove(&key);
                     if goal == to {
-                        if joined {
+                        // An overflow without a grant has no spot to release and retries at once.
+                        if joined && displaced.is_some() {
                             released.insert(activity);
                         }
                         self.places_off.insert(key, to);
@@ -3600,11 +3604,7 @@ impl Bodies {
                                 && self.moving(body).is_none()
                                 && !self.runner.running(body)
                                 && self.runner.asks.get(&body).is_some_and(|(_, by)| *by == id)
-                                && self
-                                    .runner
-                                    .granted
-                                    .get(&body)
-                                    .is_some_and(|g| flat(*g, goal) > i128::from(ON_PLACE))
+                                && displaced.is_some()
                             {
                                 self.runner.end_order(body);
                                 released.insert(activity);
