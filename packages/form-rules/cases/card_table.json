@@ -96,7 +96,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "already_linked", "need": 0, "detail": {"link": "turn", "count": 1}, "fix": {"form": "leave"}, "says": "round_on", "read": [["t1/link/2", 1]]}
+      "expect": {"verdict": "no", "reason": "already_linked", "need": 0, "detail": {"link": "turn", "count": 1}, "fix": null, "says": "round_on", "read": [["t1/link/2", 1]]}
     },
     {
       "name": "play_a_card_on_your_turn",
@@ -124,7 +124,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "phase", "found": "over", "wanted": {"is": "playing"}}, "fix": {"form": "deal"}, "says": "no_round", "read": [["t1/field/29", "over"]]}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "phase", "found": "over", "wanted": {"is": "playing"}}, "fix": null, "says": "no_round", "read": [["t1/field/29", "over"]]}
     },
     {
       "name": "play_a_card_when_four_are_down",
@@ -138,7 +138,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "pile", "found": 4, "wanted": {"at_most": 3}}, "fix": {"form": "deal"}, "says": "round_down", "read": [["t1/field/29", "playing"], ["t1/field/30", 4]]}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "pile", "found": 4, "wanted": {"at_most": 3}}, "fix": null, "says": "round_down", "read": [["t1/field/29", "playing"], ["t1/field/30", 4]]}
     },
     {
       "name": "play_a_card_from_an_empty_pack",
@@ -152,7 +152,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"field": "cards", "found": 0, "wanted": {"at_least": 1}}, "fix": {"form": "deal"}, "read": [["t1/field/29", "playing"], ["t1/field/30", 2], ["t1/field/28", 0]]}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"field": "cards", "found": 0, "wanted": {"at_least": 1}}, "fix": null, "read": [["t1/field/29", "playing"], ["t1/field/30", 2], ["t1/field/28", 0]]}
     },
     {
       "name": "take_the_pile_when_four_are_down",

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { apply, effects, outsideProfile, stockList, type Done, type State } from './effects.ts';
 import { generate } from './generate.ts';
+import { readFileSync } from 'node:fs';
+import { effectRefusals, REFUSALS } from './effects-refusals.ts';
 import { CASES, caseTimers, loadEffectCases, loadKinds, mismatches, same } from './load.ts';
 
 const kinds = loadKinds();
@@ -47,6 +49,12 @@ for (const [file, c] of cases) {
     for (const [id, want] of Object.entries(c.after ?? {})) assert.ok(same(state.nodes[id] ?? null, want), `${id}: ${JSON.stringify(state.nodes[id] ?? null)}`);
   });
 }
+
+// The Rust rules apply no effects, so they run the refused steps from cases/effects_refusals.json (#8183): it must be
+// what these cases give now.
+test('cases/effects_refusals.json is current: `node packages/form-rules/src/effects-refusals.ts` writes it', () => {
+  assert.equal(readFileSync(REFUSALS, 'utf8'), effectRefusals(kinds));
+});
 
 const steps = cases.flatMap(([, c]) => c.do.map((s) => ({ kind: c.state.nodes[s.act.this]?.kind, ...s })));
 

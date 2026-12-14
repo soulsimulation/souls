@@ -291,7 +291,7 @@
         "reason": "field_differs",
         "need": 1,
         "detail": {"field": "turn", "found": "black", "wanted": {"is": "white"}},
-        "fix": {"form": "begin"},
+        "fix": null,
         "read": [["c1/field/29", "playing"], ["c1/field/28", "black"]]
       }
     },
