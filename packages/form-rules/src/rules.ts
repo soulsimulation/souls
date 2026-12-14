@@ -304,13 +304,14 @@ export function decide(input: Input): Verdict {
   const role = form.who && typeof form.who === 'object' ? (form.who as { link?: unknown }).link : undefined;
   const losesRole = (f: Form): boolean => typeof role === 'string' && (f.effects ?? []).some((e, k) =>
     e.change === 'unlink' && e.link === role && (e.from === 'actor' || e.from === 'all') && !relinks(f, k, 'actor'));
-  // Whether `f` would take another Soul off this thing (#8294): an unlink not the actor's own, of a link a Soul or body
-  // holds (not a thing's), while another holds it, or the copy does not state its links or the asker may not see them.
-  // Ending two Souls' game or clearing everyone's interest is never suggested; the act itself stays allowed.
+  // Whether `f` would take another Soul off this thing (#8294): an unlink not the actor's own, of a link the entry says
+  // a Soul or body holds (`from`; never a thing's, a place's or a kind's), while another holds it, or the copy does not
+  // state its links or the asker may not see them. Ending two Souls' game or clearing everyone's interest is never
+  // suggested; the act itself stays allowed.
   const takesFromOthers = (f: Form): boolean => (f.effects ?? []).some((e) => {
     if (e.change !== 'unlink' || e.from === 'actor' || typeof e.link !== 'string') return false;
     const def = has(entry.links, e.link) ? entry.links![e.link] : undefined;
-    if (!def || def.from === 'thing') return false;
+    if (!def || (def.from !== 'soul' && def.from !== 'body')) return false;
     if (!self.links || typeof self.links !== 'object' || !sees(def.audience)) return true;
     const list = self.links[e.link];
     const souls = actor.links?.soul;

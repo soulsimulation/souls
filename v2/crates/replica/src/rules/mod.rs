@@ -1115,8 +1115,8 @@ impl<'a> Rules<'a> {
         })
     }
 
-    /// Whether `f` would take another Soul off this thing (#8294): an unlink not the actor's own, of a link a Soul or body
-    /// holds (not a thing's), while another holds it, or the copy does not state its links or the asker may not see
+    /// Whether `f` would take another Soul off this thing (#8294): an unlink not the actor's own, of a link the entry says
+    /// a Soul or body holds (`from`; never a thing's, a place's or a kind's), while another holds it, or the copy does not state its links or the asker may not see
     /// them. Ending two Souls' game or clearing everyone's interest is never suggested; the act itself stays allowed.
     fn takes_from_others(&self, entry: &Value, f: &Value) -> bool {
         let this = self.node(self.act.get("this"));
@@ -1145,7 +1145,7 @@ impl<'a> Rules<'a> {
             let Some(def) = has(entry.get("links"), ty) else {
                 return false;
             };
-            if def.get("from").and_then(Value::str) == Some("thing") {
+            if !matches!(def.get("from").and_then(Value::str), Some("soul" | "body")) {
                 return false;
             }
             let Some(links) = links else { return true };
