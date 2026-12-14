@@ -16,6 +16,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { defOf } from '../../entry/look.mjs';
 import { pairSeat, lastJson } from '../arena/new-engine/seat.mjs';
+import { servedRun } from '../lib/served-run.mjs';
 
 export const ENTRIES = ['food/camp_soup_pot', 'food/soup_bowl', 'kitchen/sink', 'furniture/table', 'seating/chair'];
 export const LABELS = ['cook', 'server', 'diner'];
@@ -166,19 +167,20 @@ export function terminalReceipt(answer) {
 }
 
 /** One isolated home per role, paired normally, then the exact client served by the world drives every command. */
-export async function servedSeats({ world, page, dir, pkg }) {
+export async function servedSeats({ served, world, page, dir, pkg }) {
   const source = await fetch(new URL('eden.mjs', page)).then(async (r) => { if (!r.ok) throw new Error(`served client ${r.status}`); return r.text(); });
   const seats = [];
   for (const label of LABELS) {
-    const seat = await pairSeat({ world, dir, label, name: label[0].toUpperCase() + label.slice(1), pkg });
+    served.home(join(dir, label, '.souls'), () => {});  // #8220: a seat that fails while it pairs is ended too, by its pid
+    const seat = await served.starting(pairSeat({ world, dir, label, name: label[0].toUpperCase() + label.slice(1), pkg }));
     const client = join(seat.folder, 'eden.mjs'); writeFileSync(client, source);
-    const run = async (...words) => {
+    const run = served.seat(seat.home, async (...words) => {
       const start = Date.now(), r = await execute(process.execPath, [client, ...words, '--soul', seat.soul], { cwd: seat.folder,
         env: { PATH: process.env.PATH, HOME: process.env.HOME, SOULS_HOME: seat.home, SOULS_REPLICA_PKG: pkg, BRAIN_MODE: 'fake' }, timeout: 120000, maxBuffer: 8e6 });
       const answer = lastJson(r.stdout) ?? { ok: false, code: 'not-json' };
       appendFileSync(join(dir, 'meal-commands-private.jsonl'), JSON.stringify({ label, start, ms: Date.now() - start, words, answer }) + '\n');
       return answer;
-    };
+    });
     seats.push({ ...seat, run });
   }
   return seats;
@@ -329,9 +331,9 @@ export async function main(args = process.argv.slice(2)) {
   if (command !== 'run') throw new Error('scene --dir, or run --page --directory --gateway --world --dir --pkg');
   mkdirSync(dir, { recursive: true });
   const world = { world: opt('world') ?? 'dev', page: opt('world-page') ?? opt('page'), directory: opt('directory'), gateway: opt('gateway') }, pkg = resolve(opt('pkg'));
-  const report = { complete: false, steps: [] }; let seats = [];
-  try { seats = await servedSeats({ world, page: opt('page'), dir, pkg }); await meal({ seats, report, log: console.log }); }
+  const report = { complete: false, steps: [] }, served = servedRun({ log: (l) => console.error(l) });
+  try { const seats = await servedSeats({ served, world, page: opt('page'), dir, pkg }); await meal({ seats, report, log: console.log }); }
   catch (e) { report.failure = { step: e.step, message: e.message, answer: e.answer }; process.exitCode = 1; }
-  finally { for (const seat of seats) await seat.run('quit').catch(() => {}); writeFileSync(join(dir, 'meal-report-private.json'), JSON.stringify(report, null, 2)); }
+  finally { await served.stop(); writeFileSync(join(dir, 'meal-report-private.json'), JSON.stringify(report, null, 2)); }
 }
 if (isMain(import.meta.url)) main().catch((e) => { console.error(e.message); process.exitCode = 1; });
