@@ -2,8 +2,8 @@
 //! an act's commit ([`crate::acts::Acts::start`]), after who may, every need of the form is decided by R2's one
 //! evaluator ([`replica::rules::decide_parts`], the function the client's check and a page run in WASM) over the
 //! world's own live state: the tree's fields, links and slots, the bodies' seats and hands. An unmet need is refused
-//! by its reason's name (`not_linked`, `slot_taken`, ...), its index and words in the detail, before any effect, walk
-//! or reservation. A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
+//! by its reason's name (`not_linked`, `slot_taken`, ...), with words from the need in the detail ([`words`], #8188),
+//! before any effect, walk or reservation. A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
 //!
 //! This module only states the world as R2's input (`{kinds, act, state, asker}`, the asker the world, who sees
 //! everything); it decides nothing itself. What it states:
@@ -344,8 +344,8 @@ fn decided_needs(entry: &Value, form: &str) -> Option<(Value, Vec<usize>)> {
 }
 
 /// Whether `body` meets every need of form `form` of `entry` (the thing `node`'s kind, with the act's complete
-/// arguments `args`) as the world stands: `Ok`, or the first unmet need refused by its reason's name, its index (as
-/// the form numbers its needs) and its words in the detail. A need R2 cannot decide on the world's input is not
+/// arguments `args`) as the world stands: `Ok`, or the first unmet need refused by its reason's name, with words from
+/// the need in the detail ([`words`]). A need R2 cannot decide on the world's input is not
 /// refused here (`unknown`). See the module doc.
 #[allow(clippy::too_many_arguments)]
 pub fn check(
@@ -535,24 +535,25 @@ pub fn check(
     let i = usize::try_from(i)
         .ok()
         .map(|i| index.and_then(|k| k.get(i).copied()).unwrap_or(i));
-    let mut detail = match i {
-        Some(i) => {
-            let what = needs
-                .get(i)
-                .and_then(|n| n.get("need"))
-                .and_then(Value::str)
-                .unwrap_or("");
-            format!("need {i} ({what})")
-        }
-        None => "the form".to_owned(),
+    // Who holds a link of the thing, each by its short id (a Soul's, which the client names, #8188).
+    let taken_by = |link: &str| -> Vec<String> {
+        let Some(k) = tree.handle(node).and_then(|h| tree.node(h)) else {
+            return Vec::new();
+        };
+        let ty = replica::audience::link_type(link_kind(entry, k.kind().as_str()), link);
+        tree.links_at(node)
+            .iter()
+            .filter(|e| tree.ty(e).as_str() == ty)
+            .map(|e| replica::world_model::show(e.other))
+            .collect()
     };
-    if let Some(says) = verdict.get("says").and_then(Value::str) {
-        detail.push_str(&format!(": {says}"));
-    }
-    if let Some(d) = verdict.get("detail") {
-        detail.push(' ');
-        detail.push_str(&d.to_json());
-    }
+    let detail = words(
+        i.and_then(|i| needs.get(i)),
+        reason,
+        &verdict,
+        entry,
+        &taken_by,
+    );
     // A body a seat holds is in the posture the hold keeps it in (its `posture`, stated above, #7274). A need of the
     // body's own posture that this one does not meet is the hold's to answer, as the hold refuses the legs of a move
     // not made from a seat (#4143): `resource-held`, naming what holds it and what frees it (#7192), not the posture.
@@ -583,6 +584,195 @@ pub fn check(
         });
     }
     Err(Refusal { name, detail })
+}
+
+/// An id as R2's input keys it (`key`: its whole scope, then its counter) in its short form, `aa:3`, as every other
+/// refusal shows one and the client names it; any other text as it is.
+fn short(s: &str) -> String {
+    match s.split_once(':') {
+        Some((scope, n))
+            if scope.len() == 32
+                && scope.bytes().all(|b| b.is_ascii_hexdigit())
+                && !n.is_empty()
+                && n.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            format!("{}:{n}", &scope[..2])
+        }
+        _ => s.to_owned(),
+    }
+}
+
+/// A value of a refusal's detail as words: text bare, ids short, a list by commas, a timed field by its value.
+fn said(v: &Value) -> String {
+    match v {
+        Value::Null => "nothing".to_owned(),
+        Value::Bool(b) => if *b { "yes" } else { "no" }.to_owned(),
+        Value::Int(n) => n.to_string(),
+        Value::Num(n) => n.clone(),
+        Value::Str(s) => short(s),
+        Value::Arr(a) if a.is_empty() => "none".to_owned(),
+        Value::Arr(a) => a.iter().map(said).collect::<Vec<_>>().join(", "),
+        Value::Obj(_) if v.get("value").is_some() && v.get("per_s").is_some() => {
+            v.get("value").map(said).unwrap_or_default()
+        }
+        Value::Obj(o) => o
+            .iter()
+            .map(|(k, v)| format!("{} {}", k.replace('_', " "), said(v)))
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+/// What a field of the thing is wanted to be, from a `field_differs` detail's `wanted` (`is`, `not`, `at_least`,
+/// `at_most`), as words: "be silent", "not be covered", "be at least 101".
+fn wanted(w: Option<&Value>) -> String {
+    let parts: Vec<String> = w
+        .and_then(Value::obj)
+        .unwrap_or(&[])
+        .iter()
+        .map(|(k, v)| match k.as_str() {
+            "is" => format!("be {}", said(v)),
+            "not" => format!("not be {}", said(v)),
+            "at_least" => format!("be at least {}", said(v)),
+            "at_most" => format!("be at most {}", said(v)),
+            other => format!("{} {}", other.replace('_', " "), said(v)),
+        })
+        .collect();
+    if parts.is_empty() {
+        "be otherwise".to_owned()
+    } else {
+        parts.join(" and ")
+    }
+}
+
+/// What R2's fix for a refusal says to do next, as words: another form, or a hand or walk step.
+fn next(fix: Option<&Value>) -> Option<String> {
+    let fix = fix?;
+    if let Some(form) = fix.get("form").and_then(Value::str) {
+        return Some(form.to_owned());
+    }
+    let step = fix.get("step").and_then(Value::str)?;
+    let of = |k: &str| fix.get(k).map(said);
+    Some(match step {
+        "put" => "put down what you hold".to_owned(),
+        "take" => match (of("thing"), of("kind")) {
+            (Some(t), _) => format!("take {t}"),
+            (None, Some(k)) => format!("take a {}", k.rsplit(':').next().unwrap_or(&k)),
+            _ => "take it".to_owned(),
+        },
+        "walk_to" => format!(
+            "walk to {}",
+            of("point")
+                .or_else(|| of("thing"))
+                .unwrap_or_else(|| "it".to_owned())
+        ),
+        other => other.replace('_', " "),
+    })
+}
+
+/// An unmet need's refusal in words from the need (#8188): what is wrong, the kind's own words for it (its `says`, read
+/// from the entry's `text`), and the next step R2's fix names. Never the need's index or R2's JSON: an agent reads
+/// these words and acts on them. `need` is the form's need R2 refused (none: the form as a whole), `verdict` R2's,
+/// `taken_by` the short ids at the far ends of a link of the thing.
+fn words(
+    need: Option<&Value>,
+    reason: &str,
+    verdict: &Value,
+    entry: &Value,
+    taken_by: &dyn Fn(&str) -> Vec<String>,
+) -> String {
+    let d = verdict.get("detail");
+    let get = |k: &str| d.and_then(|d| d.get(k));
+    let text = |k: &str| get(k).map(said).unwrap_or_default();
+    let of_need = |k: &str| need.and_then(|n| n.get(k)).and_then(Value::str);
+    let by_actor = of_need("end") == Some("actor");
+    let link = text("link");
+    let mut out = match reason {
+        "field_differs" => {
+            // Whose field: the place a need reads through a link, another thing by its id, else the thing's own.
+            let (whose, it) = match (of_need("link"), get("node")) {
+                (Some(l), _) => {
+                    let l = l.replace('_', " ");
+                    (format!("its {l}'s"), format!("its {l}"))
+                }
+                (None, Some(n)) => (format!("{}'s", said(n)), said(n)),
+                _ => ("its".to_owned(), "it".to_owned()),
+            };
+            let field = text("field").replace('_', " ");
+            let w = get("wanted");
+            match get("found") {
+                // A yes-or-no field reads as what the thing is: "it is covered; it must not be".
+                Some(Value::Bool(found)) => {
+                    let is = |b: bool| if b { "" } else { "not " };
+                    let want = w
+                        .and_then(|w| w.get("is"))
+                        .map(|v| matches!(v, Value::Bool(true)))
+                        .or_else(|| {
+                            w.and_then(|w| w.get("not"))
+                                .map(|v| !matches!(v, Value::Bool(true)))
+                        })
+                        .unwrap_or(!found);
+                    format!("{it} is {}{field}; it must {}be", is(*found), is(want))
+                }
+                found => format!(
+                    "{whose} {field} is {}; it must {}",
+                    found.map_or_else(|| "unset".to_owned(), said),
+                    wanted(w)
+                ),
+            }
+        }
+        "bad_input" if text("what") == "argument_missing" => {
+            format!("it needs its {} argument", text("arg"))
+        }
+        "bad_input" => format!(
+            "the form's need cannot be decided here: {}",
+            text("what").replace('_', " ")
+        ),
+        // A state need read through a link with nothing at its far end: the thing is in no such place.
+        "not_linked" if of_need("need") == Some("state") => format!(
+            "it has no {link} to read its {} from",
+            of_need("field").unwrap_or("state").replace('_', " ")
+        ),
+        "not_linked" if by_actor => format!("you are not its {link}"),
+        "not_linked" => format!("it has no {link} yet"),
+        "already_linked" if get("most_per").is_some() => format!(
+            "you are already its {link} on {} of these here: {}",
+            text("most_per"),
+            text("on")
+        ),
+        "already_linked" if by_actor => format!("you are already its {link}"),
+        "already_linked" => match taken_by(&link) {
+            ends if ends.is_empty() => format!("its {link} place is taken"),
+            ends => format!("its {link} place is taken by {}", ends.join(", ")),
+        },
+        "slot_taken" => format!("its {} is taken", text("slot")),
+        "not_held" if get("thing").is_some() => format!("{} is not in your hand", text("thing")),
+        "not_held" => "it is not in your hand".to_owned(),
+        "not_holding_kind" => format!("you hold no {}", text("kind")),
+        "in_hand" => format!("it is in the hand of {}", text("node")),
+        "no_free_hand" => "your hands are full".to_owned(),
+        "hand_not_empty" => "your hands must be empty".to_owned(),
+        _ => {
+            let what = reason.replace('_', " ");
+            match d.map(said).filter(|s| !s.is_empty()) {
+                Some(s) => format!("{what}: {s}"),
+                None if need.is_none() => format!("the form: {what}"),
+                None => what,
+            }
+        }
+    };
+    if let Some(key) = verdict.get("says").and_then(Value::str) {
+        let says = entry
+            .get("text")
+            .and_then(|t| t.get(key))
+            .and_then(Value::str)
+            .unwrap_or(key);
+        out.push_str(&format!(": {says}"));
+    }
+    if let Some(step) = next(verdict.get("fix")) {
+        out.push_str(&format!("; next: {step}"));
+    }
+    out
 }
 
 /// Whether bound steps do their hand step where the body stands: a [`Step::Hand`] with no walk, move or seat before
@@ -653,5 +843,80 @@ mod tests {
         );
         let none = replica::rules::json::parse("{}").unwrap();
         assert_eq!(link_kind(&none, "own:stand@2"), "own:stand");
+    }
+
+    /// #8188: the refusals of the every-act sweep (#8123) that reached the agent as `need n (what) {json}`, each read
+    /// again from R2's verdict as it was recorded: words from the need, the kind's own words for it, and the next
+    /// step, never the index or the JSON.
+    #[test]
+    fn i8188_a_needs_refusal_is_in_words() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let none = |_: &str| Vec::new();
+        let raw = |w: &str| w.contains("need ") || w.contains('{');
+        // The piano's play_secondo by a Soul already its player: need 1, `unlinked` `player`, `end: actor`.
+        let piano = p(r#"{"text": {"not_playing": "You are not playing it."}}"#);
+        let need = p(r#"{"need": "unlinked", "link": "player", "end": "actor"}"#);
+        let verdict = p(
+            r#"{"verdict": "no", "reason": "already_linked", "need": 1, "detail": {"link": "player", "count": 1},
+              "fix": {"form": "leave_secondo", "args": {}}}"#,
+        );
+        let w = words(Some(&need), "already_linked", &verdict, &piano, &none);
+        assert_eq!(w, "you are already its player; next: leave_secondo");
+        // Its `secondo` taken by another: named by the short id the client resolves.
+        let need = p(r#"{"need": "unlinked", "link": "secondo"}"#);
+        let verdict = p(
+            r#"{"verdict": "no", "reason": "already_linked", "need": 0, "detail": {"link": "secondo", "count": 1}}"#,
+        );
+        let ada = |_: &str| vec!["a2:0".to_owned()];
+        let w = words(Some(&need), "already_linked", &verdict, &piano, &ada);
+        assert_eq!(w, "its secondo place is taken by a2:0");
+        // The rain barrel's collect in no place: need 3, `state` `rain` through its `place` link, which ends nowhere.
+        let barrel = p(
+            r#"{"text": {"no_rain": "There is no collectable rain now; wait for authoritative rainy weather."}}"#,
+        );
+        let need = p(
+            r#"{"need": "state", "link": "place", "field": "rain", "at_least": 101, "says": "no_rain"}"#,
+        );
+        let verdict = p(
+            r#"{"verdict": "no", "reason": "not_linked", "need": 3, "detail": {"link": "place", "count": 0},
+              "fix": null, "says": "no_rain"}"#,
+        );
+        let w = words(Some(&need), "not_linked", &verdict, &barrel, &none);
+        assert_eq!(
+            w,
+            "it has no place to read its rain from: There is no collectable rain now; wait for authoritative rainy weather."
+        );
+        assert!(!raw(&w));
+        // The guitar's play_sad while it plays happy: need 2, `state` `music`.
+        let need = p(r#"{"need": "state", "field": "music", "is": "silent"}"#);
+        let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 2,
+              "detail": {"field": "music", "found": "happy", "wanted": {"is": "silent"}},
+              "fix": {"form": "stop", "args": {}}}"#);
+        let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
+        assert_eq!(w, "its music is happy; it must be silent; next: stop");
+        // A bass guitar not in hand (`held_by_actor`, an empty detail), and a yes-or-no field.
+        let verdict = p(
+            r#"{"verdict": "no", "reason": "not_held", "need": 0, "detail": {},
+              "fix": {"step": "take", "thing": "0123456789abcdef0123456789abcdef:7"}}"#,
+        );
+        let need = p(r#"{"need": "held_by_actor"}"#);
+        let w = words(Some(&need), "not_held", &verdict, &p("{}"), &none);
+        assert_eq!(w, "it is not in your hand; next: take 01:7");
+        let need = p(r#"{"need": "state", "field": "covered", "is": false}"#);
+        let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 1,
+              "detail": {"field": "covered", "found": true, "wanted": {"is": false}}}"#);
+        let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
+        assert_eq!(w, "it is covered; it must not be");
+        // A reason with no words of its own keeps its detail, as words.
+        let verdict = p(r#"{"verdict": "no", "reason": "no_room", "need": 0,
+              "detail": {"from": "0123456789abcdef0123456789abcdef:7", "room": 3}}"#);
+        let w = words(
+            Some(&p(r#"{"need": "room"}"#)),
+            "no_room",
+            &verdict,
+            &p("{}"),
+            &none,
+        );
+        assert_eq!(w, "no room: from 01:7, room 3");
     }
 }

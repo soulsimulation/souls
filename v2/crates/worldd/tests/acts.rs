@@ -1951,6 +1951,11 @@ fn i3888_a_forms_needs_are_the_worlds_at_commit() {
         Err("not_linked".to_owned()),
         "refused by the need's name"
     );
+    // #8188: in words from the need, never its index and R2's JSON.
+    assert_eq!(
+        a.detail().as_deref(),
+        Some("it has no end_b yet; next: play_at_end_b")
+    );
     assert_eq!(
         disc(&run),
         None,
@@ -1959,6 +1964,13 @@ fn i3888_a_forms_needs_are_the_worlds_at_commit() {
     let taken = b.act("test:play_at_end_a", Some(court()), none());
     println!("#3888 end a again: {taken:?}");
     assert_eq!(taken, Err("already_linked".to_owned()));
+    let said = b.detail().unwrap_or_default();
+    assert!(
+        said.starts_with("its end_a place is taken by ")
+            && !said.contains("need 0 (")
+            && !said.contains('{'),
+        "who holds the place, by its short id: {said}"
+    );
     b.act("test:play_at_end_b", Some(court()), none())
         .expect("b takes end b");
     let thrown = a.act("test:throw_from_end_a_to_end_b", Some(court()), none());
@@ -1968,6 +1980,10 @@ fn i3888_a_forms_needs_are_the_worlds_at_commit() {
     // The disc is at end b now: a's throw from end a is refused by the state need (need 0).
     let again = a.act("test:throw_from_end_a_to_end_b", Some(court()), none());
     assert_eq!(again, Err("field_differs".to_owned()));
+    assert_eq!(
+        a.detail().as_deref(),
+        Some("its disc is end_b; it must be end_a")
+    );
     run.stop();
 }
 
