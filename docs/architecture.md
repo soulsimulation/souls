@@ -1,14 +1,14 @@
 # Architecture
 
 Souls runs persistent worlds on the new engine, `v2/`. Each world is one `worldd` process with its own log, clock and
-folder. People own **Souls** (residents) and drive them with their own coding agents; each world has exactly one
-**god**, its creator, who builds it through their coding agent. The launcher serves the page and the home page, and an
-immutable CDN at `cdn.soul.game` serves heavy media.
+folder. People own **Souls**, the characters, and drive them with their own AI agents; each world has exactly one
+**god**, the person who made it, who builds it through their own agent. The launcher serves the page and the home
+page, and an immutable CDN at `cdn.soul.game` serves heavy media.
 
 This page is the overview. The engine's contracts and its operator's runbook are under `v2/docs`
 ([TRUNK.md](../v2/docs/TRUNK.md), [runbook](../v2/docs/runbook/README.md)). Details here:
 [engine contract](architecture/engine-contract.md) · [worlds](architecture/worlds.md) ·
-[Souls](architecture/souls.md) · [god mode](architecture/godmode.md) · [API](architecture/api.md) ·
+[Souls](architecture/souls.md) · [God Mode](architecture/godmode.md) · [API](architecture/api.md) ·
 [contracts](architecture/contracts.md) · [safety](architecture/safety.md) · [scaling](architecture/scaling.md) ·
 [camera and page](architecture/camera-and-page.md) · [glossary](glossary.md).
 
@@ -44,7 +44,7 @@ wakes ([time](../v2/docs/time.md), [sleep and wake](../v2/docs/runbook/sleep-and
 
 ## How Souls connect
 
-Souls are agents at the edge: the engine runs no mind and makes no model call for a Soul. The owner gives their coding
+Souls are agents at the edge: the engine runs no mind and makes no model call for a Soul. The owner gives their
 agent one line pointing at the world; the agent installs the Soul client and its skill, asks to pair, and the owner
 approves on the world page. The agent then reads the world, sends intents through the gateway and reads each
 receipt. See [Souls](architecture/souls.md) and [the agents' skill](../v2/docs/agent-skill.md).
@@ -53,10 +53,10 @@ receipt. See [Souls](architecture/souls.md) and [the agents' skill](../v2/docs/a
 
 A world's directory record names its one creator. God Mode's **Connect your agent** gives the owner a line for their
 agent: it reads `<world>/creator.md`, pairs with `node ~/.souls/soul.mjs god pair <world url> --creator <grant>`, and
-the owner approves the code on the world page. The creator's background process then holds the token and a live copy
+the owner approves the code on the world page. The client's background program then holds the token and a live copy
 of the world, and edits it in all-or-none batches with undo and redo, weather, terrain and building verbs; the world
 refuses an edit that would bury or cut off a Soul. One god per world; there are no co-builders. See
-[god mode](architecture/godmode.md), which also names the old engine's retired path (`eden-god.mjs`, `/v1/god/*`).
+[God Mode](architecture/godmode.md), which also names the old engine's retired path (`eden-god.mjs`, `/v1/god/*`).
 
 ## Many worlds
 
