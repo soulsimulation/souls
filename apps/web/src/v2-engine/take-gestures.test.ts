@@ -197,6 +197,14 @@ test('run-owned ends preserve a different run at the same tick, but cut their ow
   assert.equal(legacy[0].end, 500_000, 'an old stream without run identity retains its body-wide behavior');
 });
 
+test('#8129: a contact move with a phase between contact and recovery presses to a second point at that phase\'s end', () => {
+  for (const name of ['slide', 'turn', 'tug', 'swing', 'stroke']) {
+    const g = gestureFrom({ name: `souls:${name}@1`, start: t0, ends: [t0 + 250_000, t0 + 650_000, t0 + 950_000], limbs: ['souls:hand-right'] })!;
+    assert.deepEqual(g.press, { hand: 'right', start: t0, contact: t0 + 250_000, second: t0 + 650_000, end: t0 + 950_000 }, name);
+  }
+  for (const name of ['knock', 'lock', 'press']) assert.equal(gestureFrom({ name, start: t0, ends: [t0 + 300_000, t0 + 750_000], limbs: ['souls:hand-left'] })!.press!.second, undefined, `${name} has one point`);
+});
+
 test('press keeps the actual hand and phase times, including cosmetic cancellation recovery across chunks',async()=>{
   const {pressAt}=await import('./take-gestures.ts');
   const move={name:'souls:press',start:t0+100_000,ends:[t0+350_000,t0+650_000],limbs:['souls:hand-left'],run:'press-1'};
