@@ -1881,7 +1881,8 @@ struct Clock {
     /// arguments and how far each has got ([`Clock::start_listed`], [`Clock::next_listed`]).
     listed: BTreeMap<Id, (Act, sim::forms::Intent, acts::Args, Listed)>,
     /// Each body's newest intent taken, and the tick it was taken in, from every door (the recorder's inputs, K12):
-    /// what a list gives way to ([`Clock::later_act`]). Kept only while the world runs: no list outlives a restart.
+    /// what a list gives way to ([`Clock::later_act`]). Kept only while the world runs (no list outlives a restart),
+    /// and only while a list may read it ([`keep_taken`]).
     taken: BTreeMap<Id, (Id, i64)>,
     /// The engine's own acts (C2): joint activities, offers, carrying; and those taken since the last tick.
     engine: Option<Engine>,
@@ -2743,6 +2744,15 @@ enum Rank {
     Named(Id, String),
     Kind(Selector),
     Offered(String),
+}
+
+/// Keeps of each body's newest intent taken (#8276) only what a list may still read: none with no list open, else
+/// those from the oldest list's blocked tick on, of bodies still here.
+fn keep_taken(taken: &mut BTreeMap<Id, (Id, i64)>, oldest: Option<i64>, here: impl Fn(Id) -> bool) {
+    match oldest {
+        None => taken.clear(),
+        Some(t) => taken.retain(|b, (_, at)| *at >= t && here(*b)),
+    }
 }
 
 /// How far an act that names several alternatives has got (#8276), kept with its open intent: which is started next,
@@ -6884,7 +6894,9 @@ impl Clock {
     /// Whether `body` was given another intent, by any door (a walk, a sit, a form, a standing order, an engine act
     /// answered at once, even words), after intent `id` and in tick `since` or later, or holds a form run: a list of
     /// `id` then tries no more (#8276). One taken earlier, while the list's run went on, did not end that run: it goes
-    /// beside it. So a list never takes the legs from a later act, and at worst ends where it ended before #8276.
+    /// beside it, unless it is still open (a walk or sit at its checker, a sit, lie or rise waiting for its reach, a
+    /// lift waiting for its way). So a list never takes the legs from a later act, and at worst ends where it ended
+    /// before #8276.
     fn later_act(&self, id: Id, body: Id, since: i64) -> bool {
         let this_tick = self
             .inputs
@@ -6895,6 +6907,7 @@ impl Clock {
                 .taken
                 .get(&body)
                 .is_some_and(|(k, at)| *k > id && *at >= since)
+            || self.open.iter().any(|(k, o)| *k > id && o.body == body)
             || self.forms.forms.running(body)
     }
 
@@ -8749,6 +8762,11 @@ impl Clock {
                 self.taken.insert(*soul, (*id, self.tick));
             }
         }
+        let oldest = self.listed.values().map(|(.., l)| l.blocked).min();
+        let bodies = self.bodies.as_ref();
+        keep_taken(&mut self.taken, oldest, |b| {
+            bodies.is_some_and(|x| x.runner.controller.body(b).is_some())
+        });
         let inputs = match std::mem::take(&mut self.inputs) {
             i if i.is_empty() => None,
             i => recorder::record(u64::try_from(n).unwrap_or(0), &i).ok(),
@@ -12077,6 +12095,22 @@ mod tests {
     /// #6893: the answers thread never says the world got past a tick whose records it has not sent. A tick waiting
     /// in the queue holds the clock's mark back until its batch is sent; a batch's own end is passed at once.
     /// #8276: a list's refusal keeps the first's words whole clause by clause, never half an id or half a `next:`.
+    #[test]
+    fn the_newest_intents_taken_are_kept_only_while_a_list_may_read_them() {
+        let id = |n| Id::new(LINEAGE, n).unwrap();
+        let mut taken = BTreeMap::from([
+            (id(1), (id(10), 5)),
+            (id(2), (id(11), 9)),
+            (id(3), (id(12), 9)),
+        ]);
+        // A list blocked at tick 8: what was taken before it goes, and so does a body that left (3).
+        keep_taken(&mut taken, Some(8), |b| b != id(3));
+        assert_eq!(taken, BTreeMap::from([(id(2), (id(11), 9))]));
+        // No list open: nothing is kept.
+        keep_taken(&mut taken, None, |_| true);
+        assert!(taken.is_empty());
+    }
+
     #[test]
     fn a_lists_refusal_cuts_the_firsts_words_at_a_clause() {
         let r = |name, detail: &str| Refusal {
