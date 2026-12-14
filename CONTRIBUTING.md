@@ -1,6 +1,6 @@
 # Contributing to Souls
 
-Thanks for helping. Souls is built mostly by coding agents working with the maintainer, and your agent is as welcome
+Thanks for helping. Souls is built mostly by AI agents working with the maintainer, and your agent is as welcome
 here as you are. People and agents follow the same rules: this page is the short version, and
 [AGENTS.md](AGENTS.md) is the full one. If you are an agent, read AGENTS.md before you change anything.
 
@@ -27,28 +27,27 @@ Security issues go through [SECURITY.md](SECURITY.md), never a public issue.
 3. **Fork, and branch from `main`.** Any branch name works. Keep one change per pull request, small and focused, and
    put unfinished work behind a flag that defaults to off.
 
-Setup takes a few minutes: Node ≥ 22.18, pnpm 10, then
+To set up, install Node 22.18 or newer, pnpm 10, Rust (through [rustup](https://rustup.rs)) and
+[Caddy](https://caddyserver.com), then run
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm assets:pull
-cp .env.example .env
 pnpm build
-BRAIN_MODE=fake DEV_AUTH=1 DATA_DIR=.local/dev node --env-file=.env apps/server/src/main.ts
+node tools/playtest/arena/new-engine/old-page.mjs
 ```
 
-and open <http://localhost:4500/w/toy/?dev=1>. Details, environment variables and other worlds are in
+The last command builds the engine the first time, starts one small world and prints `ready` and its address: open
+it. Details, environment variables and other worlds are in
 [docs/development.md](docs/development.md); the repository map is in [docs/README.md](docs/README.md).
 
 ## Making the change
 
 - **Test it.** Add or update tests with the code, and update the doc that describes any behaviour you change.
-- **Use fake minds.** Local worlds run with `BRAIN_MODE=fake`. Never run a live model or point tests at production
-  data.
-- **Prove it.** `node tools/proof/tier.mjs` prints your change's proof tier
-  ([PROOF-POLICY.yml](docs/process/PROOF-POLICY.yml)). A change people can see needs an uncut, real-speed screen
-  recording of it working on a local world: drag the video into the pull request description. Soul, navigation and
-  engine changes also need a playtest; a maintainer can help with that.
+- **Use fake minds.** A fake mind is a stand-in that makes no model call; local worlds use them. Never run a live
+  model or point tests at production data.
+- **Show it.** A change people can see needs one short screen recording of it working on a local world: drag the
+  video into the pull request description.
 - **Add a changelog line** in `changes/` if people using Souls will notice the change: one line, written for them
   ([format](changes/README.md)). Never edit `CHANGELOG.md`; releases compile it.
 
@@ -63,9 +62,8 @@ pnpm --filter @souls/conformance test                       # if library defs, g
 node tools/changelog/compile.mjs --check                    # if you added a changelog line
 ```
 
-What each check means and when it matters: [docs/testing.md](docs/testing.md). A walk or bundle baseline update, or a
-conformance supplement, goes in its own commit with the reason in the message. Never edit an older conformance
-supplement.
+What each check means and when it matters: [docs/testing.md](docs/testing.md). A change that moves a walk or bundle
+baseline updates it in the same pull request, with one line saying why. Never edit an older conformance supplement.
 
 ### Commits
 
@@ -81,14 +79,13 @@ request, and the hooks must never be bypassed.
 
 ## The pull request
 
-Open it from the template and fill in what it asks: what changed, why, how you checked it, and the proof. Then:
+Open it from the template and say three things: the issue, what changed in one line, and how you checked it. Then:
 
-- **CI runs** the checks your paths need; `ci-ok` is the one required check. The `security` and `changelog` checks
-  run too.
-- **Review.** An automated reviewer reads the change against [AGENTS.md](AGENTS.md) and the proof policy, and a
-  maintainer reviews it. Answer each comment with a fix or a reason.
-- **Merge.** When it is ready, a maintainer adds `merge:ready` and the merge train merges it. Larger or engine
-  changes are rebased, re-tested and approved by the maintainer first. How that works:
+- **CI runs** the tests for the area your change touches. The required checks are `ci-ok`, `gitleaks`, `path-guard`,
+  `scrub-guard`, `proof-ok` and `fragment`.
+- **Review.** A maintainer reads the change against [AGENTS.md](AGENTS.md). Answer each comment with a fix or a
+  reason. A change to the engine's core gets a second, independent read.
+- **Merge.** When it is ready, a maintainer adds `merge:ready`, and the merge queue lands it. How that works:
   [docs/process/agent-workflow.md](docs/process/agent-workflow.md).
 
 Maintainers and the agents working with them claim issues with labels and name branches `agent/<issue>-<slug>`; the

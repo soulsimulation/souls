@@ -13,12 +13,12 @@ The engine's own pages say how a world works:
 | A quiet world leaving the machine and catching up exactly | [sleep and wake](../../v2/docs/runbook/sleep-and-wake.md) |
 | A world restarting, archived, moved | [restarting](../../v2/docs/runbook/world-restarting.md), [archive](../../v2/docs/runbook/world-archive.md), [move](../../v2/docs/runbook/move-a-world.md) |
 
-Its creator's path is in [god mode](godmode.md). A local world: [development](../development.md).
+Its creator's path is in [God Mode](godmode.md). A local world: [development](../development.md).
 
 ## Visitor controls
 
 The world navbar groups controls on the left; the account/sign-in control stays on the right. Explore (magnifier,
-⌘K / Ctrl+K) and owner-only God mode (bolt, ⌘G / Ctrl+G) retain their shortcuts and accessible names. Narrow screens
+⌘K / Ctrl+K) and owner-only God Mode (bolt, ⌘G / Ctrl+G) retain their shortcuts and accessible names. Narrow screens
 wrap the left group without hiding controls.
 
 Up to three available account Souls appear inline beside New Soul. Four or more become one overlapping avatar pile;

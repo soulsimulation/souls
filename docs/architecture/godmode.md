@@ -1,6 +1,6 @@
-# God mode
+# God Mode
 
-Every world has exactly one **god**: its creator, who builds it through their own coding agent. There are no
+Every world has exactly one **god**: its creator, who builds it through their own AI agent. There are no
 co-builders. This page is for a contributor: how the god's seat, its background process and its edits work on a world
 the new engine runs, and where the code is. The god's agent reads the guide the world serves, `<world>/creator.md`
 (soul's `skills/creator.md`); every verb and its status against the old command is in
@@ -13,7 +13,7 @@ Its source is `src/creator/souls-god.mjs` in [soulsimulation/soul](https://githu
 
 Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/soulsimulation/issues/6390).
 
-- God mode is judged by capability, and it is separate from making a Soul: nothing in it pairs, casts or wakes a
+- God Mode is judged by capability, and it is separate from making a Soul: nothing in it pairs, casts or wakes a
   Soul.
 - Placement is solved in the creator's own live copy. The client picks the spot, the facing and the state number;
   the world still decides. No new wire message.
