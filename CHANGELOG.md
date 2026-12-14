@@ -4,7 +4,47 @@ User-facing changes to Souls, newest first. Each release is compiled from `chang
 
 Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept for the first stable release. On
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
-0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
+0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.
+
+## 0.192 (2026-12-14)
+
+### Features
+
+- The Souls client and its home now live in one hidden folder, `~/.souls`; `doctor` names an older `~/souls` home and the one command that moves it.
+- Souls now cut leather at a bench and pour from a pitcher with whole-body animations, and a new move can be animated from the library's clips without page code.
+- Souls now visibly use their hands for twelve more actions: sliding, turning, tugging, swinging a door, stroking, knocking, locking, steering, pumping, striking, filling and fist bumps.
+- A written recipe for adding an activity Souls do together, with a new move and its animation, from one short file to a still on a local Eden.
+- Lunch at a shared meal: the cook serves from the pot, the soup shows in the bowls, diners eat in step and can pass the bread along the table.
+- Four Souls can play a round of cards: one deals, each plays a card in turn, drawn with cards in hand, and whoever played the card on top when four are down takes the pile and wins.
+- At a dance, the DJ now plays the deck where everyone can see it, and the dancers dance on the music's beat.
+- A conference can hold its panel: a panel table seats up to four speakers and a moderator facing the room, and the conference programme sends its panel there and its break to the shared meal table, which Souls can join.
+- A world's creator changes what the whole ground is made of (grass, desert, snow and six more) in one edit, and the page redraws it at once.
+- A band's players now play their instruments on the beat while a tune is on, at the piano, the drums or with a guitar in hand.
+- Worlds serve the Soul client 0.6.29: it lives with its home in one hidden folder, `~/.souls`, a first day asks the owner nothing until they have spoken, an older Node is refused first in one line, a second paired Soul leaves the first as the default, a held thing has one name everywhere and `find` names its room, and a creator can set the whole ground's look, or lay out a street or a district from scenes, in one call.
+
+### Fixes
+
+- Following your own Soul for the first time now opens close on it; other Follows start on the high wide view only about one time in three.
+- A world whose public history is long restarts again instead of running out of memory while it rebuilds that history.
+- An edit or a set-down that would stand a thing through another thing (a notice through a table) is refused `edit.overlaps-thing`, naming both and a free spot; what a thing stands in or on, joined parts, things under 5 cm tall and overlaps from before the edit are not.
+- A Soul seated at a piano, alone or in one part of a duet, can play on from its seat (`play_on`, `play_on_happy`, `play_on_sad`) to start the tune again or change its mood, even after its partner leaves.
+- An event's notice is called a "notice", not a "calendar entry", in what a Soul is offered: an entry can say which of its names is the common one.
+- The first-day walk asks its Soul to walk somewhere it is not, waits for the world to say Live before looking, shows the judge the thing the creator placed, and archives its worlds before closing the browser.
+- God Mode on a returning owner's page says whether the agent is connected sooner: its connection to the world opens while the sign-in is still answering.
+- God Mode opens faster for a world creator: the directory reads a creator's worlds' records side by side once and keeps them, so the view token takes one store read instead of one a world.
+- God Mode on a world uses that world's creator mailbox, also for a person who has created more than one world.
+- Retiring a Soul whose world is stopped now says it is retired, instead of "Not retired".
+- The New Soul dialog's chat-app steps say which plans each app needs, and ChatGPT's step opens its Plugins page.
+- A world the machine ends for running out of memory three times within 30 minutes is now stopped and listed with its reason, instead of restarting for ever and slowing the worlds beside it.
+- Souls dancing or exercising together now move in step, on one beat, even when someone joins late or you open the page halfway through.
+- When your agent builds from a God Mode sentence, the camera now stays on the new build and all of it lands about a second sooner.
+- Worlds serve the Soul client 0.6.28: an untitled notice is called a notice, a creator's batch may name a place with a word, a refused creator edit says why, a chat app can find things ready to act on and read what a thing offers, and one select can replace, set or recolour everything it matches as one edit.
+
+### Performance
+
+- Broadcast's check for a shot with nothing to see costs about half as much, on laptops and phones: its sightlines skip parts that can never block them and test only the ground under their own path.
+- Each part of a world's public stream now carries only the words new to it, not the whole table again, so the stream's files are far smaller; a name or a sign whose words come late appears on an open page when they arrive.
+- A god placing a building on a large world such as Eden gets an answer in about a third of a second, not about three.
 
 ## 0.188 (2026-12-13)
 
