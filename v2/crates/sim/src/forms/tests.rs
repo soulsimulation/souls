@@ -4319,7 +4319,10 @@ fn i5873_the_dance_floors_joins_hold_their_own_places() {
             "join_the_dance",
             Args::from([("spot".to_owned(), Arg::Name("on_the_floor".to_owned()))]),
         ),
-        ("play_the_deck", Args::new()),
+        (
+            "play_the_deck",
+            Args::from([("place".to_owned(), Arg::Name("at_the_deck".to_owned()))]),
+        ),
     ] {
         // as the world binds it: each move with no point made at the body itself (`reach::targets`, AT_SELF)
         let (e, _) = crate::reach::targets(&e, form, &args).expect("targets");
@@ -4556,7 +4559,8 @@ fn i5873_a_member_leaves_while_others_turns_run_and_during_its_own() {
     assert_eq!(hows, ["left", "done"], "its turn left, its leave done");
     let slots = b.slots.as_ref().expect("slots");
     assert_eq!(slots.holder_in(floor, s1), None, "Ada is out of its place");
-    // the dance floor's own leave and stop bind to a rise and the actor's own unlink only
+    // the dance floor's own leave binds to a rise and the actor's own unlink only; its DJ's stop also turns the music
+    // off (#8306), so it is a leave by #7472's rule: a rise first, the actor handed `here`
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let e = parse(&std::fs::read_to_string(root.join("together/dance_floor.json")).expect("read"))
         .expect("JSON");
@@ -4565,7 +4569,18 @@ fn i5873_a_member_leaves_while_others_turns_run_and_during_its_own() {
         let steps = bind_with(&e, form, &Args::new()).expect("binds");
         let effects = bind_effects_args(&e, form, &Args::new()).expect("binds");
         println!("#5873 review: {form}: {steps:?} {effects:?}");
-        assert!(super::rise_out_only(&steps, &effects, false), "{form}");
+        assert_eq!(
+            super::rise_out_only(&steps, &effects, false),
+            form == "leave_the_dance",
+            "{form}"
+        );
+        assert!(matches!(steps.first(), Some(Step::Rise)), "{form}");
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, skills::form_runner::Effect::Here)),
+            "{form}"
+        );
     }
 }
 

@@ -684,6 +684,69 @@ fn i8306_a_dj_playing_and_a_dancer_are_both_let_out_at_the_end_of_a_notice_tied_
     world.stop();
 }
 
+/// #8306: a DJ's leave is accepted while another Soul uses the floor, from every state a DJ can be in. `stop_playing`
+/// also turns the music off, so sent from no place of the floor it would hold the whole floor and be refused
+/// `thing-reserved`; no DJ is ever in that state. The floor's own join refuses a DJ, which stays at its deck, and one
+/// that steps off the deck by any other act is the DJ no more from that tick.
+#[test]
+fn i8306_a_dj_leaves_while_another_uses_the_floor_and_never_holds_its_role_without_its_place() {
+    let (world, store, initial, _) = hall_world_with(
+        "dj-leave-busy",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+        Some(false),
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let ask = |soul, n, form: &str, t: i64, ticks: i64| {
+        let on = (form != "eden:rise").then(dance_floor);
+        let bytes = intent_bytes(soul, n, form, on, BTreeMap::new());
+        run_to(&world, t + ticks, Some((t + 1, bytes)))
+    };
+    let dj = || link_on(&replay(&initial, &store), dance_floor(), "dj", w1());
+    // stepping off the deck by its own rise ends the DJ's role with its place
+    let (done, t, _) = ask(w1(), 1, "eden:play_the_deck", 0, 900);
+    assert!(matches!(done, Some(Ok(_))), "the DJ plays: {done:?}");
+    assert!(dj().is_some());
+    let (done, t, _) = ask(w1(), 2, "eden:rise", t, 300);
+    assert!(matches!(done, Some(Ok(_))), "stepped off: {done:?}");
+    let (off, unlinked) = left_when(&initial, &store, w1(), dance_floor(), "dj");
+    println!(
+        "#8306: stepped off at {off:?}, its role ended at {unlinked:?}; playing {:?}",
+        field_of(&replay(&initial, &store), dance_floor(), 28)
+    );
+    assert!(off.is_some() && off == unlinked, "in the same tick");
+    let (done, t, _) = ask(w1(), 3, "eden:play_the_deck", t, 900);
+    assert!(matches!(done, Some(Ok(_))), "the DJ plays again: {done:?}");
+    assert!(dj().is_some());
+    // the second's join is under way from here on: its run holds a place of the floor
+    let (done, t, _) = ask(w2(), 1, "eden:join_the_dance", t, SECOND);
+    assert!(done.is_none(), "the join goes on: {done:?}");
+    let (joined, t, seated) = ask(w1(), 4, "eden:join_the_dance", t, SECOND);
+    println!(
+        "#8306: the DJ asks to join the dance: {joined:?}, seated {seated:?}, dj {:?}",
+        dj()
+    );
+    let (left, _, seated) = ask(w1(), 5, "eden:stop_playing", t, 2 * SECOND);
+    println!(
+        "#8306: the DJ leaves: {left:?}, seated {seated:?}, dj {:?}",
+        dj()
+    );
+    assert!(
+        matches!(joined, Some(Err(_))),
+        "it stays at its deck: {joined:?}"
+    );
+    assert!(
+        matches!(left, Some(Ok(_))),
+        "the leave is accepted: {left:?}"
+    );
+    assert!(dj().is_none(), "the DJ is let out");
+    world.stop();
+}
+
 /// #8315: a chess game in play ended by a notice tied to its table.
 #[path = "chess_leave.rs"]
 mod chess_leave;

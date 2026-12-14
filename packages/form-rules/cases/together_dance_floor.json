@@ -11,7 +11,7 @@
     },
     {
       "name": "play_the_deck_someone_is_at_the_deck",
-      "act": { "this": "d1", "form": "play_the_deck" },
+      "act": { "this": "d1", "form": "play_the_deck", "args": { "place": "at_the_deck" } },
       "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor", "slots": { "at_the_deck": ["b2"] } }, "b1": { "hands": {} }, "b2": { "hands": {} } } },
       "asker": { "sees": ["public"] },
       "expect": { "verdict": "no", "reason": "slot_taken", "need": 0, "detail": { "node": "d1", "slot": "at_the_deck" }, "fix": null }
@@ -37,7 +37,7 @@
         }
       },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "slot_taken", "need": 1, "detail": { "node": "d1", "slot": "on_the_floor" } }
+      "expect": { "verdict": "no", "reason": "slot_taken", "need": 2, "detail": { "node": "d1", "slot": "on_the_floor" } }
     },
     {
       "name": "join_the_dance_already_a_dancer_who_walked_off",

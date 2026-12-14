@@ -34,11 +34,18 @@
     "play_the_deck": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "slot_free", "slot": "at_the_deck" }],
-      "steps": [{ "step": "walk_to", "point": "at_the_deck" }],
+      "takes": {
+        "place": {
+          "type": "slot",
+          "of": ["at_the_deck"],
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
+        }
+      },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
       "effects": [
         { "change": "link", "link": "dj", "from": "actor", "event": "began_playing" },
-        { "change": "reparent", "what": "actor", "into": "at_the_deck", "event": "stood_at_the_deck" },
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_at_the_deck" },
         { "change": "set", "field": "playing", "to": true, "event": "music_on" }
       ]
     },
@@ -51,7 +58,7 @@
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
         }
       },
-      "needs": [{ "need": "unlinked", "link": "dancer", "end": "actor" }, { "need": "slot_free", "slot": { "arg": "spot" } }],
+      "needs": [{ "need": "unlinked", "link": "dancer", "end": "actor" }, { "need": "unlinked", "link": "dj", "end": "actor" }, { "need": "slot_free", "slot": { "arg": "spot" } }],
       "steps": [
         { "step": "walk_to", "point": { "arg": "spot" } },
         { "step": "move", "move": "dance", "for_s": 10 },
