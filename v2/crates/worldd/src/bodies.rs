@@ -832,6 +832,43 @@ impl Bodies {
         }
     }
 
+    /// #8271: [`Self::commit_map`] for a check-only edit: the map basis, the rebinds it would certify and the walkers'
+    /// town's own transaction on the prepared map and part, with `check` (the live write's guards, writing nothing)
+    /// where the commit's write would be; the town's transaction is then rolled back, whatever `check` answered.
+    pub(crate) fn check_commit_map(
+        &mut self,
+        maps: crate::buildsafe::PreparedMaps,
+        check: impl FnOnce() -> Result<(), replica::edit::Refused>,
+    ) -> Result<(), replica::edit::Refused> {
+        self.check_map(&maps)?;
+        self.runner
+            .controller
+            .certify_rebinds(&maps.rebinds)
+            .map_err(|r| replica::edit::Refused {
+                op: None,
+                name: r.name,
+                detail: r.detail,
+            })?;
+        // The transaction's own refusal, or the check's answer: the town is rolled back on either (`install_then`).
+        let mut judged = None;
+        let rolled = self.town.install_then(maps.live, &maps.part, || {
+            judged = Some(check());
+            Err::<(), _>(Refusal {
+                name: "edit.check-only",
+                detail: String::new(),
+            })
+        });
+        match (judged, rolled) {
+            (Some(j), _) => j,
+            (None, Err(r)) => Err(replica::edit::Refused {
+                op: None,
+                name: r.name,
+                detail: r.detail,
+            }),
+            (None, Ok(())) => unreachable!("the check's transaction always rolls back"),
+        }
+    }
+
     /// Pairs the town transaction with the existing live edit write. Every input refusal leaves both unchanged.
     pub(crate) fn commit_map(
         &mut self,
@@ -3545,6 +3582,9 @@ impl Bodies {
         let flat = |p: Vec3, q: Vec3| {
             (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt()
         };
+        // A resend of the same order keeps its granted spot. Give the planner one pass without
+        // the displaced ask before the activity retries under that same join (#8308).
+        let mut released = BTreeSet::new();
         let (mut out, mut walked) = (Taken::default(), Vec::new());
         for &(activity, body, _, node, to, facing) in todo {
             let key = (activity, body);
@@ -3560,17 +3600,20 @@ impl Bodies {
             // On it (`ON_SPOT`, where a walk to it ends): a member farther walks, so two members end at most twice that
             // off the distance their places keep (0.134 item 5, #7475), whatever order they came in.
             let mut on = gap <= i128::from(skills::route::ON_SPOT);
-            if let Some(&(id, goal, _)) = self.place_moves.get(&key) {
+            if let Some(&(id, goal, joined)) = self.place_moves.get(&key) {
                 let live = self.live.get(&body).is_some_and(|(i, _)| *i == id);
+                let displaced = self
+                    .runner
+                    .granted
+                    .get(&body)
+                    .map(|g| flat(*g, goal))
+                    .filter(|&distance| distance > i128::from(ON_PLACE));
                 if live || self.waiting.iter().any(|w| w.id == id) {
                     // Granted a spot off its place and no nearer it than the member stands: the walk ends here. One
                     // granted a nearer spot (its place kept by a wider body's room) walks to it, and ends off its place.
                     let stands = flat(m.pose.position, goal);
                     let astray = self.runner.overflow.contains(&body)
-                        || self.runner.granted.get(&body).is_some_and(|g| {
-                            let d = flat(*g, goal);
-                            d > i128::from(ON_PLACE) && d >= stands
-                        });
+                        || displaced.is_some_and(|distance| distance >= stands);
                     if !(live && astray) {
                         continue;
                     }
@@ -3578,6 +3621,10 @@ impl Bodies {
                     self.live.remove(&body);
                     self.place_moves.remove(&key);
                     if goal == to {
+                        // An overflow without a grant has no spot to release and retries at once.
+                        if joined && displaced.is_some() {
+                            released.insert(activity);
+                        }
                         self.places_off.insert(key, to);
                         continue;
                     }
@@ -3588,6 +3635,17 @@ impl Bodies {
                     if goal == to {
                         on = gap <= i128::from(ON_PLACE);
                         if !on {
+                            // A finished walk can still hold the spot it reached. Only its
+                            // own displaced grant may go, never a newer order's.
+                            if joined
+                                && self.moving(body).is_none()
+                                && !self.runner.running(body)
+                                && self.runner.asks.get(&body).is_some_and(|(_, by)| *by == id)
+                                && displaced.is_some()
+                            {
+                                self.runner.end_order(body);
+                                released.insert(activity);
+                            }
                             self.places_off.insert(key, to);
                             continue;
                         }
@@ -3622,7 +3680,8 @@ impl Bodies {
         // The members off their places walk again together, once no place walk of their activity is under way.
         let waiting: BTreeSet<Id> = self.places_off.keys().map(|(a, _)| *a).collect();
         for activity in waiting {
-            if self.place_moves.keys().any(|(a, _)| *a == activity) {
+            if released.contains(&activity) || self.place_moves.keys().any(|(a, _)| *a == activity)
+            {
                 continue;
             }
             let off: Vec<(Id, Id)> = self
@@ -4475,6 +4534,166 @@ mod taken_tests {
             bodies.add_body(humanoid(), m).expect("added");
         }
         (bodies, ground)
+    }
+
+    /// #8308: an earlier member took the target, so another was granted a ring.
+    /// The worker must get back to the point under its original join once it clears.
+    #[test]
+    fn a_joined_place_retry_reclaims_the_original_point_only_once_clear() {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Case {
+            Free,
+            Held,
+            Withdraw,
+            Handoff,
+            AtRing,
+        }
+        use Case::*;
+
+        for case in [Free, Held, Withdraw, Handoff, AtRing] {
+            let (activity, worker, prior) = (id(100), id(4), id(6));
+            let key = (activity, worker);
+            let old = (activity, prior);
+            let joins = BTreeMap::from([(key, id(204)), (old, id(206))]);
+            let point = Vec3::new(0, 0, 30 * M);
+            let other = Vec3::new(-2_500_000, 0, 30 * M);
+            // Exercise a walk ended within ON_SPOT and one stopped by the planner
+            // granting it a spot no nearer than where the worker already stands.
+            let offset = if case == AtRing { 0 } else { 4_000 };
+            let from = Vec3::new(0, 0, point.z + sim::spots::PITCH + offset);
+            let (mut b, ground) = world(&[(worker, from), (prior, Vec3::new(-M, 0, 30 * M))]);
+            let pos = |b: &Bodies, body| b.runner.controller.body(body).unwrap().pose.position;
+            let place = |body: Id, to| {
+                (
+                    activity,
+                    body,
+                    id(100 + body.counter()),
+                    ground,
+                    to,
+                    Quat::IDENTITY,
+                )
+            };
+            let memberships = |members: &[Id]| {
+                members
+                    .iter()
+                    .map(|&body| (body, BTreeSet::from([activity])))
+                    .collect()
+            };
+            b.runner.activity_memberships(memberships(&[worker, prior]));
+            // Give the prior member a real grant and let it finish before the handoff.
+            let initial = if case == Free { other } else { point };
+            for _ in 0..100 {
+                let (taken, _) = b.take_places_by(&[place(prior, initial)], &joins);
+                assert!(taken.off.is_empty());
+                if taken.placed.contains(&old) {
+                    break;
+                }
+                b.step(b.runner.now + b.runner.tick);
+            }
+            assert_eq!(b.runner.granted.get(&prior), Some(&initial));
+            assert_eq!(b.runner.asks[&prior].1, joins[&old]);
+            assert!(!b.runner.running(prior));
+            assert!(flat(pos(&b, prior), initial) <= i128::from(skills::route::ON_SPOT));
+            let mut displaced = false;
+            let mut vacated = case == Free;
+            let mut starts = 0;
+            let mut exact = false;
+            let mut ended = false;
+            for _ in 0..400 {
+                let mut todo = vec![place(worker, point)];
+                if displaced && !vacated && case != Held {
+                    todo.push(place(prior, other));
+                }
+                let (taken, walked) = b.take_places_by(&todo, &joins);
+                assert!(
+                    !taken.off.contains(&old),
+                    "the prior worker must be able to move away"
+                );
+                if taken.placed.contains(&old) {
+                    assert!(flat(pos(&b, prior), other) <= i128::from(ON_PLACE));
+                    vacated = true;
+                }
+                for k in walked {
+                    let (order, goal, joined) = b.place_moves[&k];
+                    assert!(joined);
+                    assert_eq!(order, joins[&k]);
+                    assert_eq!(goal, if k == key { point } else { other });
+                    if k == key {
+                        starts += 1;
+                    }
+                }
+                let gap = flat(pos(&b, worker), point);
+                if taken.placed.contains(&key) || taken.off.contains(&key) {
+                    let holder = b.taken_by(worker, ground, point);
+                    assert_eq!(displaced, case != Free);
+                    assert!(!b.runner.running(worker));
+                    assert_ne!(case, Withdraw);
+                    if case == Held {
+                        assert_eq!(holder, Some(prior));
+                        assert!(flat(pos(&b, prior), point) <= i128::from(skills::route::ON_SPOT));
+                        assert_eq!(taken.off, [key]);
+                        assert!(!taken.placed.contains(&key));
+                        assert!(gap > i128::from(ON_PLACE));
+                        assert!(!exact);
+                    } else {
+                        assert_eq!(holder, None);
+                        assert!(vacated && exact, "{case:?} starts={starts} gap={gap}");
+                        assert!(gap <= i128::from(skills::route::ON_SPOT));
+                        assert!(taken.placed.contains(&key) && taken.off.is_empty());
+                    }
+                    assert!(if case == Free {
+                        starts == 1
+                    } else {
+                        starts > 1
+                    });
+                    ended = true;
+                    break;
+                }
+                b.step(b.runner.now + b.runner.tick);
+                assert!(
+                    flat(pos(&b, worker), pos(&b, prior))
+                        >= 2 * i128::from(Size::Standard.radius_mm()) * 1000
+                );
+                if case == Withdraw && starts == 2 {
+                    // The leave filter in step_bodies runs before the next planner result.
+                    assert!(displaced && vacated);
+                    assert_eq!(b.moving(worker), Some(joins[&key]));
+                    b.retain_place_walks(|a, body, join| {
+                        (a, body, join) != (activity, worker, Some(joins[&key]))
+                    });
+                    b.runner.activity_memberships(memberships(&[prior]));
+                    let stop = pos(&b, worker);
+                    for _ in 0..40 {
+                        let (taken, started) = b.take_places_by(&[], &BTreeMap::new());
+                        assert!(started.is_empty() && taken == Taken::default());
+                        b.step(b.runner.now + b.runner.tick);
+                        assert!(!b.runner.asks.contains_key(&worker));
+                        assert!(!b.runner.granted.contains_key(&worker));
+                        assert_eq!(b.moving(worker), None);
+                        assert_eq!(pos(&b, worker), stop);
+                    }
+                    ended = true;
+                    break;
+                }
+                if let Some(&grant) = b.runner.granted.get(&worker) {
+                    let (target, order) = b.runner.asks[&worker];
+                    assert_eq!(
+                        (target.node, target.point(), order),
+                        (ground, point, joins[&key])
+                    );
+                    if grant == point {
+                        exact = true;
+                        assert_ne!(case, Held);
+                    } else if !displaced {
+                        assert_eq!(b.taken_by(worker, ground, point), Some(prior));
+                        assert_eq!(flat(grant, point), i128::from(sim::spots::PITCH));
+                        assert!(flat(pos(&b, worker), grant) <= i128::from(skills::route::ON_SPOT));
+                        displaced = true;
+                    }
+                }
+            }
+            assert!(ended, "{case:?} no terminal place result");
+        }
     }
 
     /// #5619: a point is taken from a walker by another body whose granted place is there, even one still on its way,

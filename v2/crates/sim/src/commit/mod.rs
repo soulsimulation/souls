@@ -180,6 +180,37 @@ pub fn write_guarded(
     effects: &[Effect],
     structure: &Structure,
 ) -> Result<Arc<Part>, Refusal> {
+    let (part, len) = part_guarded(live, effects, structure)?;
+    let room = ROOM.get();
+    take_room(len)?;
+    if let Err(r) = live.apply(&part) {
+        ROOM.set(room);
+        return Err(r);
+    }
+    Ok(Arc::new(part))
+}
+
+/// #8271: what [`write_guarded`] checks before it applies, on `live` unchanged: `effects` as one part, the structure
+/// rule (B18) on it, and the room it would take ([`PART_MOST`] and the calling thread's tick, none taken). A
+/// check-only edit is answered by it; the write path calls it first, so the two refuse alike.
+pub fn check_guarded(
+    live: &Replica,
+    effects: &[Effect],
+    structure: &Structure,
+) -> Result<(), Refusal> {
+    let (_, len) = part_guarded(live, effects, structure)?;
+    let room = ROOM.get();
+    take_room(len)?;
+    ROOM.set(room);
+    Ok(())
+}
+
+/// `effects` as one part on `live`'s header, read back and judged by `structure`: the part and its length in bytes.
+fn part_guarded(
+    live: &Replica,
+    effects: &[Effect],
+    structure: &Structure,
+) -> Result<(Part, usize), Refusal> {
     let v = Value::Map(BTreeMap::from([
         (1, Value::Bytes(live.header().hash().to_bytes())),
         (
@@ -193,13 +224,7 @@ pub fn write_guarded(
     })?;
     let part = Part::read(&bytes)?;
     structure.check(live.tree(), &part.effects)?;
-    let room = ROOM.get();
-    take_room(bytes.len())?;
-    if let Err(r) = live.apply(&part) {
-        ROOM.set(room);
-        return Err(r);
-    }
-    Ok(Arc::new(part))
+    Ok((part, bytes.len()))
 }
 
 /// The most bytes one part holds: half a log record, so a part and the rest of its tick fit in one.

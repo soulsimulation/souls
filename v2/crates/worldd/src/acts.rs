@@ -2689,8 +2689,16 @@ const BESIDE_THE_KIND: [&str; 4] = ["stock", "areas", "ride", "vehicle"];
 /// becomes a kind (`entry_to_kind`, #6968), so a closed container's count loads and its take's fall of the count is
 /// bound against it (#6822: refused for its missing audience, it left the container with no amounts).
 pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
+    loaded_and_left_out(kinds).0
+}
+
+/// [`loaded`], and each entry left out of it by its name with the loader's refusal, so the world says which it does
+/// not know the fields of ([`Acts::pinned`]): left out without a word, the first sign of one was an act refused
+/// `field-unknown` (#8267).
+fn loaded_and_left_out(kinds: &Json) -> (replica::kinds::Kinds, Vec<(String, String)>) {
     let mut loaded = replica::kinds::Kinds::default();
-    for (_, entry) in kinds.obj().unwrap_or(&[]) {
+    let mut left_out = Vec::new();
+    for (name, entry) in kinds.obj().unwrap_or(&[]) {
         let mut e = entry.clone();
         if let Json::Obj(o) = &mut e {
             o.retain(|(k, _)| k != "forms" && k != "roles");
@@ -2707,11 +2715,18 @@ pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
             // with one the loader refused the whole entry and each change of a count was refused `field-unknown`.
             o.retain(|(k, _)| !BESIDE_THE_KIND.contains(&k.as_str()));
         }
-        if let Ok(text) = replica::kinds::entry::entry_to_kind(&e.to_json()) {
-            loaded.load(&[("entry", text.as_str())]);
+        let refused = loaded.refused().len();
+        match replica::kinds::entry::entry_to_kind(&e.to_json()) {
+            Ok(text) => {
+                loaded.load(&[(name.as_str(), text.as_str())]);
+            }
+            Err(why) => left_out.push((name.clone(), why)),
+        }
+        for why in &loaded.refused()[refused..] {
+            left_out.push((name.clone(), why.to_string()));
         }
     }
-    loaded
+    (loaded, left_out)
 }
 
 /// The refusal of a thing argument the caller left out whose selector finds nothing (#3914): `form-rules` names the
@@ -3444,7 +3459,13 @@ impl Acts {
     /// [`Acts::new`] over entries already pinned by `header` ([`pin_made`]), kept shared (M13, #5512).
     pub fn pinned(kinds: Arc<Json>, library: Vec<Move>, header: Header, scope: Scope) -> Acts {
         let mut forms = Forms::new();
-        forms.kinds(&loaded(&kinds));
+        let (known, left_out) = loaded_and_left_out(&kinds);
+        for (name, why) in left_out {
+            eprintln!(
+                "worldd: entry {name} is left out of the kinds acts read their fields from: {why}"
+            );
+        }
+        forms.kinds(&known);
         forms.zone(header.clone());
         let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
         forms.timed(Arc::clone(&timed_defaults));

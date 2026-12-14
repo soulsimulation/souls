@@ -65,7 +65,7 @@
       "act": { "this": "d1", "form": "stop_playing" },
       "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor", "fields": { "playing": true }, "links": { "dj": ["b1"] }, "slots": { "at_the_deck": ["b1"] } }, "b1": { "hands": {} } } },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "playing", "found": true, "wanted": { "is": false } }, "fix": null, "says": "stop_the_music_first" }
+      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "playing", "found": true, "wanted": { "is": false } }, "fix": {"form": "stop_the_music"}, "says": "stop_the_music_first" }
     },
     {
       "name": "leave_the_dance_every_need_met",

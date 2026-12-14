@@ -275,7 +275,7 @@ export async function startOldPage({ template = 'worlds/templates/hello-hamlet.j
   const bodyArgs=oldPageBodyArgs(bodies);
   if (create && checkout !== REPO_ROOT) throw Error('old-page: checkout binding requires ordinary world recipe');
   if (maker && !create) throw Error('old-page: --maker is for --create');
-  const until = Date.now() + timeoutMs;
+  let until = Date.now() + timeoutMs;
   const remaining = () => { signal?.throwIfAborted(); const ms = until - Date.now(); if (ms <= 0) throw Error('old-page: startup timeout'); return ms; };
   const command = async (name, executable, args, options) => onSpawn
     ? runOwnedCommand(executable, args, { cwd: checkout, ...options, onSpawn, onCommand, signal, timeoutMs: remaining(), name })
@@ -299,6 +299,9 @@ export async function startOldPage({ template = 'worlds/templates/hello-hamlet.j
     world = await startWorld({ template: genesis.template, facts, ...bodyArgs.world, dir: join(dir, 'world'), history, port: await freePorts(port + 4, requestedPort === null ? 50 : 1),
       checkout, signal, onSpawn, onCommand, readyMs: remaining(), env: { V2_BIN: bin ?? releaseBin(), V2_REPLICA_PKG: pkg, ...(pinnedArtifacts ? { V2_WEB: join(checkout, 'v2/web/dist'), CADDY: caddy } : {}), V2_PUBLIC_URL: `http://127.0.0.1:${frontPort}`, ...(maker ? { V2_CREATOR: maker } : {}) } });
     log(`new engine: ${world.page} (${(world.bootMs / 1000).toFixed(1)} s)`);
+    // The world's start (with an engine build, minutes on a cold target) had its own time: the page's start has its
+    // own from here, so the creator's wait below never gets what a build left of it (#8271).
+    until = Date.now() + timeoutMs;
     // --create's directory row is run.sh's own world's; the old page's is its slug's, once the launcher has made it (below)
     if (history && create) await registerCreator(world);
     const binding = join(dir, 'binding.json');
