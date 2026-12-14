@@ -293,7 +293,8 @@ test person, and GitHub keeps only one more waiting: let each run end before the
 10. Afterwards **O** ends the clients (`god quit` in the operator's home; `quit --soul <Name>` in each Soul's home), then **C**
     retires the world's Souls, for good, and archives the world (all its data is kept):
     `gh workflow run first-day.yml --ref main -f what=stage-archive -f world=<WORLD>`
-    About 2 to 6 minutes. `pending` in the summary: dispatch it again. **O** then deletes `.local/sitting` and the homes.
+    About 2 to 6 minutes. `pending` in the summary: dispatch it again with `-f args=--pending` (the world is off the
+    test person's list by then, and without it nothing is sent). **O** then deletes `.local/sitting` and the homes.
 
 **What is public, what is not.** The run's log, summary and artifact are public. They show the
 Souls' names and the answers. The world's name and address are kept out of all three, and masked: strangers who know an
@@ -301,9 +302,10 @@ unlisted world's address can walk their Souls into the set. (A new world is on t
 before it is taken off.) The creator's grant is an id that names its owner, not a key: pairing with it still needs
 that owner's approval. Older public reports of the first-day walk hold the test person's; it is sealed here all the
 same. A pairing code is a key while its request waits: whoever is signed in and holds a new Soul's code can approve that Soul as their own, and can decline any
-request. The job reads the codes from its event file and masks them before any step could print them. Hand codes, name
-and address to **C** privately and never write them in an issue. A card that is not exactly what was named (a creator or a new Soul,
-that name, that world, the test person's own grant) is refused, and then nothing in that run is approved. A request lives
+request. The job reads the codes from its event file and masks them before any step could print them. Never re-run these modes with debug logging on: it prints
+more than the masks were written for. Hand codes, name and address to **C** privately and never write them in an issue. A card that is not exactly what was named (a creator or a new Soul,
+that name, that world, the test person's own grant) is refused, and then nothing in that run is approved; if an approval itself fails after that, the ones before it stay
+approved and the summary names the rest. A request lives
 seven days at the directory; the client gives it up after ten minutes.
 
 ## Rollback

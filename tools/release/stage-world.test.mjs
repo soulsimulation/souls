@@ -147,8 +147,25 @@ test('the end: this world\'s Souls retired, then the world archived; a film\'s w
   assert.deepEqual(archived, ['rack-demo']);
   const film = site({ worlds: [{ ...STAGE, name: 'film', template: 'mars-camp' }] });
   await assert.rejects(endWorld(film.owner, { world: 'film', archive }), /not a world for a sitting/);
-  await assert.rejects(endWorld(s.owner, { world: 'gone', archive: async () => 'pending' }), /not archived yet \(pending\): run this again/);
+  await assert.rejects(endWorld(s.owner, { world: 'gone', pending: true, archive: async () => 'pending' }), /not archived yet \(pending\): run this again/);
   assert.deepEqual(archived, ['rack-demo']);
+});
+
+test('the archive is asked only for the test person\'s own world for a sitting, or one said to be pending', async () => {
+  const s = site({ worlds: [{ ...STAGE }, { ...STAGE, name: 'listed', unlisted: false }, { ...STAGE, name: 'walk-12', template: 'eden-2026' }] }), asked = [];
+  s.souls = [{ soul: 'soul-a', name: 'Ada', world: 'listed' }];
+  const archive = async (_, w) => { asked.push(w); return 'archived'; };
+  for (const [world, why] of [['eden', /another world's name/], ['release-look', /another world's name/], ['walk-12', /another world's name/], ['first-day-x', /another world's name/],
+    ['someone-elses', /holds no world for a sitting at that address, so nothing was sent/], ['listed', /on the public list/]])
+    await assert.rejects(endWorld(s.owner, { world, archive }), why, world);
+  for (const world of ['eden', 'release-look', 'walk-12']) await assert.rejects(endWorld(s.owner, { world, pending: true, archive }), /another world's name/);
+  assert.deepEqual([asked, s.souls.length], [[], 1], 'nothing was archived or retired');
+  await endWorld(s.owner, { world: 'someone-elses', pending: true, archive });
+  assert.deepEqual(asked, ['someone-elses'], 'said to be pending: asked again, and the directory answers for its owner');
+  const lines = [];
+  assert.equal(await main(['archive', '--world', 'someone-elses'], {}, { say: (l) => lines.push(l), signIn: async () => s.owner }), 1);
+  assert.match(lines.at(-1), /^FAILED: .*args=--pending$/);
+  assert.doesNotMatch(lines.join('\n'), /someone/);
 });
 
 test('no address, name, grant, code, key or device is public; the address and the grant open only with the operator\'s key', async () => {
@@ -156,9 +173,10 @@ test('no address, name, grant, code, key or device is public; the address and th
   assert.equal(await main(['key', '--dir', keys], {}, { say }), 0);
   const pub = lines.pop();
   assert.equal(await main(['key', '--dir', keys], {}, { say: () => {} }), 1, 'a second key never replaces the first');
-  const s = site({ requests: { 'BBBB-BBBB': creator(), 'CCCC-CCCC': soul('Ada'), 'GGGG-GGGG': creator({ soul: OTHERS }) } }), io = { say, request: s.request, signIn: async () => s.owner };
+  const masked = [], s = site({ requests: { 'BBBB-BBBB': creator(), 'CCCC-CCCC': soul('Ada'), 'GGGG-GGGG': creator({ soul: OTHERS }) } }), io = { say, request: s.request, signIn: async () => s.owner, mask: (w) => masked.push(w) };
   assert.equal(await main(['make', '--world', 'Rack demo', '--key', pub, '--out', join(dir, 'out')], {}, io), 0);
   const file = join(dir, 'out/stage.json'), text = readFileSync(file, 'utf8');
+  assert.deepEqual(masked, ['rack-demo'], 'the address is masked in the log as soon as it is known');
   assert.equal(await main(['approve', '--world', 'rack-demo'], { PAIRS: 'creator=GGGG-GGGG' }, io), 1);
   assert.equal(await main(['approve', '--world', 'rack-demo'], { PAIRS: 'creator=BBBB-BBBB,Ada=CCCC-CCCC' }, io), 0);
   assert.equal(lines.at(-1), 'approved 2 of 2 in the sitting\'s world: creator, Ada');
@@ -237,4 +255,5 @@ test('the workflow runs it by hand only, its inputs as words; approve by names i
   assert.match(step('Approve the named Soul cards'), /if: env\.WHAT == 'approve' && inputs\.pairs == ''\n/);
   assert.match(yml, /node tools\/release\/approve-pairs\.mjs --site "\$SIM_ORIGIN" --world "\$\{WORLD:-eden\}" --names "\$NAMES"/);
   execFileSync('bash', ['-n', '-c', s.split('run: |\n')[1]]);
+  assert.match(s, /stage-archive\) args=\(archive\); if \[ "\$ARGS" = --pending \]; then args\+=\(--pending\)/);
 });

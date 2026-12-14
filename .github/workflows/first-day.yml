@@ -16,7 +16,8 @@
 #                   day run): Approve on each pending Soul card named in `names`, for up to `minutes`
 #                   (tools/release/approve-pairs.mjs). With `pairs` instead of `names`, the exact requests of a live
 #                   sitting (#6499): each approved by its own pairing code, only when it asks for that creator or that
-#                   new Soul in the stage-world world `world`, else none is (tools/release/stage-world.mjs approve).
+#                   new Soul in the stage-world world `world`; one wrong card and none is (tools/release/stage-world.mjs
+#                   approve). An approval that fails after the cards were read leaves those before it approved.
 #   stage-world     a world for a live sitting (#6499): made from the Empty plain under the name in `world`, or the one
 #                   already made under it, and taken off the public list, or the run fails. Its address and its creator
 #                   grant leave only sealed to the operator's public key (`key`), in the artifact's stage.json. A production change:
@@ -234,12 +235,13 @@ jobs:
           NAMES: ${{ inputs.names }}
           PAIRS: ${{ inputs.pairs }}
           KEY: ${{ inputs.key }}
+          ARGS: ${{ inputs.args }}
         run: |
           export HOME="$PER_RUN/home"
           if [ "$WHAT" = approve ] && [ -n "$NAMES" ]; then echo '::error::names and pairs are two ways to approve: give one'; exit 1; fi
           case "$WHAT" in
             stage-world) args=(make --key "$KEY" --out "$PER_RUN/out/keep") ;;
-            stage-archive) args=(archive) ;;
+            stage-archive) args=(archive); if [ "$ARGS" = --pending ]; then args+=(--pending); elif [ -n "$ARGS" ]; then echo '::error::stage-archive takes args=--pending or none'; exit 1; fi ;;
             approve) args=(approve) ;;
           esac
           set +e
