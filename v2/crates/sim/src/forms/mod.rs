@@ -225,6 +225,9 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
     fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
         self.inner.round(body, target, point)
     }
+    fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
+        self.inner.stand_within(body, target, point, reach)
+    }
 }
 
 /// [`SeatReach`] for `body` and the seat `place` of `slots`, over `inner`.
@@ -1308,6 +1311,14 @@ impl Forms {
     pub fn at(&self, body: Id) -> Option<usize> {
         let run = self.by_body.get(&body)?;
         self.runs.get(run)?.runner.at()
+    }
+
+    /// Whether `body`'s run is in its approach: walking, with only a rise or another walk before it (#8276).
+    pub fn approaching(&self, body: Id) -> bool {
+        self.by_body
+            .get(&body)
+            .and_then(|run| self.runs.get(run))
+            .is_some_and(|fr| !fr.rounding && fr.runner.approaching())
     }
 
     /// The node `body`'s run in progress acts on, while a step of it is in progress ([`Forms::at`]).

@@ -2,7 +2,7 @@
 // The owner's hand at pairing for a run whose Souls belong to the marked test person (#6428's day run, a cast on the
 // real site): signed in by a one-time ticket (test-person.mjs, as the release look is), on the world's page, it presses
 // Approve on each pending Soul card whose name was asked for, until every name is approved or the time is up. A card
-// for any other name is left as it is. It runs where the key is: .github/workflows/first-day.yml, `what: approve`.
+// for any other name is left as it is. A creator, or exact requests by code: stage-world.mjs. It runs where the key is: .github/workflows/first-day.yml, `what: approve`.
 //
 //   node tools/release/approve-pairs.mjs --names "Ada,Bram" [--site https://soul.game] [--world eden] [--minutes 30] [--out <dir>]
 //

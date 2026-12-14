@@ -2180,6 +2180,76 @@ fn i6822_a_closed_containers_count_loads_with_the_sections_audience() {
     assert!(def.state.contains_key(&n), "field {n} loaded");
 }
 
+/// #8267: every entry under `content/kinds` loads as a kind where the world reads its fields ([`loaded`]), its state
+/// fields with it. Before, an entry with a section the kind format does not read (an area a meadow's Souls sit in, a
+/// ride's or a vehicle's) was left out whole, without a word: a meadow's `pick` was refused `field-unknown`, its
+/// `blooms` not known.
+#[test]
+fn i8267_every_content_entry_loads_as_a_kind_with_its_fields() {
+    let (all, _) = content_kinds();
+    let mut left_out = Vec::new();
+    for (kind, entry) in all.obj().unwrap() {
+        let one = loaded(&Json::object([(kind.as_str(), entry.clone())]));
+        let names = one.admits().into_keys().collect::<Vec<_>>();
+        let Some(def) = names.first().and_then(|n| one.get(n)) else {
+            left_out.push(format!("{kind}: {:?}", one.refused()));
+            continue;
+        };
+        // Each of its amount fields is a field of the kind loaded.
+        for (_, f) in entry.get("state").and_then(Json::obj).unwrap_or(&[]) {
+            let n = match f.get("n") {
+                Some(Json::Int(n)) => u64::try_from(*n).unwrap(),
+                _ => continue,
+            };
+            if f.get("type").and_then(Json::str) == Some("int") && !def.state.contains_key(&n) {
+                left_out.push(format!("{kind}: field {n} not loaded"));
+            }
+        }
+    }
+    println!(
+        "#8267 {} entries, left out: {left_out:#?}",
+        all.obj().unwrap().len()
+    );
+    assert!(left_out.is_empty(), "entries left out: {left_out:#?}");
+}
+
+/// #8267: an entry the kind format refuses is named once with the refusal, where it was left out without a word, and
+/// the entries beside it load: a world's own entry with a section the format does not read, and one whose field the
+/// loader refuses.
+#[test]
+fn i8267_an_entry_left_out_is_named_with_its_refusal() {
+    let entry = |text: &str| replica::rules::json::parse(text).unwrap();
+    let count = r#""state": {"left": {"n": 28, "type": "int", "min": 0, "max": 9, "default": 3, "unit": "g", "audience": {"rule": "everyone"}}}"#;
+    let (known, left_out) = loaded_and_left_out(&Json::object([
+        (
+            "x:unread",
+            entry(&format!(
+                r#"{{"format": "souls-entry/1", "kind": "x:unread", {count}, "tides": {{}}}}"#
+            )),
+        ),
+        (
+            "x:sack",
+            entry(&format!(
+                r#"{{"format": "souls-entry/1", "kind": "x:sack", "owner": "thing", {count}}}"#
+            )),
+        ),
+        (
+            "x:ownerless",
+            entry(r#"{"format": "souls-entry/1", "kind": "x:ownerless"}"#),
+        ),
+    ]));
+    println!("left out: {left_out:#?}");
+    let named: Vec<&str> = left_out.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        named,
+        ["x:unread", "x:ownerless"],
+        "one line for each left out"
+    );
+    assert!(left_out[0].1.contains("tides"), "{}", left_out[0].1);
+    assert!(left_out[1].1.contains("kind-owner"), "{}", left_out[1].1);
+    assert_eq!(known.admits().len(), 1, "the entry between them loads");
+}
+
 /// [`ranked_things`] as #5202 left it: a `here` set read from every node of the tree, each node's place walked to the
 /// root on every call. Kept only to show the cells rank the same list.
 fn ranked_by_scan(
@@ -2932,6 +3002,282 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
         "both links from the Soul end as the body leaves its place"
     );
     assert!(acts.ties.is_empty(), "the tie is over");
+}
+
+/// #8187 (Eden's every-act sweep, 13 Dec): a thing drawn over its own area in the world's frame (a garden bed, placed
+/// at the origin, its outline a field) is reached where its walks go, its entry's points laid on its outline, not at
+/// the origin where it is placed (a bed's soil read 188 m off from its middle); and a move out of reach names a place
+/// to stand within reach, from which its own measure is within reach, on the drawn bed and on a thing placed as any
+/// other (a crate's lid 3 m off).
+#[test]
+fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_its_outline() {
+    i8187_on_ground_at(0);
+}
+
+/// #8187: the same on raised and on low ground (Eden's abbey garden lies on a knoll 9 m up): the open ground's places
+/// are found on a plan at height 0, and are measured from where a body stands on its terrain.
+#[test]
+fn i8187_a_place_to_stand_is_named_on_raised_and_on_low_ground() {
+    i8187_on_ground_at(9_000);
+    i8187_on_ground_at(-3_000);
+}
+
+/// [`i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_its_outline`] on ground flat at
+/// `raise_mm` everywhere.
+fn i8187_on_ground_at(raise_mm: i64) {
+    use replica::rules::json::{Value as Json, parse};
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    // 12 m by 10 m in the square, its middle at (11, 10) m; the crate at (-10, -10) m.
+    let area = "[[5000, 5000], [17000, 5000], [17000, 15000], [5000, 15000]]";
+    let mut facts = parse(&generated.text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let kind = |r: &str, name: &str, form: &str| {
+        parse(&format!(
+            r#"{{"ref": "{r}", "hash": "{}", "name": "{name}", "form": "{form}", "layer": "solid", "door": false,
+                "mesh": false, "slots": 0}}"#,
+            replica::encode::to_hex(&replica::ids::sha256(format!("souls/testworld/{r}").as_bytes()))
+        ))
+        .unwrap()
+    };
+    // Tiles 64 m a side, one cell each, four heights (little-endian i32 mm) in base64.
+    let heights = match raise_mm {
+        9_000 => Some("KCMAACgjAAAoIwAAKCMAAA=="),
+        -3_000 => Some("SPT//0j0//9I9P//SPT//w=="),
+        _ => None,
+    };
+    if let Some(heights) = heights {
+        let tiles = (-2..=1)
+            .flat_map(|x| (-2..=1).map(move |z| (x, z)))
+            .map(|(x, z)| {
+                format!(r#"{{"tx": {x}, "tz": {z}, "heights": "{heights}", "classes": "AA=="}}"#)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        top.push((
+            "ground".into(),
+            parse(&format!(r#"{{"tileM": 64, "tiles": [{tiles}]}}"#)).unwrap(),
+        ));
+    }
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => {
+                a.push(kind("core-bed-area@1", "core:bed_area", "area"));
+                a.push(kind("core-crate@1", "core:crate", "point"));
+                a.push(kind("core-river@1", "core:river", "line"));
+            }
+            ("things", Json::Arr(a)) => {
+                a.push(
+                    parse(&format!(
+                        r#"{{"id": "drawn", "def": "core-bed-area@1", "ref": "core-bed-area@1", "parent": null,
+                        "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "bed",
+                        "worldShape": true, "shape": {{"area": {area}}}}}"#
+                    ))
+                    .unwrap(),
+                );
+                // An L of 20 m by 20 m, its arm 4 m wide, at (-40..-20, 20..40) m; a river 2 m wide winding from
+                // (-40, -40) m to (-20, -40) m by (-30, -20) m.
+                a.push(
+                    parse(
+                        r#"{"id": "ell", "def": "core-bed-area@1", "ref": "core-bed-area@1", "parent": null,
+                        "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "ell",
+                        "worldShape": true, "shape": {"area": [[-40000, 20000], [-20000, 20000], [-20000, 24000],
+                        [-36000, 24000], [-36000, 40000], [-40000, 40000]]}}"#,
+                    )
+                    .unwrap(),
+                );
+                a.push(
+                    parse(
+                        r#"{"id": "river", "def": "core-river@1", "ref": "core-river@1", "parent": null,
+                        "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "river",
+                        "worldShape": true, "shape": {"path": [[-40000, -40000], [-30000, -20000], [-20000, -40000]],
+                        "width": 2000}}"#,
+                    )
+                    .unwrap(),
+                );
+                // A crate on the building's upper floor, in its east room.
+                a.push(
+                    parse(
+                        r#"{"id": "upstairs", "def": "core-crate@1", "ref": "core-crate@1", "parent": "building",
+                        "pose": [5500, 3000, 3000, 0], "scale_ppm": 1000000, "name": "upstairs"}"#,
+                    )
+                    .unwrap(),
+                );
+                a.push(
+                    parse(&format!(
+                        r#"{{"id": "crate", "def": "core-crate@1", "ref": "core-crate@1", "parent": null,
+                        "pose": [-10000, {raise_mm}, -10000, 0], "world": [-10000, {raise_mm}, -10000, 0],
+                        "scale_ppm": 1000000, "name": "crate"}}"#
+                    ))
+                    .unwrap(),
+                );
+            }
+            _ => {}
+        }
+    }
+    let imported = import_eden::load(&facts.to_json()).expect("the imported world");
+    let (ground, bed, crate_, ell, river) = (
+        imported.nodes["ground"],
+        imported.nodes["drawn"],
+        imported.nodes["crate"],
+        imported.nodes["ell"],
+        imported.nodes["river"],
+    );
+    let (upstairs, floor0, floor1) = (
+        imported.nodes["upstairs"],
+        imported.nodes["building/floor-0"],
+        imported.nodes["building/floor-1"],
+    );
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut town =
+        Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let entry_key =
+        |id: Id| entry_of(&town.tree.node(town.tree.handle(id).unwrap()).unwrap()).to_owned();
+    // A planter's entry, as Eden's garden beds borrow it; a crate whose lid is 0.9 m up.
+    let kinds = Json::Obj(vec![
+        (
+            entry_key(bed),
+            parse(r#"{"geometry": {"bounds_mm": [900, 900, 500]}, "points": {"soil": {"at_mm": [0, 372, 0]}}}"#)
+                .unwrap(),
+        ),
+        (
+            entry_key(crate_),
+            parse(r#"{"geometry": {"bounds_mm": [400, 400, 400]}, "points": {"lid": {"at_mm": [0, 900, 0]}}}"#)
+                .unwrap(),
+        ),
+        (
+            entry_key(river),
+            parse(r#"{"geometry": {"bounds_mm": [20000, 500, 2000]}, "points": {"bank": {"at_mm": [0, 0, 0]}}}"#)
+                .unwrap(),
+        ),
+    ]);
+    let on_node = |town: &Town, node: Id, n: u64, x: i64, z: i64| {
+        let id = Id::new(Scope([0xcb; 16]), n).unwrap();
+        let frame = Frame { node, slot: None };
+        let b = town.surfaces[&node]
+            .place(id, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
+            .unwrap();
+        (id, b)
+    };
+    let on_ground = |town: &Town, n: u64, x: i64, z: i64| on_node(town, ground, n, x, z);
+    // In the bed's middle, 3 m past its south edge, and 3 m from the crate.
+    let (mid, out, by_crate) = (
+        on_ground(&town, 1, 11_000_000, 10_300_000),
+        on_ground(&town, 2, 11_000_000, 18_000_000),
+        on_ground(&town, 3, -10_000_000, -13_000_000),
+    );
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let reach = 600_000;
+    let point = |p: &str| Name::new(p).unwrap();
+    // Measures `asks` (each a body, a thing and its point) with `bodies` where they stand: each distance, and each
+    // place to stand within reach.
+    let measure =
+        |town: &mut Town, bodies: Vec<(Id, sim::mover::Body)>, asks: &[(Id, Id, &str)]| {
+            let split = town.split(1);
+            let sight = Sight {
+                builds: Arc::new(bodies.iter().map(|(b, _)| (*b, Build::STANDARD)).collect()),
+                bodies: Arc::new(bodies.into_iter().collect()),
+                carrying: Arc::new(BTreeSet::new()),
+                tree: split.shared.tree,
+                split: Some(RefCell::new(split)),
+                kind: Name::new("souls:body").unwrap(),
+                kinds: &kinds,
+                toward: &toward,
+                asked: RefCell::new(BTreeMap::new()),
+                context: BTreeMap::new(),
+                walks: BTreeMap::new(),
+                sit_walks: BTreeMap::new(),
+                approaches: Default::default(),
+                goals: BTreeSet::new(),
+                walk_moves: BTreeMap::new(),
+                planning: &planning,
+                makes: &makes,
+                near: BTreeMap::new(),
+                marks: BTreeMap::new(),
+                map: Arc::new(Versions::default()),
+            };
+            asks.iter()
+                .map(|&(body, thing, p)| {
+                    (
+                        sight
+                            .distance(body, &Effector::Held, None, thing, &point(p))
+                            .expect("measured"),
+                        sight.stand_within(body, thing, &point(p), reach),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+    let first = measure(
+        &mut town,
+        vec![mid, out, by_crate],
+        &[
+            (mid.0, bed, "soil"),
+            (out.0, bed, "soil"),
+            (by_crate.0, crate_, "lid"),
+        ],
+    );
+    assert!(
+        first[0].0 <= reach,
+        "the soil is at the bed's middle: {} µm",
+        first[0].0
+    );
+    for ((far, stand), (thing, p)) in first[1..].iter().zip([(bed, "soil"), (crate_, "lid")]) {
+        assert!(*far > reach, "{p}: out of reach first, {far} µm");
+        let [x, z] = stand.unwrap_or_else(|| panic!("{p}: a place to stand"));
+        // Stood there, the move's own measure is within its reach.
+        let there = on_ground(&town, 9, x, z);
+        let (near, _) = measure(&mut town, vec![there], &[(there.0, thing, p)])[0];
+        assert!(near <= reach, "{p}: {near} µm from ({x}, {z})");
+    }
+    // The reader's case: inside a drawn thing's bounding box, off its shape, the thing is not touched. In the L's box,
+    // 12 m from its arms (and 8.5 m from its soil, laid in the box's middle); inside the river's box, 10 m below its
+    // bend (4.5 m off its line, 3.5 m off its bank). On the L's arm, and a step from the river's bank, it is.
+    let (box_ell, on_ell, box_river, by_river) = (
+        on_ground(&town, 4, -24_000_000, 36_000_000),
+        on_ground(&town, 5, -38_000_000, 32_000_000),
+        on_ground(&town, 6, -30_000_000, -30_000_000),
+        on_ground(&town, 7, -25_000_000, -31_000_000),
+    );
+    let shape = measure(
+        &mut town,
+        vec![box_ell, on_ell, box_river, by_river],
+        &[
+            (box_ell.0, ell, "soil"),
+            (on_ell.0, ell, "soil"),
+            (box_river.0, river, "bank"),
+            (by_river.0, river, "bank"),
+        ],
+    );
+    println!("#8187 the L and the river: {shape:?}");
+    assert!(
+        shape[0].0 > 5_000_000,
+        "in the L's box, off it: {:?}",
+        shape[0]
+    );
+    assert_eq!(shape[1].0, 0, "on the L's arm");
+    assert!(
+        shape[2].0 > 2_500_000,
+        "in the river's box, off it: {:?}",
+        shape[2]
+    );
+    assert!(shape[3].0 <= reach, "a step from its bank: {:?}", shape[3]);
+    // A crate upstairs: a place by it is named to a body on that floor, none to one on the floor below.
+    let (above, below) = (
+        on_node(&town, floor1, 10, 2_400_000, 3_000_000),
+        on_node(&town, floor0, 11, 5_500_000, 4_000_000),
+    );
+    let storeys = measure(
+        &mut town,
+        vec![above, below],
+        &[(above.0, upstairs, "lid"), (below.0, upstairs, "lid")],
+    );
+    println!("#8187 the crate upstairs at {raise_mm}: {storeys:?}");
+    assert!(storeys.iter().all(|s| s.0 > reach), "out of reach of both");
+    assert!(storeys[0].1.is_some(), "a place on its own floor");
+    assert_eq!(storeys[1].1, None, "none on the floor above");
 }
 
 /// #8185: a selector that finds nothing is told by the kind ids it looked for and where, with the next step; a `here`

@@ -10,6 +10,7 @@
 //
 //   GET  /                       the web app (homepage: worlds + New world)
 //   GET  /changelog              the public changelog: CHANGELOG.md rendered into the web build (apps/web/changelog.html)
+//   GET  /changelog/<YYYY-MM>    one month's releases, the changelog's archive (#8288)
 //   GET  /robots.txt, /sitemap.xml  what crawlers are told (crawl.mjs): public pages and listed worlds only; an unlisted
 //                                world's every response is X-Robots-Tag noindex, as is every /__sim JSON answer
 //   GET  /__sim/worlds.json      local-worlds/1, extended with slug/name/template/god/entities; with the worlds that have only a new-engine route (D2)
@@ -263,10 +264,14 @@ export function wantsMarkdown(accept = '') {
   return !html || md.q > html.q || (md.q === html.q && md.i < html.i);
 }
 /** #896: the web-build file for a docs or changelog path: /docs, /docs/<page>[/] -> its HTML (docs[/<page>]/index.html) or, at
- *  <path>.md or when the Accept header prefers Markdown (wantsMarkdown), its Markdown twin; /changelog.md -> changelog.md. */
+ *  <path>.md or when the Accept header prefers Markdown (wantsMarkdown), its Markdown twin; /changelog.md -> changelog.md;
+ *  /changelog/<YYYY-MM>[.md] -> a month's archive page (changelog/<YYYY-MM>.html) or its twin (#8288). */
 export function docFile(path, accept = '') {
   const md = wantsMarkdown(accept);
   if (path === '/changelog.md' || (md && (path === '/changelog' || path === '/changelog/'))) return 'changelog.md';
+  // #8288: a month's archive page, /changelog/<YYYY-MM>, and its twin
+  const month = /^\/changelog\/(\d{4}-\d{2})(\.md)?$/.exec(path);
+  if (month) return month[2] || md ? `changelog/${month[1]}.md` : `changelog/${month[1]}.html`;
   const m = /^\/docs((?:\/[a-z0-9-]+)*)(\.md|\/)?$/.exec(path);
   if (!m) return null;
   return m[2] === '.md' || md ? `docs${m[1]}.md` : `docs${m[1]}/index.html`;
@@ -2233,7 +2238,7 @@ export async function openLauncher(cfg = {}) {
         if (path === '/llms.txt') { const idx = siteIndex();
           if (idx !== null) { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : idx); return; } }
         if (path === '/.well-known/mcp/server.json') { mcpNotHere(req, res); return; }
-        const doc = docFile(path, req.headers.accept), negotiated = /^\/docs(?:\.md$|\/|$)|^\/changelog(?:\/|\.md)?$/.test(path);
+        const doc = docFile(path, req.headers.accept), negotiated = /^\/docs(?:\.md$|\/|$)|^\/changelog(?:\/|\.md|\/\d{4}-\d{2}(?:\.md)?)?$/.test(path);
         if (negotiated) res.setHeader('vary', 'Accept');
         if (doc && serveFile(res, join(webDir, doc), 'no-cache', req)) return;
         // #388/#584: build-time changelog HTML, no script/API collection; reviewed optional journal media can load separately.

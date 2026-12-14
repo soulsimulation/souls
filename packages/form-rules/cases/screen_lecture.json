@@ -21,7 +21,7 @@
       "act": { "this": "h1", "form": "take_the_lectern", "args": { "place": { "node": "h1", "slot": "lectern" } } },
       "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture", "links": { "listener": ["b1"] } }, "b1": { "hands": {} } } },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "already_linked", "need": 1, "detail": { "link": "listener", "count": 1 }, "fix": null }
+      "expect": { "verdict": "no", "reason": "already_linked", "need": 1, "detail": { "link": "listener", "count": 1 }, "fix": {"form": "leave"} }
     },
     {
       "name": "attend_every_need_met",
@@ -42,7 +42,7 @@
       "act": { "this": "h1", "form": "attend", "args": { "seat": { "node": "k1", "slot": "left" } } },
       "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture", "links": { "speaker": ["b1"] } }, "k1": { "kind": "eden:bench" }, "b1": { "hands": {} } } },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "already_linked", "need": 1, "detail": { "link": "speaker", "count": 1 }, "fix": null }
+      "expect": { "verdict": "no", "reason": "already_linked", "need": 1, "detail": { "link": "speaker", "count": 1 }, "fix": {"form": "step_down"} }
     },
     {
       "name": "step_down_every_need_met",
@@ -77,7 +77,7 @@
       "act": { "this": "h1", "form": "clear_slide" },
       "state": { "actor": "b1", "nodes": { "h1": { "kind": "eden:screen_lecture", "links": { "speaker": ["b1"] } }, "b1": { "hands": {} } } },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "slide", "found": null, "wanted": { "not": null } } }
+      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "slide", "found": null, "wanted": { "not": null }, "already": true} }
     }
   ]
 }
