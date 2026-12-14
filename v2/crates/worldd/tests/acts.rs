@@ -133,6 +133,8 @@ fn humanoid() -> Family {
             r("souls:leg-right", Class::Locomotion, None),
             r("souls:hand-left", Class::Manipulator, Some(1)),
             r("souls:hand-right", Class::Manipulator, Some(2)),
+            // its eyes, as Eden's body has them: `play_music` looks at the playing (#8134, a DJ's part #8133)
+            r("souls:eyes", Class::Gaze, None),
             r("souls:voice", Class::Voice, None),
         ],
     }
