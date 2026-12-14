@@ -89,6 +89,7 @@
       "steps": [{"step": "rise"}],
       "effects": [
         {"change": "unlink", "link": "turn", "from": "actor", "to": {"next": "player"}, "event": "passed_the_turn"},
+        {"change": "unlink", "link": "top", "from": "actor", "to": {"next": "player"}, "event": "passed_the_pile"},
         {"change": "unlink", "link": "player", "from": "actor", "event": "left_the_game"},
         {"change": "reparent", "what": "actor", "into": "here", "event": "stood_up"},
         {"change": "remove", "what": {"held": "eden:table_hand"}, "event": "gave_the_hand_back"}
