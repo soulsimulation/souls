@@ -407,8 +407,9 @@ impl Sides {
     }
 }
 
-fn same(a: &Solid, b: &Solid) -> bool {
-    (a.ring, a.y0, a.y1) == (b.ring, b.y0, b.y1)
+/// What makes two boxes the same box: their corners and height span.
+fn key(s: &Solid) -> ([[i64; 2]; 4], i64, i64) {
+    (s.ring, s.y0, s.y1)
 }
 
 /// The slots a box the change `part` newly stands meets where a body sits or lies (see the module's notes), each
@@ -433,11 +434,16 @@ fn filled(
         else {
             continue;
         };
-        let was = before
+        // Looked up, not scanned (#8150): a node the change names may hold the whole world's boxes (the open ground,
+        // a doorway's end), and comparing each with each took Eden about 0.6 s.
+        let was: BTreeSet<_> = before
             .handle(id)
             .and_then(|h| solids_under(before, h, gb).ok())
-            .unwrap_or_default();
-        new.extend(now.into_iter().filter(|s| !was.iter().any(|w| same(w, s))));
+            .unwrap_or_default()
+            .iter()
+            .map(key)
+            .collect();
+        new.extend(now.into_iter().filter(|s| !was.contains(&key(s))));
     }
     if new.is_empty() {
         return out;

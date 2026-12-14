@@ -1360,6 +1360,17 @@ pub fn grounds(tree: &Tree, ids: &[Id], out: &mut BTreeSet<Id>) {
 /// The nodes the committed part `part` changes in a way its ground reads (see [`touched`]), read in `before` (the tree
 /// it was applied to) for what it moves or removes.
 pub fn changed(before: &Tree, part: &Part) -> Vec<Id> {
+    changed_with(before, part, true)
+}
+
+/// [`changed`] without the ends of the links `part` makes or unmakes: the nodes it changes themselves (#8150). A
+/// doorway from a building onto the open ground names the ground as an end; the ground's own scene is not changed by
+/// it (its doorways are read from the buildings they lead into, `Scene::ground_doorways`).
+pub fn changed_itself(before: &Tree, part: &Part) -> Vec<Id> {
+    changed_with(before, part, false)
+}
+
+fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
     let mut ids = Vec::new();
     for e in &part.effects {
         let changes = match &e.body {
@@ -1416,10 +1427,10 @@ pub fn changed(before: &Tree, part: &Part) -> Vec<Id> {
                 | Change::Remove { node }
                 | Change::Reparent { node, .. } => ids.push(*node),
                 Change::Set { node, field, .. } if SHAPE.contains(field) => ids.push(*node),
-                Change::Link { ends, .. } => ids.extend(ends),
-                Change::Unlink { link } => {
-                    if let Some((_, ends, ..)) = before.link(*link) {
-                        ids.extend(ends);
+                Change::Link { ends: e, .. } if ends => ids.extend(e),
+                Change::Unlink { link } if ends => {
+                    if let Some((_, e, ..)) = before.link(*link) {
+                        ids.extend(e);
                     }
                 }
                 _ => {}
