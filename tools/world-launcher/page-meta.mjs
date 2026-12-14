@@ -57,13 +57,14 @@ export function soulPathId(rest) {
 
 /** #8158: `world.image` ({url, width?, height?}, an absolute URL), when given, is the card's picture (og:image and
  *  twitter:image, with alt text naming the world; width and height only when known). `world.soul`, a Soul's public id,
- *  makes it that Soul's page (`<world url>soul/<id>`): the launcher can read no Soul's name by id, so the title names
- *  the world ("A Soul in <world>"). */
+ *  makes it that Soul's page (`<world url>soul/<id>`), titled by `world.soulName` (#8167: the name the world publishes
+ *  to its viewers, soul-names.mjs) as "<name> in <world>", or "A Soul in <world>" when none was read. */
 export function withWorldMeta(html, world) {
   if (!/<link rel="canonical" href="/i.test(html)) return html;   // not the web build's page (a fixture, an old build): left as is
   const soul = typeof world.soul === 'string' ? world.soul : null;
-  const title = soul ? `A Soul in ${world.name} · Souls` : `${world.name} · Souls`;
-  const description = soul ? `A Soul living in ${world.name}, a persistent world in Souls. Watch it live.` : `${world.name}, a persistent world in Souls. Watch it live, or pair your own agent with a Soul and live here.`;
+  const named = soul && typeof world.soulName === 'string' && world.soulName.trim() ? world.soulName.trim() : null;
+  const title = soul ? `${named ?? 'A Soul'} in ${world.name} · Souls` : `${world.name} · Souls`;
+  const description = soul ? `${named ?? 'A Soul'} living in ${world.name}, a persistent world in Souls. Watch it live.` : `${world.name}, a persistent world in Souls. Watch it live, or pair your own agent with a Soul and live here.`;
   const url = soul ? new URL(`soul/${encodeURIComponent(soul)}`, world.url.endsWith('/') ? world.url : `${world.url}/`).href : world.url;
   const set = (tag, value) => { html = html.replace(tag, (_m, a, b) => a + attr(value) + b); };
   const meta = (k) => new RegExp(`(<meta (?:property|name)="${k}" content=")[^"]*(")`, 'i');
