@@ -5302,6 +5302,26 @@ impl Clock {
                     now,
                 );
             }
+            // #8297: and every thing whose own leave passes a link on or takes back what it gave, as that leave: a
+            // table's turn goes to the next player and the hand it dealt is taken back, never set down with the rest.
+            let left = self
+                .forms
+                .retire_leaves(self.replica.tree(), soul, body, now);
+            let removed: BTreeSet<Id> = left
+                .iter()
+                .flat_map(|e| match &e.body {
+                    Body::Changes(c) => c
+                        .iter()
+                        .filter_map(|r| match r.change {
+                            Change::Remove { node } => Some(node),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            held.retain(|(thing, _)| !removed.contains(thing));
+            leaving.extend(left);
         }
         let retired = match (self.life.as_mut(), self.bodies.as_mut()) {
             (Some(l), Some(b)) => b.retire(&mut l.life, soul, now),
@@ -6134,14 +6154,32 @@ impl Clock {
             links: ends,
             leaves,
             out_of_reach,
-        } = self.forms.untie(self.replica.tree(), self.bodies.as_ref());
-        if ends.is_empty() {
+            written,
+        } = self
+            .forms
+            .untie(self.replica.tree(), self.bodies.as_ref(), now);
+        if ends.is_empty() && written.is_empty() {
             return;
         }
         let tree = self.replica.tree();
         // #6608: a thing whose last holder has gone is left as its own leave leaves it (a played thing falls silent):
         // its fields set in the same tick, once none of the tie's links is left at it after these.
-        let gone: BTreeSet<Id> = ends.iter().map(|(_, l)| *l).collect();
+        let gone: BTreeSet<Id> = ends
+            .iter()
+            .map(|(_, l)| *l)
+            .chain(written.iter().flat_map(|e| {
+                match &e.body {
+                    Body::Changes(c) => c
+                        .iter()
+                        .filter_map(|r| match r.change {
+                            Change::Unlink { link } => Some(link),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                }
+            }))
+            .collect();
         let left: Vec<Effect> = leaves
             .into_iter()
             .filter(|q| {
@@ -6181,9 +6219,10 @@ impl Clock {
                 rest: Rest::new(),
             })
             .collect();
-        let effects = ends
+        // #8297: a thing whose own leave passes a link on or takes back what it gave is left as that leave leaves it.
+        let effects = written
             .into_iter()
-            .filter_map(|(node, link)| {
+            .chain(ends.into_iter().filter_map(|(node, link)| {
                 let (_, _, _, audience) = tree.link(link)?;
                 Some(Effect {
                     envelope: Envelope {
@@ -6215,7 +6254,7 @@ impl Clock {
                     }),
                     rest: Rest::new(),
                 })
-            })
+            }))
             .collect();
         self.write_own(effects, "links left with their place");
         // Their own part, after the unlinks: a set refused never keeps a link alive.

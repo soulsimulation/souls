@@ -17,7 +17,7 @@
 use replica::effects::{Body, Change, ChangeRec, Refusal, Rest};
 use replica::encode::Name;
 use replica::ids::{Id, Minter};
-use replica::world_model::{Audience, End};
+use replica::world_model::{Audience, End, plain};
 
 use super::amounts::{Cx, View};
 use crate::slots::Entry;
@@ -282,8 +282,9 @@ pub struct LeftLinks {
 
 /// #6485: the links a thing's own leave (its `effects`, bound) takes down from an actor whose Soul is away, as the
 /// world writes them for it at `node` on `tree`: each unlink of the actor's own (its Soul's `soul`, its body's `body`),
-/// in order, a link it passes on going to the role's next holder ([`pass`]). No other effect of the leave is written:
-/// the world takes the member out and never moves its body nor acts for it. Each entry sees the ones before it. Never
+/// in order, a link it passes on going to the role's next holder ([`pass`]), and (#8297) each thing of a kind the
+/// leave removes from the actor's hands that its body holds. No other effect of the leave is written: the world takes
+/// the member out and never moves its body nor acts for it. Each entry sees the ones before it. Never
 /// refused: a pass the world cannot write (#7028) takes the link down only, the round over, with why
 /// ([`LeftLinks::unpassed`]), so a turn is never left with one who has gone. With `no_pass` (why the world passes
 /// nothing on: its write of this leave was refused too often), every link it would pass on is only taken down so.
@@ -311,6 +312,46 @@ pub fn leave_links(
             .collect()
     };
     for e in effects {
+        // #8297: what the leave takes from the actor's hands (`remove` of `{"held": <kind>}`) goes as it would by the
+        // leave itself: every thing of that kind its body holds, and nothing else it holds.
+        if let skills::form_runner::Effect::RemoveHeld { kind } = e {
+            let view = View {
+                tree,
+                out: &written,
+            };
+            let gone: Vec<Entry> = view
+                .held_by(body)
+                .into_iter()
+                .filter(|t| {
+                    view.kind(*t)
+                        .is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
+                })
+                .map(|thing| {
+                    (
+                        thing,
+                        view.audience(thing),
+                        changes(vec![Change::Remove { node: thing }]),
+                    )
+                })
+                .collect();
+            for (n, audience, body) in gone {
+                written.push(Effect {
+                    envelope: Envelope {
+                        sequence: 0,
+                        at,
+                        cause: Cause::World,
+                        actor: Actor::World,
+                        audience,
+                        node: n,
+                    },
+                    body: body.clone(),
+                    events: None,
+                    rest: Rest::new(),
+                });
+                out.push((n, audience, body));
+            }
+            continue;
+        }
         let skills::form_runner::Effect::Unlink {
             ty,
             soul: from_soul,

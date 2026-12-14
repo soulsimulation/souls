@@ -345,7 +345,7 @@ impl View<'_> {
 
     /// Every thing `body` holds now (its children, and what this tick's entries put in its hands), by id: what a
     /// `remove` of `{"held": <kind>}` reads (#8219).
-    fn held_by(&self, body: Id) -> Vec<Id> {
+    pub(super) fn held_by(&self, body: Id) -> Vec<Id> {
         let mut seen: Vec<Id> = self
             .tree
             .handle(body)
@@ -380,7 +380,7 @@ impl View<'_> {
     }
 
     /// A node's kind (a thing made this tick has the kind its create names).
-    fn kind(&self, node: Id) -> Option<Name> {
+    pub(super) fn kind(&self, node: Id) -> Option<Name> {
         let made = self.changes().find_map(|c| match c {
             Change::Create { node: n, kind, .. } if *n == node => Some(kind.clone()),
             _ => None,
@@ -393,7 +393,7 @@ impl View<'_> {
         })
     }
 
-    fn audience(&self, node: Id) -> Audience {
+    pub(super) fn audience(&self, node: Id) -> Audience {
         self.tree
             .handle(node)
             .and_then(|h| self.tree.node(h))
