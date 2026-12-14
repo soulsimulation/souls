@@ -328,3 +328,121 @@ fn a2_the_sky_in_the_running_tick_and_a_48_hour_jump_writes_what_stepping_writes
         "A2: the 48-hour jump writes the same log as stepping tick by tick"
     );
 }
+
+/// A world of the lamps' tree, one-second ticks, its sky on `cal`, in lockstep.
+fn world_on(store: Mem, cal: Calendar) -> World {
+    world_with(store, cal, false)
+}
+
+/// [`world_on`], its calendar a stand-in when `stand_in` (#8253: the start could not read or resolve its zone).
+fn world_with(store: Mem, cal: Calendar, stand_in: bool) -> World {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.sky_stand_in = stand_in;
+    cfg.lockstep = true;
+    cfg.tick = std::time::Duration::from_secs(1);
+    cfg.sky = Some(daylight::Config::today(cal, 8250));
+    cfg.measures = false;
+    answers::start(
+        toggles::World::build(1, 3, 0).replica,
+        toggles::rules(),
+        store,
+        cfg,
+    )
+    .expect("the world starts")
+}
+
+/// #8250: a world whose node holds a real-time calendar its start does not configure (Mars College 2027: a civil
+/// origin of 14 h on UTC−5, so 18:17 UTC read 03:17, night) is started again on the configured one (origin 0, UTC−8:
+/// 10:17, day). Its first tick writes the calendar and announces the light once, night to day, with no flicker; the
+/// old calendar's timers are cleared, never fired (its dawn at 20:30 UTC does not come); the next light is the new
+/// calendar's evening at 18:00 local. A start on the calendar the node holds writes no settings.
+#[test]
+fn b8250_a_restart_on_the_configured_real_time_calendar_announces_the_light_once() {
+    let stored = Calendar {
+        day_s: 86_400,
+        origin: 14 * HOUR,
+        offsets: vec![(0, -5 * HOUR)],
+    };
+    let configured = Calendar {
+        day_s: 86_400,
+        origin: 0,
+        offsets: vec![(0, -8 * HOUR)],
+    };
+    let restart = 18 * 3_600 + 17 * 60; // 18:17 UTC, in one-second ticks
+    let log = Mem::with(Vec::new());
+    let w = world_on(log.clone(), stored.clone());
+    run_to(&w, restart - 1);
+    w.stop();
+    let before = log.0.lock().unwrap().bytes.clone();
+    let light = |ev: &[(i64, String, BTreeMap<u64, Value>)]| -> Vec<(i64, Value)> {
+        ev.iter()
+            .filter(|e| e.1 == sky::EV_LIGHT)
+            .map(|e| (e.0 / 1_000_000, e.2[&1].clone()))
+            .collect()
+    };
+    assert_eq!(
+        light(&events(&before)).last().map(|l| l.1.clone()),
+        Some(Value::Text(name("souls:night"))),
+        "the case: night at 18:16 UTC on the stored calendar"
+    );
+
+    // The same calendar again: nothing is rewritten.
+    let same = Mem::with(before.clone());
+    let w = world_on(same.clone(), stored);
+    run_to(&w, restart);
+    w.stop();
+    let same = same.0.lock().unwrap().bytes.clone();
+    let sets_calendar = |log: &[u8], from: usize| {
+        entries(log)[from..].iter().any(|e| match &e.body {
+            replica::effects::Body::Changes(cs) => cs.iter().any(|c| {
+                matches!(&c.change, replica::effects::Change::Set { field, .. } if *field == sky::F_CIVIL_ORIGIN)
+            }),
+            _ => false,
+        })
+    };
+    let n = entries(&before).len();
+    assert!(
+        !sets_calendar(&same, n),
+        "a start on the stored calendar writes no settings"
+    );
+
+    // #8253: a start whose zone could not be read or resolved has only a stand-in calendar: the stored one is kept.
+    let unsure = Mem::with(before.clone());
+    let w = world_with(unsure.clone(), configured.clone(), true);
+    run_to(&w, restart);
+    w.stop();
+    assert!(
+        !sets_calendar(&unsure.0.lock().unwrap().bytes, n),
+        "a stand-in calendar never replaces the stored one"
+    );
+
+    let after = Mem::with(before);
+    let w = world_on(after.clone(), configured.clone());
+    run_to(&w, 26 * 3_600);
+    w.stop();
+    let after = after.0.lock().unwrap().bytes.clone();
+    assert!(
+        sets_calendar(&after, n),
+        "the configured calendar is written"
+    );
+    // What the restart wrote: its first tick (the one after the log's last entry) and on.
+    let new: Vec<(i64, Value)> = entries(&after)[n..]
+        .iter()
+        .flat_map(|e| e.events.iter().flatten().map(move |v| (e.envelope.at, v)))
+        .filter(|(_, v)| v.name.as_str() == sky::EV_LIGHT)
+        .map(|(at, v)| (at / 1_000_000, v.fields[&1].clone()))
+        .collect();
+    let first = new.first().map_or(i64::MAX, |l| l.0);
+    assert!(
+        first <= restart,
+        "the light is announced at the restart's first tick ({first})"
+    );
+    assert_eq!(
+        new,
+        [
+            (first, Value::Text(name("souls:day"))),
+            (26 * 3_600, Value::Text(name("souls:evening"))),
+        ],
+        "day at the restart once, no dawn from the old timer, then 18:00 local"
+    );
+}
