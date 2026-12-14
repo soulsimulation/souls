@@ -58,10 +58,10 @@ A useful checkpoint says what changed, what happens next, its blocker, and an ET
 and assumptions. Unknown is better than an invented date. An unchanged checkpoint does not become fresh when a
 collector fetches it again. Ask for the next release ETA separately from completion of the broader roadmap.
 
-Open a PR's acceptance and proof before approving it. Visual journeys need uncut, real-speed footage; still images
-do not prove motion. Ask for a correction against a particular criterion or moment in the clip. Failed and missing
+Open a PR's evidence before approving it. A visible change comes with one short clip; still images do not prove
+motion. Ask for a correction against a particular criterion or moment in the clip. Failed and missing
 checks stay visible. A merge means the code is on main; a release receipt and live verification establish that it
-is running. See the [lifecycle](agent-lifecycle.md), [proof policy](PROOF-POLICY.yml) and [review rules](review.md).
+is running. See the [lifecycle](agent-lifecycle.md) and [review rules](review.md).
 
 ## Change the pace
 

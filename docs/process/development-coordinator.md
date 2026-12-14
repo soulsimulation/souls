@@ -124,7 +124,7 @@ which holds now; on 6 December 2026 it is Opus only.
 The hour figure on a task is a ceiling: the hour of agent work at which the task stops and reports on its issue,
 finished or not. It counts the work from the claim to a pull request that is ready to merge, with its proof and one
 round of fixing a red check. Waiting for checks and for the merge is not counted. The figure comes from the
-measured ladder in the plan (the expected size of the change against its proof tier); the work usually takes about
+measured ladder in the plan (the expected size of a change against what proves it); the work usually takes about
 half. No task is above 4 hours: a larger one is split into two issues.
 
 When a lane reports at its ceiling, decide at once: merge what is good, file what is left as a new task with its

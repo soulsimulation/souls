@@ -9,12 +9,12 @@
 - { name: "type:internal", color: "c5def5", description: "Refactor, tooling, CI; nothing user-facing" }
 - { name: "type:epic", color: "3e4b9e", description: "A tranche or epic that groups several issues" }
 
-# proof tier (docs/process/PROOF-POLICY.yml); a label can raise a PR's computed tier, never lower it
-- { name: "tier:T0", color: "e6f4ea", description: "Docs, tools, process: lint only" }
-- { name: "tier:T1", color: "c2e7c9", description: "Logic, no visible change: focused tests + typecheck" }
-- { name: "tier:T2", color: "8fd19e", description: "Visible change: T1 + an uncut real-speed clip" }
-- { name: "tier:T3", color: "4caf50", description: "Soul/nav/engine or brittle: T2 + playtest + reviewer + maintainer" }
-- { name: "tier:T4", color: "1b5e20", description: "Release head: full gate, live walks, changelog" }
+# tier labels (tools/proof/tier.mjs): T3 and T4 make the merge train hold a PR for approval; a label never lowers it
+- { name: "tier:T0", color: "e6f4ea", description: "Old proof tier: no effect on merging" }
+- { name: "tier:T1", color: "c2e7c9", description: "Old proof tier: no effect on merging" }
+- { name: "tier:T2", color: "8fd19e", description: "Old proof tier: no effect on merging" }
+- { name: "tier:T3", color: "4caf50", description: "The merge train holds this PR for the maintainer's approval" }
+- { name: "tier:T4", color: "1b5e20", description: "The merge train holds this PR for Gene's approval" }
 
 # area
 - { name: "area:web", color: "bfd4f2", description: "Browser client (apps/web)" }
@@ -34,7 +34,7 @@
 - { name: "merge:ready", color: "0e8a16", description: "Hand the PR to the merge train (.github/workflows/merge-train.yml)" }
 - { name: "ci:run", color: "1d76db", description: "Open the CI window: run this ready PR's heavy CI jobs (docs/testing.md#ci-window)" }
 - { name: "needs:rebase", color: "e99695", description: "The merge train could not rebase cleanly; rebase by hand, then relabel merge:ready" }
-- { name: "approved:maintainer", color: "0e8a16", description: "Maintainer sign-off on a T3+ PR they authored (GitHub forbids self-approval)" }
+- { name: "approved:maintainer", color: "0e8a16", description: "Approval of a PR the merge train holds (see docs/process/agent-workflow.md)" }
 - { name: "proof:waived", color: "fef2c0", description: "Maintainer waives the proof-ok check for this PR (say why in a comment)" }
 - { name: "needs:gene", color: "b60205", description: "Needs a maintainer decision or sign-off" }
 - { name: "status:triaged", color: "ededed", description: "Seen by triage: labelled, deduped, repro attempted" }

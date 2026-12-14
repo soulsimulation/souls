@@ -32,17 +32,6 @@ body:
       label: Area
       options: [web client, world server, Souls, engine / navigation, world building, Mars, assets / CDN, release / ops, not sure]
     validations: { required: true }
-  - type: dropdown
-    id: tier
-    attributes:
-      label: Tier
-      description: "Proof the fix needs (docs/process/PROOF-POLICY.yml). Leave as not sure if you are reporting, not fixing."
-      options:
-        - "Not sure (triage decides)"
-        - "T0: docs, tools, process, CI"
-        - "T1: logic with no visible change"
-        - "T2: visible UI or behaviour"
-        - "T3: Soul behaviour, navigation, engine, shared or brittle code"
   - type: textarea
     id: touches
     attributes:

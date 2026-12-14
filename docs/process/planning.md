@@ -12,7 +12,7 @@ and takes care of task selection and integration within that authorization.
 |---|---|
 | Product principles and long-term possibilities | [Vision](../design/vision.md), design documents and [decisions](../decisions/README.md) |
 | Direction and unresolved product questions | [Roadmap](../design/roadmap.md), linking to relevant parent issues |
-| A concrete investigation, decision, bug or feature | GitHub issue: outcome, acceptance, exclusions, dependencies and proof tier |
+| A concrete investigation, decision, bug or feature | GitHub issue: outcome, acceptance, exclusions, dependencies and ceiling |
 | A larger outcome | Parent issue with independently reviewable children, created as they become concrete |
 | Implementation, checks and proof | PR and its linked artifacts |
 | What is live | Release/tag and deployment receipt, not the issue's open/closed state |

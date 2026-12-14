@@ -47,7 +47,7 @@ body:
     id: proof
     attributes:
       label: Proof
-      description: "The tier (docs/process/PROOF-POLICY.yml) and exactly what proves the task: named tests, runs and their caps."
+      description: "Exactly what proves the task: named tests, runs and their caps."
     validations: { required: true }
   - type: textarea
     id: measure
@@ -74,5 +74,5 @@ body:
       label: Stop rule
       description: Keep this text as it is.
       value: |
-        Say when you started in your first comment here, and state the time you took in the pull request. Do exactly what the acceptance asks and nothing beside it. Edit the files the fix needs and list those outside the expected files in the pull request. When stuck, or at about 2x the estimate, say so here with the exact next step and continue unless told to stop. Stop when every acceptance box is ticked, marked `unmet:` or marked `deferred:` and the pull request is ready; when the change needs a criterion not listed here; or when the same functional failure survives two fix attempts and an independent diagnosis (environment, load and setup failures don't count). Then push, comment here with what is done and the exact next step, and end the session. A defect you find on the way is fixed in this pull request and listed under "Also fixed" when the fix is small (about 30 minutes or 50 lines), stays in the same area and does not raise the tier; otherwise it gets its own small pull request, with no issue. File an issue only for work that will not start today, needs Gene's decision or is larger than about 2 hours. Only the coordinator changes this issue.
+        Say when you started in your first comment here, and state the time you took in the pull request. Do exactly what the acceptance asks and nothing beside it. Edit the files the fix needs and list those outside the expected files in the pull request. When stuck, or at about 2x the estimate, say so here with the exact next step and continue unless told to stop. Stop when every acceptance box is ticked, marked `unmet:` or marked `deferred:` and the pull request is ready; when the change needs a criterion not listed here; or when the same functional failure survives two fix attempts and an independent diagnosis (environment, load and setup failures don't count). Then push, comment here with what is done and the exact next step, and end the session. A defect you find on the way is fixed in this pull request and listed under "Also fixed" when the fix is small (about 30 minutes or 50 lines), stays in the same area and does not need a second read; otherwise it gets its own small pull request, with no issue. File an issue only for work that will not start today, needs Gene's decision or is larger than about 2 hours. Only the coordinator changes this issue.
     validations: { required: true }

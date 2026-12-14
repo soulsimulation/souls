@@ -1,7 +1,7 @@
 # Testing
 
-Souls has five layers of checks. Run the cheapest one that proves your change, and let the proof tier decide what a PR
-needs.
+Souls has five layers of checks. Run the cheapest one that proves your change; what a PR shows is in
+[What a PR shows](#what-a-pr-shows).
 
 | Layer | What | Where it runs |
 |---|---|---|
@@ -239,8 +239,8 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
 - **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest` changes, and
   in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
   in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
-- **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
-  entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
+- **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no journal entry,
+  sign-off or changelog fragment is required by a check. `fragment` logs a warning for a malformed fragment.
 - **`contract` names the contracts a PR changes** (`.github/workflows/contracts.yml`, `tools/contracts/check.mjs`): one line
   per contract whose files it touches, with the owner lane; a warning, never a failure, when the description lacks `Contract: C<n>`.
 - **The full battery runs daily at 06:23 UTC and before each release, not per change** (Gene, 18 Nov: startup mode,
@@ -347,8 +347,7 @@ the client pick-up check. Other client and page inputs can also select `v2-rust`
 or `v2-wasm` for the pinned client compatibility source. The Rust legs have no path selection for `v2/docs`.
 A change only under `v2/` runs v2 legs
 alone, has release-gate scope `none` (no walk, bundle, conformance or remote gate) and is T1, its docs included. The
-strict tiers for the core (`v2/crates/sim`, `replica`, `skills` T3; `v2/web` T2) are written in
-`docs/process/PROOF-POLICY.yml` and switched on at the cut-over by X8 (#2839). The publication check and the secret
+merge train holds no `v2/` change for approval. The publication check and the secret
 scanner always apply. Later tasks add their steps to a leg in `v2/tools/ci.sh`, not new jobs.
 
 <a id="pre-push-quick-check"></a>**Pre-push quick check.** Before pushing a `v2/` change, run `v2/tools/ci.sh quick`
@@ -527,21 +526,20 @@ other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 | Launcher, tools or package logic | `node --test` on touched files, `tsc -p` of touched packages |
 | Engine v2 (`v2/`) | `v2/tools/ci.sh quick` before each push; the touched crate's or client's tests |
 | Anything that can move geometry, navigation or god builds | add the walk gate |
-| Web app | `pnpm --filter @souls/web build`, the bundle gate, the local smoke, an uncut clip of the changed journey |
+| Web app | `pnpm --filter @souls/web build`, the bundle gate, the local smoke, one short clip when a viewer would see the change |
 | Library defs, generators, compiler | `library.test.ts` and `catalogue-checks.test.ts` (budgets and holds), conformance, plus a supplement when a revision changes |
-| Soul behaviour, navigation, engines | the above plus a scenario playtest with two repeats per arm |
+| Soul behaviour, navigation, engines | the above; a scenario playtest when the task asks for one, two repeats per arm |
 | Release head | the remote gate, then the release workflow (live walks and cdn-walk) |
 
 Don't re-run a check that passed on the same tree.
 
-## Proof tiers
+## What a PR shows
 
-A PR's tier comes from the paths it changes, mapped in [process/PROOF-POLICY.yml](process/PROOF-POLICY.yml);
-`node tools/proof/tier.mjs` prints the tier of your diff, and a `tier:Tn` label can raise it. In short: T0 (docs,
-tools) needs lint; T1 (logic) focused tests and typecheck; T2 (visible behaviour) adds an uncut real-speed clip on a
-fake-mind world; T3 (Soul behaviour, navigation, engines) adds a scenario playtest, a reviewer pass and maintainer
-sign-off; T4 is the release head. A task ends at merge; its capability is done when it has been walked on the real URL
-with real input ([agent lifecycle](process/agent-lifecycle.md)).
+A PR says how it was checked ([AGENTS.md](../AGENTS.md)): focused tests and typecheck for logic, the gates above when
+the change can affect them, and one short clip on the old page when a viewer would see the change. A change to the
+engine's core, and a task that asks for it, get one independent read. The merge train holds a few PRs for approval
+([merge train](process/agent-workflow.md#the-merge-train)). A task ends at merge; its capability is done when it has
+been seen working on the real address with real input ([agent lifecycle](process/agent-lifecycle.md)).
 
 ### Recording a proof clip on a GPU runner
 

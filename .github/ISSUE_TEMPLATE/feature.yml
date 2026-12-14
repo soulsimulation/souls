@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Acceptance is written **before** the work, here in the issue. The PR copies it, marks each criterion met or
-        unmet with evidence, and links the proof. How agents run it: `.claude/skills/journal/SKILL.md`.
+        unmet with evidence, and says how it was checked.
   - type: textarea
     id: problem
     attributes:
@@ -31,31 +31,11 @@ body:
         - [ ] **A3** Unrelated journeys still work: 
         - [ ] **A4** Long tail: with the feature absent or far away, nothing extra is sent, computed or shown: 
     validations: { required: true }
-  - type: dropdown
-    id: tier
-    attributes:
-      label: Tier
-      description: "From docs/process/PROOF-POLICY.yml. The PR's computed tier (`node tools/proof/tier.mjs`) can raise it, never lower it."
-      options:
-        - "T0: docs, tools, process, CI"
-        - "T1: logic with no visible change"
-        - "T2: visible UI or behaviour"
-        - "T3: Soul behaviour, navigation, engine, shared or brittle code"
-        - "T4: release head"
-        - "Not sure (triage decides)"
-    validations: { required: true }
-  - type: markdown
-    attributes:
-      value: |
-        **Proof required by tier** (the `proof-ok` check enforces it on the PR):
-        T0 a problem statement · T1 + every criterion ticked with evidence, focused `node --test` and typecheck, a self-audit ·
-        T2 + an uncut, real-speed clip of the changed journey (phone too when layout changed) and a `proof.json` summary ·
-        T3 + a scenario playtest with two repeats per arm, a reviewer-agent pass and maintainer sign-off.
   - type: textarea
     id: proof
     attributes:
       label: Proof plan
-      description: Which journey the clip shows, which world template, which numbers the long-tail check measures. Optional for T0/T1.
+      description: How we will know it works, which journey a clip shows if a viewer would see the change, which numbers the long-tail check measures.
   - type: textarea
     id: touches
     attributes:
