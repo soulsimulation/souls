@@ -13,7 +13,7 @@ import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, walkOf } fro
 import { targetsOf, PLAYBOOK, farPlace } from './script.mjs';
 import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep } from './first-day.mjs';
 import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
-import { thingIds, cameraOnThings } from './page.mjs';
+import { thingIds, cameraOnThings, openGod, GOD_PANEL, GOD_BUTTON } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -462,6 +462,26 @@ test('thingIds: every thing the entity layer draws, not only the moving ones of 
   assert.deepEqual(await thingIds(page({ __simEntity: { transportFrame: () => ({ entities: { a: {} } }) } })), ['a'], 'no layer model: the take');
   assert.deepEqual(await thingIds(page({})), [], 'no entity bridge: nothing');
   assert.deepEqual(await thingIds({ evaluate: async () => { throw new Error('page closed'); } }), [], 'a closed page: nothing');
+});
+
+test('#8204 openGod: an open God Mode panel is not clicked through; a closed one is opened by its button', async () => {
+  // a page with God Mode's button and its panel: the panel covers the button while it is open, so a click there times out
+  const fakePage = ({ open }) => {
+    const st = { open, clicks: 0 };
+    const panel = { first: () => panel, isVisible: async () => st.open, waitFor: async () => { if (!st.open) throw new Error('Timeout: not visible'); } };
+    const button = { first: () => button, count: async () => 1,
+      click: async () => { if (st.open) throw new Error('locator.click: Timeout 15000ms exceeded.\n  - element intercepts pointer events'); st.clicks++; st.open = true; } };
+    return { st, locator: (sel) => (sel === GOD_PANEL ? panel : sel === GOD_BUTTON ? button : assert.fail(`unexpected selector ${sel}`)) };
+  };
+  const already = fakePage({ open: true });
+  assert.deepEqual(await openGod(already, { timeout: 10 }), { button: true, already: true, clicked: false, open: true, error: null });
+  assert.equal(already.st.clicks, 0, 'open already (a new world at #god): no click');
+  const closed = fakePage({ open: false });
+  assert.deepEqual(await openGod(closed, { timeout: 10 }), { button: true, already: false, clicked: true, open: true, error: null });
+  assert.equal(closed.st.clicks, 1, 'closed: one click opens it');
+  // the page has no God Mode for this person: no button, no panel, so the step's caller fails it
+  const none = { locator: () => ({ first() { return this; }, count: async () => 0, isVisible: async () => false, waitFor: async () => { throw new Error('Timeout'); }, click: async () => { throw new Error('Timeout 10ms exceeded.'); } }) };
+  assert.deepEqual(await openGod(none, { timeout: 10 }), { button: false, already: false, clicked: false, open: false, error: 'Timeout 10ms exceeded.' });
 });
 
 test('#7784: the first-day walk never asks about looks, and its person gives none', () => {
