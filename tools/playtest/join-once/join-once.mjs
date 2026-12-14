@@ -324,6 +324,16 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
           }
           assert.equal(row.floor, t.floor, `after ${t.person}'s turn, ${observer.name} reads who has the floor`);
         }
+        // #8132: what the thing says after the turn, read by the observer's own `inspect` (a card table's winner)
+        if (t.inspect) {
+          let seen = null;
+          for (const until = Date.now() + 5000; ; await sleep(250)) {
+            seen = await observer.cli('inspect', id);
+            if (t.inspect.every((w) => JSON.stringify(seen).includes(w)) || Date.now() > until) break;
+          }
+          row.inspect = seen;
+          for (const w of t.inspect) assert(JSON.stringify(seen).includes(w), `after ${t.person}'s turn, ${observer.name}'s inspect names ${w}`);
+        }
         report.turns.push(row); save();
         log(`${t.person}: ${t.silent ? 'stops answering' : t.back ? 'answers again' : t.words.join(' ')}${t.floor ? ` -> floor: ${row.floor}` : ''}`);
       }

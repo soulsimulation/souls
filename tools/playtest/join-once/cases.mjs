@@ -23,7 +23,8 @@
 //               whose place no preset body reaches (#5848: every preset is large; a lectern's place is not)
 //   turns       (optional) after the hold, in order: a person's own command (`words`) and who has the floor after it
 //               (`floor`: a name, or 'open'), read from the `observer`'s own look; `silent` stops that Soul's client
-//               (its agent stops answering) and `back` starts it again (#6091: a panel's floor passing)
+//               (its agent stops answering) and `back` starts it again (#6091: a panel's floor passing); `inspect`
+//               (optional, a list of words): the observer then inspects the thing, and its answer names each (#8132)
 //   leaveInTurn (optional) each walks away right after its own leave, before the next leaves (a panel's speakers each
 //               step down to one point beside it)
 //
@@ -310,6 +311,39 @@ export const panel = {
   restToleranceM: 0.6,
 };
 
+/** #8132: a round of cards at the card table for four. Each sits in with the plain `join` (the open player role, a
+ *  seat each), then the round is played by the players' own acts, in turn: Ama deals and plays first, the turn passes
+ *  round the table in joining order, and after four cards the one whose card is on top (Dov's, the last) takes the
+ *  pile and is the winner. Ama reads the floor (who holds the turn) from her own look; after the last turn she
+ *  inspects the table, which names the winner. Each Soul wears a different preset that the table's chairs seat. */
+const play = ['act', 'play_card:{thing}', '--wait'];
+export const cards = {
+  name: 'cards',
+  title: 'Card table',
+  description: 'A green card table for four, with a chair on each side.',
+  entry: 'content/kinds/games/card_table.json',
+  thing: { name: 'card-table', p: [0, 0, 3] },
+  seats: [],
+  people: [
+    { name: 'Ama', away: [-3, 0], body: 'pip' },
+    { name: 'Bea', away: [3, 0], body: 'ada' },
+    { name: 'Cai', away: [-3, 6], body: 'kweku' },
+    { name: 'Dov', away: [3, 6], body: 'ghost' },
+  ],
+  holdMs: 2_000,
+  observer: 'Ama',
+  turns: [
+    { person: 'Ama', words: ['act', 'deal:{thing}', '--wait'], floor: 'you' },
+    { person: 'Ama', words: play, floor: 'Bea' },
+    { person: 'Bea', words: play, floor: 'Cai' },
+    { person: 'Cai', words: play, floor: 'Dov' },
+    { person: 'Dov', words: play, floor: 'you' },
+    { person: 'Dov', words: ['act', 'take_the_pile:{thing}', '--wait'], inspect: ['winner', 'over'] },
+  ],
+  camera: { eye: [2.6, 2.4, 6.4], at: [0, 0.7, 3] },
+  restToleranceM: 0.6,
+};
+
 export const CASES = { meal, party, 'party-ends': partyEnds, game, dance, 'dance-over': danceOver, 'dance-leave': danceLeave, 'dance-dj-leaves': danceDjLeaves, 'dance-twelve': danceTwelve, conference,
   lecture: lectureBare, 'lecture-whiteboard': lectureWhiteboard, 'lecture-tv': lectureTv, 'lecture-projector': lectureProjector,
-  'lecture-hearing': lectureHearing, panel };
+  'lecture-hearing': lectureHearing, panel, cards };
