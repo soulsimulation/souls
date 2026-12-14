@@ -2941,6 +2941,20 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
 /// other (a crate's lid 3 m off).
 #[test]
 fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_its_outline() {
+    i8187_on_ground_at(0);
+}
+
+/// #8187: the same on raised and on low ground (Eden's abbey garden lies on a knoll 9 m up): the open ground's places
+/// are found on a plan at height 0, and are measured from where a body stands on its terrain.
+#[test]
+fn i8187_a_place_to_stand_is_named_on_raised_and_on_low_ground() {
+    i8187_on_ground_at(9_000);
+    i8187_on_ground_at(-3_000);
+}
+
+/// [`i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_its_outline`] on ground flat at
+/// `raise_mm` everywhere.
+fn i8187_on_ground_at(raise_mm: i64) {
     use replica::rules::json::{Value as Json, parse};
     let generated = testworld::generate(1, 0).expect("the synthetic world");
     // 12 m by 10 m in the square, its middle at (11, 10) m; the crate at (-10, -10) m.
@@ -2957,6 +2971,25 @@ fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_it
         ))
         .unwrap()
     };
+    // Tiles 64 m a side, one cell each, four heights (little-endian i32 mm) in base64.
+    let heights = match raise_mm {
+        9_000 => Some("KCMAACgjAAAoIwAAKCMAAA=="),
+        -3_000 => Some("SPT//0j0//9I9P//SPT//w=="),
+        _ => None,
+    };
+    if let Some(heights) = heights {
+        let tiles = (-2..=1)
+            .flat_map(|x| (-2..=1).map(move |z| (x, z)))
+            .map(|(x, z)| {
+                format!(r#"{{"tx": {x}, "tz": {z}, "heights": "{heights}", "classes": "AA=="}}"#)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        top.push((
+            "ground".into(),
+            parse(&format!(r#"{{"tileM": 64, "tiles": [{tiles}]}}"#)).unwrap(),
+        ));
+    }
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
             ("kinds", Json::Arr(a)) => {
@@ -2993,12 +3026,20 @@ fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_it
                     )
                     .unwrap(),
                 );
+                // A crate on the building's upper floor, in its east room.
                 a.push(
                     parse(
-                        r#"{"id": "crate", "def": "core-crate@1", "ref": "core-crate@1", "parent": null,
-                        "pose": [-10000, 0, -10000, 0], "world": [-10000, 0, -10000, 0], "scale_ppm": 1000000,
-                        "name": "crate"}"#,
+                        r#"{"id": "upstairs", "def": "core-crate@1", "ref": "core-crate@1", "parent": "building",
+                        "pose": [5500, 3000, 3000, 0], "scale_ppm": 1000000, "name": "upstairs"}"#,
                     )
+                    .unwrap(),
+                );
+                a.push(
+                    parse(&format!(
+                        r#"{{"id": "crate", "def": "core-crate@1", "ref": "core-crate@1", "parent": null,
+                        "pose": [-10000, {raise_mm}, -10000, 0], "world": [-10000, {raise_mm}, -10000, 0],
+                        "scale_ppm": 1000000, "name": "crate"}}"#
+                    ))
                     .unwrap(),
                 );
             }
@@ -3012,6 +3053,11 @@ fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_it
         imported.nodes["crate"],
         imported.nodes["ell"],
         imported.nodes["river"],
+    );
+    let (upstairs, floor0, floor1) = (
+        imported.nodes["upstairs"],
+        imported.nodes["building/floor-0"],
+        imported.nodes["building/floor-1"],
     );
     let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
     let mut town =
@@ -3036,17 +3082,15 @@ fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_it
                 .unwrap(),
         ),
     ]);
-    let on_ground = |town: &Town, n: u64, x: i64, z: i64| {
+    let on_node = |town: &Town, node: Id, n: u64, x: i64, z: i64| {
         let id = Id::new(Scope([0xcb; 16]), n).unwrap();
-        let frame = Frame {
-            node: ground,
-            slot: None,
-        };
-        let b = town.surfaces[&ground]
+        let frame = Frame { node, slot: None };
+        let b = town.surfaces[&node]
             .place(id, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
             .unwrap();
         (id, b)
     };
+    let on_ground = |town: &Town, n: u64, x: i64, z: i64| on_node(town, ground, n, x, z);
     // In the bed's middle, 3 m past its south edge, and 3 m from the crate.
     let (mid, out, by_crate) = (
         on_ground(&town, 1, 11_000_000, 10_300_000),
@@ -3150,4 +3194,18 @@ fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_it
         shape[2]
     );
     assert!(shape[3].0 <= reach, "a step from its bank: {:?}", shape[3]);
+    // A crate upstairs: a place by it is named to a body on that floor, none to one on the floor below.
+    let (above, below) = (
+        on_node(&town, floor1, 10, 2_400_000, 3_000_000),
+        on_node(&town, floor0, 11, 5_500_000, 4_000_000),
+    );
+    let storeys = measure(
+        &mut town,
+        vec![above, below],
+        &[(above.0, upstairs, "lid"), (below.0, upstairs, "lid")],
+    );
+    println!("#8187 the crate upstairs at {raise_mm}: {storeys:?}");
+    assert!(storeys.iter().all(|s| s.0 > reach), "out of reach of both");
+    assert!(storeys[0].1.is_some(), "a place on its own floor");
+    assert_eq!(storeys[1].1, None, "none on the floor above");
 }

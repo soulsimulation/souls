@@ -1162,7 +1162,8 @@ pub fn on_drawn_shape(n: &replica::tree::NodeRef<'_>, entry: &Json, point: &str)
 
 /// How far round the point of a move out of reach [`Sight::stand_within`] looks for a place to stand, at the most,
 /// µm (#8187): `sim::spots::within`'s rings, a tenth of a metre apart, are 30 at this, about 2,900 places, each one
-/// lookup on the walk map, in each of its two passes; the clock thread asks it once per refusal answered.
+/// lookup on the walk map, in the one pass it makes with no walker; the clock thread asks it once per refusal
+/// answered. A bound only: no hand's or foot's move reaches beyond 700 mm, about 130 places.
 pub const STAND_WITHIN_MOST: i64 = 3_000_000;
 
 /// Point `p` of entry `entry`'s own frame (µm) laid on thing `n`'s own shape, as [`on_drawn_shape`] lays a named point:
@@ -1188,22 +1189,20 @@ pub fn laid_on_drawn_shape(n: &replica::tree::NodeRef<'_>, entry: &Json, p: Vec3
 /// ground under it, when the parent is a surface the view holds (the open ground): a drawn thing's heights are above
 /// the ground, as its shape's are. `None` off that ground.
 fn over_ground(view: &View<'_>, n: &replica::tree::NodeRef<'_>, q: Vec3) -> Option<Vec3> {
-    let parent = n.parent()?;
-    let frame = replica::pose::Frame {
-        node: parent,
-        slot: None,
-    };
-    let under = view
+    let under = on_surface(view, n.parent()?, n.id(), Vec3::new(q.x, 0, q.z))?;
+    Some(Vec3::new(q.x, q.y + under.y, q.z))
+}
+
+/// Where `who` stands at `at` (µm, `node`'s frame) on surface `node`: at its height there (the open ground's terrain).
+/// `None` when `node` is no surface of the view, or `at` is off it.
+fn on_surface(view: &View<'_>, node: Id, who: Id, at: Vec3) -> Option<Vec3> {
+    let frame = replica::pose::Frame { node, slot: None };
+    let placed = view
         .surfaces()
-        .get(&parent)?
-        .place(
-            n.id(),
-            frame,
-            Vec3::new(q.x, 0, q.z),
-            replica::pose::Quat::IDENTITY,
-        )
+        .get(&node)?
+        .place(who, frame, at, replica::pose::Quat::IDENTITY)
         .ok()?;
-    Some(Vec3::new(q.x, q.y + under.pose.position.y, q.z))
+    Some(placed.pose.position)
 }
 
 /// Whether thing `n` is drawn in its parent's frame: placed at its origin, with a line or an outline field, as Eden's
@@ -1915,7 +1914,7 @@ impl Reach for Sight<'_> {
     /// the place nearest it ([`View::stand_near`]) within the reach and the body's edge, less how near a walk comes to
     /// its end ([`skills::route::AT_GOAL`]), and at most [`STAND_WITHIN_MOST`], of it; joined on foot to where the
     /// body stands ([`View::stand_reached`]); where a walk to that point of the plan ends on the body's own floor
-    /// ([`View::level_under`]); and kept only when the move's own measure from there ([`Sight::to_thing`], height and
+    /// ([`View::level_under`]), its feet at the terrain's height on the open ground; and kept only when the move's own measure from there ([`Sight::to_thing`], height and
     /// all) is within its reach less [`skills::route::AT_GOAL`], so wherever the walk ends it is within. Lookups only:
     /// it runs on the clock, so no walk is searched for. None for a body in a slot (it rises first), a move at a body
     /// or at a point the entry does not declare (a seat's contact), or no such place.
@@ -1971,8 +1970,17 @@ impl Reach for Sight<'_> {
                 // [`View::level_under`]): kept only on the body's own floor, so a place on the storey above is not
                 // named to a body below it.
                 let (level, landed) = view.level_under(me, plan)?;
-                (level == on && (landed.y - spot.y).abs() <= skills::route::AT_GOAL)
-                    .then_some((on, landed, plan))
+                if level != on || on != floor || (landed.y - spot.y).abs() > skills::route::AT_GOAL
+                {
+                    return None;
+                }
+                // The open ground's places are a plan at 0; a body there stands on its terrain (#3227).
+                let feet = if on == view.ground() {
+                    on_surface(view, on, body, landed)?
+                } else {
+                    landed
+                };
+                Some((on, feet, plan))
             })
             .flatten()?;
         // Within reach from anywhere the walk may end, as near as it comes to its end.
