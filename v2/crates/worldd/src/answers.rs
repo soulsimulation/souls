@@ -2880,6 +2880,27 @@ fn kind_sit(intent: &Intent) -> Option<Result<Vec<Rank>, &'static str>> {
     )
 }
 
+/// The world's entry at `now` that takes `link` down at `node`, in the link's own audience; none when it is gone.
+fn taken_down(tree: &replica::tree::Tree, node: Id, link: Id, now: Micros) -> Option<Effect> {
+    let (_, _, _, audience) = tree.link(link)?;
+    Some(Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: now,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience,
+            node,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Unlink { link },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    })
+}
+
 /// Binds a resolved spot once, at commit (`sim::commit::spot`): a slot is sat in (or walked to), a thing or a point
 /// is walked to, as N9's target in the frame of the node it stands in. Refused by the checker's name.
 fn bind_spot(s: Box<SpotAct>, body: Id, actor: Actor) -> Result<Asked, String> {
@@ -5392,15 +5413,22 @@ impl Clock {
             }
             // #8297: and every thing whose own leave passes a link on or takes back what it gave, as that leave: a
             // table's turn goes to the next player and the hand it dealt is taken back, never set down with the rest.
-            // Written by itself: refused, the Soul still leaves, its links gone with its body.
+            // Written by itself: refused, the Soul still leaves and those links are only taken down. Removing the body
+            // takes only the links that end at it, so one from its Soul would stay with a Soul that has gone.
             let left = self
                 .forms
                 .retire_leaves(self.replica.tree(), soul, body, now);
             if !left.is_empty() {
+                let tree = self.replica.tree();
+                let unlinks: Vec<Effect> = acts::ends_taken(tree, &left)
+                    .into_iter()
+                    .filter_map(|(node, link)| taken_down(tree, node, link, now))
+                    .collect();
                 if let Err(r) = self.try_own(left) {
                     eprintln!(
-                        "worldd: leave-unwritten: things left by a retire keep what they gave: {r}"
+                        "worldd: leave-unwritten: things left by a retire keep what they gave, their links only taken down: {r}"
                     );
+                    self.write_own(unlinks, "links left by a retire");
                 }
                 let tree = self.replica.tree();
                 held.retain(|(thing, _)| tree.handle(*thing).is_some());
@@ -6303,23 +6331,9 @@ impl Clock {
             }]
         };
         let plain = |(node, link): &(Id, Id)| {
-            let (_, _, _, audience) = tree.link(*link)?;
-            Some(Effect {
-                envelope: Envelope {
-                    sequence: 0,
-                    at: now,
-                    cause: Cause::World,
-                    actor: Actor::World,
-                    audience,
-                    node: *node,
-                },
-                body: Body::Changes(vec![ChangeRec {
-                    change: Change::Unlink { link: *link },
-                    rest: Rest::new(),
-                }]),
-                events: out_of_reach.contains(link).then(|| told(*node, 0)),
-                rest: Rest::new(),
-            })
+            let mut e = taken_down(tree, *node, *link, now)?;
+            e.events = out_of_reach.contains(link).then(|| told(*node, 0));
+            Some(e)
         };
         let unlinks: Vec<Effect> = ends.iter().filter_map(plain).collect();
         if written.is_empty() {

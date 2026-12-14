@@ -2267,6 +2267,17 @@ fn owning(ends: [Id; 2], owner: replica::world_model::End) -> Id {
     }
 }
 
+/// The links of `tree` that `written` takes down, `(node, link)`: the plain unlinks that end them should it be refused.
+pub(crate) fn ends_taken(tree: &Tree, written: &[Effect]) -> Vec<(Id, Id)> {
+    unlinked(written)
+        .into_iter()
+        .filter_map(|link| {
+            let (_, ends, owner, _) = tree.link(link)?;
+            Some((owning(ends, owner), link))
+        })
+        .collect()
+}
+
 /// The links `written` takes down.
 pub(crate) fn unlinked(written: &[Effect]) -> BTreeSet<Id> {
     written
@@ -3554,11 +3565,7 @@ impl Acts {
                 self.leave_as_its_own(tree, node, soul, body, &in_use, &mut out.written, now);
             }
             // One its leave takes down that the tie did not name ends with the rest should the entries be refused.
-            for link in unlinked(&out.written) {
-                if let Some((_, ends, owner, _)) = tree.link(link) {
-                    out.links.push((owning(ends, owner), link));
-                }
-            }
+            out.links.extend(ends_taken(tree, &out.written));
         }
         out.links.sort();
         out.links.dedup();

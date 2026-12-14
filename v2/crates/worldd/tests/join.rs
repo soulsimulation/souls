@@ -47,6 +47,9 @@ thread_local! {
         std::cell::RefCell::default();
     /// The wind-down's clocks a world served on this test's thread runs with (none: the world's own).
     static WIND: std::cell::Cell<Option<skills::wind_down::Knobs>> = const { std::cell::Cell::new(None) };
+    /// Whether the world built on this test's thread has the rack's `round` with Ada from the start, in an audience of
+    /// its own (#8297): the rack's leave passes it on in an entry for everyone, which the world refuses.
+    static ROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether `frame` is an act's progress answer (C20, W11 #4087), which the answer helpers read past. An act has at
@@ -264,12 +267,14 @@ fn entries() -> Json {
       "points": { "edge": { "role": "rest", "at_mm": [0, 400, 0] },
         "off": { "role": "stand", "at_mm": [0, 0, 5000000] } },
       "slots": { "rest": { "admits": "thing" } },
-      "links": { "guest": { "n": 1, "from": "soul", "most": 8, "audience": { "rule": "everyone" } } },
+      "links": { "guest": { "n": 1, "from": "soul", "most": 8, "audience": { "rule": "everyone" } },
+        "round": { "n": 2, "from": "soul", "most": 1, "audience": { "rule": "everyone" } } },
       "forms": {
         "lend": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "link", "link": "guest", "from": "actor", "event": "lent" }] },
         "give_back": { "who": { "link": "guest" }, "starts": "act", "steps": [],
-          "effects": [{ "change": "unlink", "link": "guest", "from": "actor", "event": "gave_back" },
+          "effects": [{ "change": "unlink", "link": "round", "from": "actor", "to": { "next": "guest" }, "event": "passed" },
+                      { "change": "unlink", "link": "guest", "from": "actor", "event": "gave_back" },
                       { "change": "remove", "what": { "held": "test:vessel" }, "event": "took_the_vessel_back" }] },
         "put": { "who": "anyone",
         "steps": [{ "step": "put", "move": "press", "at": "edge", "what": { "arg": "item" }, "slot": "rest" }] },
@@ -322,10 +327,36 @@ fn world() -> Replica {
     let h = header(g);
     let mut r = Replica::start(h.stored()).expect("a replica");
     let s = first_spot();
-    let effects = vec![
+    let mut effects = vec![
         create(0, vessel(), VESSEL, g, Vec3::new(s.x + 300_000, 0, s.z)),
         create(1, rack(), RACK, g, Vec3::new(s.x, 0, s.z + 400_000)),
     ];
+    if ROUND.with(std::cell::Cell::get) {
+        let audience = Audience::Of(id(90));
+        let round = Effect {
+            envelope: Envelope {
+                sequence: 2,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience,
+                node: rack(),
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Link {
+                    link: id(91),
+                    ty: name("test:round"),
+                    ends: [ada(), rack()],
+                    owner: replica::world_model::End::Second,
+                    audience,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        effects.push(round.to_value());
+    }
     let part = encode(&Value::Map(BTreeMap::from([
         (1, Value::Bytes(h.hash().to_bytes())),
         (2, Value::Array(effects)),
@@ -843,6 +874,31 @@ fn i8297_a_soul_that_leaves_the_world_gives_back_what_a_thing_lent_it() {
     assert!(r.tree().handle(body).is_none(), "the body is gone");
     assert!(r.tree().handle(vessel()).is_none(), "the vessel with it");
     assert!(r.tree().links_at(rack()).is_empty(), "no guest is left");
+    run.stop();
+}
+
+/// #8297: the world refuses to write what Ada's leave of the rack passes on (`ROUND`). She still leaves, and no link of
+/// hers is left at the rack, though it ran from her Soul, not her body; the vessel, not taken back, is set down.
+#[test]
+fn i8297_a_retire_whose_leave_the_world_refuses_leaves_no_link_with_the_soul() {
+    ROUND.with(|r| r.set(true));
+    let (run, mut a, _) = serve("i8297-refused");
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("Ada takes the vessel");
+    a.act("test:lend", Some(rack()), BTreeMap::new())
+        .expect("it is the rack's, lent to her");
+    assert_eq!(run.replay().tree().links_at(rack()).len(), 2);
+
+    a.act(LEAVE, None, BTreeMap::new())
+        .expect("the leave is answered with its entry");
+    let r = run.replay();
+    assert!(r.tree().handle(body).is_none(), "the body is gone");
+    assert!(r.tree().links_at(ada()).is_empty(), "no link to the Soul");
+    assert!(r.tree().links_at(rack()).is_empty(), "nobody is left at it");
+    assert_eq!(parent(&r, vessel()), (Some(ground()), None), "set down");
     run.stop();
 }
 
