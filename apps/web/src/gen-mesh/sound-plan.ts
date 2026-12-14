@@ -113,13 +113,23 @@ export function pieceOf<T extends { id: string }>(row: { tune?: string; mood?: s
  *  where a body is; `sounders`: the things whose kind's looks table plays a tune; `looks`: a thing's table,
  *  state and enum values as its kind's entry and its node publish them (null when not known: the page's def is read). */
 export type LinkEnds = { ends(thing: string, link: string): readonly string[] | null; holders(thing: string): readonly string[]; at(body: string): readonly [number, number, number] | null;
-  sounders?(): readonly string[]; looks?(thing: string): Published | null };
+  sounders?(): readonly string[]; looks?(thing: string): Published | null;
+  /** #8134: the page's entity id for a body node the other answers name. */
+  entity?(body: string): string };
 export type Published = { table: readonly LookRow[]; state: Record<string, boolean | number | string>; values(field: string): readonly string[] | undefined; at: readonly [number, number, number] | null };
 /** The bodies at the ends of every tune row that names a link, for the things given (`table` reads a thing's rows). */
 export function tuneEnds(things: Iterable<string>, table: (thing: string) => readonly LookRow[], E: LinkEnds): Set<string> {
   const out = new Set<string>();
   for (const id of things) for (const r of table(id)) if (r.do === 'sound' && r.sound === 'tune' && typeof r.link === 'string') for (const b of E.ends(id, r.link) ?? []) out.add(b);
   return out;
+}
+/** #8134: the bodies (by the page's entity id) whose music the world publishes: each at an end of a tune row's link of
+ *  a thing that sounds (a band's player). Their sound is that row's, from the entry; the page's own scores, found by
+ *  an old activity's name (a piano's, a drum kit's, a flute's), are not played for them. */
+export function entryPlayers(E: LinkEnds | null): Set<string> {
+  if (!E?.sounders || !E.looks) return new Set();
+  const looks = E.looks.bind(E), ends = tuneEnds(E.sounders(), (id) => looks(id)?.table ?? [], E);
+  return new Set([...ends].map((b) => E.entity?.(b) ?? b));
 }
 /** A thing held by a body at the end of a tune row's link gives way: its own tune rows are silent, and it is heard
  *  playing that row's piece, from the ends, on the one world clock. An instrument played alone keeps its own. */

@@ -258,7 +258,7 @@ test('a dance floor plays its track while a DJ plays, on the world\'s beat, and 
 });
 
 // #6484 (#6832): a band's tune row names its `player` link; its piece is its `tune` field
-import { endsGain, givesWay, pieceOf, tuneEnds, tunesNow, type LinkEnds, type Sounder } from './sound-plan.ts';
+import { endsGain, entryPlayers, givesWay, pieceOf, tuneEnds, tunesNow, type LinkEnds, type Sounder } from './sound-plan.ts';
 import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
 const tunesList = [{ id: 'tune:a', moods: ['calm'] }, { id: 'tune:b', moods: ['calm'] }];
 const stand = 'stand', linkRow: LookRow = { do: 'sound', sound: 'tune', field: 'playing', at: { true: 700, false: 0 }, tune_from: 'tune', link: 'player', reach_mm: 24000 };
@@ -287,6 +287,14 @@ test('#6484: instruments whose players are at a link row\'s ends give way to it;
   assert.equal(givesWay('drums', ends, E), true);
   assert.equal(givesWay('harp', ends, E), false, 'its player is in no band');
   assert.equal(givesWay('piano', tuneEnds([stand], table, ensemble([])), ensemble([])), false, 'nobody has joined');
+});
+
+test('#8134: a band\'s players are heard by its entry\'s row: the page\'s scores by old activity names skip them, by entity id', () => {
+  const looks = (t: string) => ({ table: t === stand ? [linkRow] : [ownRow], state: {}, values: () => undefined, at: null });
+  const E: LinkEnds = { ...ensemble(['p1', 'p2']), sounders: () => [stand, 'piano', 'harp'], looks, entity: (b) => `v2_${b}` };
+  assert.deepEqual([...entryPlayers(E)].sort(), ['v2_p1', 'v2_p2']);
+  assert.deepEqual([...entryPlayers({ ...E, sounders: () => ['piano', 'harp'] })], [], 'an instrument played alone keeps the page\'s score');
+  assert.deepEqual([...entryPlayers(null)], [], 'no published world: every score plays');
 });
 
 test('#6484: a link row is heard at its ends, as loud as at the nearest; unknown ends leave it at its thing', () => {
