@@ -182,8 +182,8 @@ shared meal.
 is the authoring model, not the page; the real look is step 6. A kind in the family with no `looks.shape` shows a
 `waits` line; that is not a failure of yours.
 
-Do not prove the body family for a new humanoid form: `pnpm entry prove body` already fails on main, because the
-body's gesture forms (`wave`, `clap`, `cheer`, ...) have no cases, and yours joins them.
+A new humanoid form joins the body family: `pnpm entry prove body` passes on main (its cases are
+`packages/form-rules/cases/body.json` and `effects/body.json`), so add your form's cases there and prove it.
 
 ## 4. The quick checks
 

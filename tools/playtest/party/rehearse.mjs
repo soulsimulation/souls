@@ -54,6 +54,15 @@ export function completed(answer, label) {
   return answer;
 }
 
+/** `leave <id>` answers once the world has taken the leave: `left` is the activity, never before its receipt (a leave
+ *  the world has not answered yet is `pending`, `left: false`). */
+export function left(answer, id) {
+  assert.equal(answer.ok, true, `leave dance: ${answer.code ?? 'not accepted'}`);
+  assert.notEqual(answer.pending, true, 'leave dance: not taken yet');
+  assert.equal(answer.left, id, 'leave dance: the answer names the activity left');
+  return answer;
+}
+
 /** `together kinds` supplies the selected card and invited capacity, never an invented activity pin. */
 export function partyDance(catalog, invited) {
   assert.equal(catalog.ok, true, 'activity discovery must succeed');
@@ -65,12 +74,13 @@ export function partyDance(catalog, invited) {
   return dance;
 }
 
-/** `look` teaches the exact activity id through its ordinary leave command. `inspect` then teaches roles/members. */
+/** `look` teaches the exact activity id through its ordinary leave command (one `leave <id>` for every activity,
+ *  souls#6477). `inspect` then teaches roles/members. */
 export function partyActivityId(look, word) {
   assert.equal(look.ok, true, 'membership look must succeed');
   const lines = (look.in ?? []).filter((line) => line.includes(word));
   assert.equal(lines.length, 1, 'look must name exactly one selected dance');
-  const id = /(?:leave:|take it back:) together leave (\S+)$/.exec(lines[0])?.[1];
+  const id = /(?:to go:|take it back:) leave (\S+)$/.exec(lines[0])?.[1];
   assert(id, 'look must teach the activity id in its leave command');
   return id;
 }
@@ -83,7 +93,7 @@ export function partyMembers(answer, { id, word, bodies }) {
   assert(Array.isArray(answer.members), 'inspect must list public members and roles');
   assert.deepEqual(answer.members.map((m) => m.body).sort(), [...bodies].sort(), 'the dance must retain exactly the expected members');
   assert(answer.members.every((m) => typeof m.role === 'string' && m.role.length), 'each member must have a public role');
-  assert.equal(answer.leave, `together leave ${id}`, 'inspect must teach the real leave command');
+  assert.equal(answer.leave, `leave ${id}`, 'inspect must teach the real leave command');
   return answer;
 }
 
@@ -102,11 +112,14 @@ export async function performParty({ seats, jukebox, mode = 'jukebox', record = 
   const body = async (seat, form, ...args) => completed(await command(seat, 'act', form, ...args, '--wait'), form);
   const walk = (seat, target) => act(seat, 'walk', target);
   let activityId;
-  const leave = async (seat) => completed(await command(seat, 'together', 'leave', activityId), 'leave dance');
+  const leave = async (seat) => left(await command(seat, 'leave', activityId), activityId);
   async function spoken(speaker, listener, words, gesture) {
     const sent = await command(speaker, 'say', words, '--to', listener.body, '--gesture', gesture);
     assert.equal(sent.ok, true, 'the spoken greeting is admitted');
     assert(Number.isInteger(sent.sequence) && Number.isInteger(sent.to?.sequence), 'speech and gesture have separate real receipts');
+    // `say --to` addresses the listener by name ("Maple, Welcome! ..."); the answer's `said` is what the world was sent.
+    const said = sent.said;
+    assert(typeof said === 'string' && said.endsWith(words), 'the answer says the words that were said');
     for (const sequence of [sent.sequence, sent.to.sequence]) {
       for (const until = Date.now() + 15000;;) {
         const answer = await command(speaker, 'receipt', String(sequence));
@@ -118,14 +131,18 @@ export async function performParty({ seats, jukebox, mode = 'jukebox', record = 
     }
     for (const until = Date.now() + 15000;;) {
       const events = await command(listener, 'events');
-      if (events.events?.some((event) => event.kind === 'heard' && event.words === words)) break;
+      if (events.events?.some((event) => event.kind === 'heard' && event.words === said)) break;
       assert(Date.now() < until, 'the other Soul must actually hear the words'); await pause(100);
     }
   }
   const discovery = [];
   for (const seat of seats) {
     const help = await command(seat, 'help');
-    for (const op of ['look', 'inspect', 'together', 'say', 'events', 'receipt']) assert(help.commands?.includes(op), `help must list ${op}`);
+    for (const op of ['look', 'inspect', 'together', 'say', 'receipt']) assert(help.commands?.includes(op), `help must list ${op}`);
+    // `events` reads what arrived and takes nothing. The client answers it and its command table lists it, but `help`
+    // lists only the commands a page teaches (soul#170, souls#7215), so it is checked by its answer instead.
+    const arrived = await command(seat, 'events');
+    assert(arrived.ok === true && Array.isArray(arrived.events), 'events must answer with what arrived');
     const look = await command(seat, 'look');
     assert.equal(look.ok, true, 'arrival look must succeed');
     assert(!(look.in ?? []).length, 'the party needs every member free before any greeting or offer');
