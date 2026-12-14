@@ -872,7 +872,7 @@ not prove visible contact.
   the body's own kind (`eden:humanoid`) that takes no argument or only counts (`dance`, `clap`, `cheer`, `wave`, ...);
   one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
   state field of this entry and a value of it (`{"field": "playing", "is": true}`), and `on_beat: true` (optional)
-  starts the act on the world's beat. The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
+  starts the act on the world's beat (the dance floor's `dj` plays the deck with `play_music`, a band player's act, while `playing` is true, #8133). The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
   the role in its place (for `in: "here"`: the member, or what it sits in, within `within_mm` of the thing, or of what
   the thing stands on, in their one place, so a toast on a table counts the Souls round the table, #7241) and `while`
   holds, the world starts the act whenever the member does nothing else, ends it
@@ -1127,7 +1127,10 @@ chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop
 carries, is required on every sound row. It is driven by a `field` (`at` or `range` + `to` give the loudness in permille, 0 is
 silent, so the sound stops when the field says so) or by a named `event` (with `level`, permille; played once from the record).
 A `tune` row names a tune by id (`tune`) or a mood tag (`mood`, which picks one from `content/tunes/tunes.json` by hashing the
-thing's id). A thing that carries sound to another place names the `link`. The function answers with what is heard
+thing's id). The mood `dance` is the page's dance track instead (#8133): a kick on every beat of the world's, a clap on
+the second and fourth, the bass and a melody, heard while the row's field is true, as the dance floor and the dance hall
+say (`{"do": "sound", "sound": "tune", "mood": "dance", "field": "playing", ...}`); the page finds a floor by this row,
+never by its kind's tags or name. A thing that carries sound to another place names the `link`. The function answers with what is heard
 (`sounds` on the part, or on `@self` when the row has no part): which sound, loud how, reaching how far, and the microseconds
 since the state began. A tune is notes, `[midi, start step, steps long]` over steps of `step_us`, repeating; which notes sound in
 a window of world time is `tuneNotes`, a pure function of time, so every viewer, live or in replay, is at the same point of it.
