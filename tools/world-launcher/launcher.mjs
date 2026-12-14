@@ -146,6 +146,7 @@ import { MicroCache, launcherFlood, listenTimeoutMs, refusalBody, requestClass, 
 import { readLive, serveMetrics } from './metrics.mjs';   // lane L7
 import { readAlertProblems } from './telemetry/alerts.mjs';   // #2541
 import { defaultSiteLog, newEngineClock, soulPathId, withInlineConfig, withWorldClock, withWorldMeta } from './page-meta.mjs';
+import { soulNames } from './soul-names.mjs';
 import { addressKey, forwardedAddress } from './address-key.mjs';
 import { archiveWorld, archivedSlugs, audit, listArchive, readAudit, restoreWorld, tokenLabel } from './worldops.mjs';
 import { isUnlisted, publicWorlds } from './listing.mjs';
@@ -343,6 +344,26 @@ export async function openLauncher(cfg = {}) {
     const t = thumbView(w), image = t.thumbnail && (t.thumbnailSource === 'owner' || t.thumbnailSource === 'drawn')
       ? { url: `${publicOrigin}${t.thumbnail}`, ...(t.thumbnailSource === 'drawn' ? { width: 1280, height: 720 } : {}) } : null;
     return { name: w.name ?? slug, url: `${publicOrigin}${wp(slug)}/`, image, soul: soulPathId(rest) };
+  };
+  /** #8167: a shared Soul's card names it: the name its world publishes to every viewer, read from the world's public
+   *  stream as its page reads it (soul-names.mjs: within a fixed bound, kept a minute), else none ("A Soul in <world>").
+   *  Read where a viewer reads them: the stream and the replica's folder at the public origin (`soulNamesOrigin` names
+   *  another, a test's stand-in). Answers `meta` with `soulName` when one was read. */
+  const namesReader = soulNames({ waitMs: cfg.soulNameWaitMs ?? 1500, log: (s) => log(s) });
+  const withSoulName = async (w, meta) => {
+    if (!meta.soul || !cutover) return meta;
+    try {
+      const stream = cutover.v2Stream(w), replica = cutover.v2Fields(w)?.v2Replica, at = (cfg.soulNamesOrigin ?? publicOrigin).replace(/\/$/, '');
+      if (!stream || !replica) return meta;
+      const soulName = await namesReader.nameOf({ stream: new URL(stream, `${at}/`).href, replica: new URL('.', new URL(replica, `${at}/`)).href }, meta.soul);
+      return soulName ? { ...meta, soulName } : meta;
+    } catch { return meta; }
+  };
+  /** A world page (`html` of `meta`): at once, or on a Soul's path once its name is read or the bound has passed. */
+  const sendPage = (req, res, w, meta, render, head) => {
+    const send = (m) => { const body = Buffer.from(render(m)); res.writeHead(200, { ...head, 'content-length': String(body.length) }).end(req.method === 'HEAD' ? undefined : body); };
+    if (!meta.soul) return send(meta);
+    void withSoulName(w, meta).then(send, () => send(meta)).catch(() => { if (!res.headersSent) res.writeHead(500).end(); });
   };
   const marsWebDir = cfg.marsWebDir ?? (existsSync(join(root, '.lane/mars-web')) ? join(root, '.lane/mars-web') : undefined);
   const log = cfg.log ?? ((s) => console.log(`[launcher] ${s}`));
@@ -929,9 +950,9 @@ export async function openLauncher(cfg = {}) {
     if (!stream) return false;
     let html; try { html = readFileSync(join(webDir, 'index.html'), 'utf8'); } catch { return false; }
     // 27 Nov: with the world's clock, so its first frame has the world's light (the old world server wrote it too)
-    const body = Buffer.from(withWorldClock(withInlineConfig(withWorldMeta(html, pageMeta(w, w.slug, rest)), movedConfig(w)), newEngineClock()));
-    const head = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-length': String(body.length), 'x-souls-engine': 'new' };
-    res.writeHead(200, w.routeOnly ? { ...head, ...(isUnlisted(w) ? { 'x-robots-tag': NOINDEX } : {}) } : robotsOf(w.slug, head)).end(req.method === 'HEAD' ? undefined : body);
+    const config = movedConfig(w), head = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-souls-engine': 'new' };
+    sendPage(req, res, w, pageMeta(w, w.slug, rest), (meta) => withWorldClock(withInlineConfig(withWorldMeta(html, meta), config), newEngineClock()),
+      w.routeOnly ? { ...head, ...(isUnlisted(w) ? { 'x-robots-tag': NOINDEX } : {}) } : robotsOf(w.slug, head));
     return true;
   }
   /** 24 Nov: the page's polled old reads of a moved world whose old process sleeps (oldCold), in the shapes the old
@@ -1258,8 +1279,7 @@ export async function openLauncher(cfg = {}) {
     if (rest === '/manifest.webmanifest') return serveFile(res, join(webDir, 'manifest.webmanifest'), 'public, max-age=3600', req);
     if (filesOnly || !(rest === '/' || rest === '/index.html' || soulPathId(rest) || pageAsk(req, rest))) return false;
     let html; try { html = readFileSync(join(webDir, 'index.html'), 'utf8'); } catch { return false; }
-    const body = Buffer.from(withWorldMeta(html, pageMeta(w, slug, rest)));
-    res.writeHead(200, robotsOf(slug, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-length': String(body.length), ...head })).end(req.method === 'HEAD' ? undefined : body);
+    sendPage(req, res, w, pageMeta(w, slug, rest), (meta) => withWorldMeta(html, meta), robotsOf(slug, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', ...head }));
     return true;
   }
   // ---------- #2299: still worlds leave memory (unloadStill; the contract is #2241's GET /__sim/still)
