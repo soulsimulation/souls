@@ -2204,22 +2204,23 @@ impl Heavens {
         let tree = replica.tree();
         let root = tree.node(tree.root())?;
         let world = root.id();
-        let (cfg, first) = match daylight::Config::read(root.fields()) {
-            Some(c) => (c, false),
-            None => (new?, true),
-        };
+        // #8250: a real-time world whose node holds another calendar than its start configures takes the configured one
+        // (`daylight::settle`); its old sky timers are cleared by the first tick's writes, not fired.
+        let (cfg, first) = daylight::settle(daylight::Config::read(root.fields()), new)?;
         let names = [sky::T_LIGHT, sky::T_DAY, sky::T_WEATHER];
         let mut due = DueList::new();
         let mut timers = BTreeMap::new();
         let mut mint = Minter::new(SKY_TIMERS);
         for (id, t) in tree.timers() {
             if t.node == world && names.contains(&t.name.as_str()) {
-                let _ = due.set(Timer {
-                    node: world,
-                    id: *id,
-                    due: t.due,
-                    name: t.name.clone(),
-                });
+                if !first {
+                    let _ = due.set(Timer {
+                        node: world,
+                        id: *id,
+                        due: t.due,
+                        name: t.name.clone(),
+                    });
+                }
                 timers.insert(t.name.clone(), *id);
                 if id.scope() == SKY_TIMERS {
                     mint.past(id.counter());

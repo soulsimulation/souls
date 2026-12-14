@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { completed, partyTemplate, partyDanceArea, silentPartyTemplate, performParty } from './rehearse.mjs';
+import { completed, left, partyTemplate, partyDanceArea, silentPartyTemplate, performParty } from './rehearse.mjs';
 
 const receipt = () => ({ ok: true, phase: 'done', receipt: { answers: [{ answer: 'receipt' }] } });
 
 test('the party cannot count a pending or refused intent as a completed action', () => {
   assert.throws(() => completed({ ok: true, phase: 'started' }, 'dance'), /started/);
   assert.throws(() => completed({ ok: false, code: 'body-in-activity' }, 'dance'), /body-in-activity/);
+});
+
+test('a leave counts only once the world has taken it', () => {
+  assert.throws(() => left({ ok: true, left: false, pending: true, sequence: 9 }, 'a1'), /not taken yet/);
+  assert.throws(() => left({ ok: false, left: false, code: 'not-joined' }, 'a1'), /not-joined/);
+  assert.throws(() => left({ ok: true, left: 'other' }, 'a1'), /names the activity left/);
+  assert.equal(left({ ok: true, left: 'a1' }, 'a1').left, 'a1');
 });
 
 test('the scene uses the existing jukebox shape and places it outside the dance space', () => {
@@ -37,28 +44,30 @@ test('dance area uses the shipped geometry-free zone operation and encloses the 
 });
 
 // Independent public reply fixtures: these intentionally do not import the client catalogue/member builders.
-function publicParty({ busy = false, musicOn = false, endAllOnLeave = false, refuseAccept = false, leaveStuck = false, missingRole = false, capacity = 7 } = {}) {
+function publicParty({ busy = false, musicOn = false, endAllOnLeave = false, refuseAccept = false, leaveStuck = false, missingRole = false, capacity = 7, noEvents = false } = {}) {
   const calls = [], members = new Set(), activity = 'party-offer-id'; let offered = false, lastSpeech;
   const seats = Array.from({ length: 5 }, (_, index) => ({ label: String(index), body: `body-${index}`, cli: async (...words) => {
     calls.push([index, ...words]); const [op, sub] = words;
-    if (op === 'help') return { ok: true, commands: ['look', 'inspect', 'together', 'say', 'events', 'receipt'] };
+    // The released client's help lists the taught commands; `events` is answered but not listed (souls#7215).
+    if (op === 'help') return { ok: true, commands: ['look', 'inspect', 'together', 'say', 'receipt'] };
     if (op === 'together' && sub === 'kinds') return { ok: true, activities: [{ word: 'dance-together', card: 'A dance on one beat; offer and leave freely.', asks: capacity, near: 'any distance', where: 'anywhere' }] };
-    if (op === 'look') return { ok: true, in: busy && !offered ? ['you are in another activity (started)'] : members.has(index) ? [members.size === 1 && index === 0 ? `you offered dance-together and no one has accepted yet: wait for an answer, or take it back: together leave ${activity}` : `you are in dance-together with the group (started); leave: together leave ${activity}`] : [] };
-    if (op === 'say') { lastSpeech = sub; return { ok: true, sequence: 1, to: { sequence: 2 } }; }
+    if (op === 'look') return { ok: true, in: busy && !offered ? ['you are in another activity (started)'] : members.has(index) ? [members.size === 1 && index === 0 ? `you offered dance-together and no one has accepted yet: wait for an answer, or take it back: leave ${activity}` : `you are in dance-together with the group (started); to go: leave ${activity}`] : [] };
+    if (op === 'say') { lastSpeech = `${words[3]}, ${sub}`; return { ok: true, sequence: 1, said: lastSpeech, to: { sequence: 2 } }; }
     if (op === 'receipt') return { ok: true, receipt: { answers: [{ answer: 'receipt' }] } };
+    if (op === 'events' && noEvents) return { ok: false, code: 'unknown-op' };
     if (op === 'events') return { ok: true, events: [{ kind: 'heard', words: lastSpeech }, { kind: 'together', what: 'declined', touch: 'dance-together', activity: 'unrelated-old-offer' }, { kind: 'together', what: 'offered', touch: 'dance-together', from_id: 'body-0', offer: 'unrelated-old-offer' }, ...(offered ? [{ kind: 'together', what: 'offered', touch: 'dance-together', from_id: 'body-0', offer: activity }] : [])] };
     if (op === 'inspect' && sub === 'jukebox') return { ok: true, state: { on: musicOn ? 1 : 0 } };
-    if (op === 'inspect' && sub === activity) return { ok: true, id: activity, activity: 'dance-together', started: true, members: [...members].map((i) => ({ body: `body-${i}`, name: String(i), ...(missingRole ? {} : { role: i === 0 ? 'one' : 'other' }) })), leave: `together leave ${activity}` };
+    if (op === 'inspect' && sub === activity) return { ok: true, id: activity, activity: 'dance-together', started: true, members: [...members].map((i) => ({ body: `body-${i}`, name: String(i), ...(missingRole ? {} : { role: i === 0 ? 'one' : 'other' }) })), leave: `leave ${activity}` };
     if (op === 'together' && sub === 'offer') { offered = true; members.add(0); return receipt(); }
     if (op === 'together' && sub === 'accept') {
       assert.equal(words[2], activity, 'accept the actual invitation id');
       if (refuseAccept && index === 2) return { ok: false, phase: 'refused', code: 'offer-declined' };
       members.add(index); return receipt();
     }
-    if (op === 'together' && sub === 'leave') {
-      assert.equal(words[2], activity, 'leave the inspected activity id');
+    if (op === 'leave') {
+      assert.equal(words[1], activity, 'leave the inspected activity id');
       if (endAllOnLeave) members.clear(); else if (!(leaveStuck && index === 0)) members.delete(index);
-      return receipt();
+      return { ok: true, left: activity, word: 'dance-together', next: 'you are free: `look`' };
     }
     if (op === 'act') return receipt();
     throw new Error(`unexpected public party command ${op} ${sub}`);
@@ -79,10 +88,16 @@ test('public discovery, consent, roles, independent departure and final cleanup 
   assert(!fixture.calls.some((row) => row[2]?.startsWith('switch_')));
 });
 
+test('a client that does not answer events stops before any greeting', async () => {
+  const fixture = publicParty({ noEvents: true });
+  await assert.rejects(run(fixture), /events must answer/);
+  assert(!fixture.calls.some((row) => ['say', 'act'].includes(row[1])));
+});
+
 test('an early departure that ends everyone’s dance fails before a success report', async () => {
   const fixture = publicParty({ endAllOnLeave: true });
   await assert.rejects(run(fixture), /look must name exactly one selected dance/);
-  assert.equal(fixture.calls.filter((row) => row[1] === 'together' && row[2] === 'leave').length, 1);
+  assert.equal(fixture.calls.filter((row) => row[1] === 'leave').length, 1);
 });
 
 test('silent mode refuses a jukebox that is already on instead of claiming silence', async () => {
@@ -101,7 +116,7 @@ test('a declined acceptance stops before any unconsented guest or started-dance 
   const fixture = publicParty({ refuseAccept: true });
   await assert.rejects(run(fixture), /offer-declined/);
   assert(!fixture.calls.some((row) => row[0] === 3 && row[1] === 'together' && row[2] === 'accept'));
-  assert(!fixture.calls.some((row) => row[1] === 'together' && row[2] === 'leave'));
+  assert(!fixture.calls.some((row) => row[1] === 'leave'));
 });
 
 test('a served dance with too few invited places is rejected before actions', async () => {
@@ -136,7 +151,7 @@ test('page refusal to observe all dancers prevents choreography from silently co
   const fixture = publicParty();
   await assert.rejects(performParty({ seats: fixture.seats, mode: 'silent', jukebox: null, pause: async () => {},
     observe: async stage => { if (stage === 'dance-ready') throw Error('missing actual dancer'); } }), /missing actual dancer/);
-  assert(!fixture.calls.some(row => row[1] === 'together' && row[2] === 'leave'));
+  assert(!fixture.calls.some(row => row[1] === 'leave'));
 });
 
 test('jukebox mode cannot silently turn into an object-free party', async () => {

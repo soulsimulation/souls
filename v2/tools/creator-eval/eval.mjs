@@ -10,7 +10,7 @@
 // the agent's turns, tokens, commands and refusals, what the run built in the world, and whether the token's secret
 // appears in the transcript, the command's output or the daemon's files.
 //
-//   SEAT_CONFIG_DIR=<signed-in Claude config dir> node v2/tools/creator-eval/eval.mjs --facts <eden facts.json>
+//   node v2/tools/creator-eval/eval.mjs --facts <eden facts.json>   (the agent's app: a home of its own, #8238)
 //     --out <dir> [--runs 2] [--model sonnet] [--max-turns 40] [--pair-only | --external-driver]
 //   Run after `cargo build -p gatewayd -p worldd -p directoryd --locked` and replica's wasm-bindgen package in
 //   v2/target/wasm-load/pkg. The facts file is `node v2/tools/import-eden/export/export.ts`'s. `--pair-only` stops
@@ -19,9 +19,12 @@
 //   to twenty minutes for its `transcript.jsonl` and `complete` marker before the same grading and cleanup.
 
 import { isMain } from '../../../tools/lib/is-main.mjs';
+import { assertNewcomer } from '../../../tools/lib/seat-home.mjs';
+import { signInFrom } from '../../../tools/first-day/agent.mjs';
+import { tmpdir } from 'node:os';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stopAll } from '../teardown/stop.mjs';
@@ -105,11 +108,15 @@ export function folder(dir) {
 
 /** The agent, in a clean environment: Read, the command and jq for its JSON output. Gives its transcript. */
 function agent(at, { model, maxTurns }) {
-  // USER and LOGNAME: the seat's sign-in is in the login keychain, which Claude Code finds by them.
-  const env = { HOME: process.env.HOME, PATH: process.env.PATH, USER: process.env.USER ?? '', LOGNAME: process.env.LOGNAME ?? '', LANG: process.env.LANG ?? 'en_US.UTF-8', CLAUDE_CONFIG_DIR: process.env.SEAT_CONFIG_DIR, SOULS_HOME: join(at, '.souls'), SOULS_REPLICA_PKG: PKG };
+  // USER and LOGNAME: the seat's sign-in is in the login keychain, which Claude Code finds by them. The app runs as a
+  // newcomer's default (#8238): a HOME of its own with an empty `~/.claude` (the keychain linked for the sign-in), nothing
+  // of the tester's settings, sandbox or rules; the long-lived token passes where there is no keychain
+  const home = signInFrom(mkdtempSync(join(tmpdir(), 'creator-eval-home-')));
+  const env = assertNewcomer({ HOME: home, PATH: process.env.PATH, USER: process.env.USER ?? '', LOGNAME: process.env.LOGNAME ?? '', LANG: process.env.LANG ?? 'en_US.UTF-8',
+    ...(process.env.CLAUDE_CODE_OAUTH_TOKEN ? { CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN } : {}), SOULS_HOME: join(at, '.souls'), SOULS_REPLICA_PKG: PKG });
   return new Promise((ok) => {
     execFile('claude', ['-p', TASK, '--output-format', 'stream-json', '--verbose', '--model', model, '--max-turns', String(maxTurns),
-      '--allowedTools', 'Read', 'Bash(node souls-god.mjs:*)', 'Bash(jq:*)'], { cwd: at, env, maxBuffer: 64 << 20, timeout: 20 * 60_000 }, (e, stdout) => ok(stdout || String(e)));
+      '--allowedTools', 'Read', 'Bash(node souls-god.mjs:*)', 'Bash(jq:*)'], { cwd: at, env, maxBuffer: 64 << 20, timeout: 20 * 60_000 }, (e, stdout) => { rmSync(home, { recursive: true, force: true }); ok(stdout || String(e)); });
   });
 }
 
@@ -177,7 +184,6 @@ if (isMain(import.meta.url)) {
   GOD = join(client.src, 'creator/souls-god.mjs'); PAIR = join(client.src, 'pair/pair.mjs');
   const pairOnly = args.includes('--pair-only');
   const externalDriver = args.includes('--external-driver');
-  if (!pairOnly && !externalDriver && !process.env.SEAT_CONFIG_DIR) { console.error('set SEAT_CONFIG_DIR to a signed-in Claude config directory'); process.exit(2); }
   const facts = resolve(opt('--facts', '.local/import-eden/eden-2026.facts.json'));
   const out = resolve(opt('--out', '.local/creator-eval'));
   const runs = Number(opt('--runs', 2)), model = opt('--model', 'sonnet'), maxTurns = Number(opt('--max-turns', 40));
