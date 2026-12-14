@@ -59,6 +59,15 @@
    "audience": {
     "rule": "everyone"
    }
+  },
+  "member_raise_foot_mm": {
+   "n": 63,
+   "type": "int",
+   "unit": "mm",
+   "default": 60,
+   "audience": {
+    "rule": "everyone"
+   }
   }
  },
  "points": {

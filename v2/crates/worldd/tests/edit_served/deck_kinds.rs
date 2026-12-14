@@ -1272,3 +1272,6 @@ fn deck_a_carried_sheet_turned_across_a_decks_edge_is_refused_before_anything_mo
     );
     assert_eq!(feet(), before, "both carriers where they were");
 }
+
+#[path = "member_beam.rs"]
+mod member_beam;

@@ -7779,7 +7779,20 @@ impl Clock {
         for k in running {
             let (a, walker, walk) = (k.activity, k.walker, k.led.walk);
             let going = b.moving(k.front) == Some(walk);
+            let exact = !going
+                && e.member_follow_arrival(
+                    self.replica.tree(),
+                    &b.runner.controller,
+                    &mut b.town,
+                    &k,
+                    now,
+                );
+            let was_exact = matches!(
+                b.orders.follow_arrival(walker),
+                skills::close::FollowArrival::Exact { .. }
+            );
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
+                Some(_) if exact != was_exact => (true, !going),
                 // The walk that turns the crew has ended, wherever the front stood (a spot short of its goal, say):
                 // the turn is finished there, each place its turned one.
                 Some((_, made_for, true, _)) if made_for == walk && !going => (true, true),
@@ -7802,7 +7815,7 @@ impl Clock {
                     }
                     (true, false)
                 }
-                None => (false, false),
+                None => (false, exact),
             };
             if (!going && !finish)
                 || b.moving(walker).is_some()
@@ -7822,6 +7835,7 @@ impl Clock {
             self.next_intent += 1;
             // Finished where the front stands: from the load's heading now to the turned one, the front at its goal.
             let turn = match (finish, k.led.turn) {
+                _ if exact => None,
                 (true, Some((_, h))) => Some(([here.x, here.z], h)),
                 (_, turn) => turn,
             };
@@ -7863,7 +7877,7 @@ impl Clock {
                 body: None,
                 reflex: false,
             };
-            match crate::orders::accept(b, &order, walker, id, now) {
+            match crate::orders::accept_with_arrival(b, &order, walker, id, now, exact) {
                 Ok(()) => {
                     self.carry_follows.insert(
                         (a, walker),

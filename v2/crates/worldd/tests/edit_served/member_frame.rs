@@ -464,6 +464,9 @@ fn shipped_part_revisions_declare_public_station_distances() {
             assert_eq!(f.unit.as_ref().unwrap().as_str(), "mm");
         };
         check(62, "member_stand_mm", d);
+        if file == "rack_upright_12ft" {
+            check(63, "member_raise_foot_mm", 60);
+        }
         if file == "deck_beam" {
             check(64, "member_across_mm", 450);
         }

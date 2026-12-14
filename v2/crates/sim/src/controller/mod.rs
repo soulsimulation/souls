@@ -1778,6 +1778,13 @@ impl Controller {
         self.bodies.get(&body)?.glide.map(|(g, _)| g.by)
     }
 
+    /// Whether the current track still belongs to this activity. Completion and
+    /// replacement release ownership, including replacement by an ordinary world track.
+    pub fn on_activity_track(&self, body: Id, activity: Id) -> bool {
+        self.get(body)
+            .is_some_and(|s| s.track.is_some() && s.track_activity == Some(activity))
+    }
+
     /// The points left of the track `body` is carried along, if any (a step aside's guard, #6196).
     pub fn track_line(&self, body: Id) -> Option<&[Vec3]> {
         Some(&self.bodies.get(&body)?.track.as_ref()?.line)
