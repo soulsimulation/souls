@@ -671,7 +671,8 @@ fn next(fix: Option<&Value>) -> Option<String> {
         "put" => "put down what you hold".to_owned(),
         "take" => match (of("thing"), of("kind")) {
             (Some(t), _) => format!("pick_up {t}"),
-            (None, Some(k)) => format!("pick_up a {}", k.rsplit(':').next().unwrap_or(&k)),
+            // A kind by its exact id, with no article, as every refusal names one.
+            (None, Some(k)) => format!("pick_up {k}"),
             _ => "pick_up it".to_owned(),
         },
         "walk_to" => format!(
@@ -951,6 +952,14 @@ mod tests {
             &none,
         );
         assert_eq!(w, "no room: from 01:7, room 3");
+        // A kind named by its exact id: what is not held, and the take that would hold it.
+        let verdict = p(
+            r#"{"verdict": "no", "reason": "not_holding_kind", "need": 0, "detail": {"kind": "lib:letter"},
+              "fix": {"step": "take", "kind": "lib:letter"}}"#,
+        );
+        let need = p(r#"{"need": "hand", "holding": "lib:letter"}"#);
+        let w = words(Some(&need), "not_holding_kind", &verdict, &p("{}"), &none);
+        assert_eq!(w, "you hold no lib:letter; next: pick_up lib:letter");
         // What the act would make so already holds (R2's `already`, #8183): said so, with nothing to do.
         let need = p(r#"{"need": "state", "field": "locked", "is": true}"#);
         let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 0,
