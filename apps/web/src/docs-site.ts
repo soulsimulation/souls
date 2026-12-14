@@ -4,6 +4,8 @@
 // docs/pages.json (what the launcher's sitemap lists). No script, no dependency: the Markdown subset docs/site/WRITING.md
 // allows (## and ### headings, paragraphs, lists, fenced code, tables, block quotes, links, code, bold, italics).
 
+import { changelogMarkdown } from './changelog-page.ts';
+
 export type DocMeta = { title: string; description: string; audience: string; updated: string; sources: string[]; generated: boolean };
 export type DocPage = { file: string; url: string; meta: DocMeta; body: string; source: string; stub: boolean };
 
@@ -208,6 +210,7 @@ export function buildDocs({ files, read, template, changelog, base, origin }: { 
   out.set('llms.txt', llmsTxt(pages, opts));
   out.set('llms-full.txt', llmsFull(pages, opts));
   out.set('docs/pages.json', JSON.stringify({ pages: pages.filter((p) => !p.stub).map((p) => ({ url: p.url, title: p.meta.title, updated: p.meta.updated })) }, null, 1) + '\n');
-  out.set('changelog.md', changelog);
+  // #8288: the changelog's Markdown twins, /changelog's (changelog.md) and each month's archive page's (changelog/<YYYY-MM>.md)
+  for (const [file, text] of changelogMarkdown(changelog, base)) out.set(file, text);
   return { pages, out };
 }
