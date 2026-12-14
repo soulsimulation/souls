@@ -295,8 +295,9 @@ test person, and GitHub keeps only one more waiting: let each run end before the
 **What is public, what is not.** The run's log, summary and artifact are public. They show the
 Souls' names and the answers. The world's name and address are kept out of all three, and masked: strangers who know an
 unlisted world's address can walk their Souls into the set. (A new world is on the site's list for the few seconds
-before it is taken off.) A pairing code is a key while its
-request waits: whoever is signed in and holds a new Soul's code can approve that Soul as their own, and can decline any
+before it is taken off.) The creator's grant is an id that names its owner, not a key: pairing with it still needs
+that owner's approval. Older public reports of the first-day walk hold the test person's; it is sealed here all the
+same. A pairing code is a key while its request waits: whoever is signed in and holds a new Soul's code can approve that Soul as their own, and can decline any
 request. The job reads the codes from its event file and masks them before any step could print them. Hand codes, name
 and address to **C** privately and never write them in an issue. A card that is not exactly what was named (a creator or a new Soul,
 that name, that world, the test person's own grant) is refused, and then nothing in that run is approved. A request lives

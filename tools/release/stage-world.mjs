@@ -17,7 +17,7 @@
 // - A pairing code is a key while its request waits: any signed-in account that has a new Soul's code can approve it
 //   as its own, or decline any request. Codes come in PAIRS (the workflow masks them first) and are never printed.
 // - A creator grant names the test person in every world they make. It is not a token (a pairing with it still needs
-//   the test person's approval), but the directory tells it to its owner alone.
+//   the test person's approval), and older public walk reports hold it; no new line or file adds to them.
 // - The world is unlisted, and an address that strangers know lets them walk Souls into the set.
 // So the grant and the address leave only sealed to the operator's public key (RSA-OAEP), in stage.json, and every line
 // printed names only the Souls and the answer: "the sitting's world" is all it says of the world (`quiet` sees to it).
