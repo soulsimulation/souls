@@ -461,11 +461,15 @@ fn member_frame_restarts_after_the_lay_without_another_join() {
     let tick = world_tick(&y.w);
     y._s.child.kill().unwrap();
     y._s.child.wait().unwrap();
+    // What the restart starts from: the stopped world's log, with the frame laid.
+    let (mut copy, _) = served_copy(&y.w);
+    let stopped = logged(&y.w).len();
+    assert_eq!(place_in(copy.tree(), y.w.ground, stock), at);
     // A restarted test clock has already passed tick zero. As in the held-crew
     // restart control, exercise ordinary startup, with no new commands.
     y._s = restart_on_time(&y.w, tick);
     y._s.line("listening ", 120);
-    assert_eq!(where_is(&y.w, stock), at);
+    // The restarted world runs on from here (#8268): until it is stopped again, read only what stays true once it is.
     let start = Instant::now();
     while !phase(&y.w, stock, "souls:raised") {
         assert!(start.elapsed() < Duration::from_secs(60));
@@ -473,6 +477,18 @@ fn member_frame_restarts_after_the_lay_without_another_join() {
     }
     y._s.child.kill().unwrap();
     y._s.child.wait().unwrap();
+    // It found the frame where it was laid: the first move its log gives the frame is into its crew's hands.
+    let moved = logged(&y.w)[stopped..]
+        .iter()
+        .find_map(|part| {
+            copy.apply(part).unwrap();
+            let now = place_in(copy.tree(), y.w.ground, stock);
+            (now != at).then_some(now)
+        })
+        .expect("the frame is taken up");
+    let t = copy.tree();
+    let crew = t.node(t.handle(moved.0.unwrap()).unwrap()).unwrap();
+    assert!(crew.kind().as_str().starts_with("mars:carry_activity@"));
     assert_eq!(where_is(&y.w, stock).0, Some(site));
     let job = (parent, site, stock, y.slots["upright_a"]);
     check(&y, job, &[(0, 1), (1, 1)], &joints, 0, 0);
