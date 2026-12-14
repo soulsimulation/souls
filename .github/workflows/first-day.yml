@@ -114,11 +114,13 @@ jobs:
             if [ "${#v}" -ge 4 ]; then echo "::add-mask::$v"; fi
           done
       # A pairing code is a key while its request waits, and this log is public: read from the event's own file, never
-      # from an expression (a step's environment is printed before it runs), and masked before any step names them.
+      # from an expression (a step's environment is printed before it runs, and a debug log prints conditions too), and
+      # masked before any step names them. No pairs, nothing to mask.
       - name: Mask the pairing codes
-        if: github.event.inputs.pairs != ''
+        if: github.event_name == 'workflow_dispatch'
         run: |
           pairs="$(sed -nE 's/.*"pairs": *"([^"]*)".*/\1/p' "$GITHUB_EVENT_PATH")"
+          if [ -z "$pairs" ]; then exit 0; fi
           if ! grep -qE '^[^=,]+=[A-Za-z]{4}-?[A-Za-z]{4}(,[^=,]+=[A-Za-z]{4}-?[A-Za-z]{4})*$' <<< "$pairs"; then echo '::error::pairs is not <name>=<code>,<name>=<code>'; exit 1; fi
           echo "::add-mask::$pairs"
           tr ',' '\n' <<< "$pairs" | while IFS== read -r _ code; do echo "::add-mask::$code"; done

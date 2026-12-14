@@ -194,6 +194,8 @@ test('the workflow masks every pairing code, read from the event\'s file, before
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(r.stdout.trim().split('\n'), ['::add-mask::creator=BBBB-BBBB,Foreman=ccccdddd', '::add-mask::BBBB-BBBB', '::add-mask::ccccdddd']);
   }
+  assert.ok(!/^ +if:.*pairs/m.test(mask), 'its condition names none: a debug log prints conditions');
+  assert.deepEqual([run('', 2).status, run('', 2).stdout, run(undefined, 2).status], [0, '', 0], 'a run with no pairs goes on');
   for (const bad of ['creator=BBBB BBBB,Ada=CCCC-CCCC', 'BBBB-BBBB', 'Ada=BBBB-BBBB;Bo=CCCC-CCCC']) {
     const r = run(bad, 2);
     assert.equal(r.status, 1);

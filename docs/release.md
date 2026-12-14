@@ -289,7 +289,8 @@ test person, and GitHub keeps only one more waiting: let each run end before the
     `gh workflow run first-day.yml --ref main -f what=stage-archive -f world=rack-demo`
     About 2 to 6 minutes. `pending` in the summary: dispatch it again. **O** then deletes `.local/sitting` and the homes.
 
-**What is public, what is not.** The run's log, summary and artifact are public. A pairing code is a key while its
+**What is public, what is not.** The run's log, summary and artifact are public. They show the
+world's address and the Souls' names, so whoever reads the run can open the world. A pairing code is a key while its
 request waits: whoever is signed in and holds a new Soul's code can approve that Soul as their own, and can decline any
 request. The job reads the codes from its event file and masks them before any step could print them; hand them to
 **C** privately and never write them in an issue. A card that is not exactly what was named (a creator or a new Soul,
