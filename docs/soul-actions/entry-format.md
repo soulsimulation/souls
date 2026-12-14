@@ -872,7 +872,7 @@ not prove visible contact.
   the body's own kind (`eden:humanoid`) that takes no argument or only counts (`dance`, `clap`, `cheer`, `wave`, ...);
   one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
   state field of this entry and a value of it (`{"field": "playing", "is": true}`), and `on_beat: true` (optional)
-  starts the act on the world's beat (the dance floor's `dj` plays the deck, its move `dj`, while `playing` is true, #8133). The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
+  starts the act on the world's beat (the dance floor's `dj` plays the deck with `play_music`, a band player's act, while `playing` is true, #8133). The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
   the role in its place (for `in: "here"`: the member, or what it sits in, within `within_mm` of the thing, or of what
   the thing stands on, in their one place, so a toast on a table counts the Souls round the table, #7241) and `while`
   holds, the world starts the act whenever the member does nothing else, ends it

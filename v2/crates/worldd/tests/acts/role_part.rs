@@ -1453,7 +1453,7 @@ fn way_shut(tag: &str, hall: bool) {
 }
 
 /// #8133 A1: a dance party on Eden's dance floor, a DJ and six dancers, each a Soul that sends one form. The DJ plays
-/// the deck and holds its place there; the world then runs its part (the walker's `dj`, on the beat) while `playing`
+/// the deck and holds its place there; the world then runs its part (the walker's `play_music`, on the beat) while `playing`
 /// is true, and each dancer's (`dance`, on the beat). Each part's act begins on a tick that crosses a whole beat of the
 /// world's (120 a minute from world time 0), so at one world time the DJ and the six are all in their parts, each begun
 /// on the same beat grid. The dancers join one after another, so they begin on different beats of it.

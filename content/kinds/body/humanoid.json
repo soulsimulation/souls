@@ -302,33 +302,6 @@
       ],
       "effects": []
     },
-    "dj": {
-      "who": "anyone",
-      "starts": "act",
-      "takes": {
-        "for": {
-          "type": "count"
-        }
-      },
-      "needs": [
-        {
-          "need": "state",
-          "field": "posture",
-          "is": "stand"
-        }
-      ],
-      "steps": [
-        {
-          "step": "move",
-          "move": "dj",
-          "for_s": {
-            "arg": "for",
-            "default": 3600
-          }
-        }
-      ],
-      "effects": []
-    },
     "slump": {
       "who": "anyone",
       "starts": "act",

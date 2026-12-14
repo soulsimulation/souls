@@ -78,8 +78,8 @@ test('#5383: the card game has the same shape: a required dealer at the deck in 
 
 test('#5430: the dance floor: a required DJ at the deck in the thing, dancers who stand on the floor\'s own spots, one form in and one out each', () => {
   const e = entryOf(CASES.dance);
-  // #8133: the DJ's part, its own `dj` on the beat while the music plays, as the dancers' is their dance
-  assert.deepEqual(e.roles.dj, { need: 'required', leads: ['dancer'], part: { act: 'dj', while: { field: 'playing', is: true }, on_beat: true }, places: { in: 'this', slots: ['at_the_deck'] } });
+  // #8133: the DJ's part, `play_music` on the beat (a band player's, #8134) while the music plays, as the dancers' is their dance
+  assert.deepEqual(e.roles.dj, { need: 'required', leads: ['dancer'], part: { act: 'play_music', while: { field: 'playing', is: true }, on_beat: true }, places: { in: 'this', slots: ['at_the_deck'] } });
   // #5883: one standing slot of 120 places on the floor (E16, a grid apart_mm apart inside its fits_mm), all facing
   // the deck; the kind's budget of 64 points and slots no longer limits the dancers.
   assert.deepEqual(e.roles.dancer.places.slots, ['on_the_floor']);
