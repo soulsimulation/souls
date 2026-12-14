@@ -115,7 +115,7 @@ export function servedRun({ log = () => {}, quitMs = 30_000, shared = false } = 
   const stop = () => (stopped ??= end());
   const interrupted = (s) => {
     if (shared && process.listenerCount(s) > 1) return;  // the runner's own handler ends the process; its exit ends the clients
-    log(`${s}: stopping`); stop().finally(() => process.exit(EXITS[s]));
+    log(`${s}: stopping`); stop().then(stopInterrupted).finally(() => process.exit(EXITS[s]));
   };
   for (const s of Object.keys(EXITS)) process.on(s, interrupted);
   const home = (dir, quit) => { homes.set(dir, quit); };
@@ -131,6 +131,22 @@ export function servedRun({ log = () => {}, quitMs = 30_000, shared = false } = 
       };
     },
   };
+}
+
+const onInterrupt = new Set();
+/** Something a runner started that outlives its process unless stopped, as a world's process group does (#8262): when
+ *  a served run ends the process on a signal, the runner's own `finally` never runs, so `stop` is run then, after the
+ *  run's clients have ended. A run that ends any other way leaves it to the runner (which may keep it).
+ *  → off(): once the runner has stopped it itself */
+export function stopsOnInterrupt(stop) {
+  const entry = { stop };
+  onInterrupt.add(entry);
+  return () => { onInterrupt.delete(entry); };
+}
+async function stopInterrupted() {
+  const all = [...onInterrupt].reverse();
+  onInterrupt.clear();
+  await within(Promise.allSettled(all.map(({ stop }) => Promise.resolve().then(stop))), 30_000);
 }
 
 let theShared = null;
