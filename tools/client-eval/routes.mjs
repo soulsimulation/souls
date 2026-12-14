@@ -55,12 +55,14 @@ export function nearOf(look) {
   return m;
 }
 
-/** The step a distance is printed to: a decimal (`0.7`) is to the tenth, a whole number (`21`) to the metre. */
-const stepOf = (m) => (Number.isInteger(Number(m)) ? 1 : 0.1);
+/** The step each route prints a distance to: `find`'s `metres` to the whole metre; `look`'s `souls_near` to the tenth
+ *  under 10 m ("2 m" is 2.0, a tenth) and to the metre from 10 m. */
+export const FIND_STEP = () => 1;
+export const lookStep = (m) => (Number(m) < 10 ? 0.1 : 1);
 /** Two printed distances agree when they differ by no more than their rounding: half of each one's step (and 5 cm
- *  for the motion of a body standing still). `0.7` against `1` passes (0.3 within 0.55); `0.7` against `1.3` does not
- *  (0.6 against 0.15); `21` against `23` does not (2 against 1.05). */
-export const sameMetres = (a, b) => Math.abs(a - b) <= (stepOf(a) + stepOf(b)) / 2 + 0.05;
+ *  for the motion of a body standing still). find `1` against look `0.7` passes (0.3 within 0.55); look `0.7`
+ *  against look `1.3` does not (0.6 against 0.15); look `2` against look `2.3` does not (a tenth each: 0.15). */
+export const sameMetres = (a, b, stepA = lookStep, stepB = lookStep) => Math.abs(a - b) <= (stepA(a) + stepB(b)) / 2 + 0.05;
 /** The Soul's own body among `find`'s rows: kind `souls:body`, its exact name. */
 export const bodyRow = (found, name) => (found?.found ?? []).find((r) => r?.kind === 'souls:body' && r.name === name) ?? null;
 
@@ -121,26 +123,35 @@ export function compare(name, r) {
     push('seat', 'own~inspect', id === ownSeat ? name : null, inspectOccupants(a).includes(name) ? name : null, { on: id });
   }
   const ownHeld = Array.isArray(r.own.holding) ? r.own.holding : [];
-  const rowNames = [];
+  const rowNames = [], retitled = [];
   for (const h of ownHeld) {
     const a = r.inspected?.[h.id];
     if (failed(a)) { push('read', 'inspect', h.id, failed(a), { agree: false, on: h.id }); continue; }
     rowNames.push(a.name);
     push('holding', 'own~inspect', row.id, a.parent ?? null, { on: h.id });
-    push('name', 'own~inspect', h.name ?? null, a.name ?? null, { on: h.id, known: a.parent === row.id ? '#8198' : null });
+    // #8198: the holder's `look` names it by its title. Inspect gives no title; the world's words `look` quotes do
+    // (`quoted.title`), so only a name that is that title is the filed difference
+    const titled = h.name != null && h.name === h.quoted?.title && h.name !== a.name;
+    push('name', 'own~inspect', h.name ?? null, a.name ?? null, { on: h.id, known: titled && a.parent === row.id ? '#8198' : null });
+    if (titled) retitled.push(a.name); else retitled.push(h.name);
   }
-  // find names held things by their row names: when inspect's row names agree with find, only the title differs (#8198)
-  push('holding', 'own~find', sorted(ownHeld.map((h) => h.name)), says.holding, { known: same(sorted(rowNames), says.holding) ? '#8198' : null });
+  // find names held things by their row names: with each titled one put back to its row name, `look` agrees with find
+  push('holding', 'own~find', sorted(ownHeld.map((h) => h.name)), says.holding,
+    { known: rowNames.length === ownHeld.length && retitled.some((n, i) => n !== ownHeld[i].name) && same(sorted(retitled), says.holding) ? '#8198' : null });
   // `look` gives the room and the named place by outline; `find` the first three that hold the body (a seat, a room,
   // a building). Indoors the room is compared; outdoors the named place. (Indoors `look`'s place is the outdoor area
   // the building stands in, deeper than `find`'s three: no second route states it.)
   const ins = String(row.in ?? '').split(/,\s*/);
-  // #8203: a body standing on a floor is `in` its building by `find`, never the room `look` puts it in
-  const building = String(r.own.room?.in ?? '').split(/,\s*/).some((n) => n && ins.includes(n));
+  // #8203: a body standing on a floor is `in` its building by `find`, never the room `look` puts it in. Filed only
+  // when every name `find` gives is the seat or one of the room's own ancestors (what `look` says the room is in, and
+  // its named place and what that is in): a different room is not it.
+  const names = (v) => String(v ?? '').split(/,\s*/).filter(Boolean);
+  const above = new Set([...names(r.own.room?.in), r.own.place?.name, ...names(r.own.place?.in), r.own.seat?.name].filter(Boolean));
+  const building = ins.filter(Boolean).length > 0 && ins.filter(Boolean).every((n) => above.has(n));
   if (indoors(r.own)) push('room', 'own~find', r.own.room.name, ins.includes(r.own.room.name) ? r.own.room.name : row.in ?? null, { known: building ? '#8203' : null });
   else if (r.own.place?.name) push('place', 'own~find', r.own.place.name, ins.includes(r.own.place.name) ? r.own.place.name : row.in ?? null);
   const looked = nearOf(r.obs).get(name);
-  if (looked != null && row.metres != null) push('metres', 'find~look', Number(row.metres), looked, { agree: sameMetres(Number(row.metres), looked) });
+  if (looked != null && row.metres != null) push('metres', 'find~look', Number(row.metres), looked, { agree: sameMetres(Number(row.metres), looked, FIND_STEP, lookStep) });
   const back = nearOf(r.own).get(r.observer);
   if (looked != null && back != null) push('between', 'look~own', looked, back, { agree: sameMetres(looked, back) });
   return out;
