@@ -553,13 +553,24 @@ impl Cx<'_> {
         Ok((*n, v))
     }
 
-    /// Field `field`'s limit on `node`'s kind, refused `field-unknown` when the kind has no such amount field.
+    /// Field `field`'s limit on `node`'s kind, refused `field-unknown` when the kind has no such amount field: the
+    /// words name the entry or kind it was looked for in (#8267), as a field number alone tells an agent nothing.
     fn limit(&self, node: Id, field: u64) -> R<&Limit> {
         self.fields(node)
             .and_then(|fs| fs.get(&field))
-            .ok_or_else(|| Refusal {
-                name: "field-unknown",
-                detail: format!("field {field} of {}", show(node)),
+            .ok_or_else(|| {
+                let of = match self.view.field(node, F_ENTRY) {
+                    Some(Value::Text(e)) => Some(e.as_str().to_owned()),
+                    _ => self.view.kind(node).map(|k| plain(k.as_str()).to_owned()),
+                };
+                let of = of.map_or_else(|| "no kind".to_owned(), |k| format!("a {k}"));
+                Refusal {
+                    name: "field-unknown",
+                    detail: format!(
+                        "count {field} of {}: {of} has no count of that number loaded",
+                        show(node)
+                    ),
+                }
             })
     }
 

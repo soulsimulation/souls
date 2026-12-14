@@ -83,6 +83,10 @@ const PLANTER: &str = "test:planter";
 const MARS_CAN: &str = "mars:can";
 const MARS_SINK: &str = "mars:sink";
 const KETTLE: &str = "test:kettle";
+/// #8267: a meadow as a world's map places it, a kind of its own that borrows Eden's wildflowers entry (field 27), and
+/// the flower its pick makes.
+const MEADOW: &str = "mars:meadow";
+const CUT_FLOWER: &str = "eden:cut_flower";
 /// #7192: a seat of two places that two forms take, as Eden's sofa's `sit` and `flop` do.
 const SOFA: &str = "test:sofa";
 
@@ -109,6 +113,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         MARS_SINK,
         KETTLE,
         SOFA,
+        MEADOW,
+        CUT_FLOWER,
     ]
     .iter()
     .enumerate()
@@ -222,6 +228,9 @@ fn mars_sink() -> Id {
 }
 fn kettle() -> Id {
     id(33)
+}
+fn meadow() -> Id {
+    id(34)
 }
 /// A created thing whose map row borrows `entry` (field 27, as a world's map names it), with `more` fields.
 fn borrowing((parent, change): (Id, Change), entry: &str, more: &[(u64, Value)]) -> (Id, Change) {
@@ -558,6 +567,14 @@ fn entries() -> Json {
         (WHEEL.into(), wheel_entry()),
         (BAR.into(), bar_entry()),
         (SOFA.into(), sofa_entry()),
+        (
+            "eden:wildflowers".into(),
+            parse(include_str!("../../../../content/kinds/plants/wildflowers.json")).unwrap(),
+        ),
+        (
+            CUT_FLOWER.into(),
+            parse(include_str!("../../../../content/kinds/containers/cut_flower.json")).unwrap(),
+        ),
     ])
 }
 
@@ -649,6 +666,12 @@ fn built() -> Vec<(Id, Change)> {
             KETTLE,
             g,
             Vec3::new(at1().x + 2_500_000, 0, at1().z - 500_000),
+        ),
+        // #8267, 50 m south of the first walker, its blooms its entry's default.
+        borrowing(
+            create(meadow(), MEADOW, g, south(50_000_000)),
+            "eden:wildflowers",
+            &[],
         ),
     ]
     .into_iter()
@@ -2026,6 +2049,37 @@ fn i6980_a_move_toward_a_thing_argument_walks_to_that_argument() {
         gap(after, at(&r, planter())) > gap(before, at(&r, planter())),
         "not walked toward the planter"
     );
+    run.stop();
+}
+
+/// #8267 (found by #8187): a meadow whose map row borrows Eden's wildflowers entry is picked: the pick is done, a cut
+/// flower is in the hand and its `blooms` falls by one, from its default of 8 to 7. Before, the entry, which has an
+/// area to sit or lie in, was left out of the kinds the forms read their counts from, and the pick's fall of `blooms`
+/// was refused `field-unknown: field 28`.
+#[test]
+fn i8267_a_meadow_borrowing_the_wildflowers_entry_is_picked() {
+    let (run, mut a, _) = serve("i8267");
+    let blooms = |r: &Replica| {
+        let t = r.tree();
+        t.handle(meadow())
+            .and_then(|h| t.node(h))
+            .and_then(|n| n.fields().get(&28).cloned())
+    };
+    assert_eq!(blooms(&run.replay()), None, "its default, never written");
+    let picked = a.act("eden:pick", Some(meadow()), BTreeMap::new());
+    println!("#8267 the pick: {picked:?} {:?}", a.detail());
+    picked.expect("the pick is done");
+    let r = run.replay();
+    assert_eq!(blooms(&r), Some(Value::Uint(7)), "one bloom fewer");
+    let t = r.tree();
+    let hand = t.handle(w1()).expect("the walker");
+    let held = t
+        .children(hand)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|&h| t.node(h))
+        .any(|n| n.kind().as_str() == fullname(CUT_FLOWER));
+    assert!(held, "a cut flower in hand");
     run.stop();
 }
 
