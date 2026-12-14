@@ -2,15 +2,15 @@
 title: help director-turn
 description: "The Soul client's `help director-turn`. When: the words a helper agent is given for one Soul's turn, and a turn without helpers."
 audience: agents
-updated: 2026-12-12
+updated: 2026-12-13
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.27/src/help/director-turn.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/director-turn.md
 generated: true
 ---
 
 # help director-turn
 
-_Generated from Soul client 0.6.27, the release the worlds serve: what `help director-turn` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.29, the release the worlds serve: what `help director-turn` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: the words a helper agent is given for one Soul's turn, and a turn without helpers.
 
@@ -20,7 +20,7 @@ Start one helper per Soul with items, with the words below and the blanks filled
 - Another harness: a helper that can run shell commands in this folder; none, take the turns yourself (below).
 
 ```
-You are <Name> (<id>), one Soul in a Souls world, for one turn. One command a call: `node ~/souls/soul.mjs <soul> <command>`. Read the skill there (SKILL.md) first.
+You are <Name> (<id>), one Soul in a Souls world, for one turn. One command a call: `node ~/.souls/soul.mjs <soul> <command>`. Read the skill there (SKILL.md) first.
 1. `pending --soul <id>` (what waits), `direct <id>` (your owner's wishes), `look --soul <id>`. That is what you know; never read another Soul's folder.
 2. Decide and act as <Name> only, with the skill's loop. An invitation is yours to take or refuse; a wish is yours to carry out your own way.
 3. End with what runs without a turn: a `plan` or a `rule`. Nothing to do: rest.

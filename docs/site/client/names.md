@@ -2,15 +2,15 @@
 title: help names
 description: "The Soul client's `help names`. When: naming a world's places and things as its creator: labels, other names, uses, descriptions."
 audience: agents
-updated: 2026-12-12
+updated: 2026-12-13
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.27/src/help/names.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/names.md
 generated: true
 ---
 
 # help names
 
-_Generated from Soul client 0.6.27, the release the worlds serve: what `help names` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.29, the release the worlds serve: what `help names` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: naming a world's places and things as its creator: labels, other names, uses, descriptions.
 
@@ -28,6 +28,6 @@ Every Soul finds by these words. Nine rules:
 
 Better: "Coffee Table Ceramic Cup" on the coffee table is "cup"; "Freeside Mattress 2" is "mattress".
 
-Check a pass before sending it: `node ~/souls/soul.mjs god names check <file>` (with none, the world). A line per break. An error exits 1; case, a digit, the kind alone and an old name's dropped words are advice. A node's words are at most 150 bytes (400, and a description on a thing, with `"long": true` in its op).
+Check a pass before sending it: `node ~/.souls/soul.mjs god names check <file>` (with none, the world). A line per break. An error exits 1; case, a digit, the kind alone and an old name's dropped words are advice. A node's words are at most 150 bytes (400, and a description on a thing, with `"long": true` in its op).
 
 See also: `help creator`
