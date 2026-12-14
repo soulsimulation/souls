@@ -195,6 +195,7 @@
       "pr": "#2033"
     },
     {"step": "V4-web", "from": "actual retained wall artwork has a tightly fitted ordinary camera inside the real hall", "removed": true,"reason": "Compiled its fixture with the old server's GodMode, deleted with apps/server (#2839)", "pr": "#7133"},
+    {"step": "V4-web", "from": "#8060: God Mode opened while the stream catches up stays open; a build after the world as found still closes it", "to": "#8060: God Mode opened while the stream catches up stays open; a build after the world as found is flown to", "reason": "Intended change (#8254): a fresh build flies the camera and never closes God Mode; same test, now also asserting it stays open", "pr": "#8266"},
     {"step": "V4-web", "from": "actual nested roof-cover fixture permits only classified roof removal from a close interior probe", "removed": true,"reason": "Compiled its fixture with the old server's GodMode, deleted with apps/server (#2839)", "pr": "#7133"},
     {"step": "V3-harness", "from": "walk: merged shards count per place and in total", "removed": true, "reason": "walk-compare.test.mjs tested tools/test-harness/walk/walk.mjs, which #7811 deleted when the walk gate moved to the new engine; the file failed to load since", "pr": "#7133"},
     {"step": "V3-harness", "from": "walk: the same findings pass; fewer pass and are reported as better", "removed": true, "reason": "walk-compare.test.mjs tested tools/test-harness/walk/walk.mjs, which #7811 deleted when the walk gate moved to the new engine; the file failed to load since", "pr": "#7133"},
