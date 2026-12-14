@@ -23,7 +23,8 @@ export function effectRefusals(kinds: Record<string, Entry> = loadKinds()): stri
       const seen = { ...state, nodes: c.world_timers ? timers.on(state.nodes) : state.nodes, actor: step.actor ?? state.actor, now_us: now };
       const asker = { sees: 'all' as const };
       const verdict = decide({ kinds, act: step.act, state: seen, asker });
-      if (verdict.verdict !== 'yes') cases.push({ name: `${file.slice(CASES.length + 1)}: ${c.name}: step ${k}`, act: step.act, state: seen, asker, expect: verdict });
+      // a copy: the pending timers it holds are the runner's, cleared as later steps fire them
+      if (verdict.verdict !== 'yes') cases.push({ name: `${file.slice(CASES.length + 1)}: ${c.name}: step ${k}`, act: step.act, state: structuredClone(seen), asker, expect: verdict });
       const result = effects({ kinds, act: step.act, state: seen, receipt: step.receipt, draw: step.draw });
       const once = apply(state, result);
       if (!once.ok || result.verdict !== 'yes') return;
