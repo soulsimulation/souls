@@ -143,3 +143,19 @@ test('#6375: a timer form whose only "arming" is a need on a timed field\'s cros
   const armedByAForm = structuredClone(e); Object.values(armedByAForm.forms).find(f => f.starts === 'act').effects.push({change: 'timer', form: 'lapse', after_us: 3600000000, event: 'lapse_armed'});
   assert.deepEqual(C.checkText(JSON.stringify(armedByAForm)).findings, []);
 });
+
+test('#8186: a form for its holder on a kind that offers no way to hold it is refused way-out; a take, or a drive seat, is a way', () => {
+  // the kettle with its take gone: its fill and pour are for whoever holds it, and nothing it offers puts it in a hand
+  const e = JSON.parse(mk(0, 'unheld', x => { delete x.forms.take; }));
+  const found = C.checkText(JSON.stringify(e)).findings;
+  assert.deepEqual(found.map(f => [f.rule, f.path]), [['way-out', 'forms.fill.who'], ['way-out', 'forms.pour.who']], JSON.stringify(found));
+  assert.match(found[0].fix, /take/);
+  assert.deepEqual(C.checkText(JSON.stringify(ex(0))).findings, [], 'with its take, the kettle passes');
+  // not the kettle: a vehicle's holder is whoever sits in its drive seat, a slot that admits a body
+  const boat = JSON.parse(mk(0, 'boat', x => {
+    delete x.forms.take; delete x.forms.pour; x.forms.fill.needs = x.forms.fill.needs.filter(n => n.need !== 'held_by_actor');
+    x.slots = {...x.slots, stern: {admits: 'body', posture: 'sit', most: 1, at_mm: [0, 500, 0]}};
+    x.vehicle = {drive: 'stern', steer: 'fill', speed_mm_s: 1000, ground: 'deep_water'};
+  }));
+  assert.deepEqual(C.checkText(JSON.stringify(boat)).findings.filter(f => f.rule === 'way-out'), [], 'a drive seat a body can take');
+});
