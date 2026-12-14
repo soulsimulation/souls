@@ -174,6 +174,10 @@ fn logged(w: &Seeded) -> Vec<Vec<u8>> {
             }
             let mut p = replica::effects::Part::read(&r).unwrap();
             p.rest.remove(&answers::BODIES);
+            // The clock writes the answers of every part, none or some.
+            if p.rest.get(&answers::ANSWERED) == Some(&Value::Array(Vec::new())) {
+                p.rest.remove(&answers::ANSWERED);
+            }
             (!p.effects.is_empty()
                 || p.rest
                     .keys()
@@ -284,10 +288,7 @@ async fn a_check_only_edit_is_refused_as_the_edit_is_and_writes_nothing() {
     assert_eq!(before.tree().to_state(), after.tree().to_state());
     assert_eq!(log, logged(&c.w), "a Soul's check logs nothing");
     // A check that carries words is refused by name: the text store would keep them.
-    let words = Value::Map(BTreeMap::from([(
-        23,
-        Value::Text(Name::new("hello").unwrap()),
-    )]));
+    let words = Value::Map(BTreeMap::from([(23, Value::Bytes(b"hello".to_vec()))]));
     let said = c.crate_at(-44, 46, BTreeMap::from([(200, words)]));
     let got = c.send(vec![said], true).await;
     refused_as(&got, "edit.check-has-words", "a check with words");
