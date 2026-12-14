@@ -220,7 +220,7 @@ pub struct Structure {
     braces: BTreeMap<String, BTreeMap<String, (String, i64)>>,
     joints: BTreeSet<String>,
     /// (a kind, a kind its joining links name): parts of the first are held up by parts of the second.
-    on: BTreeSet<(u16, u16)>,
+    on: BTreeMap<(u16, u16), BTreeSet<String>>,
     /// Each joining kind's connectors: (its connector's kind, the kind it mates), by plain kind name.
     connectors: BTreeMap<String, BTreeSet<(String, String)>>,
     /// The kinds a standing part admits among its children, by plain name: its crews (B19's holders, 0.135 A2).
@@ -356,8 +356,9 @@ impl Structure {
                 };
                 // A link's type in the tree is a name: the declaring kind's namespace and the link's own name.
                 let ns = plain(k.name.as_str()).split(':').next().unwrap_or("");
-                s.joints.insert(format!("{ns}:{}", l.name.as_str()));
-                s.on.insert((me, other));
+                let ty = format!("{ns}:{}", l.name.as_str());
+                s.joints.insert(ty.clone());
+                s.on.entry((me, other)).or_default().insert(ty);
                 let e = below
                     .entry(me)
                     .or_insert_with(|| (BTreeSet::new(), 0, crew(k.name.as_str()).unwrap_or(1)));
@@ -373,7 +374,7 @@ impl Structure {
             let Some(me) = number(name).filter(|me| !below.contains_key(me)) else {
                 continue;
             };
-            if !s.on.iter().any(|(_, o)| *o == me) {
+            if !s.on.keys().any(|(_, o)| *o == me) {
                 continue;
             }
             tiers.insert(me, 0);
@@ -809,7 +810,7 @@ impl Structure {
     /// not, so a joint between those two holds nothing up.
     pub fn rests_on(&self, kind: &str, under: &str) -> bool {
         match (self.roles.get(plain(kind)), self.roles.get(plain(under))) {
-            (Some(a), Some(b)) => self.on.contains(&(a.kind, b.kind)),
+            (Some(a), Some(b)) => self.on.contains_key(&(a.kind, b.kind)),
             _ => false,
         }
     }
@@ -853,7 +854,7 @@ impl Structure {
             let others = plan.joined(place);
             for (i, other) in others.iter().filter_map(|o| part_at.get(o)).enumerate() {
                 if let (Some(pair), Some(link)) =
-                    (a.joint(&self.on, part, *other), unminted(1 + i as u64))
+                    (a.joint(self, part, *other, None), unminted(1 + i as u64))
                 {
                     a.joints.insert(link, pair);
                 }
@@ -968,9 +969,36 @@ impl Structure {
         )
     }
 
-    /// The joints' link type, when the kinds declare one (a running world's seating makes its joints of it).
-    pub fn joint_type(&self) -> Option<&str> {
-        self.joints.iter().next().map(String::as_str)
+    /// An explicitly named joint must be declared for this pair.
+    pub fn declares(&self, a: &str, b: &str, ty: &str) -> bool {
+        let (Some(a), Some(b)) = (self.roles.get(plain(a)), self.roles.get(plain(b))) else {
+            return false;
+        };
+        [(a.kind, b.kind), (b.kind, a.kind)]
+            .iter()
+            .any(|p| self.on.get(p).is_some_and(|types| types.contains(ty)))
+    }
+
+    /// A type name can occur on other links. Only take apart an actual joint.
+    pub fn joint_link(&self, tree: &Tree, link: Id) -> bool {
+        let Some((ty, ends, ..)) = tree.link(link) else {
+            return false;
+        };
+        let [Some(a), Some(b)] = ends.map(|id| tree.handle(id).and_then(|h| tree.node(h))) else {
+            return false;
+        };
+        self.declares(a.kind().as_str(), b.kind().as_str(), ty.as_str())
+    }
+
+    /// Only a declaration linking this pair can supply its joint, in either placement order.
+    pub fn joint_type(&self, a: &str, b: &str) -> Option<&str> {
+        let a = self.roles.get(plain(a))?.kind;
+        let b = self.roles.get(plain(b))?.kind;
+        self.on
+            .get(&(a, b))
+            .or_else(|| self.on.get(&(b, a)))?
+            .first()
+            .map(String::as_str)
     }
 
     /// `connectors-do-not-mate` unless a connector of kind `a` mates one of kind `b` both ways (plain or full names):
@@ -1004,7 +1032,7 @@ impl Structure {
             if !self.joints.contains(tree.ty(e).as_str()) {
                 continue;
             }
-            if let Some(j) = b.joint(&self.on, p, e.other) {
+            if let Some(j) = b.joint(self, p, e.other, Some(tree.ty(e).as_str())) {
                 b.joints.insert(e.link, j);
             }
         }
@@ -1086,7 +1114,7 @@ impl Structure {
             }
             Change::Link { link, ty, ends, .. } => {
                 if self.joints.contains(ty.as_str()) {
-                    if let Some(j) = b.joint(&self.on, ends[0], ends[1]) {
+                    if let Some(j) = b.joint(self, ends[0], ends[1], Some(ty.as_str())) {
                         b.joints.insert(*link, j);
                     }
                 } else if ty.as_str() == MEMBER {
@@ -1111,12 +1139,16 @@ impl Structure {
 impl Assembly {
     /// `(a part, the part it is joined down to)` when `x` and `y` are parts of the assembly and the kind of one names the
     /// kind of the other (`on`: [`Structure::rests_on`]): a beam and a frame, a cloth and a rail, a sheet and a joist.
-    fn joint(&self, on: &BTreeSet<(u16, u16)>, x: Id, y: Id) -> Option<(Id, Id)> {
+    fn joint(&self, s: &Structure, x: Id, y: Id, ty: Option<&str>) -> Option<(Id, Id)> {
         let kind = |id| self.parts.get(&id).map(|p| p.0.kind);
         let (a, b) = (kind(x)?, kind(y)?);
-        if on.contains(&(a, b)) {
+        let joins = |pair| {
+            s.on.get(&pair)
+                .is_some_and(|types| ty.is_none_or(|t| types.contains(t)))
+        };
+        if joins((a, b)) {
             Some((x, y))
-        } else if on.contains(&(b, a)) {
+        } else if joins((b, a)) {
             Some((y, x))
         } else {
             None

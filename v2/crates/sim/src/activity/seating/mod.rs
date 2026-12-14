@@ -428,7 +428,7 @@ impl Seating {
         }
         // Its joints undone, each by the node that owns the link.
         for e in tree.links_of(ph).unwrap_or(&[]) {
-            if !self.structure.joint(tree.ty(e).as_str()) {
+            if !self.structure.joint_link(tree, e.link) {
                 continue;
             }
             let Some((_, ends, owner, _)) = tree.link(e.link) else {

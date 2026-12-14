@@ -2505,6 +2505,34 @@ pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
 /// same end `none_selected`.
 pub const NONE_SELECTED: &str = "thing.none-selected";
 
+/// What a thing argument's selector looks for and where, and the next step when it finds nothing, in words (#8185):
+/// `a eden:letter in hand or within 20 m`, `take one, or stand within 20 m of one`. The kind or kinds are the
+/// selector's own (`kind`, one or a list; none is any thing); where is its set (`in`).
+fn sought(select: &Json) -> (String, String) {
+    let kinds: Vec<&str> = match select.get("kind") {
+        None => Vec::new(),
+        Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
+        Some(k) => k.str().into_iter().collect(),
+    };
+    let what = if kinds.is_empty() {
+        "a thing".to_owned()
+    } else {
+        format!("a {}", kinds.join(" or "))
+    };
+    let m = HERE_REACH_MM / 1000;
+    let (place, next) = match select.get("in").and_then(Json::str) {
+        Some("held") => ("in hand".to_owned(), "take one first".to_owned()),
+        Some("here") => (
+            format!("in hand or within {m} m"),
+            format!("take one, or stand within {m} m of one"),
+        ),
+        Some("this") => ("in it".to_owned(), "put one in it first".to_owned()),
+        Some("parent") => ("beside it".to_owned(), "put one beside it first".to_owned()),
+        _ => ("near".to_owned(), "bring one near".to_owned()),
+    };
+    (format!("{what} {place}"), next)
+}
+
 /// How far from the anchor a thing `here` may be, mm: today's reach for a thing a form uses nearby (a tap for a
 /// kettle, `TAP_REACH` in today's tea).
 pub const HERE_REACH_MM: i64 = 20_000;
@@ -4177,7 +4205,7 @@ impl Acts {
                             picked = true;
                         }
                         Ok(None) => {
-                            none_selected = Some(key.clone());
+                            none_selected = Some((key.clone(), select));
                             break;
                         }
                         Err(()) => {}
@@ -4185,16 +4213,22 @@ impl Acts {
                 }
             }
             // Nothing selected is told only to one who may do the form and stands within its reach, so a far act
-            // is never a way to learn what a hiding place holds.
-            if let Some(key) = none_selected {
+            // is never a way to learn what a hiding place holds; what the body itself holds hides nothing (#8185).
+            // Either says what the selector looked for, where, and the next step ([`sought`]).
+            if let Some((key, select)) = none_selected {
                 let none = BTreeMap::<Id, BTreeSet<Id>>::new();
+                let (what, next) = sought(select);
+                let own = select.get("in").and_then(Json::str) == Some("held");
                 let named: Result<(), Refusal> =
                     sim::forms::may(tree, &none, &|_| None, body, *node, entry, form).and_then(
                         |()| {
-                            if within_reach(tree, entry, body, body_at, *node, more) {
-                                Err(refusal(NONE_SELECTED, key.clone()))
+                            if own || within_reach(tree, entry, body, body_at, *node, more) {
+                                Err(refusal(NONE_SELECTED, format!("{key}: {what}: none; next: {next}")))
                             } else {
-                                Err(refusal("out-of-reach", key.clone()))
+                                Err(refusal(
+                                    "out-of-reach",
+                                    format!("{key}: {what}, told only within reach; next: walk to it, then ask again"),
+                                ))
                             }
                         },
                     );

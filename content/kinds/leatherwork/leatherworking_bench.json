@@ -370,7 +370,7 @@
     "model": "look:leatherworking_bench",
     "table": [
       {
-        "part": "lace_supply",
+        "part": "fill",
         "field": "lace_lengths",
         "do": "scale",
         "axis": "y",
@@ -539,7 +539,7 @@
             65
           ],
           "tint": "lace",
-          "role": "lace_supply",
+          "role": "fill",
           "pivot": [
             90,
             920,

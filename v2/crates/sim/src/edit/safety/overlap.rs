@@ -24,10 +24,9 @@
 //!   - a pair that stood through each other before the change: it made no new overlap, so either may be moved, also to
 //!     where they still overlap;
 //!   - parts joined in one assembly: two things in slots of the same parent (an assembly's places) linked to each
-//!     other by a type the world's kinds declare as joining (`crate::structure::Structure::joint`, the joints the
-//!     structure rule reads). [`overlaps`] gives each pair with its links; [`refused`] sets joined ones aside. The
-//!     limit: joined parts may overlap anywhere, not only at their join points (the join point's own extent is not
-//!     read here yet). A set-down makes no joint, so it sets none aside;
+//!     other by a type declared for those two kinds ([`Overlap::joined_in`]). [`overlaps`] gives each pair with
+//!     its links. Joined parts may overlap anywhere because the rule does not read the extent of a join point.
+//!     A set-down makes no joint, so it sets none aside;
 //!   - what the change moves together: two nodes of one moved subtree are judged against each other only when the
 //!     change places or moves one of them below the subtree's top (a board placed in a frame placed with it), not
 //!     when it moves the whole subtree as it stands (a table moved with what rests on it).
@@ -35,8 +34,8 @@
 //!   stands clear of every other thing ([`free_spot`], within [`SPOT_REACH`]), or that there is none so near. The spot
 //!   is in the thing's parent, as the edit that stands it there gives it. It reads things only: the ground and the
 //!   bodies there are judged when the edit is sent. It is searched only when an overlap is found, for the first pair
-//!   of each set of link types between the two (none included): whether a pair is joined depends only on that set, so
-//!   the pair [`refused`] names was searched for. All the searches of one change share [`SEARCH_TESTS`] box tests;
+//!   of each combination of endpoint kinds and link types, with one group for all unlinked pairs.
+//!   This covers the first pair the structure rule refuses. All the searches of one change share [`SEARCH_TESTS`] box tests;
 //!   past them the refusal says the search stopped, never that there is no spot.
 //! - **One pass.** The other things are read in one walk down from the open ground carrying each node's place; a node
 //!   whose rows cannot reach the new boxes' bounds (a tilted row's height counted as plan reach) has its own boxes
@@ -53,7 +52,7 @@ use replica::ids::Id;
 use replica::kinds::solid::{self, Solid};
 use replica::pose::{Quat, Vec3};
 use replica::tree::{Handle, Tree};
-use replica::world_model::show;
+use replica::world_model::{plain, show};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The refusal of a change that stands a thing's solid through another thing's solid.
@@ -82,6 +81,7 @@ pub struct Overlap {
     pub other: Id,
     pub at: [i64; 3],
     pub links: Vec<String>,
+    kinds: Option<[String; 2]>,
     pub free: Option<Free>,
     pub stopped: bool,
 }
@@ -127,6 +127,13 @@ impl Overlap {
             "{thing} would stand through {other} at {}; {free}",
             m(self.at)
         )
+    }
+
+    /// The pair and its links come from the same final-state preview, before the commit tick.
+    pub(crate) fn joined_in(&self, structure: &crate::structure::Structure) -> bool {
+        self.kinds
+            .as_ref()
+            .is_some_and(|[a, b]| self.joined(|ty| structure.declares(a, b, ty)))
     }
 
     /// Whether the pair are parts of one assembly joined to each other: linked by a type `joining` says is a joint
@@ -248,13 +255,25 @@ pub fn overlaps(
         {
             return;
         }
+        let types = links(&after, thing, other);
+        let kind = |id| Some(plain(after.node(after.handle(id)?)?.kind().as_str()).to_owned());
+        let kinds = if types.is_empty() {
+            None
+        } else {
+            kind(thing).zip(kind(other)).map(|(a, b)| {
+                let mut pair = [a, b];
+                pair.sort();
+                pair
+            })
+        };
         found.insert(
             pair,
             Overlap {
                 thing,
                 other,
                 at,
-                links: links(&after, thing, other),
+                links: types,
+                kinds,
                 free: None,
                 stopped: false,
             },
@@ -288,13 +307,12 @@ pub fn overlaps(
             }
         }
     });
-    // One pair is refused: the first whose links are no joint in the world's kinds. Joined or not goes by a pair's set
-    // of link types alone, so the first pair of each set is given a free spot, and the refused pair is one of them: a
-    // whole assembly's joined parts cost one search.
+    // Only the first pair in each group could be the first refusal. The same link type can
+    // join one pair of kinds and leave another unrelated.
     let mut sets = BTreeSet::new();
     let firsts: Vec<(Id, Id)> = found
         .iter()
-        .filter(|(_, o)| sets.insert(o.links.clone()))
+        .filter(|(_, o)| sets.insert((&o.kinds, &o.links)))
         .map(|(k, _)| *k)
         .collect();
     let mut budget = SEARCH_TESTS;
@@ -1070,6 +1088,77 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_type_exempts_only_its_declared_pair_and_searches_the_other() {
+        let (mut copy, ground, _, _, a) = world();
+        let name = plain(a.as_str());
+        let b = copy
+            .header()
+            .kinds
+            .iter()
+            .find(|k| plain(k.as_str()) != name)
+            .unwrap()
+            .clone();
+        let other = plain(b.as_str());
+        // Give two admitted kinds a joint declaration for this test, using the deck fixtures.
+        let entry = |src: &str| {
+            src.replace("mars:test_sheet", name)
+                .replace("mars:test_joist", other)
+        };
+        let entries = crate::structure::entries_of(&[
+            (
+                name.into(),
+                entry(include_str!("../../structure/fixtures/test_sheet.json")),
+            ),
+            (
+                other.into(),
+                entry(include_str!("../../structure/fixtures/test_joist.json")),
+            ),
+        ]);
+        let s = crate::structure::Structure::from_entries(&entries);
+        let ty = s.joint_type(name, other).unwrap();
+        let frame = fields(&[], &[&[1, -500, 0, 0], &[2, 500, 0, 0], &[3, 1500, 0, 0]]);
+        let board = |i, k| {
+            place(
+                i,
+                k,
+                Ref::New(1),
+                Some(i - 1),
+                [0, 0, 0],
+                fields(&[&[0, 0, 600, 50, 0, 0, 60]], &[]),
+            )
+        };
+        let link = |name, x, y| Op::Link {
+            name,
+            ty: Name::new(ty).unwrap(),
+            ends: [Ref::New(x), Ref::New(y)],
+            owner: End::First,
+            field: 0,
+            row: vec![],
+            door: None,
+            bare: true,
+        };
+        let ops = vec![
+            plain_place(1, &a, ground, [-34_000, 0, -30_000], frame),
+            board(2, &a),
+            board(3, &b),
+            board(4, &b),
+            link(5, 2, 3),
+            link(6, 3, 4),
+        ];
+        let p = plan(checked(ops), &copy, Some(ground)).unwrap();
+        assert_eq!(p.overlaps.len(), 2);
+        assert!(p.overlaps[0].joined_in(&s));
+        assert!(!p.overlaps[1].joined_in(&s));
+        assert!(p.overlaps[1].free.is_some());
+        let mut m = Minter::new(Scope([0xd2; 16]));
+        names_both(
+            crate::edit::commit_guarded(&mut copy, &mut m, &p, &[], 0, &s).map(|c| c.names),
+            "the edit's place 3",
+            "the edit's place 4",
+        );
+    }
+
+    #[test]
     fn unjoined_boards_through_each_other_are_refused() {
         let (mut copy, ground, ops) = boards(false);
         names_both(
@@ -1445,6 +1534,7 @@ mod tests {
             other: id(2),
             at: [0, 0, 0],
             links: Vec::new(),
+            kinds: None,
             free: None,
             stopped: true,
         };

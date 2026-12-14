@@ -263,6 +263,27 @@ pub struct Write {
     pub next: Micros,
 }
 
+/// The settings a world runs on at its start, and whether its first tick writes them (#8250), from those its node
+/// holds (`stored`) and those its start configures (`configured`):
+/// - none stored: the configured ones, written (a first start);
+/// - both on real time (a day of 86,400 world seconds) with another calendar (day, civil origin or zone offsets): the
+///   configured calendar with the stored light table, weather seed and creator's weather, written, so the light, date
+///   and weather are announced afresh on it, once, at the first tick;
+/// - otherwise the stored ones, unchanged: a world on its own made-up calendar (a day of other than 86,400 s) is never
+///   touched, nor one whose start configures none.
+pub fn settle(stored: Option<Config>, configured: Option<Config>) -> Option<(Config, bool)> {
+    const REAL_DAY_S: i64 = 86_400;
+    match (stored, configured) {
+        (None, c) => c.map(|c| (c, true)),
+        (Some(s), Some(c))
+            if s.cal.day_s == REAL_DAY_S && c.cal.day_s == REAL_DAY_S && s.cal != c.cal =>
+        {
+            Some((Config { cal: c.cal, ..s }, true))
+        }
+        (Some(s), _) => Some((s, false)),
+    }
+}
+
 /// The world node's day, night, weather and date. `runs` counts its evaluations: one per fire, none in between.
 pub struct Daylight {
     pub cfg: Config,
