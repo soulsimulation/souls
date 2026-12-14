@@ -560,9 +560,7 @@ mod tests {
     /// only, and never goes with an undo or a redo.
     #[test]
     fn a_check_only_batch_reads_as_its_batch_and_never_as_an_undo() {
-        let ops = vec![Op::Remove {
-            node: Ref::New(1),
-        }];
+        let ops = vec![Op::Remove { node: Ref::New(1) }];
         let plain = parameters(&ops);
         let checked = with_check(plain.clone(), true);
         assert_eq!(check_only(&plain), Ok(false));

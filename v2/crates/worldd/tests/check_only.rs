@@ -122,20 +122,9 @@ impl Case {
     async fn send(&mut self, ops: Vec<Op>, check: bool) -> Got {
         let (copy, _) = served_copy(&self.w);
         self.sequence += 1;
-        let i = Intent {
-            actor: self.actor,
-            verb: Name::new(VERB).unwrap(),
-            target: None,
-            parameters: replica::edit::wire::with_check(parameters(&ops), check),
-            sequence: self.sequence,
-            basis: basis(self.w.root.scope(), copy.version()),
-            expiry: i64::MAX,
-            resources: Vec::new(),
-            fallbacks: Vec::new(),
-            replaces: None,
-            body: None,
-            reflex: false,
-        };
+        let bytes = edit_batch_intent(&self.w, self.actor, self.sequence, copy.version(), ops);
+        let mut i = Intent::read(&bytes).unwrap();
+        i.parameters = replica::edit::wire::with_check(i.parameters, check);
         send(&mut self.ws, encode(&i.to_value()).unwrap()).await.0
     }
 
@@ -146,20 +135,29 @@ impl Case {
         let log = logged(&self.w);
         let checked = self.send(ops.clone(), true).await;
         let (after, _) = served_copy(&self.w);
-        assert_eq!(before.version(), after.version(), "{what}: the check wrote nothing");
+        assert_eq!(
+            before.version(),
+            after.version(),
+            "{what}: the check wrote nothing"
+        );
         assert_eq!(before.tree().to_state(), after.tree().to_state(), "{what}");
         assert_eq!(log, logged(&self.w), "{what}: the check logged nothing");
         let sent = self.send(ops, false).await;
         refused_as(&sent, reason, what);
         refused_as(&checked, reason, what);
         // A thing the batch places is named by the id its commit would mint, which is the intent's own.
-        assert_eq!(minted(&checked.detail), minted(&sent.detail), "{what}: the same refusal");
+        assert_eq!(
+            minted(&checked.detail),
+            minted(&sent.detail),
+            "{what}: the same refusal"
+        );
         println!("{what}: {} {}", sent.reason, sent.detail);
     }
 }
 
-/// The log's records but its bodies' rows (a standing Soul's are written as the clock runs): parts' effects and
-/// answers, and input records, in order.
+/// The log's records but its bodies' rows (a standing Soul's are written as the clock runs) and the gateway's word of
+/// who is connected (written once, as this test's connection reaches the world): parts' effects and answers, and every
+/// other input record, in order.
 fn logged(w: &Seeded) -> Vec<Vec<u8>> {
     sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
         .unwrap()
@@ -167,7 +165,10 @@ fn logged(w: &Seeded) -> Vec<Vec<u8>> {
         .into_iter()
         .filter_map(|r| {
             if sim::recorder::is_input(&r) {
-                return Some(r);
+                let (_, inputs) = sim::recorder::read(&r).unwrap();
+                let presence =
+                    |i: &sim::recorder::Input| matches!(i, sim::recorder::Input::Presence { .. });
+                return (!inputs.iter().all(presence)).then_some(r);
             }
             let mut p = replica::effects::Part::read(&r).unwrap();
             p.rest.remove(&answers::BODIES);
@@ -182,7 +183,9 @@ fn minted(detail: &str) -> String {
         .split(' ')
         .map(|w| {
             let id = w.split_once(':').is_some_and(|(a, b)| {
-                !a.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && b.bytes().all(|c| c.is_ascii_digit())
+                !a.is_empty()
+                    && a.bytes().all(|c| c.is_ascii_digit())
+                    && b.bytes().all(|c| c.is_ascii_digit())
             });
             if id { "<id>" } else { w }
         })
@@ -201,18 +204,18 @@ fn all_parts(w: &Seeded) -> Vec<replica::effects::Part> {
         .collect()
 }
 
-fn int_of(v: i64) -> Value {
-    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_check_only_edit_is_refused_as_the_edit_is_and_writes_nothing() {
     use sim::ground::scene::F_SOLIDS;
     let mut c = Case::new("chk-only").await;
     // A thing through a thing: a crate where the crate stands.
     let through = c.crate_at(-36, 38, BTreeMap::new());
-    c.refused_alike(vec![through], "edit.overlaps-thing", "a crate through the crate")
-        .await;
+    c.refused_alike(
+        vec![through],
+        "edit.overlaps-thing",
+        "a crate through the crate",
+    )
+    .await;
     // Off the ground.
     let off = c.crate_at(5_000, 5_000, BTreeMap::new());
     c.refused_alike(vec![off], "edit.off-ground", "a crate off the ground")
@@ -222,14 +225,22 @@ async fn a_check_only_edit_is_refused_as_the_edit_is_and_writes_nothing() {
     if let Op::Place { kind, .. } = &mut unknown {
         *kind = Name::new("test:nothing@0000000000000000").unwrap();
     }
-    c.refused_alike(vec![unknown], "edit.kind-unknown", "a kind the world has not")
-        .await;
+    c.refused_alike(
+        vec![unknown],
+        "edit.kind-unknown",
+        "a kind the world has not",
+    )
+    .await;
     // A batch the world takes: checked, a receipt with no entries and nothing written; then sent, committed.
     let (before, _) = served_copy(&c.w);
     let log = logged(&c.w);
     let legs = [[-1000, -1300], [1000, -1300], [-1000, 1300], [1000, 1300]]
-        .map(|[x, z]| Value::Array([x, z, 25, 25, 0, 0, 750].map(int_of).to_vec()));
-    let table = c.crate_at(-44, 40, BTreeMap::from([(F_SOLIDS, Value::Array(legs.to_vec()))]));
+        .map(|[x, z]| Value::Array([x, z, 25, 25, 0, 0, 750].map(int).to_vec()));
+    let table = c.crate_at(
+        -44,
+        40,
+        BTreeMap::from([(F_SOLIDS, Value::Array(legs.to_vec()))]),
+    );
     let checked = c.send(vec![table.clone()], true).await;
     assert_eq!(checked.kind, 1, "the table, checked: {checked:?}");
     assert!(checked.entries.is_empty(), "a check writes no entry");
@@ -243,13 +254,22 @@ async fn a_check_only_edit_is_refused_as_the_edit_is_and_writes_nothing() {
     assert!(!placed.entries.is_empty(), "the edit writes its entries");
     // Through a table's top: a box 1 m tall between its legs, clear of each (one wholly under the top, as the 0.6 m
     // crate, is taken).
-    let post = Value::Array(vec![Value::Array([0, 0, 300, 300, 0, 0, 1000].map(int_of).to_vec())]);
+    let post = Value::Array(vec![Value::Array(
+        [0, 0, 300, 300, 0, 0, 1000].map(int).to_vec(),
+    )]);
     let under = c.crate_at(-44, 40, BTreeMap::from([(F_SOLIDS, post)]));
-    c.refused_alike(vec![under], "edit.overlaps-thing", "a box through the table's top")
-        .await;
+    c.refused_alike(
+        vec![under],
+        "edit.overlaps-thing",
+        "a box through the table's top",
+    )
+    .await;
     // Build safety on a Soul: a beam laid on the supports over the Soul.
     c.walk(v3(-36 * M, 0, 30 * M));
     let beam = c.beam_op();
+    let body = body_of(&c.w, c.hand.soul);
+    let at = body_at(&c.w, body);
     c.refused_alike(vec![beam], "edit.would-bury", "a beam over the Soul")
         .await;
+    assert_eq!(body_at(&c.w, body), at, "the Soul stands where it stood");
 }

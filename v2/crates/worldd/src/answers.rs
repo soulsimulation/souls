@@ -2912,6 +2912,7 @@ impl Clock {
     /// [`Clock::answered`], or with `check` (a check-only edit, #8271) to its asker alone: no log row and no kept
     /// answer, so the log stands as if it was never sent (a repeat is checked again). Its intent id, and the ids
     /// reserved for its places, are taken in this run only, never written.
+    #[allow(clippy::too_many_arguments)]
     fn answered_as(
         &mut self,
         check: bool,
@@ -3026,7 +3027,15 @@ impl Clock {
         if let Some(soul) = self.unborn(&intent) {
             if intent.verb.as_str() == LEAVE {
                 let a = self.refusal(actor, sequence, "soul-not-embodied");
-                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             // A Soul its owner retired is never born again (W11b).
             if self
@@ -3035,7 +3044,15 @@ impl Clock {
                 .is_some_and(|(d, _)| d.retired.contains(&soul))
             {
                 let a = self.refusal(actor, sequence, "soul-retired");
-                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             // A join's look that is not one (#7565): refused by name, never dropped.
             if intent.verb.as_str() == JOIN
@@ -3043,7 +3060,15 @@ impl Clock {
                 && join_look(&intent.parameters).is_none()
             {
                 let a = self.refusal(actor, sequence, "look.malformed");
-                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             if let Some(l) = self.life.as_mut() {
                 let entry = l.entry;
@@ -3088,7 +3113,15 @@ impl Clock {
                 Ok(m) => members = m,
                 Err(reason) => {
                     let a = self.refusal(actor, sequence, reason);
-                    return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
                 }
             }
         }
@@ -3128,7 +3161,15 @@ impl Clock {
                 Ok(v) => v,
                 Err(reason) => {
                     let a = self.refusal(actor, sequence, reason);
-                    return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
                 }
             };
             // The edit is read from the intent as logged, so it holds the words' references, never their bytes.
@@ -3140,18 +3181,42 @@ impl Clock {
                     Ok(i) => intent = i,
                     Err(reason) => {
                         let a = self.refusal(actor, sequence, reason);
-                        return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                        return self.answered_as(
+                            check,
+                            key,
+                            sequence,
+                            None,
+                            None,
+                            &a,
+                            (vec![reply], stamps),
+                        );
                     }
                 }
             }
         }
         if expired(intent.expiry, now) {
             let a = self.refusal(actor, sequence, "intent.expired");
-            return self.answered_as(check, key, sequence, None, Some(value), &a, (vec![reply], stamps));
+            return self.answered_as(
+                check,
+                key,
+                sequence,
+                None,
+                Some(value),
+                &a,
+                (vec![reply], stamps),
+            );
         }
         let Some(id) = Id::new(self.lineage, self.next_intent) else {
             let a = self.refusal(actor, sequence, "intent.ids-exhausted");
-            return self.answered_as(check, key, sequence, None, Some(value), &a, (vec![reply], stamps));
+            return self.answered_as(
+                check,
+                key,
+                sequence,
+                None,
+                Some(value),
+                &a,
+                (vec![reply], stamps),
+            );
         };
         // B16: an agent's act (never a reflex, #3764) wakes a body the wind-down holds, on this tick; the act then runs.
         if let (true, Ok(body)) = (intent.agent_act(), self.body_of(&intent))
@@ -3167,7 +3232,15 @@ impl Clock {
         {
             if unnamed {
                 let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
-                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             return self.leave(
                 soul,
@@ -3191,7 +3264,15 @@ impl Clock {
             if let Some(entry) = entry {
                 if unnamed && entry.is_ok() {
                     let a = self.refusal(actor, sequence, TEXT_NOT_A_NAME);
-                    return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
                 }
                 let reason = match entry {
                     Ok(e) => {
@@ -3216,7 +3297,15 @@ impl Clock {
                     Some(r) => self.refusal(actor, sequence, r),
                 };
                 let id = matches!(a, Answer::Receipt { .. }).then_some(id);
-                return self.answered_as(check, key, sequence, id, Some(value), &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    id,
+                    Some(value),
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
         }
         // #3705 (today's `stop`): a cancel naming an open act of the same actor ends it where the body stands, as its
@@ -3295,7 +3384,15 @@ impl Clock {
             })
         {
             let a = self.refused(actor, sequence, &r);
-            return self.answered_as(check, key, sequence, None, Some(value), &a, (vec![reply], stamps));
+            return self.answered_as(
+                check,
+                key,
+                sequence,
+                None,
+                Some(value),
+                &a,
+                (vec![reply], stamps),
+            );
         }
         // Standing orders are accepted once and recorded now; their later inputs and named ends are logged.
         if matches!(intent.kind(), Ok(Kind::Order)) || intent.verb.as_str() == "souls:cancel" {
@@ -3450,7 +3547,15 @@ impl Clock {
             Ok(t) => t,
             Err(reason) => {
                 let a = self.refusal(actor, sequence, reason);
-                return self.answered_as(check, key, sequence, None, Some(value), &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    Some(value),
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
         };
         let form_args = if matches!(&taken, Taken::Form(a) if self.bodies.is_some() && a.spot.is_none())
@@ -3459,7 +3564,15 @@ impl Clock {
                 Ok(args) => args,
                 Err(reason) => {
                     let a = self.refusal(actor, sequence, reason);
-                    return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
                 }
             }
         } else {
@@ -3480,11 +3593,27 @@ impl Clock {
             (None, taken) => taken,
             (Some(Err(reason)), _) => {
                 let a = self.refusal(actor, sequence, reason);
-                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             (Some(Ok(_)), _) if self.edits.is_none() => {
                 let a = self.refusal(actor, sequence, "setdown-off");
-                return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
             }
             (Some(Ok((thing, word, anchor))), Taken::Form(a)) => {
                 Taken::SetDown(crate::setdown::Ask {
@@ -13799,7 +13928,10 @@ mod tests {
         // Taken at one tick, judged at the next: the check's answer.
         let checked = run(intent(Actor::Creator(creator), 1, true), 3);
         let (kind, _, entries) = read(&checked);
-        assert_eq!(kind, 1, "a check-only edit the world would take is a receipt");
+        assert_eq!(
+            kind, 1,
+            "a check-only edit the world would take is a receipt"
+        );
         assert!(entries.is_empty(), "a check writes no entry");
         let Value::Map(m) = decode(&checked).unwrap().value else {
             panic!("a frame")

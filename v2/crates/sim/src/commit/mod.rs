@@ -193,7 +193,11 @@ pub fn write_guarded(
 /// #8271: what [`write_guarded`] checks before it applies, on `live` unchanged: `effects` as one part, the structure
 /// rule (B18) on it, and the room it would take ([`PART_MOST`] and the calling thread's tick, none taken). A
 /// check-only edit is answered by it; the write path calls it first, so the two refuse alike.
-pub fn check_guarded(live: &Replica, effects: &[Effect], structure: &Structure) -> Result<(), Refusal> {
+pub fn check_guarded(
+    live: &Replica,
+    effects: &[Effect],
+    structure: &Structure,
+) -> Result<(), Refusal> {
     let (_, len) = part_guarded(live, effects, structure)?;
     let room = ROOM.get();
     take_room(len)?;
