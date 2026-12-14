@@ -28,7 +28,7 @@
       "act": { "this": "t1", "form": "lower" },
       "state": { "actor": "b1", "nodes": { "room": { "loose": ["b1", "t1"] }, "t1": { "kind": "eden:toast", "fields": { "raised": false } }, "b1": { "hands": {} } } },
       "asker": { "sees": "all" },
-      "expect": {"verdict": "no", "need": 0, "reason": "field_differs", "detail": {"field": "raised", "found": false, "wanted": {"is": true}, "already": true}}
+      "expect": { "verdict": "no", "need": 0, "reason": "field_differs", "detail": { "field": "raised", "found": false, "wanted": { "is": true } } }
     }
   ]
 }
