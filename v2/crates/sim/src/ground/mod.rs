@@ -195,7 +195,7 @@ impl Turn {
 
 /// One piece of a patch: its outline (outer ring counter-clockwise, then holes), its triangles and the ground it is
 /// (dry, or wading ground or water: [`OpenGround::cut_water`]).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
     pub outline: Vec<Vec<[i32; 3]>>,
     pub vertices: Vec<[i32; 3]>,
