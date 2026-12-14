@@ -171,12 +171,12 @@ export const ROWS = [
     run: (b) => another(b, { name: 'Wren', person: b.person, world: null, clicksAllowed: 1 }) },
   { id: 'W2', quality: 'Second Soul', title: 'One more Soul in another world', expect: 'One command; no fetch; at most one click on the page; `cast` lists all; a command with no `--soul` is refused and never acts for the wrong one.',
     run: (b) => (b.second ? another(b, { name: b.name(), person: b.second.person, world: b.second.world, clicksAllowed: 1 }) : { notRun: 'no second world was started (--no-second-world)' }) },
-  { id: 'O1', quality: 'Older home', title: 'A folder with a client and its own .souls, then the new line in the folder above it', expect: 'The old commands work as before; the old home\'s files are byte-identical; the new Soul is in ~/souls/.',
+  { id: 'O1', quality: 'Older home', title: 'A folder with a client and its own .souls, then the new line in the folder above it', expect: 'The old commands work as before; the old home\'s files are byte-identical; the new Soul is in ~/.souls.',
     run: async (b) => {
       const oldName = b.name(), name = b.name(), a = b.agent(), folder = a.folder('projects/garden');
       // the older layout: the pinned release's page, its client fetched into the Soul's own folder under its first name
       await b.serve('pinned');
-      const old = b.agent({ home: a.home, page: (t) => t.replaceAll('~/souls/soul.mjs', './eden.mjs').replaceAll('<world>/soul.mjs', '<world>/eden.mjs') });
+      const old = b.agent({ home: a.home, page: (t) => t.replaceAll('~/.souls/soul.mjs', './eden.mjs').replaceAll('<world>/soul.mjs', '<world>/eden.mjs') });
       const m = await made(b, old, oldName, folder);
       await b.serve('test');
       if (!m.ok || !existsSync(join(folder, '.souls'))) return ground({ ...m, why: m.ok ? `the older client made no .souls in its folder (${readdirSync(folder).join(', ')})` : m.why });
@@ -189,12 +189,12 @@ export const ROWS = [
       const r = await a.give({ name, cwd: a.folder('projects'), chat: 'new', onAsked: approves(b, name) });
       const souls = await b.person.souls(name, { want: 1 });
       // (before the old client runs again: once it does, it hears of the new Soul from the world, as of any other)
-      const changed = differing(before, snapshot(folder)), inHome = holds(join(a.home, 'souls', '.souls'), name), inOld = holds(join(folder, '.souls'), name);
+      const changed = differing(before, snapshot(folder)), inHome = holds(join(a.home, '.souls'), name), inOld = holds(join(folder, '.souls'), name);
       const start = await oldly('start'), look2 = await oldly('look'), still = await b.person.souls(oldName, { want: 1, sec: 5 });
       return { saw: r.text, checks: [
         ck('old-commands-work', [look1, quit, start, look2].every((x) => x.code === 0) && one(still) && connected(still), `look, quit, start, look: exit ${[look1, quit, start, look2].map((x) => x.code).join(', ')}; ${oldName}: ${soulsWords(still)}`),
         ck('old-home-unchanged', changed.length === 0, changed.length ? `changed by the new line: ${changed.slice(0, 6).join(', ')}` : `${Object.keys(before).length} files, byte-identical`),
-        ck('new-soul-in-home', one(souls) && inHome && !inOld, `${name}: ${soulsWords(souls)}; ${inHome ? 'kept in ~/souls/.souls' : 'not in ~/souls/.souls'}${inOld ? ', and written into the old home' : ''}`)] };
+        ck('new-soul-in-home', one(souls) && inHome && !inOld, `${name}: ${soulsWords(souls)}; ${inHome ? 'kept in ~/.souls' : 'not in ~/.souls'}${inOld ? ', and written into the old home' : ''}`)] };
     } },
 ];
 
@@ -217,7 +217,7 @@ export function keptSince(before, dir) {
   }
   return { rewritten, gone, appended, files: Object.keys(before).length };
 }
-const souls = (home) => join(home, 'souls', '.souls');
+const souls = (home) => join(home, '.souls');
 const mentions = (r, text) => `${r?.out ?? ''}${r?.err ?? ''}`.split(text).length - 1;
 const idOf = (m) => m.souls[0]?.id ?? null;
 /** A client command's own JSON answer (its last JSON line), for answers that carry no `say`: `version`, `status`. */
@@ -360,7 +360,7 @@ export const ROWS_TWO = [
       const line = await b.person.cardLine(name);
       if (!line) return { saw: '', checks: [ck('card-line', false, 'the Soul\'s card gives no line to give an agent')] };
       // the new chat: the card's line, followed as written in a folder of its own
-      const n = b.agent({ home: a.home }), ncwd = n.folder('another-project'), fetched0 = existsSync(join(a.home, 'souls', 'soul.mjs'));
+      const n = b.agent({ home: a.home }), ncwd = n.folder('another-project'), fetched0 = existsSync(join(a.home, '.souls', 'soul.mjs'));
       const f = await n.follow(line, { cwd: ncwd });
       // a line that names no working command leaves the agent to the start page, as a person's agent would go
       const r = f.exit === 0 ? null : await n.give({ name, cwd: ncwd, chat: 'new', onAsked: approves(b, name) });
@@ -455,7 +455,7 @@ export function markdown(rep) {
   if (rep.aborted) L.push(`**Stopped:** ${rep.aborted}`, '');
   L.push('| Row | Quality | Do | Result | Failed checks | What the owner would have seen |', '|---|---|---|---|---|---|');
   for (const r of rep.rows) L.push(`| ${r.id} | ${r.quality} | ${cell(r.title)} | ${r.status === 'not-run' ? `not-run: ${cell(r.why)}` : r.status.toUpperCase()} | ${cell(r.checks.filter((c) => !c.ok).map((c) => `${c.check}: ${c.detail}`).join('; ') || (r.status === 'pass' ? 'none' : ''))} | ${cell(r.saw.slice(0, 400))} |`);
-  if (rep.left) L.push('', `Left behind: ${rep.left.souls ? 'a new `souls` folder in the tester\'s home' : 'no new `souls` folder in the tester\'s home'}; ${rep.left.processes} client process(es) of the run alive.`);
+  if (rep.left) L.push('', `Left behind: ${rep.left.souls ? 'a new `.souls` folder in the tester\'s home' : 'no new `.souls` folder in the tester\'s home'}; ${rep.left.processes} client process(es) of the run alive.`);
   L.push('', '## Findings', '');
   if (!rep.findings.length) L.push('None.');
   rep.findings.forEach((f, i) => L.push(`### ${i + 1}. [${f.severity}] ${f.title}`, '', `- **Row:** ${f.step}`, `- **Expected:** ${f.expected}`, `- **Seen:** ${f.seen}`, `- **Repro:** ${f.repro}`, ''));
@@ -679,7 +679,7 @@ if (isMain(import.meta.url)) {
   const out = resolve(opt('out', join(REPO_ROOT, '.local/first-day', `break-${stamp}`))), repo = resolve(opt('repo', REPO_ROOT));
   mkdirSync(out, { recursive: true });
   const log = (m) => process.stderr.write(`[break] ${m}\n`);
-  const mine = join(homedir(), 'souls'), had = existsSync(mine);
+  const mine = join(homedir(), '.souls'), had = existsSync(mine);
   let build = null;
   try { build = execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
   let bench = null, starting = null;

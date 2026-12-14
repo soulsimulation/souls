@@ -5,12 +5,12 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { ROWS, breakStart, markdown, plain, snapshot, changeByte, holdDoor, byteSnapshot, keptSince } from './break.mjs';
 import { standIn, pageCommands, words, fill, askedIn, answerIn } from './stand-in.mjs';
 
-const TODAY = ['# Start', '```sh', 'curl -fsS --create-dirs -o ~/souls/soul.mjs <world>/soul.mjs', '```', 'Already there: skip it.', '```sh', 'node ~/souls/soul.mjs pair <world> --name "<Name>"', '```', '```sh', 'node ~/souls/soul.mjs start', '```'].join('\n');
-const ONE_CALL = ['# Start', '```sh', 'curl -fsS --create-dirs -o ~/souls/soul.mjs <world>/soul.mjs', '```', '```sh', 'node ~/souls/soul.mjs pair <world> --name "<Name>" --wait', '```', 'One more Soul:', '```sh', 'node ~/souls/soul.mjs pair <world> --name "<Name>" --another --wait', '```'].join('\n');
+const TODAY = ['# Start', '```sh', 'curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs', '```', 'Already there: skip it.', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>"', '```', '```sh', 'node ~/.souls/soul.mjs start', '```'].join('\n');
+const ONE_CALL = ['# Start', '```sh', 'curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs', '```', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --wait', '```', 'One more Soul:', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --another --wait', '```'].join('\n');
 const TEN_MIN = 600_000;
 const tick = (ms = 2) => new Promise((r) => setTimeout(r, ms));
 const scratch = [];
@@ -33,7 +33,7 @@ function fakeBench(good, { node18 = 'node18', second = true, oldCardMs = TEN_MIN
   const homeOf = (file, cwd, home) => {
     if (!good && W.last.has(home)) return W.last.get(home);
     for (let d = cwd; d.startsWith(home) && d !== home; d = dirname(d)) if (existsSync(join(d, '.souls'))) return d;
-    return dirname(file);
+    return basename(dirname(file)) === '.souls' ? dirname(dirname(file)) : dirname(file); // #8099: ~/.souls/soul.mjs is in its home
   };
   const born = (dir, h0, c, home) => {
     const h = { ...h0, ...read(dir) };
@@ -75,7 +75,7 @@ function fakeBench(good, { node18 = 'node18', second = true, oldCardMs = TEN_MIN
     W.last.set(home, dir);
     // the good client takes the served one on its first step; under the floor it says the one command that fixes it
     if (good && h.client && h.client !== served()) { h.client = served(); write(dir, h); }
-    if (h.client && older(h.client, W.floor) && verb !== 'upgrade') return good ? say(1, { ok: false, say: 'This client is older than this world accepts: run `node ~/souls/soul.mjs upgrade`.' }) : { code: 1, out: '{"refused":"client.too-old"}', err: '' };
+    if (h.client && older(h.client, W.floor) && verb !== 'upgrade') return good ? say(1, { ok: false, say: 'This client is older than this world accepts: run `node ~/.souls/soul.mjs upgrade`.' }) : { code: 1, out: '{"refused":"client.too-old"}', err: '' };
     if (h.locked && verb !== 'upgrade') return { code: 1, out: '', err: 'Error: EEXIST: upgrade/auto.lock' };
     if (verb === 'version') return say(0, { ok: true, version: h.client ?? served(), local: h.client ?? null });
     if (verb === 'quit') return say(0, { ok: true, say: 'Stopped.' });
@@ -152,7 +152,7 @@ function fakeBench(good, { node18 = 'node18', second = true, oldCardMs = TEN_MIN
         else W.waiting.set(s.home, [...(W.waiting.get(s.home) ?? []), text]);
         return true;
       },
-      cardLine: async (name) => (good ? `Read ${w}/skill.md and carry on with my Soul "${name}": run \`node ~/souls/soul.mjs pair ${w} --name "${name}" --wait\`, then start listening.`
+      cardLine: async (name) => (good ? `Read ${w}/skill.md and carry on with my Soul "${name}": run \`node ~/.souls/soul.mjs pair ${w} --name "${name}" --wait\`, then start listening.`
         : `Read ${w}/skill.md and resume my existing Soul. If this folder is not paired yet, run node eden.mjs pair "${name}" (I approve it in my open window).`),
       souls: async (name) => W.souls.filter((s) => s.world === w && s.name === name).map((s) => ({ id: s.id, connected: s.connected, status: s.connected ? 'connected' : 'disconnected' })),
       said: async (text) => W.said.includes(text) };
@@ -218,9 +218,9 @@ test('a row that throws is a failed row; the battery goes on', async () => {
 
 test('the stand-in takes the page\'s own commands, on today\'s page and on a one-call page', () => {
   const t = pageCommands(TODAY), o = pageCommands(ONE_CALL);
-  assert.deepEqual([t.file, t.oneCall, t.start, t.another, t.client], ['~/souls/soul.mjs', false, 'node ~/souls/soul.mjs start', null, 'node ~/souls/soul.mjs']);
-  assert.deepEqual([o.oneCall, o.start, o.pair, o.another], [true, null, 'node ~/souls/soul.mjs pair <world> --name "<Name>" --wait', 'node ~/souls/soul.mjs pair <world> --name "<Name>" --another --wait']);
-  assert.deepEqual(words(fill(t.pair, { world: 'http://w/w/eden/', name: 'Wren Two' }), '/h'), ['node', '/h/souls/soul.mjs', 'pair', 'http://w/w/eden', '--name', 'Wren Two']);
+  assert.deepEqual([t.file, t.oneCall, t.start, t.another, t.client], ['~/.souls/soul.mjs', false, 'node ~/.souls/soul.mjs start', null, 'node ~/.souls/soul.mjs']);
+  assert.deepEqual([o.oneCall, o.start, o.pair, o.another], [true, null, 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --wait', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --another --wait']);
+  assert.deepEqual(words(fill(t.pair, { world: 'http://w/w/eden/', name: 'Wren Two' }), '/h'), ['node', '/h/.souls/soul.mjs', 'pair', 'http://w/w/eden', '--name', 'Wren Two']);
   assert.deepEqual(askedIn('{"ok":true,"step":"approve","link":"http://w/pair?code=AB12-CD34","code":"AB12-CD34"}'), { code: 'AB12-CD34', link: 'http://w/pair?code=AB12-CD34' });
   assert.equal(askedIn('nothing here'), null);
   assert.equal(answerIn('noise\n{"ok":false,"say":"fetch it again"}\n').say, 'fetch it again');
@@ -230,29 +230,29 @@ test('the stand-in follows the page\'s rules: fetch once, a missing client fetch
   const home = mkdtempSync(join(tmpdir(), 'break-test-')); scratch.push(home);
   const ran = []; let waits = 2;
   const exec = (line) => { ran.push(line.split(' ').slice(0, 3).join(' '));
-    const r = /^curl/.test(line) ? (mkdirSync(join(home, 'souls'), { recursive: true }), writeFileSync(join(home, 'souls/soul.mjs'), 'x'), { code: 0, out: '', err: '' })
+    const r = /^curl/.test(line) ? (mkdirSync(join(home, '.souls'), { recursive: true }), writeFileSync(join(home, '.souls/soul.mjs'), 'x'), { code: 0, out: '', err: '' })
       : / pair /.test(line) ? { code: 0, out: '{"step":"approve","code":"AB12-CD34"}', err: '' } : waits-- > 0 ? { code: 2, out: '{"say":"No answer yet"}', err: '' } : { code: 0, out: '{"step":"started","say":"Started"}', err: '' };
     return { done: Promise.resolve(r), kill() {} }; };
   const a = standIn({ world: 'http://w', home, exec, readPage: async () => TODAY });
   const r = await a.give({ name: 'Wren', cwd: home });
   assert.deepEqual([r.exit, r.fetches, r.commands, r.text, r.asked.code], [0, 1, 4, 'Started', 'AB12-CD34']);
-  assert.deepEqual(ran, ['curl -fsS --create-dirs', 'node ~/souls/soul.mjs pair', 'node ~/souls/soul.mjs start', 'node ~/souls/soul.mjs start', 'node ~/souls/soul.mjs start']);
+  assert.deepEqual(ran, ['curl -fsS --create-dirs', 'node ~/.souls/soul.mjs pair', 'node ~/.souls/soul.mjs start', 'node ~/.souls/soul.mjs start', 'node ~/.souls/soul.mjs start']);
   const again = await a.give({ name: 'Wren', cwd: home, chat: 'same', stop: 'request' });
   assert.deepEqual([again.fetches, again.pageReads, again.stopped], [0, 0, 'request']);
 });
 
 test('asked for one more and answered soul-here, the stand-in runs the command that answer gives, once', async () => {
   const home = mkdtempSync(join(tmpdir(), 'break-test-')); scratch.push(home);
-  mkdirSync(join(home, 'souls'), { recursive: true }); writeFileSync(join(home, 'souls/soul.mjs'), 'x');
+  mkdirSync(join(home, '.souls'), { recursive: true }); writeFileSync(join(home, '.souls/soul.mjs'), 'x');
   const ran = [];
   const exec = (line) => { ran.push(line);
     const r = /--another/.test(line) ? { code: 0, out: '{"step":"started","say":"Started: Wren."}', err: '' }
-      : { code: 1, out: '', err: '{"ok":false,"step":"soul-here","say":"Juniper already lives here, so nothing was asked. If your user asked for one more Soul, run `node ~/souls/soul.mjs pair http://w --name \\"Wren\\" --wait --another`."}' };
+      : { code: 1, out: '', err: '{"ok":false,"step":"soul-here","say":"Juniper already lives here, so nothing was asked. If your user asked for one more Soul, run `node ~/.souls/soul.mjs pair http://w --name \\"Wren\\" --wait --another`."}' };
     return { done: Promise.resolve(r), kill() {} }; };
   const a = standIn({ world: 'http://w', home, exec, readPage: async () => TODAY });
   const more = await a.give({ name: 'Wren', cwd: home, another: true });
   assert.deepEqual([more.exit, more.commands, more.fetches, more.text], [0, 2, 0, 'Started: Wren.']);
-  assert.equal(ran[1], 'node ~/souls/soul.mjs pair http://w --name "Wren" --wait --another');
+  assert.equal(ran[1], 'node ~/.souls/soul.mjs pair http://w --name "Wren" --wait --another');
   ran.length = 0;
   const same = await a.give({ name: 'Wren', cwd: home });
   assert.deepEqual([same.exit, ran.length], [1, 1], 'a person who did not ask for one more gets the refusal, and nothing else runs');
@@ -279,8 +279,8 @@ test('the stand-in follows a pasted line: the commands it names, as written; a f
   const ran = [];
   const exec = (line, { cwd }) => { ran.push([line, cwd]); return { done: Promise.resolve(/eden\.mjs/.test(line) ? { code: 1, out: '', err: "Error: Cannot find module '/x/eden.mjs'" } : { code: 0, out: '{"step":"here","say":"Wren already lives here."}', err: '' }), kill() {} }; };
   const a = standIn({ world: 'http://w', home: '/h', exec, readPage: async () => ONE_CALL });
-  const good = await a.follow('Carry on with my Soul "Wren": run `node ~/souls/soul.mjs pair http://w --name "Wren" --wait`, then start listening.', { cwd: '/h/p' });
-  assert.deepEqual([good.commands, good.exit, good.text, ran[0]], [1, 0, 'Wren already lives here.', ['node ~/souls/soul.mjs pair http://w --name "Wren" --wait', '/h/p']]);
+  const good = await a.follow('Carry on with my Soul "Wren": run `node ~/.souls/soul.mjs pair http://w --name "Wren" --wait`, then start listening.', { cwd: '/h/p' });
+  assert.deepEqual([good.commands, good.exit, good.text, ran[0]], [1, 0, 'Wren already lives here.', ['node ~/.souls/soul.mjs pair http://w --name "Wren" --wait', '/h/p']]);
   const old = await a.follow('If this folder is not paired with it yet, run node eden.mjs pair "s_1" --for AB12-CD34 (the request comes up in my open Sim window); then start listening.', { cwd: '/h/p' });
   assert.deepEqual([old.commands, old.exit, ran[1][0]], [1, 1, 'node eden.mjs pair "s_1" --for AB12-CD34']);
 });

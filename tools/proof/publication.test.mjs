@@ -66,9 +66,9 @@ test('publication permits generic dotfiles, documentation placeholders, package 
   ]) assert.deepEqual(publicationFindings(value, { denylist: [] }), [], value);
 });
 
-test('publication permits the product folder ~/souls and still rejects folders near it (#6552)', () => {
-  for (const value of ['node ~/souls/soul.mjs pair <world> --name X',
-    'curl -fsS --create-dirs -o ~/souls/soul.mjs <world>/soul.mjs', 'the one home, ~/souls/.souls/'])
+test('publication permits the product folder ~/.souls and still rejects folders near it (#6552)', () => {
+  for (const value of ['node ~/.souls/soul.mjs pair <world> --name X',
+    'curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs', 'the one home, ~/.souls/'])
     assert.deepEqual(publicationFindings(value, { denylist: [] }), [], value);
   for (const value of [['~', 'souls-work', 'x'], ['~', 'soulsX', 'y'], ['$HOME', 'work', 'souls', 'z']].map(p => p.join('/')))
     assert.ok(publicationFindings(value, { denylist: [] }).length, value);

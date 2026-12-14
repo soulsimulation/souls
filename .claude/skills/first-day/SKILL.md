@@ -24,7 +24,7 @@ Run it yourself (the coordinator), or give it whole to one subagent. Do not spli
   Gene's own account or Chrome. Its Souls are retired and its worlds archived at the end of every walk.
 - **The naive agent:** a fresh Claude Code session that has never seen this repository:
   - an empty folder outside this repository's checkout, e.g. `mktemp -d` under the scratchpad;
-  - a home folder of its own: `HOME` is a new empty folder (so `~/souls` is the walk's, never yours, and the agent's
+  - a home folder of its own: `HOME` is a new empty folder (so `~/.souls` is the walk's, never yours, and the agent's
     first command finds no client), and the app's sign-in comes through `CLAUDE_CONFIG_DIR` pointed at your
     configuration; its working folder is inside that home;
   - its model sign-in: in GitHub the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (the long-lived token
@@ -35,7 +35,7 @@ Run it yourself (the coordinator), or give it whole to one subagent. Do not spli
     --output-format stream-json --verbose` run in that folder, so no hooks, plugins, user settings or this repo's
     `AGENTS.md` reach it, and every approval dialog the app would show goes to the person's hand
     (`tools/first-day/hand.mjs`), which counts it and answers allow. After the first ask for the client's command it
-    remembers its first two words (`node ~/souls/soul.mjs`), as the real dialog does. `--auto` runs it with
+    remembers its first two words (`node ~/.souls/soul.mjs`), as the real dialog does. `--auto` runs it with
     `--permission-mode auto` instead: faster, no dialogs to count;
   - check its first event in the transcript: no memory file and no instruction file from the home folder or this repository loaded.
     If any is, the run is contaminated: fix the isolation, start again.

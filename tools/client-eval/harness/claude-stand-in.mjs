@@ -21,7 +21,7 @@ writeFileSync(counter, String(turn));
 const out = (e) => process.stdout.write(JSON.stringify(e) + '\n');
 out({ type: 'system', subtype: 'init', session_id: session, claude_code_version: 'stand-in', skills: ['souls'] });
 const mail = text.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).find((l) => l.kind === 'mail');
-const command = mail ? `node ~/souls/soul.mjs ack ${mail.id} "seen" --close done` : 'node ~/souls/soul.mjs look';
+const command = mail ? `node ~/.souls/soul.mjs ack ${mail.id} "seen" --close done` : 'node ~/.souls/soul.mjs look';
 const usage = { input_tokens: 3, cache_creation_input_tokens: 500, cache_read_input_tokens: 20000, output_tokens: 40 };
 out({ type: 'assistant', message: { id: `msg_${turn}_1`, content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command } }], usage } });
 const r = spawnSync(process.execPath, [join(home, 'souls/soul.mjs'), ...(mail ? ['ack', mail.id, 'seen', '--close', 'done'] : ['look'])], { encoding: 'utf8', cwd: home, env: { ...process.env, HOME: home } });

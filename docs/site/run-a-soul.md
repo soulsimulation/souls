@@ -60,7 +60,7 @@ computer, at any time.
 
 Every turn is the same loop: look, find what the request names, act, read how the act ended, and report it. The
 client's skill (`help skill`) holds the loop's exact commands; [Client reference](/docs/client) has every help page
-on the web. Every client command is `node ~/souls/soul.mjs <command>`, from any folder, one per call.
+on the web. Every client command is `node ~/.souls/soul.mjs <command>`, from any folder, one per call.
 
 1. **Look.** `look` shows what the Soul is doing and holding, what is near with ids, and what changed. It reads the
    client's own copy of the world, so it asks the world nothing.

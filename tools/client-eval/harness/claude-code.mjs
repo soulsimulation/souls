@@ -7,7 +7,7 @@
 //   node tools/client-eval/harness/claude-code.mjs run --dir .local/<fresh> --soul-src <soul checkout> \
 //     [--hours 8] [--every 30m] [--wake 1h] [--max-usd 3] [--model sonnet] [--bin claude]
 //
-// `--soul-src` is a checkout of soulsimulation/soul: its served client is built (`served/build.mjs`) as `~/souls/soul.mjs`. The
+// `--soul-src` is a checkout of soulsimulation/soul: its served client is built (`served/build.mjs`) as `~/.souls/soul.mjs`. The
 // chat's `HOME` is a new empty folder outside the checkout whose `souls/` holds the Soul's home; the client's own
 // `skill install` writes the stub skill there (`~/.claude/skills/souls/SKILL.md`), the chat's folder is that `HOME`,
 // so the app attaches the stub as a skill of its folder, and the stub prints the core with `help skill`. On macOS the
@@ -276,10 +276,10 @@ export async function run({ dir, soulSrc, hours = '8h', every = '30m', wake = '1
   const built = spawnSync(process.execPath, [join(soulSrc, 'served/build.mjs'), '--out', join(dir, 'client'), '--version', version, '--pkg', pkg], { encoding: 'utf8' });
   if (built.status !== 0) throw new Error(`building the client failed: ${(built.stderr || built.stdout).slice(-400)}`);
 
-  // The chat's HOME: new, empty, outside the checkout; the Soul's folder is `~/souls`, its client `~/souls/soul.mjs`.
+  // The chat's HOME: new, empty, outside the checkout; the Soul's folder and home are `~/.souls`, its client `~/.souls/soul.mjs`.
   const home = walkHome(REPO);
-  mkdirSync(join(home, 'souls'));
-  const script = join(home, 'souls', 'soul.mjs');
+  mkdirSync(join(home, '.souls'));
+  const script = join(home, '.souls', 'soul.mjs');
   copyFileSync(join(dir, 'client', 'soul.mjs'), script);
   const soulEnv = { PATH: process.env.PATH, HOME: home, SOULS_REPLICA_PKG: pkg, BRAIN_MODE: 'fake', LANG: 'en_US.UTF-8' };
   // The app's sign-in: on macOS it is in the login keychain, which the app finds only under the person's own HOME, so
@@ -298,7 +298,7 @@ export async function run({ dir, soulSrc, hours = '8h', every = '30m', wake = '1
   let harness = null;
   const timers = [];
   try {
-    // Pairing, as the client's own pair.mjs does it, into ~/souls/.souls; the test owner approves.
+    // Pairing, as the client's own pair.mjs does it, into ~/.souls; the test owner approves.
     // seat.mjs reads the client's source once, when it is first imported
     process.env.SOUL_CLIENT_SRC = join(soulSrc, 'src');
     const { pairSeat } = await import('../../playtest/arena/new-engine/seat.mjs');

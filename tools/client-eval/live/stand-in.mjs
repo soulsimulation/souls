@@ -32,7 +32,7 @@ const client = (words) => spawnSync(process.execPath, [join(home, 'souls/soul.mj
 let k = 0;
 const run = (words) => {
   k++;
-  out({ type: 'assistant', message: { id: `msg_${turn}_${k}`, content: [{ type: 'tool_use', id: `t${k}`, name: 'Bash', input: { command: `node ~/souls/soul.mjs ${words.map((w) => (/[\s"]/.test(w) ? `'${w}'` : w)).join(' ')}` } }], usage } });
+  out({ type: 'assistant', message: { id: `msg_${turn}_${k}`, content: [{ type: 'tool_use', id: `t${k}`, name: 'Bash', input: { command: `node ~/.souls/soul.mjs ${words.map((w) => (/[\s"]/.test(w) ? `'${w}'` : w)).join(' ')}` } }], usage } });
   const r = client(words);
   out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `t${k}`, content: String(r.stdout).slice(-400) }] } });
   return String(r.stdout).split('\n').filter((l) => l.startsWith('{')).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).at(-1) ?? null;

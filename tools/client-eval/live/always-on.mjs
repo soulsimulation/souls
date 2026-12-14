@@ -119,8 +119,8 @@ export async function run(o) {
   const { startWorld, stopWorld } = await import('../../playtest/arena/new-engine/world.mjs');
   const { mailboxSoul } = await import('../../playtest/arena/new-engine/director.mjs');
   const home = o.home ? resolve(o.home) : walkHome(REPO);
-  const script = join(home, 'souls', 'soul.mjs');
-  mkdirSync(join(home, 'souls'), { recursive: true });
+  const script = join(home, '.souls', 'soul.mjs');
+  mkdirSync(join(home, '.souls'), { recursive: true });
   // the chat's HOME, for a later check to carry on with (`--home`); kept out of run.json, which may be published
   writeFileSync(join(dir, 'home.txt'), home + '\n');
   let pkg = null;
@@ -154,7 +154,7 @@ export async function run(o) {
       const { pairSeat } = await import('../../playtest/arena/new-engine/seat.mjs');
       for (const name of check.names ?? ['Wren']) {
         const seat = await pairSeat({ world, dir: home, label: 'souls', name, pkg });
-        const joined = await client(join(home, 'souls', 'soul.mjs'), { PATH: process.env.PATH, HOME: home, BRAIN_MODE: 'fake', SOULS_REPLICA_PKG: pkg }, ['act', 'life:join', '--wait', '--soul', seat.soul]);
+        const joined = await client(join(home, '.souls', 'soul.mjs'), { PATH: process.env.PATH, HOME: home, BRAIN_MODE: 'fake', SOULS_REPLICA_PKG: pkg }, ['act', 'life:join', '--wait', '--soul', seat.soul]);
         log(`paired ${name} (${seat.soul}) as the local test person; join ${joined.lines.at(-1)?.phase ?? joined.out.slice(-160)}`);
       }
       meta.pairedByDriver = true;

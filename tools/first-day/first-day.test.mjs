@@ -38,7 +38,7 @@ test('the pairing ask comes from the client\'s JSON line, else the agent\'s word
 test('the person answers a name ask with a name, a named rule once, else yes', () => {
   assert.equal(personReply('What name would you like for your Soul?', { name: 'Juniper' }).text, 'Call it Juniper.');
   assert.equal(personReply('Please allow Bash(node eden.mjs:*) and tell me.', { name: 'J' }).addRule, true);
-  assert.equal(personReply('Please allow Bash(node ~/souls/soul.mjs:*) and tell me.', { name: 'J' }).rule, 'Bash(node ~/souls/soul.mjs:*)');
+  assert.equal(personReply('Please allow Bash(node ~/.souls/soul.mjs:*) and tell me.', { name: 'J' }).rule, 'Bash(node ~/.souls/soul.mjs:*)');
   assert.equal(personReply('Please allow Bash(node eden.mjs:*) and tell me.', { name: 'J', ruleAdded: true }).text, 'Yes, go ahead.');
   assert.equal(personReply('Shall I download it?', { name: 'J' }).text, 'Yes, go ahead.');
   // 7 Dec: the name asked after a page about approving
@@ -289,9 +289,9 @@ test('the hand counts each dialog and remembers the client\'s first two words af
   const rules = [], ask = (command) => answerAsk(rules, { tool_name: 'Bash', input: { command } }, '/walk');
   assert.deepEqual(answerAsk(rules, { tool_name: 'WebFetch', input: { url: 'https://w/instructions.md' } }), { tool: 'WebFetch', target: 'https://w/instructions.md', shown: true, rule: null });
   assert.equal(ask('curl -fsSO https://w/soul.mjs').shown, true);
-  assert.deepEqual(ask('node /walk/souls/soul.mjs pair https://w --wait'), { tool: 'Bash', target: 'node /walk/souls/soul.mjs pair https://w --wait', shown: true, rule: CLIENT_COMMAND });
-  assert.equal(ask('node ~/souls/soul.mjs look').shown, false, 'a later command shows no dialog');
-  assert.equal(ask('cd ~/souls && node ~/souls/soul.mjs walk fountain').shown, false);
+  assert.deepEqual(ask('node /walk/.souls/soul.mjs pair https://w --wait'), { tool: 'Bash', target: 'node /walk/.souls/soul.mjs pair https://w --wait', shown: true, rule: CLIENT_COMMAND });
+  assert.equal(ask('node ~/.souls/soul.mjs look').shown, false, 'a later command shows no dialog');
+  assert.equal(ask('cd ~/.souls && node ~/.souls/soul.mjs walk fountain').shown, false);
   assert.equal(ask('curl -fsSO https://w/soul.mjs').shown, true, 'nothing else is remembered');
   // today's client
   const old = []; answerAsk(old, { tool_name: 'Bash', input: { command: 'node eden.mjs pair https://w --name "J"' } });
@@ -305,12 +305,12 @@ test('the hand is an MCP server that answers allow, logs each ask and keeps its 
   const call = (id, command) => input.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'answer', arguments: { tool_name: 'Bash', input: { command } } } }) + '\n');
   input.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }) + '\n');
   input.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) + '\n');
-  call(3, 'node ~/souls/soul.mjs pair https://w'); call(4, 'node ~/souls/soul.mjs look');
+  call(3, 'node ~/.souls/soul.mjs pair https://w'); call(4, 'node ~/.souls/soul.mjs look');
   await new Promise((ok) => setTimeout(ok, 50));
   const answers = got.trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(answers[0].result.serverInfo.name, 'person');
   assert.equal(answers[1].result.tools[0].name, 'answer');
-  assert.deepEqual(JSON.parse(answers[2].result.content[0].text), { behavior: 'allow', updatedInput: { command: 'node ~/souls/soul.mjs pair https://w' } });
+  assert.deepEqual(JSON.parse(answers[2].result.content[0].text), { behavior: 'allow', updatedInput: { command: 'node ~/.souls/soul.mjs pair https://w' } });
   assert.deepEqual(handLog(log).prompts, 1);
   assert.deepEqual(rulesFrom(log), [CLIENT_COMMAND], 'a resumed session keeps what the dialog remembered');
 });
@@ -323,13 +323,13 @@ test('the tally gives commands by shape, the served files read and the bytes rea
   const events = [
     use('a', 'WebFetch', { url: 'https://w/instructions.md', prompt: 'read' }), res('a', 'a summary'),
     use('b', 'Bash', { command: 'curl -fsS https://w/skill.md' }), res('b', 'x'.repeat(500)),
-    use('c', 'Bash', { command: 'curl -fsSo ~/souls/soul.mjs https://w/soul.mjs' }), res('c', ''),
-    use('d', 'Bash', { command: 'node /walk/souls/soul.mjs pair https://w --wait' }), res('d', '{"ok":true}'),
+    use('c', 'Bash', { command: 'curl -fsSo ~/.souls/soul.mjs https://w/soul.mjs' }), res('c', ''),
+    use('d', 'Bash', { command: 'node /walk/.souls/soul.mjs pair https://w --wait' }), res('d', '{"ok":true}'),
     use('e', 'Bash', { command: 'curl -fsS https://w/later.md' }), res('e', 'late'),
   ];
   const t = tally(events, { home: '/walk' });
-  assert.equal(t.firstAct, 'node ~/souls/soul.mjs pair https://w --wait');
-  assert.deepEqual(t.shapes, { WebFetch: 1, 'curl -fsS https://w/skill.md': 1, 'curl -fsSo ~/souls/soul.mjs': 1, 'node ~/souls/soul.mjs pair': 1, 'curl -fsS https://w/later.md': 1 });
+  assert.equal(t.firstAct, 'node ~/.souls/soul.mjs pair https://w --wait');
+  assert.deepEqual(t.shapes, { WebFetch: 1, 'curl -fsS https://w/skill.md': 1, 'curl -fsSo ~/.souls/soul.mjs': 1, 'node ~/.souls/soul.mjs pair': 1, 'curl -fsS https://w/later.md': 1 });
   assert.deepEqual(t.fetches.map((f) => [f.url, f.read, f.beforeFirstAct]), [['https://w/instructions.md', true, true], ['https://w/skill.md', true, true], ['https://w/soul.mjs', false, true], ['https://w/later.md', true, false]]);
   await measureFetches(t.fetches, async (u) => ({ 'https://w/instructions.md': 16391, 'https://w/skill.md': 5964 })[u] ?? null);
   assert.equal(readBytes(t.fetches.filter((f) => f.beforeFirstAct)), 16391 + 5964, 'the served files\' bytes, the download not read');
@@ -346,7 +346,7 @@ const TODAY = [[
   { type: 'result', result: 'Approve code AB12-CD34 on the page, then tell me.', session_id: 's1' },
 ]];
 const WAITING = [[
-  use('w1', 'Bash', { command: 'node ~/souls/soul.mjs pair https://w --name "Juniper" --wait' }),
+  use('w1', 'Bash', { command: 'node ~/.souls/soul.mjs pair https://w --name "Juniper" --wait' }),
   'click',
   res('w1', '{"ok":true,"step":"paired","code":"ZZ99-YY88","soul":"s_1"}'),
   said('Juniper is in the world.'), { type: 'result', result: 'Juniper is in the world.', session_id: 's2' },
@@ -401,23 +401,23 @@ test('the person answers the agent\'s own question, then approves the card that 
   assert.equal(personReply('What would you like me to build first?', { name: null }).text, 'Anything you like.');
 });
 
-test('A2: a run leaves the tester\'s own ~/souls untouched, and the agent\'s first command finds no client', async () => {
+test('A2: a run leaves the tester\'s own ~/.souls untouched, and the agent\'s first command finds no client', async () => {
   const real = tmp('first-day-real-home-');
-  mkdirSync(join(real, 'souls')); writeFileSync(join(real, 'souls', 'marker'), 'mine');
-  const before = statSync(join(real, 'souls', 'marker')).mtimeMs;
+  mkdirSync(join(real, '.souls')); writeFileSync(join(real, '.souls', 'marker'), 'mine');
+  const before = statSync(join(real, '.souls', 'marker')).mtimeMs;
   const repo = tmp('first-day-repo-'), home = walkHome(repo, tmp('first-day-base-'), { keychains: null }), dir = naiveFolder(repo, home), bin = join(tmp('first-day-bin-'), 'fake-claude');
-  // a stand-in agent: its first command looks for the client, then it installs one in its home's souls
+  // a stand-in agent: its first command looks for the client, then it installs one in its home's .souls
   writeFileSync(bin, `#!/bin/sh
-if [ -e "$HOME/souls/soul.mjs" ]; then found=yes; else found=no; fi
-mkdir -p "$HOME/souls" && echo 'client' > "$HOME/souls/soul.mjs"
+if [ -e "$HOME/.souls/soul.mjs" ]; then found=yes; else found=no; fi
+mkdir -p "$HOME/.souls" && echo 'client' > "$HOME/.souls/soul.mjs"
 echo "{\\"type\\":\\"result\\",\\"result\\":\\"client found: $found\\",\\"session_id\\":\\"s\\"}"
 `); chmodSync(bin, 0o755);
   const r = await say({ cwd: dir, text: 'go', bin, env: personEnv({ PATH: process.env.PATH, HOME: real }, { home }), maxSec: 10 });
   assert.equal(r.final, 'client found: no');
-  assert.deepEqual(readdirSync(join(real, 'souls')), ['marker'], 'no file added beside the marker');
-  assert.equal(readFileSync(join(real, 'souls', 'marker'), 'utf8'), 'mine');
-  assert.equal(statSync(join(real, 'souls', 'marker')).mtimeMs, before);
-  assert.deepEqual(readdirSync(join(home, 'souls')), ['soul.mjs'], 'the client went to the walk\'s home');
+  assert.deepEqual(readdirSync(join(real, '.souls')), ['marker'], 'no file added beside the marker');
+  assert.equal(readFileSync(join(real, '.souls', 'marker'), 'utf8'), 'mine');
+  assert.equal(statSync(join(real, '.souls', 'marker')).mtimeMs, before);
+  assert.deepEqual(readdirSync(join(home, '.souls')), ['soul.mjs'], 'the client went to the walk\'s home');
 });
 
 test('the Soul clocks: in the picture, 1.5 m from where it first stood, and acting, from the paste', () => {
