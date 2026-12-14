@@ -1551,7 +1551,13 @@ fn test_step() -> Micros {
 
 /// A carrier's follow order in its crew (`souls:follow`, by intent), the front's walk it was made for, whether it
 /// turns, and its place from the front (`Keeps::place`).
-type CarryFollow = (Id, Id, bool, [i64; 2]);
+type CarryFollow = (Id, engine::Led, bool, [i64; 2]);
+
+/// One join can lead several walks. Reuse its Follow only on the same leg.
+/// A turn finishes where the leader actually stopped, even short of the goal.
+fn keep_leg(prior: engine::Led, next: engine::Led, turned: bool, going: bool) -> bool {
+    prior == next && (!turned || going)
+}
 
 /// The wall clock read once, at start, carried on by the monotonic clock (K7): µs from the Unix epoch, never a step.
 #[derive(Clone, Copy, Debug)]
@@ -6299,7 +6305,7 @@ impl Clock {
         }
         let heard = std::mem::take(&mut b.heard);
         if !orders.is_empty() {
-            self.write_own(orders, "standing orders");
+            self.write_orders(orders, "standing orders");
         }
         if !wind.is_empty() {
             self.write_own(wind, "the wind-down");
@@ -7554,8 +7560,37 @@ impl Clock {
             .map(|b| std::mem::take(&mut b.orders.log))
             .unwrap_or_default();
         if !orders.is_empty() {
-            self.write_own(orders, "follow orders");
+            self.write_orders(orders, "follow orders");
         }
+    }
+
+    /// The minted order ID (field 1) remains distinct for cancellation and replay.
+    /// The follower's own join authorizes both the order start and each physical input.
+    fn write_orders(&mut self, mut orders: Vec<Effect>, what: &'static str) {
+        if !self.carry_follows.is_empty()
+            && let Some(e) = &self.engine
+        {
+            for effect in &mut orders {
+                let env = &mut effect.envelope;
+                let (Actor::Soul(soul), Cause::Intent(id)) = (env.actor, env.cause) else {
+                    continue;
+                };
+                if effect.events.iter().flatten().any(|v| {
+                    matches!(
+                        v.name.as_str(),
+                        sim::host::restart::ORDER | sim::orders::INPUT
+                    )
+                }) && let Some((a, join)) = e.follower_join(self.replica.tree(), env.node, soul)
+                    && self
+                        .carry_follows
+                        .get(&(a, env.node))
+                        .is_some_and(|v| v.0 == id)
+                {
+                    env.cause = Cause::Intent(join);
+                }
+            }
+        }
+        self.write_own(orders, what);
     }
 
     fn keep_follow_orders(&mut self, now: Micros) {
@@ -7715,6 +7750,18 @@ impl Clock {
         for (a, walk, said) in held {
             if self.open.contains_key(&walk) && b.cancel(walk) == Some(Cut::Stopped) {
                 held_walks.push((walk, said));
+            } else if !self.open.contains_key(&walk) {
+                e.stop_member_walk(
+                    self.replica.tree(),
+                    b,
+                    a,
+                    walk,
+                    Refusal {
+                        name: CREW_HELD_UP,
+                        detail: said,
+                    },
+                    now,
+                );
             }
             let crew: Vec<(Id, Id)> = self
                 .carry_follows
@@ -7793,10 +7840,8 @@ impl Clock {
             );
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
                 Some(_) if exact != was_exact => (true, !going),
-                // The walk that turns the crew has ended, wherever the front stood (a spot short of its goal, say):
-                // the turn is finished there, each place its turned one.
-                Some((_, made_for, true, _)) if made_for == walk && !going => (true, true),
-                Some((_, made_for, ..)) if made_for == walk => continue,
+                Some((_, prior, turned, _)) if keep_leg(prior, k.led, turned, going) => continue,
+                Some((_, prior, ..)) if prior.walk == walk => (true, !going),
                 // The front's new walk: a turn either way takes the places again; a straight one keeps them, unless
                 // its place from the front is another (#7181: an end stands beyond its place on this walk).
                 Some((order, _, turned, kept)) => {
@@ -7809,7 +7854,7 @@ impl Clock {
                     if same && (!going || straight) {
                         if going {
                             self.carry_follows
-                                .insert((a, walker), (order, walk, false, kept));
+                                .insert((a, walker), (order, k.led, false, kept));
                         }
                         continue;
                     }
@@ -7883,7 +7928,7 @@ impl Clock {
                         (a, walker),
                         (
                             id,
-                            walk,
+                            k.led,
                             (turn.is_some() || beyond.is_some()) && !finish,
                             k.place,
                         ),
@@ -7919,9 +7964,21 @@ impl Clock {
         }
         // The front's walk stops where it is, ended by why its carry broke off.
         let mut stopped = Vec::new();
-        for (_, walk, why, said) in over {
+        for (a, walk, why, said) in over {
             if self.open.contains_key(&walk) && b.cancel(walk) == Some(Cut::Stopped) {
                 stopped.push((walk, why, said));
+            } else if !self.open.contains_key(&walk) {
+                e.stop_member_walk(
+                    self.replica.tree(),
+                    b,
+                    a,
+                    walk,
+                    Refusal {
+                        name: why,
+                        detail: said.unwrap_or_default(),
+                    },
+                    now,
+                );
             }
         }
         // #5441: a carriers-apart stop names who was off its place, how far, and what was in its way.
@@ -14594,6 +14651,33 @@ mod made_way_tests {
 #[cfg(test)]
 mod standing_order_carry_tests {
     use super::*;
+
+    #[test]
+    fn another_leg_of_the_same_join_refreshes_the_follow() {
+        let leg = engine::Led {
+            front: Id::new(Scope([0x73; 16]), 1).unwrap(),
+            walk: Id::new(Scope([0x73; 16]), 2).unwrap(),
+            turn: None,
+            from: 0,
+            goal: Some(Vec3::ZERO),
+            out: 0,
+            out_from: 0,
+        };
+        assert!(keep_leg(leg, leg, false, true));
+        assert!(keep_leg(leg, leg, false, false));
+        let farther = engine::Led {
+            goal: Some(Vec3::new(1_000_000, 0, 0)),
+            ..leg
+        };
+        assert!(!keep_leg(leg, farther, false, true));
+        let turned = engine::Led {
+            turn: Some(([0, 0], [1, 0])),
+            ..leg
+        };
+        assert!(!keep_leg(leg, turned, false, true));
+        assert!(keep_leg(turned, turned, true, true));
+        assert!(!keep_leg(turned, turned, true, false));
+    }
 
     fn effect(intent: Id, ended: bool) -> Effect {
         Effect {

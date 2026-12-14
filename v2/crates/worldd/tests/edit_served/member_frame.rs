@@ -43,6 +43,16 @@ fn joined(tag: &str, shade: bool, ground: bool) -> Build {
     setup(tag, shade, ground, 1, (64, -31))
 }
 fn setup(tag: &str, shade: bool, ground: bool, most: i64, start: (i64, i64)) -> Build {
+    setup_stock(tag, shade, ground, most, start, false)
+}
+fn setup_stock(
+    tag: &str,
+    shade: bool,
+    ground: bool,
+    most: i64,
+    start: (i64, i64),
+    only_bents: bool,
+) -> Build {
     let d = scratch(tag);
     let (facts, file, site, stock) = if shade {
         (
@@ -53,6 +63,27 @@ fn setup(tag: &str, shade: bool, ground: bool, most: i64, start: (i64, i64)) -> 
         )
     } else {
         (frame_world(&d), "rack_bay.json", "site-bay", "yard-frame-1")
+    };
+    // Keep the outward sweep clear of loose parts. The third member supplies
+    // the obstruction and walks away under their own command.
+    let facts = if only_bents {
+        let mut f = json::parse(&facts).unwrap();
+        let json::Value::Obj(top) = &mut f else {
+            panic!("facts")
+        };
+        let json::Value::Arr(things) = &mut top.iter_mut().find(|(k, _)| k == "things").unwrap().1
+        else {
+            panic!("things")
+        };
+        things.retain(|t| {
+            !matches!(
+                t.get("id").and_then(json::Value::str),
+                Some("timber-rail-1" | "timber-rail-2" | "shade-cloth")
+            )
+        });
+        f.to_json()
+    } else {
+        facts
     };
     let entries = d.join("entries");
     let carry = entries.join("carry.json");
@@ -471,4 +502,150 @@ fn shipped_part_revisions_declare_public_station_distances() {
             check(64, "member_across_mm", 450);
         }
     }
+}
+
+#[test]
+fn a_held_support_keeps_its_role_while_free_members_take_the_next_job() {
+    held_bent("ms-spare", false);
+}
+
+#[test]
+fn a_blocked_support_leave_stops_the_next_job_until_clear() {
+    held_bent("ms-block", true);
+}
+
+fn held_bent(tag: &str, leaving: bool) {
+    use worldd::engine::steps::{F_MEMBER_ACTIVITY, pending_member_leave_answers};
+    let mut b = setup_stock(tag, true, false, 1, (64, -31), true);
+    let w = &b.w;
+    let (parent, part) = (b.activity, b.part);
+    let site = where_is(w, parent).0.unwrap();
+    let children = || {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        t.children(t.handle(w.ground).unwrap())
+            .unwrap()
+            .iter()
+            .filter_map(|h| t.node(*h))
+            .filter(|n| n.fields().get(&F_MEMBER_ACTIVITY) == Some(&parent.to_value()))
+            .map(|n| n.id())
+            .collect::<Vec<_>>()
+    };
+    let from = world_tick(w);
+    while !logged(w).iter().flat_map(|p| &p.effects).any(|e| {
+        e.envelope.node != parent
+            && e.events
+                .iter()
+                .flatten()
+                .any(|v| v.name.as_str() == "souls:activity-started")
+    }) {
+        assert!(world_since(w, from) < Duration::from_secs(12));
+        pass(w, Duration::from_millis(50));
+    }
+    let [child]: [_; 1] = children().try_into().unwrap();
+    let ok = |got: Got| assert_eq!(got.kind, 1, "{got:?}");
+    ok(b.hands[0].act("part:take", child, BTreeMap::from([(1, part.to_value())])));
+    ok(b.hands[0].act(
+        "part:put",
+        child,
+        BTreeMap::from([(1, site.to_value()), (2, Value::Uint(1))]),
+    ));
+    ok(b.hands[0].act("activity:leave", child, BTreeMap::new()));
+    assert_eq!(where_is(w, part).0, Some(site));
+    assert_eq!(tree_members(w, child), Some(1));
+
+    let walk = |h: &mut Hand, x: i64, z: i64| {
+        h.crew = None;
+        h.walk_to(w.ground, v3(x * 1000, 0, z * 1000));
+        ok(socket_end(&mut h.s))
+    };
+    walk(&mut b.setup, 65_000, -26_700);
+    let n = logged(w).len();
+    if leaving {
+        b.hands[1].send("activity:leave", child, BTreeMap::new());
+        pass(w, Duration::from_millis(50));
+    }
+    ok(b.setup.act("activity:join", parent, BTreeMap::new()));
+    assert_eq!(tree_members(w, parent), Some(3));
+    if leaving {
+        pass(w, Duration::from_secs(1));
+        let pending = || pending_member_leave_answers(served_copy(w).0.tree());
+        let [leave]: [_; 1] = pending().try_into().unwrap();
+        assert_eq!(leave.request.target, Some(Target::Node(child)));
+        assert_eq!(where_is(w, part).0, Some(site));
+        assert_eq!(tree_members(w, child), Some(1));
+        assert!(children().is_empty());
+        let events = logged(w);
+        let mut waits = vec![];
+        for v in events[n..]
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+        {
+            assert_ne!(v.name.as_str(), "souls:member-step");
+            if v.name.as_str() == "souls:member-waiting" && v.fields[&1] == child.to_value() {
+                let Value::Bytes(detail) = &v.fields[&3] else {
+                    panic!("leave detail")
+                };
+                assert!(
+                    String::from_utf8_lossy(detail)
+                        .contains(&replica::world_model::show(body_of(w, b.setup.soul)))
+                );
+                waits.push(v.fields[&2].clone());
+            }
+        }
+        assert_eq!(waits, vec![Value::Bytes(b"laydown.no-room".to_vec())]);
+        walk(&mut b.setup, 65_000, -30_500);
+        pass(w, Duration::from_secs(4));
+        assert!(pending().is_empty());
+        ok(socket_end(&mut b.hands[1].s));
+        assert_eq!(where_is(w, part).0, Some(w.ground));
+        pass(w, Duration::from_secs(1));
+        assert!(
+            logged(w)[n..]
+                .iter()
+                .flat_map(|p| &p.effects)
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|v| v.name.as_str() == "souls:member-step")
+        );
+    } else {
+        pass(w, Duration::from_secs(10));
+        let [next]: [_; 1] = children().try_into().unwrap();
+        assert_eq!(tree_members(w, next), Some(2));
+        assert_eq!(tree_members(w, child), Some(1));
+        assert_eq!(where_is(w, part).0, Some(site));
+        assert_eq!(where_is(w, child).0, Some(part));
+    }
+}
+
+#[test]
+fn an_ordinary_follow_still_runs_under_the_order_itself() {
+    let (mut c, _) = stand_crew_held("ms-regular", 2, None);
+    let (front, back) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    let n = logged(&c.w).len();
+    let (end, _) = c.led(
+        v3(front.x + 3 * M, 0, front.z),
+        apart_mm(front, back) * 1000,
+    );
+    assert_eq!(end.reason, "souls:crew-held-up");
+    let mut seen = [false; 2];
+    for e in logged(&c.w)[n..]
+        .iter()
+        .flat_map(|p| &p.effects)
+        .filter(|e| e.envelope.node == c.bb)
+    {
+        for v in e.events.iter().flatten() {
+            let i = match v.name.as_str() {
+                sim::host::restart::ORDER => 0,
+                sim::orders::INPUT => 1,
+                _ => continue,
+            };
+            seen[i] = true;
+            let Cause::Intent(id) = e.envelope.cause else {
+                panic!("order intent")
+            };
+            assert_eq!(v.fields[&1], id.to_value());
+        }
+    }
+    assert_eq!(seen, [true; 2]);
 }
