@@ -164,3 +164,20 @@ process.stdout.write(JSON.stringify({ type: 'result', result: 'ok', session_id: 
   assert.equal(r.final, 'ok');
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'seen.json'), 'utf8')), JSON.parse(readFileSync(settings, 'utf8')));
 });
+
+test('a refusal between turns (a background task\'s) ends an open session too: the next line is never written', async () => {
+  const dir = tmp('seat-refusal-between-'), bin = join(dir, 'app'), lines = join(dir, 'lines');
+  writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs'), out = (e) => process.stdout.write(JSON.stringify({ session_id: 's-between', ...e }) + '\\n');
+process.stdin.on('data', (d) => { fs.appendFileSync(${JSON.stringify(lines)}, d); const t = JSON.parse(d).message;
+  out({ type: 'system', subtype: 'init' }); out({ type: 'user', message: t }); out({ type: 'result', result: 'listening' });
+  setTimeout(() => { out(${JSON.stringify(useOf('p1', PAIR))}); out(${JSON.stringify({ ...AUTO_DENIED, session_id: 's-between' })}); }, 50); });
+`);
+  chmodSync(bin, 0o755);
+  const chat = liveSession({ cwd: dir, bin, env: { PATH: process.env.PATH, HOME: dir }, flags: [] });
+  assert.equal((await chat.say('hello', { maxSec: 10 })).final, 'listening');
+  await new Promise((ok) => setTimeout(ok, 400));
+  assert.equal(chat.refused?.by, 'safety');
+  assert.equal((await chat.say('Yes, go ahead.', { maxSec: 10 })).sent, false);
+  assert.equal(readFileSync(lines, 'utf8').trim().split('\n').length, 1);
+});

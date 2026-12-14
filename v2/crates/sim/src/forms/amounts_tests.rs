@@ -74,6 +74,8 @@ const ENTRY: &str = r#"{
       "effects": [{ "change": "create", "kind": "KIND", "into": "rest", "event": "made" }] },
     "remove": { "who": "anyone", "steps": [{ "step": "wait", "us": 50000 }],
       "effects": [{ "change": "remove", "what": { "arg": "other" }, "event": "used_up" }] },
+    "put_held_away": { "who": "anyone", "steps": [{ "step": "wait", "us": 50000 }],
+      "effects": [{ "change": "remove", "what": { "held": "f4:vessel" }, "event": "put_away" }] },
     "begin": { "who": "anyone", "steps": [{ "step": "wait", "us": 50000 }],
       "effects": [{ "change": "link", "link": "user", "from": "actor", "event": "begun" },
         { "change": "set", "field": "mood", "to": "sad", "event": "saddened" },
@@ -2649,4 +2651,89 @@ fn i7820_body_owned_takes_reserve_the_pending_argument() {
             assert!(b.p.forms.map_effects.is_empty());
         }
     }
+}
+
+/// #8219: a remove of what the actor holds of a kind (`{"held": <kind>}`, the kind by its plain name as an entry writes
+/// it) takes every one of that kind in the actor's own hands, and nothing else: not one lying loose, not one another
+/// body holds. Holding none, it is done and writes nothing, never refused (a leave that lays a tool down stays always
+/// accepted). The thing here is a vessel, not a card.
+#[test]
+fn i8219_remove_held_takes_its_own_and_holding_none_changes_nothing() {
+    let mut b = Bench::new(2, 1, &[0]);
+    let entry = b.entry.clone();
+    let (body, other, loose) = (id(2), id(3), id(100));
+    let mut n = 0;
+    let mut run = |b: &mut Bench, who: Id, form: &str| {
+        n += 1;
+        assert!(matches!(
+            b.ask(&entry, who, loose, form, None, intent(who, n)),
+            Ok(Asked::Started(_))
+        ));
+        let mut removed = Vec::new();
+        while !b.p.forms.is_empty() {
+            b.tick();
+            removed.extend(
+                b.flush()
+                    .0
+                    .iter()
+                    .flat_map(Effect::changes)
+                    .filter_map(|c| match c.change {
+                        Change::Remove { node } => Some(node),
+                        _ => None,
+                    }),
+            );
+        }
+        let e = b.p.forms.ended.pop().expect("ended");
+        (e.how.as_str().to_owned(), removed)
+    };
+    let held = |b: &Bench, who: Id| -> Vec<Id> {
+        let h = b.tree.handle(who).expect("the body");
+        b.tree
+            .children(h)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|c| b.tree.node(*c))
+            .map(|n| n.id())
+            .collect()
+    };
+    // Holding none: done, nothing removed.
+    assert_eq!(
+        run(&mut b, body, "put_held_away"),
+        ("done".to_owned(), vec![])
+    );
+    // Two in its own hands, one in the other body's, one loose.
+    for who in [body, body, other] {
+        assert_eq!(run(&mut b, who, "make_held").0, "done");
+    }
+    let mine = held(&b, body);
+    assert_eq!((mine.len(), held(&b, other).len()), (2, 1));
+    let (how, mut removed) = run(&mut b, body, "put_held_away");
+    removed.sort();
+    assert_eq!(
+        (how.as_str(), removed),
+        ("done", mine.clone()),
+        "both of its own, and only those"
+    );
+    assert_eq!(held(&b, body), vec![]);
+    assert_eq!(held(&b, other).len(), 1, "another body's is not taken");
+    assert!(b.tree.handle(loose).is_some(), "nor one lying loose");
+    // Again, holding none: done, nothing removed.
+    assert_eq!(
+        run(&mut b, body, "put_held_away"),
+        ("done".to_owned(), vec![])
+    );
+    // A target that is not a kind's name is refused when the form binds.
+    let bad = parse(
+        &b.entry
+            .to_json()
+            .replace(r#"{"held":"f4:vessel"}"#, r#"{"held":7}"#),
+    )
+    .expect("JSON");
+    assert_ne!(bad, b.entry);
+    assert_eq!(
+        bind_effects_with(&bad, "put_held_away", &BTreeMap::new())
+            .expect_err("refused")
+            .name,
+        "step-malformed"
+    );
 }

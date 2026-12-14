@@ -3209,3 +3209,62 @@ fn i8187_on_ground_at(raise_mm: i64) {
     assert!(storeys[0].1.is_some(), "a place on its own floor");
     assert_eq!(storeys[1].1, None, "none on the floor above");
 }
+
+/// #8185: a selector that finds nothing is told by the kind ids it looked for and where, with the next step; a `here`
+/// set over a kind nobody can take (a sink) is told without the hand and the take.
+#[test]
+fn a_selector_that_finds_nothing_says_what_where_and_next() {
+    let j = |t: &str| replica::rules::json::parse(t).unwrap();
+    let kinds = j(
+        r#"{ "t:letter": { "forms": { "take": { "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand" }] } } },
+        "t:sink": { "forms": { "turn_on": { "effects": [] } } } }"#,
+    );
+    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, far);
+    let s = |kind: &str, set: &str| {
+        format!(
+            r#"{{ "of": "things", {kind} "in": "{set}", "anchor": "me", "order": "nearest", "rank": 1 }}"#
+        )
+    };
+    assert_eq!(
+        at(&s(r#""kind": "t:letter","#, "here"), false),
+        "k: no t:letter in hand or within 20 m; next: take one, or stand within 20 m of one"
+    );
+    assert_eq!(
+        at(&s(r#""kind": "t:sink","#, "here"), false),
+        "k: no t:sink within 20 m; next: stand within 20 m of one"
+    );
+    assert_eq!(
+        at(&s(r#""kind": ["t:sink", "t:letter"],"#, "held"), false),
+        "k: no t:sink or t:letter in hand; next: take one first"
+    );
+    assert_eq!(
+        at(&s("", "held"), false),
+        "k: nothing in hand; next: take something first"
+    );
+    assert_eq!(
+        at(&s("", "this"), false),
+        "k: nothing in it; next: put something in it first"
+    );
+    assert_eq!(
+        at(&s(r#""kind": "t:letter","#, "parent"), false),
+        "k: no t:letter beside it; next: put one beside it first"
+    );
+    assert_eq!(
+        at(&s("", "this"), true),
+        "k: any thing in it is told only within reach; next: walk to it, then ask again"
+    );
+    // measured from the thing acted on (a cord's board, a filter's carafe): standing near one is no help
+    let from_it = |kind: &str| {
+        format!(
+            r#"{{ "of": "things", "kind": "{kind}", "in": "here", "anchor": "this", "order": "nearest", "rank": 1 }}"#
+        )
+    };
+    assert_eq!(
+        at(&from_it("t:sink"), false),
+        "k: no t:sink within 20 m of it; next: bring it within 20 m of one"
+    );
+    assert_eq!(
+        at(&from_it("t:letter"), false),
+        "k: no t:letter within 20 m of it; next: bring one within 20 m of it"
+    );
+}

@@ -327,6 +327,17 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
         // the actor put where it already sits or lies (`inOwn`, above) is not moved
         if (!inOwn(e)) out.push({ change: 'reparent', node, to });
       }
+    } else if (e.change === 'remove' && has(e.what, 'held')) {
+      // #8219: what the actor holds of a kind, every one in its hands; holding none changes nothing and is never refused
+      // (as an unlink of the actor's own link it does not hold), so a leave that lays a held thing down stays accepted.
+      const kind = (e.what as { held?: unknown }).held;
+      if (typeof kind !== 'string') return refuse(i, 'bad_input', { what: 'malformed_subject' });
+      const plain = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
+      const hands = work[actor].hands ?? {};
+      for (const hand of sorted(hands)) {
+        const id = hands[hand];
+        if (typeof id === 'string' && has(work, id) && plain(work[id].kind) === plain(kind)) out.push({ change: 'remove', node: id });
+      }
     } else if (e.change === 'remove') {
       const node = subject(e.what);
       if (!node) return refuse(i, 'bad_input', { what: 'malformed_subject' });
