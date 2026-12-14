@@ -58,6 +58,9 @@ fn holders(r: &Replica, ty: &str) -> Vec<usize> {
         .collect()
 }
 
+/// An act: who, what, at what, with what.
+type Sent<'a> = (usize, &'a str, Option<Id>, BTreeMap<u64, Value>);
+
 /// The table's world, its three players seated.
 struct Game {
     world: answers::World,
@@ -182,13 +185,9 @@ impl Game {
         game
     }
 
-    /// The acts `sent` (who, what, at what, with what) all arriving at the next tick, the world then run `ticks` on:
+    /// The acts `sent` all arriving at the next tick, the world then run `ticks` on:
     /// their final answers.
-    fn all(
-        &mut self,
-        sent: Vec<(usize, &str, Option<Id>, BTreeMap<u64, Value>)>,
-        ticks: i64,
-    ) -> Vec<Result<Vec<u64>, String>> {
+    fn all(&mut self, sent: Vec<Sent>, ticks: i64) -> Vec<Result<Vec<u64>, String>> {
         let (tx, rx) = std::sync::mpsc::channel();
         let n = sent.len();
         for (k, verb, target, args) in sent {
