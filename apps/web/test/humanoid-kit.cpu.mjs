@@ -33,7 +33,9 @@ for(const p of L.PRESETS){const t=await kit.template({preset:p});let worst=0,whe
  ok(`preset ${p}: joints match today's template within 1 mm`,worst<1e-3,`max ${(worst*1000).toFixed(3)} mm (${where})`);
  ok(`preset ${p}: walk speed matches`,Math.abs(t.walkSpeed-legacy[p].walkSpeed)<1e-3,`${t.walkSpeed.toFixed(4)} vs ${legacy[p].walkSpeed.toFixed(4)}`);
  const reach=arm(t);ok(`preset ${p}: arms reach the body model`,reach.every(v=>Math.abs(v-BODY_MODEL.armLength)<0.02),reach.map(v=>v.toFixed(4)).join('/'));
- ok(`preset ${p}: 51 clips`,t.gltf.animations.length===51);}
+ ok(`preset ${p}: 51 clips`,t.gltf.animations.length===51);
+ // #8128: the manifest lists the clips the rig carries (a move's drawing may name one; tools/entry/draws.mjs checks it)
+ ok(`preset ${p}: kit.json lists its rig's clips`,JSON.stringify(t.gltf.animations.map(a=>a.name))===JSON.stringify(manifest.frames[L.PRESET_LOOKS[p].frame].clipNames));}
 // cross-frame parts: the woman's look on the masc frame and the casual look on the fem frame stay on the body model
 for(const [frame,p] of [['masc','woman'],['fem','casual'],['fem','punk']]){const look={...L.PRESET_LOOKS[p],frame};const t=await kit.template(look),reach=arm(t);
  const r=createRig(t);r.mixer.update(.01);r.holder.updateMatrixWorld(true);const sh=['UpperArmL','UpperArmR'].map(n=>r.model.getObjectByName(n).getWorldPosition(new THREE.Vector3()).y);

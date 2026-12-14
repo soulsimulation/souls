@@ -1079,7 +1079,15 @@ page data beside the catalog, read by no engine, so it changes without a new mov
   goal for the right hand alone is drawn on the hand the world records. Keys are refused for a move that touches a
   point the world publishes (its `contact`, a `held_point`, or a form that makes it `at` a point of a thing): that
   move is drawn by a pose that goes there;
-- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`).
+- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`);
+- `{"clip": "<name>", "mode": "loop" | "once", "fit_us": n, "body": "stand" | "seat"}`
+  ([#8128](https://github.com/soulsimulation/soulsimulation/issues/8128)): a library clip the rig carries, a whole-body
+  animation as data. `clip` must be one the humanoid kit's manifest lists for every frame
+  (`mars/viewer/public/modular/humanoid/kit.json`, each frame's `clipNames`); `loop` repeats it, `once` plays it from the
+  move's start and holds its last frame (`fit_us`, only with `once`: stretched to end that long after the start);
+  `body` says where it is drawn, standing or on a seat, and the body's own posture is drawn anywhere else. Its activity
+  id is `clip:<move>`; it takes no pose flags (it is whole-body, loops by its mode and may overlay a seat when its body
+  is a seat's). Where the world publishes a hand point the clip is not played: the hand goes there.
 
 `whole_body` lays out the whole body (it never overlays a seat; `seated_ok` defaults to its opposite); `loop` repeats
 keys for as long as the record runs, and for any drawing draws one record on until the next cycle's begins (a dance on
@@ -1089,7 +1097,7 @@ drawing file draws nothing.
 
 **The cost of a new move** is two files and a page build, no page code: `content/moves/<name>.json` (and its line in
 worldd's list, `v2/crates/worldd/src/moves.rs`, which a test holds to the folder), and `content/draws/<name>.json`
-naming a pose the page has, or keys for a new one. `node tools/entry/draws.mjs` (run by the web build) validates the
+naming a pose the page has, keys for a new one, or a clip the rig carries. `node tools/entry/draws.mjs` (run by the web build) validates the
 drawings and writes the page's table, `apps/web/src/v2-engine/draws.generated.ts`; `--check` says whether it is current.
 
 ## The looks table

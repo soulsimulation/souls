@@ -162,6 +162,21 @@ export function godConnected(page) {
   return page.evaluate(() => { const p = document.querySelector('[data-god-panel]'); return !!p && !p.hasAttribute('data-gateway'); }).catch(() => false);
 }
 
+/** God Mode's panel when it is open (apps/web/src/god-ui/GodModal.tsx's `Frame`), and its button (GodButton.tsx). */
+export const GOD_PANEL = 'dialog[data-god-modal][open]';
+export const GOD_BUTTON = '[data-god-open], [aria-label^="God mode"]';
+
+/** #8204: opens God Mode unless its panel is open already. A new world's page opens at `#god` with the panel open over
+ *  the button, so a click there only times out: the button is clicked only when the panel is closed. → {button (the
+ *  page has one), already (the panel was open), clicked, open (the panel is visible at the end), error (the click's)}. */
+export async function openGod(page, { timeout = 15_000 } = {}) {
+  const panel = page.locator(GOD_PANEL).first(), button = page.locator(GOD_BUTTON).first();
+  const r = { button: await button.count().then((n) => n > 0, () => false), already: await panel.isVisible().catch(() => false), clicked: false, open: false, error: null };
+  if (!r.already) await button.click({ timeout }).then(() => { r.clicked = true; }, (e) => { r.error = String(e?.message ?? e).split('\n')[0]; });
+  r.open = r.already || await panel.waitFor({ state: 'visible', timeout }).then(() => true, () => false);
+  return r;
+}
+
 /** #8054: puts the camera on the things `ids` (W3's placed thing), so the still shows it and not a busy scene: their
  *  middle, from the world's model (the entity layer's `worldPose`, else the shown take), looked at from about 12 m (more
  *  for a spread batch) along the camera's current heading, as God Mode's own fly-to does (apps/web/src/god-ui/camera.ts).

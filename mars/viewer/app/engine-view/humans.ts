@@ -609,7 +609,9 @@ function armsAction(rig: Rig, name: string): THREE.AnimationAction | null {
 // 'operate' (a hand actuator) is standing too: an idle gesture fades out over its reach and back in after the release.
 // entry 35: a rock-paper-scissors count is standing still too (the onset clock runs on; the hand game fades gestures itself)
 export const REST_ACTS = new Set(['idle', 'reach', 'operate', 'rps']);
-/** #8129: where a two-point press's hand goes from its first point, metres from it: [forward, outward, up]. */
+/** #8129: where a two-point press's hand goes from its first point, metres from it: [forward, outward, up]. A listed
+ *  stand-in (AGENTS.md, drawing follows the world's contacts): the world publishes the move's contact and phase times but
+ *  no second point, so this offset places it; it moves only on the world's times and replaces no world fact. */
 export const SECOND: readonly [number, number, number] = [-.08, .24, .02];
 /** Activities in which the body covers ground on its feet (walk.ts: `ex.gait ?? 'walk'`, wading). Idle variety fades out
  *  with the Walk weight's ease at a walk start; the onset clock restarts only from a full stride (take-replay restAge). */
@@ -1899,8 +1901,8 @@ export class HumanViews {
       if (k > 0 && i >= 0) {
         const arm = v.arms[i], from = palm(arm,V()), shoulder = arm.upper.getWorldPosition(V());
         const left = armSide(v,i) === 'left';
-        // #8129: a press with a second point carries the hand from the first across and a little back (SECOND), over the
-        // world's phase between contact and recovery; a listed stand-in for the point, the times are the world's.
+        // #8129: a press with a second point carries the hand from the first across and a little back (SECOND, a listed
+        // stand-in: the world publishes no second point), over the world's phase between contact and recovery.
         const along = pressAlong(press,tSec);
         const offset = V().copy(_fwd).multiplyScalar(.6+SECOND[0]*along).addScaledVector(_right,(left?-1:1)*(-.18+SECOND[1]*along)).addScaledVector(UP,-.3+SECOND[2]*along);
         offset.clampLength(0,armLen(arm)*.98);

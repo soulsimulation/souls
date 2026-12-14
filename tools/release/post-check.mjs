@@ -17,7 +17,7 @@ import { resolvePlaywright, browsersPath, launchArgs } from '../playtest/lib/pla
 import { archiveWorld, ownWorlds, STANDING_WORLD } from './made-worlds.mjs';
 import { launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 import { setupMissing, signInByTicket } from './test-person.mjs';
-import { publicShot } from '../first-day/page.mjs';
+import { publicShot, openGod } from '../first-day/page.mjs';
 
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 const [phase, outArg, name] = argv.filter((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
@@ -47,10 +47,12 @@ const shot = async (label) => {
   log.steps.push({ label, s: Math.round((Date.now() - t0) / 100) / 10, path: p, text });
   console.log(`${label} @${Math.round((Date.now() - t0) / 1000)}s: ${text.slice(0, 200)}`);
 };
+// #8204: a new world's page opens with God Mode open over its button; the button is clicked only when the panel is closed,
+// and the step fails only when no God Mode panel is visible after that
 const godMode = async (label) => {
-  const god = page.locator('[data-god-open], [aria-label^="God mode"]').first();
-  log.godButton = await god.count().then((n) => n > 0).catch(() => false);
-  await god.click({ timeout: 15000 }).catch((e) => log.errors.push('god click: ' + e.message.split('\n')[0]));
+  const god = await openGod(page, { timeout: 15000 });
+  Object.assign(log, { godButton: god.button, godAlreadyOpen: god.already, godClicked: god.clicked, godOpen: god.open });
+  if (!god.open) log.errors.push('no God Mode panel' + (god.error ? ` (god click: ${god.error})` : ''));
   await page.waitForTimeout(8000);
   await shot(label);
 };
@@ -118,7 +120,6 @@ try {
       await page.waitForTimeout(3000);
       await shot('14-drawn');
       await godMode('15-god');
-      if (!log.godButton) log.errors.push('no God Mode button for the new world\'s maker');
     } finally {
       // archived also when a step above failed: a world the check made never stays running (memory M1)
       // the world's name is its address's (/w/<name>/) when the page went there, else the name typed
@@ -132,7 +133,7 @@ try {
 }
 log.pass = log.errors.length === 0;
 writeFileSync(join(out, `${phase}.json`), JSON.stringify(log, null, 2));
-console.log(JSON.stringify({ pass: log.pass, errors: log.errors, pageErrors: log.pageErrors.length, stream: log.stream, navigatedS: log.navigatedS, drawnS: log.drawnS, url: log.url, godButton: log.godButton, archive: log.archive }));
+console.log(JSON.stringify({ pass: log.pass, errors: log.errors, pageErrors: log.pageErrors.length, stream: log.stream, navigatedS: log.navigatedS, drawnS: log.drawnS, url: log.url, godButton: log.godButton, godOpen: log.godOpen, archive: log.archive }));
 await ctx.close();
 await browser.close();
 process.exitCode = log.pass ? 0 : 1;
