@@ -19,7 +19,8 @@ first the v2 roll-up of yesterday into `/var/lib/souls/usage.sqlite`, then the c
 `/var/lib/souls/usage-counts/<day>.json`, reading the launcher's roll-up (if the machine has one; it rolls up hourly) and
 the directory's `accounts.sqlite`. The install lays and starts it, and each release's placement step lays its units
 again and starts the timer if it is not running. `systemctl list-timers souls-usage.timer` shows its last and next run;
-`journalctl -u souls-usage.service` its output. By hand, after the day's roll-ups (default day: yesterday):
+`journalctl -u souls-usage.service` its output. Without ssh, the `ops-check` workflow's `usage-counts` check, run from
+main, says only whether a recent file is there (`present`, `stale` or `absent`). By hand, after the day's roll-ups (default day: yesterday):
 
 ```sh
 node v2/tools/ops/health/usage.mjs rollup --root <worlds root> --store <v2 usage.sqlite>

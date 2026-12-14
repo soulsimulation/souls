@@ -1154,13 +1154,27 @@ impl Sight<'_> {
 /// is long along x (a hedge's, a bridge's: x at least twice z), else on the box of its line's or outline's points
 /// ([`on_outline`]: a pond, a garden, a winding channel). `None` for any other thing or point.
 pub fn on_drawn_shape(n: &replica::tree::NodeRef<'_>, entry: &Json, point: &str) -> Option<Vec3> {
+    let p = ["points", "areas"]
+        .iter()
+        .find_map(|k| um(entry.get(k)?.get(point)?.get("at_mm")))?;
+    laid_on_drawn_shape(n, entry, p)
+}
+
+/// How far round the point of a move out of reach [`Sight::stand_within`] looks for a place to stand, at the most,
+/// µm (#8187): `sim::spots::within`'s rings, a tenth of a metre apart, are 30 at this, about 2,900 places, each one
+/// lookup on the walk map, in the one pass it makes with no walker; the clock thread asks it once per refusal
+/// answered. A bound only: no hand's or foot's move reaches beyond 700 mm, about 130 places.
+pub const STAND_WITHIN_MOST: i64 = 3_000_000;
+
+/// Point `p` of entry `entry`'s own frame (µm) laid on thing `n`'s own shape, as [`on_drawn_shape`] lays a named point:
+/// the rule a walk to such a thing's point goes by, which its reach is measured by too (#8187: a garden bed's soil,
+/// drawn over its area, was measured at the world's origin, where the thing is placed). `None` for a thing not drawn
+/// in its parent's frame, or an entry with no bounds.
+pub fn laid_on_drawn_shape(n: &replica::tree::NodeRef<'_>, entry: &Json, p: Vec3) -> Option<Vec3> {
     use import_eden::{F_LINE, F_OUTLINE};
     if n.place().is_some_and(|p| p.position != Vec3::ZERO) {
         return None;
     }
-    let p = ["points", "areas"]
-        .iter()
-        .find_map(|k| um(entry.get(k)?.get(point)?.get("at_mm")))?;
     let bounds = um(entry.get("geometry")?.get("bounds_mm"))?;
     if let Some(line) = n.fields().get(&F_LINE).and_then(drawn) {
         if bounds.x >= 2 * bounds.z {
@@ -1169,6 +1183,66 @@ pub fn on_drawn_shape(n: &replica::tree::NodeRef<'_>, entry: &Json, point: &str)
         return on_outline(p, bounds, &line);
     }
     on_outline(p, bounds, &n.fields().get(&F_OUTLINE).and_then(drawn)?)
+}
+
+/// Point `q` of thing `n` drawn in its parent's frame ([`laid_on_drawn_shape`]) raised by the height of the parent's
+/// ground under it, when the parent is a surface the view holds (the open ground): a drawn thing's heights are above
+/// the ground, as its shape's are. `None` off that ground.
+fn over_ground(view: &View<'_>, n: &replica::tree::NodeRef<'_>, q: Vec3) -> Option<Vec3> {
+    let under = on_surface(view, n.parent()?, n.id(), Vec3::new(q.x, 0, q.z))?;
+    Some(Vec3::new(q.x, q.y + under.y, q.z))
+}
+
+/// Where `who` stands at `at` (µm, `node`'s frame) on surface `node`: at its height there (the open ground's terrain).
+/// `None` when `node` is no surface of the view, or `at` is off it.
+fn on_surface(view: &View<'_>, node: Id, who: Id, at: Vec3) -> Option<Vec3> {
+    let frame = replica::pose::Frame { node, slot: None };
+    let placed = view
+        .surfaces()
+        .get(&node)?
+        .place(who, frame, at, replica::pose::Quat::IDENTITY)
+        .ok()?;
+    Some(placed.pose.position)
+}
+
+/// Whether thing `n` is drawn in its parent's frame: placed at its origin, with a line or an outline field, as Eden's
+/// land features are ([`laid_on_drawn_shape`], [`nearest_on_drawn_shape`]).
+fn drawn_in_parent(n: &replica::tree::NodeRef<'_>) -> bool {
+    use import_eden::{F_LINE, F_OUTLINE};
+    n.place().is_none_or(|p| p.position == Vec3::ZERO)
+        && (n.fields().contains_key(&F_LINE) || n.fields().contains_key(&F_OUTLINE))
+}
+
+/// The surface of thing `n` drawn in its parent's frame, from a body whose feet are at `from` in that frame (#8187): how
+/// far across x and z it is from the shape ([`nearest_on_drawn_shape`]: 0 inside an outline, else to its nearest edge;
+/// to a line, less half the line's width, its width field else its entry's z), and the heights the shape spans there,
+/// from the ground under that point up its entry's height. `None` when it has no such shape.
+fn drawn_surface(
+    view: &View<'_>,
+    n: &replica::tree::NodeRef<'_>,
+    entry: &Json,
+    from: Vec3,
+) -> Option<(i64, i64, i64)> {
+    use import_eden::{F_LINE, F_LINE_WIDTH};
+    let near = nearest_on_drawn_shape(n, [from.x, from.z])?;
+    let bounds = um(entry.get("geometry").and_then(|g| g.get("bounds_mm")));
+    let half = match n.fields().get(&F_LINE) {
+        Some(_) => {
+            n.fields()
+                .get(&F_LINE_WIDTH)
+                .and_then(int_of)
+                .map(|w| w * 1000)
+                .or(bounds.map(|b| b.z))
+                .unwrap_or(0)
+                / 2
+        }
+        None => 0,
+    };
+    let gap = flat([from.x, from.z], [near.x, near.z])
+        .saturating_sub(half)
+        .max(0);
+    let lo = over_ground(view, n, near).map_or(0, |p| p.y);
+    Some((gap, lo, lo + bounds.map_or(0, |b| b.y.max(0))))
 }
 
 /// A line's or an outline's points (`[[x, z], ...]` mm) as `[x, z]` µm.
@@ -1606,7 +1680,25 @@ impl Sight<'_> {
                 self.carry(view, target, p, &|f| self.same_frame(f, floor))
                     .map(|(_, p)| p)
             };
-            sim::reach::to_thing(&entry, build, from, point.as_str(), on)
+            if !drawn_in_parent(&n) {
+                return sim::reach::to_thing(&entry, build, from, point.as_str(), on);
+            }
+            // A thing drawn over its own shape (a garden bed's area, a river's line, #8187): its named point laid on
+            // that shape, as its walks are, its height above the ground under it, as the shape's are; its surface the
+            // shape itself ([`drawn_surface`]), not the box its points are laid in, which is the whole of a winding
+            // line's or an irregular outline's bounding box.
+            let named = um(entry
+                .get("points")
+                .and_then(|ps| ps.get(point.as_str()))
+                .and_then(|p| p.get("at_mm")))
+            .and_then(|p| laid_on_drawn_shape(&n, &entry, p))
+            .map(|q| over_ground(view, &n, q).unwrap_or(q))
+            .and_then(&on);
+            let surface = n
+                .parent()
+                .filter(|&p| !own_floor && self.same_frame(p, floor))
+                .and_then(|_| drawn_surface(view, &n, &entry, from));
+            sim::reach::to_named_or_surface(build, from, named, surface)
         })?
     }
 
@@ -1805,6 +1897,7 @@ impl Reach for Sight<'_> {
                 .and_then(|ps| ps.get(point.as_str()))
                 .and_then(|p| p.get("at_mm")),
         )?;
+        let at = laid_on_drawn_shape(&n, &entry, at).unwrap_or(at);
         let p = self
             .with_view(body, |view| {
                 self.carry(view, target, at, &|f| self.same_frame(f, floor))
@@ -1813,6 +1906,86 @@ impl Reach for Sight<'_> {
             .1;
         let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
         Some(([p.x - a.x, p.z - a.z], edge))
+    }
+
+    /// #8187: where `body` may stand to make a move of reach `reach` at the point `point` its entry declares of
+    /// `target` (a thing argument's thing at its origin, when the point stands for one), on the open ground's plan, as
+    /// a walk to a point is given: the point laid and carried onto the body's floor as [`Sight::to_thing`] carries it;
+    /// the place nearest it ([`View::stand_near`]) within the reach and the body's edge, less how near a walk comes to
+    /// its end ([`skills::route::AT_GOAL`]), and at most [`STAND_WITHIN_MOST`], of it; joined on foot to where the
+    /// body stands ([`View::stand_reached`]); where a walk to that point of the plan ends on the body's own floor
+    /// ([`View::level_under`]), its feet at the terrain's height on the open ground; and kept only when the move's own measure from there ([`Sight::to_thing`], height and
+    /// all) is within its reach less [`skills::route::AT_GOAL`], so wherever the walk ends it is within. Lookups only:
+    /// it runs on the clock, so no walk is searched for. None for a body in a slot (it rises first), a move at a body
+    /// or at a point the entry does not declare (a seat's contact), or no such place.
+    fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
+        let me = self.bodies.get(&body)?;
+        if me.pose.support == replica::pose::Support::Slot {
+            return None;
+        }
+        let target = match point.as_str() {
+            AT_SELF => return None,
+            AT_ARG => *self.toward.get(&body)?,
+            _ => target,
+        };
+        if self.bodies.contains_key(&target) {
+            return None;
+        }
+        let (floor, _) = self.body_on_floor(body, me);
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        // A point its entry declares, or the thing a thing argument names (its origin); none for another contact (a
+        // seat's, which its walk goes to).
+        let declared = um(entry
+            .get("points")
+            .and_then(|ps| ps.get(point.as_str()))
+            .and_then(|p| p.get("at_mm")));
+        let at = match declared {
+            Some(at) => at,
+            None if point.as_str() == AT_ARG => Vec3::ZERO,
+            None => return None,
+        };
+        let at = laid_on_drawn_shape(&n, &entry, at).unwrap_or(at);
+        let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
+        let within = (reach + edge - skills::route::AT_GOAL).min(STAND_WITHIN_MOST);
+        if within <= 0 {
+            return None;
+        }
+        let (on, spot, plan) = self
+            .with_view(body, |view| {
+                let (on, p) = self.carry(view, target, at, &|f| self.same_frame(f, floor))?;
+                // The place nearest the point, and joined on foot to where the body stands (lookups only: no walk is
+                // searched for on the clock).
+                let near = view.stand_near(on, p, within, None)?;
+                let spot =
+                    view.stand_reached(on, near, (sim::walk::node_of(me), me.pose.position))?;
+                let to_plan = sim::ground::scene::xform_to(
+                    self.tree,
+                    self.tree.handle(on)?,
+                    self.tree.handle(view.ground())?,
+                )
+                .ok()?;
+                let plan = to_plan.point(spot).ok()?;
+                // Where a walk to that point of the plan ends (`walk x,z`: the level nearest the body's own,
+                // [`View::level_under`]): kept only on the body's own floor, so a place on the storey above is not
+                // named to a body below it.
+                let (level, landed) = view.level_under(me, plan)?;
+                if level != on || on != floor || (landed.y - spot.y).abs() > skills::route::AT_GOAL
+                {
+                    return None;
+                }
+                // The open ground's places are a plan at 0; a body there stands on its terrain (#3227).
+                let feet = if on == view.ground() {
+                    on_surface(view, on, body, landed)?
+                } else {
+                    landed
+                };
+                Some((on, feet, plan))
+            })
+            .flatten()?;
+        // Within reach from anywhere the walk may end, as near as it comes to its end.
+        (self.to_thing(body, on, spot, target, point)? <= reach - skills::route::AT_GOAL)
+            .then_some([plan.x, plan.z])
     }
 
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else
@@ -2486,8 +2659,16 @@ const BESIDE_THE_KIND: [&str; 4] = ["stock", "areas", "ride", "vehicle"];
 /// becomes a kind (`entry_to_kind`, #6968), so a closed container's count loads and its take's fall of the count is
 /// bound against it (#6822: refused for its missing audience, it left the container with no amounts).
 pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
+    loaded_and_left_out(kinds).0
+}
+
+/// [`loaded`], and each entry left out of it by its name with the loader's refusal, so the world says which it does
+/// not know the fields of ([`Acts::pinned`]): left out without a word, the first sign of one was an act refused
+/// `field-unknown` (#8267).
+fn loaded_and_left_out(kinds: &Json) -> (replica::kinds::Kinds, Vec<(String, String)>) {
     let mut loaded = replica::kinds::Kinds::default();
-    for (_, entry) in kinds.obj().unwrap_or(&[]) {
+    let mut left_out = Vec::new();
+    for (name, entry) in kinds.obj().unwrap_or(&[]) {
         let mut e = entry.clone();
         if let Json::Obj(o) = &mut e {
             o.retain(|(k, _)| k != "forms" && k != "roles");
@@ -2504,11 +2685,18 @@ pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
             // with one the loader refused the whole entry and each change of a count was refused `field-unknown`.
             o.retain(|(k, _)| !BESIDE_THE_KIND.contains(&k.as_str()));
         }
-        if let Ok(text) = replica::kinds::entry::entry_to_kind(&e.to_json()) {
-            loaded.load(&[("entry", text.as_str())]);
+        let refused = loaded.refused().len();
+        match replica::kinds::entry::entry_to_kind(&e.to_json()) {
+            Ok(text) => {
+                loaded.load(&[(name.as_str(), text.as_str())]);
+            }
+            Err(why) => left_out.push((name.clone(), why)),
+        }
+        for why in &loaded.refused()[refused..] {
+            left_out.push((name.clone(), why.to_string()));
         }
     }
-    loaded
+    (loaded, left_out)
 }
 
 /// The refusal of a thing argument the caller left out whose selector finds nothing (#3914): `form-rules` names the
@@ -3241,7 +3429,13 @@ impl Acts {
     /// [`Acts::new`] over entries already pinned by `header` ([`pin_made`]), kept shared (M13, #5512).
     pub fn pinned(kinds: Arc<Json>, library: Vec<Move>, header: Header, scope: Scope) -> Acts {
         let mut forms = Forms::new();
-        forms.kinds(&loaded(&kinds));
+        let (known, left_out) = loaded_and_left_out(&kinds);
+        for (name, why) in left_out {
+            eprintln!(
+                "worldd: entry {name} is left out of the kinds acts read their fields from: {why}"
+            );
+        }
+        forms.kinds(&known);
         forms.zone(header.clone());
         let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
         forms.timed(Arc::clone(&timed_defaults));

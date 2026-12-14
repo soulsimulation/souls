@@ -43,6 +43,10 @@ pub const STEP_NAME_MOST: usize = 64;
 
 /// The parameter that names the build claim a batch is sent under (#3701), left out when none.
 pub const CLAIM: u64 = 6;
+/// The parameter that asks for a batch to be checked only (#8271): `{7: 1}`. The world plans and judges it with every
+/// rule a commit runs and answers it as the commit would, with nothing written: a receipt with no entries and no
+/// names, or the refusal by name. A batch only, never an undo or a redo, and one with no words.
+pub const CHECK: u64 = 7;
 
 /// What an edit intent asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -431,6 +435,23 @@ pub fn with_claim(
     parameters
 }
 
+/// `parameters` marked check only ([`CHECK`]) when `check` is.
+pub fn with_check(mut parameters: BTreeMap<u64, Value>, check: bool) -> BTreeMap<u64, Value> {
+    if check {
+        parameters.insert(CHECK, Value::Uint(1));
+    }
+    parameters
+}
+
+/// Whether an edit's parameters ask for a check only ([`CHECK`]); `Err` when parameter 7 is anything but 1.
+pub fn check_only(parameters: &BTreeMap<u64, Value>) -> R<bool> {
+    match parameters.get(&CHECK) {
+        None => Ok(false),
+        Some(Value::Uint(1)) => Ok(true),
+        Some(_) => Err("an edit's check is {7: 1}".into()),
+    }
+}
+
 /// The claim an edit's parameters name, if any; `Err` when parameter 6 is not a name.
 pub fn claim(parameters: &BTreeMap<u64, Value>) -> R<Option<Name>> {
     match parameters.get(&CLAIM) {
@@ -463,9 +484,13 @@ fn step_name(b: &[u8]) -> Option<String> {
 /// Reads what an edit intent's parameters ask for: `{5: 1}` an undo, `{5: 2}` a redo, else a batch
 /// (`{1: [...]}`, with `{3: build, 4: step}` both or neither).
 pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
-    // Parameter 6, the claim (#3701), may go with any of them.
+    // Parameter 6, the claim (#3701), may go with any of them; parameter 7, a check only (#8271), with a batch.
+    let check = check_only(parameters)?;
     let extra = usize::from(claim(parameters)?.is_some());
     if let Some(u) = parameters.get(&UNDO) {
+        if check {
+            return Err("a check only is a batch's, never an undo's or a redo's".into());
+        }
         return match (u, parameters.len() - extra) {
             (Value::Uint(UNDO_ONE), 1) => Ok(Asked::Undo),
             (Value::Uint(REDO_ONE), 1) => Ok(Asked::Redo),
@@ -485,9 +510,10 @@ pub fn asked(parameters: &BTreeMap<u64, Value>) -> R<Asked> {
         _ => return Err("a build's step is {3: build, 4: step}, both bytes".into()),
     };
     let named = if step.is_some() { 3 } else { 1 };
+    let extra = extra + usize::from(check);
     let (Some(Value::Array(a)), true) = (parameters.get(&OPS), parameters.len() == named + extra)
     else {
-        return Err("an edit's parameters are {1: [operation, ...], 6: claim?}".into());
+        return Err("an edit's parameters are {1: [operation, ...], 6: claim?, 7: check?}".into());
     };
     if a.is_empty() || a.len() > OPS_MOST {
         return Err(format!("1 to {OPS_MOST} operations, not {}", a.len()));
@@ -524,4 +550,29 @@ pub fn edit_of(intent: &Intent, id: Id) -> Option<Edit> {
         ops: read(&intent.parameters).ok()?,
         claim: claim(&intent.parameters).ok()?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #8271: a batch marked check only reads as the batch it marks, with or without a claim; parameter 7 is `{7: 1}`
+    /// only, and never goes with an undo or a redo.
+    #[test]
+    fn a_check_only_batch_reads_as_its_batch_and_never_as_an_undo() {
+        let ops = vec![Op::Remove { node: Ref::New(1) }];
+        let plain = parameters(&ops);
+        let checked = with_check(plain.clone(), true);
+        assert_eq!(check_only(&plain), Ok(false));
+        assert_eq!(check_only(&checked), Ok(true));
+        assert_eq!(asked(&checked), Ok(Asked::Batch(ops.clone(), None)));
+        let claimed = with_check(parameters_under(&ops, Name::new("c:house").as_ref()), true);
+        assert_eq!(asked(&claimed), Ok(Asked::Batch(ops.clone(), None)));
+        let mut two = plain.clone();
+        two.insert(CHECK, Value::Uint(2));
+        assert!(asked(&two).is_err(), "a check is {{7: 1}}");
+        let undo = with_check(parameters_of(&Asked::Undo), true);
+        assert!(asked(&undo).is_err(), "an undo is never checked only");
+        assert_eq!(with_check(plain.clone(), false), plain);
+    }
 }

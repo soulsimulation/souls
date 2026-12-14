@@ -14,7 +14,7 @@ import { targetsOf, PLAYBOOK, SOUL_NAME, farPlace, WORLD_FIRST_KIND, placedExpec
 import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
 import { company, COMPANY_NAME, HEARING_M } from './company.mjs';
 import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
-import { thingIds, cameraOnThings, openGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
+import { thingIds, cameraOnThings, openGod, closeGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -563,12 +563,58 @@ test('#8054: W3 puts the camera on the placed things, along its heading, from th
   const model = { entities: new Map([['bench-1', { at: [2, 0, 4] }]]), worldPose: (e) => ({ x: e.at[0], y: e.at[1], z: e.at[2] }) };
   const w = { __soulsEntity: { layer: { model }, camera, controls, transportFrame: () => ({ entities: { 'cart-1': { p: [6, 0, 4] } } }) } };
   const on = await cameraOnThings(page(w), ['bench-1', 'cart-1', 'gone']);
-  assert.deepEqual(on, { at: [4, 0, 4], span: 4, moved: true });
+  assert.deepEqual(on, { at: [4, 0, 4], span: 4, moved: true, looking: true });
   assert.deepEqual([controls.target.x, controls.target.y, controls.target.z], [4, 0.5, 4]);
   assert.ok(Math.abs(Math.hypot(camera.position.x - 4, camera.position.y - 0.5, camera.position.z - 4) - 14.4) < 1e-9, 'about 12 m off, more for a spread batch');
   assert.ok(camera.position.y > 0.5 && controls.updated === 1);
   assert.equal(await cameraOnThings(page(w), ['gone']), null, 'no place on the page: nothing moves');
   assert.equal(await cameraOnThings({ evaluate: async () => { throw new Error('page closed'); } }, ['a']), null);
+});
+
+test('#8304: God Mode is closed before W3\'s still, through a card that takes the first Escape', async () => {
+  const stage = (layers) => {
+    let open = layers, pressed = 0;
+    const panel = { first: () => panel, isVisible: async () => open > 0, waitFor: async ({ state }) => { assert.equal(state, 'hidden'); if (open > 0) throw new Error('Timeout'); } };
+    return { page: { locator: (s) => { assert.equal(s, GOD_PANEL); return panel; }, keyboard: { press: async (k) => { assert.equal(k, 'Escape'); pressed++; open--; } } }, pressed: () => pressed };
+  };
+  const card = stage(2);
+  assert.deepEqual([await closeGod(card.page), card.pressed()], [true, 2], 'the card, then the panel');
+  const closed = stage(0);
+  assert.deepEqual([await closeGod(closed.page), closed.pressed()], [true, 0], 'no panel: no key');
+  assert.equal(await closeGod(stage(9).page), false, 'a panel that stays is said so');
+});
+
+test('#8304: over Broadcast, W3 asks the page to fly its own camera to the placed thing, and says whether it looks at it', async () => {
+  class V {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    clone() { return new V(this.x, this.y, this.z); }
+    sub(o) { this.x -= o.x; this.y -= o.y; this.z -= o.z; return this; }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    copy(o) { return this.set(o.x, o.y, o.z); }
+    lengthSq() { return this.x ** 2 + this.y ** 2 + this.z ** 2; }
+    normalize() { const l = Math.sqrt(this.lengthSq()) || 1; return this.set(this.x / l, this.y / l, this.z / l); }
+    addScaledVector(o, k) { return this.set(this.x + o.x * k, this.y + o.y * k, this.z + o.z * k); }
+  }
+  const page = (w) => ({ evaluate: async (fn, arg) => { globalThis.window = w; try { return await fn(arg); } finally { delete globalThis.window; } } });
+  const model = { entities: new Map([['bench-1', { at: [0, 0, 0] }]]), worldPose: (e) => ({ x: e.at[0], y: e.at[1], z: e.at[2] }) };
+  // Broadcast: its shot of a tree is put back every frame, unless the page's own flight took the camera (`takes`)
+  const stage = (takes) => {
+    const camera = { position: new V(40, 10, 40), lookAt() {} }, controls = { target: new V(38, 3, 41), update() {} };
+    const w = Object.assign(new EventTarget(), { __soulsEntity: { layer: { model }, camera, controls, transportFrame: () => ({ entities: {} }) } });
+    let held = true;
+    const frame = setInterval(() => { if (held) { camera.position.set(40, 10, 40); controls.target.set(38, 3, 41); } }, 5); frame.unref();
+    w.addEventListener('sim:fly-to', (e) => { if (!takes) return; e.detail.taken = true; held = false; const { x, y, z, distance } = e.detail; setTimeout(() => { controls.target.set(x, y, z); camera.position.set(x + distance, y + 5, z); }, 30); });
+    return { w, camera, controls, stop: () => clearInterval(frame) };
+  };
+  const a = stage(true);
+  const on = await cameraOnThings(page(a.w), ['bench-1']);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual([on.moved, on.looking], [true, true], JSON.stringify(on));
+  assert.deepEqual([a.controls.target.x, a.controls.target.z], [0, 0], 'the camera stays on the bench, not on the Broadcast shot');
+  a.stop();
+  const b = stage(false);
+  assert.equal((await cameraOnThings(page(b.w), ['bench-1'])).looking, false, 'a camera the page took back is said so');
+  b.stop();
 });
 
 test('#8054: the run\'s end (retire, archive, report) is awaited before the finally closes the browser', () => {

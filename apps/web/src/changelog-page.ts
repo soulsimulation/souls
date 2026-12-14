@@ -132,32 +132,116 @@ function renderJournal(e: PublicJournal): string {
     <a href="#${esc(releaseId(e.version))}">← Back to release ${esc(e.version)}</a></article></details>`;
 }
 
-/** The page's body content (inside <main>): releases newest first, as CHANGELOG.md lists them. */
-export function renderChangelog(log: Changelog, { home, journal = [] }: { home: string; journal?: PublicJournal[] }): string {
-  const out: string[] = [];
-  out.push(`<nav class="cl-nav"><a href="${escapeHtml(home)}">← Worlds</a></nav>`);
-  out.push('<header class="cl-head"><h1>Changelog</h1><p>What changed in Souls, release by release. Newest first.</p></header>');
-  for (const r of log.releases) {
-    const id = releaseId(r.version);
-    out.push(`<section class="cl-release" id="${escapeHtml(id)}" aria-labelledby="${escapeHtml(id)}-h">`);
-    out.push(`<h2 id="${escapeHtml(id)}-h"><a class="cl-v" href="#${escapeHtml(id)}">${escapeHtml(r.version)}</a> <time datetime="${escapeHtml(r.date)}">${escapeHtml(longDate(r.date))}</time></h2>`);
-    out.push('<div class="cl-body">');
-    for (const b of r.blocks) {
-      if (b.kind === 'text') { out.push(`<p class="cl-note">${inline(b.text)}</p>`); continue; }
-      if (b.title) out.push(`<h3>${escapeHtml(b.title)}</h3>`);
-      out.push(`<ul>${b.items.map((i) => `<li>${inline(i)}</li>`).join('')}</ul>`);
-    }
-    for (const e of journal.filter(e => e.version === r.version)) out.push(renderJournal(e));
-    out.push('</div></section>');
+/** #8288: /changelog shows the newest releases in full, at most RECENT of them and only while their text stays within
+ *  RECENT_BYTES (one release, 0.169, is 88 KB alone), so the page stays well under 100 KB; every release is also on its
+ *  month's archive page. */
+export const RECENT = 20, RECENT_BYTES = 64_000;
+const MONTH = new Intl.DateTimeFormat('en', { year: 'numeric', month: 'long', timeZone: 'UTC' });
+/** `2026-10` → `October 2026`. */
+export const monthName = (month: string) => { const t = Date.parse(month + '-01T00:00:00Z'); return Number.isNaN(t) ? month : MONTH.format(t); };
+/** A release's archive page: the month of its date, `YYYY-MM`. */
+export const monthOf = (date: string) => date.slice(0, 7);
+/** The months that have releases, newest first, as CHANGELOG.md lists them. */
+export const archiveMonths = (log: Changelog) => [...new Set(log.releases.map((r) => monthOf(r.date)))];
+
+/** One release's section: its anchor, date, groups, paragraphs and any reviewed journal entries. */
+export function renderRelease(r: ChangelogRelease, journal: PublicJournal[] = []): string {
+  const out: string[] = [], id = releaseId(r.version);
+  out.push(`<section class="cl-release" id="${escapeHtml(id)}" aria-labelledby="${escapeHtml(id)}-h">`);
+  out.push(`<h2 id="${escapeHtml(id)}-h"><a class="cl-v" href="#${escapeHtml(id)}">${escapeHtml(r.version)}</a> <time datetime="${escapeHtml(r.date)}">${escapeHtml(longDate(r.date))}</time></h2>`);
+  out.push('<div class="cl-body">');
+  for (const b of r.blocks) {
+    if (b.kind === 'text') { out.push(`<p class="cl-note">${inline(b.text)}</p>`); continue; }
+    if (b.title) out.push(`<h3>${escapeHtml(b.title)}</h3>`);
+    out.push(`<ul>${b.items.map((i) => `<li>${inline(i)}</li>`).join('')}</ul>`);
   }
-  for (const n of log.notes) out.push(`<section class="cl-release cl-end"><h2>${escapeHtml(n.title)}</h2><div class="cl-body">${n.text.map((t) => `<p class="cl-note">${inline(t)}</p>`).join('')}</div></section>`);
+  for (const e of journal.filter(e => e.version === r.version)) out.push(renderJournal(e));
+  out.push('</div></section>');
   return out.join('\n');
 }
 
-/** Fills changelog.html's `<!--changelog-->` slot; `base` is Vite's (`/` or `/worlds/`), so "Worlds" goes to this build's list. */
-export function changelogHtml(template: string, md: string, base: string, publicInput: unknown = []): string {
+/** #8288: how many of the newest releases /changelog shows: at most RECENT, while their sections stay within
+ *  RECENT_BYTES, and always the newest one. The Markdown twin shows the same releases. */
+export function recentCount(log: Changelog): number {
+  const bytes = (t: string) => new TextEncoder().encode(t).length;
+  let n = 0, total = 0;
+  for (const r of log.releases.slice(0, RECENT)) { total += bytes(renderRelease(r)); if (n && total > RECENT_BYTES) break; n++; }
+  return n;
+}
+
+/**
+ * The page's body content (inside <main>), newest first. With no `month`: /changelog, the newest releases in full
+ * (`recentCount`), then the archive: each month's page, and every older release by name, each link carrying the
+ * release's own anchor (`id="v0.105"`), so an old link to /changelog#v0.105 lands one click from it and the launcher's
+ * feed still finds every shipped release here (#6353). With `month`: that month's archive page, every release of it in full.
+ */
+export function renderChangelog(log: Changelog, { home, journal = [], month }: { home: string; journal?: PublicJournal[]; month?: string }): string {
+  const out: string[] = [], months = archiveMonths(log), page = `${home}changelog`;
+  const recent = recentCount(log), shown = month === undefined ? log.releases.slice(0, recent) : log.releases.filter((r) => monthOf(r.date) === month);
+  if (month === undefined) {
+    out.push(`<nav class="cl-nav"><a href="${escapeHtml(home)}">← Worlds</a></nav>`);
+    out.push(`<header class="cl-head"><h1>Changelog</h1><p>What changed in Souls, release by release. Newest first: the latest ${shown.length} releases here, every earlier one in <a href="#archive">the archive</a>.</p></header>`);
+  } else {
+    out.push(`<nav class="cl-nav"><a href="${escapeHtml(page)}">← Changelog</a></nav>`);
+    out.push(`<header class="cl-head"><h1>Changelog: ${escapeHtml(monthName(month))}</h1><p>Every release of ${escapeHtml(monthName(month))}, newest first. The latest releases are on <a href="${escapeHtml(page)}">the changelog</a>.</p></header>`);
+  }
+  for (const r of shown) out.push(renderRelease(r, journal));
+  const others = months.filter((m) => m !== month);
+  if (others.length) {
+    out.push('<section class="cl-release cl-archive" id="archive" aria-labelledby="archive-h"><h2 id="archive-h">Archive</h2><div class="cl-body">');
+    for (const m of others) {
+      const link = `${page}/${m}`, older = month === undefined ? log.releases.slice(recent).filter((r) => monthOf(r.date) === m) : [];
+      out.push(`<h3><a href="${escapeHtml(link)}">${escapeHtml(monthName(m))}</a></h3>`);
+      if (older.length) out.push(`<p class="cl-older">${older.map((r) => `<a id="${escapeHtml(releaseId(r.version))}" href="${escapeHtml(`${link}#${releaseId(r.version)}`)}">${escapeHtml(r.version)}</a>`).join(' · ')}</p>`);
+    }
+    out.push('</div></section>');
+  }
+  // closing notes (## Earlier) follow the oldest release: on its month's page, or here while every release is here
+  if (month === undefined ? shown.length === log.releases.length : month === months.at(-1))
+    for (const n of log.notes) out.push(`<section class="cl-release cl-end"><h2>${escapeHtml(n.title)}</h2><div class="cl-body">${n.text.map((t) => `<p class="cl-note">${inline(t)}</p>`).join('')}</div></section>`);
+  return out.join('\n');
+}
+
+/**
+ * #8288: the Markdown twins: `changelog.md`, the twin of /changelog (CHANGELOG.md's own intro, the same newest releases
+ * as the page (`recentCount`) and the archive's months), and `changelog/<YYYY-MM>.md` for each month's page. Release
+ * sections are CHANGELOG.md's own text, unchanged; closing notes (`## Earlier`) go with the oldest month.
+ */
+export function changelogMarkdown(md: string, base: string): Map<string, string> {
+  const text = md.replace(/\r\n?/g, '\n'), at = text.search(/^## /m);
+  const intro = at < 0 ? text : text.slice(0, at), parts = at < 0 ? [] : text.slice(at).split(/^(?=## )/m);
+  const releases = parts.flatMap((p) => { const m = RELEASE.exec(p.split('\n', 1)[0]!.trimEnd()); return m ? [{ month: monthOf(m[2]!), version: m[1]!, text: p.trimEnd() }] : []; });
+  const notes = parts.filter((p) => !RELEASE.test(p.split('\n', 1)[0]!.trimEnd())).map((p) => p.trimEnd());
+  if (!releases.length) throw Error('CHANGELOG.md: no release headings ("## <version> (<YYYY-MM-DD>)"), so the changelog page would be empty');
+  const months = [...new Set(releases.map((r) => r.month))], home = base.endsWith('/') ? base : base + '/', out = new Map<string, string>();
+  const recent = recentCount(parseChangelog(text));
+  const list = (skip?: string) => months.filter((m) => m !== skip).map((m) => {
+    const of = releases.filter((r) => r.month === m);
+    return `- [${monthName(m)}](${home}changelog/${m}.md): ${of.length === 1 ? of[0]!.version : `${of.at(-1)!.version} to ${of[0]!.version}`}`;
+  });
+  out.set('changelog.md', [intro.trimEnd(), ...releases.slice(0, recent).map((r) => r.text),
+    `## Archive\n\nEvery earlier release, one page a month:\n\n${list().join('\n')}`].join('\n\n') + '\n');
+  for (const m of months) {
+    const others = list(m);
+    out.set(`changelog/${m}.md`, [`# Changelog: ${monthName(m)}\n\nEvery release of ${monthName(m)}, newest first. The latest releases are in [the changelog](${home}changelog.md).`,
+      ...releases.filter((r) => r.month === m).map((r) => r.text), ...(m === months.at(-1) ? notes : []),
+      ...(others.length ? [`## Archive\n\n${others.join('\n')}`] : [])].join('\n\n') + '\n');
+  }
+  return out;
+}
+
+/**
+ * Fills changelog.html's `<!--changelog-->` slot; `base` is Vite's (`/` or `/worlds/`), so "Worlds" goes to this build's
+ * list. With `month` (#8288), that month's archive page, served at <base>changelog/<YYYY-MM>: its own title and canonical.
+ */
+export function changelogHtml(template: string, md: string, base: string, publicInput: unknown = [], month?: string): string {
   if (!template.includes('<!--changelog-->')) throw Error('changelog.html: no <!--changelog--> slot');
   const home = base.endsWith('/') ? base : base + '/';
   const log = parseChangelog(md), journal = parsePublicJournal(publicInput, log);
-  return template.replace('<!--changelog-->', () => renderChangelog(log, { home, journal }));
+  if (month !== undefined && !archiveMonths(log).includes(month)) throw Error(`changelog: no release in ${month}`);
+  const page = template.replace('<!--changelog-->', () => renderChangelog(log, { home, journal, month }));
+  if (month === undefined) return page;
+  const title = `Changelog: ${monthName(month)} · Souls`;
+  return page.replaceAll('https://soul.game/changelog"', `https://soul.game/changelog/${month}"`)
+    .replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(title)}</title>`).replace(/(<meta property="og:title" content=")[^"]*"/, `$1${escapeHtml(title)}"`);
 }

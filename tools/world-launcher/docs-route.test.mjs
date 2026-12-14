@@ -15,6 +15,8 @@ test('docFile maps docs and changelog paths to build files, and nothing else', (
     ['/docs/concepts', '', 'docs/concepts/index.html'], ['/docs/concepts/', '', 'docs/concepts/index.html'], ['/docs/concepts.md', '', 'docs/concepts.md'],
     ['/docs/concepts', 'text/markdown, text/plain;q=0.5', 'docs/concepts.md'], ['/docs/concepts', 'text/html,application/xhtml+xml,*/*;q=0.8', 'docs/concepts/index.html'],
     ['/docs/essays/few-rules', '', 'docs/essays/few-rules/index.html'], ['/changelog.md', '', 'changelog.md'], ['/changelog', 'text/markdown', 'changelog.md'],
+    ['/changelog/2026-11', '', 'changelog/2026-11.html'], ['/changelog/2026-11.md', '', 'changelog/2026-11.md'], ['/changelog/2026-11', 'text/markdown', 'changelog/2026-11.md'],   // #8288
+    ['/changelog/2026-1', '', null], ['/changelog/latest', '', null], ['/changelog/2026-11/', '', null],
     ['/changelog', '', null], ['/docs/../etc', '', null], ['/docs/a%2fb', '', null], ['/docsx', '', null], ['/docs/Concepts', '', null], ['/w/docs', '', null]];
   for (const [p, a, want] of cases) assert.equal(docFile(p, a), want, `${p} ${a}`);
 });
@@ -35,8 +37,9 @@ const PORT = Number(process.env.DOCS_ROUTE_TEST_PORT ?? await testPort(4));
 const dir = mkdtempSync(join(tmpdir(), 'launcher-docs-test-'));
 const templatesDir = join(dir, 'templates'); mkdirSync(templatesDir);
 writeFileSync(join(templatesDir, 'plain.json'), JSON.stringify({ schema: 'genesis/1', name: 'Plain', description: 'x', batches: [] }));
-const webDir = join(dir, 'web'); mkdirSync(join(webDir, 'docs', 'concepts'), { recursive: true });
+const webDir = join(dir, 'web'); mkdirSync(join(webDir, 'docs', 'concepts'), { recursive: true }); mkdirSync(join(webDir, 'changelog'));
 const files = { 'index.html': '<!doctype html><title>Souls</title>', 'changelog.html': '<!doctype html><title>Changelog</title>', 'changelog.md': '# Changelog\n',
+  'changelog/2026-11.html': '<!doctype html><title>Changelog: November 2026</title>', 'changelog/2026-11.md': '# Changelog: November 2026\n',
   'docs/index.html': '<!doctype html><title>What Souls is</title>', 'docs.md': '# What Souls is\n', 'docs/concepts/index.html': '<!doctype html><title>Concepts</title>', 'docs/concepts.md': '# Concepts\n',
   'llms.txt': '# Souls\n', 'llms-full.txt': '# What Souls is\n', 'docs/pages.json': JSON.stringify({ pages: [{ url: '/docs' }, { url: '/docs/concepts' }, { url: '/docs/../x' }] }) };
 for (const [f, t] of Object.entries(files)) writeFileSync(join(webDir, f), t);
@@ -49,7 +52,9 @@ test('through the launcher: HTML, twins by suffix and by Accept, llms files, cha
   const want = [['/docs', undefined, 'text/html', '<title>What Souls is'], ['/docs/', undefined, 'text/html', '<title>What Souls is'], ['/docs.md', undefined, 'text/markdown', '# What Souls is'],
     ['/docs', 'text/markdown', 'text/markdown', '# What Souls is'], ['/docs/concepts', 'text/html', 'text/html', '<title>Concepts'], ['/docs/concepts', 'text/markdown', 'text/markdown', '# Concepts'],
     ['/docs/concepts.md', undefined, 'text/markdown', '# Concepts'], ['/llms.txt', undefined, 'text/plain', '# Souls'], ['/llms-full.txt', undefined, 'text/plain', '# What Souls is'],
-    ['/changelog.md', undefined, 'text/markdown', '# Changelog'], ['/changelog', 'text/markdown', 'text/markdown', '# Changelog'], ['/changelog', undefined, 'text/html', '<title>Changelog']];
+    ['/changelog.md', undefined, 'text/markdown', '# Changelog'], ['/changelog', 'text/markdown', 'text/markdown', '# Changelog'], ['/changelog', undefined, 'text/html', '<title>Changelog'],
+    ['/changelog/2026-11', undefined, 'text/html', '<title>Changelog: November'], ['/changelog/2026-11.md', undefined, 'text/markdown', '# Changelog: November'],   // #8288
+    ['/changelog/2026-11', 'text/markdown', 'text/markdown', '# Changelog: November']];
   for (const [p, accept, type, start] of want) {
     const r = await get(p, accept);
     assert.equal(r.status, 200, `${p} ${accept}`); assert.ok(r.headers.get('content-type').startsWith(type), `${p} ${accept}: ${r.headers.get('content-type')}`);
@@ -57,7 +62,7 @@ test('through the launcher: HTML, twins by suffix and by Accept, llms files, cha
     if (p.startsWith('/docs')) assert.equal(r.headers.get('vary'), 'Accept', p);
   }
   for (const [p, accept, , start] of want) assert.ok((await (await get(p, accept)).text()).includes(start.replace(/^<title>/, '')), p);
-  for (const p of ['/docs/nowhere', '/docs/nowhere.md', '/docs/Concepts', '/docs/essays', '/docs/concepts/x']) {
+  for (const p of ['/docs/nowhere', '/docs/nowhere.md', '/docs/Concepts', '/docs/essays', '/docs/concepts/x', '/changelog/2025-01', '/changelog/2025-01.md']) {
     const r = await get(p); assert.equal(r.status, 404, p); assert.equal((await r.json()).code, 'docs.not-found', `${p}: answered here, never handed to a world`);
     assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow', p);
   }
