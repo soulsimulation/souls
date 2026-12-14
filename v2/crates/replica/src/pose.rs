@@ -141,7 +141,7 @@ fn isqrt(n: u128) -> u128 {
 
 /// Three integers: a position in micrometres, a velocity in micrometres a second, an angular velocity in
 /// micro-radians a second or an acceleration in micrometres a second squared, by context (rule 2).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Vec3 {
     pub x: i64,
     pub y: i64,
@@ -282,7 +282,7 @@ fn canonical(q: [i128; 4]) -> [i128; 4] {
 /// An orientation: a unit quaternion `w + xi + yj + zk` as four integers scaled by 2^30 (rule 4). A stored one is in
 /// its one byte form: the sign rule (the first non-zero number is positive, so q and −q have one form) and the
 /// canonical multiple (so 2^30 and 2^30 + 1 are not both the identity).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quat {
     w: i32,
     x: i32,
