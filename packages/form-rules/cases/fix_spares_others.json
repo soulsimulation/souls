@@ -299,7 +299,7 @@
    }
   },
   {
-   "name": "checkers_begin_by_the_one_player_left_names_no_fix_as_packing_up_empties_the_seat_begin_needs",
+   "name": "checkers_begin_by_the_one_player_left_at_a_game_in_play_names_pack_up",
    "act": {
     "this": "t1",
     "form": "begin"
@@ -366,10 +366,11 @@
      "found": "playing",
      "wanted": {
       "is": "waiting"
-     },
-     "already": true
+     }
     },
-    "fix": null
+    "fix": {
+     "form": "pack_up"
+    }
    }
   },
   {

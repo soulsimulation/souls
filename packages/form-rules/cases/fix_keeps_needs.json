@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "#8294: a refusal names a fix that would undo another need of the refused act, one that holds now, only after every other fix, and never when that need is a link's (leave the seat `begin` needs taken) or the act is already done, unless the fix does all the refused act would. Read from the fix's effects on this thing's fields and links. With the cases that keep their fix: deal before taking the pile, switch on a dark lamp to brighten it, leave the piano's treble to stop.",
+ "about": "#8294: a refusal names a fix that would undo another need of the refused act, one that holds now, only after every other fix, and never when that need is a place on a thing another Soul is on (leave the seat `begin` needs taken) or the act is already done, unless the fix does all the refused act would. A Soul left alone on a thing that needs another may be told to give up its own place. Read from the fix's effects on this thing's fields and links. With the cases that keep their fix: deal before taking the pile, switch on a dark lamp to brighten it, leave the piano's treble to stop.",
  "cases": [
   {
    "name": "chess_begin_by_a_player_mid_game_names_resign_not_leave_as_begin_needs_the_seat_taken",
@@ -367,6 +367,148 @@
      "wanted": {
       "is": "waiting"
      }
+    },
+    "fix": null,
+    "read": [
+     [
+      "t1/field/28",
+      "playing"
+     ]
+    ],
+    "says": "already_playing"
+   }
+  },
+  {
+   "name": "checkers_begin_by_a_player_left_alone_on_the_other_sides_turn_names_leave_dark",
+   "act": {
+    "this": "t1",
+    "form": "begin"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing",
+       "turn": "light"
+      },
+      "links": {
+       "dark": [
+        "s1"
+       ],
+       "light": []
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "playing",
+     "wanted": {
+      "is": "waiting"
+     }
+    },
+    "fix": {
+     "form": "leave_dark"
+    },
+    "read": [
+     [
+      "t1/field/28",
+      "playing"
+     ]
+    ],
+    "says": "already_playing"
+   }
+  },
+  {
+   "name": "checkers_begin_by_a_player_left_alone_names_no_fix_when_the_links_are_not_stated",
+   "act": {
+    "this": "t1",
+    "form": "begin"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:checkers_table",
+      "fields": {
+       "phase": "playing"
+      },
+      "slots": {}
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s1"
+       ]
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "links": {
+       "soul": [
+        "s2"
+       ]
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "phase",
+     "found": "playing",
+     "wanted": {
+      "is": "waiting"
+     },
+     "already": true
     },
     "fix": null,
     "read": [

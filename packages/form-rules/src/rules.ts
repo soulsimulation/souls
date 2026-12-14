@@ -357,11 +357,34 @@ export function decide(input: Input): Verdict {
     }
     return false;
   };
-  // What of this act's needs `f` would undo: `link` (a Soul's place, which is never a step toward the act), `field` (which
-  // may be one: deal the cards, then take the pile) or nothing.
-  const undoes = (f: Form): 'link' | 'field' | null => {
+  // Whether no other Soul or body holds a link on this thing, as far as the asker can tell: not when the copy states no
+  // links, or the asker may not see one of them.
+  const alone = (): boolean => {
+    if (!self.links || typeof self.links !== 'object') return false;
+    const souls = actor.links?.soul;
+    const soul = Array.isArray(souls) && souls.length === 1 ? souls[0] : null;
+    return sorted(entry.links).every((type) => {
+      const def = entry.links![type];
+      if (def.from !== 'soul' && def.from !== 'body') return true;
+      const list = self.links![type];
+      return sees(def.audience) && (!Array.isArray(list) || list.every((end) => end === state.actor || (soul !== null && end === soul)));
+    });
+  };
+  // Whether this act still needs a link that nobody holds (the other player's seat).
+  const wantsMore = (): boolean => (form.needs ?? []).some((m) => m.need === 'linked' && typeof m.link === 'string' &&
+    m.end !== 'actor' && !(Array.isArray(self.links?.[m.link]) && self.links![m.link].length > 0));
+  // How `f` stands as a fix by what it would undo of this act's needs: `clean` (nothing); `last`, named when no other fix
+  // is left (a field, which may be on the way: deal the cards, then take the pile; or the actor's own place, when no
+  // other Soul is on the thing: clear a game whose other player has gone); `never` (a place on a thing another Soul is
+  // on, or anything once this act is already done (`done`), unless the act still needs somebody who is not there). One
+  // that does all this act would (`doesAll`: leave the treble, for stop) is `last`.
+  const standing = (f: Form, done: boolean): 'clean' | 'last' | 'never' => {
     const undone = (form.needs ?? []).filter((m) => undoesNeed(f, m));
-    return undone.some((m) => m.need !== 'state') ? 'link' : undone.length ? 'field' : null;
+    if (!undone.length) return 'clean';
+    if (doesAll(f)) return 'last';
+    const links = undone.filter((m) => m.need !== 'state');
+    if (!links.length) return done ? 'never' : 'last';
+    return links.every((m) => m.need === 'linked') && alone() && (!done || wantsMore()) ? 'last' : 'never';
   };
   // Whether `f` does all that this act would do, whatever its events are called: after it this act is not needed.
   const doesAll = (f: Form): boolean => (form.effects ?? []).length > 0 && (form.effects ?? []).every((a) => (f.effects ?? []).some((b) =>
@@ -371,9 +394,7 @@ export function decide(input: Input): Verdict {
   // here hold (`fixReady`) and that has an effect that meets the need. A holder's form refused for want of holding names
   // its own fix (take). A form that takes the actor off the link this act's `who` names is none, unless this act does so
   // too (stop the piano, then leave the duet). Nor is one that takes another Soul off the thing (`takesFromOthers`). A
-  // form that undoes another need of this act (`undoes`) comes after every other fix. It is none at all if the need is a
-  // link's, or if this act is already done (`anyone`), unless it does all this act would (`doesAll`: leave the treble,
-  // for stop). A form that needs no argument (one the world does not choose by a `select`) comes first, then name order;
+  // form that undoes another need of this act comes after every other fix, or is none (`standing`). A form that needs no argument (one the world does not choose by a `select`) comes first, then name order;
   // a fix that needs arguments names them in `takes` (#5980: switch_off, not show, which needs words).
   const formFix = (meets: (e: Effect, f: Form, k: number) => boolean, anyone = false): Fix | null => {
     let first: Fix | null = null;
@@ -382,15 +403,15 @@ export function decide(input: Input): Verdict {
       const f = entry.forms![name];
       if (name === act.form || f.starts !== 'act' || !fixReady(f) || !(f.effects ?? []).some((e, k) => meets(e, f, k))) continue;
       if ((losesRole(f) && !losesRole(form)) || takesFromOthers(f)) continue;
-      const undone = undoes(f);
-      if (undone !== null && (undone === 'link' || anyone) && !doesAll(f)) continue;
+      const stands = standing(f, anyone);
+      if (stands === 'never') continue;
       const via = startBy(name, f, anyone);
       if (via === null) continue;
       const g = entry.forms![via];
       const takes = g.takes && typeof g.takes === 'object' && !Array.isArray(g.takes) ? g.takes : {};
       const needed = sorted(takes).filter((k) => !has(takes[k], 'select'));
       const fix: Fix = needed.length ? { form: via, takes: needed } : { form: via };
-      if (undone !== null) instead ??= fix;
+      if (stands === 'last') instead ??= fix;
       else if (!needed.length) return fix;
       else first ??= fix;
     }

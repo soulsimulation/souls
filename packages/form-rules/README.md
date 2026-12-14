@@ -48,10 +48,12 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
   another Soul off the thing (#8294): an unlink not the actor's own, of a link a Soul holds, while another Soul holds it
   or the copy does not state the thing's links. A bystander at a game is not told to pack it up; the act stays allowed.
   A fix that would undo another need of the refused act, one on this thing that holds now, comes after every other fix
-  (#8294). It is none at all when that need is a link's (chess `begin` names `resign_white`, not `leave_white`, which
-  empties the seat it needs) or when the act is already done, unless the fix does all the refused act would (the piano's
-  `leave_primo` for `stop`). A field undone may still be the way forward (`deal`, then `take_the_pile`). Only a field set
-  to a plain value and a link made or ended are counted, never a `by`, a transfer or a timed field.
+  (#8294), and only where undoing it can be the way forward: a field (`deal`, then `take_the_pile`), or the actor's own
+  place on a thing no other Soul is on (a checkers player whose opponent has gone is told `pack_up`). With another Soul
+  there it is no fix: chess `begin` names `resign_white`, not `leave_white`, which empties the seat it needs. Nor is it
+  one when the act is already done, unless the act still needs a link nobody holds. A fix that does all the refused act
+  would is kept, last (the piano's `leave_primo` for `stop`). Only a field set to a plain value and a link made or ended
+  are counted, never a `by`, a transfer or a timed field.
 - `{verdict: "unknown", need, node, field | link, read}`: a need read a field or link outside the asker's audience
   and no need was definitely unmet. A definite "no" from another need wins over "unknown".
 - Malformed input never throws: it is `no` with reason `bad_input` and `detail.what`.

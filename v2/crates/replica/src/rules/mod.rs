@@ -266,11 +266,12 @@ fn index_only(node: Option<&Value>) -> bool {
     has(node, "held").and_then(Value::str) == Some("index")
 }
 
-/// What a fix would undo of the act it is named for ([`Rules::undoes`]).
+/// How a form stands as a fix by what it would undo of the refused act's needs ([`Rules::standing`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Undone {
-    Link,
-    Field,
+enum Standing {
+    Clean,
+    Last,
+    Never,
 }
 
 enum Outcome {
@@ -1288,21 +1289,97 @@ impl<'a> Rules<'a> {
         }
     }
 
-    /// What of the asked act's needs `f` would undo: a link (a Soul's place, which is never a step toward the act), only
-    /// fields (which may be one: deal the cards, then take the pile) or nothing.
-    fn undoes(&self, entry: &Value, f: &Value, asked: Option<&Value>) -> Option<Undone> {
-        let needs = asked
-            .and_then(|a| a.get("needs"))
+    /// Whether no other Soul or body holds a link on this thing, as far as the asker can tell: not when the copy states
+    /// no links, or the asker may not see one of them.
+    fn alone(&self, entry: &Value) -> bool {
+        let Some(links) = self
+            .node(self.act.get("this"))
+            .and_then(|t| t.get("links"))
+            .filter(|l| l.obj().is_some())
+        else {
+            return false;
+        };
+        let actor = self.state.get("actor");
+        let soul = match self
+            .node(actor)
+            .and_then(|a| a.get("links"))
+            .and_then(|l| l.get("soul"))
             .and_then(Value::arr)
-            .unwrap_or(&[]);
-        let mut undone = None;
-        for m in needs.iter().filter(|m| self.undoes_need(entry, f, m)) {
-            if m.get("need").and_then(Value::str) != Some("state") {
-                return Some(Undone::Link);
+        {
+            Some([only]) => Some(only),
+            _ => None,
+        };
+        let defs = entry.get("links");
+        sorted(defs).into_iter().all(|ty| {
+            let Some(def) = has(defs, ty) else {
+                return true;
+            };
+            if !matches!(def.get("from").and_then(Value::str), Some("soul" | "body")) {
+                return true;
             }
-            undone = Some(Undone::Field);
+            self.sees(def.get("audience"))
+                && links.get(ty).and_then(Value::arr).is_none_or(|l| {
+                    l.iter().all(|end| {
+                        actor.is_some_and(|a| strict_eq(end, a))
+                            || soul.is_some_and(|s| strict_eq(end, s))
+                    })
+                })
+        })
+    }
+
+    /// How `f` stands as a fix by what it would undo of the asked act's needs: clean (nothing); last, named when no other
+    /// fix is left (a field, which may be on the way: deal the cards, then take the pile; or the actor's own place, when
+    /// no other Soul is on the thing: clear a game whose other player has gone); never (a place on a thing another Soul
+    /// is on, or anything once the act is already `done`, unless it still needs somebody who is not there). One that
+    /// does all the act would ([`does_all`]: leave the treble, for stop) is last.
+    fn standing(&self, entry: &Value, f: &Value, asked: Option<&Value>, done: bool) -> Standing {
+        let Some(asked) = asked else {
+            return Standing::Clean;
+        };
+        let needs = asked.get("needs").and_then(Value::arr).unwrap_or(&[]);
+        fn need(m: &Value) -> Option<&str> {
+            m.get("need").and_then(Value::str)
         }
-        undone
+        let undone: Vec<&Value> = needs
+            .iter()
+            .filter(|m| self.undoes_need(entry, f, m))
+            .collect();
+        if undone.is_empty() {
+            return Standing::Clean;
+        }
+        if does_all(f, asked) {
+            return Standing::Last;
+        }
+        let mut links = undone
+            .iter()
+            .filter(|m| need(m) != Some("state"))
+            .peekable();
+        if links.peek().is_none() {
+            return if done {
+                Standing::Never
+            } else {
+                Standing::Last
+            };
+        }
+        let held = self.node(self.act.get("this")).and_then(|t| t.get("links"));
+        // The act still needs a link that nobody holds (the other player's seat).
+        let wants_more = || {
+            needs.iter().any(|m| {
+                need(m) == Some("linked")
+                    && m.get("end").and_then(Value::str) != Some("actor")
+                    && m.get("link").and_then(Value::str).is_some_and(|ty| {
+                        held.and_then(|l| l.get(ty))
+                            .and_then(Value::arr)
+                            .is_none_or(<[Value]>::is_empty)
+                    })
+            })
+        };
+        if links.all(|m| need(m) == Some("linked")) && self.alone(entry) && (!done || wants_more())
+        {
+            Standing::Last
+        } else {
+            Standing::Never
+        }
     }
 
     /// A fix taken only from data: a form of this kind with an effect that `meets`, whose own needs here hold
@@ -1311,9 +1388,8 @@ impl<'a> Rules<'a> {
     /// first, then name order; a fix that needs arguments names them in `takes` (#5980).
     /// A form that takes the actor off the link this act's `who` names is no fix, unless this act does so too (stop the
     /// piano, then leave the duet): after it the act is refused to the actor for good. Nor is one that takes another Soul
-    /// off the thing ([`Self::takes_from_others`]). A form that undoes another need of this act ([`Self::undoes`]) comes
-    /// after every other fix. It is none at all if the need is a link's, or if this act is already done (`anyone`),
-    /// unless it does all this act would ([`does_all`]: leave the treble, for stop). `meets` is given the form and the
+    /// off the thing ([`Self::takes_from_others`]). A form that undoes another need of this act comes after every other
+    /// fix, or is none ([`Self::standing`]). `meets` is given the form and the
     /// place of the effect in it.
     fn form_fix(
         &self,
@@ -1345,10 +1421,8 @@ impl<'a> Rules<'a> {
             {
                 continue;
             }
-            let undone = self.undoes(entry, f, asked);
-            if undone.is_some_and(|u| u == Undone::Link || anyone)
-                && !asked.is_some_and(|a| does_all(f, a))
-            {
+            let stands = self.standing(entry, f, asked, anyone);
+            if stands == Standing::Never {
                 continue;
             }
             let Some(via) = self.start_by(entry, name, f, anyone) else {
@@ -1361,7 +1435,7 @@ impl<'a> Rules<'a> {
                 .filter(|k| has(has(takes, k), "select").is_none())
                 .map(Value::s)
                 .collect();
-            let clean = undone.is_none();
+            let clean = stands == Standing::Clean;
             if clean && needed.is_empty() {
                 return Value::object([("form", Value::s(via))]);
             }
