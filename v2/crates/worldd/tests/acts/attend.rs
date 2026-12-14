@@ -451,7 +451,9 @@ fn hall_header(old: &Replica) -> Header {
 
 /// The furniture's creates, numbered from `next`, as one part under `header`.
 fn furniture_part(header: &Header, next: u64, zone: Id, notice: Option<bool>) -> Part {
-    made_part(header, next, zone, furniture_with(notice), true)
+    // #8306: the floor notice is tied to the dance floor by its `place` link; with no end set, it ends nothing.
+    let extra = notice.map(|_| (id(78), "test:place", [floor_notice(), dance_floor()]));
+    made_part_with(header, next, zone, furniture_with(notice), true, extra)
 }
 
 /// The creates of `things` (node, kind, where, fields), numbered from `next`, and the entry-end links when `links`, as
@@ -463,6 +465,18 @@ fn made_part(
     things: Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)>,
     links: bool,
 ) -> Part {
+    made_part_with(header, next, zone, things, links, None)
+}
+
+/// [`made_part`], with `extra` one more link after the entry-end links.
+fn made_part_with(
+    header: &Header,
+    next: u64,
+    zone: Id,
+    things: Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)>,
+    links: bool,
+    extra: Option<(Id, &'static str, [Id; 2])>,
+) -> Part {
     let made = things.len() as u64;
     let links = (if links {
         entry_end::links()
@@ -470,6 +484,7 @@ fn made_part(
         Vec::new()
     })
     .into_iter()
+    .chain(extra)
     .enumerate()
     .map(|(k, (link, ty, ends))| {
         Effect {

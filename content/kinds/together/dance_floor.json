@@ -78,9 +78,10 @@
     "stop_playing": {
       "who": { "link": "dj" },
       "starts": "act",
-      "needs": [{ "need": "state", "field": "playing", "is": false, "says": "stop_the_music_first" }],
+      "needs": [],
       "steps": [],
       "effects": [
+        { "change": "set", "field": "playing", "to": false, "event": "music_off" },
         { "change": "unlink", "link": "dj", "from": "actor", "event": "stopped_playing" },
         { "change": "reparent", "what": "actor", "into": "here", "event": "left_the_deck" }
       ]

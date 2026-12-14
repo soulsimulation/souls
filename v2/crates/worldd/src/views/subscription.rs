@@ -973,6 +973,9 @@ impl Hub {
                 members.extend(self.members_of(a));
             }
             let mut readers = self.readers(e.envelope.audience);
+            if let Some(body) = self.own_word(e) {
+                readers = self.readers(Audience::Of(body));
+            }
             // The hidden bodies an entry is about (#7471): it is each one's entry too, so the body's own Soul is sent
             // one about what it holds wherever its actor stands.
             let mut hidden_bodies = Vec::new();
@@ -1122,6 +1125,31 @@ impl Hub {
         Ok(())
     }
 
+    /// #8306: the body an entry is the world's word to, of its own: one the world wrote, with no changes, at a body's
+    /// node, that no other route carries (the members', speech's, an offer's) and whose events name no body in field 1
+    /// (an exit refused at an entry's end, `souls:not-released`, whose field 1 is the thing). It goes to that body's Soul alone, whatever the
+    /// entry's audience.
+    fn own_word(&self, e: &Effect) -> Option<Id> {
+        let Body::Changes(cs) = &e.body else {
+            return None;
+        };
+        let node = e.envelope.node;
+        (cs.is_empty()
+            && matches!(e.envelope.actor, replica::effects::Actor::World)
+            && self.places.is_body(node)
+            && self.told_activity(e).is_none()
+            && !e.events.iter().flatten().any(|ev| {
+                ev.name.as_str() == SAID
+                    || replica::activity::addressed(ev.name.as_str(), &ev.fields).is_some()
+                    || ev
+                        .fields
+                        .get(&1)
+                        .and_then(|v| read_id(v).ok())
+                        .is_some_and(|b| self.places.is_body(b))
+            }))
+        .then_some(node)
+    }
+
     /// The bodies an entry is of, each once, and whether `sampled` keeps it in any second for that body (all but a
     /// plain motion sample). An entry that changes no body but names one in an event's field 1 is that body's, kept: a
     /// move's start and end (`souls:move-started`, `souls:move-ended`, written on the zone with no changes), which a
@@ -1135,12 +1163,15 @@ impl Hub {
             };
         };
         if cs.is_empty() {
+            // An entry with no changes is the body's its event names (field 1); else the world's word to the body it
+            // is written at ([`Self::own_word`], #8306).
             return e
                 .events
                 .iter()
                 .flatten()
                 .filter_map(|ev| read_id(ev.fields.get(&1)?).ok())
                 .find(|b| self.places.is_body(*b))
+                .or_else(|| self.own_word(e))
                 .map(|b| vec![(b, true)])
                 .unwrap_or_default();
         }

@@ -620,3 +620,66 @@ fn i7943_a_listener_standing_near_is_released_at_its_notices_end() {
     );
     world.stop();
 }
+
+/// #8306: a notice tied to Eden's dance floor (its own entry), with a DJ playing and a dancer: at the notice's end the
+/// world lets both out by each role's own exit. The DJ's exit (`stop_playing`) is accepted while the music plays: a
+/// leave is never refused because the thing is in use.
+#[test]
+fn i8306_a_dj_playing_and_a_dancer_are_both_let_out_at_the_end_of_a_notice_tied_to_the_floor() {
+    let (world, store, initial, _) = hall_world_with(
+        "entry-end-dance",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+        Some(false),
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = intent_bytes(
+        w1(),
+        1,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, 900, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ plays: {done:?}");
+    let (done, t, _) = join_the_dance(&world, w2(), 1, t);
+    assert!(matches!(done, Some(Ok(_))), "the second dances: {done:?}");
+    let r = replay(&initial, &store);
+    let djing = link_on(&r, dance_floor(), "dj", w1()).expect("a DJ");
+    let dancing = link_on(&r, dance_floor(), "dancer", w2()).expect("a dancer");
+    let end = at_tick(&store, t) + 5_000_000;
+    let (done, t, _) = set_end(&world, w2(), 2, floor_notice(), end, t);
+    assert!(matches!(done, Some(Ok(_))), "the end is posted: {done:?}");
+    let mut t = t;
+    while at_tick(&store, t) < end + 15_000_000 {
+        t = run_to(&world, t + SECOND, None).1;
+    }
+    let r = replay(&initial, &store);
+    let refused = at_bodies(&store, "souls:not-released", floor_notice());
+    let ran = exits(&store, floor_notice(), &[djing, dancing]);
+    println!(
+        "#8306 dance: told {:?}; exits {ran:?}; not released {refused:?}",
+        told(&store, floor_notice())
+    );
+    for b in [w1(), w2()] {
+        assert!(
+            told(&store, floor_notice())
+                .iter()
+                .any(|(x, th, ..)| *x == b && *th == dance_floor()),
+            "each member is told"
+        );
+    }
+    assert!(r.tree().link(dancing).is_none(), "the dancer is let out");
+    assert!(refused.is_empty(), "no exit is refused: {refused:?}");
+    assert!(r.tree().link(djing).is_none(), "the DJ is let out");
+    assert_eq!(
+        field_of(&r, floor_notice(), worldd::entry_ends::F_ENDED),
+        Some(Value::Uint(end as u64)),
+        "the end is written once nobody holds a role there"
+    );
+    world.stop();
+}

@@ -61,11 +61,11 @@
       "expect": { "verdict": "yes" }
     },
     {
-      "name": "stop_playing_while_the_music_plays",
+      "name": "stop_playing_while_the_music_plays_turns_it_off_and_lets_go",
       "act": { "this": "d1", "form": "stop_playing" },
       "state": { "actor": "b1", "nodes": { "d1": { "kind": "eden:dance_floor", "fields": { "playing": true }, "links": { "dj": ["b1"] }, "slots": { "at_the_deck": ["b1"] } }, "b1": { "hands": {} } } },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "field_differs", "need": 0, "detail": { "field": "playing", "found": true, "wanted": { "is": false } }, "fix": null, "says": "stop_the_music_first" }
+      "expect": { "verdict": "yes" }
     },
     {
       "name": "leave_the_dance_every_need_met",
