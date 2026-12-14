@@ -116,23 +116,37 @@ export function loadMoves(dir) {
 // A move's drawing (#6486), in content/draws/<move>.json beside the catalog: page data the engine never reads, so it
 // changes without a new move hash. It names a pose the page has (`pose`), or is made of keys (`keys`, a new pose as
 // data), or draws the move as a hand hold with the member it reaches (`hold`), or as the held thing's pieces tossed from
-// hand to hand (`toss`: the page's fixed pattern, both hands on it, for as long as the world's move lasts).
+// hand to hand (`toss`: the page's fixed pattern, both hands on it, for as long as the world's move lasts), or names a
+// library clip the rig carries (`clip`, #8128: a whole-body animation as data; `mode` loop or once, `fit_us` a once
+// stretched to end that long after the move starts, `body` stand or seat: the clip is drawn standing, or on a seat).
 // `tools/entry/draws.mjs` writes the page's module from these files.
 const DRAW_FLAGS = ['whole_body', 'loop', 'seated_ok', 'pair'];
-const DRAW_KEYS = ['pose', 'keys', 'hold', 'toss', ...DRAW_FLAGS];
+const CLIP_KEYS = ['mode', 'fit_us', 'body'];
+const DRAW_KEYS = ['pose', 'keys', 'hold', 'toss', 'clip', ...CLIP_KEYS, ...DRAW_FLAGS];
 const KEY_KEYS = ['at_permille', 'hands', 'lean_mrad', 'look_mrad', 'hop_mm'];
 
 /** Validate one drawing of `move` (its move record, or undefined when content/moves has none); `poses` are the page's
- *  pose ids. Returns `{path, reason}` items; an empty list means it is accepted. */
-export function validateDraw(d, name, move, poses, reaching = new Set()) {
+ *  pose ids, `clips` the clips the rig carries (the kit's manifest). Returns `{path, reason}` items; an empty list
+ *  means it is accepted. */
+export function validateDraw(d, name, move, poses, reaching = new Set(), clips = new Set()) {
   const errors = [];
   const err = (path, reason) => errors.push({path, reason});
   if (!isObj(d)) return [{path: '', reason: 'a drawing is a table'}];
   if (!move) err('', `no move "${name}" in content/moves`);
   for (const k of Object.keys(d)) if (!DRAW_KEYS.includes(k)) err(k, `unknown key; expected ${DRAW_KEYS.join(', ')}`);
   for (const k of DRAW_FLAGS) if (d[k] !== undefined && typeof d[k] !== 'boolean') err(k, 'true or false');
-  const ways = ['pose', 'keys', 'hold', 'toss'].filter(k => d[k] !== undefined);
-  if (ways.length !== 1) err('', 'a drawing names a pose, or is made of keys, or is a hold, or a toss: exactly one');
+  const ways = ['pose', 'keys', 'hold', 'toss', 'clip'].filter(k => d[k] !== undefined);
+  if (ways.length !== 1) err('', 'a drawing names a pose, or is made of keys, or is a hold, or a toss, or names a clip: exactly one');
+  if (d.clip === undefined) { for (const k of CLIP_KEYS) if (d[k] !== undefined) err(k, 'only a drawing that names a clip'); }
+  else {
+    // A clip yields to the world's contacts on the page (a published hand point is drawn there); so does any drawing.
+    if (typeof d.clip !== 'string' || !clips.has(d.clip)) err('clip', `"${d.clip}" is not a clip the rig carries (kit.json frames' clipNames)`);
+    if (d.mode !== 'loop' && d.mode !== 'once') err('mode', 'loop or once');
+    if (d.body !== 'stand' && d.body !== 'seat') err('body', 'stand or seat');
+    if (d.fit_us !== undefined && !(Number.isSafeInteger(d.fit_us) && d.fit_us > 0)) err('fit_us', 'a whole number of microseconds over 0');
+    if (d.fit_us !== undefined && d.mode !== 'once') err('fit_us', 'only a clip played once is fitted');
+    if (DRAW_FLAGS.some(k => d[k] !== undefined)) err('clip', 'a clip is whole-body; it loops by its mode and sits by its body: no pose flags');
+  }
   if (d.toss !== undefined && d.toss !== true) err('toss', 'true, or left out');
   if (d.toss !== undefined && DRAW_FLAGS.some(k => d[k] !== undefined)) err('toss', 'a toss is drawn from the held thing and the clock: no pose flags');
   if (d.hold !== undefined && d.hold !== true) err('hold', 'true, or left out');
@@ -166,13 +180,14 @@ export function validateDraw(d, name, move, poses, reaching = new Set()) {
 /** A move's own length, µs: its phases but a held last one (a drawing of keys runs over it). */
 export const ownLength = m => Object.entries(m.phases).filter(([k]) => k !== 'hold_us').reduce((n, [, v]) => n + v, 0);
 
-/** Load and validate every drawing in a folder, against the moves loaded from content/moves and the page's pose ids. */
-export function loadDraws(dir, moves, poses, reaching = new Set()) {
+/** Load and validate every drawing in a folder, against the moves loaded from content/moves, the page's pose ids and
+ *  the rig's clips. */
+export function loadDraws(dir, moves, poses, reaching = new Set(), clips = new Set()) {
   const byName = new Map(moves.filter(r => r.move).map(r => [r.move.move, r.move]));
   const out = [];
   for (const f of readdirSync(dir).filter(f => f.endsWith('.json')).sort()) {
     const name = f.slice(0, -5), {entry, errors} = parseEntry(readFileSync(join(dir, f), 'utf8'));
-    out.push({file: f, name, draw: entry, move: byName.get(name), errors: [...errors, ...(entry === undefined ? [] : validateDraw(entry, name, byName.get(name), poses, reaching))]});
+    out.push({file: f, name, draw: entry, move: byName.get(name), errors: [...errors, ...(entry === undefined ? [] : validateDraw(entry, name, byName.get(name), poses, reaching, clips))]});
   }
   return out;
 }

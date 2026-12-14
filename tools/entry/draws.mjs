@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The page's table of drawn moves (#6486), written from content/draws/*.json: one generated module the page reads
-// (`apps/web/src/v2-engine/draws.generated.ts`). Each drawing is validated by `move.mjs` against content/moves and the
-// page's pose ids; a drawing made of keys carries its move's own length, so the page plays the keys over the move.
+// (`apps/web/src/v2-engine/draws.generated.ts`). Each drawing is validated by `move.mjs` against content/moves, the
+// page's pose ids and the clips the rig carries (the humanoid kit's manifest); a drawing made of keys carries its move's own length, so the page plays the keys over the move.
 //
 //   node tools/entry/draws.mjs            write the module (the web build runs this first)
 //   node tools/entry/draws.mjs --check    exit 1 when a drawing is refused or the module is not what the files give
@@ -26,19 +26,29 @@ export function reachingMoves(dir = root + 'content/kinds', out = new Set()) {
   return out;
 }
 
+/** The library clips the rig carries (#8128): the clips every frame of the humanoid kit lists in its manifest. */
+export function rigClips(kit = root + 'mars/viewer/public/modular/humanoid/kit.json') {
+  const frames = Object.values(JSON.parse(readFileSync(kit, 'utf8')).frames).map(f => new Set(f.clipNames ?? []));
+  return new Set([...frames[0] ?? []].filter(c => frames.every(f => f.has(c))));
+}
+
 /** The drawings by move name as the page reads them, and every refused file's errors. */
 export async function drawsOf() {
   const {POSE_IDS} = await import('../../mars/viewer/app/engine-view/activity-poses.ts');
-  const loaded = loadDraws(root + 'content/draws', loadMoves(root + 'content/moves'), POSE_IDS, reachingMoves());
+  const loaded = loadDraws(root + 'content/draws', loadMoves(root + 'content/moves'), POSE_IDS, reachingMoves(), rigClips());
   const draws = {};
   for (const r of loaded) {
     if (r.errors.length) continue;
     const d = r.draw;
+    // a clip (#8128) is whole-body, loops by its mode and may be drawn over a seat when its body is a seat's
+    const clip = d.clip === undefined ? undefined : {clip: d.clip, mode: d.mode, ...(d.fit_us !== undefined ? {fit_us: d.fit_us} : {}), body: d.body};
+    const wholeBody = clip ? true : d.whole_body ?? false;
     draws[r.name] = {
-      ...(d.hold || d.toss ? {} : {activity: d.pose ?? `keys:${r.name}`}),
+      ...(d.hold || d.toss ? {} : {activity: d.pose ?? (clip ? `clip:${r.name}` : `keys:${r.name}`)}),
       ...(d.pose !== undefined ? {pose: d.pose} : {}),
       ...(d.keys !== undefined ? {keys: d.keys, us: ownLength(r.move)} : {}),
-      whole_body: d.whole_body ?? false, loop: d.loop ?? false, seated_ok: d.seated_ok ?? !(d.whole_body ?? false),
+      ...(clip ? {clip} : {}),
+      whole_body: wholeBody, loop: clip ? clip.mode === 'loop' : d.loop ?? false, seated_ok: clip ? clip.body === 'seat' : d.seated_ok ?? !wholeBody,
       pair: d.pair ?? false, hold: d.hold ?? false, ...(d.toss ? {toss: true} : {}),
     };
   }
