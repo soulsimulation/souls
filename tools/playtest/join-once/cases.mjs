@@ -24,7 +24,8 @@
 //   turns       (optional) after the hold, in order: a person's own command (`words`) and who has the floor after it
 //               (`floor`: a name, or 'open'), read from the `observer`'s own look; `silent` stops that Soul's client
 //               (its agent stops answering) and `back` starts it again (#6091: a panel's floor passing); `inspect`
-//               (optional, a list of words): the observer then inspects the thing, and its answer names each (#8132)
+//               (optional, {state, linked}): the observer then inspects the thing; each field reads as given and each
+//               link is held by the people named, in order (#8132)
 //   leaveInTurn (optional) each walks away right after its own leave, before the next leaves (a panel's speakers each
 //               step down to one point beside it)
 //
@@ -315,7 +316,8 @@ export const panel = {
  *  seat each), then the round is played by the players' own acts, in turn: Ama deals and plays first, the turn passes
  *  round the table in joining order, and after four cards the one whose card is on top (Dov's, the last) takes the
  *  pile and is the winner. Ama reads the floor (who holds the turn) from her own look; after the last turn she
- *  inspects the table, which names the winner. Each Soul wears a different preset that the table's chairs seat. */
+ *  inspects the table: the phase is over, the pile 4, and the winner link is Dov's. Each Soul wears a different
+ *  preset that the table's chairs seat. */
 const play = ['act', 'play_card:{thing}', '--wait'];
 export const cards = {
   name: 'cards',
@@ -338,7 +340,7 @@ export const cards = {
     { person: 'Bea', words: play, floor: 'Cai' },
     { person: 'Cai', words: play, floor: 'Dov' },
     { person: 'Dov', words: play, floor: 'you' },
-    { person: 'Dov', words: ['act', 'take_the_pile:{thing}', '--wait'], inspect: ['winner', 'over'] },
+    { person: 'Dov', words: ['act', 'take_the_pile:{thing}', '--wait'], inspect: { state: { phase: 'over', pile: 4 }, linked: { winner: ['Dov'], player: ['Ama', 'Bea', 'Cai', 'Dov'] } } },
   ],
   camera: { eye: [2.6, 2.4, 6.4], at: [0, 0.7, 3] },
   restToleranceM: 0.6,

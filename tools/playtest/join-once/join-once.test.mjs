@@ -269,7 +269,8 @@ test('#8132: the card table: four sit in, one deals, four cards in turn round th
   }
   assert.equal(pile, 4, 'four cards, one each');
   assert.equal(winner, 'Dov');
-  assert.ok(c.turns.at(-1).inspect, 'the winner is read from the table after the last turn');
+  assert.deepEqual(c.turns.at(-1).inspect.linked.winner, [winner], 'the winner is read from the table after the last turn');
+  assert.deepEqual(c.turns.at(-1).inspect.linked.player, order, 'the players in joining order');
   const { template } = sceneOf(c);
   assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/card_table@1']);
 });
