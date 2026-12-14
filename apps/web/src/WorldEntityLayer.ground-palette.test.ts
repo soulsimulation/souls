@@ -3,6 +3,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';import {registerHooks} from 'node:module';
 import {WorldModel,coreLibrary} from '@souls/world-compiler';
 import {groundBaseFor} from './gen-mesh/ground-palette.ts';
+import {WorldState,type LayerLike} from './v2-engine/world-state.ts';
 
 test('a world diff that names a new ground palette redraws the ground in it, and an empty one in the default',async()=>{
  (globalThis as {location?:unknown}).location??=new URL('http://offline.invalid/w/fixture');
@@ -24,4 +25,14 @@ test('a world diff that names a new ground palette redraws the ground in it, and
  assert.ok(near(ground(),groundBaseFor('desert')),`desert after the diff: ${ground()}`);
  layer.applyEdge([diff(1,{palette:'desert'}),diff(2,{})]);
  assert.ok(near(ground(),groundBaseFor('grass')),`the default again after the undo: ${ground()}`);
+ // #8295: the same layer as a captured desert scene, with a stream whose open ground names no palette (field 103 unset)
+ inner.model.state={...model.state,ground:{palette:'desert'}} as typeof model.state;inner.rebuildTerrain();
+ const world=new WorldState(),drawn=layer as unknown as LayerLike;
+ const says=(palette?:string)=>{world.receive({t:'part',p:{number:1,from:0,to:0,samples:[],removed:[],nodes:[{id:'g.1',kind:'eden:ground@ab',parent:'w.1',tiles:[],...(palette?{groundPalette:palette}:{})}]}} as never);const d=world.next(drawn,0);if(d)layer.applyEdge([d]);};
+ says();
+ assert.ok(near(ground(),groundBaseFor('desert')),`the captured desert is kept: ${ground()}`);
+ says('souls:snow');
+ assert.ok(near(ground(),groundBaseFor('snow')),`a creator's snow over it: ${ground()}`);
+ says();
+ assert.ok(near(ground(),groundBaseFor('desert')),`the captured desert again after its undo: ${ground()}`);
 });

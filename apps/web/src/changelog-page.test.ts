@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { changelogHtml, inline, parseChangelog, parsePublicJournal, releaseId, renderChangelog } from './changelog-page.ts';
+import { archiveMonths, changelogHtml, changelogMarkdown, inline, parseChangelog, parsePublicJournal, RECENT, recentCount, releaseId, renderChangelog } from './changelog-page.ts';
 
 const SAMPLE = `# Changelog
 
@@ -90,17 +90,64 @@ await test('text-only page checks reject actual GitHub/API attributes, scripts a
   ]) assert.throws(() => assertTextOnlySelfContained(changelogHtml(`<main>${markup}<!--changelog--></main>`, SAMPLE, '/')), /no script and no subresource/);
 });
 
-await test('text-only page template plus real CHANGELOG.md: every release, no subresources, base-aware home link', () => {
+await test('text-only page template plus real CHANGELOG.md: recent releases under 100 KB, every release one click away on its month\'s page', () => {
   const md = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8');
   const template = readFileSync(new URL('../changelog.html', import.meta.url), 'utf8');
-  const releases = md.split('\n').filter((l) => /^## \S+ \(\d{4}-\d{2}-\d{2}\)$/.test(l)).length;
-  assert.ok(releases > 0);
+  const journal = JSON.parse(readFileSync(new URL('../../../tools/changelog/public-journal.json', import.meta.url), 'utf8'));
+  const versions = md.split('\n').flatMap((l) => /^## (\S+) \(\d{4}-\d{2}-\d{2}\)$/.exec(l)?.[1] ?? []);
+  const log = parseChangelog(md), months = archiveMonths(log), recent = recentCount(log);
+  assert.ok(versions.length > 0 && recent >= 1 && recent <= RECENT);
   for (const base of ['/', '/worlds/']) {
-    const page = changelogHtml(template, md, base);
-    assert.equal((page.match(/<section class="cl-release" id="v/g) ?? []).length, releases, 'one section per release');
+    const live = Buffer.byteLength(changelogHtml(template, md, base, journal)), page = changelogHtml(template, md, base);
+    assert.ok(live < 100_000, `#8288 A1: /changelog is ${live} bytes`);
+    assert.deepEqual([...page.matchAll(/<section class="cl-release" id="v([^"]+)"/g)].map((m) => m[1]), versions.slice(0, recent), 'the newest releases in full');
+    // every older release: an anchor here (old /changelog#v… links and the feed's #6353 check still find it) linking its month's page
+    for (const v of versions.slice(recent)) assert.match(page, new RegExp(`<a id="v${v.replace(/\./g, '\\.')}" href="${base}changelog/\\d{4}-\\d{2}#v${v.replace(/\./g, '\\.')}">`), v);
+    for (const m of months) assert.ok(page.includes(`href="${base}changelog/${m}"`), m);
     assertTextOnlySelfContained(page);
     assert.match(page, new RegExp(`<a href="${base}">← Worlds</a>`));
+    const seen: string[] = [];
+    for (const m of months) {
+      const archive = changelogHtml(template, md, base, [], m);
+      seen.push(...[...archive.matchAll(/<section class="cl-release" id="v([^"]+)"/g)].map((x) => x[1]!));
+      assert.ok(archive.includes(`<link rel="canonical" href="https://soul.game/changelog/${m}" />`) && archive.includes(`<a href="${base}changelog">← Changelog</a>`), m);
+      assert.match(archive, /<title>Changelog: \w+ \d{4} · Souls<\/title>/);
+      assertTextOnlySelfContained(archive);
+    }
+    assert.deepEqual(seen, versions, 'the month pages hold every release once, newest first');
   }
+});
+
+await test('#8288: /changelog shows at most RECENT releases and stops early at a byte budget; the month pages hold the rest', () => {
+  const many = (n: number, big = -1) => '# Changelog\n\n' + Array.from({ length: n }, (_, i) => {
+    const d = new Date(Date.UTC(2026, 11, 31) - i * 4 * 86_400_000).toISOString().slice(0, 10);
+    return `## 0.${n - i} (${d})\n\n### Fixes\n\n- ${i === big ? 'x'.repeat(70_000) : `Fix ${n - i}.`}\n`;
+  }).join('\n') + '\n## Earlier\n\nBefore that: git history.\n';
+  const small = parseChangelog(many(30));
+  assert.equal(recentCount(small), RECENT);
+  const html = renderChangelog(small, { home: '/' });
+  assert.equal((html.match(/<section class="cl-release" id=/g) ?? []).length, RECENT);
+  assert.ok(html.includes('<a id="v0.1" href="/changelog/2026-09#v0.1">0.1</a>') && !html.includes('<h2>Earlier</h2>'), 'the oldest release is linked; the closing note waits for its month');
+  assert.match(renderChangelog(small, { home: '/', month: '2026-09' }), /<h2>Earlier<\/h2>/);
+  assert.ok(!renderChangelog(small, { home: '/', month: '2026-12' }).includes('<h2>Earlier</h2>'));
+  assert.equal(recentCount(parseChangelog(many(30, 3))), 3, 'a release that would pass the budget starts the archive');
+  assert.equal(recentCount(parseChangelog(many(30, 0))), 1, 'the newest release is always shown');
+  assert.throws(() => changelogHtml('<main><!--changelog--></main>', many(30), '/', [], '2025-01'), /no release in 2025-01/);
+  const twins = changelogMarkdown(many(30), '/');
+  assert.deepEqual([...twins.keys()], ['changelog.md', 'changelog/2026-12.md', 'changelog/2026-11.md', 'changelog/2026-10.md', 'changelog/2026-09.md']);
+  assert.match(twins.get('changelog.md')!, /^# Changelog\n\n## 0\.30 \(2026-12-31\)/);
+  assert.ok(!twins.get('changelog.md')!.includes('## 0.10 ') && twins.get('changelog.md')!.includes('- [September 2026](/changelog/2026-09.md): 0.1 to 0.'));
+  assert.match(twins.get('changelog/2026-09.md')!, /## Earlier\n\nBefore that: git history\.\n/);
+});
+
+await test('#8288: the Markdown twins keep CHANGELOG.md\'s release text as written, each release on exactly one month page', () => {
+  const md = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8'), twins = changelogMarkdown(md, '/');
+  const sections = md.slice(md.search(/^## /m)).split(/^(?=## )/m).filter((s) => /^## \S+ \(\d{4}-\d{2}-\d{2}\)/.test(s)).map((s) => s.trimEnd());
+  const months = [...twins.keys()].filter((k) => k !== 'changelog.md');
+  assert.deepEqual(months, archiveMonths(parseChangelog(md)).map((m) => `changelog/${m}.md`));
+  for (const s of sections) assert.equal(months.filter((k) => twins.get(k)!.includes(s + '\n')).length, 1, s.split('\n', 1)[0]);
+  assert.ok(twins.get('changelog.md')!.startsWith(md.slice(0, md.search(/^## /m)).trimEnd()), 'the intro, as written');
+  assert.ok(Buffer.byteLength(twins.get('changelog.md')!) < 100_000);
 });
 
 const JOURNAL = {
@@ -166,7 +213,8 @@ await test('retired proof stays text-only and traceable; stills are lazy and nev
 await test('reviewed real public projection builds with compiled history and contains no private board payload', () => {
   const md = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8');
   const entries = JSON.parse(readFileSync(new URL('../../../tools/changelog/public-journal.json', import.meta.url), 'utf8'));
-  const html = changelogHtml('<main><!--changelog--></main>', md, '/', entries);
+  // #8288: 0.111 is on its month's page now
+  const html = changelogHtml('<main><!--changelog--></main>', md, '/', entries, entries[0].date.slice(0, 7));
   assert.match(html, /v0.111-journal-soul-actions-tea/);
   assert.ok(!/localhost|127\.0\.0\.1|\/Users\/|ownerId|workerId|transcript|token[=:]/i.test(html));
 });

@@ -807,7 +807,7 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   the bench, each a value or a value argument: a candle's shape and colour; T6's create carries its fields, and the check
   gate checks them against the made kind; `here` is loose on the ground by where the body stands when the form's steps
   are done, not where the source thing lay: the world finds a clear place for every piece the form makes at once, or
-  refuses the form `setdown.no-room` and nothing changes, and a kind walkers go round is not made `here` yet, #6520), `remove` (the actor, this thing or a `thing` argument), `timer`, `transfer`,
+  refuses the form `setdown.no-room` and nothing changes, and a kind walkers go round is not made `here` yet, #6520), `remove` (the actor, this thing or a `thing` argument; or `{"held": <kind>}`, every thing of that kind the actor holds in its hands, as the hand a card table dealt a Soul, given back when it leaves: holding none, it changes nothing and is never refused, as `unlink` from the actor already is, #8219), `timer`, `transfer`,
   `draw`. The body's `pick_up` and `push` reparent a thing argument into a free hand (a push holds the thing while it
   moves), and its `put` sets a held one down `here` by a placement word and an anchor described by a selector; another
   body has no `motion`, so it is never picked up or pushed. `packages/form-rules/README.md` ("What a form does")
@@ -1179,7 +1179,7 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `engine-names` | a name using a word of today's engine | closed lists of steps, needs, changes |
 | `no-waiting` | a timer form that arms itself, a time of day in a name | `wait` is stated microseconds |
 | `bounded` | a link without `most`; state, links, forms or parts over the budget (`BUDGET`: 32 forms, 48 for a body's family, which cannot be split) | slots and lists carry `most` |
-| `way-out` | a form no sequence of forms can reach (a chain of needs with no start) | no |
+| `way-out` | a form no sequence of forms can reach (a chain of needs with no start), or a form for its holder on a thing that offers no way to hold it (no take; for a vehicle, no drive seat a body can take) | no |
 | `moves` | a thing says neither how it moves nor how long it lasts loose | no |
 | `card` | no card, or a card whose purpose text is over 80 characters | no (a card that is given must name a text entry) |
 | `no-labels` | a mood word in the card | no |

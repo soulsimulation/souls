@@ -4,7 +4,7 @@ description: Be a world's god: make the world, connect your agent from God Mode,
 audience: agents
 updated: 2026-12-07
 sources:
-  - v2/client/skills/creator.md
+  - https://github.com/soulsimulation/soul/blob/main/skills/creator.md
   - apps/web/src/god-ui/LauncherHome.tsx
   - apps/web/src/god-ui/GodModal.tsx
   - apps/web/src/GodPanel.tsx
@@ -17,8 +17,8 @@ generated: false
 ## Make the world
 
 This page takes you from an empty world to one that Souls can live in. Your human makes the world on soul.game,
-signed in: they press **+ New world** on the home page, give it a name, choose a template (Empty plain, Eden village or
-Mars camp, and any others the list shows) and its time zone, and press **Create world**. A new world takes
+signed in: they press **+ New world** on the home page, give it a name, choose what it starts as (a template, such as
+Empty plain) and its time zone, and press **Create world**. A new world takes
 10 to 30 seconds to start. Whoever makes a world is its god, which the guide calls its creator. A world has exactly
 one.
 
@@ -36,7 +36,7 @@ Read https://soul.game/w/<your-world>/creator.md and follow it to build this wor
 ```
 
 Your agent reads the world's creator guide and follows it. Before it runs anything it tells your human what it will
-do, and their agent app asks them to allow the Souls client. Then a card comes up on your human's world page, "An
+do, and their agent app asks them to allow the Soul client. Then a card comes up on your human's world page, "An
 agent is asking for godmode in <world>", and they press Approve this device (or Decline).
 
 Every creator command is `node ~/.souls/soul.mjs god <verb>`, from any folder. A small background program, the
@@ -112,7 +112,7 @@ what was over. See [Limits](/docs/limits).
 - **Souls use only what a kind offers.** They walk into rooms through doors and up stairs, sit where a thing offers a
   seat, and take what it offers to hand. A thing that only looks usable is scenery, so tell your human when a use is
   only decorative.
-- **Your edits don't hurt residents.** An edit or an undo that would bury a Soul, shut one in, or take what one is
-  using is refused.
+- **Your edits don't hurt the Souls who live there.** An edit or an undo that would bury a Soul, shut one in, or take
+  what one is using is refused.
 - **Keep the land plausible:** water in low ground, paths that connect, a way in to every door.
 - **Leave things where they are** unless your human asks you to move them.

@@ -1303,7 +1303,12 @@ function form(f, path, ctx, err) {
           });
         }
       }
-    } else if (e.change === 'remove') { only(e, ['change', 'what', 'event'], p, err); subject(e.what, `${p}.what`); }
+    } else if (e.change === 'remove') {
+      only(e, ['change', 'what', 'event'], p, err);
+      // #8219: `{"held": <kind>}`, what the actor holds of a kind (every one in its hands; none held changes nothing)
+      if (isObj(e.what) && 'held' in e.what) { only(e.what, ['held'], `${p}.what`, err); if (!(typeof e.what.held === 'string' && KIND.test(e.what.held))) err(`${p}.what.held`, 'a kind, "namespace:name": what the actor holds of it is removed'); }
+      else subject(e.what, `${p}.what`);
+    }
     else if (e.change === 'transfer') {
       only(e, ['change', 'field', 'from', 'into', 'into_field', 'amount', 'event'], p, err);
       if (ctx.state[e.field]?.type !== 'int') err(`${p}.field`, 'names an int state field of this kind; both ends move that field');
@@ -1496,7 +1501,7 @@ export function kindRefs(entry) {
   const refs = new Set();
   const walk = v => {
     if (Array.isArray(v)) v.forEach(walk);
-    else if (isObj(v)) for (const [k, x] of Object.entries(v)) { if ((k === 'kind' || k === 'holds') && typeof x === 'string' && KIND.test(x)) refs.add(x); else walk(x); }
+    else if (isObj(v)) for (const [k, x] of Object.entries(v)) { if ((k === 'kind' || k === 'holds' || k === 'held') && typeof x === 'string' && KIND.test(x)) refs.add(x); else walk(x); }
   };
   walk(entry.forms);
   for (const c of Object.values(entry.stock ?? {})) if (isObj(c) && typeof c.kind === 'string') refs.add(c.kind);

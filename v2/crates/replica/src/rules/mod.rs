@@ -127,6 +127,44 @@ fn int(v: Option<&Value>) -> Option<i128> {
     }
 }
 
+fn effects_of(form: &Value) -> &[Value] {
+    form.get("effects").and_then(Value::arr).unwrap_or(&[])
+}
+
+/// The link a form's `who` names, when it names one (`{"link": "speaker"}`).
+fn who_link(form: &Value) -> Option<&str> {
+    form.get("who")
+        .filter(|w| w.obj().is_some())
+        .and_then(|w| w.get("link"))
+        .and_then(Value::str)
+}
+
+/// Whether a later effect of `f` links again the link its effect `k` unlinks (a turn passed on, a floor taken over), so
+/// the unlink leaves nothing free (#8183); `from`: only a link from that end (the actor put back on it).
+fn relinks(f: &Value, k: usize, from: Option<&str>) -> bool {
+    let effects = effects_of(f);
+    let ty = effects
+        .get(k)
+        .and_then(|e| e.get("link"))
+        .and_then(Value::str);
+    effects.iter().skip(k + 1).any(|e| {
+        e.get("change").and_then(Value::str) == Some("link")
+            && e.get("link").and_then(Value::str) == ty
+            && (from.is_none() || e.get("from").and_then(Value::str) == from)
+    })
+}
+
+/// Whether `f` takes the actor off link `role`, the one the asked act's own `who` names (#8183).
+fn loses_role(f: &Value, role: Option<&str>) -> bool {
+    role.is_some()
+        && effects_of(f).iter().enumerate().any(|(k, e)| {
+            e.get("change").and_then(Value::str) == Some("unlink")
+                && e.get("link").and_then(Value::str) == role
+                && matches!(e.get("from").and_then(Value::str), Some("actor" | "all"))
+                && !relinks(f, k, Some("actor"))
+        })
+}
+
 /// JavaScript's `===` on JSON values: objects and arrays are never equal to one another.
 fn strict_eq(a: &Value, b: &Value) -> bool {
     !matches!(a, Value::Arr(_) | Value::Obj(_)) && a == b
@@ -1236,9 +1274,20 @@ impl<'a> Rules<'a> {
     /// ([`Self::fix_ready`]), named as the actor would start it ([`Self::start_by`]; with `anyone`, only forms anyone
     /// or its holder may start). A form that needs no argument (one the world does not choose by a `select`) comes
     /// first, then name order; a fix that needs arguments names them in `takes` (#5980).
-    fn form_fix(&self, entry: &Value, meets: impl Fn(&Value) -> bool, anyone: bool) -> Value {
+    /// A form that takes the actor off the link this act's `who` names is no fix, unless this act does so too (stop the
+    /// piano, then leave the duet): after it the act is refused to the actor for good. `meets` is given the form and the
+    /// place of the effect in it.
+    fn form_fix(
+        &self,
+        entry: &Value,
+        meets: impl Fn(&Value, &Value, usize) -> bool,
+        anyone: bool,
+    ) -> Value {
         let forms = entry.get("forms");
         let current = js_text(self.act.get("form"));
+        let asked = has(forms, &current);
+        let role = asked.and_then(who_link);
+        let keeps_role = role.is_none() || asked.is_some_and(|f| !loses_role(f, role));
         let mut first = Value::Null;
         for name in sorted(forms) {
             let Some(f) = has(forms, name) else { continue };
@@ -1250,7 +1299,9 @@ impl<'a> Rules<'a> {
                     .and_then(Value::arr)
                     .unwrap_or(&[])
                     .iter()
-                    .any(&meets)
+                    .enumerate()
+                    .any(|(k, e)| meets(e, f, k))
+                || (keeps_role && loses_role(f, role))
             {
                 continue;
             }
@@ -1483,10 +1534,10 @@ impl<'a> Rules<'a> {
         };
         // An act that takes no argument and whose every effect already holds needs no act (#8183): its fix is only the
         // inverse act anyone may do (the old convention), and with none the refusal says `already`.
-        let already = self.already(this, entry, form, field);
-        let mut fix = self.form_fix(entry, set_meets(false), already);
+        let already = self.already(this, entry, form, field, set_meets(true));
+        let mut fix = self.form_fix(entry, |e, _, _| set_meets(false)(e), already);
         if fix == Value::Null {
-            fix = self.form_fix(entry, set_meets(true), already);
+            fix = self.form_fix(entry, |e, _, _| set_meets(true)(e), already);
         }
         let mut detail = detail();
         if fix == Value::Null && already {
@@ -1507,11 +1558,39 @@ impl<'a> Rules<'a> {
     }
 
     /// An act that takes no argument and whose every effect already holds (unlock an unlocked door, mend a whole tent)
-    /// needs no act, and a refusal with no fix says so, `already` (#8183), never from links not stated: a `set` of a field of this thing (one of them
-    /// `field`) to the value it has, a link of the actor it is already an end of, an unlink of one it is not. One that
-    /// takes arguments does something particular (a move from a square), never already done.
-    fn already(&self, this: &Value, entry: &Value, form: &Value, field: &str) -> bool {
-        if !sorted(form.get("takes")).is_empty() {
+    /// needs no act, and a refusal with no fix says so, `already` (#8183), never from links not stated: a `set` of a
+    /// field of this thing (one of them `field`) to the value it has, a link of the actor it is already an end of, an
+    /// unlink of one it is not. One that takes arguments does something particular (a move from a square), never already
+    /// done. Nor is a form the world starts, nor one whose need another role's act brings back (`meets`; the other
+    /// side's move gives the turn) and that could run now (its own needs here hold): its effects hold only until then,
+    /// so the actor waits, it is not done.
+    fn already(
+        &self,
+        this: &Value,
+        entry: &Value,
+        form: &Value,
+        field: &str,
+        meets: impl Fn(&Value) -> bool,
+    ) -> bool {
+        if form.get("starts").and_then(Value::str) != Some("act")
+            || !sorted(form.get("takes")).is_empty()
+        {
+            return false;
+        }
+        let current = js_text(self.act.get("form"));
+        let forms = entry.get("forms");
+        let others_turn = who_link(form).is_some_and(|role| {
+            sorted(forms).into_iter().any(|name| {
+                name != current
+                    && has(forms, name).is_some_and(|g| {
+                        g.get("starts").and_then(Value::str) == Some("act")
+                            && who_link(g).is_some_and(|by| by != role)
+                            && self.fix_ready(entry, g)
+                            && effects_of(g).iter().any(&meets)
+                    })
+            })
+        });
+        if others_turn {
             return false;
         }
         let effects: &[Value] = form.get("effects").and_then(Value::arr).unwrap_or(&[]);
@@ -2213,7 +2292,7 @@ impl<'a> Rules<'a> {
             }
             // Not on it: linking is a fix only while the link has room; another's place is not this actor's to free.
             if !want || whole(def.get("most")).is_some_and(|m| count < m) {
-                self.form_fix(entry, meets, false)
+                self.form_fix(entry, |e, _, _| meets(e), false)
             } else {
                 Value::Null
             }
@@ -2222,17 +2301,19 @@ impl<'a> Rules<'a> {
                 return Outcome::Ok;
             }
             // An unlink that takes the actor off leaves `count - 1` ends: it meets a need for none only when the actor
-            // is an end, that leaves none and the link moves to nobody else (`to`); an unlink from all leaves none.
+            // is an end, that leaves none and the link moves to nobody else (`to`); an unlink from all leaves none; one
+            // that a later effect links again leaves no fewer.
             let end = self.is_end(Some(ty.as_str())) == Some(true);
             self.form_fix(
                 entry,
-                |e| {
+                |e, f, k| {
                     meets(e)
                         && (want
-                            || match e.get("from").and_then(Value::str) {
-                                Some("actor") => e.get("to").is_none() && end && count - 1 <= 0,
-                                _ => true,
-                            })
+                            || !relinks(f, k, None)
+                                && match e.get("from").and_then(Value::str) {
+                                    Some("actor") => e.get("to").is_none() && end && count - 1 <= 0,
+                                    _ => true,
+                                })
                 },
                 false,
             )
@@ -2314,9 +2395,10 @@ impl<'a> Rules<'a> {
         let fix = if in_slice(&on, &me) {
             self.form_fix(
                 entry,
-                |e| {
+                |e, f, k| {
                     e.get("change").and_then(Value::str) == Some("unlink")
                         && e.get("link").and_then(Value::str) == Some(ty.as_str())
+                        && !relinks(f, k, None)
                         && (e.get("from").and_then(Value::str) != Some("actor")
                             || (e.get("to").is_none()
                                 && i128::try_from(on.len()).unwrap_or(i128::MAX) - 1 < most_per))
@@ -2543,7 +2625,7 @@ impl<'a> Rules<'a> {
         let state = entry.get("state");
         let fix = self.form_fix(
             entry,
-            |e| {
+            |e, _, _| {
                 let Some(field) = e.get("field").and_then(Value::str) else {
                     return false;
                 };

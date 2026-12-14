@@ -157,21 +157,23 @@
     "leave_white": {
       "who": {"link": "white"},
       "starts": "act",
-      "needs": [{"need": "state", "field": "phase", "not": "playing"}],
+      "needs": [],
       "steps": [{"step": "rise"}],
       "effects": [
         {"change": "unlink", "link": "white", "from": "actor", "event": "left_white"},
-        {"change": "reparent", "what": "actor", "into": "here", "event": "stood_up"}
+        {"change": "reparent", "what": "actor", "into": "here", "event": "stood_up"},
+        {"change": "set", "field": "phase", "to": "waiting", "event": "waiting_for_players"}
       ]
     },
     "leave_black": {
       "who": {"link": "black"},
       "starts": "act",
-      "needs": [{"need": "state", "field": "phase", "not": "playing"}],
+      "needs": [],
       "steps": [{"step": "rise"}],
       "effects": [
         {"change": "unlink", "link": "black", "from": "actor", "event": "left_black"},
-        {"change": "reparent", "what": "actor", "into": "here", "event": "stood_up"}
+        {"change": "reparent", "what": "actor", "into": "here", "event": "stood_up"},
+        {"change": "set", "field": "phase", "to": "waiting", "event": "waiting_for_players"}
       ]
     }
   },
@@ -273,7 +275,7 @@
     "chess": "chess",
     "board_game": "board game",
     "why_chess": "Whether a chess move is legal depends on every piece, the castling rights and en passant; no declared need can say it.",
-    "howto_play": "Take a side, begin once both sides are taken (it sets out the pieces), then move in turn until the game ends or a player resigns. A move names its squares, from and to, 0 (a1) to 63 (h8), and promotion: 0, or 2 to 5 (knight, bishop, rook, queen) when a pawn reaches the last rank: white's pawn two squares forward from e2 is from=12 to=28 promotion=0, black's reply from e7 is from=52 to=36 promotion=0. The pieces field lists each square's piece: 1 pawn, 2 knight, 3 bishop, 4 rook, 5 queen, 6 king, plus 8 for black."
+    "howto_play": "Take a side, begin once both sides are taken (it sets out the pieces), then move in turn until the game ends or a player resigns. A player who leaves mid-game abandons it: the table waits for players again. A move names its squares, from and to, 0 (a1) to 63 (h8), and promotion: 0, or 2 to 5 (knight, bishop, rook, queen) when a pawn reaches the last rank: white's pawn two squares forward from e2 is from=12 to=28 promotion=0, black's reply from e7 is from=52 to=36 promotion=0. The pieces field lists each square's piece: 1 pawn, 2 knight, 3 bishop, 4 rook, 5 queen, 6 king, plus 8 for black."
   },
   "card": {"text": "card", "category": "game", "synonyms": ["chess", "board_game"]},
   "howtos": {

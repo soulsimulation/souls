@@ -36,6 +36,17 @@ test('whole-body and exercise ids lay out or move the body; random access is a p
   assert.equal(activityFrame('idle', 'idle', 1, 'x'), null);assert.equal(activityFrame('walk', 'walk', 1, 'x'), null);
 });
 
+test('yoga flows through a sun salutation to the plank and dogs and back, then the standing reach', () => {
+  const frames = Array.from({ length: 700 }, (_, i) => activityFrame('yoga', 'idle', i / 10, 'y')!);
+  const pitch = frames.map((f) => f.pitch!), up = frames.map((f) => f.hands![0]![2]);
+  assert.ok(Math.max(...pitch) > 1.4 && Math.min(...pitch) === 0, 'down to the chaturanga and back upright');
+  assert.ok(frames.some((f) => f.pitch! > 1 && f.lean < -0.5), 'upward dog arches back');
+  assert.ok(frames.some((f) => f.pitch! < 0.7 && f.pitch! > 0.5 && f.lean > 1.7), 'downward dog folds at the hips');
+  assert.ok(Math.max(...up) > 0.55 && Math.min(...up) < -1, 'arms overhead and down to the floor');
+  assert.ok(frames.every((f) => !f.lying), 'a standing posture throughout');
+  for (let i = 1; i < frames.length; i++) assert.ok(Math.abs(pitch[i] - pitch[i - 1]) < 0.15, 'no jump at ' + i / 10);
+});
+
 test('World activity spots: well-formed, unique, facing their furniture, on the contract', () => {
   const d = JSON.parse(readFileSync(new URL('../../../worlds/eden/activity-spots.v1.json', import.meta.url), 'utf8'));
   assert.equal(d.contract, 'activity-spots/1');assert.equal(d.world, 'eden');

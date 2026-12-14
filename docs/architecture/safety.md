@@ -8,7 +8,7 @@ What protects a world, its owner and its visitors today, and the designed next s
   world's `v2/tools/dev/run.sh` refuses to start with any other host). The launcher refuses dev auth on a public
   `https` origin. Pairing a Soul is an owner's approval on the world page ([Souls](souls.md)).
 - **A god label is not an identity.** The `godName` shown on a world card is free text chosen at creation; the launcher
-  refuses a label already shown on another account's world (409 `god-name-taken`). God mode opens only for the account
+  refuses a label already shown on another account's world (409 `god-name-taken`). God Mode opens only for the account
   the directory records as the world's creator.
 
 ## Limits

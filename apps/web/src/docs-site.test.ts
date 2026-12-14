@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { changelogMarkdown } from './changelog-page.ts';
 import { buildDocs, htmlOutline, inline, markdownHtml, markdownOutline, parseDoc, slug } from './docs-site.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url)), SITE = join(ROOT, 'docs/site');
@@ -45,7 +46,7 @@ test('llms.txt lists every published page once with its description; llms-full.t
   const full = out.get('llms-full.txt')!;
   for (const p of pub) assert.ok(full.includes(p.source.trimEnd()), p.url);
   assert.deepEqual(JSON.parse(out.get('docs/pages.json')!).pages.map((p: { url: string }) => p.url), pub.map((p) => p.url));
-  assert.equal(out.get('changelog.md'), readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8'));
+  for (const [file, text] of changelogMarkdown(readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8'), '/')) assert.equal(out.get(file), text, file);   // #8288
   assert.ok(!/\bSim\b/.test(llms + full), 'one product name');
 });
 
@@ -58,7 +59,7 @@ test('the old engine\'s reference pages are retired: no Actions, HTTP API or MCP
     assert.ok(!pages.some((p) => p.url === `/docs/${slug}`), slug);
     assert.ok(!out.has(`docs/${slug}.md`) && !out.has(`docs/${slug}/index.html`), slug);
   }
-  for (const [file, text] of out) if (/\.(?:md|txt|html)$/.test(file) && file !== 'changelog.md') assert.ok(!text.includes('/.well-known/mcp/server.json') && !text.includes('/docs/mcp'), file);
+  for (const [file, text] of out) if (/\.(?:md|txt|html)$/.test(file) && !/^changelog(?:\.md$|\/)/.test(file)) assert.ok(!text.includes('/.well-known/mcp/server.json') && !text.includes('/docs/mcp'), file);   // #8288: the changelog's twins quote old releases as written
 });
 
 test('a root web build holds exactly the files the build function makes', { skip: !rootBuild && 'no root web build with the default origin in apps/web/dist' }, () => {

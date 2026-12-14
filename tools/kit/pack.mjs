@@ -41,6 +41,7 @@ export const SHARE = [
   'tools/entry/format.mjs',     // the client's define-activity carries these three and checks its copies (#7307)
   'tools/entry/activity.mjs',
   'packages/form-rules/placements.json',   // format.mjs reads it
+  'packages/form-rules/cases/changes_over_time.json',   // the client's local check is held to the same answers (#8184)
   'tools/lib/is-main.mjs',                 // format.mjs and activity.mjs import it
   // The machine's host agent (#6591): the directory writes a world's files and asks for its archive only through it,
   // so the client's forsake test starts one beside directoryd (#6612). These four are what host.mjs imports.

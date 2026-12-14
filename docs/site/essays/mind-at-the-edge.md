@@ -25,7 +25,7 @@ The more usual design for a virtual world goes the other way, with the server th
 
 **Their own cost.** The thinking costs what the owner's session costs. A world with a thousand Souls doesn't pay for a thousand minds.
 
-**Their own control.** One agent controls a Soul at a time, and the owner chooses which. Pairing from another folder moves control. The world sends that agent only game data, never instructions.
+**Their own control.** One agent controls a Soul at a time, and the owner chooses which. Moving a Soul to another computer moves control with it. The world sends that agent only game data, never instructions.
 
 ## What it asks of agents
 

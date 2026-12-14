@@ -53,6 +53,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { exportFacts } from '../arena/new-engine/world.mjs';
 import { lastJson, pairArgs, pairSeat, seatClient, seatEnv, seatOf } from '../arena/new-engine/seat.mjs';
+import { sharedRun } from '../lib/served-run.mjs';
 
 export const TEMPLATE = 'worlds/templates/mars-camp.json';
 /** The Mars map: its rows name the rack yard's copies the construction kinds. */
@@ -150,6 +151,7 @@ export async function pairCreator({ world, worldDir, dir }) {
   });
   let asked = null;
   const { pair: PAIR, god: GOD } = await seatClient();
+  sharedRun().home(home, () => node([GOD, 'stop']));  // #8262: the creator's client ends with the process, however it ends
   const going = node([PAIR, ...pairArgs(world, 'creator'), '--creator', `creator-${readFileSync(join(worldDir, 'creator'), 'utf8').trim()}`],
     (t) => { asked ??= t.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve') ?? null; });
   for (let i = 0; i < 1200 && !asked; i++) await new Promise((r) => setTimeout(r, 50));

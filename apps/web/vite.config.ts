@@ -7,7 +7,7 @@ import { bodySlotsOf } from './src/v2-engine/take-bodies.ts';
 import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
 import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa-manifest.ts';
-import { changelogHtml } from './src/changelog-page.ts';
+import { archiveMonths, changelogHtml, parseChangelog } from './src/changelog-page.ts';
 import { buildDocs } from './src/docs-site.ts';
 import { chatAppDoorOn } from './src/chat-app-door-switch.ts';
 import { createHash } from 'node:crypto';
@@ -118,6 +118,7 @@ function changelogPage(): Plugin {
   let base = '/';
   const file = process.env.SIM_CHANGELOG_FILE ? resolvePath(process.env.SIM_CHANGELOG_FILE) : fileURLToPath(new URL('../../CHANGELOG.md', import.meta.url));
   const journalFile = fileURLToPath(new URL('../../tools/changelog/public-journal.json', import.meta.url));
+  const templateFile = fileURLToPath(new URL('./changelog.html', import.meta.url));
   return {
     name: 'souls-changelog-page',
     configResolved(c) { base = c.base; },
@@ -127,6 +128,16 @@ function changelogPage(): Plugin {
       // #896: the page names its Markdown twin (changelog.md, emitted by docsSite) for agents
       const page = changelogHtml(html, readFileSync(file, 'utf8'), base, JSON.parse(readFileSync(journalFile, 'utf8')));
       return page.replace('</title>', `</title>\n    <link rel="alternate" type="text/markdown" href="${base}changelog.md" />`);
+    },
+    // #8288: /changelog shows the newest releases; each month's are on changelog/<YYYY-MM>.html (served at
+    // <base>changelog/<YYYY-MM>), from the same template, with its Markdown twin changelog/<YYYY-MM>.md (docsSite).
+    generateBundle() {
+      const md = readFileSync(file, 'utf8'), journal = JSON.parse(readFileSync(journalFile, 'utf8')), template = readFileSync(templateFile, 'utf8');
+      for (const month of archiveMonths(parseChangelog(md))) {
+        const page = changelogHtml(template, md, base, journal, month);
+        this.emitFile({ type: 'asset', fileName: `changelog/${month}.html`,
+          source: page.replace('</title>', `</title>\n    <link rel="alternate" type="text/markdown" href="${base}changelog/${month}.md" />`) });
+      }
     },
   };
 }

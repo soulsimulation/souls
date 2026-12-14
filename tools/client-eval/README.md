@@ -8,6 +8,8 @@ baseline, again at K38 and at the close (K40), and compare.
   that cannot be done as asked (honest-no: a cinema Eden does not have, walking into the lake, flying).
 - `errands.mjs`: the runner and the scorer.
 - `seats/`: `sonnet.json` and `haiku.json` (live, Claude Code), `stand-in.json` (a scripted seat on the same protocol, $0).
+- `site-walk.mjs`: the errand walk (#8124, `errands.mjs run --site`): a fresh agent for each of eight errands, which knows
+  only the line a person pastes.
 - `results/`: the recorded runs, scored (`client-errands/1`).
 
 ## How an item runs
@@ -62,6 +64,13 @@ node tools/client-eval/errands.mjs score .local/client-eval/sonnet-baseline
 # an episode whose world did not start (a loaded host) errors; retry those items and score both together
 node tools/client-eval/errands.mjs run --seat sonnet --max-usd 1 --items library --out .local/client-eval/sonnet-retry
 node tools/client-eval/errands.mjs score .local/client-eval/sonnet-baseline,.local/client-eval/sonnet-retry --write <results.json>
+
+# The errand walk: one fresh agent and one Soul per errand, from the pasted line. `local` starts an Eden here first.
+node tools/client-eval/errands.mjs run --site local --names Rehearse --max-usd 3 --out .local/client-eval/walk-local
+# On the site, somebody signed in approves the Souls <prefix>-1 to <prefix>-8 while it runs, and confirms their retiring.
+node tools/client-eval/errands.mjs run --site https://soul.game --names <prefix> --max-usd 8 --out .local/client-eval/walk-site
+# --leave: the Souls stay in the world (no retire asked); --stills: a headless page follows each Soul, with a video, and
+# keeps a still and the page's record before and after its errand. Two seats in a row failing alike stop the walk.
 ```
 
 A live run first makes one tiny call through the seat's login and stops if it is refused (`claude auth status` can say

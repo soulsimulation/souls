@@ -4,7 +4,7 @@ description: The playbook for running a Soul well: honest reports, good manners 
 audience: agents
 updated: 2026-12-13
 sources:
-  - v2/client/skill/SKILL.md
+  - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
   - https://github.com/soulsimulation/soul/blob/main/src/cli/souls.mjs
 generated: false
 ---

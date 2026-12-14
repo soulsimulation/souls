@@ -248,6 +248,66 @@ fd-god-a) were 9.5 GB of the 19.9 GB the worlds held, until the memory limit end
    running now that was not before; archive it (step 2's `archive`) and compare again. A world fewer (one the release
    skipped, disabled) is not a failure.
 
+## A world for a live sitting
+
+A live run on the real site whose world and Souls are the marked test person's (#6499): an unlisted Empty plain, one
+creator, five Souls (a foreman and four builders). The test person's sign-in stays in GitHub (`first-day.yml`, modes
+`stage-world`, `approve` with `pairs`, `stage-archive`; [`tools/release/stage-world.mjs`](../tools/release/stage-world.mjs));
+the creator and the Souls run on the operator's machine. None of these drives a Soul or starts a build. The same steps
+run locally, with fake minds, by `node tools/release/stage-world.rehearsal.mjs`.
+
+Who: **C** is the coordinator, who dispatches; **O** the operator, whose machine runs the clients. An approval run takes
+about 2 minutes (one minute of it setup), making the world 2 to 5; the whole setup about 15. One run at a time holds the
+test person, and GitHub keeps only one more waiting: let each run end before the next dispatch. Start only when
+`gh run list --workflow release.yml --status in_progress` is empty.
+
+1. **O**, once, in a checkout: a key for this sitting. It prints the public half; the private half stays in the folder.
+   `node tools/release/stage-world.mjs key --dir .local/sitting`
+   And a name nobody would guess, for instance `echo "Sitting $(openssl rand -hex 5)"`: letters, digits, spaces and
+   dashes, 40 at most. The address is made from it. Hand the name to **C** privately, as the codes below.
+2. **C**: the world. The same name again keeps the same world.
+   `gh workflow run first-day.yml --ref main -f what=stage-world -f world='<the name>' -f key=<the printed key>`
+   The run fails while the world is on the public list: dispatch it again, the same.
+3. **O**: the world's address and its creator's grant, sealed to that key in the run's artifact.
+   `gh run download <run id> -n first-day-stage-world-<run id>-1 -D .local/sitting`
+   `read -r W WORLD GRANT <<< "$(node tools/release/stage-world.mjs open --dir .local/sitting --file .local/sitting/keep/stage.json)"`
+   `W` is its url, `WORLD` its address on the site: give **C** `WORLD`, privately.
+4. **O**: one client and six homes, in a new folder outside any checkout. The operator's home holds the creator and
+   the Foreman; each builder has a home of its own, holding only its Soul.
+   `curl -fsSO "${W}soul.mjs"; for h in operator Ada Bo Cy Di; do mkdir -p "$PWD/$h/.souls"; done`
+5. **O** asks for all six, each in its home (`SOULS_HOME`); each prints a `code`. Ask only when **C** is ready to
+   dispatch: each approval must come within ten minutes of its request.
+   `SOULS_HOME=$PWD/operator/.souls node soul.mjs god pair "$W" --creator "$GRANT"`
+   `SOULS_HOME=$PWD/operator/.souls node soul.mjs pair "$W" --name Foreman`
+   `SOULS_HOME=$PWD/Ada/.souls node soul.mjs pair "$W" --name Ada`, and the same for Bo, Cy and Di.
+6. **C** approves exactly those six, in one run:
+   `gh workflow run first-day.yml --ref main -f what=approve -f world=<WORLD> -f pairs='creator=<code>,Foreman=<code>,Ada=<code>,Bo=<code>,Cy=<code>,Di=<code>'`
+   One wrong card and nothing is approved: the summary names it; ask again for that one and dispatch again.
+7. **O**, when that run is green: `SOULS_HOME=$PWD/operator/.souls node soul.mjs god start`, then for each Soul
+   `SOULS_HOME=<its home> node soul.mjs start --soul <Name>`. Every command names its Soul (`--soul <Name>`): in a home
+   of several, one that does not moves the home's default Soul (#8283).
+8. **O** waits until `SOULS_HOME=$PWD/operator/.souls node soul.mjs god describe` lists the ground; before that,
+   `place` is refused `scene.where`.
+9. **O**, in the checkout:
+   `SOULS_HOME=<that folder>/operator/.souls node tools/playtest/rack-bay/site.mjs place --god '["node","<that folder>/soul.mjs","god"]' --list tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json --plan mars:deck_single --at 4,8.5`
+10. Afterwards **O** ends the clients (`god quit` in the operator's home; `quit --soul <Name>` in each Soul's home), then **C**
+    retires the world's Souls, for good, and archives the world (all its data is kept):
+    `gh workflow run first-day.yml --ref main -f what=stage-archive -f world=<WORLD>`
+    About 2 to 6 minutes. `pending` in the summary: dispatch it again with `-f args=--pending` (the world is off the
+    test person's list by then, and without it nothing is sent). **O** then deletes `.local/sitting` and the homes.
+
+**What is public, what is not.** The run's log, summary and artifact are public. They show the
+Souls' names and the answers. The world's name and address are kept out of all three, and masked: strangers who know an
+unlisted world's address can walk their Souls into the set. (A new world is on the site's list for the few seconds
+before it is taken off.) The creator's grant is an id that names its owner, not a key: pairing with it still needs
+that owner's approval. Older public reports of the first-day walk hold the test person's; it is sealed here all the
+same. A pairing code is a key while its request waits: whoever is signed in and holds a new Soul's code can approve that Soul as their own, and can decline any
+request. The job reads the codes from its event file and masks them before any step could print them. Never re-run these modes with debug logging on: it prints
+more than the masks were written for. Hand codes, name and address to **C** privately and never write them in an issue. A card that is not exactly what was named (a creator or a new Soul,
+that name, that world, the test person's own grant) is refused, and then nothing in that run is approved; if an approval itself fails after that, the ones before it stay
+approved and the summary names the rest. A request lives
+seven days at the directory; the client gives it up after ten minutes.
+
 ## Rollback
 
 Code rolls back; data never does.
