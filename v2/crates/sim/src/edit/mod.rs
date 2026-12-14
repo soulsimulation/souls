@@ -446,7 +446,7 @@ pub fn commit_guarded_classes(
         let detail = unsafe_.iter().map(|u| u.text()).collect::<Vec<_>>();
         return Err(refused(first.name, detail.join("\n")));
     }
-    if let Some(o) = safety::refused(&planned.overlaps, |t| structure.joint(t)) {
+    if let Some(o) = planned.overlaps.iter().find(|o| !o.joined_in(structure)) {
         // A thing the edit places has no id until it commits: it is named by its op.
         let new = |id: Id| planned.placed.get(&id).copied();
         // The op that places one of the two, or else the first that moves one of them.
