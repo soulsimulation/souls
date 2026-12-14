@@ -38,6 +38,7 @@ import { LIVE_ALLOWED, SKILL, commandsFromStream, kickoffText, outcomeOf, useSea
 import { mailboxSoul } from '../../arena/new-engine/director.mjs';
 import { exportFacts } from '../../arena/new-engine/world.mjs';
 import { REPLICA_PKG } from '../../arena/new-engine/seat.mjs';
+import { sharedRun } from '../../lib/served-run.mjs';
 // the judge and the rehearsal load the world compiler (its packages): `run` imports them, so `preflight` needs none
 
 export const CAST = join(REPO_ROOT, 'tools/playtest/conference/stage5/cast.json');
@@ -163,6 +164,7 @@ async function pairSeat({ world, page, dir, client, name, index }) {
     for (const l of String(r.stdout ?? '').trim().split('\n').reverse()) { try { return JSON.parse(l); } catch { /* its link first */ } }
     return { ok: false, raw: String((r.stdout ?? '') + (r.stderr ?? '')).slice(-300) };
   };
+  sharedRun().home(env.SOULS_HOME, () => cli('quit'));  // #8262: its client ends with the process, however it ends
   const asked = cli('pair', page, '--name', name);
   assert.equal(asked.step, 'approve', `${name}: owner approval requested`);
   const ok = await fetch(new URL('/v1/pair/approve', world.directory), { method: 'POST', headers: { 'content-type': 'application/json' },

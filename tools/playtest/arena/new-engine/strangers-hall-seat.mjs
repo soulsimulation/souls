@@ -135,6 +135,7 @@ async function main() {
   const folder = resolve(opt('folder')), soul = opt('soul'), part = opt('part');
   if (!folder || !soul || !['speaker', 'listener'].includes(part)) { console.error('usage: strangers-hall-seat.mjs --folder <seat folder> --soul <id> --part speaker|listener --join-in <s> --leave-in <s> --away <x,z>'); process.exit(2); }
   const home = join(folder, '.souls'), log = join(folder, 'commands.jsonl'), turns = join(folder, 'policy.jsonl');
+  // client-home: the seat the parent run (strangers.mjs) paired, and ends with its served run
   const seat = seatOf({ label: soul, folder, home, soul, env: seatEnv(home), log });
   let stopping = false;
   const end = async () => { if (stopping) return; stopping = true; await seat.stop(); process.exit(0); };
