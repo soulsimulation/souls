@@ -14,7 +14,15 @@
 #                   summary the verdict and report.
 #   approve         the owner's hand at pairing for a run on the real site whose Souls are the test person's (#6428's
 #                   day run): Approve on each pending Soul card named in `names`, for up to `minutes`
-#                   (tools/release/approve-pairs.mjs).
+#                   (tools/release/approve-pairs.mjs). With `pairs` instead of `names`, the exact requests of a live
+#                   sitting (#6499): each approved by its own pairing code, only when it asks for that creator or that
+#                   new Soul in the stage-world world `world`, else none is (tools/release/stage-world.mjs approve).
+#   stage-world     a world for a live sitting (#6499): made from the Empty plain under the name in `world`, or the one
+#                   already made under it, and taken off the public list, or the run fails. Its creator grant leaves only
+#                   sealed to the operator's public key (`key`), in the artifact's stage.json. A production change:
+#                   dispatch it only with the coordinator's yes, and never while a release runs.
+#   stage-archive   ends that sitting: the test person's Souls in `world` retired for good, the world archived.
+#                   The operator's runbook for the three: docs/release.md, "A world for a live sitting".
 #   retire-leftovers  retires every live Soul the test person owns, through the page's own Retire, and lists them
 #                   (tools/release/retire-leftovers.mjs, #8080): what a stopped walk or run left in a world. A production
 #                   change that cannot be undone: by hand only, with no release's look, film or day run using a Soul.
@@ -33,7 +41,7 @@
 #                   build a bay and take it down, recorded; the artifact holds report.json and the clip.
 #                   film and rack-bay make worlds on the site, which stay: dispatch them only with the coordinator's yes.
 #
-#   gh workflow run first-day.yml --ref main [-f what=walk|approve|retire-leftovers|post-check|standing-world|film|rack-bay]
+#   gh workflow run first-day.yml --ref main [-f what=walk|approve|retire-leftovers|post-check|standing-world|film|rack-bay|stage-world|stage-archive]
 #     [-f names=Ada,Bram] [-f args='--scenes racks4,shade --front-only --generator-first']
 #   gh run download <run id> -n first-day-film-<run id>-1      (the films, once the run has ended)
 #
@@ -46,7 +54,7 @@ on:
       what:
         description: walk (the naive-agent first day), approve (pending Soul cards by name), retire-leftovers (every live Soul of the test person, for good; its leftover check worlds archived), post-check, or standing-world (#8017; production change)
         type: choice
-        options: [walk, approve, retire-leftovers, post-check, standing-world, film, rack-bay]
+        options: [walk, approve, retire-leftovers, post-check, standing-world, film, rack-bay, stage-world, stage-archive]
         default: walk
       names:
         description: 'approve: the Soul names to approve; retire-leftovers: check worlds whose archive to ask again (comma-separated)'
@@ -56,9 +64,15 @@ on:
         required: false
         default: '30'
       world:
-        description: 'approve: the world whose page shows the cards'
+        description: 'approve: the world whose page shows the cards; stage-world: the new world''s name; stage-archive: its address'
         required: false
         default: eden
+      pairs:
+        description: 'approve, in a stage-world world: the exact requests, creator=<code>,<Soul>=<code> (in place of names)'
+        required: false
+      key:
+        description: 'stage-world: the operator''s public key (tools/release/stage-world.mjs key), to seal the creator grant to'
+        required: false
       args:
         description: 'film, rack-bay: more options for the runner, space-separated words without quotes (see its header)'
         required: false
@@ -99,6 +113,15 @@ jobs:
           for v in "$HOME" "$GITHUB_WORKSPACE" "$RUNNER_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE" "$(hostname)" "$(id -un)"; do
             if [ "${#v}" -ge 4 ]; then echo "::add-mask::$v"; fi
           done
+      # A pairing code is a key while its request waits, and this log is public: read from the event's own file, never
+      # from an expression (a step's environment is printed before it runs), and masked before any step names them.
+      - name: Mask the pairing codes
+        if: github.event.inputs.pairs != ''
+        run: |
+          pairs="$(sed -nE 's/.*"pairs": *"([^"]*)".*/\1/p' "$GITHUB_EVENT_PATH")"
+          if ! grep -qE '^[^=,]+=[A-Za-z]{4}-?[A-Za-z]{4}(,[^=,]+=[A-Za-z]{4}-?[A-Za-z]{4})*$' <<< "$pairs"; then echo '::error::pairs is not <name>=<code>,<name>=<code>'; exit 1; fi
+          echo "::add-mask::$pairs"
+          tr ',' '\n' <<< "$pairs" | while IFS== read -r _ code; do echo "::add-mask::$code"; done
       # A persistent runner: everything this job installs or writes stays in its own directory, removed at the end. The
       # walk's agent folders are made under TMPDIR, outside the checkout.
       - name: Per-run directory
@@ -177,7 +200,7 @@ jobs:
           mkdir -p "$PER_RUN/out/stills"; cp "$PER_RUN"/out/walk/public/*.png "$PER_RUN/out/stills/" 2> /dev/null || true
           exit $rc
       - name: Approve the named Soul cards
-        if: env.WHAT == 'approve'
+        if: env.WHAT == 'approve' && inputs.pairs == ''
         env:
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
@@ -191,6 +214,31 @@ jobs:
           rc=${PIPESTATUS[0]}
           set -e
           { echo '### Approve'; tail -1 "$PER_RUN/out/approve.log"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      # by hand only, as retire-leftovers below. Every input is a word in the environment, never evaluated; the tool
+      # prints only public lines (the world, the Souls' names, the answers), so its whole output is the summary.
+      - name: A world for a live sitting
+        if: github.event_name == 'workflow_dispatch' && (github.event.inputs.what == 'stage-world' || github.event.inputs.what == 'stage-archive' || (github.event.inputs.what == 'approve' && github.event.inputs.pairs != ''))
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+          WORLD: ${{ inputs.world }}
+          NAMES: ${{ inputs.names }}
+          PAIRS: ${{ inputs.pairs }}
+          KEY: ${{ inputs.key }}
+        run: |
+          export HOME="$PER_RUN/home"
+          if [ "$WHAT" = approve ] && [ -n "$NAMES" ]; then echo '::error::names and pairs are two ways to approve: give one'; exit 1; fi
+          case "$WHAT" in
+            stage-world) args=(make --key "$KEY" --out "$PER_RUN/out/keep") ;;
+            stage-archive) args=(archive) ;;
+            approve) args=(approve) ;;
+          esac
+          set +e
+          node tools/release/stage-world.mjs "${args[@]}" --site "$SIM_ORIGIN" --world "$WORLD" | tee "$PER_RUN/out/stage.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          { echo "### ${WHAT}"; sed 's/^/- /' "$PER_RUN/out/stage.log"; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       # by hand only: the event's own input, which a called run (the release's, itself a dispatch) does not have
       - name: Retire the test person's leftover Souls, archive its leftover check worlds
