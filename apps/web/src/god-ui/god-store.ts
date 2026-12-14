@@ -14,7 +14,7 @@ export type Outcome = 'done' | 'failed' | 'withdrawn';
 export type Presence = 'listening' | 'working' | 'recent' | 'away';
 export type TicketFocus = { x: number; y: number; z: number; span: number; label?: string; count: number };
 export type Ticket = { id: string; text: string; state: 'sent' | 'delivered' | 'acknowledged'; sentAt: number; deliveredAt?: number; acknowledgedAt?: number; reply?: string; outcome?: Outcome; focus?: TicketFocus; touched?: number };
-export type GodInbox = { /** G1: the creator's mailbox on a v2 world (no presence is known there). */ v2?: true; connected: boolean; /** #7517: the gateway has not said yet whether the agent is connected. */ unknown?: true; /** #8060: told by the session exchange, before the creator's box has spoken: read again once it does. */ early?: true; presence?: Presence; lastSeenAt: number | null; listenedAt?: number | null; listenerExpiresAt?: number | null; workingUntil?: number | null; latest: Ticket | null; queued?: number; log?: Ticket[] };
+export type GodInbox = { /** G1: the creator's mailbox on a v2 world (no presence is known there). */ v2?: true; connected: boolean; /** #7517: the gateway has not said yet whether the agent is connected. */ unknown?: true; /** #8060: told by the session exchange, before the creator's box has spoken: the time this word stands until. */ early?: number; presence?: Presence; lastSeenAt: number | null; listenedAt?: number | null; listenerExpiresAt?: number | null; workingUntil?: number | null; latest: Ticket | null; queued?: number; log?: Ticket[] };
 
 type State = { open: boolean; section: Section; inbox: GodInbox | null; inboxError: boolean };
 let state: State = { open: false, section: 'agent', inbox: null, inboxError: false };
@@ -39,7 +39,8 @@ export const presenceWord = (p: Presence | undefined, connected: boolean) => p =
 
 /** Expire server-issued availability even if an owner poll fails. Pairing/general activity is not a listener. */
 function freshInbox(inbox: GodInbox, now = Date.now()): GodInbox {
-  if (inbox.v2) return inbox;
+  // #8060: the exchange's word lapses here, so it does whether the box's reads fail, hang or never come: not known again
+  if (inbox.v2) { if (!inbox.early || now < inbox.early) return inbox; const { early: _, ...rest } = inbox; return { ...rest, connected: false, presence: 'away', unknown: true }; }
   const working = (inbox.workingUntil ?? 0) > now;
   const listening = (inbox.listenerExpiresAt ?? 0) > now;
   const presence: Presence = listening && inbox.presence === 'listening' ? 'listening' : working ? 'working' : listening ? 'listening' : 'away';
@@ -58,13 +59,15 @@ async function call(path: string, body?: unknown): Promise<GodInbox> {
 
 // --- polling: only while an owner page has asked for it (GodButton mounts it for the owner) ---
 let availabilityTimer: ReturnType<typeof setInterval> | undefined;
-let watchers = 0, timer: ReturnType<typeof setTimeout> | undefined, generation = 0, inflight = false, unwatchBox: (() => void) | null = null;
+let watchers = 0, timer: ReturnType<typeof setTimeout> | undefined, generation = 0, unwatchBox: (() => void) | null = null;
+/** The read under way, or null. #8060: dropped when the watching stops, so one that hangs never holds up the next watcher's. */
+let inflight: object | null = null;
 async function pollNow() {
   if (!watchers || inflight) return;
-  inflight = true; const gen = generation; clearTimeout(timer);
+  const me = inflight = {}, gen = generation; clearTimeout(timer);
   try { const inbox = await call('/v1/god/inbox'); if (gen === generation) set({ inbox, inboxError: false }); }
   catch { if (gen === generation) set({ inboxError: true }); }
-  finally { inflight = false; if (watchers) timer = setTimeout(() => whenVisible(() => void pollNow()), state.inbox?.unknown ? 250 : state.open ? 2000 : 12000); }   // PERF-EDEN: 12 s with the panel closed (was 6), never while hidden; #7517: a quarter second while the gateway's word on the agent is still to come (a local read)
+  finally { if (inflight === me) { inflight = null; timer = setTimeout(() => whenVisible(() => void pollNow()), state.inbox?.unknown ? 250 : state.open ? 2000 : 12000); } }   // PERF-EDEN: 12 s with the panel closed (was 6), never while hidden; #7517: a quarter second while the gateway's word on the agent is still to come (a local read)
 }
 /** Start polling the owner's inbox; the returned function stops this watcher. */
 export function watchInbox() {
@@ -74,9 +77,9 @@ export function watchInbox() {
     // #7516: on a v2 world the creator's mailbox says when the gateway's word on the agent comes, so the panel reads it
     // then (as the Soul card does), not at the next quarter-second poll
     const c = v2Creator(), gen = generation;
-    if (c) void c.then((v) => { if (watchers && gen === generation) unwatchBox = v.mailbox().watch(() => { if (!state.inbox || state.inbox.unknown || state.inbox.early) void pollNow(); }); }).catch(() => {});
+    if (c) void c.then((v) => { if (watchers && gen === generation) unwatchBox = v.watch(() => { if (!state.inbox || state.inbox.unknown || state.inbox.early) void pollNow(); }); }).catch(() => {});
   }
-  return () => { watchers = Math.max(0, watchers - 1); if (!watchers) { clearTimeout(timer); clearInterval(availabilityTimer); unwatchBox?.(); unwatchBox = null; generation++; set({ inbox: null, inboxError: false }); } };
+  return () => { watchers = Math.max(0, watchers - 1); if (!watchers) { inflight = null; clearTimeout(timer); clearInterval(availabilityTimer); unwatchBox?.(); unwatchBox = null; generation++; set({ inbox: null, inboxError: false }); } };
 }
 /** Send a command; the answer is the new log. */
 export async function sendCommand(text: string) { generation++; const inbox = await call('/v1/god/inbox', { text }); set({ inbox, inboxError: false }); return inbox; }

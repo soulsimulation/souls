@@ -7,7 +7,7 @@
 // the session and the edit's bytes follow v2/web/src/panel/session.ts and edit.ts (T10's intent, `souls:edit`) rather
 // than importing them.
 // The token stays in memory only.
-import { MailBox, BoxSocket, NothingOwned, V2OwnerMailbox, v2MailboxPlace, v2World, viewToken, type MailboxPlace } from './owner-mailbox.ts';
+import { Backoff, MailBox, BoxSocket, NothingOwned, V2OwnerMailbox, v2MailboxPlace, v2World, viewToken, type MailboxPlace } from './owner-mailbox.ts';
 import { session as pageSession } from '../auth-session.ts';
 import { asksExchangeFirst, godHint } from '../god-ui/god-early.ts';
 import type { AgentInbox } from '../AgentMessageBox.tsx';
@@ -326,7 +326,7 @@ export class V2Creator {
 
   /** #8060: the exchange's word on the agent, for the panel until the box has its own (`AGENT_NOW_MS` at most). */
   private agentNow: { at: number; connected: boolean } | null = null;
-  private saidNow(): { connected: boolean } | null { return this.agentNow && Date.now() - this.agentNow.at < AGENT_NOW_MS ? this.agentNow : null; }
+  private saidNow(): { at: number; connected: boolean } | null { return this.agentNow && Date.now() - this.agentNow.at < AGENT_NOW_MS ? this.agentNow : null; }
 
   private open(): Promise<CreatorSession> {
     this.session ??= (async () => {
@@ -415,13 +415,17 @@ export class V2Creator {
    *  connected always, so the panel never showed the line to give the agent); listening then, away otherwise. #7517:
    *  `unknown` until the gateway has said either (its first word comes as the box's socket starts watching), so a page
    *  just loaded says it is checking, never that a connected agent is not connected. */
-  async inbox(text?: string): Promise<{ v2: true; connected: boolean; unknown?: true; early?: true; presence: 'listening' | 'away'; lastSeenAt: null; latest: NonNullable<ReturnType<typeof ticketOf>> | null; log: NonNullable<ReturnType<typeof ticketOf>>[]; queued: number }> {
+  async inbox(text?: string): Promise<{ v2: true; connected: boolean; unknown?: true; early?: number; presence: 'listening' | 'away'; lastSeenAt: null; latest: NonNullable<ReturnType<typeof ticketOf>> | null; log: NonNullable<ReturnType<typeof ticketOf>>[]; queued: number }> {
     const box = this.mailbox();
     // #8060: before the box is attached (it waits for the view token), the exchange has said whether the agent is
-    // connected: the panel is told that, `early`, and reads the box once it speaks
-    const early = (now: { connected: boolean }) => ({ v2: true as const, connected: now.connected, early: true as const, presence: now.connected ? 'listening' as const : 'away' as const, lastSeenAt: null, latest: null, log: [], queued: 0 });
+    // connected: the panel is told that, with the time it stands until (`early`), and reads the box once it speaks
+    const early = (now: { at: number; connected: boolean }) => ({ v2: true as const, connected: now.connected, early: now.at + AGENT_NOW_MS, presence: now.connected ? 'listening' as const : 'away' as const, lastSeenAt: null, latest: null, log: [], queued: 0 });
     if (text === undefined) {
-      const first = await Promise.race([box.ready.then(() => null), this.who().then(() => this.saidNow() ?? new Promise<never>(() => {}))])
+      // the box first: once it is attached its own word is read, never the exchange's
+      const attached = box.ready.then(() => null);
+      // a box that failed and waits to be made again asks the exchange nothing
+      const word = this.failed === box ? [] : [this.who().then(() => this.saidNow() ?? new Promise<never>(() => {}))];
+      const first = await Promise.race([attached, ...word])
         .catch((e) => { const now = this.saidNow(); if (now) return now; throw e; });
       if (first) return early(first);
     }
@@ -432,7 +436,9 @@ export class V2Creator {
 
   /** The creator's mailbox: the command box's words to the creator's agent (its `listen` prints them). */
   mailbox(): V2OwnerMailbox {
-    this.box ??= new V2OwnerMailbox(async (self) => {
+    if (this.box) return this.box;
+    let settled = false;
+    const box = this.box = new V2OwnerMailbox(async (self) => {
       const place = placeNow(this.stream);
       if (!place) throw new Error('This world\'s mailbox is not reachable from this page.');
       const renew = () => viewToken(place), asked = renew();
@@ -441,19 +447,25 @@ export class V2Creator {
       const sock = BoxSocket.early(place.gateway, asked, renew);
       const g = await asked;
       const w = await this.who(), own = creatorGrant(g.owned, w.creator ? w.grant : null);   // #8069: this world's grant
-      if (!own) { sock.stop(); throw new Error('You are not this world\'s creator.'); }
+      if (!own) { settled = !w.creator && settledRefusal(w.refused); sock.stop(); throw new Error('You are not this world\'s creator.'); }
       self.attach(new MailBox(), sock, own);
     });
+    box.watch(() => { for (const f of this.watchers) f(); });
     // #8060: a box that could not be made (the directory out of reach, a new world's creator not known yet) is made
-    // again at the panel's next read, as it says ("Trying again"); it was kept, so the panel never knew. Not after a
-    // settled refusal: this person is not the creator.
-    const made = this.box;
-    void made.ready.catch(async () => {
-      const w = await this.who();
-      if (this.box === made && (w.creator || !settledRefusal(w.refused))) this.box = null;
+    // again at the first read after a wait (1 s, doubling to a minute), as the panel says ("Trying again"); it was kept,
+    // so the panel never knew. Not after a settled refusal: this person is not the creator.
+    void box.ready.then(() => this.remake.reset(), () => {
+      this.failed = box;
+      if (!settled) setTimeout(() => { if (this.box === box) this.box = this.failed = null; }, this.remake.next());
     });
-    return this.box;
+    return box;
   }
+  /** #8060: the box that failed and is not made again yet, and the wait before it is. */
+  private failed: V2OwnerMailbox | null = null;
+  private readonly remake = new Backoff();
+  /** `f` is told each time the creator's box changes (`V2OwnerMailbox.watch`), whichever box is the creator's by then. */
+  watch(f: () => void): () => void { this.watchers.add(f); this.mailbox(); return () => { this.watchers.delete(f); }; }
+  private readonly watchers = new Set<() => void>();
 }
 
 /** Build safety's refusals (AGENTS.md BUILDSAFE) and the plain words the panel shows beside the name (souls-god.mjs). */

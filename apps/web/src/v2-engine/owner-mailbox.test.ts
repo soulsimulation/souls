@@ -374,6 +374,28 @@ test('#8060: the gateway\'s word that comes before the box is attached reaches i
   } finally { Object.assign(globalThis, { WebSocket: was }); }
 });
 
+test('#8060: an owner of many Souls: the creator\'s agent\'s word, said after more than 64 others\', is kept, the latest for each grant', async () => {
+  const was = globalThis.WebSocket;
+  Object.assign(globalThis, { WebSocket: FakeWs }); FakeWs.made = [];
+  try {
+    const g = { token: 'view-1', expires: Date.now() / 1000 + 120 };
+    const s = BoxSocket.early('ws://gw/v2/ws', Promise.resolve(g), async () => g);
+    await settle();
+    const ws = FakeWs.made[0];
+    const say = (grant: string, connected: boolean) => ws.onmessage?.({ data: JSON.stringify({ agent: { grant, connected, listening: false } }) });
+    for (let i = 0; i < 200; i++) ws.onmessage?.({ data: JSON.stringify({ mail: { id: `m_${i}`, state: 'read' } }) });
+    for (let i = 0; i < 200; i++) say(`soul-${'ab'.repeat(16)}-${i}`, true);
+    say(GRANT, true); say(GRANT, false);
+    const got: string[] = [];
+    s.onText = (t) => got.push(t);
+    const agents = got.map((t) => (JSON.parse(t) as { agent?: { grant: string; connected: boolean } }).agent).filter((a) => a !== undefined);
+    assert.equal(agents.length, 201, 'one word for each grant');
+    assert.deepEqual(agents.filter((a) => a.grant === GRANT).map((a) => a.connected), [false], 'the latest');
+    assert.equal(got.length - agents.length, 64, 'other frames are still bounded');
+    s.stop();
+  } finally { Object.assign(globalThis, { WebSocket: was }); }
+});
+
 test('#8060: an early box socket whose view token is refused closes, and does not come back', async () => {
   const was = globalThis.WebSocket;
   Object.assign(globalThis, { WebSocket: FakeWs }); FakeWs.made = [];

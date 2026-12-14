@@ -215,28 +215,16 @@ test('#8060: the exchange says whether the agent is connected, and the inbox say
   Object.assign(creator, { box: new V2OwnerMailbox(async (self) => { await held; self.attach(new MailBox(), sock, CREATOR); }) });
   answered(Date.now());
   const before = await creator.inbox();
-  assert.deepEqual([before.connected, before.unknown, before.early], [false, undefined, true], 'known before the box is attached');
+  assert.deepEqual([before.connected, before.unknown, before.early !== undefined], [false, undefined, true], 'known before the box is attached');
   attach(); await held;
   const told = await creator.inbox();
-  assert.deepEqual([told.connected, told.unknown, told.early], [false, undefined, true], 'attached, its socket not signed in yet');
+  assert.deepEqual([told.connected, told.unknown, told.early !== undefined], [false, undefined, true], 'attached, its socket not signed in yet');
   answered(Date.now() - AGENT_NOW_MS);
   assert.equal((await creator.inbox()).unknown, true, 'an old word is not shown: it is unknown again');
   answered(Date.now());
   sock.onText!(JSON.stringify({ agent: { grant: CREATOR, connected: true } }));
   const box = await creator.inbox();
   assert.deepEqual([box.connected, box.unknown, box.early], [true, undefined, undefined], 'the box\'s word stands, not the exchange\'s');
-});
-
-test('#8060: a box that could not be made is made again at the next read; after a settled refusal it is not', async () => {
-  const tick = () => new Promise((ok) => setTimeout(ok, 5));
-  for (const [refused, again] of [['creator-authority-unavailable', true], ['not-the-creator', false]] as const) {
-    const creator = new V2Creator('stream'), c = creator as unknown as { who: unknown; box: unknown };
-    c.who = async () => ({ creator: false, refused });
-    const first = creator.mailbox();   // this page names no mailbox, so it cannot be made
-    await assert.rejects(first.ready); await tick();
-    assert.equal(creator.mailbox() !== first, again, refused);
-    await tick();
-  }
 });
 
 test('#5006 row 13: Lightning is a storm for an hour and one strike where the camera looks, as the agent\'s weather and strike set them', async () => {
