@@ -31,6 +31,7 @@ import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
+import { processesNaming } from '../playtest/lib/served-run.mjs';
 import { stepPassed, findingsOf } from './report.mjs';
 import { standIn } from './stand-in.mjs';
 
@@ -574,14 +575,14 @@ async function localBench({ out, repo, template, headed, node18, oldCardMin, ser
         const w = world ?? sides[0].world, read = (x) => fetch(`${x}/instructions.md`).then((r) => r.text());
         return { ...standIn({ world: w, home, node, readPage: page ? async (x) => page(await read(x)) : read }), folder: (name) => { const d = join(home, name); mkdirSync(d, { recursive: true }); return d; } };
       },
-      running: async (home) => execFileSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => l.includes(home)).length,
+      running: async (home) => processesNaming(home).length,
       hold: () => holdDoor(sides[0].world),
       // a row's clients are stopped as the row ends; its home goes when the battery ends
       rowDone: async () => { for (const h of homes) stopAgentProcesses(h); for (const s of sides) await s.person.aside(); },
       close: async () => {
         await pause(500);
         for (const h of homes) { stopAgentProcesses(h); try { rmSync(h, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`a row's home stays: ${e.message}`); } }
-        const alive = execFileSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => homes.some((h) => l.includes(h))).length;
+        const alive = homes.flatMap((h) => processesNaming(h)).length;
         await close();
         return { processes: alive };
       },
