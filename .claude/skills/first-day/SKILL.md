@@ -43,6 +43,10 @@ Run it yourself (the coordinator), or give it whole to one subagent. Do not spli
   - From "I approved it." on, keep that one session open for every later ask, as a person does
     (`tools/first-day/first-day.mjs` writes each ask to one `claude -p --input-format stream-json` process). A new
     process per ask adds its start-up and the agent redoing `cd`, `pwd` and `listen --follow` to every reaction time.
+- **Someone near:** "say hello to whoever is near" needs somebody there at any hour, so the runner brings a second Soul of
+  the test person's (`Companion`, no model, `tools/first-day/company.mjs`) beside the person's just before that ask, and
+  retires it at the end. The naive agent is told nothing of it and it counts in none of the numbers. When it cannot
+  come, the step is `not measured`, with why: that is not a pass.
 - **Recording:** an uncut real-speed screen video of the page from step 2 to the end, plus a screenshot at each
   step. Keep everything under `.local/first-day/<UTC stamp>/`.
 

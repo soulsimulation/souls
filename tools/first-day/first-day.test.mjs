@@ -10,8 +10,9 @@ import { pairToApproval } from './pairing.mjs';
 import { checkStep, arrivalChecks, soulClocks } from './checks.mjs';
 import { parseVerdict } from './judge.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, walkOf } from './report.mjs';
-import { targetsOf, PLAYBOOK, farPlace } from './script.mjs';
-import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep } from './first-day.mjs';
+import { targetsOf, PLAYBOOK, SOUL_NAME, farPlace } from './script.mjs';
+import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
+import { company, COMPANY_NAME, HEARING_M } from './company.mjs';
 import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
 import { thingIds, cameraOnThings, openGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
 
@@ -632,4 +633,102 @@ test('#8195: a step of the run\'s end runs once, and its failure is answered onc
   assert.match(src, /retireAtEnd = endStep\(/);
   assert.match(src, /archiveMade = endStep\(/);
   assert.doesNotMatch(src, /archiveMade = null;|retireAtEnd = null;/, 'a step that clears itself lets the finally close the page under it');
+});
+
+/** A world with the person's Soul at S7a's place and the test person's account, as the company meets them: its served
+ *  client (`install`), the person's page (the card's Approve, what is drawn) and the owner's account. `stuck` is where
+ *  the company stops: 'card' (none comes), 'stand' (never in the world), 'walk' (it stays where it arrived). */
+function edenWith({ stuck = null, onPair = null, owns = true } = {}) {
+  const w = { juniper: { id: 's_j', name: 'Juniper', p: [24, 0, -7], doing: 'standing' }, other: null, requests: [], souls: [], running: false, stopped: [], sent: [] };
+  const answers = {
+    pair: async (site, _, name) => { w.requests.push({ code: 'BCDF-GHJK', name }); await onPair?.(); return { step: 'approve', code: 'BCDF-GHJK' }; },
+    start: async () => { w.running = true; if (stuck !== 'stand') w.other = { id: 's_c', name: COMPANY_NAME, p: [-12, 0, -90], doing: 'standing' }; return { ok: true }; },
+    status: async () => (w.other ? { connected: true, body: '5.9' } : { connected: false }),
+    act: async (act) => { w.sent.push(act); if (stuck !== 'walk' && act === 'walk:Juniper') { Object.assign(w.other, { p: [27.5, 0, -7], doing: 'walking' }); setTimeout(() => Object.assign(w.other, { p: [25.2, 0, -7], doing: 'standing' }), 10); } return { ok: true, sequence: 1 }; },
+    quit: async () => { w.running = false; return { ok: true }; },
+  };
+  w.state = async () => ({ souls: [w.juniper, w.other].filter(Boolean), speech: [] });
+  w.page = { evaluate: async () => (stuck === 'card' ? null : { i: 0, of: 1 }), waitForTimeout: async () => {}, keyboard: { press: async () => {} },
+    locator: () => ({ count: async () => 0, nth: () => ({ click: async () => { const r = w.requests.shift(); w.souls.push({ soul: `soul-${w.souls.length}`, name: r.name }); } }) }) };
+  const account = async (path, body) => {
+    if (path === '/v1/account/souls') return { status: 200, body: { souls: owns ? [...w.souls] : [] } };
+    if (path === '/v1/pair/decline') { const n = w.requests.length; w.requests = w.requests.filter((r) => r.code !== body.code); return { status: n === w.requests.length ? 410 : 200 }; }
+    if (path === '/v1/account/souls/retire') { w.souls = w.souls.filter((s) => s.soul !== body.soul); return { status: 200 }; }
+    return { status: 404 };
+  };
+  w.folder = mkdtempSync(join(tmpdir(), 'company-test-'));
+  w.friend = company({ page: w.page, site: 'http://world.test/w/eden/', folder: w.folder, install: async () => ({ cli: (c, ...a) => answers[c](...a) }),
+    owner: (run) => run(account), state: w.state, everyMs: 2, stopClient: (f) => { w.stopped.push(f); }, limits: { approve: 0.05, stand: 0.05, walk: 0.1, resend: 0.02 } });
+  return w;
+}
+const metresApart = (w) => (w.other ? Math.hypot(w.other.p[0] - w.juniper.p[0], w.other.p[2] - w.juniper.p[2]) : Infinity);
+const goneFrom = (w) => { assert.deepEqual([w.souls, w.requests, w.running, existsSync(w.folder)], [[], [], false, false], 'retired, nothing waiting for an approval, its client ended and its home removed'); assert.deepEqual(w.stopped, [w.folder]); };
+
+test('#8225: S7b starts with another Soul within hearing of the person\'s, and the naive agent is asked the same sentence', async () => {
+  const w = edenWith(), asked = [], steps = [], order = [];
+  await stepSeven({ friend: w.friend, soul: { id: 's_j', name: 'Juniper' }, steps, back: async () => { order.push('back'); },
+    ask: async (d) => { order.push(d.id); asked.push([d.id, d.ask ?? null, metresApart(w) < HEARING_M]); } });
+  assert.deepEqual(order, ['S7a', 'back', 'S7b', 'S7c'], 'the camera is back on the person\'s Soul before the ask');
+  assert.deepEqual(asked, [['S7a', null, false], ['S7b', 'Say hello to whoever is near.', true], ['S7c', 'Sit on a bench.', true]]);
+  assert.deepEqual(steps, []);
+  assert.deepEqual(w.sent, ['walk:Juniper']);
+  assert.equal((await w.friend.bring()).metres, 1.2, 'it has stopped beside the Soul, not just come into hearing on its way');
+  assert.notEqual(COMPANY_NAME, SOUL_NAME);
+  // the bar stays the person's own words: the company's are not theirs
+  const s7b = PLAYBOOK.find((s) => s.id === 'S7b'), st = { souls: [w.juniper, w.other], text: '' };
+  const spoke = (soul, who) => checkStep(s7b, { before: st, after: { ...st, speech: [{ soul, who, text: 'Hello!', tick: 2 }] }, soul: w.juniper }).find((c) => c.check === 'spoke').ok;
+  assert.deepEqual([spoke('s_c', COMPANY_NAME), spoke('s_j', 'Juniper')], [false, true]);
+  await w.friend.leave();
+  goneFrom(w);
+});
+
+test('#8225: the company is retired on every way out: the end, a step that fails part way, a run stopped while it comes', async () => {
+  for (const how of ['end', 'fail', 'stopped while pairing']) {
+    let stop = null;
+    const w = edenWith({ onPair: how === 'stopped while pairing' ? async () => { stop = leaves(); await sleep(10); } : null });
+    const leaves = endStep(() => w.friend.leave());
+    try {
+      await stepSeven({ friend: w.friend, soul: { id: 's_j', name: 'Juniper' }, steps: [], back: async () => {}, ask: async (d) => { if (how === 'fail' && d.id === 'S7b') throw new Error('the page closed'); } });
+      await leaves();   // finish
+    } catch (e) { assert.equal(e.message, 'the page closed'); } finally { await leaves(); await stop; }
+    goneFrom(w);
+    assert.equal(w.other === null, how === 'stopped while pairing', 'a Soul had come, and nothing more is started for a stopped run');
+  }
+  const src = readFileSync(new URL('./first-day.mjs', import.meta.url), 'utf8');
+  assert.match(src, /companyLeaves = endStep\(/);
+  assert.match(src, /CLEANUP\.add\(companyLeaves\)/, 'a signal');
+  assert.equal(src.match(/await companyLeaves\?\.\(\);\n    await retireNow\(\);/g)?.length, 2, 'the run\'s end and the finally, before the browser closes');
+  // a signal: the Soul is retired while its world runs, in a browser Playwright does not close first
+  const order = [];
+  await stopAll(new Set([() => order.push('world'), () => { order.push('agent'); throw new Error('gone'); }, async () => { await sleep(2); order.push('company'); }]));
+  assert.deepEqual(order, ['company', 'agent', 'world']);
+  assert.equal(src.match(/openBrowser\(/g).length, src.match(/openBrowser\([^\n]*ownSignals: true \}\)/g).length);
+});
+
+test('#8225: company that cannot come leaves S7b not measured, with why, never passed, and the walk goes on', async () => {
+  for (const [stuck, why] of [['card', /no approval card on the page/], ['stand', /never stood in the world/], ['walk', /still 90\.\d m away/]]) {
+    const w = edenWith({ stuck }), asked = [], steps = [];
+    await stepSeven({ friend: w.friend, soul: { id: 's_j', name: 'Juniper' }, steps, back: async () => {}, ask: async (d) => { asked.push(d.id); } });
+    assert.deepEqual(asked, ['S7a', 'S7c'], stuck);
+    goneFrom(w);
+    const [s] = steps;
+    assert.equal(steps.length, 1); assert.equal(s.id, 'S7b'); assert.match(s.notMeasured, why);
+    assert.equal(stepPassed({ ...s, verdict: 'pass' }), false);
+    const f = findingsOf(steps, { repro: () => 'r' });
+    assert.match(f[0].title, /^Say hello: not measured: nobody could be brought near/);
+    const md = markdown({ target: 'local', stamp: 'x', passed: 0, steps, findings: f, confusing: confusingOf([]) }, { root: '/' });
+    assert.match(md, /\| S7b \| "Say hello to whoever is near\." \| not measured \| nobody could be brought near: /);
+  }
+});
+
+test('#8225: a company the owner cannot retire is said, never thrown over the walk', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'company-test-'));
+  const c = company({ page: {}, site: 'http://world.test/w/eden/', folder, install: async () => ({ cli: async () => ({ ok: false, code: 'world-closed' }) }), owner: async () => { throw new Error('browser closed'); }, stopClient: () => {} });
+  assert.deepEqual(await c.bring({ id: 's_j', name: 'Juniper' }), { near: false, why: 'pair asked no approval: world-closed' });
+  assert.deepEqual(await c.leave(), { result: 'fail', note: 'browser closed' });
+  assert.equal(existsSync(folder), false);
+  // an account that is not its owner's lists none of it: "none left" there is no retirement
+  const w = edenWith({ owns: false });
+  assert.equal((await w.friend.bring({ id: 's_j', name: 'Juniper' })).near, true);
+  assert.deepEqual(await w.friend.leave(), { result: 'fail', note: `the account asked did not list ${COMPANY_NAME}: it may still be in the world` });
 });
