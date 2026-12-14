@@ -119,6 +119,9 @@ Four files and one generated table. No page code, no engine code beyond one list
      "phases": { "start_up_us": 500000, "recovery_us": 2500000 } }
    ```
 
+   `reach_mm` is at most 700 (under a full arm). A move a thing's form makes (its step `{"step": "move", "move",
+   "at"}`) needs no body form (item 4); only a role's `part.act` does.
+
 2. **Its line in the world's list**, `v2/crates/worldd/src/moves.rs`, `CONTENT`: add
    `("<move>", include_str!("../../../../content/moves/<move>.json"))` in alphabetical order and raise the array's
    length by one. A test holds the list to the folder.
@@ -134,7 +137,9 @@ Four files and one generated table. No page code, no engine code beyond one list
    (only with `once`) stretches it to end that long after the move starts, so make it the move's length (its
    phases added up). `body` is `stand` or `seat`. Otherwise name a pose the page has (`{"pose": "<id>", ...}`,
    `POSE_IDS` in `mars/viewer/app/engine-view/activity-poses.ts`) or write keys. A move that touches a point the
-   world publishes (a contact, a held point, a form's `at`) is drawn by a pose that goes there, never by keys.
+   world publishes (a contact, a held point, a form's `at`) is drawn by a pose that goes there, never by keys. Today
+   that pose is `operate`: it presses one hand to the form's `at` point and back (#8131's `serve`). `give`, `touch`
+   and the other poses ignore the point (a `give` at a pot put the cook's hand on a diner's shoulder).
 
 4. **The body's form**, in `content/kinds/body/humanoid.json`'s `forms`, beside `cheer`:
 
@@ -146,7 +151,8 @@ Four files and one generated table. No page code, no engine code beyond one list
    This is what a role's `part.act` names, and what a Soul can `act` on its own.
 
 5. **The page's table:** `node tools/entry/draws.mjs` rewrites `apps/web/src/v2-engine/draws.generated.ts`. Never
-   edit that file by hand; after a merge with main, run it again.
+   edit that file by hand; after a merge with main, run it again. Then build the page again
+   (`pnpm --filter @souls/web build`): step 6 draws from the page step 0 built.
 
 ## 3. Expand and prove
 
@@ -161,6 +167,12 @@ each form you added with every need met, each need unmet, and done. It answers `
 form it could not write cases for is listed under `cases_not_written`, and those you write by hand
 ([Writing a case by hand](entry-format.md#writing-a-case-by-hand)). Never edit a written case to make it pass; fix
 the short file and write again.
+
+An activity whose entry was written by hand (the party, the card game, the hall lecture: no `"from"` key) is refused:
+"an entry not written from ... is there". To change it, remove the entry (`git rm`) and write it: its join and leave
+forms become `join_<role>` and `leave_<role>`, so grep for the old form names first (tests in `v2/crates/worldd` and
+`tools/playtest/join-once`, and `tools/entry/activity.test.mjs`'s list of hand-written entries). #8131 did this for the
+shared meal.
 
 `prove` answers one JSON verdict: `"ok": true` and `"failed": []` is a pass. Then open the sheet it names
 (`gates.look.kinds[].sheet`, under `.local/look/`) and look at it: the thing reads as itself in each state. The sheet
@@ -200,9 +212,14 @@ read back. Your activity gets its own file beside it:
    on a sofa about 3.3 m away, and its "nobody moved" check holds only because the toast's `within_mm` is 15000.
    Drop the spread layout and the sofa, and place every member within your roles' `within_mm` (the trial put twenty
    in four rows of five, 0.7 m apart, within 2.2 m of a bell whose `within_mm` is 3000). A member beyond it walks
-   on joining, and twenty doing that at once were refused `thing-reserved`.
+   on joining, and twenty doing that at once were refused `thing-reserved`. A role with places of the thing's own
+   (`"in": "this"`) or a seat (`"posture": "sit"`) needs those places registered with the bodies, as a served world
+   does (`b.add_place(sim::slots::PlaceAt { .. })`, as `sofa_places` and `circle_place` in `acts.rs`); without them
+   the join is refused `arg-missing`. A seated role gets one seat per member (the shared meal's test,
+   `acts/shared_meal.rs`, has two sofas for four diners), and its `most` may be under 20.
 4. Assert what the activity promises: every member's part starts within a second of the state turning on, and ends
    when it turns off; nothing but the acts' own records (`other == 0`); and, with 2 and with 20 members, the same.
+   A form refused by a `state` need answers `field_differs`; its `says` is the line a Soul reads, not the reason.
 
 Run it (a first build of worldd's tests takes minutes; a lane may run it on the farm instead, see the lane rules):
 
@@ -219,7 +236,9 @@ The real page, on a local Eden with the activity placed by the world's creator, 
 1. **Place it in a plan.** Make `worlds/patches/eden-2026-showcase-<area>-<yyyymmdd>/batch.json` (copy
    `eden-2026-showcase-exercise-20261205`'s shape): one `place` op on Eden's ground and one view. A plan there is a
    real Eden plan: the purpose audit reads it and it is applied to Eden by hand. Leave it uncommitted unless your
-   task places the activity in Eden.
+   task places the activity in Eden. A seated role takes the nearest free seat round the thing: place the plan's own
+   seats with it, on open ground away from Eden's tables and benches (by Eden's outdoor dining table, #8131's diners
+   sat at its chairs, out of the view).
 
    ```json
    { "schema": "souls-named-batch/1", "world": "eden-2026", "issue": <issue>,
@@ -253,7 +272,9 @@ The real page, on a local Eden with the activity placed by the world's creator, 
    is opened on the plan's first view before the acts; each `shot` is `shots/<area>-<view>-act<n>.png` in the run
    folder it prints. Look at them: the thing stands where the plan put it, both Souls are at it, and after the form
    both are mid-move, in step. A part starts on the next beat after its start-up, so take one picture a second or
-   two after the form.
+   two after the form. Only the plan's first view is held: put the view you want first. `act ... --wait` answers
+   after a one-shot move has ended; to see one mid-move, send it without `--wait` and take a `shot` every
+   `["sleep", 0.25]` for two seconds.
 
 ## 7. One local run with two live seats
 
@@ -307,6 +328,15 @@ Followed end to end for a trial activity (the cheer bell above, with a new move 
 | 6. The still | 9 min | four runs: the first build of the engine for the checkout (80 s), then three fixes found by looking (members too far off to walk over, bodies with no arms, the picture after the timer) that this page now says |
 | 7. Two seats | 6 min | played from the client's answers alone, without a model: this found the missing `leads`; the live seats were not run (no model authorized for that task) |
 | In all | about 25 min | by the agent that wrote this page; a fresh agent is timed by its own task |
+
+Followed by a fresh agent for the shared meal (#8131: an existing activity with a hand-written entry, three new
+moves, a seated role), 14 Dec 2026: set up under 1 min (warm); short file 3 min; moves and drawings 1 min; expand and
+prove 1 min (the hand-written entry refused, removed); quick checks 2 min (a `reach_mm` over 700, the tests that
+named the old form names); served test 5 min (the thing's slot and the seats not registered, the refusal's name,
+`ci.sh quick`'s clippy); still 20 min (five runs: diners at the neighbouring table's chairs, the second view not
+held, a `give` that ignored the pot, the page not rebuilt); two seats: the live seats not run (no model cap), and
+the five bodies' join answers named each next command (`yours to send here: serve`, the diner's part). Each fault is
+now said above.
 
 ## When it goes wrong
 
