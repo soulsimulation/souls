@@ -7,8 +7,10 @@
 //!   tree, cuts the ground and route map on both sides of it (N3, N4, N5) and keeps what the verdict needs. Then
 //!   [`Guard::judge`] gives the verdict for bodies as they stand: on the copy's bodies when the change is checked, and
 //!   again on the tick it commits, against the bodies as they are then, so a Soul that walked in after the check
-//!   still refuses it. Judging is lookups only (a spot on each map per body, and the points of a held place's rise:
-//!   before the change, once for each map and rise, [`crate::routes::Map`]); no ground is cut on the tick.
+//!   still refuses it. Judging is lookups only (a spot on each map per body). A held place's rise is searched over the
+//!   few metres round it, once for each side: before the change, kept by the map ([`crate::routes::Map`]); after it, by
+//!   the guard, so the commit tick reads what the check found. Only a body that took its place in between is searched
+//!   for on the tick. No ground is cut on the tick.
 //! - **Only what a change can affect** (G2b, #3488). In a zone with a town, [`guard_on`] takes the map before the
 //!   change from the town and cuts again only the squares and floors G3b's rebuild cuts again; [`guard`] cuts the
 //!   whole world on both sides and is the reference its verdicts are compared with.
@@ -33,16 +35,14 @@
 //! - **Who is judged.** Every body handed in, in the order given, at most one failure each (in use first, then bury,
 //!   then cut off); nothing stops at a count.
 //! - **Seated, lying or held standing in a place** (#3280, #8000): a body in a slot is judged for what it uses, and
-//!   then for being shut in. One the world's seats hold ([`Who::rise`]) is judged by the exits its own rise uses: the
-//!   rise's search ([`crate::slots::rise_search`]: its stand point, out along the seat's exit, then round it) run on
-//!   each side's route map, a point counting as an exit where the map holds ground in the body's part with the most
-//!   open ground, and after the change only where the step from the place to it crosses no box the change newly
-//!   stands (for a body that stood there: a seated one is stood on its exit whatever lies between, #7647). It is cut
-//!   off when its rise had an exit before the change and has none after it, named with the thing whose place it
-//!   holds. A rise with no exit before the change (a boat's seat, climbed out of) is judged as one read off the tree
-//!   is. One read off the tree stands up onto the ground nearest the thing it is in (within
-//!   [`REACH`], at the thing's height on its floor or the open ground), and is cut off when that ground had a way out
-//!   before the change and has none after it, or there is no ground left there to stand up onto.
+//!   then for being shut in. One the world's seats hold ([`Who::rise`]) is judged by its own rise: the world's rule
+//!   itself ([`crate::slots::find_rise`]: the step off, the climb down its holds, the climb out), asked of each side's
+//!   ground with no other body in the way. It is cut off when it had a rise before the change and has none after it, or
+//!   when its rise ended on ground with a way out and now ends on ground with none (walled in), named with the thing
+//!   whose place it holds. One with no rise before the change is not cut off by it. One read off the tree stands up
+//!   onto the ground nearest the thing it is in (within [`REACH`], at the thing's height on its floor or the open
+//!   ground), and is cut off when that ground had a way out before the change and has none after it, or there is no
+//!   ground left there to stand up onto.
 //! - **What it sits or lies in, filled** (as today's game refuses it, `body.in-use`): a seated or lying body whose
 //!   ground to stand up onto keeps its way out is still refused `edit.in-use` when a box the change newly stands
 //!   (placed, moved or reshaped: a crate, a wall row) meets the body where it sits: within its radius of its slot's
@@ -68,19 +68,20 @@ pub use overlap::{Free, LOW, OVERLAPS, Overlap, SPOT_REACH, TOUCH, overlaps, ref
 use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::Solid;
 use crate::ground::Versions;
-use crate::ground::scene::{Xform, slot_points, solids_under, within, xform_to};
+use crate::ground::scene::{Terrain, slot_points, solids_under, within, xform_to};
 use crate::links::{Building, Link};
-use crate::routes::{ALL, Map, Mask, Spot};
-use crate::slots::{CLIMB_SAMPLE, Rise, rise_search};
+use crate::routes::{ALL, GroundIn, Map, Mask, SWIM, Spot, WADE};
+use crate::slots::{CLIMB_BOUND, Footing, Rise, find_rise, rise_bound};
 use crate::walk::town::{Basis, Fresh, Rebuilt, Town};
 use replica::edit::{BURIES, CUTS_OFF, IN_USE, Unsafe, Use};
 use replica::effects::{Actor, Body, Change, Header, Part, TransferRec};
 use replica::ids::Id;
-use replica::kinds::sizes::Size;
+use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Pose, Support, Vec3};
 use replica::tree::{Handle, Tree};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// How far a body may stand off its piece and still be on it, mm (as a route's start, `crate::walk::town`).
 const AT_EDGE: i64 = 20;
@@ -93,7 +94,7 @@ pub const SEATED: i64 = 1_000;
 
 /// A Soul's body as the rule judges it: the Soul, its body's node, its pose, its abilities (N5's bits), and the link
 /// it is partway across, if it is crossing one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Who {
     pub soul: Id,
     pub body: Id,
@@ -101,14 +102,15 @@ pub struct Who {
     pub has: Mask,
     pub crossing: Option<Id>,
     /// Where it would rise from, for a body held in a place as the world's seats hold it (#8000): its place is judged
-    /// by the exits that rise uses. None for a body in no place, or one read off the tree, judged as before.
-    pub rise: Option<Rise>,
+    /// by that rise. None for a body in no place, or one read off the tree, judged as before.
+    pub rise: Option<Arc<Rise>>,
 }
 
 /// The ground on one side of the change: the route map, each ability mask's parts, each mask's part with the most
 /// open ground, and each link's blocking and the pieces its ends lie on.
 struct Side {
     map: Map,
+    tops: Tops,
     parts: Vec<Vec<u32>>,
     main: Vec<Option<u32>>,
     links: BTreeMap<Id, (Option<&'static str>, Vec<u32>)>,
@@ -122,76 +124,115 @@ struct Sides {
     places: BTreeMap<Id, (Id, Vec3)>,
     /// Each slot (its thing and number) a box the change newly stands meets where a body sits or lies in it.
     filled: BTreeSet<(Id, u64)>,
-    /// The boxes the change newly stands, in the open ground's frame (#8000: a rise's line to its exit may not cross
-    /// one), and each floor's frame into the open ground's after it.
-    new: Vec<Solid>,
-    frames: BTreeMap<Id, Xform>,
+    /// Where the rise of each held body judged ends after the change: found once, when the change is checked, and read
+    /// again on its commit tick.
+    rises: Rises,
 }
 
-/// How high a box stands for a rise's line to pass under it, above the floor, µm: a body's height with room.
-const RISE_HEADROOM: i64 = 2_200_000;
+/// The height a body on the open ground stands at, none on flat ground (`crate::walk::town::Basis::tops`).
+type Tops = Option<Arc<Terrain>>;
 
-impl Sides {
-    /// Whether the rise `r` of a body with abilities `has` finds an exit on `side` (#8000): the first point of its own
-    /// search ([`rise_search`], the stand point, out along the seat's exit, then round it) that lies on the ground of
-    /// the body's part with the most open ground. With `line` (after the change), for a body that stood in its place,
-    /// the straight step from the place to that point also crosses no box the change newly stands, as the world's step
-    /// off a standing place keeps to a way out; a seated body is stood on its exit whatever lies between (#7647), so
-    /// its exit is judged by the point alone. Each point is asked at its floor's height under the place.
-    fn rise_exit(&self, side: &Side, r: &Rise, has: Mask, line: bool) -> bool {
-        let from = r.place_at();
-        let base = r.point.y - r.height;
-        let holds = |p: Vec3| {
-            side.map
-                .spot_near(r.floor, Vec3::new(p.x, base, p.z), AT_EDGE)
-                .is_some_and(|q| side.out(q, has))
-                && !(line && r.stood && self.crosses_new(r, p))
-        };
-        rise_search(&from, r.bound, &holds).is_ok_and(|f| f.is_some())
+/// Where each held body's rise ends on one ground, found on first need (#8000): by its seat, the point it is held at and
+/// its abilities, with the rise it was found for (a body held there by another rise is asked again).
+#[derive(Default)]
+pub(crate) struct Rises(Mutex<Kept>);
+
+type Kept = BTreeMap<(Id, u64, [i64; 2], Mask), (Arc<Rise>, Option<End>)>;
+
+/// Where a rise ends: whether the body has a way out from there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct End {
+    pub(crate) to: Vec3,
+    out: bool,
+}
+
+/// The most rises one ground keeps: a seat on something that moves asks from a new point each time.
+const RISES_KEPT: usize = 4_096;
+
+impl Rises {
+    /// Where the rise `r` of a body with abilities `has` ends: `find`'s answer, which must follow from this ground, the
+    /// rise and the abilities alone. `find` runs with nothing locked.
+    fn end(&self, r: &Arc<Rise>, has: Mask, find: impl FnOnce() -> Option<End>) -> Option<End> {
+        let at = r.here.point;
+        let key = (r.here.thing, r.here.place.slot, [at.x, at.z], has & ALL);
+        let kept = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = kept().get(&key).filter(|(k, _)| k == r).map(|&(_, e)| e);
+        if let Some(end) = known {
+            return end;
+        }
+        let end = find();
+        let mut all = kept();
+        if all.len() >= RISES_KEPT {
+            all.clear();
+        }
+        all.insert(key, (Arc::clone(r), end));
+        end
+    }
+}
+
+/// One side's ground as a held body's rise asks it ([`Footing`]), read off its route map near the place: the same ground
+/// the world's surfaces hold (`Map::spot_exact`), at the same heights.
+struct OnSide<'a> {
+    side: &'a Side,
+    ground: GroundIn,
+    node: Id,
+    tops: Option<&'a Terrain>,
+    build: Build,
+    has: Mask,
+}
+
+impl Footing for OnSide<'_> {
+    fn stand(&self, p: Vec3) -> Option<Vec3> {
+        let (_, y) = self.ground.at([p.x, p.z])?;
+        let y = self.tops.and_then(|t| t.height_at(p.x, p.z)).unwrap_or(y);
+        Some(Vec3::new(p.x, y + self.build.hover_mm * 1000, p.z))
     }
 
-    /// [`Sides::rise_exit`] on the map before the change, found once for each rise on that map: the town's own until the
-    /// world changes, whatever change is judged ([`Map::rise_exit`]).
-    fn rise_exit_before(&self, r: &Rise, has: Mask) -> bool {
-        self.before
-            .map
-            .rise_exit(r, has, || self.rise_exit(&self.before, r, has, false))
+    fn holds(&self, p: Vec3) -> bool {
+        self.ground.at([p.x, p.z]).is_some()
     }
 
-    /// Whether the step from rise `r`'s place to `to` (its floor's frame) meets a box the change newly stands, by the
-    /// body's clearance, sampled every [`CLIMB_SAMPLE`]: a box lower than a step is stepped over, one above
-    /// [`RISE_HEADROOM`] passed under. A floor whose frame is unknown is judged by its points alone.
-    fn crosses_new(&self, r: &Rise, to: Vec3) -> bool {
-        if self.new.is_empty() {
-            return false;
-        }
-        let Some(x) = self.frames.get(&r.floor) else {
-            return false;
+    fn wet(&self, p: Vec3) -> bool {
+        let map = &self.side.map;
+        self.ground.water
+            && map
+                .spot_for(self.node, p, WADE | SWIM)
+                .is_some_and(|s| map.piece(s.piece).ground != crate::gaits::Ground::Dry)
+    }
+
+    /// Ground with no way out, as the rule judges a standing body's.
+    fn sealed(&self, p: Vec3) -> bool {
+        let at = self.ground.at([p.x, p.z]);
+        at.is_some_and(|(q, _)| !self.side.out_piece(q, self.has))
+    }
+}
+
+impl Side {
+    /// Where the rise `r` of a body with abilities `has` ends on this side, by the world's own rule ([`find_rise`]) with no
+    /// other body in its way: bodies move on, the ground does not. None: it has no way out of its place.
+    fn rise_end(&self, r: &Rise, has: Mask) -> Option<End> {
+        let (node, here) = (r.here.floor, r.here.point);
+        let stand = r.from.stand().ok()?;
+        // All a rise asks lies within its bound of the stand point or a climb out of the place, on the lines between.
+        let far = CLIMB_BOUND + 2 * rise_bound(r.build);
+        let around = [
+            here.x.min(stand.x) - far,
+            here.z.min(stand.z) - far,
+            here.x.max(stand.x) + far,
+            here.z.max(stand.z) + far,
+        ];
+        let on = OnSide {
+            side: self,
+            ground: self.map.ground_in(node, around),
+            node,
+            tops: self.tops.as_deref().filter(|_| !self.map.is_floor(node)),
+            build: r.build,
+            has,
         };
-        let base = r.point.y - r.height;
-        let Ok(foot) = x.point(Vec3::new(r.point.x, base, r.point.z)) else {
-            return false;
-        };
-        let grow = r.bound + crate::ground::MARGIN * 1000;
-        let (low, high) = (foot.y + crate::ground::STEP * 1000, foot.y + RISE_HEADROOM);
-        let near: Vec<&Solid> = self
-            .new
-            .iter()
-            .filter(|s| s.y1 > low && s.y0 < high)
-            .collect();
-        if near.is_empty() {
-            return false;
-        }
-        let (dx, dz) = (i128::from(to.x - r.point.x), i128::from(to.z - r.point.z));
-        let n = ((dx * dx + dz * dz).isqrt() as i64) / CLIMB_SAMPLE + 1;
-        (0..=n).any(|k| {
-            let p = Vec3::new(
-                r.point.x + (dx * i128::from(k) / i128::from(n)) as i64,
-                base,
-                r.point.z + (dz * i128::from(k) / i128::from(n)) as i64,
-            );
-            x.point(p)
-                .is_ok_and(|g| near.iter().any(|s| within(&s.ring, [g.x, g.z], grow)))
+        let to = find_rise(&on, r, &|_| false, None).ok()??.to();
+        Some(End {
+            to,
+            out: !on.sealed(to),
         })
     }
 }
@@ -210,7 +251,7 @@ fn area2(map: &Map, q: u32) -> i128 {
 }
 
 impl Side {
-    fn of(map: Map) -> Side {
+    fn of(map: Map, tops: Tops) -> Side {
         let n = map.counts().0;
         // Each piece of the open ground with its area.
         let open: Vec<(usize, i128)> = (0..n)
@@ -241,6 +282,7 @@ impl Side {
             .collect();
         Side {
             map,
+            tops,
             parts,
             main,
             links,
@@ -336,9 +378,12 @@ pub fn guard_for(
         .map_err(|e| format!("{}: {}", e.name, e.detail))?;
     let sides = match ground {
         Some(g) => {
-            let b = Map::build_for(before, g, size, &|_| 0)?;
-            let a = Map::build_for(&after, g, size, &|_| 0)?;
-            Some(Sides::of(before, &after, part, header.zone, g, b, a))
+            let side = |tree: &Tree| -> Result<(Map, Tops), String> {
+                let (map, tops) = Map::build_with_tops(tree, g, size, &|_| 0)?;
+                Ok((map, tops.map(Arc::new)))
+            };
+            let (b, a) = (side(before)?, side(&after)?);
+            Some(Sides::of((before, &after), part, header.zone, g, b, a))
         }
         None => None,
     };
@@ -433,7 +478,8 @@ pub fn guard_kept_classes(
     let r = Town::rebuild_on(&mut after, header, g, known.versions, &known.basis, part)?;
     let side = |map: &Map, links: &BTreeMap<Id, &Link>, fresh: &Fresh| -> Result<Guard, String> {
         let a = map_after(g, &r.versions, map, links, fresh)?;
-        let sides = Sides::of(before, &after, part, header.zone, g, map.clone(), a);
+        let b = (map.clone(), known.basis.tops());
+        let sides = Sides::of((before, &after), part, header.zone, g, b, (a, r.tops()));
         Ok(Guard::of(before, part, Some(sides)))
     };
     let standard = side(known.map, &known.links, &r.fresh)?;
@@ -479,29 +525,22 @@ fn map_after(
 
 impl Sides {
     /// Both sides from the route maps before (`b`) and after (`a`) the change `part` (`after` is `before` with it).
-    fn of(before: &Tree, after: &Tree, part: &Part, zone: Id, ground: Id, b: Map, a: Map) -> Sides {
-        let b = Side::of(b);
+    fn of(
+        (before, after): (&Tree, &Tree),
+        part: &Part,
+        zone: Id,
+        ground: Id,
+        (b, b_tops): (Map, Tops),
+        (a, a_tops): (Map, Tops),
+    ) -> Sides {
+        let b = Side::of(b, b_tops);
         let places = places(before, zone, ground, &b.map);
-        let new = new_solids(before, after, part, ground);
-        let mut frames = BTreeMap::new();
-        if let Some(ga) = after.handle(ground) {
-            for &(floor, _) in places.values() {
-                if let std::collections::btree_map::Entry::Vacant(e) = frames.entry(floor)
-                    && let Some(x) = after
-                        .handle(floor)
-                        .and_then(|h| xform_to(after, h, ga).ok())
-                {
-                    e.insert(x);
-                }
-            }
-        }
         Sides {
-            filled: filled(before, &new, ground, &places),
+            filled: filled(before, after, part, ground, &places),
             places,
             before: b,
-            after: Side::of(a),
-            new,
-            frames,
+            after: Side::of(a, a_tops),
+            rises: Rises::default(),
         }
     }
 }
@@ -511,13 +550,21 @@ fn key(s: &Solid) -> ([[i64; 2]; 4], i64, i64) {
     (s.ring, s.y0, s.y1)
 }
 
-/// The boxes of what the change `part` places, moves or reshapes in `after` that `before` did not have, in the open
-/// ground's frame. A node that cannot be read is passed over.
-fn new_solids(before: &Tree, after: &Tree, part: &Part, ground: Id) -> Vec<Solid> {
-    let mut new: Vec<Solid> = Vec::new();
+/// The slots a box the change `part` newly stands meets where a body sits or lies (see the module's notes), each
+/// read in the open ground's frame: the boxes of what it places, moves or reshapes in `after` that `before` did not
+/// have, and the slots of the things in `places` near them. A node that cannot be read is passed over.
+fn filled(
+    before: &Tree,
+    after: &Tree,
+    part: &Part,
+    ground: Id,
+    places: &BTreeMap<Id, (Id, Vec3)>,
+) -> BTreeSet<(Id, u64)> {
+    let mut out = BTreeSet::new();
     let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
-        return new;
+        return out;
     };
+    let mut new: Vec<Solid> = Vec::new();
     for id in crate::ground::changed(before, part) {
         let Some(now) = after
             .handle(id)
@@ -536,22 +583,6 @@ fn new_solids(before: &Tree, after: &Tree, part: &Part, ground: Id) -> Vec<Solid
             .collect();
         new.extend(now.into_iter().filter(|s| !was.contains(&key(s))));
     }
-    new
-}
-
-/// The slots a box the change newly stands (`new`, [`new_solids`]) meets where a body sits or lies (see the module's
-/// notes), each read in the open ground's frame, of the things in `places` near them. A node that cannot be read is
-/// passed over.
-fn filled(
-    before: &Tree,
-    new: &[Solid],
-    ground: Id,
-    places: &BTreeMap<Id, (Id, Vec3)>,
-) -> BTreeSet<(Id, u64)> {
-    let mut out = BTreeSet::new();
-    let Some(gb) = before.handle(ground) else {
-        return out;
-    };
     if new.is_empty() {
         return out;
     }
@@ -732,16 +763,19 @@ impl Guard {
         }
         let s = self.sides.as_ref()?;
         if let Some(slot) = frame.slot {
-            // Held in a place the world's seats know: shut in when its rise had an exit before the change and has
-            // none after it (#8000).
-            let rise = w.rise.filter(|r| s.rise_exit_before(r, w.has));
-            if let Some(r) = rise {
-                if !s.rise_exit(&s.after, &r, w.has, true) {
+            // Held in a place the world's seats know: shut in when its rise had a way out before the change and has none
+            // after it, or ends after it on ground with no way out when it did not before (#8000).
+            if let Some(r) = &w.rise {
+                let end =
+                    |side: &Side, kept: &Rises| kept.end(r, w.has, || side.rise_end(r, w.has));
+                if let Some(b) = end(&s.before, &s.before.map.rises)
+                    && end(&s.after, &s.rises).is_none_or(|a| b.out && !a.out)
+                {
                     return Some(Unsafe {
                         name: CUTS_OFF,
                         soul: w.soul,
-                        node: r.floor,
-                        at: r.point,
+                        node: r.here.floor,
+                        at: r.here.point,
                         thing: Some((frame.node, Use::In)),
                         slot: Some(slot),
                     });
@@ -749,8 +783,7 @@ impl Guard {
             } else if let Some(&(patch, p)) = s.places.get(&frame.node)
                 && let Some(b) = s.before.map.spot_near(patch, p, REACH)
             {
-                // Else (read off the tree, or a rise with no exit even before the change: a seat climbed out of),
-                // shut in when the ground it stands up onto loses its way out.
+                // Read off the tree: shut in when the ground it stands up onto loses its way out.
                 let a = s.after.map.spot_near(patch, p, REACH);
                 if s.before.out(b, w.has) && !a.is_some_and(|a| s.after.out(a, w.has)) {
                     return Some(Unsafe {

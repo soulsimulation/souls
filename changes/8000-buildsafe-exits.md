@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A god edit that would shut a held place's own exits (a dancer's place, a stall's stand, a seat's stand point) is refused by name, naming the Soul and the place.
+A god edit that would leave a Soul held in a place (a dance floor, a stall's stand, a seat or a bed) no way to rise from it is refused by name, naming the Soul and the place.

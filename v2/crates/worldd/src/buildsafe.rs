@@ -1450,6 +1450,8 @@ impl TownCopy {
 pub fn moving(bodies: &Bodies) -> Vec<Who> {
     let (runner, town) = (&bodies.runner, &bodies.town);
     let mut out = Vec::new();
+    // What each thing gives the rises of the bodies in it, read once for all of them.
+    let mut around = BTreeMap::new();
     for id in runner.controller.ids() {
         let Some(b) = runner.controller.body(id) else {
             continue;
@@ -1460,13 +1462,17 @@ pub fn moving(bodies: &Bodies) -> Vec<Who> {
             pose: b.pose,
             has: sim::walk::water::WALKER,
             crossing: runner.controller.carrying(b.id),
-            // Held in a place: the rise its seat would give it, so BUILDSAFE judges that place's own exits (#8000).
+            // Held in a place: the rise its seat would give it, so BUILDSAFE judges that very rise (#8000).
             rise: runner
                 .controller
                 .build(b.id)
-                .and_then(|build| bodies.slots.rise_of(b.id, build)),
+                .and_then(|build| {
+                    let at = b.pose.position;
+                    bodies.slots.rise_of(b.id, build, at, &mut around)
+                })
+                .map(Arc::new),
         };
-        out.push(who);
+        out.push(who.clone());
         let Some((node, [x, z])) = runner
             .running(b.id)
             .then(|| town.next_corner(b.id))
@@ -1503,7 +1509,7 @@ pub fn judged(tree: Vec<Who>, moving: &[Who]) -> Vec<Who> {
     let held: BTreeSet<Id> = moving.iter().map(|w| w.body).collect();
     tree.into_iter()
         .filter(|w| !held.contains(&w.body))
-        .chain(moving.iter().copied())
+        .chain(moving.iter().cloned())
         .collect()
 }
 

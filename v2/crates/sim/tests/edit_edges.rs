@@ -304,7 +304,7 @@ fn edit_check_and_mover_agree_at_an_edge() {
                     k,
                     off,
                     b,
-                    name(kept[&size].judge(&[who])),
+                    name(kept[&size].judge(std::slice::from_ref(&who))),
                     name(whole[&size].judge(&[who])),
                     rebind,
                 ));
