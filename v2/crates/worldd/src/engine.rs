@@ -2666,6 +2666,9 @@ impl Engine {
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
                 self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), true)?;
+                let joined = self
+                    .follower_join(&tree, a.body, a.soul)
+                    .is_some_and(|(id, _)| id == activity);
                 let left = self.leave_member(&mut tree, c, ask, a.body, activity);
                 if let Err(r) = left {
                     self.activities.stream.truncate(said);
@@ -2677,6 +2680,14 @@ impl Engine {
                             .holder_leave_step(live, c, slots, town, activity, a, step, now);
                     }
                     return Err(r);
+                }
+                // After a pre-pickup departure, a surviving child releases
+                // its reservation. Replacement workers need a fresh start.
+                if joined && named_load(&tree, activity).is_some() {
+                    use sim::activity::carry::{F_GOAL, F_LOAD};
+                    let empty = Value::Array(vec![]);
+                    let clear = vec![(F_GOAL, empty.clone()), (F_LOAD, empty)];
+                    self.set_goal(&mut tree, now, activity, clear)?;
                 }
                 if activity != request {
                     self.leave_member(&mut tree, c, ask, a.body, request)?;

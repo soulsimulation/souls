@@ -3807,6 +3807,8 @@ impl Clock {
             if let Some(o) = self.open.get(&id) {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refused(actor, sequence, &r));
+            } else if let Some(e) = self.engine.as_mut() {
+                e.member_refused(self.replica.tree(), id, &r, now);
             }
         }
         let mut together = Vec::new();
@@ -4193,6 +4195,8 @@ impl Clock {
                     }
                     if let Some((id, actor, sequence)) = open {
                         self.end(id, |c| c.refused(actor, sequence, &e));
+                    } else if let (Some(g), Some(id)) = (self.engine.as_mut(), r.answer_intent()) {
+                        g.member_refused(self.replica.tree(), id, &e, now);
                     }
                 }
             }
@@ -6362,12 +6366,15 @@ impl Clock {
             let regular = todo.len();
             e.member_builds(
                 self.replica.tree(),
+                &self.engine_acts,
                 b,
                 now,
                 &mut todo,
                 &mut joins,
                 |a, body| {
                     self.forms.acting(body)
+                        || self.moving.iter().any(|(_, m)| m.body == body)
+                        || self.forming.iter().any(|(_, act, ..)| act.body == body)
                         || (moving.contains(&body) && !place_walks.contains(&(a, body)))
                 },
                 &place_walks,
@@ -6383,7 +6390,14 @@ impl Clock {
             taken.placed.extend(acting.iter().map(|t| (t.0, t.1)));
             e.placed(self.replica.tree(), &mut b.runner.controller, &taken, now);
             if !joins.is_empty() {
-                e.member_steps_said(self.replica.tree(), &todo, &walked, &joins, now);
+                e.member_steps_said(
+                    self.replica.tree(),
+                    &mut b.runner.controller,
+                    &todo,
+                    &walked,
+                    &joins,
+                    now,
+                );
             }
         }
     }

@@ -1,5 +1,5 @@
 //! A join starts a build and authorizes its member's walk. The plan still has its bearing places.
-use super::member_steps::{set, work};
+use super::member_steps::{at_child, set, work};
 use super::member_unloaded::{flat, step_points};
 use super::*;
 use replica::effects::Cause;
@@ -208,7 +208,7 @@ fn reach(b: Build, half_width: i64) {
     let (parent, slot, at) = where_is(w, b.part);
     assert_eq!((parent, slot), (Some(w.ground), None));
     let before = b.joins.map(|(body, _)| body_at(w, body));
-    pass(w, Duration::from_secs(12));
+    let child = at_child(w, b.activity, 12);
     b.check_walks();
     let span = half_width + sim::activity::carry::grips::HOLD_STAND;
     let stations = b
@@ -230,6 +230,7 @@ fn reach(b: Build, half_width: i64) {
         );
         assert_eq!(b.hands[i].sequence, 1);
     }
+    seated(&b, child, if half_width == 609_500 { 2 } else { 1 });
 }
 
 #[test]
@@ -318,7 +319,7 @@ fn leaving_a_build_ends_the_walk_and_its_authority() {
         again.kind, 1,
         "the missing role can be filled again {again:?}"
     );
-    pass(w, Duration::from_secs(12));
+    at_child(w, b.activity, 12);
     assert_eq!(
         waits(),
         vec![missing, Value::Bytes(vec![])],
@@ -354,7 +355,6 @@ fn leaving_a_build_ends_the_walk_and_its_authority() {
 fn a_second_scope_cannot_walk_the_first_crew_off_its_stations() {
     let mut b = setup("ms-two", false, false, 2, (64, -31));
     let w = &b.w;
-    pass(w, Duration::from_secs(10));
     let parent = where_is(w, b.activity).0.unwrap();
     let p = b.setup.act(
         "activity:propose",
@@ -363,6 +363,7 @@ fn a_second_scope_cannot_walk_the_first_crew_off_its_stations() {
     );
     assert_eq!(p.kind, 1, "another build {p:?}");
     let other = created_by(w, &p.entries, "mars:carry_activity@");
+    at_child(w, b.activity, 10);
     for h in b.hands.iter_mut().rev() {
         let j = h.act("activity:join", other, BTreeMap::new());
         assert_eq!(j.kind, 1, "join in reverse order {j:?}");
@@ -370,13 +371,27 @@ fn a_second_scope_cannot_walk_the_first_crew_off_its_stations() {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
     let n = t.node(t.handle(other).unwrap()).unwrap();
-    pass(w, Duration::from_secs(16));
-    assert_eq!(tree_members(w, other), Some(2));
     assert_eq!(n.parent(), Some(parent));
     for (body, _) in b.joins {
         let points = step_points(w, body);
         assert_eq!(points.len(), 1, "no walk to exchange ends {points:?}");
         assert!(flat(body_at(w, body), points[0]) <= worldd::bodies::ON_PLACE);
+    }
+    // A carry may now leave the pickup stations, but only under the first joins.
+    pass(w, Duration::from_secs(16));
+    assert_eq!(tree_members(w, other), Some(2));
+    for e in logged(w).iter().flat_map(|p| &p.effects) {
+        for v in e.events.iter().flatten() {
+            if v.name.as_str() == "souls:member-step" {
+                assert_ne!(v.fields[&1], other.to_value());
+                let (_, join) = b
+                    .joins
+                    .iter()
+                    .find(|(id, _)| id.to_value() == v.fields[&2])
+                    .unwrap();
+                assert_eq!(e.envelope.cause, *join);
+            }
+        }
     }
 }
 
@@ -429,7 +444,7 @@ fn a_leave_and_rejoin_in_one_tick_replace_the_old_walk() {
         (1, 1),
         "leave and return {left:?} {rejoined:?}"
     );
-    pass(w, Duration::from_secs(10));
+    at_child(w, b.activity, 10);
     let log = logged(w);
     let changed = |answer: &Got| {
         log.iter()
@@ -502,6 +517,29 @@ fn shipped_part_revisions_declare_public_station_distances() {
             check(64, "member_across_mm", 450);
         }
     }
+}
+
+fn seated(b: &Build, child: Id, required_holders: usize) {
+    use sim::activity::carry::grips;
+    let w = &b.w;
+    let plan = where_is(w, b.activity).0.unwrap();
+    let (_, holders) = grips_said(w, child, |p, h| {
+        p == grips::HELD && h.len() == required_holders
+    });
+    let (copy, _) = served_copy(w);
+    let tree = copy.tree();
+    assert_eq!(worldd::assembly::in_slot(tree, plan, 1), Some(b.part));
+    assert_eq!(where_is(w, child).0, Some(b.part));
+    assert_eq!(worldd::engine::holds_on(tree, child).unwrap().load, b.part);
+    let bodies = b.joins.map(|j| j.0);
+    assert!(holders.iter().all(|x| bodies.contains(x)));
+    assert_eq!(tree_members(w, child), Some(required_holders));
+    assert!(b.hands.iter().all(|h| h.sequence == 1));
+    let by = (Actor::Soul(b.hands[0].soul), b.joins[0].1);
+    let (phases, crew) = super::member_steps::tracks(w, b.part, by);
+    assert_eq!(crew, child);
+    assert_eq!(phases, ["souls:lift", "souls:fit", "souls:fitted"]);
+    assert_eq!(crews_on(w, b.part), (1, 0));
 }
 
 #[test]
@@ -596,7 +634,11 @@ fn held_bent(tag: &str, leaving: bool) {
         }
         assert_eq!(waits, vec![Value::Bytes(b"laydown.no-room".to_vec())]);
         walk(&mut b.setup, 65_000, -30_500);
-        pass(w, Duration::from_secs(4));
+        let from = world_tick(w);
+        while !pending().is_empty() {
+            assert!(world_since(w, from) < Duration::from_secs(4));
+            pass(w, Duration::from_millis(50));
+        }
         assert!(pending().is_empty());
         ok(socket_end(&mut b.hands[1].s));
         assert_eq!(where_is(w, part).0, Some(w.ground));
@@ -609,7 +651,11 @@ fn held_bent(tag: &str, leaving: bool) {
                 .any(|v| v.name.as_str() == "souls:member-step")
         );
     } else {
-        pass(w, Duration::from_secs(10));
+        let from = world_tick(w);
+        while children().is_empty() {
+            assert!(world_since(w, from) < Duration::from_secs(10));
+            pass(w, Duration::from_millis(50));
+        }
         let [next]: [_; 1] = children().try_into().unwrap();
         assert_eq!(tree_members(w, next), Some(2));
         assert_eq!(tree_members(w, child), Some(1));
@@ -648,4 +694,18 @@ fn an_ordinary_follow_still_runs_under_the_order_itself() {
         }
     }
     assert_eq!(seen, [true; 2]);
+}
+
+#[test]
+fn a_direct_walk_at_admission_precedes_pickup() {
+    let mut b = joined("ms-admit", false, false);
+    let w = &b.w;
+    at_child(w, b.activity, 12);
+    let start = body_at(w, b.joins[0].0);
+    let goal = v3(start.x, 0, start.z - 3 * M);
+    b.hands[0].walk_to(w.ground, goal);
+    let answer = socket_end(&mut b.hands[0].s);
+    assert_eq!(answer.kind, 1, "{answer:?}");
+    assert!(flat(body_at(w, b.joins[0].0), goal) <= worldd::bodies::ON_PLACE);
+    assert_eq!(where_is(w, b.part).0, Some(w.ground));
 }

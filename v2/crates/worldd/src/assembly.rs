@@ -2298,12 +2298,17 @@ pub fn waits_at_commit(
     rest
 }
 
-/// A straight approach actually admitted by Put. A feed hint is never an admission.
+/// Only the straight approach has been admitted. Feed names a geometric possibility only.
+pub(crate) enum Approach {
+    Straight(Vec3),
+    Feed(Vec3, Quat),
+}
+
 pub(crate) struct Admitted {
     pub part: Id,
     pub goal: (Id, u64),
     pub joins: Vec<Id>,
-    pub front: Vec3,
+    pub approach: Approach,
 }
 
 impl Assembly {
@@ -3265,7 +3270,7 @@ impl Assembly {
                         part,
                         goal: (to, slot),
                         joins: members.iter().map(|m| m.intent).collect(),
-                        front,
+                        approach: Approach::Straight(front),
                     },
                 );
             }
@@ -3306,12 +3311,27 @@ impl Assembly {
                     }
                     // Where it would work comes first: a refusal's detail is cut short where it is long.
                     let whence = match fed_from(&*tree, end, from.0.y, feed) {
-                        Some((p, front)) => format!(
-                            "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
-                            p.x / 1000,
-                            p.z / 1000,
-                            if front { "front" } else { "back" }
-                        ),
+                        Some((p, front)) => {
+                            if let (Some(slot), Some(members)) = (slot, acts.members(activity))
+                                && crate::engine::steps::member_parent(tree, activity).is_some()
+                            {
+                                self.approaches.insert(
+                                    activity,
+                                    Admitted {
+                                        part,
+                                        goal: (to, slot),
+                                        joins: members.iter().map(|m| m.intent).collect(),
+                                        approach: Approach::Feed(p, end.1),
+                                    },
+                                );
+                            }
+                            format!(
+                                "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
+                                p.x / 1000,
+                                p.z / 1000,
+                                if front { "front" } else { "back" }
+                            )
+                        }
                         None => "no place beside it is clear to feed it from".to_owned(),
                     };
                     r.detail = format!(
