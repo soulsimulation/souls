@@ -207,7 +207,7 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
 /** The entity layer, the parts read here (WorldEntityLayer's model and diff sequence, private there, read as world-env.ts
  *  reads them). */
 type EntityLike = { id: string; def?: string; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
-export type LayerLike = { seq?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
+export type LayerLike = { seq?: unknown; fromStream?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
   worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T } | null };
 export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number;
   diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string } } } };
@@ -329,6 +329,9 @@ export class WorldState {
   weather: OldWeather | null = null;
   /** #8148: the open ground's palette (null: none), once the stream has shown the open ground. */
   ground: string | null | undefined = undefined;
+  /** #8295: the palette the layer's captured scene came with (null: none), read once, before any diff; the ground keeps
+   *  it while the stream names none. A scene built from the stream holds the stream's own palette: nothing captured. */
+  private capturedGround: string | null | undefined = undefined;
 
   /** Listens to the reader worker beside the bridge (which takes its `onmessage`); returns it. */
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
@@ -416,7 +419,9 @@ export class WorldState {
   /** The diff for the page's entity layer now, or null (see worldDiff). */
   diff(layer: LayerLike | null | undefined, at: number): WorldDiff | null {
     this.check(layer);
-    return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, this.ground);
+    if (layer?.model && this.capturedGround === undefined) this.capturedGround = layer.fromStream ? null : layer.model.state?.ground?.palette ?? null;
+    const ground = this.ground === null ? this.capturedGround : this.ground;
+    return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground);
   }
 
   /** K5 (0.135): the moving frames as they stand at the time the page draws (take-parts.ts CarriedParts.frames): a
