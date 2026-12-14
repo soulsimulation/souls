@@ -98,7 +98,7 @@ export type Effect = {
   field?: Ref;
   to?: unknown;
   link?: string;
-  what?: string | { arg: string };
+  what?: string | { arg: string } | { held: string };
   into?: unknown;
   kind?: string;
   from?: unknown;

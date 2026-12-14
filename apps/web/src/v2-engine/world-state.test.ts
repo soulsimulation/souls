@@ -304,10 +304,48 @@ test('#8148: the open ground\'s palette set on v2 redraws the layer\'s ground wi
   assert.equal(ws.diff(l, 0), null, 'once drawn, no diff again');
   ws.receive(part([ground()]));
   apply(ws.diff(l, 0));
-  assert.equal((l.model.state as { ground?: { palette?: string } }).ground?.palette, undefined, 'undone to none: the default ground');
+  assert.equal((l.model.state as { ground?: { palette?: string } }).ground?.palette, 'meadow', 'undone to none: the captured scene\'s ground (#8295)');
   assert.equal(ws.diff(l, 0), null);
   ws.receive(part([ground('souls:lava')]));
   assert.equal(ws.diff(l, 0), null, 'a name the list does not hold reads as none');
   ws.receive(part([{ ...ground('souls:snow'), tiles: undefined, kind: 'eden:bench' }]));
   assert.equal(ws.diff(l, 0), null, 'only the open ground\'s palette');
+});
+
+/** A layer whose scene came with a ground palette (or none), and a stream's open ground that names one (or none). */
+function groundLayer(palette?: string, fromStream = false) {
+  const { l, apply } = layer([]), state = () => (l.model.state as { ground?: { palette?: string } });
+  if (palette) state().ground = { palette };
+  (l as LayerLike).fromStream = fromStream;
+  const ws = new WorldState(), shown = () => state().ground?.palette;
+  const says = (p?: string) => { ws.receive(part([{ id: 'g.1', kind: 'eden:ground@ab', parent: 'w.1', tiles: [], ...(p ? { groundPalette: p } : {}) }])); const d = ws.diff(l, 0); apply(d); return d; };
+  return { says, shown };
+}
+
+test('#8295: a captured scene\'s ground is kept while the stream\'s open ground names no palette', () => {
+  const { says, shown } = groundLayer('desert');
+  assert.equal(says(), null, 'field 103 never set: no ground change');
+  assert.equal(shown(), 'desert');
+});
+
+test('#8295: a creator\'s palette wins over the captured one, and its undo (the empty list) goes back to it', () => {
+  const { says, shown } = groundLayer('desert');
+  says();
+  assert.deepEqual(says('souls:snow')!.diff.world, { ground: { palette: 'snow' } });
+  assert.equal(shown(), 'snow');
+  assert.deepEqual(says()!.diff.world, { ground: { palette: 'desert' } });
+  assert.equal(shown(), 'desert');
+  assert.equal(says(), null, 'once drawn, no diff again');
+});
+
+test('#8295: with no captured palette the ground is the default, as is a scene built from the stream once its palette is undone', () => {
+  const bare = groundLayer();
+  assert.equal(bare.says(), null);
+  bare.says('souls:snow');
+  bare.says();
+  assert.equal(bare.shown(), undefined);
+  const streamed = groundLayer('desert', true);
+  assert.equal(streamed.says('souls:desert'), null);
+  streamed.says();
+  assert.equal(streamed.shown(), undefined, 'the stream\'s own palette is not a captured one');
 });

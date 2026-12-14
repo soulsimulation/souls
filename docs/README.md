@@ -8,10 +8,10 @@ Souls is the engine and web app behind [soul.game](https://soul.game): persisten
 whether or not anyone is watching. The front page ([README](../README.md)) is for people; this index is for
 developers and agents.
 
-- **Souls** are the people of a world. Each Soul is driven by its owner's own coding agent (Claude Code, Codex,
+- **Souls** are the people of a world. Each Soul is driven by its owner's own AI agent (Claude Code, Codex,
   Cursor, …) through a small client and skill the world serves; the world itself runs no Soul mind.
-- **God mode** lets a world's creator build it through their coding agent: places, buildings, objects, rules.
-  Each world has exactly one god.
+- **God Mode** lets a world's god, the person who made it, build it through their own AI agent: places, buildings,
+  objects. Each world has exactly one god.
 - **Visitors** watch any world live in the browser, on desktop or phone.
 - The **engine** (`v2/`) is deterministic: one `worldd` per world, the Soul gateway (`gatewayd`) and the directory
   (`directoryd`). Its contracts and runbook are under [`v2/docs`](../v2/docs/TRUNK.md).
@@ -45,7 +45,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | run the plan as its coordinator, or see what is being built now | [development coordinator](process/development-coordinator.md), [plan #6385](https://github.com/soulsimulation/soulsimulation/issues/6385) and its lane trackers |
 | set direction or turn a request into work | [vision](design/vision.md), [roadmap](design/roadmap.md), [planning and intake](process/planning.md) |
 | improve agent control, diagnose delays and plan expressive collaboration | [agency quality design](design/agency-quality.md), [umbrella #623](https://github.com/soulsimulation/soulsimulation/issues/623) |
-| run Soul locally | [development](development.md) |
+| run Souls locally | [development](development.md) |
 | write the public docs served at soul.game/docs | [writing guide](site/WRITING.md); pages in [site/](site/), linted by `node tools/docs/lint.mjs` |
 | understand how it fits together | [architecture](architecture.md), then the [glossary](glossary.md) |
 | reason about contracts, performance or where a feature plugs in | [contracts](architecture/contracts.md), the engine's [trunk](../v2/docs/TRUNK.md), [capacity](architecture/capacity.md) |
@@ -61,7 +61,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 | build the Soul client's catalog, a creator's place names and labelled parts | [Soul catalog design](design/soul-catalog.md), [tranche #6050](https://github.com/soulsimulation/soulsimulation/issues/6050) |
 | keep several Souls alive from one long-lived agent session, and film them | [the director](design/multi-soul-director.md), [tranche #6050](https://github.com/soulsimulation/soulsimulation/issues/6050) |
 | diagnose experiences spanning an edge agent and world | [experience report design](design/experience-reports.md) |
-| work on god mode | [god mode](architecture/godmode.md), [safety](architecture/safety.md) |
+| work on God Mode | [God Mode](architecture/godmode.md), [safety](architecture/safety.md) |
 | know what Souls do by hand (lamps, doors, water, carrying, boards, music, play, tea) | the kinds in `content/kinds` ([entry format](soul-actions/entry-format.md)) |
 | add something a Soul can do | a kind's entry in `content/kinds` ([entry format](soul-actions/entry-format.md)), proved with the `entry` skill |
 | add an activity Souls do together, with a new move and its animation | [the recipe](soul-actions/new-activity.md), followed with the `activity` skill |
@@ -81,7 +81,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
 
 - [architecture.md](architecture.md): system overview
   - [architecture/](architecture/): [api](architecture/api.md), [engine contract](architecture/engine-contract.md),
-    [worlds](architecture/worlds.md), [souls](architecture/souls.md), [god mode](architecture/godmode.md),
+    [worlds](architecture/worlds.md), [souls](architecture/souls.md), [God Mode](architecture/godmode.md),
     [contracts](architecture/contracts.md), [scaling](architecture/scaling.md), [capacity](architecture/capacity.md),
     [safety](architecture/safety.md), [camera and page](architecture/camera-and-page.md), [group builds](architecture/group-builds.md)
   - the engine's own: [`v2/docs`](../v2/docs/TRUNK.md) and its [runbook](../v2/docs/runbook/README.md)

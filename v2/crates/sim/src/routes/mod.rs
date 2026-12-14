@@ -2676,6 +2676,7 @@ impl Map {
     /// to the goal on the goal's piece, is the line inside that piece, as between two portals (#6717): a straight
     /// leg cuts through what stands on the piece, so the way to a portal behind a building beside the walker looked
     /// as short as the way through the portal at its side, and walkers walked to one edge and back round to another.
+    /// `cross` says whether it may cross links: without, it goes over the patches of one node alone.
     fn search(
         &self,
         sc: &mut Scratch,
@@ -2683,6 +2684,7 @@ impl Map {
         from: Spot,
         to: Spot,
         has: Mask,
+        cross: bool,
     ) -> (bool, u32, Vec<Failed>) {
         sc.stamp = sc.stamp.wrapping_add(1);
         let stamp = sc.stamp;
@@ -2794,7 +2796,7 @@ impl Map {
             // Never straight back across the link just crossed: that lands on another portal of the end the body
             // went in by, a doorway used as a bridge between two squares' pieces of the open ground, which no walk
             // follows (#3187). Ground there is reached across the pieces.
-            if l != NONE && sc.seen[u as usize].3 != LINK | l {
+            if cross && l != NONE && sc.seen[u as usize].3 != LINK | l {
                 if let Some(why) = self.refuse(tree, l, has).filter(|_| !self.ashore(l, side)) {
                     let far = self.links[l as usize].ends[1 - side as usize]
                         .iter()
@@ -2876,6 +2878,36 @@ impl Map {
         to: Spot,
         has: Mask,
     ) -> Result<Route, Refusal> {
+        self.route_by(sc, tree, from, side, to, has, true)
+    }
+
+    /// [`Map::route_from`] that crosses no link: the way over the ground of the node the body stands on, round a
+    /// building and never through it. What a leg of a planned walk is (#8275): the walk crosses a link only as a leg's
+    /// end, so a leg's line that led through a doorway led its walker to a place it could not go on from.
+    /// `no-route` where the two ends are joined by links alone, or not at all.
+    pub fn route_on_node(
+        &self,
+        sc: &mut Scratch,
+        tree: &Tree,
+        from: Spot,
+        side: Option<[i64; 2]>,
+        to: Spot,
+        has: Mask,
+    ) -> Result<Route, Refusal> {
+        self.route_by(sc, tree, from, side, to, has, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn route_by(
+        &self,
+        sc: &mut Scratch,
+        tree: &Tree,
+        from: Spot,
+        side: Option<[i64; 2]>,
+        to: Spot,
+        has: Mask,
+        cross: bool,
+    ) -> Result<Route, Refusal> {
         crate::commit::off_clock();
         sc.fit(self.portals.len());
         let goal_xz = [to.at[0], to.at[2]];
@@ -2898,7 +2930,8 @@ impl Map {
         });
         // On one piece, the line inside it, unless a shore this body may cross leaves it: across a pond may be shorter
         // than round it.
-        let shore = has & (WADE | SWIM) != 0
+        let shore = cross
+            && has & (WADE | SWIM) != 0
             && self.pieces[from.piece as usize].portals.iter().any(|&p| {
                 let l = self.portals[p as usize].link;
                 l != NONE && matches!(self.links[l as usize].kind, Kind::Wade | Kind::Swim)
@@ -2907,17 +2940,23 @@ impl Map {
             Some(d) if !shore => return Ok(d),
             d => d,
         };
-        let (found, searched, failed) = self.search(sc, tree, from, to, has);
+        let (found, searched, failed) = self.search(sc, tree, from, to, has, cross);
         if let Some(d) = direct
             && (!found || u64::from(sc.seen[self.portals.len()].1) >= d.length)
         {
             return Ok(d);
         }
+        if !found && !cross {
+            return Err(Refusal {
+                name: "no-route",
+                detail: "no way over this ground without crossing a link".to_owned(),
+            });
+        }
         if !found {
             // The link that failed: the first this body cannot use on the route a body with every ability takes;
             // when there is none, of the links it came to, the one whose far end is nearest the goal, then the least
             // id (#5602: a link's number depends on how the map was built).
-            let (relaxed, ..) = self.search(sc, tree, from, to, ALL);
+            let (relaxed, ..) = self.search(sc, tree, from, to, ALL, true);
             let first = if relaxed {
                 self.chain(sc).iter().find_map(|&(_, via)| {
                     (via != NONE && via & LINK != 0)

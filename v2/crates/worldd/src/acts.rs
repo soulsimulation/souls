@@ -2383,8 +2383,8 @@ pub const AWAY_TRIES: u32 = 6;
 
 /// #6485: the bound effects of `entry`'s own leave for one of the links `held` (their full types) that passes a link on:
 /// a form whose `who` is one of them, which only takes the actor out (every step a rise, every effect an unlink of
-/// the actor's own or its stand `here`) and passes a link on (`unlink` with `to: {next: <role>}`). `None` when it has
-/// none ([`Acts::away_leaves`]).
+/// the actor's own, its stand `here` or a removal of what it holds of a kind, #8219) and passes a link on (`unlink`
+/// with `to: {next: <role>}`). `None` when it has none ([`Acts::away_leaves`]).
 fn passing_leave(
     entry: &Json,
     kind: &str,
@@ -2411,9 +2411,12 @@ fn passing_leave(
                 .unwrap_or(&[])
                 .iter()
                 .all(|s| s.get("step").and_then(Json::str) == Some("rise"));
-            let only_out = effects
-                .iter()
-                .all(|e| matches!(e, E::Unlink { all: false, .. } | E::Here));
+            let only_out = effects.iter().all(|e| {
+                matches!(
+                    e,
+                    E::Unlink { all: false, .. } | E::Here | E::RemoveHeld { .. }
+                )
+            });
             let passes = effects
                 .iter()
                 .any(|e| matches!(e, E::Unlink { to: Some(_), .. }));
@@ -2502,32 +2505,77 @@ pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
 /// same end `none_selected`.
 pub const NONE_SELECTED: &str = "thing.none-selected";
 
-/// What a thing argument's selector looks for and where, and the next step when it finds nothing, in words (#8185):
-/// `a eden:letter in hand or within 20 m`, `take one, or stand within 20 m of one`. The kind or kinds are the
-/// selector's own (`kind`, one or a list; none is any thing); where is its set (`in`).
-fn sought(select: &Json) -> (String, String) {
-    let kinds: Vec<&str> = match select.get("kind") {
+/// What a thing argument's selector found none of, and the next step, in words (#8185): the selector's own kind or
+/// kinds by their ids (`kind`, one or a list; none is any thing) and its set (`in`), as `letter: no eden:letter in
+/// hand or within 20 m; next: take one, or stand within 20 m of one`. A `here` set over kinds whose entries in
+/// `kinds` offer no take (a sink) is said without the hand and the take. One measured from the thing itself
+/// (`anchor: this`, a cord's board) says which of the two to bring to the other. `far`: the words of an act refused
+/// `out-of-reach` before the selector is told (a far act never shows what a hiding place holds).
+fn sought(key: &str, select: &Json, kinds: &Json, far: bool) -> String {
+    let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
         Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
         Some(k) => k.str().into_iter().collect(),
     };
-    let what = if kinds.is_empty() {
-        "a thing".to_owned()
+    // A kind whose entry has a form that puts the thing itself in the actor's hand.
+    let takes = |k: &str| {
+        kinds
+            .get(k)
+            .and_then(|e| e.get("forms"))
+            .and_then(Json::obj)
+            .is_some_and(|f| {
+                f.iter().any(|(_, f)| {
+                    f.get("effects").and_then(Json::arr).is_some_and(|l| {
+                        l.iter().any(|e| {
+                            e.get("change").and_then(Json::str) == Some("reparent")
+                                && e.get("what").and_then(Json::str) == Some("this")
+                                && e.get("into").and_then(Json::str) == Some("actor_hand")
+                        })
+                    })
+                })
+            })
+    };
+    let any = ids.is_empty();
+    let (one, some) = if any {
+        ("something", "something")
     } else {
-        format!("a {}", kinds.join(" or "))
+        ("one", "one")
     };
     let m = HERE_REACH_MM / 1000;
     let (place, next) = match select.get("in").and_then(Json::str) {
-        Some("held") => ("in hand".to_owned(), "take one first".to_owned()),
-        Some("here") => (
-            format!("in hand or within {m} m"),
-            format!("take one, or stand within {m} m of one"),
+        Some("held") => ("in hand".to_owned(), format!("take {one} first")),
+        // Measured from the thing acted on, not the body: one of the two is brought to the other, never walked to.
+        Some("here") if select.get("anchor").and_then(Json::str) == Some("this") => (
+            format!("within {m} m of it"),
+            if any || ids.iter().any(|k| takes(k)) {
+                format!("bring {one} within {m} m of it")
+            } else {
+                format!("bring it within {m} m of one")
+            },
         ),
-        Some("this") => ("in it".to_owned(), "put one in it first".to_owned()),
-        Some("parent") => ("beside it".to_owned(), "put one beside it first".to_owned()),
-        _ => ("near".to_owned(), "bring one near".to_owned()),
+        Some("here") if any || ids.iter().any(|k| takes(k)) => (
+            format!("in hand or within {m} m"),
+            format!("take {one}, or stand within {m} m of {some}"),
+        ),
+        Some("here") => (
+            format!("within {m} m"),
+            format!("stand within {m} m of one"),
+        ),
+        Some("this") => ("in it".to_owned(), format!("put {one} in it first")),
+        Some("parent") => ("beside it".to_owned(), format!("put {one} beside it first")),
+        _ => ("near".to_owned(), format!("bring {one} near")),
     };
-    (format!("{what} {place}"), next)
+    let what = ids.join(" or ");
+    match (far, any) {
+        (false, true) => format!("{key}: nothing {place}; next: {next}"),
+        (false, false) => format!("{key}: no {what} {place}; next: {next}"),
+        (true, true) => format!(
+            "{key}: any thing {place} is told only within reach; next: walk to it, then ask again"
+        ),
+        (true, false) => format!(
+            "{key}: {what} {place} is told only within reach; next: walk to it, then ask again"
+        ),
+    }
 }
 
 /// How far from the anchor a thing `here` may be, mm: today's reach for a thing a form uses nearby (a tap for a
@@ -4214,17 +4262,19 @@ impl Acts {
             // Either says what the selector looked for, where, and the next step ([`sought`]).
             if let Some((key, select)) = none_selected {
                 let none = BTreeMap::<Id, BTreeSet<Id>>::new();
-                let (what, next) = sought(select);
                 let own = select.get("in").and_then(Json::str) == Some("held");
                 let named: Result<(), Refusal> =
                     sim::forms::may(tree, &none, &|_| None, body, *node, entry, form).and_then(
                         |()| {
                             if own || within_reach(tree, entry, body, body_at, *node, more) {
-                                Err(refusal(NONE_SELECTED, format!("{key}: {what}: none; next: {next}")))
+                                Err(refusal(
+                                    NONE_SELECTED,
+                                    sought(&key, select, &self.kinds, false),
+                                ))
                             } else {
                                 Err(refusal(
                                     "out-of-reach",
-                                    format!("{key}: {what}, told only within reach; next: walk to it, then ask again"),
+                                    sought(&key, select, &self.kinds, true),
                                 ))
                             }
                         },

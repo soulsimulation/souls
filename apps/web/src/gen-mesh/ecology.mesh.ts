@@ -3,7 +3,7 @@
 // def's own mesh half (any kit tree, rock or flower) instead of a built-in species. Exclusions
 // come from the model: solids (footprints), roads/paths/plazas/pitches (surfaces), buildings.
 // Owner: L3.
-import { centreLine, orchardPoints, paletteOf, queryOf, scatter2Points, type ScatterPoint } from '@souls/generators';
+import { centreLine, expandKitProgram, kitWhen, orchardPoints, paletteOf, queryOf, scatter2Points, type KitShape, type ScatterPoint } from '@souls/generators';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import * as THREE from 'three';
 import { meshFor, registerMesh, type MeshCtx } from './registry.ts';
@@ -113,6 +113,10 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
       if (fp.length) { const ma = (a0 + a1) / 2, mb = (b0 + b1) / 2, c: [number, number] = [cx + ma * co + mb * si, cz - ma * si + mb * co], h: [number, number] = [(a1 - a0) / 2 + pad, (b1 - b0) / 2 + pad], r = Math.hypot(h[0], h[1]); put(c[0] - r, c[1] - r, c[0] + r, c[1] + r, { kind: 'obb', c, h, yaw, id: e.id }); }
     }
     for (const o of model.footprint(e, d)) { const r = Math.hypot(o.half[0], o.half[1]) + pad; put(o.c[0] - r, o.c[1] - r, o.c[0] + r, o.c[1] + r, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id }); }
+    // #8249: a kit thing's floor lying on the ground (a dance floor's tiles, a rug) is too low to be a collider (kit.ts:
+    // under 0.3 m), so it has no footprint, but nothing grows through it either: each such shape is blocked, padded as a
+    // footprint is (a scattered plant's point is jittered after its test)
+    if (gen === 'kit/2' && d.make.kind === 'gen') for (const o of groundShapes(model, e, d.make.args)) { const r = Math.hypot(o.half[0], o.half[1]) + pad; put(o.c[0] - r, o.c[1] - r, o.c[0] + r, o.c[1] + r, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id }); }
     // #870: a footprinted kit's (or a mesh sidecar's) ground rooms are walkable floor, not colliders, but no meadow either:
     // each floor-0 room polygon is blocked in the thing's world pose (the bake footprint() just made, memoised). Only a
     // def with a footprint has rooms: the rest skip the second bake lookup
@@ -129,6 +133,27 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
       }
     }
   }
+}
+
+/** #8249: the shapes of a kit thing that lie flat on the ground under it (a floor's tiles, a rug, a mat): upright boxes
+ *  and cylinders no taller than a collider, their underside within 5 cm of the ground and at least 0.5 m across, as
+ *  world boxes. A taller shape has a footprint already; one up in the air (a plate on a table) covers no ground. */
+function groundShapes(model: WorldModel, e: Entity, args: unknown): { c: [number, number]; half: [number, number]; yaw: number }[] {
+  let shapes: KitShape[];
+  try { shapes = expandKitProgram(args, (e.params ?? {}) as Record<string, unknown>).shapes; } catch { return []; }
+  const world = e.in.parent === 'world' && model.resolvedDef(e.def)?.form !== 'point', wp = world ? null : model.worldPose(e);
+  const co = wp ? Math.cos(wp.yaw) : 1, si = wp ? Math.sin(wp.yaw) : 0, s = wp?.s ?? 1, out: { c: [number, number]; half: [number, number]; yaw: number }[] = [];
+  for (const sh of shapes) {
+    if (!kitWhen(sh.when, e.params ?? {}) || Math.abs(sh.pitch ?? 0) > 1e-6 || Math.abs(sh.roll ?? 0) > 1e-6) continue;
+    const box = sh.kind === 'box' || sh.kind === 'rbox', h = box ? sh.size?.[1] ?? 1 : sh.kind === 'cyl' ? sh.h ?? 1 : NaN;
+    const half: [number, number] = box ? [(sh.size?.[0] ?? 1) / 2, (sh.size?.[2] ?? 1) / 2] : [sh.r ?? 0.5, sh.r ?? 0.5];
+    if (!(h < 0.3) || Math.min(half[0], half[1]) < 0.25) continue;
+    const x = wp ? wp.x + (sh.at[0] * co + sh.at[2] * si) * s : sh.at[0], z = wp ? wp.z + (-sh.at[0] * si + sh.at[2] * co) * s : sh.at[2];
+    const under = (wp ? wp.y + (sh.at[1] - h / 2) * s : sh.at[1] - h / 2 + model.terrain.sample(x, z)) - model.terrain.sample(x, z);
+    if (Math.abs(under) > 0.05) continue;
+    out.push({ c: [x, z], half: [half[0] * s, half[1] * s], yaw: (wp?.yaw ?? 0) + (sh.yaw ?? 0) });
+  }
+  return out;
 }
 
 const tint = new THREE.Color();

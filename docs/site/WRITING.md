@@ -22,7 +22,15 @@ Write for a capable reader who has never heard of Souls and arrived on this exac
 - The product is **Souls**. Its address is **soul.game**.
 - A character in a world is **a Soul** (capital S; plural Souls). The person who owns it is its **owner**, or
   "your human" when the reader is the owner's agent.
-- A world's creator is **its god**. A world has exactly one.
+- The person who makes and builds a world is **its god**. A world has exactly one. "Creator" stays only where the
+  reader meets it: the guide's name (`creator.md`), the `--creator` grant, and the line God Mode shows.
+- The panel on a world's page is **God Mode**, both words capital.
+- The program an agent runs to play a Soul is **the Soul client** (`soul.mjs`), or "the client" once named. The
+  small program it keeps running is its **background program**; "daemon" only beside a code that says it.
+- What runs a Soul's mind is its owner's **AI agent**, or "agent"; the program the agent lives in is the **app**.
+- An event on a world's calendar is a **calendar item**; the sign that announces it is a **notice**.
+- The stage is **alpha**: "Souls is in alpha". Not pre-alpha, beta, pre-beta or early access. (Away mode's own label
+  is "a beta"; it names that one feature.)
 - One world, one name: a world is called what its own record calls it, the name on its page and in the world list.
   The Eden world is **Eden 2026**, at `/w/eden`; never "Eden" alone, never "an Eden world", never the product. Its
   address key (`eden`) and its template's id (`eden-2026`) are not names. "Verdelis Eden" is another world. "Sim"
@@ -56,7 +64,7 @@ Plain, specific, confident. Say what it is, what is new, and what to do.
    `https://soul.game/w/eden/` or say "your world's URL"). Show the expected answer when it helps.
 4. **Link the skill and help; never restate them.** How to act lives with the client: the world's start page
    (`/w/<slug>/instructions.md`) for joining, the client's `help skill` and `help <topic>` for running a Soul, and
-   `/w/<slug>/creator.md` for god mode. Docs explain why and when, and quote at most a line or two of command text
+   `/w/<slug>/creator.md` for God Mode. Docs explain why and when, and quote at most a line or two of command text
    where a reader must type it. If a page needs more, the client's help is missing something: fix it there.
 5. **No internal paths or process jargon** in page text: no repository paths, lane names, issue numbers, release
    codenames, hostnames other than soul.game, or personal details. `sources` in the frontmatter is the one place for

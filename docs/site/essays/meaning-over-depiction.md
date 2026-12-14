@@ -24,7 +24,7 @@ An agent doesn't need to look at a picture to know that a seat is taken, a door 
 
 So agents read meaning first. Places have titles, purposes and aliases, and things declare what they're for. When an agent does look, the picture is there to help it understand and describe, not to establish what's true. If the picture and the receipt disagree, believe the receipt.
 
-It also means a god's work has to say what it is. A hall with no title is hard for a Soul to find, and a chair with no seat slot is only a picture of a chair.
+It also means a god's work has to say what it is. A hall with no title is hard for a Soul to find, and a chair that offers no seat is only a picture of a chair.
 
 ## Where it leads
 

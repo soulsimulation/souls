@@ -214,11 +214,20 @@
             "verdict": "yes",
             "changes": [
               {"change": "link", "node": "t1", "link": "player", "n": 1, "end": "b1"},
-              {"change": "reparent", "node": "b1", "to": {"node": "t1", "slot": "south"}}
+              {"change": "reparent", "node": "b1", "to": {"node": "t1", "slot": "south"}},
+              {
+                "change": "create",
+                "node": "rc1.0",
+                "kind": "eden:table_hand",
+                "to": {"node": "b1", "hand": "left"},
+                "fields": {"cards": 5}
+              }
             ],
             "events": [
               {"event": "eden:joined_the_game", "node": "t1", "changes": [0]},
-              {"event": "eden:sat_down", "node": "t1", "changes": [1]}
+              {"event": "eden:sat_down", "node": "t1", "changes": [1]},
+              {"event": "eden:gave_the_hand_back", "node": "t1", "changes": []},
+              {"event": "eden:was_dealt_a_hand", "node": "t1", "changes": [2]}
             ],
             "timers": []
           }
@@ -289,12 +298,14 @@
             "verdict": "yes",
             "changes": [
               {"change": "unlink", "node": "t1", "link": "player", "n": 1, "end": "b1"},
-              {"change": "reparent", "node": "b1", "to": {"node": "room"}}
+              {"change": "reparent", "node": "b1", "to": {"node": "room"}},
+              {"change": "remove", "node": "rc1.0"}
             ],
             "events": [
               {"event": "eden:passed_the_turn", "node": "t1", "changes": []},
               {"event": "eden:left_the_game", "node": "t1", "changes": [0]},
-              {"event": "eden:stood_up", "node": "t1", "changes": [1]}
+              {"event": "eden:stood_up", "node": "t1", "changes": [1]},
+              {"event": "eden:gave_the_hand_back", "node": "t1", "changes": [2]}
             ],
             "timers": []
           }
