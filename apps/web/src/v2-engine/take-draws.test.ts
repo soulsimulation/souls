@@ -42,6 +42,15 @@ test('every move draws its drawing, and a move with none draws nothing: the page
   assert.equal(Object.keys(GESTURES).length, Object.values(DRAWS).filter((d) => !d.hold && !d.toss).length);
 });
 
+// #8129: a move the page does not draw is not an action. Every move has a drawing file, but those drawn on a path of
+// their own, which this list names.
+const OWN_PATH: Readonly<Record<string, string>> = { consume: 'held-entry.ts: the held thing to the mouth, from the world\'s consume record' };
+test('every move in content/moves is drawn: a drawing file, or its own path', () => {
+  const undrawn = moves.filter((m) => !DRAWS[m] && !(m in OWN_PATH));
+  assert.deepEqual(undrawn, [], `moves the page does not draw: ${undrawn.join(', ')}`);
+  for (const m of Object.keys(OWN_PATH)) { assert.ok(moves.includes(m), `${m} is a move`); assert.ok(!DRAWS[m], `${m} is drawn on its own path, not by a drawing file`); }
+});
+
 // A drawing made of keys that loops: one hand from rest up to the head and back, over a 2 s move.
 const UP: KeyedDrawing = { us: 2_000_000, loop: true, keys: [
   { at_permille: 0, hands: [null, [60, 20, -600]] },
