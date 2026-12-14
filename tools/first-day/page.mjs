@@ -8,15 +8,17 @@ import { launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 export const VIEWPORT = { width: 1280, height: 800 };
 
 /** A browser and a context. On a release runner (SHIP_GPU=<label>, release.yml's and first-day.yml's hardware GL pick)
- *  its flags are the release checks' own (tools/world-launcher/deploy/ship/browser.mjs), never SwiftShader. */
-export async function openBrowser({ out, headed = false, gpu = 'metal', env = process.env }) {
+ *  its flags are the release checks' own (tools/world-launcher/deploy/ship/browser.mjs), never SwiftShader. `ownSignals`:
+ *  the caller answers SIGINT and SIGTERM and needs the browser while it does (#8225); Playwright's own answer
+ *  closes the browser at once. */
+export async function openBrowser({ out, headed = false, gpu = 'metal', env = process.env, ownSignals = false }) {
   browsersPath();
   const pw = resolvePlaywright();
   if (!pw) throw new Error('no Playwright (install the workspace\'s dependencies: pnpm install --frozen-lockfile)');
   const { args } = env.SHIP_GPU ? launchOptions([], env) : launchArgs({ gpu });
   const video = join(out, 'video'); mkdirSync(video, { recursive: true });
   const opts = { viewport: VIEWPORT, recordVideo: { dir: video, size: VIEWPORT }, locale: 'en-US' };
-  const browser = await pw.chromium.launch({ headless: !headed, args });
+  const browser = await pw.chromium.launch({ headless: !headed, args, ...(ownSignals ? { handleSIGINT: false, handleSIGTERM: false } : {}) });
   const context = await browser.newContext(opts);
   return { context, browser, close: async () => { await context.close(); await browser.close(); } };
 }

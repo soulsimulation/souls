@@ -65,6 +65,11 @@ export function worldSkipped({ world = true, aborted = null, home = null } = {})
 
 /** What a stopped run must still stop: the agent's session and daemon, and the stack (SIGINT, SIGTERM). */
 const CLEANUP = new Set();
+/** Runs each of `ends`, the last added first (#8225): what came later needs what came before it (a Soul is retired while
+ *  its world still runs). A failed one stops none of the others. */
+export async function stopAll(ends) {
+  for (const f of [...ends].reverse()) { try { await f(); } catch { /* next */ } }
+}
 /** #8195: a step of a run's end (retire the walk's Souls, archive the worlds it made) runs once, and every caller (the
  *  run's end, the finally that then closes the browser, a signal) waits for that one run; `onError` answers its failure
  *  once. A step that cleared itself as it began let a second caller return at once, and the finally closed the page
@@ -324,7 +329,7 @@ export async function firstDay(opts) {
       if (world) { worldStack = startStack({ repo, template: opts.template, dir: join(out, 'stack-world'), log, create: true }); worldStack.then((x) => CLEANUP.add(x.stop), () => {}); }
       if (soulPath) { stack = await startStack({ repo, template: opts.template, dir: join(out, 'stack'), log }); CLEANUP.add(stack.stop); worldPage = stack.page; directory = stack.directory; }
     }
-    browser = await openBrowser({ out, headed });
+    browser = await openBrowser({ out, headed, ownSignals: true });
     if (!soulPath) { await walkWorld(); return await finish(); }
     const page = await browser.context.newPage(), con = watchConsole(page);
     const home = target.site ? new URL('/', target.site).href : new URL('/', worldPage).href;
@@ -372,7 +377,7 @@ export async function firstDay(opts) {
 
     // The Watch path, signed out (a site run's own profile is signed in: its signed-out look is a separate fresh browser)
     let outPage = page, outBrowser = null;
-    if (target.site) { outBrowser = await openBrowser({ out: join(out, 'signed-out'), headed }); outPage = await outBrowser.context.newPage(); }
+    if (target.site) { outBrowser = await openBrowser({ out: join(out, 'signed-out'), headed, ownSignals: true }); outPage = await outBrowser.context.newPage(); }
     const outCon = outPage === page ? con : watchConsole(outPage);
     // S1 home page: tLanding, the first frame that differs from the one before
     let s = def('S1'), n = outCon.errors.length, t0 = Date.now();
@@ -676,7 +681,7 @@ export async function firstDay(opts) {
       // its company (#8225), made before it is brought so that every way out retires it
       const friend = company({ page, site: new URL(new URL(worldPage).pathname.replace(/\/?$/, '/'), worldPage).href, folder: mkdtempSync(join(tmpdir(), 'first-day-company-')),
         install: async (...a) => (await import('../client-eval/cut-proof.mjs')).install(...a), log,
-        owner: (run) => asOwner((pg) => run((path, body) => accountPost(pg, path, body, { testPerson: target.site ? null : TEST_PERSON.toLowerCase() }))) });
+        owner: (run) => asOwner((pg) => run((path, body) => accountPost(pg, path, body, { testPerson: target.site ? null : TEST_PERSON }))) });
       companyLeaves = endStep(async () => {
         const left = await friend.leave();
         rep.company = { ...rep.company, left };
@@ -795,7 +800,7 @@ if (isMain(import.meta.url)) {
   if (target.attach && !target.directory) { console.error('first-day: --attach needs --directory <url> (to approve as the local test person)'); process.exit(2); }
   let build = null;
   try { build = (await import('node:child_process')).execFileSync('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { /* not a checkout */ }
-  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { for (const f of CLEANUP) { try { await f(); } catch { /* next */ } } process.exit(130); });
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { await stopAll(CLEANUP); process.exit(130); });
   const rep = await firstDay({ target, out, repo, stamp, build, settleSec: Number(opt('settle', 120)), headed: has('headed'), mode: has('auto') ? 'auto' : 'counted', world: !has('no-world'), soulPath: !has('world-only'), model: opt('model'), judgeModel: opt('judge-model'), explore, template: opt('template', 'worlds/templates/eden-2026.json') });
   console.log(JSON.stringify({ report: join(out, 'report.md'), passed: rep.passed, steps: rep.steps.length, findings: rep.findings.length, aborted: rep.aborted ?? null }));
   process.exit(rep.aborted ? 1 : 0);

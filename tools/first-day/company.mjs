@@ -31,7 +31,7 @@ export function apart(state, soul, name = COMPANY_NAME) {
  *  client home, removed as it leaves; `install(site, folder)` → its client; `owner(run)`: `run(account)` with the test
  *  person's `account(path, body)`, for as long as it runs. */
 export function company({ page, site, folder, install, owner, name = COMPANY_NAME, limits = COMPANY_LIMITS, log = () => {}, state = () => pageState(page), stopClient = stopAgentProcesses, everyMs = 500 }) {
-  let home = null, code = null, leaving = null, bringing = null;
+  let home = null, code = null, stood = false, leaving = null, bringing = null;
   // a run that is stopped while the company comes: nothing more is started for it
   const going = () => { if (leaving) throw new Error('the walk is ending'); };
   const come = async (soul) => {
@@ -45,6 +45,7 @@ export function company({ page, site, folder, install, owner, name = COMPANY_NAM
     const err = await pressApprove(page, code, at); going();
     if (err) return { near: false, why: err };
     if (!await standing(home, limits.stand * 1000)) return { near: false, why: 'its client never stood in the world' };
+    stood = true;
     // to the person's Soul, by its name, else to where the page draws it; asked again when it stops short (the person's
     // Soul may have moved on)
     let d = null, last = null, refused = null;
@@ -52,8 +53,9 @@ export function company({ page, site, folder, install, owner, name = COMPANY_NAM
       going();
       const st = await state();
       d = apart(st, soul, name);
-      if (d != null && d < HEARING_M) return { near: true, metres: Math.round(d * 10) / 10, seconds: Math.round((Date.now() - t0) / 1000) };
-      if (last != null && (mine(st, { name })?.doing === 'walking' || Date.now() - last < limits.resend * 1000)) continue;
+      const walking = mine(st, { name })?.doing === 'walking';
+      if (d != null && d < HEARING_M && !walking) return { near: true, metres: Math.round(d * 10) / 10, seconds: Math.round((Date.now() - t0) / 1000) };
+      if (last != null && (walking || Date.now() - last < limits.resend * 1000)) continue;
       last = Date.now();
       const p = mine(st, soul)?.p;
       let went = soul.name ? await actFollowing(home, `walk:${soul.name}`) : { sent: null, why: 'the person\'s Soul has no name' };
@@ -76,7 +78,13 @@ export function company({ page, site, folder, install, owner, name = COMPANY_NAM
         if (bringing) await Promise.race([bringing, new Promise((r) => { timer = setTimeout(r, 30_000); })]);
         clearTimeout(timer);
         let said = { result: 'pass', note: 'no company was made' };
-        try { if (home) said = await owner((account) => retireSoul(home, account, name, code)); } catch (e) { said = { result: 'fail', note: String(e?.message ?? e).split('\n')[0].slice(0, 200) }; }
+        try { if (home) said = await owner(async (account) => {
+          // a Soul that stood in the world is on its owner's list: an account without it is not its owner's, and "none
+          // left" there would say nothing
+          const listed = stood ? (await account('/v1/account/souls', {})).body?.souls?.some((s) => s.name === name) : true;
+          const r = await retireSoul(home, account, name, code);
+          return listed ? r : { result: 'fail', note: `the account asked did not list ${name}: it may still be in the world` };
+        }); } catch (e) { said = { result: 'fail', note: String(e?.message ?? e).split('\n')[0].slice(0, 200) }; }
         // a client that did not end on its quit, and its home
         try { stopClient(folder); rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { log(`company: its home stays: ${e.message}`); }
         log(`company: left: ${said.result} ${said.note}`);
