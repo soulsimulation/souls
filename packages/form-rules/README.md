@@ -124,7 +124,7 @@ layers of Engine v2's contract T6:
 
 - `changes`, generic changes any viewer can apply without the kinds: `set` (`node`, `field`, its number `n`, `to`,
   and for an amount the signed `by`), `link` / `unlink` (`node`, `link`, `n`, `end`), `reparent` (`node`, `to`),
-  `create` (`node`, `kind`, `to`, and `fields`, by name, when the entry sets the made thing's fields) and `remove` (`node`, with everything it holds). A place `to` is a slot
+  `create` (`node`, `kind`, `to`, and `fields`, by name, when the entry sets the made thing's fields) and `remove` (`node`, with everything it holds; a `remove` of `{"held": <kind>}` is one such change for each thing of that kind in the actor's hands, and none when it holds none, #8219). A place `to` is a slot
   `{node, slot}`, a hand `{node, hand}`, or loose in a node `{node}`.
 - `events`, one per effect the entry declares, in order: its name, the node, and the indexes of its changes. The name
   is `namespace:name`: the declaring kind's namespace before the plain name its entry writes (`poured` in an

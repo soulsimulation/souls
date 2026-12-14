@@ -304,6 +304,17 @@ test('held pictures resolve the exact loaded bowl revision, canonical grip and c
   k.apply([],['entry:bowl']); assert.equal(k.held(entry),null);
 });
 
+test('#8219: the hand a card table deals is drawn in the hand as its own fan, from its grip and its public count', async () => {
+  const {readFileSync} = await import('node:fs');
+  const hand = JSON.parse(readFileSync(new URL('../../../../content/kinds/games/table_hand.json',import.meta.url),'utf8'));
+  const k = new CreatorKinds();
+  k.apply([node('entry:hand','souls:kind',[0,0,0],{defines:'eden:table_hand@aa',entry:bytes(hand)})],[]);
+  const held = k.held({id:'hand',kind:'eden:table_hand@aa',parent:'body',slot:7,pos:[0,0,0],rot:[Q,0,0,0],fields:{28:5}})!;
+  assert.ok(held, 'its own picture, not the page\'s stand-in prop');
+  assert.deepEqual(held.grip,[0,.008,0]); assert.equal(held.state.cards,5);
+  assert.equal(held.def.make.kind,'gen'); assert.doesNotMatch(held.def.ref,/-box@/);
+});
+
 test('#5766: a text face (looks.shape.faces) draws through the sign mesh, and a thing\'s text field goes to its faces, not its state', async () => {
   const { readFileSync } = await import('node:fs');
   const board = JSON.parse(readFileSync(new URL('../../../../content/kinds/hall/board.json', import.meta.url), 'utf8'));

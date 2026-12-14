@@ -317,7 +317,9 @@ export const panel = {
  *  round the table in joining order, and after four cards the one whose card is on top (Dov's, the last) takes the
  *  pile and is the winner. Ama reads the floor (who holds the turn) from her own look; after the last turn she
  *  inspects the table: the phase is over, the pile 4, and the winner link is Dov's. Each Soul looks different, all
- *  on the humanoid body, whose hands hold the cards: three looks and the default. */
+ *  on the humanoid body, whose hands hold the cards: three looks and the default. #8219: sitting in deals each a table
+ *  hand of five cards into its free hand (`holds`): each holds it once seated and between turns, and its leave gives it
+ *  back, so each walks away holding none. */
 const play = ['act', 'play_card:{thing}', '--wait'];
 export const cards = {
   name: 'cards',
@@ -333,6 +335,7 @@ export const cards = {
     { name: 'Dov', away: [3, 6] },
   ],
   holdMs: 2_000,
+  holds: 'eden:table_hand',
   observer: 'Ama',
   turns: [
     { person: 'Ama', words: ['act', 'deal:{thing}', '--wait'], floor: 'you' },

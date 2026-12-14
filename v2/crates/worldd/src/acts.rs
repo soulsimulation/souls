@@ -2383,8 +2383,8 @@ pub const AWAY_TRIES: u32 = 6;
 
 /// #6485: the bound effects of `entry`'s own leave for one of the links `held` (their full types) that passes a link on:
 /// a form whose `who` is one of them, which only takes the actor out (every step a rise, every effect an unlink of
-/// the actor's own or its stand `here`) and passes a link on (`unlink` with `to: {next: <role>}`). `None` when it has
-/// none ([`Acts::away_leaves`]).
+/// the actor's own, its stand `here` or a removal of what it holds of a kind, #8219) and passes a link on (`unlink`
+/// with `to: {next: <role>}`). `None` when it has none ([`Acts::away_leaves`]).
 fn passing_leave(
     entry: &Json,
     kind: &str,
@@ -2411,9 +2411,12 @@ fn passing_leave(
                 .unwrap_or(&[])
                 .iter()
                 .all(|s| s.get("step").and_then(Json::str) == Some("rise"));
-            let only_out = effects
-                .iter()
-                .all(|e| matches!(e, E::Unlink { all: false, .. } | E::Here));
+            let only_out = effects.iter().all(|e| {
+                matches!(
+                    e,
+                    E::Unlink { all: false, .. } | E::Here | E::RemoveHeld { .. }
+                )
+            });
             let passes = effects
                 .iter()
                 .any(|e| matches!(e, E::Unlink { to: Some(_), .. }));
