@@ -59,8 +59,10 @@ test('the launcher serves each world\'s own cover, and a Soul\'s path its card, 
 
   const bot = { headers: { 'user-agent': 'Twitterbot/1.0', accept: '*/*' } };
   const got = {};
-  for (const [slug, name] of [[eden, 'Eden'], [other, 'Willow Hollow']]) {
-    for (const path of [`/w/${slug}/`, `/w/${slug}/soul/s_Avery`]) {
+  // Eden is on the new engine (the launcher's page, as every new world's); the other is an old-engine world whose running
+  // process serves its own front page, so only its Soul path is the launcher's
+  for (const [slug, name, paths] of [[eden, 'Eden', ['/', '/soul/s_Avery']], [other, 'Willow Hollow', ['/soul/s_Avery']]]) {
+    for (const path of paths.map((p) => `/w/${slug}${p}`)) {
       const r = await fetch(`${base}${path}`, bot);
       assert.equal(r.status, 200, path);
       const c = card(await r.text()); got[path] = c;
