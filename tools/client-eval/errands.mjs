@@ -6,6 +6,8 @@
 //
 //   node tools/client-eval/errands.mjs run --seat stand-in [--items a,b] [--port 18795] [--out <dir>]
 //   node tools/client-eval/errands.mjs run --seat sonnet --max-usd 3 [--write <results.json>]   (each seat: its own home, #8238)
+//   node tools/client-eval/errands.mjs run --site https://soul.game|local --names <prefix> --max-usd <n> [--items bench,hello]
+//     the errand walk (#8124): fresh seats that know only the page's pasted line, in a shared Eden (site-walk.mjs)
 //   node tools/client-eval/errands.mjs score <out> [--write <results.json>]
 //   add --engine v2 to run on the new engine (soul-eval.mjs --engine v2: tools/playtest/arena/new-engine/battery.mjs);
 //   `score` reads either engine's run
@@ -254,6 +256,7 @@ export function writeScored(out, file) {
 
 async function main() {
   const { cmd, o } = parseArgs(process.argv.slice(2));
+  if (cmd === 'run' && o.site) { const { siteWalk } = await import('./site-walk.mjs'); await siteWalk(o); return; }
   if (cmd === 'run') { const out = runErrands(o); writeScored(out, typeof o.write === 'string' ? o.write : null); return; }
   if (cmd === 'score') { if (!o._[0]) throw new Error('score <out> [--write <results.json>]'); writeScored(o._[0], typeof o.write === 'string' ? o.write : null); return; }
   process.stderr.write('usage: errands.mjs run --seat stand-in|sonnet|haiku [--engine v2] [--max-usd n] [--items a,b] [--out dir] [--write file] | score <out> [--write file]\n'); process.exitCode = 2;
