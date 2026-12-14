@@ -1136,6 +1136,25 @@ impl<S: Store> Worlds<S> {
         closed: Option<bool>,
         picture: Option<&str>,
     ) -> Result<Json, Refusal> {
+        self.settings_by(world, Some(creator), unlisted, closed, picture)
+    }
+
+    /// The operator's `unlisted` (#8240) on the row of `world`, whoever its creator is: what the site's `set-unlisted`
+    /// sets for a world with no old twin, asked only on the directory's own machine ([`http::operator_settings`]).
+    /// Answers the row as [`Self::settings`] does.
+    pub fn operator_unlisted(&self, world: &str, unlisted: bool) -> Result<Json, Refusal> {
+        self.settings_by(world, None, Some(unlisted), None, None)
+    }
+
+    /// The settings as `by` sets them: its creator, or (`None`) the operator, who may set any row's.
+    fn settings_by(
+        &self,
+        world: &str,
+        by: Option<Id>,
+        unlisted: Option<bool>,
+        closed: Option<bool>,
+        picture: Option<&str>,
+    ) -> Result<Json, Refusal> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let (etag, rows) = read_rows(&inner.dir.store)?;
         let set = |rows: &mut Vec<Json>| -> R<Json> {
@@ -1145,7 +1164,9 @@ impl<S: Store> Worlds<S> {
             else {
                 return refuse("world-missing", world.to_owned());
             };
-            if handoff::ownership(&inner.dir.store, row)?.creator != Some(creator) {
+            if let Some(creator) = by
+                && handoff::ownership(&inner.dir.store, row)?.creator != Some(creator)
+            {
                 return refuse("not-the-creator", world.to_owned());
             }
             for (k, v) in [("unlisted", unlisted), ("closed", closed)] {

@@ -48,6 +48,7 @@
 //   POST /__sim/op/set-read-workers operator only: {slug, readWorkers: 0-4|null} → Stage B read workers from its next boot
 //                                (0 = off; null = the launcher's default: 1 with SIM_READ_WORKER=1, else off)
 //                                at its URL (listing.mjs; bench worlds, dev and test addresses and "… (scratch)" names are unlisted by default)
+//                                (#8240: a world with no old twin: set in its directory row, POST /v1/worlds/operator/settings)
 //   POST /__sim/op/archive-world operator only: {slug, reason?} → stop it, move <data>/worlds/<slug> to <data>/archive/<id>/world,
 //                                unregister it (never deletes; worldops.mjs). restore-world {id} puts it back; list-archive;
 //                                audit {slug?} reads <data>/audit.jsonl
@@ -719,9 +720,29 @@ export async function openLauncher(cfg = {}) {
     log(`${w.slug} is ${unlisted ? 'unlisted' : 'listed'} (${by})`);
     return [200, { ok: true, slug: w.slug, unlisted }];
   }
-  function opSetUnlisted(body) {
-    const w = registry.get(typeof body?.slug === 'string' ? body.slug : '');
-    return w ? setUnlisted(w, body?.unlisted, 'operator') : [404, { ok: false, code: 'not-found', message: 'no world by that slug' }];
+  /** #8240: an old world's flag is its registry row's; a world with no old twin (routeOnlyWorld) has no row here, and
+   *  its flag is its directory row's, set by the directory's operator switch (`POST /v1/worlds/operator/settings`,
+   *  answered only on the directory's own machine, as this launcher asks it), then read back as the owner's is. */
+  async function opSetUnlisted(body) {
+    const slug = typeof body?.slug === 'string' ? body.slug : '';
+    const w = registry.get(slug);
+    if (w) return setUnlisted(w, body?.unlisted, 'operator');
+    const v2 = routeOnlyWorld(slug);
+    if (!v2) return [404, { ok: false, code: 'not-found', message: 'no world by that slug' }];
+    if (typeof body?.unlisted !== 'boolean') return [400, { ok: false, code: 'invalid', message: 'unlisted: true or false' }];
+    let r, d;
+    try {
+      r = await fetch(`${directoryUrl}/v1/worlds/operator/settings`, { method: 'POST', signal: AbortSignal.timeout(3000),
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ world: v2.slug, unlisted: body.unlisted }) });
+      d = await r.json().catch(() => ({}));
+    } catch { return [503, { ok: false, code: 'directory.unreachable', message: 'The world list cannot be changed just now; try again.' }]; }
+    if (r.status !== 200 || typeof d?.world?.name !== 'string')
+      return [r.status === 404 ? 404 : 503, { ok: false, code: r.status === 404 ? 'not-found' : 'directory.unavailable', refused: d?.refused ?? null, message: `the directory did not set it: ${d?.refused ?? r.status}` }];
+    await directory.asking;
+    directory.rows.set(v2.slug, { ...d.world, unlisted: body.unlisted });
+    directory.at = 0; await directoryWorlds();
+    log(`${v2.slug} is ${body.unlisted ? 'unlisted' : 'listed'} (operator, in the directory)`);
+    return [200, { ok: true, slug: v2.slug, unlisted: body.unlisted }];
   }
   async function ownerSetUnlisted(w, body, authorization) {
     const a = await actorOf(w, authorization);

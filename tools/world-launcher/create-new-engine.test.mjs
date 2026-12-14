@@ -44,7 +44,7 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
     writeFileSync(routes, JSON.stringify(table));
   };
 
-  const stub = { asks: [], settings: [], zones: [], rows: new Map(), expired: 0, firstSeen: new Map(), startingLeft: new Map(), fail: [...(opts.fail ?? [])] };
+  const stub = { asks: [], settings: [], zones: [], operator: [], rows: new Map(), expired: 0, firstSeen: new Map(), startingLeft: new Map(), fail: [...(opts.fail ?? [])] };
   const directory = createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const answer = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
@@ -66,6 +66,16 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
       if (!row) return answer(404, { refused: 'world-missing' });
       if (row.creator !== `principal-of-${token.slice(5).split('.')[0]}`) return answer(403, { refused: 'not-the-creator' });
       if (typeof ask.unlisted === 'boolean') row.unlisted = ask.unlisted;
+      return answer(200, { world: row });
+    }
+    if (req.method === 'POST' && req.url === '/v1/worlds/operator/settings') {
+      // #8240: the operator's switch, on the directory's machine alone (http.rs operator_settings), no sign-in
+      const ask = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      stub.operator.push({ ...ask, authorization: req.headers.authorization ?? null });
+      const row = stub.rows.get(ask.world);
+      if (!row) return answer(404, { refused: 'world-missing' });
+      if (typeof ask.unlisted !== 'boolean') return answer(400, { refused: 'unlisted' });
+      row.unlisted = ask.unlisted;
       return answer(200, { world: row });
     }
     if (req.method !== 'POST' || req.url !== '/v1/worlds') return answer(404, { refused: 'not-found' });
@@ -367,4 +377,39 @@ test('#8253: each world the new engine runs is given its registry time zone on i
   assert.equal(made.status, 201, JSON.stringify(made.body));
   assert.deepEqual(stub.asks.map((a) => a.time_zone), ['Europe/Lisbon']);
   assert.equal(stub.zones.length, 1, 'no separate ask for it');
+});
+
+test('#8240: the operator unlists a created world as an old one: off the list and the sitemap, still served, not indexed', async t => {
+  // live (release-look): op.mjs set-unlisted answered not-found, the world being in the directory, not the registry
+  const { base, stub, create } = await fixture(t);
+  const first = await create({ name: 'Release Look', template: 'hello-hamlet' }, 'Bearer dev:ada');
+  const made = await create({ name: 'Release Look', template: 'hello-hamlet', key: first.body.key, slug: first.body.slug }, 'Bearer dev:ada');
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const slug = made.body.slug;
+  const op = async (body) => {
+    const r = await fetch(`${base}/__sim/op/set-unlisted`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json() };
+  };
+  const listed = async () => (await (await fetch(`${base}/__sim/worlds.json`)).json()).worlds.find(w => w.slug === slug);
+  const sitemap = async () => (await (await fetch(`${base}/sitemap.xml`)).text()).includes(`/w/${slug}/`);
+  assert.equal((await listed())?.name, 'Release Look');
+
+  assert.equal((await op({ slug, unlisted: 'yes' })).status, 400, 'unlisted: true or false');
+  assert.deepEqual([(await op({ slug: 'nowhere', unlisted: true })).status, stub.operator.length], [404, 0], 'no such world: the directory is not asked');
+  assert.equal((await fetch(`${base}/__sim/op/set-unlisted`, { method: 'POST', headers: { 'x-forwarded-for': '192.0.2.9' }, body: JSON.stringify({ slug, unlisted: true }) })).status, 403, 'operator only');
+
+  const off = await op({ slug, unlisted: true });
+  assert.deepEqual([off.status, off.body], [200, { ok: true, slug, unlisted: true }]);
+  assert.deepEqual(stub.operator.at(-1), { world: slug, unlisted: true, authorization: null }, 'the directory\'s row is set, asked as the operator, no one\'s sign-in');
+  assert.equal(await listed(), undefined, 'off the list');
+  assert.equal(await sitemap(), false, 'not in the sitemap');
+  const page = await fetch(`${base}/w/${slug}/`, { headers: { accept: 'text/html' } });
+  assert.equal(page.status, 200, 'still served at its address');
+  assert.match(page.headers.get('x-robots-tag') ?? '', /noindex/, 'not indexed');
+  assert.equal((await (await fetch(`${base}/__sim/worlds/${slug}`)).json()).world?.unlisted, true, 'and stays off once the directory is asked again');
+
+  const on = await op({ slug, unlisted: false });
+  assert.deepEqual([on.status, on.body.unlisted], [200, false]);
+  assert.equal((await listed())?.name, 'Release Look', 'back on the list');
+  assert.equal((await fetch(`${base}/w/${slug}/`, { headers: { accept: 'text/html' } })).headers.get('x-robots-tag'), null, 'indexed again');
 });

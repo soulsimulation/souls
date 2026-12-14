@@ -16,6 +16,8 @@
 //! - `POST /v1/worlds/mine`, signed in (#7589): `{"worlds": [...]}`, the rows of the worlds the caller made and still
 //!   holds, unlisted ones too, as the list shows a row; archived ones left out. The site sends it to the directory
 //!   (`front-paths.json`), where the public list (`GET /v1/worlds`) is the launcher's.
+//! - `POST /v1/worlds/operator/settings` with `{"world", "unlisted"}` (#8240), on this machine alone: the operator's
+//!   switch ([`operator_settings`]); never sent here by the site.
 
 use serde_json::{Value, json};
 
@@ -186,6 +188,53 @@ pub fn settings(req: &Request, app: &App) -> Answer {
             )
         }
     }
+}
+
+/// `POST /v1/worlds/operator/settings` with `{"world", "unlisted"}` (#8240): the operator lists or unlists a world by
+/// its row, whoever made it, with no sign-in, the request the site's `set-unlisted` makes for a world with no old twin.
+/// Answered only to a request made on this machine and not through the proxy (`direct`, the operator's test Souls'
+/// rule, [`crate::pairing::operator::route`]); `None` for any other path.
+pub fn operator_settings(
+    app: &App,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    direct: bool,
+) -> Option<crate::pairing::route::Answer> {
+    if path != "/v1/worlds/operator/settings" {
+        return None;
+    }
+    let (status, value, note) = (|| {
+        if !direct {
+            return refuse(403, "operator.direct-only");
+        }
+        if method != "POST" {
+            return refuse(405, "method");
+        }
+        let Some(worlds) = &app.worlds else {
+            return refuse(404, "no-worlds");
+        };
+        let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+        let world = body
+            .get("world")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let Some(unlisted) = body.get("unlisted").and_then(Value::as_bool) else {
+            return refuse(400, "unlisted");
+        };
+        match worlds.operator_unlisted(world, unlisted) {
+            Ok(row) => (200, json!({"world": row}), "operator-settings".into()),
+            Err(e) => {
+                let status = match e.name {
+                    "world-missing" => 404,
+                    "store-unreachable" | "contended" => 503,
+                    _ => 409,
+                };
+                refuse(status, e.name)
+            }
+        }
+    })();
+    Some((status, "application/json", value.to_string(), note))
 }
 
 pub fn route(req: &Request, app: &App) -> Answer {
@@ -547,20 +596,17 @@ pub fn operator(
     path: &str,
     body: &[u8],
     direct: bool,
-) -> Option<(u16, &'static str, String, String)> {
-    if !path.starts_with("/v1/worlds/operator/") {
+) -> Option<crate::pairing::route::Answer> {
+    if path != "/v1/worlds/operator/time-zone" {
         return None;
     }
-    let (status, body, note) = operator_answer(app, method, path, body, direct);
+    let (status, body, note) = operator_answer(app, method, body, direct);
     Some((status, "application/json", body.to_string(), note))
 }
 
-fn operator_answer(app: &App, method: &str, path: &str, body: &[u8], direct: bool) -> Answer {
+fn operator_answer(app: &App, method: &str, body: &[u8], direct: bool) -> Answer {
     if !direct {
         return refuse(403, "operator.direct-only");
-    }
-    if path != "/v1/worlds/operator/time-zone" {
-        return refuse(404, "not-found");
     }
     if method != "POST" {
         return refuse(405, "method");
