@@ -360,8 +360,15 @@ fn i8276_a_walk_sent_as_the_first_is_blocked_is_never_taken_over_by_the_list() {
         );
         run_to(&run, 1_000);
         let (list, walked) = (ended(&first).1, ended(&walk).1);
-        let (at, _) = runs(&run.store);
-        println!("#8276 walk at tick {tick}: list {list:?}, walk {walked:?}, runs {at:?}");
+        let (at, how) = runs(&run.store);
+        println!("#8276 walk at tick {tick}: list {list:?}, walk {walked:?}, runs {at:?} {how:?}");
+        if tick >= BLOCKED_AT {
+            assert_eq!(
+                how,
+                ["souls:walk.blocked"],
+                "the first walk was blocked before the walk at {tick}"
+            );
+        }
         assert_eq!(walked, Ok(()), "the walk sent at tick {tick} is done");
         assert!(list.is_err(), "the list is not done");
         assert_eq!(at, [sofa()], "no other alternative started");
@@ -428,4 +435,79 @@ fn i8276_a_restart_in_the_gap_begins_the_list_again() {
         "from its first again"
     );
     run.stop();
+}
+
+/// The Soul's own act by another door as the first walk ends blocked, at that tick or the next (as the second would
+/// start): a standing order (its follow of the second Soul, taken at once and never open) and an engine act answered
+/// at once (its join of an activity the second Soul proposed). Each ends the list: nothing more of it starts.
+#[test]
+fn i8276_an_order_or_a_join_at_the_blocked_tick_or_the_next_ends_the_list() {
+    for tick in [BLOCKED_AT, BLOCKED_AT + 1] {
+        for door in ["follow", "join"] {
+            let run = lockstep_on(racks(), hemmed_in);
+            let ranks = [("test:sit_first", sofa()), ("test:ring_by_hand", rack())];
+            let first = arrive(&run, 1, listed(1, &ranks, far()));
+            let other = match door {
+                "follow" => {
+                    // An order ends at a world time within its longest: a minute after it is sent.
+                    let bytes = intent_bytes(w1(), 2, "souls:follow", Some(w2()), BTreeMap::new());
+                    let mut i = Intent::read(&bytes).unwrap();
+                    i.expiry = tick * 50_000 + 60_000_000;
+                    arrive(&run, tick, encode(&i.to_value()).unwrap())
+                }
+                _ => {
+                    let kind = (1, Value::Text(name(&fullname(PAIR))));
+                    let proposed = arrive(
+                        &run,
+                        2,
+                        intent_bytes(w2(), 1, "activity:propose", Some(ground()), p(&[kind])),
+                    );
+                    run_to(&run, 10);
+                    let entries = proposed
+                        .try_iter()
+                        .find_map(|f| answers::progress_of(&f).is_none().then(|| answer_in(&f).1))
+                        .expect("an answer")
+                        .expect("proposed");
+                    let act = run.created(&entries, PAIR);
+                    let role = (1, Value::Text(name("test:first")));
+                    arrive(
+                        &run,
+                        tick,
+                        intent_bytes(w1(), 2, "activity:join", Some(act), p(&[role])),
+                    )
+                }
+            };
+            run_to(&run, 1_000);
+            let (list, (at, how)) = (ended(&first).1, runs(&run.store));
+            let answered: Vec<_> = other
+                .try_iter()
+                .filter(|f| answers::progress_of(f).is_none())
+                .map(|f| answer_in(&f).1)
+                .collect();
+            println!(
+                "#8276 {door} at tick {tick}: list {list:?}, {door} {answered:?}, runs {at:?} {how:?}"
+            );
+            assert!(
+                answered
+                    .iter()
+                    .all(|a| !matches!(a, Err(r) if r.starts_with("order-"))),
+                "{door} taken: {answered:?}"
+            );
+            assert!(list.is_err(), "{door} at {tick}: the list is not done");
+            assert_eq!(
+                at,
+                [sofa()],
+                "{door} at {tick}: no other alternative started"
+            );
+            // An order at the blocked tick is taken before the walk ends, and takes the legs from it; any later, the
+            // walk had ended blocked.
+            let first_end = if door == "follow" && tick == BLOCKED_AT {
+                "souls:claim-taken"
+            } else {
+                "souls:walk.blocked"
+            };
+            assert_eq!(how, [first_end], "{door} at {tick}");
+            run.stop();
+        }
+    }
 }

@@ -1880,6 +1880,9 @@ struct Clock {
     /// The acts naming several alternatives among the form acts under way or forming again (#8276), with their intent,
     /// arguments and how far each has got ([`Clock::start_listed`], [`Clock::next_listed`]).
     listed: BTreeMap<Id, (Act, sim::forms::Intent, acts::Args, Listed)>,
+    /// Each body's newest intent taken, and the tick it was taken in, from every door (the recorder's inputs, K12):
+    /// what a list gives way to ([`Clock::later_act`]). Kept only while the world runs: no list outlives a restart.
+    taken: BTreeMap<Id, (Id, i64)>,
     /// The engine's own acts (C2): joint activities, offers, carrying; and those taken since the last tick.
     engine: Option<Engine>,
     engine_acts: Vec<engine::Act>,
@@ -2748,6 +2751,8 @@ enum Rank {
 struct Listed {
     next: usize,
     failed: Vec<(Candidate, Refusal)>,
+    /// The tick the last of them ended blocked in.
+    blocked: i64,
 }
 
 impl Listed {
@@ -2770,7 +2775,8 @@ impl Listed {
             true => String::new(),
             false => format!("; then tried {}", others.join(", ")),
         };
-        // Cut whole clauses only (`; ` apart), so no id or `next:` step is left half said.
+        // Cut whole clauses only (`; ` apart), so no id or `next:` step is left half said; a first clause longer than
+        // the room alone is cut at a word, ending "…".
         let room = replica::intents::DETAIL_MOST.saturating_sub(others.len());
         let mut detail = String::new();
         for clause in first.detail.split("; ") {
@@ -2780,6 +2786,21 @@ impl Listed {
                 clause.len() + 2
             };
             if detail.len() + more > room {
+                if detail.is_empty() {
+                    let end = "…";
+                    let mut cut = 0;
+                    for (at, c) in clause.char_indices() {
+                        if at + c.len_utf8() + end.len() > room {
+                            break;
+                        }
+                        if c == ' ' {
+                            cut = at;
+                        }
+                    }
+                    if cut > 0 {
+                        detail = format!("{}{end}", &clause[..cut]);
+                    }
+                }
                 break;
             }
             if !detail.is_empty() {
@@ -6793,7 +6814,7 @@ impl Clock {
         let mut l = self.listed.remove(&id).map(|(.., l)| l).unwrap_or_default();
         let walked = !l.failed.is_empty();
         // Gone since, or given a later act of its own, the body tries no more of the list: it ends as it would have.
-        if walked && (self.later_act(id, act.body) || !self.body_here(act.body)) {
+        if walked && (self.later_act(id, act.body, l.blocked) || !self.body_here(act.body)) {
             l.next = act.candidates.len();
         }
         while let Some(c) = act.candidates.get(l.next) {
@@ -6847,7 +6868,8 @@ impl Clock {
                 detail: why.clone().unwrap_or_default(),
             },
         ));
-        if l.next < act.candidates.len() && !self.later_act(id, act.body) {
+        l.blocked = self.tick;
+        if l.next < act.candidates.len() && !self.later_act(id, act.body, l.blocked) {
             self.forming.push((id, act.clone(), intent, args.clone()));
             self.listed.insert(id, (act, intent, args, l));
             return true;
@@ -6859,12 +6881,20 @@ impl Clock {
         false
     }
 
-    /// Whether `body` has an act taken after intent `id` that is still open or moving (a walk of its Soul's, a sit, a
-    /// form, an engine act), or a form run: a list of `id` gives way to it (#8276).
-    fn later_act(&self, id: Id, body: Id) -> bool {
-        self.open.iter().any(|(k, o)| *k > id && o.body == body)
-            || self.moving.iter().any(|(k, m)| *k > id && m.body == body)
-            || self.engine_acts.iter().any(|a| a.body == body)
+    /// Whether `body` was given another intent, by any door (a walk, a sit, a form, a standing order, an engine act
+    /// answered at once, even words), after intent `id` and in tick `since` or later, or holds a form run: a list of
+    /// `id` then tries no more (#8276). One taken earlier, while the list's run went on, did not end that run: it goes
+    /// beside it. So a list never takes the legs from a later act, and at worst ends where it ended before #8276.
+    fn later_act(&self, id: Id, body: Id, since: i64) -> bool {
+        let this_tick = self
+            .inputs
+            .iter()
+            .any(|i| matches!(i, Input::Intent { id: k, soul, .. } if *soul == body && *k > id));
+        this_tick
+            || self
+                .taken
+                .get(&body)
+                .is_some_and(|(k, at)| *k > id && *at >= since)
             || self.forms.forms.running(body)
     }
 
@@ -8714,6 +8744,11 @@ impl Clock {
         at[5] = mark();
         remember_orders(&mut self.order_records, &self.effects);
         // 5. The tick's input record, then its part: effects, answers, the bodies that moved, the tick, the state.
+        for i in &self.inputs {
+            if let Input::Intent { id, soul, .. } = i {
+                self.taken.insert(*soul, (*id, self.tick));
+            }
+        }
         let inputs = match std::mem::take(&mut self.inputs) {
             i if i.is_empty() => None,
             i => recorder::record(u64::try_from(n).unwrap_or(0), &i).ok(),
@@ -10517,6 +10552,7 @@ pub fn start<S: Storage + 'static>(
         by_kind: BTreeMap::new(),
         chosen: BTreeMap::new(),
         listed: BTreeMap::new(),
+        taken: BTreeMap::new(),
         engine: engine_parts
             .zip(stated)
             // 0.135 C2: a load is carried as its kind's entry states.
@@ -12059,6 +12095,7 @@ mod tests {
                 (c(2), r("place-taken", "")),
                 (c(3), r(acts::BLOCKED, "y")),
             ],
+            blocked: 0,
         };
         let d = l.refusal().unwrap().detail;
         assert_eq!(
@@ -12076,15 +12113,37 @@ mod tests {
                 (c(1), r(acts::BLOCKED, "a bench; next: go round")),
                 (c(2), r("place-taken", "")),
             ],
+            blocked: 0,
         };
         assert_eq!(
             l.refusal().unwrap().detail,
             "a bench; next: go round; then tried sit 7c:2: place-taken"
         );
+        // One clause longer than the room: cut at a word, saying so.
+        let words = "a eden:bench ".repeat(30);
+        let l = Listed {
+            next: 2,
+            failed: vec![
+                (c(1), r(acts::BLOCKED, &words)),
+                (c(2), r("place-taken", "")),
+            ],
+            blocked: 0,
+        };
+        let d = l.refusal().unwrap().detail;
+        assert!(d.len() <= replica::intents::DETAIL_MOST, "{d}");
+        assert!(d.starts_with("a eden:bench a eden:bench"), "{d}");
+        let said = d
+            .strip_suffix("…; then tried sit 7c:2: place-taken")
+            .expect("cut, then the others");
+        assert!(
+            words.starts_with(said) && words[said.len()..].starts_with(' '),
+            "cut at a word: {d}"
+        );
         // No words of its own: the others alone.
         let l = Listed {
             next: 2,
             failed: vec![(c(1), r(acts::BLOCKED, "")), (c(2), r("place-taken", ""))],
+            blocked: 0,
         };
         assert_eq!(
             l.refusal().unwrap().detail,
