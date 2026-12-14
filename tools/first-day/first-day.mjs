@@ -47,7 +47,7 @@ import { readJsonl } from '../playtest/lib/jsonl.mjs';
 import { SeatRefused, refusedLine } from '../lib/seat-refusal.mjs';
 import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, thingsOnPage, openGod, followSoul } from './page.mjs';
+import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, thingsOnPage, openGod, closeGod, followSoul } from './page.mjs';
 import { checkStep, arrivalChecks, mine, soulClocks, seenDone, placedChecks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { company } from './company.mjs';
@@ -243,9 +243,10 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
       placed = [...new Set([...placed, ...await fresh()])];
       // #8228: on the one that was asked for, when it is among them
       const asked = placedChecks(await thingsOnPage(wp, placed), WORLD_FIRST_KIND).id;
+      await closeGod(wp);
       const on = await cameraOnThings(wp, asked ? [asked] : placed);
       path.placedIds = placed.slice(0, 20); path.placedAt = on?.at?.map((v) => Math.round(v * 10) / 10) ?? null;
-      s.notes = [on?.moved ? `the camera was put on ${asked ? `the ${WORLD_FIRST_KIND.asked}, of` : 'the'} ${placed.length} new thing(s), at ${path.placedAt.join(', ')}` : `the camera could not be put on the new thing(s)${on ? '' : ': no place on the page'}`];
+      s.notes = [on?.looking ? `the camera was put on ${asked ? `the ${WORLD_FIRST_KIND.asked}, of` : 'the'} ${placed.length} new thing(s), at ${path.placedAt.join(', ')}` : `the camera could not be put on the new thing(s)${on ? `, at ${path.placedAt.join(', ')}: the page kept its own shot` : ': no place on the page'}`];
       await sleep(1500);
     }
     s.shots = [await capture(wp, 'W3', 'after')];
