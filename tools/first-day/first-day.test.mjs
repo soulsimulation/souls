@@ -13,7 +13,7 @@ import { stepPassed, findingsOf, confusingOf, markdown, pathsTable, walkOf } fro
 import { targetsOf, PLAYBOOK, farPlace } from './script.mjs';
 import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep } from './first-day.mjs';
 import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
-import { thingIds, cameraOnThings, openGod, GOD_PANEL, GOD_BUTTON } from './page.mjs';
+import { thingIds, cameraOnThings, openGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -482,6 +482,26 @@ test('#8204 openGod: an open God Mode panel is not clicked through; a closed one
   // the page has no God Mode for this person: no button, no panel, so the step's caller fails it
   const none = { locator: () => ({ first() { return this; }, count: async () => 0, isVisible: async () => false, waitFor: async () => { throw new Error('Timeout'); }, click: async () => { throw new Error('Timeout 10ms exceeded.'); } }) };
   assert.deepEqual(await openGod(none, { timeout: 10 }), { button: false, already: false, clicked: false, open: false, error: 'Timeout 10ms exceeded.' });
+});
+
+test('#8206 godCheck: Eden passes with no God Mode for the test person; the maker\'s new world still fails without its panel', async () => {
+  const page = ({ button, open = false }) => {
+    const st = { clicks: 0 };
+    const panel = { first: () => panel, isVisible: async () => open, waitFor: async () => { if (!open) throw new Error('Timeout: not visible'); } };
+    const btn = { first: () => btn, count: async () => (button ? 1 : 0), click: async () => { st.clicks++; throw new Error('Timeout 10ms exceeded.'); } };
+    return { st, locator: (sel) => (sel === GOD_PANEL ? panel : sel === GOD_BUTTON ? btn : assert.fail(`unexpected selector ${sel}`)) };
+  };
+  // Eden: the test person is not one of its gods, so the page offers no God Mode and nothing is clicked
+  const eden = page({ button: false });
+  const e = await godCheck(eden, { want: false, timeout: 10 });
+  assert.deepEqual(e.errors, []);
+  assert.equal(e.button, false);
+  assert.equal(eden.st.clicks, 0);
+  assert.match((await godCheck(page({ button: true }), { want: false, timeout: 10 })).errors[0], /God Mode offered/);
+  // the new world's maker: no God Mode panel fails the step, as before
+  const made = await godCheck(page({ button: false }), { want: true, timeout: 10 });
+  assert.deepEqual(made.errors, ['no God Mode panel (god click: Timeout 10ms exceeded.)']);
+  assert.deepEqual((await godCheck(page({ button: true, open: true }), { want: true, timeout: 10 })).errors, []);
 });
 
 test('#7784: the first-day walk never asks about looks, and its person gives none', () => {
