@@ -947,6 +947,43 @@ fn a_building_with_front_doors_moved_removed_and_placed_equals_the_whole() {
     );
 }
 
+/// #8150: a new building whose front doors open onto the open ground (a creator's cottage) names the ground as an end of
+/// each doorway link. That changes the ground's doorways, not the ground itself: its squares are cut again alone, it is
+/// read on them with the gates, and the town equals a town built whole, in every prepared class.
+#[test]
+fn a_new_building_with_front_doors_cuts_only_its_squares_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (b, _) = *with_front_doors(&t)
+        .iter()
+        .max_by_key(|(_, n)| *n)
+        .expect("the test world has a building with front doors");
+    // Taken away from the open ground's edge, then placed new in its middle, its doorways with it.
+    let mut again = placed_again(&t, b);
+    let p = part_on(&t, b, vec![Change::Remove { node: b }]);
+    apply(&mut t, &p);
+    let Change::Create { pose, .. } = &mut again[0] else {
+        panic!("the building's own create first")
+    };
+    pose.position = Vec3::new(8 * M, pose.position.y, 20 * M);
+    assert!(
+        again
+            .iter()
+            .any(|c| matches!(c, Change::Link { ends, .. } if ends.contains(&t.ground))),
+        "a doorway link ends on the open ground"
+    );
+    let p = part(&t, again);
+    let (whole, why, _) = apply(&mut t, &p);
+    assert!(
+        !whole,
+        "the new building is cut locally, not whole ({why:?})"
+    );
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 300);
+    assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
+}
+
 /// S13b review: a wall whose far edge stops short of a square's edge by less than a larger body's clearance changes the
 /// next square for that body: each class cuts it again with its own reach and equals its own whole build. The wall
 /// stops 1.2 m short (inside a giant's clearance, past a standard body's), and exactly each class's clearance short.
@@ -1549,6 +1586,43 @@ fn two_walls_far_apart_in_one_part_cut_only_their_own_squares_and_equal_the_whol
     let mut w = whole_of(&t);
     let d = differences(&mut t, &mut w, 300);
     assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
+}
+
+/// #8150 on Eden: eight of Eden's buildings with front doors, each taken away and placed again as new with its
+/// doorways onto the open ground (a creator's cottage is placed so). Each placing is cut locally, and the town it
+/// leaves equals a town built whole.
+#[test]
+#[ignore = "needs the exported Eden facts file"]
+fn eden_buildings_with_front_doors_placed_new_equal_the_whole() {
+    let path_of = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/eden-2026.facts.json"
+    );
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap_or(path_of.into()))
+        .expect("run v2/tools/import-eden/export/export.ts first");
+    let mut t = town_of(&text);
+    let doors = with_front_doors(&t);
+    let mut placed = 0;
+    for &(b, _) in doors.iter().step_by((doors.len() / 8).max(1)).take(8) {
+        let again = placed_again(&t, b);
+        let p = part_on(&t, b, vec![Change::Remove { node: b }]);
+        apply(&mut t, &p);
+        // The placing alone is judged: it starts from the town built whole without the building.
+        t = whole_of(&t);
+        let p = part(&t, again);
+        let (whole, why, ms) = apply(&mut t, &p);
+        let b = replica::world_model::show(b);
+        println!("{b} placed new: whole {whole} ({why:?}), rebuilt in {ms:.1} ms");
+        assert!(!whole, "{b} placed new is cut locally ({why:?})");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 300);
+        assert!(
+            d.is_empty(),
+            "{b} placed new: the town equals the whole: {d:?}"
+        );
+        placed += 1;
+    }
+    assert_eq!(placed, 8, "eight buildings with front doors placed new");
 }
 
 #[test]
