@@ -645,20 +645,34 @@ fn wanted(w: Option<&Value>) -> String {
     }
 }
 
-/// What R2's fix for a refusal says to do next, as words: another form, or a hand or walk step.
+/// What R2's fix for a refusal says to do next, as words: another form, with the arguments it needs given (R2's
+/// `takes`, their names), or a hand or walk step by the client's own command for it (`pick_up`, as the client's
+/// `take` step is asked).
 fn next(fix: Option<&Value>) -> Option<String> {
     let fix = fix?;
     if let Some(form) = fix.get("form").and_then(Value::str) {
-        return Some(form.to_owned());
+        let takes: Vec<String> = fix
+            .get("takes")
+            .and_then(Value::arr)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(Value::str)
+            .map(|t| t.replace('_', " "))
+            .collect();
+        return Some(match takes.as_slice() {
+            [] => form.to_owned(),
+            [one] => format!("{form} (give its {one})"),
+            many => format!("{form} (give its {})", many.join(" and ")),
+        });
     }
     let step = fix.get("step").and_then(Value::str)?;
     let of = |k: &str| fix.get(k).map(said);
     Some(match step {
         "put" => "put down what you hold".to_owned(),
         "take" => match (of("thing"), of("kind")) {
-            (Some(t), _) => format!("take {t}"),
-            (None, Some(k)) => format!("take a {}", k.rsplit(':').next().unwrap_or(&k)),
-            _ => "take it".to_owned(),
+            (Some(t), _) => format!("pick_up {t}"),
+            (None, Some(k)) => format!("pick_up a {}", k.rsplit(':').next().unwrap_or(&k)),
+            _ => "pick_up it".to_owned(),
         },
         "walk_to" => format!(
             "walk to {}",
@@ -700,7 +714,22 @@ fn words(
             };
             let field = text("field").replace('_', " ");
             let w = get("wanted");
+            // What the act would make so already holds (R2's `already`, #8183): no act is needed.
+            let already = matches!(get("already"), Some(Value::Bool(true)));
             match get("found") {
+                Some(Value::Bool(found)) if already => format!(
+                    "{it} is already {}{field}; nothing needs doing",
+                    if *found { "" } else { "not " }
+                ),
+                Some(Value::Null) | None if already => {
+                    format!("{whose} {field} is already empty; nothing needs doing")
+                }
+                Some(found) if already => {
+                    format!(
+                        "{whose} {field} is already {}; nothing needs doing",
+                        said(found)
+                    )
+                }
                 // A yes-or-no field reads as what the thing is: "it is covered; it must not be".
                 Some(Value::Bool(found)) => {
                     let is = |b: bool| if b { "" } else { "not " };
@@ -761,7 +790,13 @@ fn words(
             }
         }
     };
-    if let Some(key) = verdict.get("says").and_then(Value::str) {
+    // A state need's words are about its field's value; read through a link that ends nowhere, there is no value to
+    // speak of (a barrel in no place is not waiting for rain), so they are not said.
+    let says = verdict
+        .get("says")
+        .and_then(Value::str)
+        .filter(|_| !(reason == "not_linked" && of_need("need") == Some("state")));
+    if let Some(key) = says {
         let says = entry
             .get("text")
             .and_then(|t| t.get(key))
@@ -858,7 +893,7 @@ mod tests {
         let need = p(r#"{"need": "unlinked", "link": "player", "end": "actor"}"#);
         let verdict = p(
             r#"{"verdict": "no", "reason": "already_linked", "need": 1, "detail": {"link": "player", "count": 1},
-              "fix": {"form": "leave_secondo", "args": {}}}"#,
+              "fix": {"form": "leave_secondo"}}"#,
         );
         let w = words(Some(&need), "already_linked", &verdict, &piano, &none);
         assert_eq!(w, "you are already its player; next: leave_secondo");
@@ -871,6 +906,7 @@ mod tests {
         let w = words(Some(&need), "already_linked", &verdict, &piano, &ada);
         assert_eq!(w, "its secondo place is taken by a2:0");
         // The rain barrel's collect in no place: need 3, `state` `rain` through its `place` link, which ends nowhere.
+        // Its `says` is about the rain's amount, so it is not said: the barrel is not waiting for rain.
         let barrel = p(
             r#"{"text": {"no_rain": "There is no collectable rain now; wait for authoritative rainy weather."}}"#,
         );
@@ -882,16 +918,13 @@ mod tests {
               "fix": null, "says": "no_rain"}"#,
         );
         let w = words(Some(&need), "not_linked", &verdict, &barrel, &none);
-        assert_eq!(
-            w,
-            "it has no place to read its rain from: There is no collectable rain now; wait for authoritative rainy weather."
-        );
+        assert_eq!(w, "it has no place to read its rain from");
         assert!(!raw(&w));
         // The guitar's play_sad while it plays happy: need 2, `state` `music`.
         let need = p(r#"{"need": "state", "field": "music", "is": "silent"}"#);
         let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 2,
               "detail": {"field": "music", "found": "happy", "wanted": {"is": "silent"}},
-              "fix": {"form": "stop", "args": {}}}"#);
+              "fix": {"form": "stop"}}"#);
         let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
         assert_eq!(w, "its music is happy; it must be silent; next: stop");
         // A bass guitar not in hand (`held_by_actor`, an empty detail), and a yes-or-no field.
@@ -901,7 +934,7 @@ mod tests {
         );
         let need = p(r#"{"need": "held_by_actor"}"#);
         let w = words(Some(&need), "not_held", &verdict, &p("{}"), &none);
-        assert_eq!(w, "it is not in your hand; next: take 01:7");
+        assert_eq!(w, "it is not in your hand; next: pick_up 01:7");
         let need = p(r#"{"need": "state", "field": "covered", "is": false}"#);
         let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 1,
               "detail": {"field": "covered", "found": true, "wanted": {"is": false}}}"#);
@@ -918,5 +951,60 @@ mod tests {
             &none,
         );
         assert_eq!(w, "no room: from 01:7, room 3");
+        // What the act would make so already holds (R2's `already`, #8183): said so, with nothing to do.
+        let need = p(r#"{"need": "state", "field": "locked", "is": true}"#);
+        let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 0,
+              "detail": {"field": "locked", "found": false, "wanted": {"is": true}, "already": true}, "fix": null}"#);
+        let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
+        assert_eq!(w, "it is already not locked; nothing needs doing");
+        let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 0,
+              "detail": {"field": "condition", "found": "whole", "wanted": {"is": "torn"}, "already": true}}"#);
+        let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
+        assert_eq!(w, "its condition is already whole; nothing needs doing");
+        let verdict = p(r#"{"verdict": "no", "reason": "field_differs", "need": 0,
+              "detail": {"field": "page", "found": null, "wanted": {"not": null}, "already": true}}"#);
+        let w = words(Some(&need), "field_differs", &verdict, &p("{}"), &none);
+        assert_eq!(w, "its page is already empty; nothing needs doing");
+    }
+
+    /// #8188: a fix that is a form needing arguments names them, from R2's own verdict (its `takes`) on a real case:
+    /// attending a lecture not running is fixed by `begin`, which needs its topic.
+    #[test]
+    fn i8188_a_fix_names_the_arguments_its_form_needs() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let entry = p(include_str!(
+            "../../../../content/kinds/gathering/lecture.json"
+        ));
+        let parent = p(include_str!("../../../../content/kinds/seating/bench.json"));
+        let cases = p(include_str!(
+            "../../../../packages/form-rules/cases/lecture.json"
+        ));
+        let case = cases
+            .get("cases")
+            .and_then(Value::arr)
+            .and_then(|cs| {
+                cs.iter().find(|c| {
+                    c.get("name").and_then(Value::str) == Some("attend_not_running_fixed_by_begin")
+                })
+            })
+            .expect("the case");
+        let name = |e: &Value| e.get("kind").and_then(Value::str).unwrap().to_owned();
+        let kinds = Value::Obj(vec![(name(&entry), entry.clone()), (name(&parent), parent)]);
+        let verdict = decide_parts(
+            Some(&kinds),
+            case.get("act"),
+            case.get("state"),
+            case.get("asker"),
+        );
+        assert_eq!(
+            verdict.get("fix"),
+            case.get("expect").and_then(|e| e.get("fix"))
+        );
+        let form = entry.get("forms").and_then(|f| f.get("attend")).unwrap();
+        let need = form.get("needs").and_then(Value::arr).map(|n| &n[0]);
+        let w = words(need, "field_differs", &verdict, &entry, &|_: &str| {
+            Vec::new()
+        });
+        assert!(w.ends_with("; next: begin (give its topic)"), "{w}");
     }
 }
