@@ -12,8 +12,8 @@ test('judge: done, a stated rule, and each defect', () => {
   assert.equal(judge({ phase: 'running' }).result, 'done');
   assert.deepEqual(judge({ hang: true }).why, 'hang');
   const rule = Object.keys(RULES)[0];
-  assert.equal(judge({ phase: 'refused', code: rule, detail: 'who may: whoever holds it' }).result, 'refused');
-  assert.equal(judge({ phase: 'refused', code: 'made-up-code', detail: 'x' }).why, 'unruled-refusal');
+  assert.equal(judge({ phase: 'refused', code: rule, detail: 'who may: whoever holds it', try: { act: 'take:a-1' } }).result, 'refused');
+  assert.equal(judge({ phase: 'refused', code: 'made-up-code', detail: 'a reason' }).why, 'unruled-refusal');
   assert.equal(judge({ phase: 'refused', code: rule }).why, 'no-usable-reason', 'a code with no detail and no try is not usable');
   assert.equal(judge({ ok: false }).why, 'no-reason');
 });
@@ -40,7 +40,7 @@ test('judge: a rule the client checked on the Soul\'s machine, an act offered to
   assert.match(local.reason, /"field":"level".*fix: dim/);
   assert.equal(judge({ phase: 'refused', code: 'not-permitted', detail: 'who may: nobody: it happens on its own' }).why, 'offered-to-nobody');
   assert.equal(judge({ phase: 'refused', code: 'already_linked', detail: 'Ada (x-4) is already a eden:sleeper of bed' }, undefined, { actor: 'Ada' }).why, 'already-its-own');
-  assert.equal(judge({ phase: 'refused', code: 'already_linked', detail: 'Ada (x-4) is already a eden:sleeper of bed' }, undefined, { actor: 'Bea' }).result, 'refused');
+  assert.equal(judge({ phase: 'refused', code: 'already_linked', detail: 'Ada (x-4) is already a eden:sleeper of bed', try: { act: 'sit:bed-1' } }, undefined, { actor: 'Bea' }).result, 'refused');
   const { heldIds } = await import('./every-act.mjs');
   assert.deepEqual(heldIds('nothing'), []);
   assert.deepEqual(heldIds([{ id: 'a-1', name: 'pie' }, { id: 'b-2' }]), ['a-1', 'b-2']);
@@ -143,4 +143,26 @@ test('#6217: an activity played at a kind is offered to the second Soul, which j
   assert.ok(sent.some((s) => s.join(' ') === 'Wren together offer harvest-together Otto'));
   assert.ok(sent.some((s) => s.join(' ') === 'Otto join act-9 --wait'), 'the join is the command its line gives');
   assert.equal(await offerTogether(seat, other, 'eden:bench', id, { pause: 0 }), null, 'no activity is played at a bench');
+});
+
+test('#8123: a refusal is by a stated rule only when it names a way; today\'s `try` is words or {act}', () => {
+  const refused = (code, detail, t) => judge({ phase: 'refused', code, detail, ...(t ? { try: t } : {}) });
+  // a wait for a ride away, as the client gives it (a string)
+  assert.equal(refused('boarding-frame-away', 'eden-balloon (a-1) is not at its stop; back in 143 s', "plan 'wait 144s' 'act board:a-1'").result, 'refused');
+  assert.match(refused('boarding-frame-away', 'eden-balloon (a-1) is not at its stop; back in 143 s', "plan 'wait 144s' 'act board:a-1'").reason, /try: plan 'wait 144s'/);
+  // a hand rule whose try takes something, against one whose try is another act of the same thing
+  assert.equal(refused('not-permitted', 'who may: whoever holds it', { act: 'take:a-1' }).result, 'refused');
+  assert.equal(refused('not-permitted', 'who may: whoever holds it', { act: 'finish:a-1' }).why, 'hand-try-elsewhere');
+  assert.equal(refused('not_holding_kind', 'a watering can in hand (eden:watering_can)', { act: 'walk:a-1' }).why, 'hand-try-elsewhere');
+  // the name of what is missing, alone, is no reason
+  assert.equal(refused('thing.none-selected', 'bowl', { act: 'take:a-1' }).why, 'no-usable-reason');
+  // a state with no form that sets it; with one (fix), a rule
+  assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'music', found: 'happy', wanted: { is: 'silent' } }, fix: null }] }).why, 'state-no-way');
+  assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'on', found: 0, wanted: { is: true } }, fix: { form: 'switch_on' } }] }).result, 'refused');
+  // out of reach with no place to stand; a body's short id or a raw need with no way
+  assert.equal(refused('out-of-reach', 'souls:press: 1721 mm to logs of fire (a-1), reach 600 mm', { act: 'add_fuel:a-1' }).why, 'reach-no-way');
+  assert.equal(refused('not-permitted', 'who may: its player, a2:0', { act: 'play_primo:a-1' }).why, 'raw-words');
+  // words that are the next step; held by another Soul, now a stated rule
+  assert.equal(refused('resource-held', 'souls:leg-left is held by souls:seated; try again once that ends: a stop, a leave or a rise ends it').result, 'refused');
+  assert.equal(refused('held-by-another', "cup (a-1) is in Bea (b-6)'s hand; next: ask Bea (b-6) to give it", { act: 'sip:a-1' }).result, 'refused');
 });

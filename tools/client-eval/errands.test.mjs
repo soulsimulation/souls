@@ -96,6 +96,7 @@ test('a retry replaces only an errored episode of the same item', (t) => {
   const s = scoreRun(`${join(root, 'a')},${join(root, 'b')}`);
   assert.deepEqual(s.retried, ['library']);
   assert.equal(s.totals.done, 2); assert.equal(s.totals.errored, 0);
+  assert.deepEqual(s.walk.errands.map((e) => e.id), ['sit-down', 'library']);
 });
 
 test('#6639: a new-engine run is scored from its seat folder: commands, bytes read and the ack words', (t) => {
@@ -126,6 +127,10 @@ test('#6639: a new-engine run is scored from its seat folder: commands, bytes re
   assert.equal(a.truthful, true, 'the ack words name the field');
   assert.deepEqual([b.commands, b.bytesRead], [2, 2 * '{"ok":true}'.length], 'only commands since the message, its own polls apart');
   assert.match(render(s), /spent \$0.42 of a \$2 cap/);
+  // #8121: the same run's intents: the live seat sent none, the scripted one said hello and nothing in its log answers it
+  assert.deepEqual([s.walk.intents, s.walk.unanswered, s.walk.askedErrands, s.walk.commands.median], [1, 1, 2, 2]);
+  assert.deepEqual(s.walk.errands.map((e) => [e.id, e.steps]), [['where-am-i', 2], ['say-hello', null]]);
+  assert.match(render(s), /## Intents, first tries and steps[\s\S]*\| sent \| 1 \|/);
   assert.equal(seatSideV2({ commands: [{ at: 1, words: ['ack', 'm', 'Moss is here'] }] }, 0).reportText, 'Moss is here');
 });
 

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldRenderedVisibility } from '../src/WorldRenderedVisibility.ts';
+import { answersNothing } from '../src/WorldVisibilityInstances.ts';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
-import { rng } from '../src/WorldTour.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 
@@ -84,4 +84,83 @@ test('Broadcast makes the same choices with the grid, frame for frame', () => {
   const a = run(true), b = run(false);
   assert.deepEqual(a, b, 'identical shots and poses');
   assert.ok(new Set(a.map(x => String((x as [string])[0]).split(':')[2])).size >= 2, 'the views change');
+});
+
+// #7948: the world bounds (and their grid) are kept from one query to the next and worked out again only where a
+// matrix or a sphere changed; the next query sees every mesh that moved, came or went.
+test('a moved, added or removed mesh is seen by the next query', () => {
+  const root = new THREE.Group(), wall = new THREE.Mesh(new THREE.BoxGeometry(.2, 4, 4), material);
+  wall.position.set(5, 2, 0); root.add(wall);
+  for (let k = 0; k < 200; k++) { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material); m.position.set(-80 + (k % 20) * 8, .5, 40 + Math.floor(k / 20) * 8); root.add(m); }
+  root.updateWorldMatrix(true, true);
+  const v = new WorldRenderedVisibility(); v.prepare([root]);
+  // Rays along +x at z = 0 and z = 30; `drawn` reads the matrices as they are (as the page does after a draw).
+  const reach = (z: number) => v.drawn(() => v.reach([0, 1, z], [12, 1, z]));
+  assert.ok(Math.abs(reach(0) - 4.9) < 1e-6, 'the wall stands across z = 0');
+  assert.equal(reach(30), Infinity, 'nothing across z = 30');
+  wall.position.z = 30; wall.updateMatrixWorld();
+  assert.equal(reach(0), Infinity, 'moved: gone from z = 0');
+  assert.ok(Math.abs(reach(30) - 4.9) < 1e-6, 'moved: met at z = 30, far from where the grid first listed it');
+  wall.scale.set(1, 1, 1); wall.position.x = 3; wall.updateMatrixWorld();
+  assert.ok(Math.abs(reach(30) - 2.9) < 1e-6, 'moved again');
+  const post = new THREE.Mesh(new THREE.BoxGeometry(.4, 3, .4), material); post.position.set(1.5, 1.5, 0); root.add(post); root.updateWorldMatrix(true, true);
+  v.prepare([root]);
+  assert.ok(Math.abs(reach(0) - 1.3) < 1e-6, 'added: the post is met');
+  post.removeFromParent(); v.prepare([root]);
+  assert.equal(reach(0), Infinity, 'removed: the post is no longer met');
+  // A replaced geometry (a new local sphere, the same matrix) is seen too.
+  wall.geometry = new THREE.BoxGeometry(.2, 4, 80); wall.geometry.computeBoundingSphere();
+  assert.ok(Math.abs(reach(0) - 2.9) < 1e-6, 'a longer wall reaches z = 0 again');
+});
+
+test('kept bounds answer as every object does while a few or many meshes move between queries', () => {
+  // A fence: clusters of posts far apart, so its whole sphere is too large for the grid and its instances are not.
+  const town5 = town(5), fence = new THREE.InstancedMesh(new THREE.BoxGeometry(.3, 3, .3), material, 160), q0 = new THREE.Matrix4(), r0 = rng(17);
+  // (each cluster in one 6 m cell)
+  for (let c = 0; c < 10; c++) { const x = 6 * Math.floor(-13 + r0() * 26) + .5, z = 6 * Math.floor(-13 + r0() * 26) + .5; for (let k = 0; k < 16; k++) fence.setMatrixAt(c * 16 + k, q0.makeTranslation(x + (k % 4) * .9, 1.5, z + Math.floor(k / 4) * .9)); }
+  fence.computeBoundingSphere(); town5.add(fence); town5.updateWorldMatrix(true, true);
+  const root = town5, trees = fence, meshes = root.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh) && o.geometry.boundingSphere !== null);
+  // The reference starts from nothing for each ray: every object, bounds worked out afresh.
+  const grid = new WorldRenderedVisibility(), fresh = () => { const v = new WorldRenderedVisibility(); everyObject(v); v.prepare([root]); return v; }; grid.prepare([root]);
+  const r = rng(13), pt = (): [number, number, number] => [-100 + r() * 200, r() * 6, -100 + r() * 200];
+  for (let round = 0; round < 24; round++) {
+    // Rounds alternate: a few meshes moved (kept grid), many moved (grid built again), and none.
+    const moving = round % 3 === 0 ? 3 : round % 3 === 1 ? 120 : 0;
+    for (let k = 0; k < moving; k++) { const m = meshes[Math.floor(r() * meshes.length)]; m.position.set(-90 + r() * 180, m.position.y, -90 + r() * 180); m.updateMatrixWorld(); }
+    // and every other round one cluster of the fence's posts (gridded by its instances' chunks) is moved, or all of it
+    const shifted: number[] = [];
+    if (round % 2) { const q = new THREE.Matrix4(), c = Math.floor(r() * 10), x = 6 * Math.floor(-10 + r() * 20) + .5, z = 6 * Math.floor(-10 + r() * 20) + .5; for (let k = 0; k < 16; k++) { shifted.push(c * 16 + k); trees.setMatrixAt(c * 16 + k, q.makeTranslation(x + (k % 4) * .9, 1.5, z + Math.floor(k / 4) * .9)); } }
+    if (round % 8 === 5) { trees.position.x += 7; trees.updateMatrixWorld(); }
+    const post = new THREE.Matrix4(), at = new THREE.Vector3();
+    for (let k = 0; k < 30; k++) {
+      // a third of the rays are aimed at a post where the fence stands now, half of those at a post just moved
+      if (k % 3 === 0) { trees.getMatrixAt(shifted.length && k % 2 ? shifted[k % shifted.length] : Math.floor(r() * trees.count), post); at.setFromMatrixPosition(post).applyMatrix4(trees.matrixWorld); }
+      const a = pt(), b: [number, number, number] = k % 3 === 0 ? [at.x, 1, at.z] : pt(), pose = { position: a, target: b, fov: 50 };
+      const ask = (v: WorldRenderedVisibility) => v.drawn(() => [v.reach(a, b), v.depths(pose, 16 / 9, [[-.5, 0], [0, 0], [.5, .3]], 60), v.depths(pose, 16 / 9, [[0, -.4]], 200)]);
+      assert.deepEqual(ask(grid), ask(fresh()), `round ${round} ray ${k}`);
+    }
+  }
+});
+
+// #7948: a raycast that does nothing is never visited; any other custom raycast still is, wherever a ray crosses it.
+test('a custom raycast a ray crosses is still met; a silent one is skipped, and seen again once it answers', () => {
+  const root = town(6), silentCalls = { n: 0 };
+  class Proxy extends THREE.Mesh { override raycast() {} }
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(.2, 4, 4), material);
+  // A custom raycast with no stock bounds: it answers for the stock box (so a ray across it is blocked).
+  wall.raycast = function (r, out) { THREE.Mesh.prototype.raycast.call(this, r, out); }; wall.position.set(205, 2, 0);
+  const proxy = new Proxy(new THREE.BoxGeometry(.2, 4, 4), material); proxy.position.set(203, 2, 0);
+  const arrow = new THREE.Mesh(new THREE.BoxGeometry(.2, 4, 4), material); arrow.raycast = () => { silentCalls.n++; }; arrow.position.set(201, 2, 0);
+  root.add(wall, proxy, arrow); root.updateWorldMatrix(true, true);
+  const v = new WorldRenderedVisibility(); v.prepare([root]);
+  const reach = () => v.drawn(() => v.reach([200, 1, 0], [212, 1, 0]));
+  assert.ok(Math.abs(reach() - 4.9) < 1e-6, 'the custom-raycast wall is met');
+  assert.ok(silentCalls.n > 0, 'a raycast with a body is called, even one that adds no hit');
+  for (const f of [Proxy.prototype.raycast, () => {}, function () {}, function named() {}]) assert.equal(answersNothing(f), true, String(f));
+  for (const f of [wall.raycast, arrow.raycast, THREE.Mesh.prototype.raycast, (r: unknown) => {}, async () => {}]) assert.equal(answersNothing(f), false, String(f));
+  // The proxy answers from now on: the next query meets it.
+  proxy.raycast = function (r, out) { THREE.Mesh.prototype.raycast.call(this, r, out); };
+  assert.ok(Math.abs(reach() - 2.9) < 1e-6, 'a silent raycast that answers again is met by the next query');
+  proxy.raycast = () => {};
+  assert.ok(Math.abs(reach() - 4.9) < 1e-6, 'silent again');
 });

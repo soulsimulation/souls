@@ -1,23 +1,21 @@
 // The person's browser: a real Chromium (headed, or headless with the GPU) recording uncut real-speed video, and what
 // the page itself draws from, read for the explicit checks.
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { resolvePlaywright, browsersPath, launchArgs } from '../playtest/lib/platform.mjs';
+import { launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 
 export const VIEWPORT = { width: 1280, height: 800 };
 
-/** A browser and a context. `profile`: an owner's already signed-in profile folder (a persistent context). */
-export async function openBrowser({ out, headed = false, profile = null, gpu = 'metal' }) {
+/** A browser and a context. On a release runner (SHIP_GPU=<label>, release.yml's and first-day.yml's hardware GL pick)
+ *  its flags are the release checks' own (tools/world-launcher/deploy/ship/browser.mjs), never SwiftShader. */
+export async function openBrowser({ out, headed = false, gpu = 'metal', env = process.env }) {
   browsersPath();
   const pw = resolvePlaywright();
   if (!pw) throw new Error('no Playwright (install the workspace\'s dependencies: pnpm install --frozen-lockfile)');
-  const { args } = launchArgs({ gpu });
+  const { args } = env.SHIP_GPU ? launchOptions([], env) : launchArgs({ gpu });
   const video = join(out, 'video'); mkdirSync(video, { recursive: true });
   const opts = { viewport: VIEWPORT, recordVideo: { dir: video, size: VIEWPORT }, locale: 'en-US' };
-  if (profile) {
-    const context = await pw.chromium.launchPersistentContext(profile, { headless: !headed, args, ...opts });
-    return { context, browser: null, close: () => context.close() };
-  }
   const browser = await pw.chromium.launch({ headless: !headed, args });
   const context = await browser.newContext(opts);
   return { context, browser, close: async () => { await context.close(); await browser.close(); } };
@@ -79,6 +77,31 @@ export async function shot(page, file) {
   return file;
 }
 
+/** What on a page shows the signed-in account: the account menu (its avatar, its label, its menu). */
+export const ACCOUNT_SELECTOR = '.account-menu, .account-avatar';
+
+/** Run in the page: the signed-in account's label (the avatar's title), or null signed out; and whether that label is
+ *  also shown outside the account menu. */
+export function accountShown(doc = document) {
+  const avatar = doc.querySelector('summary.account-avatar');
+  if (!avatar) return { label: null, elsewhere: false };
+  const label = (avatar.getAttribute('title') ?? '').trim();
+  if (!label || label === 'Your account') return { label: null, elsewhere: false };
+  const count = (t) => String(t ?? '').split(label).length - 1;
+  const inMenu = [...doc.querySelectorAll('.account-menu')].reduce((n, m) => n + count(m.textContent), 0);
+  return { label, elsewhere: count(doc.body?.textContent) > inMenu };
+}
+
+/** #8027: a still that may be published (the run's artifact). A signed-out page is shot as it is; a signed-in one with
+ *  the account menu masked, and not at all when the account's label shows anywhere else on the page. The judge reads
+ *  the full stills (`shot`); only these leave the job. → the file, or null when none was written. */
+export async function publicShot(page, file) {
+  const a = await page.evaluate(accountShown).catch(() => null);
+  if (!a || a.elsewhere) return null;
+  mkdirSync(dirname(file), { recursive: true });
+  return page.screenshot({ path: file, mask: [page.locator(ACCOUNT_SELECTOR)], maskColor: '#7a7a7a' }).then(() => file, () => null);
+}
+
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Opens `url` in `page` (a new, blank tab) and times the first frame that differs from the one before (#6411
@@ -137,4 +160,35 @@ export function thingIds(page) {
 /** Whether God mode says the creator's agent is connected (its panel no longer shows the gateway). */
 export function godConnected(page) {
   return page.evaluate(() => { const p = document.querySelector('[data-god-panel]'); return !!p && !p.hasAttribute('data-gateway'); }).catch(() => false);
+}
+
+/** #8054: puts the camera on the things `ids` (W3's placed thing), so the still shows it and not a busy scene: their
+ *  middle, from the world's model (the entity layer's `worldPose`, else the shown take), looked at from about 12 m (more
+ *  for a spread batch) along the camera's current heading, as God Mode's own fly-to does (apps/web/src/god-ui/camera.ts).
+ *  It moves only the person's camera. → {at: [x, y, z], span} or null when no thing of `ids` has a place on the page. */
+export function cameraOnThings(page, ids) {
+  return page.evaluate((ids) => {
+    const e = window.__soulsEntity ?? window.__simEntity;
+    const m = e?.layer?.model, frame = (() => { try { return e?.transportFrame?.()?.entities ?? {}; } catch { return {}; } })();
+    const points = [];
+    for (const id of ids) {
+      let p = null;
+      try { const ent = m?.entities?.get?.(id); if (ent) { const w = m.worldPose(ent); if (Number.isFinite(w?.x)) p = [w.x, w.y, w.z]; } } catch { /* not in the model */ }
+      if (!p && Array.isArray(frame[id]?.p)) p = frame[id].p;
+      if (p) points.push(p);
+    }
+    if (!points.length) return null;
+    const lo = [0, 1, 2].map((k) => Math.min(...points.map((p) => p[k]))), hi = [0, 1, 2].map((k) => Math.max(...points.map((p) => p[k])));
+    const at = [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2), span = Math.max(hi[0] - lo[0], hi[2] - lo[2]);
+    const camera = e?.camera, controls = e?.controls;
+    if (!camera || !controls?.target) return { at, span, moved: false };
+    const dir = camera.position.clone().sub(controls.target);
+    if (dir.lengthSq() < 1e-6) dir.set(-0.6, 0.5, 0.7);
+    dir.normalize();
+    if (dir.y < 0.35) { dir.y = 0.35; dir.normalize(); }
+    controls.target.set(at[0], at[1] + 0.5, at[2]);
+    camera.position.copy(controls.target).addScaledVector(dir, Math.max(12, span * 1.6 + 8));
+    camera.lookAt(controls.target); controls.update?.();
+    return { at, span, moved: true };
+  }, ids).catch(() => null);
 }

@@ -234,3 +234,24 @@ test('#6977: a second close of a Soul within three minutes is from another side 
   const turn = Math.abs(Math.atan2(Math.sin(at[1] - at[0]), Math.cos(at[1] - at[0])));
   assert.ok(turn >= Math.PI / 4 - 1e-6, `the second close from another side: ${((turn * 180) / Math.PI).toFixed(0)}°`);
 });
+
+test('#7926: in an upright frame the lens never opens past the one at which the first Soul fills a fifth of the frame; a landscape frame is as before', () => {
+  const share = (fov: number, z: number) => SCALES.body / (2 * z * Math.tan((fov * Math.PI) / 360));
+  // (two Souls 8 m apart, 12 m off: fitting both into a phone's narrow frame opened the lens until each was a tenth of it)
+  const pose = (cut: boolean) => ({ eye: [0, 0.875, 12] as [number, number, number], look: [0, 0.875, 0] as [number, number, number], fov: 45, cut });
+  const run = (aspect: number, scale: 'W' | 'M') => {
+    const m = new Lens(), beat = {}, out = [];
+    for (let t = 0; t <= 10; t += 0.5) out.push(m.apply({ t, pose: pose(t === 0), aspect, beat, kind: 'scene', wide: false, souls: [[0, 0, 0], [8, 0, 0]], cue: false, ask: { scale, move: 'still' } }));
+    return out;
+  };
+  for (const scale of ['W', 'M'] as const) {
+    const up = run(390 / 844, scale), flat = run(16 / 9, scale);
+    // (the lead's depth along the look the lens returns: a medium turns toward the group's middle)
+    const depth = (o: MoveOut) => { const f = [o.look[0] - o.eye[0], o.look[1] - o.eye[1], o.look[2] - o.eye[2]], n = Math.hypot(...f); return ((0 - o.eye[0]) * f[0] + (0.875 - o.eye[1]) * f[1] + (0 - o.eye[2]) * f[2]) / n; };
+    assert.ok(up.every((o) => share(o.fov, depth(o)) >= SCALES.upright - 1e-3), `${scale} upright: ${up.map((o) => share(o.fov, depth(o)).toFixed(3))}`);
+    // the same Lens with the rule left out (a landscape frame never meets it): its answer is the landscape one
+    const old = { ...SCALES }; (SCALES as { upright: number }).upright = 0;
+    try { const ref = run(16 / 9, scale); assert.deepEqual(flat.map((o) => o.fov), ref.map((o) => o.fov), `${scale}: a landscape frame is unchanged`); }
+    finally { Object.assign(SCALES, old); }
+  }
+});

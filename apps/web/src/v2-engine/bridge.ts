@@ -2,7 +2,7 @@
 // (v2/web/src/source/worker.ts: the stream's pointer and parts, played on the replica's WASM in a worker), keeps the
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
-import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
+import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
@@ -34,6 +34,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   look?: string;
   /** The world node's default body family (#5068, field 146): which slot of a default body is which hand. */
   family?: DefaultFamily;
+  /** #8127: its public links, `[type, other end]` (source.ts): an activity's member, a role on a thing. */
+  links?: [string, string][];
   /** A moving node's course (field 80, #3603), its canonical bytes, for the replica's `courseAt`. */
   course?: Uint8Array;
   /** N14: the courses of a ride's seats that move with their cabins (field 88), by slot, for `courseAt`. */
@@ -109,7 +111,7 @@ const WALKING_US = 1_000_000;
 /** What the card and label say for the activity the body is drawn with (takes.ts `activityAt`): first day, 25 Nov, they
  *  said "Seated" for a rider standing in a balloon's basket and "Standing" for a dancer. */
 const DOING = {
-  sit: 'sitting', lie: 'lying down', ride: 'riding', dance: 'dancing', read: 'reading', 'jumping-jacks': 'exercising',
+  sit: 'sitting', lie: 'lying down', ride: 'riding', 'climb-up': 'climbing', 'climb-down': 'climbing down', dance: 'dancing', read: 'reading', 'jumping-jacks': 'exercising',
   pushups: 'exercising', situps: 'exercising', yoga: 'doing yoga', stretch: 'stretching',
 } as const;
 
@@ -165,7 +167,7 @@ export class V2Bridge {
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: Gesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[] }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[] }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -303,9 +305,10 @@ export class V2Bridge {
       if (g?.point) for (let n = this.nodes.get(m.target!), depth = 0; n && depth <= 32; n = this.nodes.get(n.parent ?? ''), depth++) {
         if (n.at !== null && n.at > m.start) { delete g.point; break; }
       }
-      if (g) t.gestures.push(g);
+      if (g) t.gestures.push(this.memberMove(m, t.gestures) ? heldToBeat(g) : g);
     }
-    for (const e of p.runEnds ?? []) { const t = this.tracks.get(e.body); if (t) { cutGestures(t.gestures, e.at, e.run); if (t.seatMoves) cutSeatMoves(t.seatMoves, e.at, e.run); t.consumes = endConsumes(t.consumes, e); } }
+    // #8127: a member's move held to the beat (takes.ts `heldToBeat`) is cut only by a run that ends before its record does
+    for (const e of p.runEnds ?? []) { const t = this.tracks.get(e.body); if (t) { cutGestures(t.gestures.filter((g) => !(g.recorded !== undefined && e.at >= g.recorded)), e.at, e.run); if (t.seatMoves) cutSeatMoves(t.seatMoves, e.at, e.run); t.consumes = endConsumes(t.consumes, e); } }
     for (const h of p.happened ?? []) {
       const word = h.name === undefined ? undefined : WOUND.get(h.name);
       if (word && (this.wound.get(h.node)?.at ?? -Infinity) <= h.at) this.wound.set(h.node, { at: h.at, word });
@@ -431,6 +434,17 @@ export class V2Bridge {
   private toward(target: string | null | undefined): [number, number, number] | null {
     const n = target ? this.nodes.get(target) : undefined, w = target ? this.world(target) : null;
     return w ? [w.p[0] / 1000, w.p[2] / 1000, w.p[1] / 1000 + (n && isBody(n) ? 1400 : 1000)] : null;
+  }
+
+  /** #8127: whether the world started this move on its own beat because the body is a member of something: its run is an
+   *  activity's node (`<hex>.<n>`; a form's run is a plain number), or the body has a role (a kind's own public link) on
+   *  the thing it stands in. Never by the record's start: the world writes a long move's record again at a repeat, off
+   *  the beat, and a page opened midway has only that one. A run once so stays so, its record written again after
+   *  the body left the role included. */
+  private memberMove(m: { body: string; start: number; run?: string }, before: readonly BeatGesture[]): boolean {
+    if (m.run?.includes('.') || (m.run !== undefined && before.some((g) => g.run === m.run && g.onBeat))) return true;
+    const n = this.nodes.get(m.body);
+    return !!n?.parent && !!n.links?.some(([type, thing]) => thing === n.parent && !type.startsWith('souls:'));
   }
 
   /** `t` (world time µs): a node on a course is where its course has it then (K4); without, where it was placed. */

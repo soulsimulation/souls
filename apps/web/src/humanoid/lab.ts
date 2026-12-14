@@ -4,6 +4,7 @@
 //   parity   one body, fixed pose and camera: &preset=casual|punk|woman&src=legacy|kit (screenshot diff)
 //   picker   the Soul-facing look picker (LookPicker) with live preview and icon
 //   sizes    head size / height / build variants of one preset before a 1.75 m mark (&preset=…, &walk=1)
+//   skirts   lower-body garments up close, standing, mid-stride and seated (&looks=[…], &side=1, &t=walk time)
 // window.__lab reports readiness and budgets (draw calls, triangles, textures, programs, kit bytes, keys).
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -12,7 +13,7 @@ import {ThreeResources} from '../../../../mars/viewer/lib/three-resources.ts';
 import {applyHumanFinish} from '../../../../mars/viewer/app/engine-view/content/details/human-presets/finish.ts';
 import {WorldSoulAvatars, soulAvatars} from '../SoulAvatars.ts';
 import {HumanoidKit} from './compose.ts';
-import {describeLook, lookKey, PRESETS, resolveLook, type Look} from './look.ts';
+import {BODIES, describeLook, lookKey, PRESETS, resolveLook, type Look} from './look.ts';
 import {appearanceFromSeed} from './look-seeded.ts';
 import {socialLook} from './legacy.ts';
 import {HumanActorAppearance} from '../../../../mars/viewer/app/engine-view/human-appearance.ts';
@@ -184,11 +185,29 @@ async function sizes() {
   camera.position.set(0, 1.25, 9.6); camera.lookAt(0, 1.0, 0);
   Object.assign(lab, stats(), {dims}); lab.icons = await portraits(entries); renderer.render(scene, camera);
 }
+/** Lower-body garments up close (&looks=[…] JSON, default: slim 1.5 m and heavy 2 m in a midi skirt), each standing,
+ *  mid-stride (&t= walk time) and seated, at about a close Follow's distance (&side=1: from the side). */
+async function skirts() {
+  const looks: Partial<Look>[] = q.get('looks') ? JSON.parse(q.get('looks')!) : [
+    {frame: 'fem', top: 'tank', bottom: 'slacks', legs: 'shorts', skirt: 'midi', height: 1.5, ...BODIES.slim},
+    {frame: 'fem', top: 'tank', bottom: 'slacks', legs: 'shorts', skirt: 'midi', height: 2, ...BODIES.heavy}];
+  const poses = ['stand', 'walk', 'sit'] as const, side = q.get('side') === '1', dx = 0.9, walkT = Number(q.get('t') ?? 0.3);
+  const entries: {id: string; rig: Rig; label: string}[] = [];
+  for (const [i, look] of looks.entries()) for (const [k, pose] of poses.entries()) {
+    const t = await kit.template(look), r = place(t, ((i * poses.length + k) - (looks.length * poses.length - 1) / 2) * dx, 0, side ? -Math.PI / 2 + 0.25 : 0.3, 0.4);
+    if (pose === 'walk') { r.idle.setEffectiveWeight(0); r.walk.setEffectiveWeight(1); r.walk.time = walkT; }
+    if (pose === 'sit') { const c = THREE.AnimationClip.findByName(t.gltf.animations, 'Sitting_Idle_Loop'); if (c) { r.idle.setEffectiveWeight(0); r.mixer.clipAction(c).play().time = 0.5; } }
+    r.mixer.update(0); entries.push({id: `skirt-${i}-${pose}`, rig: r, label: `${pose} ${describeLook(resolveLook(look))}`});
+  }
+  const span = looks.length * poses.length * dx; camera.fov = 22; camera.aspect = W / H; camera.updateProjectionMatrix();
+  camera.position.set(0, 1.0, span / 2 / Math.tan(11 * Math.PI / 180) / (W / H) + 0.6); camera.lookAt(0, 0.95, 0);
+  Object.assign(lab, stats()); renderer.render(scene, camera);
+}
 async function picker() {
   const {mountLookPicker} = await import('./LookPicker.tsx');
   document.body.classList.add('picker'); renderer.domElement.style.display = 'none';
   const initial = q.get('look') ? JSON.parse(q.get('look')!) : appearanceFromSeed(Number(q.get('seed') ?? 11));
   await new Promise<void>(done => mountLookPicker(document.getElementById('picker')!, {kit, initial, onState: (s: Record<string, unknown>) => { Object.assign(lab, s); done(); }}));
 }
-try { await ({grid, presets, parity, picker, showcase, social, sizes} as Record<string, () => Promise<void>>)[mode](); lab.ready = true; }
+try { await ({grid, presets, parity, picker, showcase, social, sizes, skirts} as Record<string, () => Promise<void>>)[mode](); lab.ready = true; }
 catch (e) { lab.error = e instanceof Error ? e.message : String(e); console.error(e); }

@@ -9,6 +9,7 @@ import { anonymousHello } from '../../packages/client/src/hello.ts';
 import { PWA_MANIFEST, pwaHeadTags, pwaManifest, type PwaIcons } from './src/pwa-manifest.ts';
 import { changelogHtml } from './src/changelog-page.ts';
 import { buildDocs } from './src/docs-site.ts';
+import { chatAppDoorOn } from './src/chat-app-door-switch.ts';
 import { createHash } from 'node:crypto';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -295,7 +296,13 @@ function vendorGroups() {
  *  (`looks.shape`) go in one data file beside the bundle (`KIND_LOOKS_URL`, not code: fetched once, the first time the
  *  page draws a world from the stream), which draws each such thing as its shape, in its state; in dev there is none.
  *  `KIND_STATE_URL`: a data file of each kind's state fields by name and number, which the page names a thing's fields by
- *  (world-state.ts), fetched with the looks. `KIND_PLANS` (#5508), and a plan's looks: the places that say it is a plan. */
+ *  (world-state.ts), fetched with the looks. `KIND_PLANS` (#5508), and a plan's looks: the places that say it is a plan.
+ *  `KIND_JOINS` (#7967): how many bodies may join a thing at once, by its links from bodies (Explore's gatherings). */
+/** #7925: an entry's stand points (where a body stands to use the thing): the camera shoots a thing from that side. */
+const stands = (points: Record<string, { role?: unknown }> | undefined) => {
+  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => p?.role === 'stand'));
+  return Object.keys(out).length ? out : null;
+};
 export function kindBounds(): Plugin {
   const dir = fileURLToPath(new URL('../../content/kinds', import.meta.url));
   let build = false;
@@ -305,12 +312,15 @@ export function kindBounds(): Plugin {
     transform(_code, id) {
       if (!id.endsWith('/src/v2-engine/source/kind-bounds.ts')) return null;
       const slots: Record<string, ReturnType<typeof bodySlotsOf>> = {}, plans: Record<string, PlanPlaces> = {};
-      const out: Record<string, number[]> = {}, looks: Record<string, unknown> = {}, state: Record<string, Record<string, unknown[]>> = {};
+      const out: Record<string, number[]> = {}, looks: Record<string, unknown> = {}, state: Record<string, Record<string, unknown[]>> = {}, joins: Record<string, number> = {};
       for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
         if (!f.endsWith('.json')) continue;
-        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; owner?: unknown; roles?: unknown; state?: unknown; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
+        const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
         this.addWatchFile(file);
         if (typeof e.kind !== 'string' || e.owner !== 'thing') continue;
+        // #7967: how many bodies may join the thing at once, by its links from bodies (a party's host and 12 guests)
+        const together = Object.values(e.links ?? {}).reduce((n, l) => n + (l?.from === 'body' && typeof l.most === 'number' ? l.most : 0), 0);
+        if (together > 1) joins[e.kind] = together;
         const places = bodySlotsOf(e);
         if (places.length) slots[e.kind] = places;
         // Roles also belong to physical things (a lectern); only geometry distinguishes them from activities here.
@@ -325,11 +335,11 @@ export function kindBounds(): Plugin {
           const d = typeof f.default === 'boolean' ? Number(f.default) : typeof f.default === 'number' || typeof f.default === 'string' ? f.default : null;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), geometry: { bounds_mm: e.geometry.bounds_mm }, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(stands(e.points) ? { points: stands(e.points) } : {}), geometry: { bounds_mm: e.geometry.bounds_mm }, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
       }
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
-      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_PLANS = ${JSON.stringify(plans)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};`, map: null };
+      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_PLANS = ${JSON.stringify(plans)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};\nexport const KIND_JOINS = ${JSON.stringify(joins)};`, map: null };
     },
   };
 }
@@ -388,7 +398,7 @@ function builtUrl(filename: string, { hostType }: { hostType: 'js' | 'css' | 'ht
 export default defineConfig({
   experimental: { renderBuiltUrl: builtUrl },
   plugins: [snapshotPrefetch(), cdnPreconnect(), pwa(), phasedEntry(), checkChunks(), changelogPage(), docsSite(), react(), remoteInlineConfig(), kindBounds()],
-  define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_CHAT_APP_DOOR__: process.env.SIM_CHAT_APP_DOOR==='1',   // #6424: on once #6242 passes on the real address
+  define: { __BUILD__: JSON.stringify(process.env.BUILD_ID ?? 'dev'), __SIM_ARRIVAL_ENABLED__: process.env.SIM_ARRIVAL_UI_ENABLED==='1', __SIM_CHAT_APP_DOOR__: chatAppDoorOn(process.env),   // #6424: on since #6242 passed; SIM_CHAT_APP_DOOR=0 turns it off
     __SIM_GOATCOUNTER__: JSON.stringify(process.env.SIM_GOATCOUNTER ?? 'simeden'),
     __SIM_ASSETS_CDN_ENABLED__: process.env.SIM_ASSETS_CDN_ENABLED==='1',
     __SIM_V2_REPLICA_SERVED__: !process.env.V2_REPLICA_PKG,   // #4177: the replica is the front door's (replica-served.ts)

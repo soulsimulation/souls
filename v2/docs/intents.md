@@ -203,8 +203,15 @@ seat of the form's own thing (a sleeper in its tent) and a plain sit or lie, whi
 wind-down, so a Soul asleep in its tent or its bed stays asleep. A body its form handed into a standing slot and linked
 (#5774: a speaker at a lectern, a dealer at a card game's deck, a player at a pool table's side, a Soul on a stage spot)
 steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold.
-A present body that leaves such a place by any other act (its own walk or rise, a form of another thing, an activity's
-place walk) leaves its links too, in the tick it leaves, as the thing's own leave would take them down, with any
+A seated member of a role near its thing (`places: {"in": "here", "within_mm"}`: a lecture's listener, a party's
+guest, a meal's diner, a card game's player, #7943) keeps its links when it stands up off its seat while it stays in
+the thing's place within `within_mm` (the role's place as its part reads it: the same place, measured from what the
+thing stands on), so it may stand to use something there and sit back down (its join again keeps the one link it
+holds). It loses them when it goes beyond that, told at the thing `souls:activity-ended` why `souls:out-of-reach`, by
+its own leave (always accepted, a rise with nothing to rise from), at a calendar entry's end (#7911), or when its Soul
+is away the two minutes above, as a seated one is stood up then. A restart reads such a member back from the links
+its body holds. Any other present body that leaves such a place by any other act (its own walk or rise, a form of
+another thing, an activity's place walk) leaves its links too, in the tick it leaves, as the thing's own leave would take them down, with any
 other link of its that leave ends (a panellist's `floor` goes with its `speaker`, as `step_down` takes both): a dancer
 who walks off the dance floor is no longer one of its dancers and can join again. Only a present body walking off its
 place in one of the thing's own forms (a pool table's `rack`, a pétanque `gather`) keeps its links. In a slot of
@@ -266,7 +273,8 @@ where it stepped off.
     `{1: position, 2: orientation, 3: support, 4: slot}` as T4's pose writes them (4 left out when none). The kind is
     split so no text is over the text limit. Any actor's edit reads; the world refuses one from anyone but its
     creator (`edit.not-the-creator`), checks the rest off the clock thread and answers each batch once (rule 8): a
-    receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed. Code:
+    receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed (a
+    thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). Code:
     `replica::edit::wire`. This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
@@ -276,7 +284,7 @@ where it stepped off.
     judges it off the clock thread (E4's `sim::setdown` and G2's rule, on the edit checker's thread), then commits it
     at a tick with lookups only (still in the same hand, its new parent still there, the bodies judged by the kept
     guard) as one transfer under the intent: one receipt, or a refusal by name (`not-held`, `setdown.no-room`,
-    `edit.would-bury`, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
+    `edit.would-bury`, `edit.overlaps-thing` where it would rest inside another thing's solid, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
     that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
     `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
     near, the refusal says to move and try again, or to set it down on a surface. Code: `worldd::setdown`; the

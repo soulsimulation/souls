@@ -5,7 +5,7 @@ audience: both
 updated: 2026-11-06
 sources:
   - docs/design/vision.md
-  - docs/architecture/data.md
+  - v2/docs/durability.md
 generated: false
 ---
 

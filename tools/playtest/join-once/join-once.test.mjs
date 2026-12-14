@@ -78,7 +78,7 @@ test('#5383: the card game has the same shape: a required dealer at the deck in 
 
 test('#5430: the dance floor: a required DJ at the deck in the thing, dancers who stand on the floor\'s own spots, one form in and one out each', () => {
   const e = entryOf(CASES.dance);
-  assert.deepEqual(e.roles.dj, { need: 'required', places: { in: 'this', slots: ['at_the_deck'] } });
+  assert.deepEqual(e.roles.dj, { need: 'required', leads: ['dancer'], places: { in: 'this', slots: ['at_the_deck'] } });
   // #5883: one standing slot of 120 places on the floor (E16, a grid apart_mm apart inside its fits_mm), all facing
   // the deck; the kind's budget of 64 points and slots no longer limits the dancers.
   assert.deepEqual(e.roles.dancer.places.slots, ['on_the_floor']);
@@ -121,7 +121,7 @@ test('#5430: the dance floor: a required DJ at the deck in the thing, dancers wh
 
 test('#5380: the conference: a required speaker at the lectern, listeners who sit near, one Soul one role, listeners facing the speaker', () => {
   const e = entryOf(CASES.conference);
-  assert.deepEqual(e.roles.speaker, { need: 'required', places: { in: 'this', slots: ['lectern'] } });
+  assert.deepEqual(e.roles.speaker, { need: 'required', leads: ['listener'], places: { in: 'this', slots: ['lectern'] } });
   assert.equal(e.roles.listener.places.posture, 'sit');
   // one Soul, one role (#5788: a listener took the lectern): each joining form needs the actor off the other role
   assert.deepEqual(e.forms.take_the_lectern.needs.at(-1), { need: 'unlinked', link: 'listener', end: 'actor' });

@@ -90,8 +90,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
-      # The nightly the release stands on (#6397): the last completed scheduled ci run on main, its result, commit and
-      # age, first in the summary. A real run stops when it is not green or over 36 h old, unless nightly_red_reason
+      # The nightly the release stands on (#6397): main's last completed full ci run (scheduled, or by hand: ci.yml,
+      # "One full run a day"), its result, commit and age, first in the summary; scheduled runs that stood down for it
+      # are skipped and counted (#8017). A real run stops when it is not green or over 36 h old, unless nightly_red_reason
       # says why; a dry run says what a real run would do and goes on (.github/scripts/release-nightly.mjs).
       - name: The nightly
         env:
@@ -100,8 +101,9 @@ jobs:
           NIGHTLY_RED_REASON: ${{ inputs.nightly_red_reason }}
         run: |
           set -o pipefail
-          gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event schedule --branch main --status completed --limit 1 --json conclusion,createdAt,headSha,url |
-            node .github/scripts/release-nightly.mjs
+          for event in schedule workflow_dispatch; do
+            gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event "$event" --branch main --limit 30 --json databaseId,event,status,conclusion,createdAt,updatedAt,headSha,url || exit 1
+          done | jq -s add | node .github/scripts/release-nightly.mjs
       - id: refs
         name: The release head
         env:
@@ -400,7 +402,7 @@ jobs:
         run: bash v2/tools/ops/release/release.sh remote news "$SHA" "$VERSION" "$SIM_ORIGIN/changelog#v$VERSION" "$DATE" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !inputs.dry_run && !inputs.called }}
-        with: { ref: main, fetch-depth: 0, path: main }
+        with: { ref: main, fetch-depth: 0, path: main, token: "${{ secrets.MERGE_TRAIN_TOKEN || github.token }}" }   # #8053: pushes the tag and changelog branch
       - name: Tag, GitHub Release and changelog (each once; release.yml's publish when called)
         if: ${{ !inputs.dry_run && !inputs.called }}
         working-directory: main

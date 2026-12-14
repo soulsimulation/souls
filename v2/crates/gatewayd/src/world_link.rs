@@ -895,9 +895,16 @@ impl Link {
     }
 }
 
-/// Holds the link to the world at `path` for as long as the gateway runs, reconnecting whenever it drops.
+/// Holds the link to the world at `path` for as long as the gateway runs, reconnecting whenever it drops, and answers
+/// kept intents past their deadlines ([`deadlines`]).
 pub async fn run(gw: Arc<Gateway>, path: PathBuf) {
     tokio::spawn(deadlines(gw.clone()));
+    link(gw, path).await;
+}
+
+/// [`run`]'s link alone, with no deadline sweep: for a world whose time is not the wall clock's (a test's clock, which
+/// runs a tick only when asked), where an intent's wall-clock deadline says nothing about the world's.
+pub async fn link(gw: Arc<Gateway>, path: PathBuf) {
     let mut was_up = false;
     loop {
         let Ok(stream) = UnixStream::connect(&path).await else {

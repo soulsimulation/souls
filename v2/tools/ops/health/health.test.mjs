@@ -165,6 +165,51 @@ test('a2: a planted restart loop under the real supervisor shows on the page as 
   } finally { p.close(); dir.close(); }
 });
 
+test('#8105: a world killed for memory three times is held under the real supervisor, a plain start leaves it held, world-start.sh brings it back', async () => {
+  const sup = process.env.SUPERVISOR ?? [join(V2, 'target', 'debug', 'supervisor'), join(V2, 'target', 'release', 'supervisor')].find(existsSync);
+  assert.ok(sup, 'build the supervisor first: cargo build -p supervisor (in v2/)');
+  const root = scratch(), lib = join(root, 'lib'), bin = join(root, 'bin'), calls = join(root, 'systemctl.calls');
+  const env = { ...process.env, WORLDS_ROOT: root, SOULS_LIB: lib, PATH: `${bin}:${process.env.PATH}` };
+  for (const k of Object.keys(env)) if (k.startsWith('DIRECTORY_STORE')) delete env[k];
+  for (const d of [lib, bin]) mkdirSync(d);
+  const script = (path, body) => { writeFileSync(path, `#!/bin/sh\n${body}\n`); chmodSync(path, 0o755); };
+  script(join(lib, 'supervisor'), `exec '${sup}' "$@"`);
+  script(join(bin, 'systemctl'), `echo "$@" >> '${calls}'`);
+  // The build both worlds are pinned to: it only says that it ran.
+  script(join(root, 'worldd'), 'echo served');
+  const hash = execFileSync(sup, ['hash', join(root, 'worldd')], { encoding: 'utf8' }).trim();
+  mkdirSync(join(root, 'builds', hash), { recursive: true });
+  script(join(root, 'builds', hash, 'worldd'), 'echo served');
+  for (const w of [W1, W2]) execFileSync(sup, ['pin', w, hash], { env });
+  // One run of the unit: its ExecStart (76: refused), its ExecStartPost, and its ExecStopPost with the unit's result.
+  const run = (w, result, code, status) => {
+    try { assert.match(execFileSync(sup, ['launch', w], { env, encoding: 'utf8', stdio: 'pipe' }), /served/); } catch (e) {
+      if (e.status !== 76) throw e;
+      execFileSync(sup, ['exited', w], { env: { ...env, SERVICE_RESULT: 'exit-code', EXIT_CODE: 'exited', EXIT_STATUS: '76' } });
+      return 'held';
+    }
+    execFileSync(sup, ['ready', w], { env });
+    execFileSync(sup, ['exited', w], { env: { ...env, SERVICE_RESULT: result, EXIT_CODE: code, EXIT_STATUS: status } });
+    return 'ran';
+  };
+  const health = (w) => readWorlds(root).find((row) => row.world === w);
+  const killed = (w) => run(w, 'oom-kill', 'killed', 'KILL');
+  // Crashes and a release's restarts, beside two kills: always started again.
+  for (let i = 0; i < 4; i++) { assert.equal(run(W2, 'signal', 'dumped', 'SEGV'), 'ran'); assert.equal(run(W2, 'success', 'killed', 'TERM'), 'ran'); }
+  for (let i = 0; i < 2; i++) assert.equal(killed(W2), 'ran');
+  assert.equal(run(W2, 'success', 'killed', 'TERM'), 'ran');
+  for (let i = 0; i < 3; i++) assert.equal(killed(W1), 'ran');
+  for (let i = 0; i < 2; i++) assert.equal(killed(W1), 'held', 'the restart after the third kill, then a reboot\'s or a plain start');
+  assert.equal(health(W1).state, 'held');
+  assert.equal(health(W1).restarts.last_exit, 'held: oom-kill: killed for memory 3 times within 30 min');
+  assert.equal(killed(W2), 'ran', 'no other world is held');
+  const said = execFileSync('bash', [join(V2, 'tools', 'ops', 'world-start.sh'), W1], { env, encoding: 'utf8' });
+  assert.match(said, /was held for memory/);
+  assert.equal(readFileSync(calls, 'utf8'), `start worldd@${W1}\n`);
+  for (let i = 0; i < 3; i++) assert.equal(killed(W1), 'ran', 'its kills count afresh');
+  assert.equal(killed(W1), 'held');
+});
+
 test('a3: over a scripted day the roll-up equals the driver\'s receipts; an unreadable world is skipped, never zero', () => {
   const root = scratch(), day = '2026-11-17', t0 = Date.parse(`${day}T00:00:00Z`);
   let seed = 7;

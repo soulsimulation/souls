@@ -31,6 +31,9 @@
 //!   with the bodies as they stand: a set-down that would bury a body or leave it no way out is refused by the rule's
 //!   name (`edit.would-bury`, `edit.would-cut-off`), naming the Soul, before it commits; it is judged again on the
 //!   commit tick against the bodies as they are then.
+//! - **Through another thing** (#8001): a thing that would rest inside another thing's box is refused
+//!   `edit.overlaps-thing`, naming both, by the rule creator edits use (`crate::edit::safety::overlaps`); on a top it
+//!   touches the top and is set down.
 //!
 //! Not here: digging, hanging on walls, throwing (N14), how long a loose thing lasts (F10), the world-side routing of
 //! a Soul's act to this effect (C2), walking to the spot (the act's walk, N9).
@@ -359,15 +362,16 @@ fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
 }
 
 /// Every footprint in the world the thing could meet: each box of a node, or a node's kind outline where it has no
-/// boxes, in the root's frame. What `skip` names is left out with its subtree, and so is everything in a slot (held,
-/// carried or seated: it moves with what holds it); what `own` names is left out but its children are not.
+/// boxes, in the root's frame. What `skip` names is left out with its subtree, and so is what is carried (in a slot with
+/// no point, a hand's: it moves with its body); a thing seated in a slot that has a point (an assembly's part in its
+/// place, a thing on a shelf) stands there and is met (#8001). What `own` names is left out but its children are not.
 fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>) -> R<Vec<Foot>> {
     let tree = w.tree;
     let mut out = Vec::new();
     let mut stack = vec![tree.root()];
     while let Some(h) = stack.pop() {
         let Some(n) = tree.node(h) else { continue };
-        if skip.contains(&n.id()) || n.slot().is_some() {
+        if skip.contains(&n.id()) || crate::ground::scene::carried(tree, h) {
             continue;
         }
         stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
@@ -1170,7 +1174,11 @@ pub fn judge(
 ) -> R<Vec<Unsafe>> {
     // G2's guard cuts the ground on both sides of the change: never on the clock thread (G3b, #3449).
     crate::commit::off_clock();
-    verdict(safety::check(tree, header, ground, part, bodies))
+    let v = verdict(safety::check(tree, header, ground, part, bodies))?;
+    if let Some(g) = ground {
+        through(tree, header, g, part)?;
+    }
+    Ok(v)
 }
 
 /// [`judge`] in a zone with a town (G2b, #3488): the guard cuts only what the set-down can affect
@@ -1183,7 +1191,22 @@ pub fn judge_on(
     known: &safety::Known,
 ) -> R<Vec<Unsafe>> {
     crate::commit::off_clock();
-    verdict(safety::check_on(tree, header, part, bodies, known))
+    let v = verdict(safety::check_on(tree, header, part, bodies, known))?;
+    through(tree, header, known.ground, part)?;
+    Ok(v)
+}
+
+/// Refused [`safety::OVERLAPS`] where the thing would rest inside another thing's solid (#8001): on a top it touches.
+/// Judged after the bodies the guard judges here, so a Soul the set-down would bury is named first. A set-down makes
+/// no joint, so no pair is set aside as joined.
+fn through(tree: &Tree, header: &Header, ground: Id, part: &Part) -> R<()> {
+    match safety::overlaps(tree, header, ground, part) {
+        Ok(found) => match safety::refused(&found, |_| false) {
+            Some(o) => refuse(safety::OVERLAPS, o.text()),
+            None => Ok(()),
+        },
+        Err(e) => refuse("setdown.unsafe-check", e),
+    }
 }
 
 fn verdict(r: Result<(safety::Guard, Vec<Unsafe>), String>) -> R<Vec<Unsafe>> {

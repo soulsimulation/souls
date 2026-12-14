@@ -335,6 +335,31 @@ test('#5766: a text face (looks.shape.faces) draws through the sign mesh, and a 
   assert.deepEqual(textHeld(), { words: 0, faces: 0 }, 'and of its words');
 });
 
+test('#7934: a posted notice\'s words, its field 30 (the number a node\'s name has), reach both its faces through the stream\'s texts', async () => {
+  const { readFileSync } = await import('node:fs');
+  const notice = JSON.parse(readFileSync(new URL('../../../../content/kinds/calendar/entry.json', import.meta.url), 'utf8'));
+  const d = kindDef('eden:calendar_entry@1220abcdef012345', bytes(notice))!;
+  const faces = (d.def.make as unknown as { args: { faces: { shows: string }[] } }).args.faces;
+  assert.deepEqual(faces.map((f) => f.shows), ['words', 'words'], 'an A-frame: a face on each side, both showing its words');
+  assert.deepEqual(d.texts, { words: 30 });
+  const heard: [string, string, string | null | undefined][] = [];
+  const k = new CreatorKinds(undefined, undefined, (e, f, w) => heard.push([e, f, w]));
+  const layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  const words = 'Party tonight at the Pergola Court pavilion: cake at the party table, music and games.';
+  // as the creator's event command places it: start and end set, the words a text by reference the worker resolved
+  k.apply([root, node('entry:eden:calendar_entry@1220ab', 'souls:kind', [0, 0, 0], { defines: 'eden:calendar_entry@1220ab', entry: bytes(notice) }),
+    node('w.9', 'eden:calendar_entry@1220ab', [1.6, 0, -2.3], { fields: { 28: 1797065100000000, 29: 1797066900000000 }, texts: { 30: words } })], []);
+  k.next(layer, 1);
+  assert.deepEqual(heard.at(-1), [entityId('w.9'), 'words', words]);
+  const { faceShows, showWords, forgetAllText } = await import('../gen-mesh/kits/slide.ts');
+  forgetAllText();
+  const drawn: (string | null)[][] = [[], []];
+  for (const i of [0, 1]) faceShows(entityId('w.9'), 'words', i, { redraw: (s) => drawn[i].push(s ? JSON.stringify(s) : null), dispose: () => {} });
+  showWords(entityId('w.9'), 'words', words);
+  for (const i of [0, 1]) assert.match(drawn[i].at(-1) ?? '', /Pergola Court/, `face ${i} draws the words`);
+  forgetAllText();
+});
+
 test('#7092: a live-placed apple and carry weight in the hand are drawn from the entries the world\'s appearance binds to their revisions', async () => {
   const { readFileSync } = await import('node:fs'), { createHash } = await import('node:crypto');
   const { loadCanonicalAppearance } = await import('./canonical-appearance.ts'), { CarriedParts } = await import('./take-parts.ts');

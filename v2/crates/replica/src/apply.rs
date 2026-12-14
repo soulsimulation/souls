@@ -157,6 +157,12 @@ impl Replica {
         &mut self.tree
     }
 
+    /// souls#7956: drops the pending timers on nodes the zone no longer holds ([`Tree::clear_orphan_timers`]), as a
+    /// world starts: `(timer, node)` each. Not an entry, and the version stays.
+    pub fn clear_orphan_timers(&mut self) -> Vec<(Id, Id)> {
+        self.tree.clear_orphan_timers()
+    }
+
     /// Seals the tree ([`Tree::seal`]): a world serving R5's sync answers from its last seal (R5b, #3164).
     pub fn seal(&mut self) -> R<Sealed> {
         self.tree.seal()

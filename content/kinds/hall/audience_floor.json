@@ -23,7 +23,7 @@
   },
   "geometry": { "bounds_mm": [6400, 200, 9000] },
   "roles": {
-    "speaker": { "need": "required", "places": { "in": "this", "slots": ["on_the_stage"] } },
+    "speaker": { "need": "required", "leads": ["listener"], "places": { "in": "this", "slots": ["on_the_stage"] } },
     "listener": { "need": "optional", "places": { "in": "this", "slots": ["in_the_audience"] } }
   },
   "forms": {

@@ -4,12 +4,11 @@ Engine v2 O13 (#2829). The situations an operator of the new system meets, in th
 each, with what you see, the one command, and the page that says what you then see and how to undo it. Read the
 page before you run its command.
 
-Every command is a script in `v2/tools/ops` that takes only `<world>`, the world's name (`<lineage hex>-<zone scope
-hex>-<zone counter>`, as `supervisor health` lists it). Run it from a checkout of the repository on the machine that
-holds the world, as root, after the install ([install.md](install.md)): it calls the installed programs, reads
-worlds under `/var/lib/souls/worlds`, and prints the exact command that undoes it. There is no shell variable to set
-first. `--help` says what a script does; `SOULS_OPS_DRY=1` in front prints what it would run instead of running it.
-Never run a drill (each page's last section) on a machine that serves worlds.
+The commands in the table are scripts in `v2/tools/ops`. The only value they ask you to fill in is `<world>`,
+the world instance that `supervisor health` lists. Run them from a repository checkout on the machine that
+holds the world, as root, after the install ([install.md](install.md)). The linked pages explain extra inputs
+for procedures such as restoring from a bucket. The planned world-operation wrappers accept `--help` and
+`SOULS_OPS_DRY=1`, which prints the operations without running them. Run drills on a machine that serves no worlds.
 
 | # | Situation | What you see | The command | Page |
 |---|---|---|---|---|
@@ -22,11 +21,12 @@ Never run a drill (each page's last section) on a machine that serves worlds.
 | 7 | Read what a world costs | dollars per world per day, by part, then "unused" and the machine | `bash v2/tools/ops/world-cost.sh <world>` | [read-the-cost.md](read-the-cost.md#read-the-page) |
 | 8 | A machine lost: bring back what is not in the log | accounts sign in, agents reconnect, words read, removals hold, uploads serve; at most five minutes lost, counted | the drill only, so far: `bash v2/tools/ops/backup/o20-drill.sh` on a machine with no worlds | [restore-stores.md](restore-stores.md) |
 | 9 | Move the worlds' bucket to another provider (after Gene's yes) | per setting `count and size match`, then each world `up on the store it moves to` | `bash v2/tools/ops/store-switch.sh plan`, then `bash v2/tools/ops/store-switch.sh apply`; undo: `bash v2/tools/ops/store-switch.sh undo` | [store-switch.md](store-switch.md) |
+| 10 | You are told the watch has stopped | `Souls alert: the watch has stopped`, with the last good run's time | `bash v2/tools/ops/watch/beat.sh status` | [alerts.md](alerts.md#the-beat) |
 
 ## Background, read once
 
-Background, not operator commands: these pages explain how the system works, and their commands are drills and
-the install's, run by the release owner. `node v2/tools/ops/runbook-check.mjs` checks every other page.
+These pages explain the system, drills and installation. `node v2/tools/ops/runbook-check.mjs` checks command
+examples on the other pages against their source files. It reads the documents and source and runs no operations.
 
 - [install.md](install.md): what the install put where, and the owner's steps after it.
 - [log-shipping.md](log-shipping.md): how each world's log reaches the bucket, and its two marks.

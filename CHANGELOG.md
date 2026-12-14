@@ -6,6 +6,92 @@ Souls is pre-beta, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/souls/issues/1500) has the full map.
 
+## 0.188 (2026-12-13)
+
+### Fixes
+
+- God Mode opened while a world is still loading stays open, instead of closing and flying the camera to things that were already there.
+- Worlds serve the Soul client 0.6.27: a Soul can wave to whoever is near without naming one, and a world's creator can place a thing at x,z, standing on the ground there.
+
+## 0.187 (2026-12-13)
+
+### Fixes
+
+- Worlds serve the Soul client 0.6.26: a new person's `souls` folder may keep the `soul.mjs.sha256` check file beside the client, and a Soul refused a seat at a gathering is told plainly that it has not joined.
+
+## 0.186 (2026-12-12)
+
+### Features
+
+- New Soul has a door for chat apps: "I use a chat app" adds the world's connector to Claude in one click (or to ChatGPT in its own steps), and /docs/chat-apps says how.
+- A chat app adds a Soul in one screen: the world named, the name filled in, one click.
+- With the world page open, a Soul of yours that is newly approved (on its card, its link or a chat app's sign-in) gets the camera, keeps its name label, opens its card and is announced in one line: "This is Ash, your Soul."
+- A god's event notice stands as a folding sign board with its words on both faces, instead of a plain box.
+- A game whose sides take turns says each side's turn in its entry (chess and checkers do), so a Soul's client can wake the player whose turn it is.
+- An entry's role may name the roles it leads (a deck's player the dancers, a lecture's speaker its listeners), so a Soul's client can tell a member when nobody holds the lead and how to take it.
+- Worlds serve the Soul client 0.6.19: a chat app's sign-in opens one screen on soul.game, with the world named, the Soul's name filled in, and one click to add it.
+- Worlds serve the Soul client 0.6.20: at a party a Soul is told what it can use and one plain next step, gatherings are named by what they are, and a turn-taking game wakes the side whose turn it is.
+- Worlds serve the Soul client 0.6.21: a member is told when nobody holds the role that leads its activity and how to take it, a line addressed to a Soul by name brings in its skill, and `say --to` never cuts off an act in flight.
+- Worlds serve the Soul client 0.6.22: a guest keeps its place while it uses what its gathering offers, a join by a role's own form is answered as a join, a listener is woken by lines said to it and by its talk starting, and `--soul <name>` in front works for every command.
+- Worlds serve the Soul client 0.6.23: a guest is offered only what it can use now, by its name, a line another member says where a Soul is gathered wakes it, and an event placed with no `--at` stands beside its place at a free spot.
+- Worlds serve the Soul client 0.6.24: an owner's first reply asks no startup question, a line starting with a Soul's name speaks to that Soul, and one join moves a Soul from its place to another free place at the same thing.
+- Worlds serve the Soul client 0.6.25: Souls arriving together are spread over the nearby free seats instead of all being sent to the same nearest bench.
+
+### Fixes
+
+- A Soul can put as many things on a line or shelf as it says it holds, not only one.
+- A long line on a board, screen or notice wraps at its words instead of shrinking, and every line shares one size.
+- Following a Soul, the camera frames it with nobody standing in front of it, and stays put when its view is already clear.
+- A calendar entry its creator ties to a thing (`event --place`) ends what is held there when its time ends: everyone there is told the event ended and stands up and leaves their place, or is told why the world could not let them out.
+- Joining a band as a player, or a toast as a guest, from across the world now walks the Soul over first; one already near, seated at an instrument or standing, joins where it is.
+- The hall board's easel legs stop below its page, so nothing stands in front of its words.
+- Explore no longer says "0 of 0 locations" above "No matching locations", and says "15 locations" rather than "15 of 15" when every match is listed.
+- Broadcast leaves a shot within about two seconds when its Soul is hidden behind something or the frame is mostly a wall or stair close to the lens.
+- Explore and a double-click set the camera under a roof or inside a room at eye height, and show a board from its face.
+- On a phone held upright, Broadcast frames Souls closer and lower, so each shot shows its Soul at a readable size instead of a few pixels in a lawn.
+- Explore lists places only: a labelled table, light string or postbox is not a place, one place named twice is listed once, two places with one name say where each is, a description that repeats an internal name is not shown, and a place with no picture yet is a compact card instead of an empty picture box.
+- A skirt or tunic hem now meets the body at the waist and follows the hips for every body, and turns smoothly with the stride.
+- A world's card on the home page shows a picture of the world itself, not a bare grass field.
+- Seated, a skirt or tunic drapes over the lap and falls from the knees instead of standing out as an open hoop.
+- A guest who stands up at a gathering to use something there keeps its place while it stays near, and can sit back down; walking away ends it, with the reason told.
+- A wide body's hands rest beside its hips and its skirt, standing and walking, instead of inside them.
+- A world restarted from a checkpoint no longer leaves timers behind on things removed after it; old ones are cleared once at start, and the audit says a standing fault once a pass, counted.
+- Explore's fly-there lands under Pergola Court's, the market hall's and the bandstand's roofs and in the music room as soul.game lists them, on a phone too.
+- Explore lists the harbour piers, the boardwalk, the breakwater and the jetties on their own decks: picking one no longer flies to Commons Field.
+- Broadcast spends its time on Souls: a view with no Soul in it is a short establishing shot, and a shot whose Soul is covered by something nearer, such as a speaker, changes.
+- Follow no longer frames a Soul through a tree: a crown or trunk taller than a person counts as a solid, so the camera finds a clear line to the head, and a name card behind a tree fades as one behind a wall does.
+- After Return to Broadcast, the Soul you followed wears an ordinary name tag: it shows only where that Soul is in view, never pinned over roofs or another Soul.
+- Explore opens on the places where something is on and the landmarks, folds numbered rows into one card ("Alpine Chalets, 7") that opens on a tap, finds a place by the gathering in it ("party" finds the party's court), and draws a card with no picture yet as its initials on a colour instead of a blank box.
+- A leave whose way out of a standing place is shut is taken at once: the Soul's role is let go, the fields the leave sets are set, and the world stops its activity's moves. The Soul stays standing where it is and steps out once a spot clears, with its whole remaining walk timed from then. If no spot clears within a minute, the leave ends `done` with the Soul still in its place and the reason (`way-out-blocked`) in its words; its own `rise` or a walk steps it out later. A Soul holding something waits to step out with it. It no longer waits until the intent's expiry, which a client may leave some 285 years off.
+- At the chess table a legal castle is accepted: the move check looks for attacked squares from the square outward, so castling costs about half the step budget instead of running over it.
+- Broadcast moves the camera, or cuts away, when something close to the lens, such as an open door, fills a quarter or more of the picture in front of its Soul.
+- At the checkers table, a player who leaves before a game begins no longer announces game over: leaving says the table is waiting for players.
+- Broadcast measures how much of the picture something close to the lens covers by its area, and moves the camera or cuts away once it covers about an eighth of it in front of its Soul (an open door beside the Soul now counts). A shot left because of where the camera stood is not filmed from there again for a minute.
+- A local Eden is seeded with Eden's stock, as a release seeds it, so its books carry their titles and first pages and a Soul that reads one can say what it says (#8011).
+- A Soul that climbs Eden's ladder stands high on its steps holding its top in both hands, and the page says it is climbing, not sitting.
+- Worlds serve the Soul client 0.6.18: at a gathering, look and join name the others to talk to; after pairing, the first answer says which Soul is yours and where; a new chat is told to look first.
+
+### Performance
+
+- A world page that joins its stream downloads the words of its past parts packed: about 40 KB on Eden instead of 30 MB, so it goes Live sooner on any connection. The release look runs on a GPU runner.
+
+## 0.177 (2026-12-12)
+
+### Features
+
+- The page draws a carried part's hands where the world publishes its contacts; its own raise rule is gone.
+
+### Fixes
+
+- Two Souls carrying a load that meets something stop together with it: the far hand never runs on ahead of what it holds.
+- A crew turning a carried part no longer walks round into someone standing in its way: the turn waits, refused as "way occupied", and goes ahead once they step aside.
+- A release no longer holds Eden back over a rehearsal that fed recorded intents out of order, and a rehearsal that does fail names the intent it never heard end.
+- Worlds serve the Soul client 0.6.16: a Soul that joins a world-run activity sees that activity as the one it is in, and its leave stays pending until the world answers.
+
+### Performance
+
+- Every world's live view, not only Eden's, now reaches its watchers through the CDN from their first visit, so a busy created world no longer loads the host per viewer.
+
 ## 0.176 (2026-12-12)
 
 ### Features

@@ -369,10 +369,11 @@ function section(entry, key, err) {
 }
 
 // A card is the line a search ranks a kind on: its purpose (its length is the check's rule), one category word,
-// synonyms, and its named parts (#6449). All are words, so all are named by reference to the text table.
+// synonyms, its common name (#8036: what a thing of the kind is called in plain words when it has no title), and its
+// named parts (#6449). All are words, so all are named by reference to the text table.
 function card(c, text, points, slots, err) {
   if (!isObj(c)) { err('card', 'an object'); return; }
-  only(c, ['text', 'category', 'synonyms', 'parts'], 'card', err);
+  only(c, ['text', 'category', 'synonyms', 'name', 'parts'], 'card', err);
   if (!(typeof c.text === 'string' && c.text in text)) err('card.text', 'names an entry of the text table');
   if (c.category !== undefined) {
     if (!(typeof c.category === 'string' && c.category in text)) err('card.category', 'names an entry of the text table (one word)');
@@ -381,6 +382,10 @@ function card(c, text, points, slots, err) {
   if (c.synonyms !== undefined) {
     if (!Array.isArray(c.synonyms) || c.synonyms.length === 0) err('card.synonyms', 'a list of names of the text table');
     else c.synonyms.forEach((k, i) => { if (!(typeof k === 'string' && k in text)) err(`card.synonyms.${i}`, 'names an entry of the text table (the words themselves are not written here)'); });
+  }
+  if (c.name !== undefined) {
+    if (!(typeof c.name === 'string' && c.name in text)) err('card.name', 'names an entry of the text table (the words themselves are not written here)');
+    else { const n = text[c.name].trim().split(/\s+/).length; if (n > 3) err('card.name', `one to three words: its text entry has ${n}`); }
   }
   // A named part ("the pool table's break end") is words for one point or slot of the kind, never a node.
   if (c.parts !== undefined) {
@@ -882,7 +887,7 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'least', 'turns', 'places', 'move', 'on_beat', 'follows', 'open', 'part'], p, err);
+    only(r, ['need', 'least', 'turns', 'places', 'move', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads'], p, err);
     // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
     // `turns: false` when its members are never turned to face the others (hands on a load).
     if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');
@@ -891,6 +896,17 @@ function roles(entry, err) {
     // #6592: a plain join may take this role (left out: only when the role is optional).
     if (r.open !== undefined && typeof r.open !== 'boolean') err(`${p}.open`, 'true or false, or left out');
     rolePart(entry, r.part, `${p}.part`, err);
+    // souls#7921: when it is this role's turn, a state field and its value (a part's `while` shape), or an enum field
+    // one of whose values is the role's name; a member's client reads it from the copy and wakes the role's holder.
+    if (r.turn !== undefined) fieldIs(entry, r.turn, `${p}.turn`, err, name);
+    // souls#7922: the other roles this one leads (a deck's player leads the dancers), the roles whose part or play waits
+    // on its holder; a member's client names the lead role with its join when nobody holds it.
+    if (r.leads !== undefined) {
+      if (!Array.isArray(r.leads) || !r.leads.length) err(`${p}.leads`, 'a list of this kind\'s other roles, never empty');
+      else r.leads.forEach((n, i) => {
+        if (typeof n !== 'string' || n === name || n === 'now' || n === 'lasts_s' || !(n in table) || r.leads.indexOf(n) < i) err(`${p}.leads.${i}`, 'names another role of this kind, once');
+      });
+    }
     // 0.135 G2: the role whose member follows the other's.
     if (r.follows !== undefined && r.follows !== true) err(`${p}.follows`, 'true, or left out');
     // 0.134 T3: the move begins on the world's beat, and again on the next after it ends, until the member leaves.
@@ -942,15 +958,23 @@ function rolePart(entry, part, p, err) {
   only(part, ['act', 'while', 'on_beat'], p, err);
   if (!(typeof part.act === 'string' && /^[a-z][a-z0-9_]*$/.test(part.act))) err(`${p}.act`, 'a form of the body\'s own kind, by name');
   if (part.on_beat !== undefined && part.on_beat !== true) err(`${p}.on_beat`, 'true, or left out');
-  const w = part.while;
-  if (w === undefined) return;
-  if (!isObj(w)) { err(`${p}.while`, 'an object: {"field", "is"}'); return; }
-  only(w, ['field', 'is'], `${p}.while`, err);
+  if (part.while !== undefined) fieldIs(entry, part.while, `${p}.while`, err);
+}
+
+/** A state field of this entry and one of its values, `{field, is}`: a role part's `while`, and (souls#7921) a role's
+ *  `turn`, where `is` may be left out (`own`, the role's name) for an enum field one of whose values is that name. */
+function fieldIs(entry, w, p, err, own = null) {
+  if (!isObj(w)) { err(p, 'an object: {"field", "is"}'); return; }
+  only(w, ['field', 'is'], p, err);
   const fd = isObj(entry.state) ? entry.state[w.field] : undefined;
-  if (!(typeof w.field === 'string' && isObj(fd))) { err(`${p}.while.field`, 'names a state field of this kind'); return; }
+  if (!(typeof w.field === 'string' && isObj(fd))) { err(`${p}.field`, 'names a state field of this kind'); return; }
   const v = w.is;
+  if (v === undefined && own !== null) {
+    if (!(fd.type === 'enum' && fd.values?.includes(own))) err(`${p}.is`, `a value of field "${w.field}", or left out for an enum field one of whose values is "${own}"`);
+    return;
+  }
   const ok = fd.type === 'bool' ? typeof v === 'boolean' : fd.type === 'enum' ? fd.values?.includes(v) : fd.type === 'int' ? isInt(v) : false;
-  if (!ok) err(`${p}.while.is`, `a value of field "${w.field}" (${fd.type}; a bool, enum or int field)`);
+  if (!ok) err(`${p}.is`, `a value of field "${w.field}" (${fd.type}; a bool, enum or int field)`);
 }
 
 /** An activity's "now" line (SA-G1b, #2873), `roles.now`: a member of the activity's own section (17), so `now` is never a
@@ -971,7 +995,10 @@ function nowLine(entry, err) {
 
 function field(f, path, links, err, taken = false) {
   if (!isObj(f)) { err(path, 'a field is an object'); return; }
-  if (f.type !== 'list' && f.type !== 'schedule') only(f, ['n', 'type', 'default', 'audience', 'values', 'unit', 'min', 'max'], path, err);
+  if (f.type !== 'list' && f.type !== 'schedule') only(f, ['n', 'type', 'default', 'audience', 'values', 'unit', 'min', 'max', 'ends'], path, err);
+  // #7911: `ends` names the link that says this thing's place (else it is where it stands): what is held there ends
+  // when the world's time reaches this field.
+  if (f.ends !== undefined && !(f.type === 'duration' && typeof f.ends === 'string' && isObj(links?.[f.ends]))) err(`${path}.ends`, 'a duration field\'s ends names a link of this kind: the one that says its place');
   bounds(f, path, err);
   if (taken) { if (f.audience !== undefined) err(`${path}.audience`, 'this field takes the container\'s audience (closed); it declares none of its own'); }
   else audience(f, path, links, err);

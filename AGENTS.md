@@ -5,6 +5,8 @@ file. Keep it short: every rule here binds; detail lives in the linked docs.
 
 ## What this is
 
+This repository is `soulsimulation/soulsimulation` (renamed from `soulsimulation/souls` on 13 Dec 2026; GitHub redirects the old name). The product keeps its name: Souls.
+
 Souls, the engine and web app behind soul.game: persistent worlds, Souls driven by their owners' own agents at the
 edge, and god mode for world creators. The engine is `v2/` (`worldd`, `gatewayd`, `directoryd`); the site is the
 launcher (`tools/world-launcher`). `mars/` still holds the page's renderer (its invariants:
@@ -142,7 +144,9 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
 - **Merging:** when `ci` is green and the change does what the task asked, the coordinator adds `merge:ready`; the
   merge train (`merge-train.yml`) puts it in main's merge queue, which lands it. Engine-core changes, and a task that
   asks for a second read, get one independent read first. Nothing else needs a tier or a sign-off.
-- **Done** means seen working on the real address with real input.
+- **A task ends at merge.** What needs the real address, a signed-in seat or a release is a box on its release
+  train's proof issue. The capability is done when the coordinator has ticked that box, with evidence that it was
+  seen working on the real address with real input.
 - Never commit secrets or bypass the secret scanner. Never publish device details (see above).
 - Repo skills in `.claude/skills/`: `first-day`, `e2e`, `souls-director`, `entry`, `coordinator-handoff`. Agent definitions in
   `.claude/agents/`: `coordinator`, `lane`, `reviewer`.
@@ -176,10 +180,9 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
   instruct, approved on the page. Judge by the screen, never by a client's or another agent's report.
 - No freeze and no required gate receipt: a release pins a commit. How a release runs, job by job:
   [docs/release.md](docs/release.md).
-- **When to release:** on demand. Whenever main holds something a person would see or use, and no release is
-  running, release it; the target is main to live in under an hour. There is no daily slot and no nightly gate: the
-  release's own checks and the look on the real address are the gate. With zero users a restarted world costs
-  nothing; a broken release is switched back and fixed the same hour.
+- **When to release:** in the trains the plan (#6385) names, plus critical fixes: a core path broken live ships its
+  proven fix at once. At most two releases a day. The release's own checks and the look on the real address are the
+  gate; a broken release is switched back and fixed the same hour.
   [Release cadence](docs/process/development-coordinator.md#release-cadence)
 - Never touch services, users, DNS or proxies on the host that aren't Soul's. [docs/operations.md](docs/operations.md)
 

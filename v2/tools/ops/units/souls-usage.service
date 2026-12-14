@@ -1,0 +1,23 @@
+# The day's usage counts (#8161, REC6 #5784): first the v2 roll-up of yesterday's receipts (usage.mjs rollup, into
+# $DATA/usage.sqlite), then the counts file from it, the old engine's roll-up (written hourly by the launcher, if this
+# machine has one) and the directory's pairings: $DATA/usage-counts/<UTC day>.json. Counts only, kept here; nothing is
+# sent anywhere. souls-usage.timer starts it once a day. Docs: docs/operations/usage-counts.md.
+[Unit]
+Description=Souls daily usage roll-up and counts (#8161)
+
+[Service]
+Type=oneshot
+User=souls
+Group=souls
+Slice=souls.slice
+ExecStart=/usr/bin/env node /usr/local/lib/souls/ops/health/usage.mjs rollup --root /var/lib/souls/worlds --store /var/lib/souls/usage.sqlite
+ExecStart=/usr/bin/env node /usr/local/lib/souls/ops/health/usage-counts.mjs --out /var/lib/souls --v2-store /var/lib/souls/usage.sqlite --launcher-store /srv/sim-worlds-data/production/usage.sqlite --directory /var/lib/souls/directory/accounts.sqlite
+TimeoutStartSec=15min
+MemoryMax=512M
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# It writes only usage.sqlite and usage-counts/ under the data folder; every other source it opens read-only.
+ReadWritePaths=/var/lib/souls

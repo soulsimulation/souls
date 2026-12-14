@@ -192,7 +192,14 @@ export const aimHeight = (s: Pick<Subject, 'height' | 'aim'>) => s.aim ?? 0.62 *
 /** One Soul with a thing in use is framed for the Soul: the thing (a bench) counts for this much of the width at most
  *  (C12: a Soul on a bench was filmed from 24 to 37 m in an upright frame, a twentieth of its height). */
 const SOLO_WIDE = 0.7;
-const sizeOf = (s: Subject, aspect: number) => Math.max(s.height, (2 * (s.kind === 'soul' ? Math.min(s.radius, SOLO_WIDE) : s.radius)) / Math.max(0.4, aspect) + 0.6);
+/** #7926: in an upright frame (a phone held upright) the width a subject spans is framed only up to `span` times its
+ *  height: a group spread across the ground is not fitted whole into the narrow frame (that left a phone's Souls a
+ *  twelfth of its height in a lawn), and its eye heights keep to the lower `heights` of the band: closer and lower. */
+export const UPRIGHT_FRAME = { span: 1.6, heights: 2 };
+const sizeOf = (s: Subject, aspect: number) => {
+  const wide = (2 * (s.kind === 'soul' ? Math.min(s.radius, SOLO_WIDE) : s.radius)) / Math.max(0.4, aspect) + 0.6;
+  return Math.max(s.height, aspect < 1 ? Math.min(wide, UPRIGHT_FRAME.span * s.height) : wide);
+};
 /** In an upright frame the subject takes this much more of the part that shows (C12: under a phone's Soul card the
  *  part that shows is short, and a lead stood 10 to 15 m off). */
 const UPRIGHT = 1.25;
@@ -237,7 +244,7 @@ export function candidates(s: Subject, fov: number, aspect: number, ctx: Scene =
   const dists = (ride ? RIDE.fills : s.rider ? RIDER_FILLS : FILLS).map((f) => Math.max(2.4, ride ? s.shell + 2 * ROOM : 0, distanceFor(s, pref.fill * f * (aspect < 1 && !ride ? UPRIGHT : 1), fov, aspect)));
   // (and a rider sat in an open car is looked at over the car's side: from `rider.down` above it, and a little more)
   const into = s.rider?.down ? [s.rider.down, s.rider.down + INTO] : null;
-  const heights = (d: number) => into ? into.map((a) => aim + Math.tan(a) * d) : ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : HEIGHTS.map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
+  const heights = (d: number) => into ? into.map((a) => aim + Math.tan(a) * d) : ride ? RIDE.downs.map((a) => aim + Math.max(MIN_RISE, Math.tan(a)) * d) : (aspect < 1 ? HEIGHTS.slice(0, UPRIGHT_FRAME.heights) : HEIGHTS).map((h) => Math.min(Math.max(h, aim + MIN_RISE * d), BAND.high, aim + Math.tan(BAND.down) * d)).filter((h, i, a) => h >= BAND.low && a.indexOf(h) === i);
   for (let i = 0; i < BEARINGS; i++) {
     const az = wrap((i * 2 * Math.PI) / BEARINGS);
     for (const dist of dists) for (const height of heights(dist)) {
@@ -315,6 +322,8 @@ export type Verdict = {
   quality: number;
   /** How well it sees the subject now (0 hidden … 1 head and body). */
   now: number;
+  /** #7906: another body stands between the camera and the subject now (`inFront`). */
+  blocked: boolean;
   /** Seconds until it first fails along the forecast (NEVER when it does not). */
   lasts: number;
   /** Seconds until it first sees the subject again when it does not now (Infinity: not in the forecast). */
@@ -344,6 +353,23 @@ export const BEAT = 8;
 /** Whether the subject is walking up to a destination the world named: near, and ahead of it. */
 export const arriving = (s: Subject) => !!s.goal && s.moving && s.goalDist <= GOAL.near && s.goalDist > 0.8 && Math.abs(wrap(Math.atan2(s.goal[2] - s.centre[2], s.goal[0] - s.centre[0]) - s.front)) <= GOAL.cone;
 
+/** #7906: another body as the camera takes it: a standing column this wide (radius) and tall, metres. */
+export const BODY = { radius: 0.3, height: 1.8 };
+/** Whether another body (`Subject.others`) stands in the line from the eye (ex, ey, ez) to a point of the subject
+ *  (tx, ty, tz): nearer the eye than that point, its column within `BODY.radius` of the line across the ground, and
+ *  the line no higher than the column's top where it passes. */
+export function inFront(s: Pick<Subject, 'others'>, ex: number, ey: number, ez: number, tx: number, ty: number, tz: number): boolean {
+  const o = s.others, dx = tx - ex, dz = tz - ez, len2 = dx * dx + dz * dz;
+  if (!o?.length || len2 < 1e-9) return false;
+  for (let i = 0; i < o.length; i += 3) {
+    const u = ((o[i] - ex) * dx + (o[i + 2] - ez) * dz) / len2;
+    if (u <= 0 || u >= 1) continue;
+    if (Math.hypot(ex + dx * u - o[i], ez + dz * u - o[i + 2]) >= BODY.radius) continue;
+    if (ey + (ty - ey) * u <= o[i + 1] + BODY.height) return true;
+  }
+  return false;
+}
+
 /** Score a shot for a subject (§4.5): visible over the forecast, free space, how long it stays valid, closeness to
  *  the view in hand, and the preference (C15: face, look down, size, movement that fits, background, thing in use,
  *  variety, side of the line of action, company; weighted by `PROFILES`). `from`: where the camera is now, or null.
@@ -352,7 +378,7 @@ export const arriving = (s: Subject) => !!s.goal && s.moving && s.goalDist <= GO
 export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t = 0, distrust: readonly Distrust[] = [], whole = true, ctx: Scene = PLAIN): Verdict {
   const aim = aimHeight(s), head = Math.min(s.height, 2.6) * 0.9, pref = PREFS[s.kind], ride = s.kind === 'ride', into = s.rider?.down ?? 0;
   const close = shot.kind === 'close', wide = shot.kind === 'wide', range = close ? CLOSE.range : HOLD_RANGE, most = wide ? WIDE.down : into ? into + INTO : BAND.down;
-  let seen = 0, free = 3, lasts = NEVER, clears = Infinity, now = 0, okNow = true, failed = false, later = 0, passing = -1;
+  let seen = 0, free = 3, lasts = NEVER, clears = Infinity, now = 0, okNow = true, failed = false, later = 0, passing = -1, blocked = false;
   const room = space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]);
   for (let i = 0; i < TIMES.length; i++) {
     // (a subject that goes nowhere will not be where a straight line has it: past what is known of its future, a
@@ -388,12 +414,17 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
       const u = flat > 1e-6 ? Math.min(0.9, s.shell / flat) : 0, tx = cx + (eye[0] - cx) * u, tz = cz + (eye[2] - cz) * u;
       const h = space.sight(eye[0], eye[1], eye[2], tx, cy + head, tz), b = space.sight(eye[0], eye[1], eye[2], tx, cy + aim * 0.8, tz);
       v = 0.6 * (h === CLEAR ? 1 : h === SOFT ? 0.5 : 0) + 0.4 * (b === CLEAR ? 1 : b === SOFT ? 0.5 : 0);
+      // #7906: another body standing between the camera and the subject's head or body is seen through as soft cover
+      // is: never a failure (in a crowd every shot may have someone in front), but a shot with no one in front is better
+      const cover = inFront(s, eye[0], eye[1], eye[2], tx, cy + head, tz) || inFront(s, eye[0], eye[1], eye[2], tx, cy + aim * 0.8, tz);
+      if (cover) v = Math.min(v, 0.5);
+      if (i === 0) blocked = cover;
       if (i === 0) free = gap;
       // a close shot is steady or it is not taken: nothing in the line, soft cover included
       if (close && v < 1) { v = 0; good = false; }
     }
     if (i === 0) { now = v; okNow = good && v >= 0.5; }
-    if (i === 0 && !okNow && !whole) return { ok: false, score: 0, quality: 0, now, lasts: 0, clears: Infinity, parts: { seen: 0, lasts: 0, free: 0, near: 0, pref: 0 } };
+    if (i === 0 && !okNow && !whole) return { ok: false, score: 0, quality: 0, now, blocked: false, lasts: 0, clears: Infinity, parts: { seen: 0, lasts: 0, free: 0, near: 0, pref: 0 } };
     else if (!okNow && v >= 0.5 && good && clears === Infinity) clears = at;
     // (C17: a thing that only crosses the line for a moment is no failure of the shot. A sight line cut at one of the
     // near samples (or two: the map draws a post half a metre wide) and clear again after is a post or a trunk going
@@ -492,5 +523,5 @@ export function judge(space: Space, s: Subject, shot: Shot, from: Vec3 | null, t
   // (#5389: the viewer's hand, in Follow: a shot near it is ranked highest)
   const lean = ctx.hand ? HAND.gain * nearHand(s, ctx.hand, bearing, flat) : 0;
   const quality = (w.seen * parts.seen + w.lasts * parts.lasts + w.free * parts.free + w.pref * parts.pref) / sum + lean;
-  return { ok: okNow, score: (quality * sum + w.near * near) / (sum + w.near), quality, now, lasts, clears, parts, terms };
+  return { ok: okNow, score: (quality * sum + w.near * near) / (sum + w.near), quality, now, blocked, lasts, clears, parts, terms };
 }

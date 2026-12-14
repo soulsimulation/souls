@@ -17,7 +17,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   restarts a world. Only a clock with no tick for 15 s is wedged: exit 86, `tick-stalled`, and a restart. The
   auditor's fault lines (`worldd: audit: Fault { … }`) are printed on their own thread, so a slow journal never holds
   the clock on them; lines its queue has no room for are dropped and said (`worldd: audit: N fault lines dropped`),
-  and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped.
+  and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped. A fault that
+  stands is one line a pass for each fault name, the first found, ending `(N <name> this pass; also on <two more
+  nodes>)` when there were more (souls#7956). Timers a checkpoint carried on nodes since gone are cleared once as
+  the world starts, one line each: `worldd: timer-orphan-cleared: timer <id> on <node>, a node not in the zone, …`.
 - **A sunk body** (#5916). After each tick the world checks that no body on the open ground stands below what it
   stands on (the terrain, or the top of ground cover or of a low box): one more than 10 mm below is named once in
   the journal (`worldd: walk.body-sunk: <body> at (x, y, z) µm, <n> µm below what it stands on`) and counted in
@@ -176,12 +179,18 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   this world still running beside a newer one (on this machine or another). The fenced one never writes over it
   and stops backing up for good; its viewers are unaffected. Stop the instance that should not be running. If the
   fenced one is the one that should run (the other is gone for good), unfence it: stop it, remove its confirmed and
-  tried heads, and start it; its backup learns the store's head again and writes over it.
+  tried heads, and start it; its backup learns the store's head again and writes over it. Use the planned-stop
+  wrapper so the gateway cannot wake the world while the spool is being repaired.
 
   ```sh
-  sudo systemctl stop worldd@<world>
-  sudo find /var/lib/souls/worlds/worlds/<world>/stream-backup \( -name head.confirmed -o -name head.tried \) -delete
-  sudo systemctl start worldd@<world>
+  bash v2/tools/ops/world-stop.sh <world>
+  ```
+
+  With the world stopped, remove the files named `head.confirmed` and `head.tried` from that world's
+  `stream-backup/` folder. Then start it again.
+
+  ```sh
+  bash v2/tools/ops/world-start.sh <world>
   ```
 
   A spool with no confirmed head, or one written for another store (the stream's store moved to another bucket), is
@@ -210,7 +219,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   There is never a `CPUQuota`: it throttles the clock and slows world time. `MemoryHigh` stays `infinity`: below the
   limit with no swap it throttles a leaking world to a crawl that never reaches the limit (one leak run with
   `MemoryHigh` at 75 % of the limit: no exit in 10 s, the neighbours' tick 99th percentile up 11 and 18 %), a world held slow instead of restarted.
-  A world past `MemoryMax` is ended by the kernel (`oom-kill`) and restarted; file cache from log writes is reclaimed
+  A world past `MemoryMax` is ended by the kernel (`oom-kill`) and restarted, or held after the third time in 30 minutes (#8105); file cache from log writes is reclaimed
   before that and never ends a world.
   A world runs with two allocator arenas (`MALLOC_ARENA_MAX=2` in `worldd@.service`), and 30 s after it first
   listens it gives back, once, the memory its start-up freed; its log says `memory: start-up memory given back:
@@ -258,7 +267,7 @@ There is no start limit (`StartLimitIntervalSec=0`) and no breaker. Every failur
 (`$WORLDS_ROOT/builds/<hash>/worldd`) and the world serves at its next try, within 29 s. A planned stop or restart
 (`systemctl restart`) is no failure.
 
-The one exception (#7783) is a launch that no retry can fix. The directory may answer that it holds no record of the
+There are two exceptions. The first (#7783) is a launch that no retry can fix. The directory may answer that it holds no record of the
 world (`pin.missing: record-missing`), or the world's archive guard may refuse it (archived, or a bad local fence).
 Either way the launcher writes `exit held: <reason>` and exits 76, and the unit does not restart it
 (`RestartPreventExitStatus=75 76`). The world is `held`, and the watcher's look lists it as trouble with that reason.
@@ -266,10 +275,28 @@ Before #7783 such worlds looped every 29 s for ever. Bring one back by fixing th
 (`supervisor pin`) or restoring its record, then `bash v2/tools/ops/world-start.sh <world>`. A store that is out of
 reach with no cached copy is still `pin.missing` (exit 77) and is retried.
 
+The second (#8105) is a world the kernel killed for memory three times within 30 minutes. It would take memory and
+processor time from every other world for as long as it looped, so its next launch is refused the same way:
+`exit held: oom-kill: killed for memory 3 times within 30 min`, exit 76, state `held`.
+
+- **What counts:** only an end systemd itself gives as the unit's result `oom-kill`. A crash, a wedged clock, a stop
+  that ran out of time, a release's restart and a planned stop never count, and each world is judged by its own record
+  alone. A kill because the whole `souls.slice` was full has the same result and counts too.
+- **It lasts:** the hold is in the world's restart record on disk, so it outlives a reboot, a release and a plain
+  `systemctl start`: each of those runs the launcher once, which exits 76 again and starts no world.
+- **It is told:** the kills as they come, then the hold once, with its reason; the daily message names the world and why
+  until it is let go.
+- **Let it go:** `bash v2/tools/ops/world-start.sh <world>`. It clears the hold (`supervisor unhold <world>`, the line
+  `unheld` in the record) and starts the world; its kills are counted afresh, so one that still leaks is held again
+  after three more. On a machine without these scripts: `supervisor unhold <world>`, then `systemctl start worldd@<world>`. A release leaves a held world on the build it had (`left as it is: not serving before the move`):
+  to bring it back on a newer build, pin that build first (`supervisor pin <world> <hash>`).
+
+`v2/tools/ops/o1-hold.sh` runs all of this under a real systemd, as an unprivileged user on Linux.
+
 ## The health record
 
 A world that cannot start writes nothing, so the supervisor keeps its own, in `$WORLDS_ROOT/health/`:
-`<world>.log` (the restart record: `start`, `ready`, `exit <what>`, `stop`, with times in ms) and `<world>.json`.
+`<world>.log` (the restart record: `start`, `ready`, `exit <what>`, `stop`, `unheld`, with times in ms) and `<world>.json`.
 
 ```text
 bash v2/tools/ops/world-health.sh <world>
@@ -279,7 +306,7 @@ It runs `/usr/local/lib/souls/supervisor health <world>` with `WORLDS_ROOT=/var/
 name, `supervisor health` prints every world's record. A planned stop and start: `bash v2/tools/ops/world-stop.sh
 <world>`, `bash v2/tools/ops/world-start.sh <world>`.
 
-`state` is `running`, `starting`, `restarting`, `stopped`, `held` (refused for good, not restarted, #7783), or
+`state` is `running`, `starting`, `restarting`, `stopped`, `held` (refused for good, not restarted, #7783, #8105), or
 `restart-loop`: started five times in five minutes and not serving. `count` is its starts in the last five minutes, `failures` its failures since it last served,
 `last_exit` how it last ended (`build.missing`, `build.mismatch`, `pin.missing`, `tick-stalled`, `oom-kill`,
 `watchdog`, ...) and `next_try` when the next start is due (ms; systemd's own timer decides, this is its schedule).
@@ -291,6 +318,7 @@ Turning `restart-loop` into a message to a person is O15's.
 | `build.mismatch` | `builds/<hash>/worldd` is not that build: put the right file there |
 | `pin.missing` | the store out of reach and no cached copy: retried until the store answers |
 | `held: …` | refused for good, not restarted (#7783): no record of the world in the directory, or it is archived; fix that, then start it |
+| `held: oom-kill: …` | killed for memory three times within 30 minutes, not restarted (#8105): find what grew, then `world-start.sh` lets it go |
 | `oom-kill` | the world passed its `MemoryMax`: read its last lines in `journalctl -u worldd@<world>` |
 | `tick-stalled`, `watchdog` | the clock was wedged, no tick for 15 s: K7's record of the stalled tick is in the journal |
 

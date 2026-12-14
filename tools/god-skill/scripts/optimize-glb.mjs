@@ -80,7 +80,7 @@ function* walk(dir) { for (const e of readdirSync(dir, { withFileTypes: true }).
 
 // ---------------------------------------------------------------- tools (from the workspace's node_modules)
 async function tools() {
-  const server = createRequire(join(ROOT, 'apps/server/package.json'));
+  const server = createRequire(join(ROOT, 'package.json'));   // the workspace root; @gltf-transform came with the old server (#7135)
   const fnReq = createRequire(server.resolve('@gltf-transform/functions'));
   const core = fnReq('@gltf-transform/core'), ext = fnReq('@gltf-transform/extensions'), fn = fnReq('@gltf-transform/functions');
   const { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } = fnReq('meshoptimizer');

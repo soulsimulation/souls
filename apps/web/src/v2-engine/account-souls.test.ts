@@ -43,6 +43,18 @@ test('the card retires the person\'s Soul through the directory, by its grant, c
   retired = { status: 404, body: { refused: 'not-yours' } };
   assert.equal(await retireByDirectory(id(grant), call, id), false);
   assert.equal(await retireByDirectory(id(grant), async () => null, id), false);
+  // #8081: retired already, so no longer listed, but still among the grants the person owned: the directory is asked and
+  // its word is what counts; a grant that is not theirs is never sent.
+  const gone = `soul-${'ef'.repeat(16)}-3`, owned = async () => [grant, gone];
+  retired = { status: 400, body: { refused: 'soul-retired' } }; sent.length = 0;
+  assert.equal(await byDirectory('retire', id(gone), call, id, owned), true);
+  assert.deepEqual(sent.at(-1), ['/v1/account/souls/retire', { soul: gone, confirm: true }]);
+  retired = { status: 500, body: { refused: 'store' } };
+  assert.equal(await byDirectory('retire', id(gone), call, id, owned), false);
+  sent.length = 0;
+  assert.equal(await byDirectory('retire', 's_nobody', call, id, owned), false);
+  assert.equal(await byDirectory('revoke', id(gone), call, id, owned), false, 'only a retire asks past the list');
+  assert.deepEqual(sent.map(([p]) => p), ['/v1/account/souls', '/v1/account/souls']);
   // The agent's ask (`souls retire`) shows on the list the card reads, which opens the question there.
   assert.deepEqual(accountSoulsOf({ souls: [{ soul: grant, world: 'eden', name: 'Fern', retire_asked: true }] }, 'eden', id), [{ id: id(grant), name: 'Fern', retireAsked: true }]);
 });

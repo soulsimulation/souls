@@ -15,6 +15,8 @@ Counting is cookieless and sends nothing personal.
 | `enter world <slug>` | event, once the arrival card is gone (or the first live frame is drawn) |
 | `soul paired` | event, once per approval of a Soul for an agent |
 | `god connected` | event, when a world's god is approved |
+| `new soul opened` | event, each time the New Soul dialog opens (#8161) |
+| `agent line copied` | event, each press of Copy on the line for an agent: the New Soul dialog's, or the home page's line that points to the for-agents page (#8161) |
 
 A count never carries a query string, a hash fragment, a Soul id, a pairing or window code, or a token. Events have
 fixed names. Each request goes out with `sendBeacon`, falling back to an image with `referrerPolicy = 'no-referrer'`.
@@ -39,8 +41,7 @@ through, so a release can override it.
 ## Content-Security-Policy
 
 Every page of soul.game gets `Content-Security-Policy: frame-ancestors 'self'` (with `X-Frame-Options: SAMEORIGIN`)
-from the front door (`v2/tools/ops/proxy/soul-game-moved.caddy`) unless it sends its own, as an old-engine world's
-server does (`frame-ancestors 'none'`, `apps/server/src/http.ts`) and `/ops` does. If a fetch or image directive
+from the front door (`v2/tools/ops/proxy/soul-game-moved.caddy`) unless it sends its own, as `/ops` does. If a fetch or image directive
 (`connect-src`, `img-src`, `default-src`) is ever added, it must allow the counter origin, or the counts stop silently.
 
 Tests: `apps/web/src/visitor-counts.test.ts`.

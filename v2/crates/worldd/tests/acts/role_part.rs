@@ -641,9 +641,9 @@ fn a_part_whose_short_act_finishes_runs_again_at_once() {
 /// 1 m up, in the counter's frame. Two roles hold their place near it (`in: "here"`, within 10 m): one `lead`, who
 /// switches its `on`, and up to five `member`s; each role's part is the walker's own `nod` while `on` is true. Five
 /// walkers stand 3 to 4 m from it on the open ground and one 20 m away; one joins as `lead`, the rest as `member` (a
-/// link, no walk). Before `on` nobody nods; within a second of it each of the five near it does, and the one beyond the
-/// roles' reach never does. Lockstep, 50 ms a tick. Fails before #7241: no body's ancestor is the counter, so none
-/// was counted in its place.
+/// link, no walk within the roles' reach). The one 20 m away is beyond it, so its join walks it to the counter the
+/// circle stands on first (#7914). Before `on` nobody nods; within a second of it each of the six does. Lockstep, 50 ms
+/// a tick. Fails before #7241: no body's ancestor is the counter, so none was counted in its place.
 #[test]
 fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
     const NEAR: u64 = 5;
@@ -739,7 +739,9 @@ fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
     for k in 0..=NEAR {
         let form = if k == 0 { "test:lead" } else { "test:join" };
         let join = intent_bytes(member(k), 1, form, Some(circle()), BTreeMap::new());
-        let (done, now, _) = run_to(&world, t + 40, Some((t + 1, join)));
+        // #7914: the walker beyond the roles' reach walks 20 m to the counter first.
+        let ticks = if k == NEAR { 400 } else { 40 };
+        let (done, now, _) = run_to(&world, t + ticks, Some((t + 1, join)));
         assert!(matches!(done, Some(Ok(_))), "walker {k} joined: {done:?}");
         t = now;
     }
@@ -748,6 +750,12 @@ fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
         parent(&r, circle()).0,
         Some(counter),
         "the circle stands on the counter"
+    );
+    let far = at(NEAR);
+    let came = super::at(&r, member(NEAR));
+    assert!(
+        (came.x - far.x).abs() > 10_000_000,
+        "the walker 20 m away walked to the counter to join: {came:?}"
     );
     let links: Vec<Id> = (0..=NEAR)
         .map(|k| {
@@ -779,9 +787,9 @@ fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
     };
     let firsts: Vec<_> = (0..=NEAR).map(first).collect();
     println!(
-        "#7241: by tick {t}, `on` at {on_at}; each walker's first nod (the last 20 m away): {firsts:?}"
+        "#7241: by tick {t}, `on` at {on_at}; each walker's first nod (the last walked from 20 m away): {firsts:?}"
     );
-    for k in 0..NEAR {
+    for k in 0..=NEAR {
         let s =
             first(k).unwrap_or_else(|| panic!("walker {k}, near the thing on the counter, nods"));
         assert!(
@@ -790,11 +798,6 @@ fn a_part_runs_for_members_near_a_thing_standing_on_another_thing() {
             s - on_at
         );
     }
-    assert_eq!(
-        first(NEAR),
-        None,
-        "the walker 20 m away is not in its role's place"
-    );
     assert_eq!(other, 0, "nothing but the acts' own records");
     world.stop();
 }
@@ -1124,4 +1127,327 @@ fn toast_lowered_at(store: &Mem) -> Micros {
         }
     }
     at.expect("the toast was lowered")
+}
+
+/// #7914 review: a role's join done with an argument (the act's own words, bound where the world binds arguments,
+/// `acts.rs`'s `bind_with` path) from beyond the role's reach walks there first, as one with none does. A test circle
+/// on the open ground whose `member` holds its place within 3 m; its `join_in` takes a value (the tune it hums) and
+/// links the actor. A walker 20 m off joins with `tune=high`: the join is done, it walked to the circle, and it holds
+/// the role. Lockstep, 50 ms a tick.
+#[test]
+fn i7914_a_join_with_an_argument_from_beyond_its_reach_walks_there_first() {
+    let walker_id = id(640);
+    let far = Vec3::new(circle_at().x + 20_000_000, 0, circle_at().z);
+    let circle_part = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:circle", "owner": "thing",
+      "state": { "tune": { "n": 28, "type": "enum", "values": ["none", "low", "high"], "default": "none",
+        "audience": { "rule": "everyone" } } },
+      "links": { "member": { "n": 2, "from": "body", "most": 5, "audience": { "rule": "everyone" } } },
+      "geometry": { "bounds_mm": [300, 100, 300] },
+      "roles": { "member": { "need": "optional", "places": { "in": "here", "within_mm": 3000 } } },
+      "forms": {
+        "join_in": { "who": "anyone", "starts": "act", "needs": [],
+          "takes": { "tune": { "type": "value", "of": ["low", "high"] } }, "steps": [],
+          "effects": [{ "change": "link", "link": "member", "from": "actor", "event": "joined" },
+            { "change": "set", "field": "tune", "to": { "arg": "tune" }, "event": "tuned" }] } } }"#,
+    )
+    .unwrap();
+    let Json::Obj(mut rules) = entries() else {
+        unreachable!()
+    };
+    for (kind, entry) in &mut rules {
+        if kind == CIRCLE {
+            *entry = circle_part.clone();
+        }
+    }
+    let g = ground();
+    let built = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        create(circle(), CIRCLE, g, circle_at()),
+        create(walker_id, WALKER, g, far),
+    ];
+    let initial = world_of(zone_place(), built);
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let placed = town.surfaces[&ground].place(walker_id, frame, far, Quat::IDENTITY)?;
+        let mut b = Bodies::new(town, 50_000)?;
+        b.add_body(humanoid(), placed)?;
+        Ok(b)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let world = answers::start(
+        initial.frozen(),
+        Rules {
+            kinds: Json::Obj(rules).into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the world starts");
+    let args = BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"tune".to_vec()),
+            Value::Bytes(b"high".to_vec()),
+        ])]),
+    )]);
+    let join = intent_bytes(walker_id, 1, "test:join_in", Some(circle()), args);
+    let (done, _, _) = run_to(&world, 400, Some((1, join)));
+    assert!(matches!(done, Some(Ok(_))), "joined: {done:?}");
+    let r = replay(&initial, &store);
+    let came = super::at(&r, walker_id);
+    let c = circle_at();
+    let d = (i128::from(came.x - c.x).pow(2) + i128::from(came.z - c.z).pow(2)).isqrt();
+    assert!(
+        d <= 3_000_000,
+        "walked to within the role's reach first: {d} µm off"
+    );
+    assert!(
+        link_of(&r, circle(), "member", walker_id).is_some(),
+        "holds the role"
+    );
+    world.stop();
+}
+
+/// The form runs whose step out was named `way-out-blocked` and that ended at or after `since` (µs after `since`, how).
+fn leaves_ended(store: &Mem, since: Micros) -> Vec<(Micros, String)> {
+    let mut blocked = BTreeSet::new();
+    let mut ended = Vec::new();
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            let Cause::Intent(intent) = e.envelope.cause else {
+                continue;
+            };
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str().ends_with("way-out-blocked") {
+                    blocked.insert(intent);
+                }
+                if ev.name.as_str() == "souls:form-ended"
+                    && e.envelope.at >= since
+                    && let Some(Value::Bytes(how)) = ev.fields.get(&3)
+                {
+                    ended.push((
+                        intent,
+                        e.envelope.at - since,
+                        String::from_utf8_lossy(how).into_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    ended
+        .into_iter()
+        .filter(|(i, ..)| blocked.contains(i))
+        .map(|(_, at, how)| (at, how))
+        .collect()
+}
+
+/// #7973: a dancer whose every way off its place is shut by a solid notice (one standing on its place, as a god's
+/// event posted with no point stands at its room's origin) leaves the dance at once. The DJ (the second walker) plays
+/// and the first walker joins the dance; the world is started again with the notice standing on the floor's first
+/// place, where the dancer stands, and dances it again. Its leave is answered at once: its `dancer` link goes in that
+/// tick and the world starts no dance for it again, while the body stays standing in its place, its step out named
+/// `way-out-blocked`. The act ends `done` once that wait's bound passes, not at its intent's expiry; the body is still
+/// in its place. The dance's roles are free to it: the DJ stops the music, steps off and walks away, and the dancer
+/// that left takes the deck by its own `play_the_deck` once the notice is gone (a world started again without it).
+#[test]
+fn i7973_a_dancer_whose_way_off_is_shut_leaves_at_once_and_its_role_is_free() {
+    way_shut("way-shut-floor", false);
+}
+
+/// #7973: as [`i7973_a_dancer_whose_way_off_is_shut_leaves_at_once_and_its_role_is_free`], the floor loaded by Eden's
+/// dance hall's own entry (`content/kinds/together/dance_hall.json`), a second kind whose dancers the world keeps
+/// dancing.
+#[test]
+fn i7973_a_dance_hall_dancer_whose_way_off_is_shut_leaves_at_once_and_its_role_is_free() {
+    way_shut("way-shut-hall", true);
+}
+
+fn way_shut(tag: &str, hall: bool) {
+    let (world, store, _, _) = hall_world_with(
+        tag,
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+        Some(false),
+        hall,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let t = music_on(&world, 1, 0);
+    let (done, _, seated) = join_the_dance(&world, w1(), 1, t);
+    assert!(matches!(done, Some(Ok(_))), "joined: {done:?}");
+    assert!(seated.contains(&(w1(), dance_floor())), "{seated:?}");
+    world.stop();
+    // the notice stands on the dancer's place
+    let (world, store, initial, _) = hall_world_with(
+        tag,
+        true,
+        store,
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+        Some(true),
+        hall,
+    );
+    let (_, now, seated) = run_to(&world, 0, None);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    assert!(
+        seated.contains(&(w1(), dance_floor())),
+        "on the floor again: {seated:?}"
+    );
+    let (_, t, _) = run_to(&world, now + 2 * SECOND, None);
+    let r = replay(&initial, &store);
+    let link = link_of(&r, dance_floor(), "dancer", w1()).expect("the dancer's link");
+    let (runs, _) = part_runs(&store, &[link]);
+    assert!(
+        dancing(&runs, w1(), at_tick(&store, t)),
+        "dancing again: {runs:?}"
+    );
+    let leave = intent_bytes(
+        w1(),
+        3,
+        "eden:leave_the_dance",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let asked = at_tick(&store, t + 1);
+    let (answer, t, seated) = run_to(&world, t + SECOND, Some((t + 1, leave)));
+    let r = replay(&initial, &store);
+    println!(
+        "#7973: a second after the leave: answer {answer:?}, seated {seated:?}, dancer links {}",
+        linked(&r, dance_floor(), "dancer")
+    );
+    let blocked = recover(&store.0.lock().unwrap().bytes)
+        .unwrap()
+        .records
+        .iter()
+        .any(|rec| String::from_utf8_lossy(rec).contains("way-out-blocked"));
+    assert!(blocked, "its step out named `way-out-blocked`");
+    assert!(answer.is_none(), "not ended yet: its step out waits");
+    assert_eq!(
+        link_of(&r, dance_floor(), "dancer", w1()),
+        None,
+        "its role let go at once"
+    );
+    assert!(
+        seated.contains(&(w1(), dance_floor())),
+        "standing in its place"
+    );
+    let (_, t, _) = run_to(&world, t + 5 * SECOND, None);
+    let (after, _) = part_runs(&store, &[link]);
+    assert!(
+        after.iter().all(|r| r.ended.is_some()),
+        "no dance: {after:?}"
+    );
+    // while it waits, its place is still its own: the DJ steps off the deck, walks off and joins the dance, and is
+    // not admitted to the place the one that left still holds (#7973 second read)
+    let held = held_at(&replay(&initial, &store), w1());
+    let stop = intent_bytes(
+        w2(),
+        2,
+        "eden:stop_the_music",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 2 * SECOND, Some((t + 1, stop)));
+    assert!(matches!(done, Some(Ok(_))), "the music stops: {done:?}");
+    let off = intent_bytes(
+        w2(),
+        3,
+        "eden:stop_playing",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, t, _) = run_to(&world, t + 300, Some((t + 1, off)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ steps off: {done:?}");
+    let away = intent_bytes(w2(), 4, "eden:walk", Some(ground()), point(at2()));
+    let (done, t, _) = run_to(&world, t + 900, Some((t + 1, away)));
+    assert!(matches!(done, Some(Ok(_))), "the DJ walks off: {done:?}");
+    let (joined, t, _) = join_the_dance(&world, w2(), 5, t);
+    let r = replay(&initial, &store);
+    let (on, slot, place) = held_at(&r, w2());
+    println!(
+        "#7973: the DJ joins while the place is held: {joined:?}; held {:?}, the DJ {:?}",
+        held,
+        (on, slot, place)
+    );
+    assert_eq!(held_at(&r, w1()), held, "the one that left keeps its place");
+    assert!(matches!(joined, Some(Ok(_))), "the DJ joins: {joined:?}");
+    assert_eq!(
+        (on, slot),
+        (Some(dance_floor()), held.1),
+        "the DJ on the floor's dancer places"
+    );
+    {
+        let (a, b) = (
+            place.expect("a place").position,
+            held.2.expect("a place").position,
+        );
+        let apart = (a.x - b.x).abs() + (a.z - b.z).abs();
+        assert!(
+            apart >= 900_000,
+            "not admitted to its place: {apart} µm off"
+        );
+    }
+    let (_, _, seated) = run_to(&world, t + 60 * SECOND, None);
+    let ends = leaves_ended(&store, asked);
+    println!("#7973: the leave ended {ends:?} (µs after it was asked); seated {seated:?}");
+    let [(after_us, how)] = ends.as_slice() else {
+        panic!("ended once: {ends:?}")
+    };
+    assert_eq!(how, "souls:done");
+    assert!(
+        (59_000_000..=62_000_000).contains(after_us),
+        "by its step out's bound, not its expiry: {after_us} µs"
+    );
+    assert!(
+        seated.contains(&(w1(), dance_floor())),
+        "still in its place"
+    );
+    assert_eq!(
+        part_runs(&store, &[link]).0.len(),
+        after.len(),
+        "never danced again"
+    );
+    world.stop();
+    // the notice gone, the one that left takes the deck the DJ stepped off
+    let (world, store, initial, _) = hall_world_with(
+        tag,
+        true,
+        store,
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+        Some(false),
+        hall,
+    );
+    let (_, t, _) = run_to(&world, 0, None);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let play = intent_bytes(
+        w1(),
+        4,
+        "eden:play_the_deck",
+        Some(dance_floor()),
+        BTreeMap::new(),
+    );
+    let (done, _, seated) = run_to(&world, t + 900, Some((t + 1, play)));
+    let r = replay(&initial, &store);
+    println!("#7973: the one that left plays the deck: {done:?}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "takes the deck: {done:?}");
+    assert_eq!(linked(&r, dance_floor(), "dj"), 1);
+    assert!(link_of(&r, dance_floor(), "dj", w1()).is_some(), "its own");
+    world.stop();
 }

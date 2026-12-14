@@ -17,5 +17,5 @@ share coordinates; movement, clearance and admission remain engine operations.
 The server requires the verified owner before seeding; one day is 72,000 ticks.
 
 Activity admission: `tools/floaters/POLICY.md`. Continuous movement/restart tests:
-`packages/engine-mars/src/worlds.test.ts`.
+the old engine's world tests (deleted with it, #2839).
 Lab `/l/littlemartians` is a separate paused browser-only snapshot.

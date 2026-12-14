@@ -1,15 +1,18 @@
 //! Engine v2 N15 (#2660): the win 1 gate. A thousand walkers in Eden, the clock at 20 ticks a second in real time.
 //! Moved onto the walk skill through the host (T9c #3127) by #3167.
 //!
-//! `cargo run -p bench --release --bin walkers -- <facts.json> <labels.json> <arm> <seed> [walkers] [seconds]
-//! [out-dir] [--fast]` (from `v2/`; defaults 1,000 walkers, 600 s, no files written). `arm` is `uniform` or `event`.
+//! `cargo run -p bench --release --bin walkers -- <facts.json> <arm> <seed> [walkers] [seconds] [out-dir] [--fast]`
+//! (from `v2/`; defaults 1,000 walkers, 600 s, no files written). `arm` is `uniform` or `event`.
 //!
 //! - **The world** is N1's import of Eden 2026 (`v2/tools/import-eden`), walked by N7's walk skill
 //!   (`skills::route`) through the host's [`Runner`], with N8's turns and N10's ladder over N3 to N6
 //!   ([`sim::walk::town::Town`]), exactly as the sim tests build it.
-//! - **The places** are the catalog places N18's labels (`v2/tools/compare-reach`) say today's engine reaches, that
-//!   the new ground holds within 1.5 m on the open ground or on a building's lowest floor, that lie within the trace's
-//!   ±320 m, and that N5 routes to from the arrival point. Every other place is left out and counted by reason.
+//! - **The places** are the facts' named places with an outline and the rooms on a building's lowest floor, each at
+//!   its outline's centroid (or the 1 m grid point inside it nearest the centroid), that the new ground holds within
+//!   1.5 m on the open ground or on a building's lowest floor, that lie within the trace's ±320 m, and that N5 routes
+//!   to from the arrival point, the world's entry (0, 0), as `worldd seed` gives a world without `--at`. Every other
+//!   place is left out and counted by reason. (They were N18's labels of the old engine's catalog, which went with it,
+//!   #7135.) The meetup place is the one nearest the thing named `eden-bandstand`.
 //! - **The walkers** stand on legal ground at seeded places from the first tick (never in a pocket of ground no walk
 //!   reaches from the arrival point, #3187), each with an order to walk to a seeded place, then another. Times and places follow `tools/bench/capacity/profiles/shapes.json` (read, never
 //!   edited): `uniform` waits `10 s x U(0.5, 1.5)` after each arrival and draws places evenly; `event` draws 60 % of
@@ -49,7 +52,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use import_eden::json::{self, Json};
-use import_eden::{F_LEVEL, F_OUTLINE, Import, PLACE, ROOM};
+use import_eden::{F_LEVEL, F_ORIGIN, F_OUTLINE, Import, PLACE, ROOM};
 use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Header, Refusal, schema_hash};
 use replica::encode::{Name, Value, encode};
@@ -216,6 +219,62 @@ struct Place {
     node: Id,
     at: Vec3,
     world: [i64; 2],
+}
+
+/// The thing the `event` arm's meetups gather at: the place nearest it is the meetup place.
+const MEETUP: &str = "eden-bandstand";
+
+/// Whether `(x, z)` lies inside the ring `poly`, mm (even-odd).
+fn in_poly(x: f64, z: f64, poly: &[[i64; 2]]) -> bool {
+    let mut c = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let ([xi, zi], [xj, zj]) = (poly[i].map(|v| v as f64), poly[j].map(|v| v as f64));
+        if (zi > z) != (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi {
+            c = !c;
+        }
+        j = i;
+    }
+    c
+}
+
+/// A place's point, mm: its outline's area centroid when that lies inside, else the 1 m grid point (cell centres)
+/// inside the outline nearest the centroid. Chosen from the outline alone (N18's rule).
+fn point_of(poly: &[[i64; 2]]) -> [i64; 2] {
+    let (mut a, mut cx, mut cz) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let ([x0, z0], [x1, z1]) = (poly[j].map(|v| v as f64), poly[i].map(|v| v as f64));
+        let k = x0 * z1 - x1 * z0;
+        a += k;
+        cx += (x0 + x1) * k;
+        cz += (z0 + z1) * k;
+        j = i;
+    }
+    let c = if a.abs() > 1e-3 {
+        (cx / (3.0 * a), cz / (3.0 * a))
+    } else {
+        (poly[0][0] as f64, poly[0][1] as f64)
+    };
+    if in_poly(c.0, c.1, poly) {
+        return [c.0.round() as i64, c.1.round() as i64];
+    }
+    let lo = |k: usize| poly.iter().map(|p| p[k]).min().unwrap_or(0);
+    let hi = |k: usize| poly.iter().map(|p| p[k]).max().unwrap_or(0);
+    let mut best: Option<([i64; 2], f64)> = None;
+    let mut x = lo(0).div_euclid(1000) * 1000 + 500;
+    while x < hi(0) {
+        let mut z = lo(1).div_euclid(1000) * 1000 + 500;
+        while z < hi(1) {
+            let d = ((x as f64) - c.0).hypot((z as f64) - c.1);
+            if in_poly(x as f64, z as f64, poly) && best.is_none_or(|(_, bd)| d < bd) {
+                best = Some(([x, z], d));
+            }
+            z += 1000;
+        }
+        x += 1000;
+    }
+    best.map_or([c.0.round() as i64, c.1.round() as i64], |(p, _)| p)
 }
 
 fn dist(a: [i64; 2], b: [i64; 2]) -> i64 {
@@ -391,23 +450,33 @@ fn main() {
         .filter(|&(i, a)| a != "--fast" && a != "--sent" && jx.is_none_or(|j| i != j && i != j + 1))
         .map(|(_, a)| a)
         .collect();
-    let usage = "usage: walkers <facts.json> <labels.json> <uniform|event> <seed> [walkers] [seconds] [out-dir] [--fast] [--sent] [--threads N]";
-    let (facts, labels, arm) = (
+    let usage = "usage: walkers <facts.json> <uniform|event> <seed> [walkers] [seconds] [out-dir] [--fast] [--sent] [--threads N]";
+    let (facts, arm) = (
         args.get(1).expect(usage),
-        args.get(2).expect(usage),
-        args.get(3).expect(usage).as_str(),
+        args.get(2).expect(usage).as_str(),
     );
     assert!(arm == "uniform" || arm == "event", "{usage}");
-    let seed_n: u64 = args.get(4).expect(usage).parse().expect("seed");
-    let n: usize = args.get(5).map_or(1000, |s| s.parse().expect("walkers"));
-    let seconds: i64 = args.get(6).map_or(600, |s| s.parse().expect("seconds"));
-    let out = args.get(7).map(std::path::PathBuf::from);
+    let seed_n: u64 = args.get(3).expect(usage).parse().expect("seed");
+    let n: usize = args.get(4).map_or(1000, |s| s.parse().expect("walkers"));
+    let seconds: i64 = args.get(5).map_or(600, |s| s.parse().expect("seconds"));
+    let out = args.get(6).map(std::path::PathBuf::from);
     let ticks = seconds * 1_000_000 / TICK;
 
     // The world.
     let t0 = Instant::now();
     let text = std::fs::read_to_string(facts).expect("the facts file");
     let facts_hash = Hash::of(Purpose::Fixture, text.as_bytes());
+    // Where the meetup thing stands on the open ground, mm.
+    let meetup_at: Option<[i64; 2]> = json::parse(&text)
+        .expect("facts json")
+        .get("things")
+        .map_or(&[][..], Json::arr)
+        .iter()
+        .find(|t| t.get("name").and_then(Json::str) == Some(MEETUP))
+        .and_then(|t| {
+            let w = t.get("world")?.arr();
+            Some([w.first()?.int()?, w.get(2)?.int()?])
+        });
     let (town, _nodes, _) = town_of(import_eden::load(&text).expect("Eden loads"));
     drop(text);
     let mut w = town;
@@ -441,13 +510,39 @@ fn main() {
         .filter(|f| w.surfaces.contains_key(f))
         .collect();
 
-    // The places.
-    let lj = json::parse(&std::fs::read_to_string(labels).expect("the labels file"))
-        .expect("labels json");
-    let arrival = {
-        let a = lj.get("arrival").expect("arrival").arr();
-        Vec3::new(a[0].int().unwrap() * 1000, 0, a[1].int().unwrap() * 1000)
-    };
+    // The places: each named place with an outline and each room on a lowest floor, by its point (mm, the open
+    // ground's frame), and whether it is indoors.
+    let mut wanted: Vec<(String, [i64; 2], bool)> = Vec::new();
+    let mut stack = vec![w.tree.root()];
+    while let Some(h) = stack.pop() {
+        let nd = w.tree.node(h).expect("live");
+        let kind = plain(nd.kind().as_str()).to_owned();
+        let id = || match nd.fields().get(&F_ORIGIN) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            _ => "?".to_owned(),
+        };
+        if kind == ROOM && nd.parent().is_some_and(|f| level_of(&w, f) == 0) {
+            if let Ok(x) = xform_to(&w.tree, h, gh) {
+                let ring: Vec<[i64; 2]> = mm_pairs(nd.fields().get(&F_OUTLINE))
+                    .iter()
+                    .filter_map(|p| x.point(Vec3::new(p[0] * 1000, 0, p[1] * 1000)).ok())
+                    .map(|q| [q.x / 1000, q.z / 1000])
+                    .collect();
+                if ring.len() >= 3 {
+                    wanted.push((id(), point_of(&ring), true));
+                }
+            }
+        } else if kind == PLACE {
+            let ring = mm_pairs(nd.fields().get(&F_OUTLINE));
+            if ring.len() >= 3 {
+                wanted.push((id(), point_of(&ring), false));
+            }
+        }
+        stack.extend(w.tree.children(h).expect("live").iter().copied());
+    }
+    wanted.sort();
+    // The arrival point: the world's entry, as `worldd seed` gives a world without `--at`.
+    let arrival = Vec3::new(0, 0, 0);
     let walker_id = |k: u64| Id::new(Scope([7; 16]), k + 1).expect("an id");
     let order_id = |k: u64| Id::new(Scope([8; 16]), k + 1).expect("an id");
     let start = w
@@ -467,20 +562,13 @@ fn main() {
     let mut left: BTreeMap<&str, usize> = BTreeMap::new();
     let mut places: Vec<Place> = Vec::new();
     let r0 = Instant::now();
-    for p in lj.get("places").expect("places").arr() {
+    for (id, pp, indoor) in &wanted {
         let reason = (|| {
-            if p.get("ok").and_then(Json::bool) != Some(true) {
-                return Err("today does not reach it");
-            }
-            if p.get("level").and_then(Json::int) != Some(0) {
-                return Err("an upper level");
-            }
-            let pp = p.get("p").expect("p").arr();
-            let g = Vec3::new(pp[0].int().unwrap() * 1000, 0, pp[1].int().unwrap() * 1000);
+            let g = Vec3::new(pp[0] * 1000, 0, pp[1] * 1000);
             if g.x.abs() > REACH || g.z.abs() > REACH {
                 return Err("beyond the trace's reach");
             }
-            let indoor = matches!(p.get("kind").and_then(Json::str), Some("room" | "building"));
+            let indoor = *indoor;
             let mut tries: Vec<Id> = lowest.clone();
             if indoor {
                 tries.push(ground);
@@ -496,7 +584,7 @@ fn main() {
             w.plan(&probe, node, at)
                 .map_err(|_| "no route from the arrival point")?;
             Ok(Place {
-                id: p.get("id").and_then(Json::str).unwrap_or("?").to_owned(),
+                id: id.clone(),
                 node,
                 at,
                 world: xz(g),
@@ -509,9 +597,10 @@ fn main() {
     }
     let route_ms = r0.elapsed().as_millis();
     assert!(!places.is_empty(), "no place to walk to");
-    let meet = places
-        .iter()
-        .position(|p| p.id == "g-eden-bandstand")
+    let meet = meetup_at
+        .and_then(|m| {
+            (0..places.len()).min_by_key(|&k| dist(places[k].world, [m[0] * 1000, m[1] * 1000]))
+        })
         .unwrap_or(0);
     let near_meet: Vec<usize> = (0..places.len())
         .filter(|&k| dist(places[k].world, places[meet].world) <= 30_000_000)

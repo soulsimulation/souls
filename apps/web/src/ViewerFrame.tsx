@@ -287,6 +287,9 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   const pause = async () => { if (shownTick == null || !handle) return; if (!recorded) await handle.seek(shownTick); handle.setPlaying(false); };
   const playing = recorded && state?.playback === 'playing';
   const pillText = arriving || state?.loading || lost || settledReason ? status : catchingUp ? 'Catching up' : recorded ? clock ? `Recorded · ${clock}` : 'Recorded' : 'Live';
+  // #7958: the arrival's last hops as the page's own marks (sim:catching-up, sim:live): the time to Live the release's
+  // look waits for, split by tools/speed/time-to-live.mjs
+  useEffect(() => { if (pillText === 'Catching up') arrivalMark('catching-up'); else if (pillText === 'Live' && connected) arrivalMark('live'); }, [pillText, connected]);
   const pillClass = arriving || state?.loading ? 'loading' : lost || settledReason || !current || !connected ? 'warn' : catchingUp ? 'loading' : recorded ? 'recorded' : 'ok';
   const panelPlace = (): CSSProperties => {
     const r = hourButton.current?.getBoundingClientRect(), top = r?.height ? r.bottom + 8 : 60;  // a phone's pill is hidden behind the menu

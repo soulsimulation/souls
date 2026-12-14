@@ -12,15 +12,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const REQUIRED_STEPS = [
   'V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-packages',
   'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web',
-  'V5-server-full', 'V6-join-clerk', 'V6-join-dev',
+  'V6-join-clerk', 'V6-join-dev',
 ];
 // The old server's V6 e2es (scenarios, party, souls-r2, mars-two, lm-two) went with it (#7780, #7806).
 // The launcher e2e (tools/god-skill/e2e/launcher.mjs) is not a CPU gate step: Z3 (2026-10-20) took the stale V6-launcher out;
 // GT (B8, 2026-10-20) rewrote it against the one-view God modal and it runs in V7 (v7-walks.sh), in real Chrome.
 // V3-walk (#7805): every committed template's world, walked by the new engine, against v2/tools/walk-gate/baseline.
 // V3-bundle (lane BUDGET, 2026-10-22): web chunk/total sizes of V2-build-root's apps/web/dist against tools/test-harness/bundle-budget/baseline.json.
-const TAP_STEPS = new Set(['V3-packages', 'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web', 'V5-server-full']);
-export const REQUIRED_PACKAGES = ['music', 'engine-mars', 'world-compiler', 'generators', 'ground', 'kernel', 'brain', 'engine-toy', 'engine-contract', 'protocol', 'engine-native', 'conformance'];
+const TAP_STEPS = new Set(['V3-packages', 'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web']);
+// V5-server-full (the old server's suite) left the contract with apps/server (#2839).
+export const REQUIRED_PACKAGES = ['music', 'world-compiler', 'generators', 'ground', 'kernel', 'engine-contract', 'protocol', 'engine-native', 'conformance'];
 /** Runs made before 2026-10-16 name the EF4 conformance package by its old directory, packages/catalog. */
 const PACKAGE_ALIASES = { catalog: 'conformance' };
 const STEP_EXCLUSIONS = new Set(); // No step is excluded whole any more (the launcher e2e moved to V7, see above).
@@ -267,97 +268,15 @@ export function readRun(dir, expected, manifest, requiredSteps = REQUIRED_STEPS,
     }
     for (const step of requiredSteps) if (!steps[step]) errors.push(`missing mandatory step: ${step}`);
   } catch (e) { errors.push(`missing/invalid summary: ${e.message}`); }
-  let collectionRecovery;
-  if (metadata && metadata.suiteCompleted !== true) {
-    try {
-      collectionRecovery = recoverAssetCollisions(dir, metadata, requiredSteps, read, options.root || ROOT);
-    } catch (e) { errors.push(`Modal suite did not complete: ${e.message}`); }
-  }
-  return { dir: resolve(dir), metadata, steps, evidence, errors, ...(collectionRecovery && { collectionRecovery }) };
+  if (metadata && metadata.suiteCompleted !== true) errors.push('Modal suite did not complete');
+  return { dir: resolve(dir), metadata, steps, evidence, errors };
 }
 
-// Historical collector compatibility, not a waiver: this exact collector discards duplicate informational asset
-// diagnostics after retaining every group's completion/summary and V5 shards. Future collectors fail closed here.
-const ASSET_COLLISION_COLLECTOR = 'f2812707466098b30ab8fd7f280cd65bee6a8481';
-const COLLISION_GROUPS = {
-  a: { only: 'V1-types,V2-build-root,V2-build-worlds,V3-harness,V3-bundle,V3-packages,V4-web,V4-web-baseline,V6-scenarios,V6-join-clerk,V6-join-dev,V7-old-worlds,V7-new-world,V7-camera-dpr2,V7-god-modal,V8-history-boot', shard: null, suiteExit: 0 },
-  s: { only: 'V3-walk,V3-mars-engine,V3-client-cli,V3-launcher-unit,V6-party,V6-souls-r2,V6-souls-ux,V6-mars-two,V6-lm-two', shard: null, suiteExit: 0 },
-  'v5-1': { only: 'V5-server-full', shard: '1/2', suiteExit: 0 },
-  'v5-2': { only: 'V5-server-full', shard: '2/2', suiteExit: 0 },
-};
 function verifyHarnessArchive(metadata, root) {
   if (!/^[0-9a-f]{40}$/.test(metadata.harnessRef || '')) throw Error('missing exact harness commit');
   if (gitAt(root, 'rev-parse', `${metadata.harnessRef}:tools/test-harness`) !== metadata.harnessTree) throw Error('metadata mismatch: harnessTree');
   const archive = execFileSync('git', ['-C', root, 'archive', '--format=tar.gz', metadata.harnessRef, 'tools/test-harness'], { maxBuffer: MAX_BUFFER });
   if (sha256(archive) !== metadata.harnessArchiveSha256) throw Error('metadata mismatch: harnessArchiveSha256');
-}
-function recoverAssetCollisions(dir, m, requiredSteps, read, root) {
-  const require = (ok, why) => { if (!ok) throw Error(`asset collection recovery: ${why}`); };
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  require(m.suiteCompleted === false && m.suiteExit === 0 && m.only === undefined && same(requiredSteps, REQUIRED_STEPS), 'not a full completed execution');
-  verifyHarnessArchive(m, root);
-  require(gitAt(root, 'rev-parse', `${m.harnessRef}:tools/test-harness/modal_suite.py`) === ASSET_COLLISION_COLLECTOR, 'unsupported collector');
-  require(same(m.fanout?.groups, COLLISION_GROUPS), 'unexpected group plan');
-  const problems = ['s', 'v5-1', 'v5-2'].map(g => `group ${g}: file collision V0-assets.log`);
-  require(same(m.fanout?.problems, problems), 'unexpected collector problems');
-  require(same(readdirSync(join(dir, 'out/groups')).sort(), Object.keys(COLLISION_GROUPS).sort()), 'missing/extra retained group');
-  require(/^[0-9a-f]{40}$/.test(m.sourceSha || '') && /^[0-9a-f]{64}$/.test(m.sourceArchiveSha256 || ''), 'missing source identity');
-  read(join(dir, 'out/suite/V0-assets.log')); // --check --quiet legitimately produces an empty file.
-  const rows = path => {
-    const lines = read(path).trimEnd().split('\n');
-    require(lines.shift() === 'step\texit\tseconds\tlog', 'invalid group summary header');
-    const parsed = lines.map(l => l.split('\t'));
-    require(parsed.every(r => r.length === 4 && /^\d+$/.test(r[2]) && (r[3] === '-' || r[3] === `/out/suite/${r[0]}.log`)), 'malformed group summary');
-    require(new Set(parsed.map(r => r[0])).size === parsed.length, 'duplicate summary row');
-    return parsed;
-  };
-  const summaries = {};
-  for (const [name, plan] of Object.entries(COLLISION_GROUPS)) {
-    const gm = JSON.parse(read(join(dir, 'out/groups', name, 'RUN-METADATA.json')));
-    const { fanout, suiteCompleted, ...identity } = m;
-    require(same(Object.keys(gm).sort(), [...Object.keys(identity), 'suiteCompleted'].sort()), `${name}: metadata fields differ`);
-    require(gm.suiteCompleted === true && Object.entries(identity).every(([k, v]) => same(gm[k], v)), `${name}: incomplete or mismatched identity/runtime`);
-    const rs = summaries[name] = rows(join(dir, 'out/groups', name, 'SUMMARY.tsv'));
-    const wanted = plan.only.split(',').filter(s => REQUIRED_STEPS.includes(s) || s === 'V8-history-boot');
-    require(same(rs.map(r => r[0]), wanted), `${name}: missing/extra/reordered steps`);
-    for (const r of rs) require(r[0] === 'V8-history-boot' ? same(r, ['V8-history-boot', 'SKIP', '0', '-']) : /^\d+$/.test(r[1]) && r[3] === `/out/suite/${r[0]}.log`, `${name}: unexpected exit/log`);
-  }
-  const all = gitAt(root, 'ls-tree', '-r', '--name-only', m.sourceSha, '--', 'apps/server/src').split('\n')
-    .filter(f => f.endsWith('.test.ts')).map(f => f.slice('apps/server/'.length)).sort().join('\n') + '\n';
-  require(all !== '\n', 'empty source server inventory');
-  const picked = [], logs = [], attribution = [];
-  for (const name of ['v5-1', 'v5-2']) {
-    const path = file => join(dir, 'out/groups', name, file);
-    require(read(path('V5-all-files.txt')) === all, `${name}: server inventory differs from source`);
-    picked.push(read(path('V5-shard-files.txt')));
-    require(picked.at(-1).trim().length > 0, `${name}: empty shard`);
-    logs.push(read(path('V5-server-full.log')));
-    attribution.push(read(path('V5-server-full-files.jsonl')));
-    const parsed = parseTap(logs.at(-1), name), events = attribution.at(-1).trim().split('\n').map(JSON.parse);
-    require(!parsed.errors.length, `${name}: incomplete server TAP`);
-    require(events.at(-1)?.event === 'test:summary', `${name}: incomplete server attribution`);
-    const exit = Number(summaries[name][0][1]), failures = parsed.tests.filter(t => t.status === 'fail' && !t.aggregate);
-    require(exit < 128 && exit !== 124 && (exit === 0 ? !failures.length : failures.length > 0), `${name}: exit/assertion mismatch or infrastructure exit`);
-    const counters = { tests: 'tests', suites: 'suites', pass: 'passed', fail: 'failed', cancelled: 'cancelled', skipped: 'skipped', todo: 'todo', topLevel: 'topLevel' };
-    require(Object.entries(counters).every(([k, v]) => parsed.counts[k] === events.at(-1).counts?.[v]), `${name}: attribution/TAP counts differ`);
-    const files = new Set();
-    for (const event of events.slice(0, -1)) {
-      // Node emits per-file summaries too; the last event is the complete shard's aggregate (checked above).
-      if (event.event === 'test:summary') continue;
-      require(['test:pass', 'test:fail'].includes(event.event) && typeof event.file === 'string' && typeof event.name === 'string' && ['test', 'suite'].includes(event.type), `${name}: malformed server attribution`);
-      files.add(sourceFile(event.file).replace(/^apps\/server\//, ''));
-    }
-    require([...files].sort().join('\n') + '\n' === picked.at(-1), `${name}: executed files differ from shard inventory`);
-  }
-  require(picked.join('') === all, 'server shards are not an exact ordered cover');
-  require(read(join(dir, 'out/suite/V5-server-full.log')) === logs.join(''), 'merged server log differs from shards');
-  require(read(join(dir, 'out/suite/V5-server-full-files.jsonl')) === attribution.join(''), 'merged server attribution differs from shards');
-  const shardRows = [summaries['v5-1'][0], summaries['v5-2'][0]];
-  const server = ['V5-server-full', String(Math.max(...shardRows.map(r => Number(r[1])))), String(Math.max(...shardRows.map(r => Number(r[2])))), '/out/suite/V5-server-full.log'];
-  const merged = [...summaries.a, ...summaries.s, server].sort(([a], [b]) => a.localeCompare(b));
-  require(same(rows(join(dir, 'out/suite/SUMMARY.tsv')).sort(([a], [b]) => a.localeCompare(b)), merged), 'merged summary differs from groups');
-  return { schemaVersion: 1, kind: 'informational-assets-collision', rawSuiteCompleted: false, executionCompleted: true,
-    collectorBlob: ASSET_COLLISION_COLLECTOR, groups: Object.keys(COLLISION_GROUPS), problems, serverFiles: all.trimEnd().split('\n').length };
 }
 
 /** options.driverTestsChanged: the cached baseline ran other laptop-side driver files (same suite tree, see DRIVER_ONLY);
@@ -506,7 +425,7 @@ export const SUCCESS = new Set(['pass', 'quarantined']);
 /** Laptop-side gate driver files (relative to tools/test-harness). Nothing here changes what a container runs, except
  * that V3-harness executes their self-tests, so compareRuns lets those be renamed against a cached baseline. Everything
  * else (modal_suite.py, remote-suite.sh, one-validation.sh, package-suite.sh, quarantine.json, step scripts,
- * v5-durations.json, campus-assets.json, …) stays in the key. */
+ * campus-assets.json, …) stays in the key. */
 export const DRIVER_ONLY = ['release-gate.mjs', 'ship-receipt.mjs', 'release-gate.test.mjs', 'ship-receipt.test.mjs', 'release-no-delete.test.mjs', 'REMOTE-SUITE.md'];
 /** Files that say how the driver compares results, not what runs (#1461): renames.json is read only by compareRuns on the
  * laptop, so adding a reviewed rename never invalidates a cached baseline. quarantine.json stays in the key: the
@@ -758,19 +677,21 @@ export function cacheAdd(runDir, { root = ROOT, cacheDir = defaultCacheDir(root)
 // e2e/, .github/ ...) select the full contract; docs and other tools never gate (the CPU contract does not cover them),
 // except the tools directories whose own tests or e2es are contract steps.
 const V6_STEPS = REQUIRED_STEPS.filter(step => step.startsWith('V6-'));
-const STEP_SETS = { V1: ['V1-types'], V2: ['V2-build-root', 'V2-build-worlds'], V4: ['V4-web'], V5: ['V5-server-full'], V6: V6_STEPS };
+const STEP_SETS = { V1: ['V1-types'], V2: ['V2-build-root', 'V2-build-worlds'], V4: ['V4-web'], V6: V6_STEPS };
 export const SCOPE_RULES = [
-  // V3-walk audits fixed world fixtures and a fresh Eden genesis, which the server and the packages produce
-  ['apps/server/', ['V1', 'V3-packages', 'V3-walk', 'V5', 'V6']],
-  ['apps/web/', ['V1', 'V2', 'V3-bundle', 'V4']],
+  // The page imports mars/viewer/engine's modules; CI's mars-engine leg runs their suite (V3-mars-engine).
+  ['apps/web/', ['V1', 'V2', 'V3-bundle', 'V3-mars-engine', 'V4']],
   // Owned music inputs feed the generated web playlist as well as package composition checks.
   ['packages/music/', ['V1', 'V2', 'V3-bundle', 'V3-packages', 'V4']],
-  ['packages/', ['V1', 'V3-packages', 'V3-mars-engine', 'V3-walk', 'V5']],
+  // V3-walk audits fixed world fixtures and a fresh Eden genesis, which the packages produce.
+  ['packages/', ['V1', 'V3-packages', 'V3-walk']],
   ['tools/client-eval/', ['V3-client-cli']],
-  ['tools/world-launcher/', ['V3-launcher-unit', 'V6']],
-  ['tools/god-skill/', ['V6']],
-  // The server builds the pinned shared presets (Pip, monster, ghost, centaur) from this source and refuses drifted bytes
-  ['tools/body-authoring/', ['V5']],
+  // The V6 e2es start the old server; no CI job runs them, so no path picks them (a full gate still lists them, #2839).
+  ['tools/world-launcher/', ['V3-launcher-unit']],
+  // The page, its tests and the packages import tools/god-skill (kits, vocabularies, the world compiler's legacy core).
+  ['tools/god-skill/', ['V1', 'V3-packages', 'V4']],
+  // CI's packages leg runs the body-authoring renderer tests (ci.yml).
+  ['tools/body-authoring/', ['V3-packages']],
   ['tools/', []],
   ['docs/', []],
   // Engine v2 (#2635) never runs today's gate: CI's `v2` job (.github/scripts/ci-scope.mjs) is its check (K15, #2637)
@@ -813,9 +734,6 @@ export const CI_COVERED = {
   'V3-launcher-unit': { jobs: ['launcher-*'], command: ['node .github/scripts/test-legs.mjs launcher "$TEST_LEG"', 'node --test --test-concurrency=1 "${files[@]}"'],
     defs: ['.github/scripts/test-legs.mjs'], tests: true },
   'V4-web': { jobs: ['web'], command: 'bash tools/test-harness/web-suite.sh', defs: ['tools/test-harness/web-suite.sh', 'tools/test-harness/web-loader.mjs'], tests: true },
-  // every server shard (SERVER_SHARDS at the candidate, .github/scripts/server-test-files.mjs) plus the latency job
-  'V5-server-full': { jobs: ['server-*', 'latency'], command: "import { serverTestFiles, serverShardPlan, SERVER_TEST_CONCURRENCY } from './.github/scripts/server-test-files.mjs';",
-    defs: ['.github/scripts/server-test-files.mjs'], tests: true },
 };
 /** Definitions every covered step depends on: the workflow (without its comments and the `repo` and `smoke` jobs, which
  * run no contract step) and the job picker. */
@@ -890,9 +808,8 @@ export function ciEvidence(sha, { repo, api = ghApi, log = id => ghLog(repo, id)
   }
   const conclusion = Object.fromEntries(jobs.map(j => [j.name, j.conclusion])), jobId = Object.fromEntries(jobs.map(j => [j.name, j.id]));
   const ciYml = ciDefinition('ci.yml', file) || '';
-  const shards = Number(/export const SERVER_SHARDS = (\d+)/.exec(file('.github/scripts/server-test-files.mjs') || '')?.[1]);
   const launcherLegs = Number(/launcher: \{ legs: (\d+)/.exec(file('.github/scripts/test-legs.mjs') || '')?.[1]);
-  const count = { 'server-*': shards, 'launcher-*': launcherLegs };
+  const count = { 'launcher-*': launcherLegs };
   const drifted = name => { const now = ciDefinition(name, file), then = ciDefinition(name, baselineFile); return now === null || then === null || now !== then; };
   const logs = new Map(), readLog = name => {
     if (!logs.has(name)) { try { logs.set(name, ciLogSkips(log(jobId[name]))); } catch (e) { logs.set(name, { error: String(e.message).split('\n')[0] }); } }
@@ -908,7 +825,7 @@ export function ciEvidence(sha, { repo, api = ghApi, log = id => ghLog(repo, id)
     const changed = [...CI_COMMON_DEFINITIONS, ...c.defs].filter(drifted);
     if (changed.length) { notCovered[step] = `CI definitions differ from the baseline's: ${changed.join(', ')}`; continue; }
     const names = c.jobs.flatMap(j => !(j in count) ? [j] : Number.isInteger(count[j]) && count[j] > 0 ? Array.from({ length: count[j] }, (_, i) => j.replace('*', i)) : [null]);
-    if (names.includes(null)) { notCovered[step] = `${c.jobs.includes('server-*') ? 'SERVER_SHARDS' : 'the launcher leg count (test-legs.mjs)'} unreadable at the commit`; continue; }
+    if (names.includes(null)) { notCovered[step] = 'the launcher leg count (test-legs.mjs) unreadable at the commit'; continue; }
     const bad = names.filter(n => conclusion[n] !== 'success');
     if (bad.length) { notCovered[step] = `job(s) not successful in run ${run.id}: ${bad.map(n => `${n}=${conclusion[n] ?? 'absent'}`).join(', ')}`; continue; }
     if (c.tests) {

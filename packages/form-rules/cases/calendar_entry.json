@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:calendar_entry (#3703, revised for #6483): a notice of something that happens. Its poster writes its words, start and end (post), once; any Soul says it will come or not (show_interest, drop_interest), each its own link; its poster takes it down. The revision adds part_of, the one programme item it is a part of: a link a creator's programme edit makes (souls-god event --programme), which no form writes, since a form links only its actor.",
+ "about": "eden:calendar_entry (#3703, revised for #6483): a notice of something that happens. Its poster writes its words, start and end (post), once; any Soul says it will come or not (show_interest, drop_interest), each its own link; its poster takes it down. The revision adds part_of, the one programme item it is a part of: a link a creator's programme edit makes (souls-god event --programme), which no form writes, since a form links only its actor. #7911: a notice a creator tied to a thing (its place link) is not posted again by a Soul: its end ends what is held at that thing.",
  "cases": [
   {
    "name": "post_every_need_met",
@@ -118,6 +118,77 @@
     "verdict": "no",
     "need": 0,
     "reason": "already_linked"
+   }
+  },
+  {
+   "name": "post_tied_to_a_thing",
+   "act": {
+    "this": "t1",
+    "form": "post",
+    "args": {
+     "words": "w_party",
+     "start": 1000,
+     "end": 2000
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [],
+       "place": [
+        "t2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "t2": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "already_linked",
+    "says": "tied_notice"
    }
   },
   {

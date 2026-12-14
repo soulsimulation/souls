@@ -1822,6 +1822,7 @@ fn e5_transfer(at: usize, form: &str, args: &[(&str, u64)]) -> Result<Vec<E5Set>
         stocks: &crate::forms::Stocks::new(),
         timed: &Default::default(),
         within_reach: &|_| None,
+        body_place: &|_, _| false,
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .map_err(|r| r.name)?;
@@ -1898,6 +1899,7 @@ fn e5_a_transfer_between_kinds_that_number_the_field_differently_moves_the_amoun
         stocks: &crate::forms::Stocks::new(),
         timed: &Default::default(),
         within_reach: &|_| None,
+        body_place: &|_, _| false,
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .expect("the transfer is not refused");
@@ -2065,6 +2067,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             stocks: &stocks,
             timed: &Default::default(),
             within_reach: &|_| None,
+            body_place: &|_, _| false,
         }
         .entries(
             &mut Minter::new(Scope([0x48; 16])),
@@ -2170,6 +2173,7 @@ fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
             stocks: &stocks,
             timed: &timed,
             within_reach: &|_| None,
+            body_place: &|_, _| false,
         }
         .entries(
             &mut Minter::new(Scope([0x63; 16])),
@@ -2300,6 +2304,7 @@ fn a_transfer_lands_in_a_timed_field_in_a_finer_unit() {
             stocks: &Default::default(),
             timed: &timed,
             within_reach: &|_| None,
+            body_place: &|_, _| false,
         }
         .entries(
             &mut Minter::new(Scope([0x63; 16])),

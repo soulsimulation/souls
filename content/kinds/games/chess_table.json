@@ -95,7 +95,7 @@
       "needs": [{"need": "state", "field": "phase", "is": "playing"}, {"need": "state", "field": "turn", "is": "white"}],
       "steps": [{"step": "move", "move": "slide", "at": "board"}],
       "hatch": {
-        "module": "prov-12203ac19915965fce39e921c820a49341fb7cb3660a8e88103493ee12f39ca7b174",
+        "module": "prov-12205f0b1358e2c72be5829cb32eb25dff4330ddd535576f7ee65b9133a97ffe4546",
         "reads": [
           {"field": "pieces"},
           {"field": "turn"},
@@ -118,7 +118,7 @@
       "needs": [{"need": "state", "field": "phase", "is": "playing"}, {"need": "state", "field": "turn", "is": "black"}],
       "steps": [{"step": "move", "move": "slide", "at": "board"}],
       "hatch": {
-        "module": "prov-12203ac19915965fce39e921c820a49341fb7cb3660a8e88103493ee12f39ca7b174",
+        "module": "prov-12205f0b1358e2c72be5829cb32eb25dff4330ddd535576f7ee65b9133a97ffe4546",
         "reads": [
           {"field": "pieces"},
           {"field": "turn"},
@@ -176,8 +176,8 @@
     }
   },
   "roles": {
-    "white": {"need": "required", "open": true, "places": {"in": "this", "slots": ["white_seat"], "posture": "sit"}},
-    "black": {"need": "required", "open": true, "places": {"in": "this", "slots": ["black_seat"], "posture": "sit"}}
+    "white": {"need": "required", "open": true, "turn": {"field": "turn"}, "places": {"in": "this", "slots": ["white_seat"], "posture": "sit"}},
+    "black": {"need": "required", "open": true, "turn": {"field": "turn"}, "places": {"in": "this", "slots": ["black_seat"], "posture": "sit"}}
   },
   "motion": {"how": "pushed_by_one"},
   "loose": {"ever": true},

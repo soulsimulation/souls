@@ -539,10 +539,10 @@ impl Row {
         }
     }
 
-    /// Waits (at most 20 s) until the row's `F_BRACED` names `frames`.
+    /// Waits (at most 20 s of the world's time) until the row's `F_BRACED` names `frames`.
     fn until_braced(&self, frames: &[&str]) {
         let want: BTreeSet<u64> = frames.iter().map(|f| self.plan.number(f)).collect();
-        let end = Instant::now() + Duration::from_secs(20);
+        let t0 = world_tick(&self.w);
         loop {
             let b = self.braced();
             if want.is_subset(&b) {
@@ -552,7 +552,10 @@ impl Row {
                 );
                 return;
             }
-            assert!(Instant::now() < end, "{frames:?} never braced: {b:?}");
+            assert!(
+                world_since(&self.w, t0) < Duration::from_secs(20),
+                "{frames:?} never braced: {b:?}"
+            );
             pass(&self.w, Duration::from_millis(200));
         }
     }
@@ -615,9 +618,9 @@ impl Row {
         ]);
         let got = self.hands[lifter].act("part:raise", crew, into);
         self.ok(&got, &format!("{place} raised"));
-        let t0 = Instant::now();
+        let t0 = world_tick(&self.w);
         while self.holds(crew).is_none_or(|h| h.phase != HELD) {
-            if t0.elapsed() > Duration::from_secs(60) {
+            if world_since(&self.w, t0) > Duration::from_secs(60) {
                 self.says();
                 panic!("{place} never held: {:?}", where_is(&self.w, frame));
             }
@@ -1319,11 +1322,11 @@ fn deck_beam_raised(tag: &str) -> (Row, Id, Id) {
     (r, crew, beam)
 }
 
-/// Runs the row's world on until crew `crew`'s contacts say `until`, at most 60 s of the test's time.
+/// Runs the row's world on until crew `crew`'s contacts say `until`, at most 60 s of the world's time.
 fn run_until(r: &Row, crew: Id, until: impl Fn(&Holds) -> bool, what: &str) {
-    let t0 = Instant::now();
+    let t0 = world_tick(&r.w);
     while r.holds(crew).is_none_or(|h| !until(&h)) {
-        if t0.elapsed() > Duration::from_secs(60) {
+        if world_since(&r.w, t0) > Duration::from_secs(60) {
             r.says();
             panic!("{what}: {:?}", r.holds(crew));
         }

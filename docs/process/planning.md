@@ -30,7 +30,7 @@ permit work and the necessary resources and authority exist. `agent:ready` means
 `agent:claimed` records that someone is working on it. Imported or old issues need a current-main check before
 they become ready. An old failure is a finding to verify, not proof that a rewrite is needed.
 
-Under the plan ([#6385](https://github.com/soulsimulation/souls/issues/6385)) the selection is already made: a lane
+Under the plan ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) the selection is already made: a lane
 takes the next unchecked task of its tracker, in the plan's order across lanes, and the
 [coordinator](development-coordinator.md#dispatch) keeps at least six lanes running. Outside the plan, the owner
 selects a few issues by user impact, urgency, cost and what they unblock. Check open PRs and claimed

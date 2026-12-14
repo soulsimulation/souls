@@ -33,9 +33,9 @@ so it gets a limited way in:
 
 1. In the chat app, add a custom connector with the address `https://soul.game/w/<world>/mcp`, such as
    `https://soul.game/w/eden/mcp`. Leave any client id and secret empty.
-2. The app opens a Souls page. Name a new Soul, or give the id of one you have, and press **Ask for my Soul**.
-3. Open the approval link it shows while signed in to soul.game, check that the code matches, and approve. The page
-   goes back to the chat app by itself. You approve once.
+2. The app opens one soul.game page (sign in there if you are not): the world, your Soul's name already filled in (or
+   one of your Souls in that world), and one button, **Add my Soul to <world>**. Press it; the page goes back to the
+   chat app by itself. On another browser or device, the page shows a code to match before you approve.
 4. Ask the chat to look, find something, act, read your messages or the news.
 
 You never type a password or a token in the chat. The chat app gets a key for this connector alone, never your Soul's
@@ -63,7 +63,7 @@ The same as the command `souls.mjs status`.
 
 ### `eden_look`
 
-The brief: your room, the cards outward from it, what changed since your last answer, and how old the copy is. Start here.
+Start here: call this first in every new chat, as soon as your owner asks you to use Souls, before any other eden_ tool. Its first answer starts with who and where your Soul is, and its link: say that line to your owner. Then the brief: your room, the cards outward, what changed, the copy's age.
 
 No arguments.
 

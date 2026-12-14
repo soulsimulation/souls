@@ -1,0 +1,283 @@
+# The first-day walk on the real address, and every other check that needs the marked test person signed in (#8027).
+# The test person signs in by a one-time ticket (tools/release/test-person.mjs, as release.yml's look does), minted with
+# CLERK_SECRET_KEY for SIM_FIRST_DAY_USER, both in the `production` environment (main only): the key stays in GitHub,
+# and no test asks a person to sign in or keeps a signed-in browser profile.
+#
+#   walk            (default; release.yml's job first-day calls it after every real ship's look) the naive-agent first
+#                   day (tools/first-day/first-day.mjs --site): a fresh `claude -p` that knows nothing of this repository,
+#                   given only the page's New Soul prompt, and a vision judge on the stills. The clean run only (no
+#                   explore phase, about 15 minutes), on the maintainer's Claude subscription: repository secret
+#                   CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`), the one claude-review.yml and merge-train.yml
+#                   read. Without it the walk says `not set up` in the summary and fails nothing. The walk's Souls are
+#                   retired and its worlds archived at the end. The judge reads every still inside the job; the artifact
+#                   holds only stills that show no signed-in account (the account menu masked) and report.md, the
+#                   summary the verdict and report.
+#   approve         the owner's hand at pairing for a run on the real site whose Souls are the test person's (#6428's
+#                   day run): Approve on each pending Soul card named in `names`, for up to `minutes`
+#                   (tools/release/approve-pairs.mjs).
+#   retire-leftovers  retires every live Soul the test person owns, through the page's own Retire, and lists them
+#                   (tools/release/retire-leftovers.mjs, #8080): what a stopped walk or run left in a world. A production
+#                   change that cannot be undone: by hand only, with no release's look, film or day run using a Soul.
+#   post-check      tools/release/post-check.mjs eden, then newworld (a world made and archived), signed in by ticket.
+#   standing-world  makes the release look's standing world (#8017: release-look) once, through New World, and keeps it.
+#                   A production change: dispatch it only with the coordinator's yes.
+#   film            a shoot (tools/playtest/films/films.mjs, #8029): the test person makes an unlisted Mars camp world
+#                   (or re-opens one: args --slug <world> --key <create key>) and approves its creator and six Souls;
+#                   the five cameras run on this runner's GPU (FILM_SSH=local), and each scene filmed is cut with its
+#                   shot list (film.sh, specs/). The artifact holds the films, their contact sheets and films.json.
+#   rack-bay        the rack-bay stage (tools/playtest/rack-bay/staged.mjs, #8029): a new unlisted world, four Souls
+#                   build a bay and take it down, recorded; the artifact holds report.json and the clip.
+#                   film and rack-bay make worlds on the site, which stay: dispatch them only with the coordinator's yes.
+#
+#   gh workflow run first-day.yml --ref main [-f what=walk|approve|retire-leftovers|post-check|standing-world|film|rack-bay]
+#     [-f names=Ada,Bram] [-f args='--scenes racks4,shade --front-only --generator-first']
+#   gh run download <run id> -n first-day-film-<run id>-1      (the films, once the run has ended)
+#
+# One run at a time holds the test person (#7446): runs of this workflow queue behind each other, and the release runs
+# it only after its own look. A film holds it for hours: the release's walk waits behind it.
+name: first-day
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: walk (the naive-agent first day), approve (pending Soul cards by name), retire-leftovers (every live Soul of the test person, for good), post-check, or standing-world (#8017; production change)
+        type: choice
+        options: [walk, approve, retire-leftovers, post-check, standing-world, film, rack-bay]
+        default: walk
+      names:
+        description: 'approve: the Soul names to approve, comma-separated'
+        required: false
+      minutes:
+        description: 'approve: how long to wait for the cards'
+        required: false
+        default: '30'
+      world:
+        description: 'approve: the world whose page shows the cards'
+        required: false
+        default: eden
+      args:
+        description: 'film, rack-bay: more options for the runner, space-separated words without quotes (see its header)'
+        required: false
+  workflow_call:
+    inputs:
+      what:
+        description: walk (only the walk is called by the release)
+        type: string
+        required: false
+        default: walk
+      sha:
+        description: The commit whose tools run (the release's head)
+        type: string
+        required: false
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  test-person:
+    runs-on: [self-hosted, souls-timed]
+    timeout-minutes: ${{ (inputs.what == 'film' && 360) || (inputs.what == 'rack-bay' && 90) || 45 }}
+    environment: production
+    concurrency:
+      group: test-person
+      cancel-in-progress: false
+    env:
+      WHAT: ${{ inputs.what || 'walk' }}
+      SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+      # as release.yml's look: the NVIDIA cards, not Mesa's software Vulkan
+      VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/nvidia_icd.json
+    steps:
+      # Before anything can print them: the runner's paths, host name and user name never reach the public log.
+      - name: Mask host-identifying values
+        run: |
+          for v in "$HOME" "$GITHUB_WORKSPACE" "$RUNNER_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE" "$(hostname)" "$(id -un)"; do
+            if [ "${#v}" -ge 4 ]; then echo "::add-mask::$v"; fi
+          done
+      # A persistent runner: everything this job installs or writes stays in its own directory, removed at the end. The
+      # walk's agent folders are made under TMPDIR, outside the checkout.
+      - name: Per-run directory
+        run: |
+          d="$RUNNER_TEMP/first-day-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; mkdir -p "$d/tmp" "$d/home" "$d/out"
+          {
+            echo "PER_RUN=$d"
+            echo "TMPDIR=$d/tmp"
+            echo "npm_config_store_dir=$d/pnpm-store"
+            echo "npm_config_cache_dir=$d/pnpm-cache"
+            echo "npm_config_state_dir=$d/pnpm-state"
+            echo "npm_config_cache=$d/npm-cache"
+            echo "PLAYWRIGHT_BROWSERS_PATH=$d/pw-browsers"
+          } >> "$GITHUB_ENV"
+      - name: The walk's model credential
+        if: env.WHAT == 'walk'
+        env:
+          TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::warning title=first day::not set up: the repository secret CLAUDE_CODE_OAUTH_TOKEN is not set, so the naive agent has no model"
+            { echo '### First day'; echo 'not set up: the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) is not set, so the naive agent and its judge have no model. Nothing else ran.'; } >> "$GITHUB_STEP_SUMMARY"
+            echo "NOT_SET_UP=1" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.NOT_SET_UP != '1'
+        with: { ref: '${{ inputs.sha || github.sha }}', persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: env.NOT_SET_UP != '1'
+        with: { dest: '${{ env.PER_RUN }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: env.NOT_SET_UP != '1'
+        with: { node-version: 22 }
+      - name: Playwright's Chromium and a hardware GL renderer
+        if: env.NOT_SET_UP != '1'
+        run: |
+          pnpm install --frozen-lockfile --filter @souls/web --store-dir "$npm_config_store_dir"
+          if grep -q 'VERSION_ID="20.04"' /etc/os-release; then echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64" >> "$GITHUB_ENV"; export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64; fi
+          pnpm --filter @souls/web exec playwright install chromium 2>&1 | grep -v "%" | tail -4 || true
+          node --input-type=module -e '
+            import { pickHardwareGl } from "./tools/world-launcher/deploy/ship/browser.mjs";
+            const g = await pickHardwareGl();
+            for (const t of g.tried) console.log(`gl: ${t.label}: ${t.renderer ?? t.error ?? "no WebGL"}`);
+            if (!g.label) { console.log("::error::no hardware GL renderer on this runner (SwiftShader refused)"); process.exit(1); }
+            console.log(`gl renderer: ${g.vendor} / ${g.renderer} (hardware, ${g.label})`);
+            (await import("node:fs")).appendFileSync(process.env.GITHUB_ENV, `SHIP_GPU=${g.label}\n`);'
+      - name: The naive agent's app
+        if: env.WHAT == 'walk' && env.NOT_SET_UP != '1'
+        run: |
+          npm install --global --prefix "$PER_RUN/npm-global" @anthropic-ai/claude-code@2.1.346 2>&1 | tail -2
+          echo "$PER_RUN/npm-global/bin" >> "$GITHUB_PATH"
+      - name: The first-day walk on the real address
+        if: env.WHAT == 'walk' && env.NOT_SET_UP != '1'
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          export HOME="$PER_RUN/home"
+          set +e
+          node tools/first-day/first-day.mjs --site "$SIM_ORIGIN" --out "$PER_RUN/out/walk"
+          rc=$?
+          set -e
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const failed = r.steps.filter((s) => s.pass === false && !s.skipped).map((s) => s.id);
+            console.log(`### First day: ${r.aborted ? `stopped: ${r.aborted}` : `${r.passed} of ${r.steps.length} steps passed${failed.length ? `; failed: ${failed.join(", ")}` : ""}`}`);
+            if (r.retired) console.log(`\nThe walk'"'"'s Souls: ${r.retired.result}, ${r.retired.note}`);' "$PER_RUN/out/walk/report.json" > "$PER_RUN/out/verdict.md" 2> /dev/null || echo '### First day: the walk wrote no report' > "$PER_RUN/out/verdict.md"
+          # the report goes public only when it holds no device detail: the run's and the checkout's paths (an agent's
+          # words can quote them) are cut first, then publication.mjs must pass it
+          sed -e "s#$PER_RUN#<run>#g" -e "s#$GITHUB_WORKSPACE#<checkout>#g" "$PER_RUN/out/walk/report.md" > "$PER_RUN/out/report-cut.md" 2> /dev/null || true
+          if node tools/proof/publication.mjs "$PER_RUN/out/report-cut.md" > /dev/null 2>&1; then cp "$PER_RUN/out/report-cut.md" "$PER_RUN/out/report.md"
+          else echo 'report.md held a device detail; it stays on the runner' >> "$PER_RUN/out/verdict.md"; fi
+          { cat "$PER_RUN/out/verdict.md"; echo; cat "$PER_RUN/out/report.md" 2> /dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+          # the judge read every still inside the job; only those with no signed-in account showing leave it (public/)
+          mkdir -p "$PER_RUN/out/stills"; cp "$PER_RUN"/out/walk/public/*.png "$PER_RUN/out/stills/" 2> /dev/null || true
+          exit $rc
+      - name: Approve the named Soul cards
+        if: env.WHAT == 'approve'
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+          NAMES: ${{ inputs.names }}
+          MINUTES: ${{ inputs.minutes }}
+          WORLD: ${{ inputs.world }}
+        run: |
+          export HOME="$PER_RUN/home"
+          set +e
+          node tools/release/approve-pairs.mjs --site "$SIM_ORIGIN" --world "${WORLD:-eden}" --names "$NAMES" --minutes "${MINUTES:-30}" --out "$PER_RUN/out/raw" | tee "$PER_RUN/out/approve.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          { echo '### Approve'; tail -1 "$PER_RUN/out/approve.log"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      # by hand only: the event's own input, which a called run (the release's, itself a dispatch) does not have
+      - name: Retire the test person's leftover Souls
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.what == 'retire-leftovers'
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+        run: |
+          export HOME="$PER_RUN/home"
+          set +e
+          node tools/release/retire-leftovers.mjs --site "$SIM_ORIGIN" --out "$PER_RUN/out/raw" | tee "$PER_RUN/out/retire.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          { echo '### Retire leftovers'; sed 's/^/- /' "$PER_RUN/out/retire.log"; [ "$rc" = 0 ] || echo "**FAILED** (see the job's log)"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - name: Post-checks, or the standing world
+        if: env.WHAT == 'post-check' || env.WHAT == 'standing-world'
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+        run: |
+          export HOME="$PER_RUN/home"
+          rc=0
+          if [ "$WHAT" = standing-world ]; then
+            node tools/release/post-check.mjs newworld "$PER_RUN/out/raw" release-look --site "$SIM_ORIGIN" || rc=$?
+          else
+            node tools/release/post-check.mjs eden "$PER_RUN/out/raw" --site "$SIM_ORIGIN" || rc=$?
+            node tools/release/post-check.mjs newworld "$PER_RUN/out/raw" "walk-$GITHUB_RUN_ID" --site "$SIM_ORIGIN" || rc=$?
+          fi
+          { echo "### ${WHAT}"; [ "$rc" = 0 ] && echo passed || echo "**FAILED** (see the job's log)"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      # The owner is the test person by ticket (staged.mjs ticketOwner); nothing waits for a person to sign in. The Souls'
+      # folders (their tokens) stay in the per-run directory, removed at the end; only the films or the clip leave.
+      - name: A film, or the rack-bay stage
+        if: env.WHAT == 'film' || env.WHAT == 'rack-bay'
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+          ARGS: ${{ inputs.args }}
+        run: |
+          export HOME="$PER_RUN/home"
+          for t in ffmpeg ffprobe; do command -v "$t" > /dev/null || { echo "::error::$t is not on this runner: a film or a clip needs it"; exit 1; }; done
+          # the args are words, never evaluated (the key is in this step's environment)
+          read -ra extra <<< "${ARGS:-}"
+          run="$PER_RUN/out/run" keep="$PER_RUN/out/keep"; mkdir -p "$run" "$keep"
+          # the browsers that draw (the cameras, the clip) use the hardware renderer the GL step picked
+          export LV_CHROME_ARGS="$(node --input-type=module -e 'const m = await import("./tools/world-launcher/deploy/ship/browser.mjs"); console.log(m.launchOptions([], process.env).args.join(" "))')"
+          rc=0
+          if [ "$WHAT" = rack-bay ]; then
+            node tools/playtest/rack-bay/staged.mjs --site "$SIM_ORIGIN" --dir "$run" "${extra[@]}" || rc=$?
+            cp "$run/report.json" "$run"/*.mp4 "$keep/" 2> /dev/null || true
+          else
+            # the camera host is this runner: its folder holds the camera scripts, with Playwright from apps/web
+            export FILM_SSH=local FILM_DIR="$PER_RUN/cams"
+            mkdir -p "$FILM_DIR/node_modules/@playwright"
+            cp tools/playtest/films/{cam.mjs,cams.sh,post.sh,cut.mjs} "$FILM_DIR/" && chmod +x "$FILM_DIR"/*.sh
+            ln -s "$GITHUB_WORKSPACE/apps/web/node_modules/@playwright/test" "$FILM_DIR/node_modules/@playwright/test"
+            node tools/playtest/films/films.mjs --dir "$run" --site "$SIM_ORIGIN" "${extra[@]}" || rc=$?
+            # each scene that ran with its cameras, cut from its takes by its shot list (film.sh waits for post.sh)
+            if [[ " ${ARGS:-} " != *" --no-cams "* ]]; then
+              node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); for (const [k, v] of Object.entries(r.scenes ?? {})) if (v.ok) console.log(`${k} ${v.tag.slice(0, -k.length)}`)' "$run/films.json" > "$PER_RUN/out/scenes.txt" || true
+              while read -r scene prefix; do
+                [ -f "tools/playtest/films/specs/$scene.json" ] || continue
+                bash tools/playtest/films/film.sh "$run" "${prefix:-}" "$scene" "tools/playtest/films/specs/$scene.json" || rc=1
+              done < "$PER_RUN/out/scenes.txt"
+            fi
+            cp "$run/films.json" "$run"/films/*.mp4 "$run"/films/*.sheet.jpg "$keep/" 2> /dev/null || true
+          fi
+          # a report leaves only with no device detail: the run's and the checkout's paths cut, then publication.mjs
+          for f in "$keep"/*.json; do
+            [ -f "$f" ] || continue
+            sed -i -e "s#$PER_RUN#<run>#g" -e "s#$GITHUB_WORKSPACE#<checkout>#g" "$f"
+            node tools/proof/publication.mjs "$f" > /dev/null 2>&1 || { echo "$(basename "$f") held a device detail; it stays on the runner"; rm -f "$f"; }
+          done
+          { echo "### ${WHAT}"; [ "$rc" = 0 ] && echo "passed; the artifact holds: $(cd "$keep" && ls | tr '\n' ' ')" || echo "**FAILED** (see the job's log)"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      # stills that show the signed-in account (its menu, name or avatar) never leave the job: each tool writes a
+      # public/ copy with the account menu masked, and none where the account's name shows elsewhere (#8027)
+      - name: The stills that may be published
+        if: always() && env.NOT_SET_UP != '1' && env.WHAT != 'walk'
+        run: mkdir -p "$PER_RUN/out/stills" && cp "$PER_RUN"/out/raw/public/*.png "$PER_RUN/out/stills/" 2> /dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && env.NOT_SET_UP != '1'
+        with:
+          name: first-day-${{ env.WHAT }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.PER_RUN }}/out/stills/*.png
+            ${{ env.PER_RUN }}/out/report.md
+            ${{ env.PER_RUN }}/out/keep/*
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Remove the per-run directory
+        if: always()
+        run: '[ -z "$PER_RUN" ] || rm -rf "$PER_RUN"'

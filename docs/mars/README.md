@@ -1,13 +1,11 @@
-# The Mars engine
+# The legacy Mars runtime and retained renderer
 
-`mars/` is a vendored, hard-forked world engine: a deterministic world and activity runtime in pure TypeScript
-(`mars/viewer/engine/`), a three.js viewer and Lab (`mars/viewer/app/`), and a Cloudflare Worker host
-(`mars/viewer/simulation/`). It was built to model the Mars College desert campus and its buildings
-([campus](campus.md)); in Souls it runs behind the engine contract through `packages/engine-mars` (`ENGINE=mars`). See
-[the engine contract](../architecture/engine-contract.md) for the mapping.
+Souls worlds run on [the v2 engine](../../v2/docs/TRUNK.md). Their page draws people with the character kit and
+renderer parts in `mars/viewer` ([mars/AGENTS.md](../../mars/AGENTS.md)).
 
-The long-term plan is to deprecate `mars/` and generalize its useful parts into Souls. These docs describe the
-engine as it is, briefly; read the code for detail.
+This guide also records the TypeScript activity runtime (`mars/viewer/engine/`), standalone three.js viewer
+and Lab (`mars/viewer/app/`), and Worker host source (`mars/viewer/simulation/`) built for the
+[Mars College campus](campus.md). The runtime remains available to the local Lab and regression tests.
 
 ## Engine overview
 
@@ -32,7 +30,8 @@ engine as it is, briefly; read the code for detail.
   diff. A take records quantized pose tracks and change events; renderers and cameras consume takes, never a live
   runtime.
 - **Execution model of the original host.** "Submit a plan → simulate faster than real time in one request → store
-  a take → viewers poll." Souls' shell supplies the 24/7 loop, event log, accounts and agents around it.
+  a take → viewers poll." The live Souls loop, log, accounts and agents are described in
+  [Souls architecture](../architecture.md).
 
 ## Module map (`mars/viewer/engine/`)
 
@@ -71,6 +70,6 @@ engine as it is, briefly; read the code for detail.
 | [lab.md](lab.md) | The `/lab` sandbox |
 | [planning-budget.md](planning-budget.md) | Performance work and the rules for moving pinned hashes |
 
-Other references: `mars/viewer/public/simulation-agent-guide.md` (the guide the Worker serves to MCP agents),
+Other references: `mars/viewer/public/simulation-agent-guide.md` (the legacy Worker's guide),
 [`mars/viewer/simulation/README.md`](../../mars/viewer/simulation/README.md),
-[`worlds/mars/camp/README.md`](../../worlds/mars/camp/README.md) (the camp Souls runs on this engine).
+[`worlds/mars/camp/README.md`](../../worlds/mars/camp/README.md) (the camp's world definition).

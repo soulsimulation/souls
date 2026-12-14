@@ -14,7 +14,7 @@ release. A **lane** is one agent working: it takes the tranches' tasks one at a 
 tranche. An **area** owns a set of files and contracts and keeps a tracker. In the plan's issues, footers and
 trackers, the word "lane" names an area: read "Lane: engine" as "area: engine".
 
-- **The plan** is [#6385](https://github.com/soulsimulation/souls/issues/6385). It names the areas, the order
+- **The plan** is [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385). It names the areas, the order
   across them, the rules for files that several areas change, the hour ladder and what is parked.
 - **The tranches** are on the board (below): thirteen, each with its goal, its checks, its tasks, the release it
   rides and its ETA. A task belongs to one tranche. A task filed later joins the tranche whose goal it serves.
@@ -27,17 +27,17 @@ trackers, the word "lane" names an area: read "Lane: engine" as "area: engine".
 
 | Area | Tracker | Tier |
 |---|---|---|
-| First run | [#6387](https://github.com/soulsimulation/souls/issues/6387) | 1 |
-| Client package | [#6388](https://github.com/soulsimulation/souls/issues/6388) | 1 |
-| Engine: bodies, walking, correctness | [#6394](https://github.com/soulsimulation/souls/issues/6394) | 1 |
-| World model and search | [#6389](https://github.com/soulsimulation/souls/issues/6389) | 1 |
-| Broadcast and the page | [#6393](https://github.com/soulsimulation/souls/issues/6393) | 2 |
-| God capability | [#6390](https://github.com/soulsimulation/souls/issues/6390) | 2 |
-| Server: health, scaling, cost | [#6395](https://github.com/soulsimulation/souls/issues/6395) | 2 |
-| Group activities as data | [#6391](https://github.com/soulsimulation/souls/issues/6391) | 2 |
-| Rack bay demo | [#6392](https://github.com/soulsimulation/souls/issues/6392) | 2 |
-| Release, front door and checks | [#6386](https://github.com/soulsimulation/souls/issues/6386) | the service lane that ships the others |
-| Intent to screen | [#6396](https://github.com/soulsimulation/souls/issues/6396) | a measuring tranche: its tasks run in any free slot |
+| First run | [#6387](https://github.com/soulsimulation/soulsimulation/issues/6387) | 1 |
+| Client package | [#6388](https://github.com/soulsimulation/soulsimulation/issues/6388) | 1 |
+| Engine: bodies, walking, correctness | [#6394](https://github.com/soulsimulation/soulsimulation/issues/6394) | 1 |
+| World model and search | [#6389](https://github.com/soulsimulation/soulsimulation/issues/6389) | 1 |
+| Broadcast and the page | [#6393](https://github.com/soulsimulation/soulsimulation/issues/6393) | 2 |
+| God capability | [#6390](https://github.com/soulsimulation/soulsimulation/issues/6390) | 2 |
+| Server: health, scaling, cost | [#6395](https://github.com/soulsimulation/soulsimulation/issues/6395) | 2 |
+| Group activities as data | [#6391](https://github.com/soulsimulation/soulsimulation/issues/6391) | 2 |
+| Rack bay demo | [#6392](https://github.com/soulsimulation/soulsimulation/issues/6392) | 2 |
+| Release, front door and checks | [#6386](https://github.com/soulsimulation/soulsimulation/issues/6386) | the service lane that ships the others |
+| Intent to screen | [#6396](https://github.com/soulsimulation/soulsimulation/issues/6396) | a measuring tranche: its tasks run in any free slot |
 
 ## Start or resume
 
@@ -201,14 +201,19 @@ they stay out of every view except the Areas tab's "Earlier" filter, which shows
 
 ## Release cadence
 
-Release on demand (Gene, 9 Dec): whenever main holds something a person would see or use and no release is running.
-The target is main to live in under an hour. A release run takes about 30 minutes; the look on soul.game follows it.
+Releases go in trains that the plan names (Gene, 13 Dec), so that a world full of Souls is not restarted many times
+a day: R0 (0.190), then R1 ([#8152](https://github.com/soulsimulation/soulsimulation/issues/8152)), R2
+([#8153](https://github.com/soulsimulation/soulsimulation/issues/8153)) and R3
+([#8154](https://github.com/soulsimulation/soulsimulation/issues/8154)). A release run takes about 30 minutes; the
+look on soul.game follows it.
 
-- No daily slot, no nightly gate. The release's own checks and the look on the real address are the gate; a red
-  nightly is still the day's first fix, but it does not hold a release unless it is red on what the release ships.
-- With zero users, a restarted world costs nothing. A release that breaks a core path is switched back and fixed
-  the same hour.
-- Batch what is ready rather than releasing per lane, but never hold finished work for a later slot.
+- Critical fixes go out between trains: a core path broken live ships its proven fix at once. At most two releases a
+  day, trains and fixes together.
+- A task ends at merge. What needs soul.game, a signed-in seat or a release is a box on the train's proof issue, and
+  you tick it, with evidence. A train is live when its boxes are ticked.
+- The release's own checks and the look on the real address are the gate. A red nightly is still the day's first fix;
+  a real run on a nightly that is not green needs its reason in `nightly_red_reason`.
+- A release that breaks a core path is switched back and fixed the same hour.
 
 ## Releasing
 

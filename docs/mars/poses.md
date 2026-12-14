@@ -3,8 +3,9 @@
 Code: `mars/viewer/app/engine-view/`: `humans.ts` (per-person tick snapshots, layer order, arms), `rig.ts` (bone
 chains, two-bone IK, palm), `stair-gait.ts`, `frame-gait.ts`, `posture.ts`, `prone.ts` (pure solvers),
 `items.ts` / `components.ts` (item meshes, in-hand attachment), `take-replay.ts` (`TakePeople`, shared by the studio
-and the Lab). Lab presets `meal`, `hand-up`, `body`, `prone`, `prone-forks`, `year-build-2022`. Specs:
-`e2e/stairs.spec.ts`, `poses.spec.ts`, `prone.spec.ts`, `meal.spec.ts`, `year-build.spec.ts`.
+and the Lab). Lab presets include `meal`, `hand-up`, `body`, `prone`, `prone-forks` and `year-build-2022`.
+The Lab browser proofs were retired in #6402. The Souls page's current adapter has its own
+[activity pose tests](../../apps/web/test/world-activity-poses.test.ts).
 
 Renderers only read the world. Every pose is a deterministic function of the engine's tick history and the entity
 id (template, legs-crossed variant, which knee kneels); nothing feeds back. The Lab `probe()` hook in the `body`

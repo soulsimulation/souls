@@ -137,7 +137,34 @@ export function edgeLook({ fetcher = globalThis.fetch, now = () => Date.now() } 
 export const searchText = (text) => String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const humanTitle = (ref) => { const t = ref.replace(/^(land|place|region|g)-/, '').replace(/[-_]+/g, ' ').replace(/\//g, ' / '); return t.charAt(0).toUpperCase() + t.slice(1); };
 const num = (v) => (Number.isFinite(v) ? v : 0);
-export function snapshotPlaces(s) {
+const wordsOf = (text) => searchText(text).split(/[^a-z0-9]+/).filter(Boolean);
+/** #7927: whether a description only repeats an internal name (`names`: an import name, an id): it is a slug itself
+ *  ("noticeboard-1"), or its words are a run of one name's words ("noticeboard 1" of "street-notice-board-noticeboard-1").
+ *  A card shows no such line. */
+export function internalWhat(what, names) {
+  const w = wordsOf(what);
+  if (!w.length || /^[\p{L}\p{N}]+([-_][\p{L}\p{N}]+)+$/u.test(what.trim())) return true;
+  return names.some((n) => { const v = wordsOf(n); return v.some((_, i) => w.every((x, k) => v[i + k] === x)); });
+}
+/** #7963: the point halfway along a line of `[x, z]` points, on the line itself, and the line's length. */
+function halfwayAlong(line) {
+  const legs = line.slice(1).map((q, i) => Math.hypot(q[0] - line[i][0], q[1] - line[i][1])), length = legs.reduce((n, l) => n + l, 0);
+  let left = length / 2;
+  for (const [i, l] of legs.entries()) {
+    if (left <= l && l > 0) { const f = left / l, [a, b] = [line[i], line[i + 1]]; return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; }
+    left -= l;
+  }
+  return line[0];
+}
+const xz = (list) => (Array.isArray(list) ? list.filter((q) => Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])) : []);
+/**
+ * Explore's places of a published snapshot. A place's point and radius come from its own geometry: an outline (`shape.area`,
+ * at `params.level`), a line with a width (`shape.path`, a deck, a road or a range: halfway along it, at
+ * `params.level`, else `params.height`, the top it is drawn to), else its position and its kind's box. #7963: a place
+ * whose shape has neither, or none that can be read, is left out and named to `unread` (`place.geometry-unreadable`),
+ * never put at its position by default (a pier at the origin flew Explore to Commons Field).
+ */
+export function snapshotPlaces(s, { unread = () => {} } = {}) {
   const box = new Map((Array.isArray(s?.defs) ? s.defs : []).map((d) => [`${d?.name}@${d?.version}`, d?.size?.box]));
   const out = [];
   for (const e of Array.isArray(s?.entities) ? s.entities : []) {
@@ -147,26 +174,34 @@ export function snapshotPlaces(s) {
     // a thing-local point (an authored viewpoint's eye and at) in the world, as localContextPoint carries it
     const at = (v) => { const [u, h, w] = v.map(num), c = Math.cos(yaw), si = Math.sin(yaw); return [x + (u * c + w * si) * sc, y + h * sc, z + (-u * si + w * c) * sc]; };
     let point = [x, y + by * sc / 2, z], radius = Math.max(0.5, Math.hypot(bx, bz) * sc / 2);
-    const area = Array.isArray(e.shape?.area) && e.shape.area.length ? e.shape.area : null;
-    if (area) {
-      point = [area.reduce((n, q) => n + num(q[0]), 0) / area.length, num(e.params?.level), area.reduce((n, q) => n + num(q[1]), 0) / area.length];
-      radius = Math.max(...area.map((q) => Math.hypot(num(q[0]) - point[0], num(q[1]) - point[2])));
+    const area = xz(e.shape?.area), line = area.length ? [] : xz(e.shape?.path);
+    if (area.length) {
+      point = [area.reduce((n, q) => n + q[0], 0) / area.length, num(e.params?.level), area.reduce((n, q) => n + q[1], 0) / area.length];
+      radius = Math.max(...area.map((q) => Math.hypot(q[0] - point[0], q[1] - point[2])));
+    } else if (line.length) {
+      const [px, pz] = halfwayAlong(line), top = Number.isFinite(e.params?.level) ? e.params.level : num(e.params?.height);
+      point = [px, top, pz];
+      radius = Math.max(0.5, ...line.map((q) => Math.hypot(q[0] - px, q[1] - pz) + num(e.params?.width) / 2));
+    } else if (e.shape != null) {
+      unread({ code: 'place.geometry-unreadable', ref: e.id });
+      continue;
     }
     const a = e.about && typeof e.about === 'object' ? e.about : null, v = a?.viewpoint;
     const viewpoint = Array.isArray(v?.eye) && Array.isArray(v?.at) && v.eye.length === 3 && v.at.length === 3 ? { eye: at(v.eye), at: at(v.at) } : undefined;
     const title = typeof a?.title === 'string' && a.title ? a.title : humanTitle(typeof e.name === 'string' && e.name ? e.name : e.id);
     const aliases = Array.isArray(a?.aliases) ? a.aliases.filter((s) => typeof s === 'string') : [];
-    out.push({ target: { ref: e.id, title, ...(typeof a?.what === 'string' ? { what: a.what } : {}), point, radius, enclosed: false, ...(viewpoint ? { viewpoint } : {}) },
-      shown: !!a, text: searchText(`${title} ${a?.what ?? ''} ${aliases.join(' ')}`) });
+    const what = typeof a?.what === 'string' && !internalWhat(a.what, [e.id, ...(typeof e.name === 'string' ? [e.name] : [])]) ? a.what : null;
+    out.push({ target: { ref: e.id, title, ...(what ? { what } : {}), point, radius, enclosed: false, ...(viewpoint ? { viewpoint } : {}) },
+      shown: !!a, text: searchText(`${title} ${what ?? ''} ${aliases.join(' ')}`) });
   }
   return out;
 }
 /** 27 Nov (first day): Explore's search, `places` (snapshotPlaces) that match `q` (searchText), best first. A search for
- *  "park" listed 51 things in id order, "Park pond lilies 3" first and Town Park 26th. Now the places with an authored
- *  meaning (`shown`) come before things with none (a lily, a drinking fountain: still found, after them), and within
- *  each, by how the title matches: the title itself, then its last words (English names a thing last: "Town Park" is a
- *  park, "Park Gazebo" a gazebo), then a word of it, then any part of it, then only the description or an alias; then
- *  the shorter title, then by title. */
+ *  "park" listed 51 things in id order, "Park pond lilies 3" first and Town Park 26th. #7927: a search lists what the
+ *  plain listing lists, the places with an authored meaning (`shown`); a thing with none (a lily, a light string, a
+ *  table) is not a place, and is never listed ("Street notice board noticeboard 1" was). By how the title matches: the
+ *  title itself, then its last words (English names a thing last: "Town Park" is a park, "Park Gazebo" a gazebo), then
+ *  a word of it, then any part of it, then only the description or an alias; then the shorter title, then by title. */
 export function searchPlaces(places, q) {
   const word = new RegExp(`(^|[^a-z0-9])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
   const rank = (title) => {
@@ -174,9 +209,9 @@ export function searchPlaces(places, q) {
     if (title.endsWith(q) && word.test(title.slice(-q.length - 1))) return 1;
     return word.test(title) ? 2 : title.includes(q) ? 3 : 4;
   };
-  return places.filter((p) => p.text.includes(q))
-    .map((p) => { const title = searchText(p.target.title); return { p, title, key: [p.shown ? 0 : 1, rank(title), title.length] }; })
-    .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2] || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0) || (a.p.target.ref < b.p.target.ref ? -1 : 1))
+  return places.filter((p) => p.shown && p.text.includes(q))
+    .map((p) => { const title = searchText(p.target.title); return { p, title, key: [rank(title), title.length] }; })
+    .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0) || (a.p.target.ref < b.p.target.ref ? -1 : 1))
     .map((x) => x.p);
 }
 /** #4177: the world page with `v2Stream` (and `v2Bodies`, when given) written into its inline config
@@ -544,7 +579,10 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }, sit
       if (seqOf && seqOf.stream === stream && f.sha256 && seqOf.sha === f.sha256) return seqOf;
       let s; try { s = JSON.parse(view(stream, 'snapshot.json')); } catch { return null; }
       const v = { seq: Number.isFinite(s?.seq) ? s.seq : 0, entities: Array.isArray(s?.entities) ? s.entities.length : 0, ...(Number.isFinite(s?.buildsRev) ? { builds: s.buildsRev } : {}) };
-      seqOf = { stream, sha: f.sha256 ?? null, v, places: snapshotPlaces(s) };
+      // #7963: a place whose geometry cannot be read is left out of Explore's listing, and named here once a snapshot
+      const unread = [];
+      seqOf = { stream, sha: f.sha256 ?? null, v, places: snapshotPlaces(s, { unread: (d) => unread.push(d.ref) }) };
+      if (unread.length) console.error(`cutover: place.geometry-unreadable: ${unread.length} place(s) of ${stream} left out of the listing: ${unread.slice(0, 10).join(', ')}`);
       return seqOf;
     },
     handle(req, res, w, url, o) {

@@ -90,6 +90,11 @@ struct TestClock {
     answered: std::collections::BTreeSet<(Vec<u8>, u64)>,
 }
 
+/// The sockets of the worlds served on the test clock ([`serve_clocked`]): a gateway linked to one keeps no wall-clock
+/// deadlines ([`gateway`]).
+static CLOCKED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
 /// The test clocks of the worlds served on one ([`serve_clocked`]), by their folder.
 static CLOCKS: std::sync::Mutex<BTreeMap<PathBuf, Arc<std::sync::Mutex<TestClock>>>> =
     std::sync::Mutex::new(BTreeMap::new());
@@ -224,6 +229,7 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
     let mut all = envs.to_vec();
     all.push(("WORLDD_TEST_CLOCK", "1"));
     let s = serve_env(w, socket, None, &all);
+    CLOCKED.lock().unwrap().insert(socket.to_owned());
     CLOCKS.lock().unwrap().insert(
         w.dir.clone(),
         Arc::new(std::sync::Mutex::new(TestClock {
@@ -246,6 +252,17 @@ fn pass(w: &Seeded, d: Duration) {
             .run((d.as_micros() as i64 / TICK_US).max(1)),
         None => std::thread::sleep(d),
     }
+}
+
+/// The world's own time since tick `from` ([`world_tick`]) on the test clock: what a wait on a world served on it is
+/// bounded by, never the wall clock, which a busy machine stretches (#8007).
+fn world_since(w: &Seeded, from: i64) -> Duration {
+    Duration::from_micros(u64::try_from((world_tick(w) - from) * TICK_US).unwrap_or(0))
+}
+
+/// The tick the world on the test clock stands at (0 for a world on the wall clock).
+fn world_tick(w: &Seeded) -> i64 {
+    clock_of(&w.dir).map_or(0, |c| c.lock().unwrap().tick)
 }
 
 /// [`pass`] in an async test.
@@ -451,6 +468,10 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
         let tx = tx.clone();
         std::thread::spawn(move || {
             for l in BufReader::new(pipe).lines().map_while(Result::ok) {
+                // #6502: each turn's farthest hand from its feet as it begins, measured.
+                if l.contains("farthest hand from its feet") {
+                    println!("served: {l}");
+                }
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
                 if l.starts_with("worldd: k18d-edit-stage ")
                     || std::env::var_os("SERVED_ECHO").is_some()
@@ -1317,7 +1338,15 @@ async fn gateway(socket: &Path, creators: &[Actor]) -> (String, Vec<Token>) {
     }
     let log: Log = Arc::new(|_: &str| {});
     let gw = Gateway::with_receipts(tokens, BUILD.to_vec(), log, Receipts::off());
-    tokio::spawn(world_link::run(gw.clone(), socket.to_owned()));
+    // A world on the test clock runs a tick only when the test asks, so the gateway's deadlines, on the wall clock, say
+    // nothing of it: on a busy machine they ran out before the world's ticks did, and the gateway answered an act
+    // still running in the world `act.timed-out` itself (#8007). Its link alone, then; the test clock bounds an answer
+    // in ticks (`ANSWER_MOST_TICKS`).
+    if CLOCKED.lock().unwrap().contains(socket) {
+        tokio::spawn(world_link::link(gw.clone(), socket.to_owned()));
+    } else {
+        tokio::spawn(world_link::run(gw.clone(), socket.to_owned()));
+    }
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}{}", tcp.local_addr().unwrap(), socket::PATH);
     tokio::spawn(axum::serve(tcp, socket::router(gw.clone())).into_future());

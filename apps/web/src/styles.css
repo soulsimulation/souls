@@ -116,6 +116,8 @@ tr.click { cursor: pointer; }
 .human-panel p { overflow-wrap: anywhere; }
 .human-panel .eyebrow { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
 .human-panel .small { font-size: 12px; }
+/* #7892: the one line over a newly approved Soul's card */
+.human-panel .soul-arrival-note { margin: 0 40px 10px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); font-weight: 600; }
 .human-panel textarea { margin: 8px 0; resize: vertical; }
 .soul-list { display: grid; gap: 8px; margin: 22px 0; }
 .soul-list button { display: flex; justify-content: space-between; gap: 12px; text-align: left; }

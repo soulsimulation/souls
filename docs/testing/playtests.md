@@ -58,7 +58,7 @@ each new one does the same job:
 
 - `tools/playtest/arena/new-engine/world.mjs`: a playtest world is a committed template (`worlds/templates/*.json`) exported
   with `v2/tools/import-eden/export/export.ts --template` and served by `v2/tools/dev/run.sh --facts`. Nothing starts
-  `apps/server`.
+  the old server.
 - `tools/playtest/arena/new-engine/seat.mjs`: a seat is paired as `v2/client/served/e2e` pairs one (the new client's
   `pair.mjs`, approved by a test person), joins with `life:join`, and acts only through `v2/client/src/cli/souls.mjs`.
 - `tools/playtest/observer/new-engine/`: the observer plays the public stream with the old page's own stream worker, and reads
@@ -212,12 +212,6 @@ packs, and the world's log and per-request record. **The bundles are private**: 
 an issue, a pull request or a proof. A proof is an analysing agent's written findings, checked with
 `tools/proof/publication.mjs`.
 
-The world's per-request record (`server/requests.jsonl`, `world-request/1`) is written by a dev world started with
-`SIM_REQUEST_RECORD=<file>` (`apps/server/src/load/request-record.ts`; off by default, and only on a `DEV_AUTH` world):
-one line per `/v1/edge`, `/v1/god` (the old engine's, retired) or `/v1/world` request with its arrival, status, world and queue ms (the same numbers
-as `Server-Timing`), the client's idempotency key, and the receipt and message ids in the answer. It joins the client's
-record by key and ids. A run against `--world <url>` has none; production's is #1750's.
-
 **Measures.** The run prints, and writes to `MEASURES.md`, #1752's per-instruction measures and report
 (`tools/playtest/eval/measure.mjs`, `report.mjs`): success, model turns and API calls, world calls by route, first
 motion, client and server ms per call, refusals by code, tokens and cost. They are read from the collected record, so
@@ -347,7 +341,7 @@ Each run's `cpuSplit` records the plan and each group's busy share of its own CP
 (`eval-load/n<souls>-r<repeat>/server/world.log`), and `eval-load.log` names a world that exited on its own (exit code,
 signal) and its resident memory every 30 s.
 
-**`eval-load` with 100 to 500 agents: `--raw-from <k>` ([#2509](https://github.com/soulsimulation/souls/issues/2509)).** Souls 1 to k − 1 run the real client, with `serve` and a CLI call per command. Souls k and above are raw-HTTP Souls in the harness's own process:
+**`eval-load` with 100 to 500 agents: `--raw-from <k>` ([#2509](https://github.com/soulsimulation/soulsimulation/issues/2509)).** Souls 1 to k − 1 run the real client, with `serve` and a CLI call per command. Souls k and above are raw-HTTP Souls in the harness's own process:
 - each joins from its own documentation-range address, 8 at a time;
 - it reads the catalog and live picture once;
 - it acts by catalog id with the client's retry rules (`tools/bench/capacity/meetup/client-soul.mjs`), reading each act's receipt once;
@@ -369,11 +363,10 @@ from `v2/` once per repeat, on the runner's own cores as `walk` does. Each repea
 job summary, and the artifact `timed-run-v2-bench-<run>` holds `v2-bench-build.log`, `v2-bench-r<k>.log` and
 `timed-run.json` (each repeat's exit code, wall time, CPU count and the 1- and 5-minute load at its start and end).
 A bench that reads generated inputs names a prep after the bin: `--prep eden-facts` (#3185) installs the ref's
-packages (no media), then, before the build and untimed, writes N1's export of Eden 2026 and N18's labels of today's
-engine (`.github/scripts/v2-prep/eden-labels.ts`, run against the ref) into the per-run directory; the bench's
-arguments name them `@facts` and `@labels`. The prep's log is `v2-bench-prep.log`, and `timed-run.json` records each
+packages (no media), then, before the build and untimed, writes N1's export of Eden 2026 into the per-run directory; the bench's
+arguments name it `@facts` (the walkers take their places from it; N18's labels of the old engine went with it, #7135). The prep's log is `v2-bench-prep.log`, and `timed-run.json` records each
 input's size and SHA-256. N15's scene:
-`gh workflow run timed-run.yml -f ref=<branch> -f command=v2-bench -f args='--bin walkers --prep eden-facts -- @facts @labels uniform 1 1000 600'`.
+`gh workflow run timed-run.yml -f ref=<branch> -f command=v2-bench -f args='--bin walkers --prep eden-facts -- @facts uniform 1 1000 600'`.
 To test a change to the workflow itself, dispatch with `--ref` set to its branch:
 `gh workflow run timed-run.yml -f ref=agent/2697-view-tier -f command=v2-bench -f args='--bin view-tier -- 400 2' -f repeats=2`.
 
@@ -401,35 +394,6 @@ Callers launch test worlds exactly as `arena/provision.mjs` `startWorld` does: t
 (`arena/new-engine/world.mjs`) on four ports beginning at `<port>`, with the release defaults. Nothing under
 `tools/` starts the old server (`.github/scripts/old-server-gone.test.mjs`, #7780). See the current
 [scaling contract](../architecture/scaling.md) for the new engine's limits.
-
-### Old-server request ceilings (history)
-
-The rules and release-402 measurements below describe the old engine (`apps/server`), not the new-engine test
-worlds above. They are retained to interpret earlier playtest reports; they are not setup instructions for a current
-world.
-
-- **No per-address limit.** The world's flood guard (`apps/server/src/flood.ts`) and the launcher's address ceilings
-  (`tools/world-launcher/flood.mjs` `SOUL_CEILINGS.ipPer10s/ipConcurrent/ipListen`) both key on `x-forwarded-for`, which
-  only the reverse proxy sets. A caller on 127.0.0.1 is never limited by address.
-- **No listener caps.** `soulListen` / `accountListen` / `ipListen` are launcher ceilings. A world started directly has
-  none. Long-polls and streams (`/v1/edge/wait`, `/v1/edge/inbox/listen`, `/v1/edge/events`) are C0 in the world and are
-  never queued or refused.
-- **In-world admission stays on.** It allows one heavy (C1/C2) request in flight per Soul token. A second one at once
-  gets `429 soul.busy` with Retry-After 1. Twenty such overlaps in a minute, or the CPU budget overrun three times, give
-  that Soul 60 s of `soul.slow-down`, its acts included. A driver must therefore keep one heavy request in flight per
-  Soul. Harness observation goes through the owner's mailbox and the public stream (`arena/new-engine/director.mjs`),
-  which the admission does not count.
-- Measured (release 402) on a copy of the Eden 2026 world with 6 Souls: each Soul held an SSE events stream, a wait
-  long-poll and an inbox listen (18 held in all) and ran sequential here/observe/capabilities reads, about 1.5 a second
-  per Soul, for 60 s, alongside the public Soul reads. All 538 heavy reads and all held requests were answered 200. Two
-  concurrent `here` reads per Soul gave 5 `soul.busy` out of 12.
-- **Only when a test world runs behind the launcher**, with Souls that share one owner account, raise that world's
-  account ceilings, never the address ones: the registry `limits` in worlds.json, or
-  `op.mjs set-limits --port <launcher port> --slug <slug> --limits '{"accountListen":24,"accountHeavyPerMin":600,"worldBudgetRps":30}'`.
-  At 3 held per Soul plus a thin `listen`, five Souls on one account pass `accountListen` 12. The default 120 heavy a
-  minute per account is about 24 per Soul.
-- A `429 client.rate` / `soul.busy` / `account.rate` from our own driver means a ceiling is working, not a server bug.
-  Fix the driver.
 
 ## Tests
 

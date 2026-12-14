@@ -1,8 +1,8 @@
 # The Eden asks
 
-A standing test with no engine and no model (Soul Actions SA-P9, [#2889](https://github.com/soulsimulation/souls/issues/2889)):
+A standing test with no engine and no model (Soul Actions SA-P9, [#2889](https://github.com/soulsimulation/soulsimulation/issues/2889)):
 of the things a new owner would type in Eden, how many can the entries and the format express? The real measure is
-Engine v2's gate E17 ([#2824](https://github.com/soulsimulation/souls/issues/2824)), which gives every request to a real
+Engine v2's gate E17 ([#2824](https://github.com/soulsimulation/soulsimulation/issues/2824)), which gives every request to a real
 agent on the new engine; this one is the early warning.
 
 ```sh
@@ -55,6 +55,6 @@ forms), and `@souls/form-rules` decides its needs and applies its effects, so a 
 The walk to a thing is taken as done, since every thing can be gone to. A step not yet written is reported as missing
 (`entry eden:door`, `form open of eden:door`); a step the rules refuse is reported with its reason.
 
-Engine v2's own frozen list (E25, [#2794](https://github.com/soulsimulation/souls/issues/2794)) is read when it exists.
+Engine v2's own frozen list (E25, [#2794](https://github.com/soulsimulation/soulsimulation/issues/2794)) is read when it exists.
 
 To add a request: add a line at the end of `requests.md` with the next number, and its file beside it.

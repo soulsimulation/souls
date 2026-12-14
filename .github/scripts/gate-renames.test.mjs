@@ -14,7 +14,6 @@ const WEB = 'apps/web/src/widget.test.ts';
 
 test('fileStep follows the gate commands in one-validation.sh; files the gate does not run are ignored', () => {
   const cases = {
-    'apps/server/src/a.test.ts': 'V5-server-full', 'apps/server/src/god/nested/b.test.ts': 'V5-server-full',
     'apps/web/src/x.test.tsx': 'V4-web', 'apps/web/test/y.test.ts': 'V4-web',
     'packages/kernel/src/k.test.ts': 'V3-packages', 'packages/world-compiler/src/core-kit/c.test.ts': 'V3-packages',
     'mars/viewer/engine/test/m.test.ts': 'V3-mars-engine', 'tools/client-eval/c.test.mjs': 'V3-client-cli',
@@ -25,7 +24,7 @@ test('fileStep follows the gate commands in one-validation.sh; files the gate do
   for (const [path, step] of Object.entries(cases)) assert.equal(fileStep(path)?.step, step, path);
   assert.equal(fileStep('packages/kernel/src/k.test.ts').prefix, 'kernel');
   for (const path of ['packages/engine-mars/src/project/p.test.ts', 'packages/client/src/c.test.ts',
-    'tools/god-skill/e2e/scenarios.mjs', 'apps/server/src/a.ts', 'docs/x.md', 'tools/test-harness/walk/other.test.mjs', 'tools/edge-skill/e.test.mjs'])
+    'tools/god-skill/e2e/scenarios.mjs', 'apps/server/src/a.test.ts', 'docs/x.md', 'tools/test-harness/walk/other.test.mjs', 'tools/edge-skill/e.test.mjs'])
     assert.equal(fileStep(path), null, path);
 });
 
@@ -64,7 +63,7 @@ test('a rename with its entry passes; without one it fails naming the file, the 
   const good = checkRenames(files, R(ren('V4-web', 'old name', 'new name')), Q);
   assert.equal(good.ok, true, JSON.stringify(good.problems)); assert.deepEqual(good.declared.map(d => d.title), ['old name']); assert.deepEqual(good.notes, []);
   // the entry must name the same step, and a nested id matches by its last segment
-  assert.equal(checkRenames(files, R(ren('V5-server-full', 'old name', 'new name')), Q).ok, false);
+  assert.equal(checkRenames(files, R(ren('V3-launcher-unit', 'old name', 'new name')), Q).ok, false);
   assert.equal(checkRenames(files, R(ren('V4-web', 'outer > old name', 'outer > new name')), Q).ok, true);
   // a typo in `to` is reported
   assert.match(checkRenames(files, R(ren('V4-web', 'old name', 'nwe name')), Q).notes[0], /"nwe name".*not a test title/);
@@ -88,7 +87,7 @@ test('a test deleted on purpose passes with a recorded removal (removed: true an
   assert.equal(r.ok, true, JSON.stringify(r.problems));
   assert.deepEqual(r.declared, [{ step: 'V4-web', title: 'b', from: 'b', to: [], removed: true, pr: '#9' }]);
   assert.deepEqual(r.notes, [], 'a removal names no replacement to look for');
-  assert.equal(checkRenames(gone, R(removal({ step: 'V5-server-full' })), Q).ok, false, 'another step does not cover it');
+  assert.equal(checkRenames(gone, R(removal({ step: 'V3-launcher-unit' })), Q).ok, false, 'another step does not cover it');
   for (const bad of [{ reason: ' ' }, { reason: undefined }, { removed: 'yes' }, { to: 'x' }])
     assert.throws(() => checkRenames(gone, R(removal(bad)), Q), /recorded removal needs/);
   assert.throws(() => checkRenames(gone, R(removal({ pr: undefined })), Q), /pr must be/);

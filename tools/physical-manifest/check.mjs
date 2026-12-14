@@ -78,6 +78,9 @@ export function check(manifest, facts) {
     for (const id of a.library ?? []) if (!facts.library.has(id)) errors.push(`asset ${a.need}: library def ${id} does not exist`);
     if (!['missing', 'adapt', 'exists'].includes(a.status)) errors.push(`asset ${a.need}: status must be missing, adapt or exists`);
   }
+  for (const path of manifest.provenance?.inTreeResearch ?? []) {
+    if (!facts.exists(path)) errors.push(`research source ${path} does not exist`);
+  }
   // Pins fail closed: a reachable baseline must be a commit here, and a missing-source ref must not be one.
   const pin = manifest.provenance?.pinnedSource?.split(' ').pop();
   if (!pin || !facts.commit(pin)) errors.push(`pinned source ${pin} is not a commit in this repository`);

@@ -6,7 +6,8 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 // the page modules it loads read `location` when loaded
 Object.assign(globalThis, { location: { origin: 'http://localhost:5960', pathname: '/w/eden/', search: '', hash: '', href: 'http://localhost:5960/w/eden/' } });
-const { MailBox: OwnerBox, V2OwnerMailbox, inboxOf, mailboxPlace, viewToken, NothingOwned, AGENT_GONE_MS } = await import('./owner-mailbox.ts');
+const { MailBox: OwnerBox, V2OwnerMailbox, BoxSocket, inboxOf, mailboxPlace, viewToken, NothingOwned, AGENT_GONE_MS } = await import('./owner-mailbox.ts');
+const { encode, decode } = await import('cborg');
 
 const GRANT = `soul-${'2b'.repeat(16)}-2`;
 
@@ -307,4 +308,58 @@ test('first-day 27 Nov: a read message carries when it was read, also when read 
   assert.ok((box.messages[1].readAt ?? 0) >= before);
   const inbox = inboxOf(box.messages, new Map(), true, true);
   assert.equal(inbox.latest?.readAt, box.messages[1].readAt);
+});
+
+/** A stand-in for the browser's WebSocket: the test opens it and answers for the gateway. */
+class FakeWs {
+  static made: FakeWs[] = [];
+  binaryType = ''; readyState = 0; sent: unknown[] = [];
+  onopen: (() => void) | null = null; onmessage: ((e: { data: unknown }) => void) | null = null; onclose: (() => void) | null = null; onerror: (() => void) | null = null;
+  url: string;
+  constructor(url: string) { this.url = url; FakeWs.made.push(this); }
+  send(b: Uint8Array | string) { this.sent.push(typeof b === 'string' ? b : decode(b, { useMaps: true })); }
+  close() { this.readyState = 3; this.onclose?.(); }
+  opened() { this.readyState = 1; this.onopen?.(); }
+  said(m: Map<number, unknown>) { this.onmessage?.({ data: encode(m).buffer }); }
+}
+const settle = () => new Promise((ok) => setTimeout(ok, 0));
+
+test('#8060: an early box socket connects and says hello before its view token comes, and signs in the moment it does', async () => {
+  const was = globalThis.WebSocket;
+  Object.assign(globalThis, { WebSocket: FakeWs }); FakeWs.made = [];
+  try {
+    let give!: (g: { token: string; expires: number }) => void;
+    const asked = new Promise<{ token: string; expires: number }>((ok) => { give = ok; });
+    const s = BoxSocket.early('ws://gw/v2/ws', asked, () => asked);
+    await settle();
+    assert.equal(FakeWs.made.length, 1, 'connecting while the directory answers');
+    const ws = FakeWs.made[0];
+    ws.opened();
+    assert.equal((ws.sent[0] as Map<number, unknown>).get(1), 2, 'the hello, at once');
+    ws.said(new Map([[1, 2]]));
+    await settle();
+    assert.equal(ws.sent.length, 1, 'no sign-in without the token');
+    s.start(); await settle();
+    assert.equal(FakeWs.made.length, 1, 'start (attach) opens no second socket');
+    give({ token: 'view-1', expires: Date.now() / 1000 + 120 });
+    await settle();
+    assert.equal((ws.sent[1] as Map<number, unknown>).get(1), 'view-1', 'signed in with the token as it came');
+    const opened: boolean[] = []; s.onOpen = (o) => opened.push(o);
+    ws.said(new Map([[4, 'view.started']]));
+    assert.deepEqual(opened, [true]);
+    s.stop();
+  } finally { Object.assign(globalThis, { WebSocket: was }); }
+});
+
+test('#8060: an early box socket whose view token is refused closes, and does not come back', async () => {
+  const was = globalThis.WebSocket;
+  Object.assign(globalThis, { WebSocket: FakeWs }); FakeWs.made = [];
+  try {
+    const s = BoxSocket.early('ws://gw/v2/ws', Promise.reject(new NothingOwned()), () => Promise.reject(new NothingOwned()));
+    await settle();
+    assert.equal(FakeWs.made.length <= 1, true);
+    assert.equal(FakeWs.made.every((w) => w.readyState === 3), true, 'closed');
+    s.start(); await settle();
+    assert.equal(FakeWs.made.length <= 1, true, 'stopped: start opens nothing');
+  } finally { Object.assign(globalThis, { WebSocket: was }); }
 });

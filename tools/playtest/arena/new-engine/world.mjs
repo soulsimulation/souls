@@ -66,6 +66,12 @@ export function mapFor(template, checkout = REPO_ROOT) {
   return basename(String(template ?? '')) === 'eden-2026.json' ? join(checkout, 'content/worlds/eden/map.json') : null;
 }
 
+/** The stock soul.game's world of this template is seeded with (`content/worlds/<world>/stock.json`, #4837), or null:
+ *  what Eden's containers hold and the title and first page each of its books carries, as a release seeds it. */
+export function stockFor(template, checkout = REPO_ROOT) {
+  return basename(String(template ?? '')) === 'eden-2026.json' ? join(checkout, 'content/worlds/eden/stock.json') : null;
+}
+
 const portFree = (port) => new Promise((ok) => { const s = createServer().once('error', () => ok(false)).listen(port, '127.0.0.1', () => s.close(() => ok(true))); });
 /** A page port whose next three (directory, gateway, origin) are free too, from `from` upward. */
 export async function freePorts(from = 7400 + Math.floor(Math.random() * 400) * 4, tries = 50) {
@@ -84,7 +90,7 @@ export function addresses(port, host = '127.0.0.1') {
 }
 
 /** run.sh's arguments for a world folder, a page port and a facts file. */
-export const runArgs = ({ dir, port, facts, bodies }) => ['--port', String(port), '--dir', dir, ...(facts ? ['--facts', facts] : []), ...(bodies ? ['--bodies', resolve(bodies)] : [])];
+export const runArgs = ({ dir, port, facts, bodies, stock }) => ['--port', String(port), '--dir', dir, ...(facts ? ['--facts', facts] : []), ...(bodies ? ['--bodies', resolve(bodies)] : []), ...(facts && stock ? ['--stock', stock] : [])];
 
 /** Starts run.sh and waits for its `ready` line. The world's folder is `dir` (run.sh's --dir, under an ignored .local/).
  *  `template` names the genesis; `facts` an already exported one; neither seeds N2's test world. */
@@ -118,7 +124,7 @@ export async function startWorld({ template = null, facts = null, bodies = null,
   // run.sh in its own process group: stopWorld signals the group, so nothing it started outlives the run.
   remaining();
   let child, out;
-  try { out = openSync(log ?? join(dir, 'run.log'), 'a'); child = spawn('bash', [join(checkout, 'v2/tools/dev/run.sh'), ...runArgs({ dir: runDir, port, facts, bodies })], { cwd: checkout, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', out], detached: true }); } finally { if (out !== undefined) closeSync(out); }
+  try { out = openSync(log ?? join(dir, 'run.log'), 'a'); child = spawn('bash', [join(checkout, 'v2/tools/dev/run.sh'), ...runArgs({ dir: runDir, port, facts, bodies, stock: stockFor(template, checkout) })], { cwd: checkout, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', out], detached: true }); } finally { if (out !== undefined) closeSync(out); }
   if (link) child.on('exit', () => unlinkLink(link));
   let spawnError; child.once('error', e => { spawnError = e; });
   try { onSpawn?.(child, { processGroup: true }); } catch (error) { await stopWorld({ pid: child.pid, link, graceMs: 1000 }); throw error; }

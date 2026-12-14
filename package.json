@@ -13,8 +13,6 @@
     "build:viewer": "node tools/assets/mars-web.mjs",
     "pretest": "node tools/assets/pull.mjs --check --quiet --set web,runtime",
     "test": "pnpm -r --filter '!./mars/viewer' test && pnpm test:mars",
-    "test:replay": "pnpm --filter @souls/server test:replay",
-    "start": "node --experimental-strip-types apps/server/src/main.ts",
     "typecheck": "pnpm -r --filter '!@souls/launcher' exec tsc --noEmit -p .",
     "check": "pnpm typecheck && pnpm test",
     "test:mars": "pnpm --filter ./mars/viewer test:engine",
@@ -27,6 +25,8 @@
     "prepare": "node .github/scripts/install-hooks.mjs"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@typescript/native": "npm:typescript@7.0.2",
     "typescript": "npm:@typescript/typescript6@6.0.2"
   }
