@@ -1306,6 +1306,14 @@ impl Forms {
         self.runs.get(run)?.runner.at()
     }
 
+    /// Whether `body`'s run is in its approach: walking, with only a rise or another walk before it (#8276).
+    pub fn approaching(&self, body: Id) -> bool {
+        self.by_body
+            .get(&body)
+            .and_then(|run| self.runs.get(run))
+            .is_some_and(|fr| !fr.rounding && fr.runner.approaching())
+    }
+
     /// The node `body`'s run in progress acts on, while a step of it is in progress ([`Forms::at`]).
     pub fn at_node(&self, body: Id) -> Option<Id> {
         let fr = self.runs.get(self.by_body.get(&body)?)?;

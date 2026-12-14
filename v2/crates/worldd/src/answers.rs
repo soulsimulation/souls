@@ -1877,6 +1877,9 @@ struct Clock {
     /// on the open ground names the place of its seat and how far it was ([`Clock::seat_by_kind`]); a bare act word, the
     /// thing and how far ([`Clock::start_offered`]).
     chosen: BTreeMap<Id, String>,
+    /// The acts naming several alternatives among the form acts under way or forming again (#8276), with their intent,
+    /// arguments and how far each has got ([`Clock::start_listed`], [`Clock::next_listed`]).
+    listed: BTreeMap<Id, (Act, sim::forms::Intent, acts::Args, Listed)>,
     /// The engine's own acts (C2): joint activities, offers, carrying; and those taken since the last tick.
     engine: Option<Engine>,
     engine_acts: Vec<engine::Act>,
@@ -2739,6 +2742,50 @@ enum Rank {
     Offered(String),
 }
 
+/// How far an act that names several alternatives has got (#8276), kept with its open intent: which is started next,
+/// and why each before it failed. Not logged, as no open intent is: after a restart the list sent again begins anew.
+#[derive(Default)]
+struct Listed {
+    next: usize,
+    failed: Vec<(Candidate, Refusal)>,
+}
+
+impl Listed {
+    /// The whole list's refusal, once a walk of it was blocked and none is left: the first alternative's reason and
+    /// words, then each other by its form and thing with its reason, the first's words cut to make room.
+    fn refusal(&self) -> Option<Refusal> {
+        let ((_, first), others) = self.failed.split_first()?;
+        let others: Vec<String> = others
+            .iter()
+            .map(|(c, r)| {
+                format!(
+                    "{} {}: {}",
+                    c.form,
+                    replica::world_model::show(c.this),
+                    r.name
+                )
+            })
+            .collect();
+        let others = match others.is_empty() {
+            true => String::new(),
+            false => format!("; then tried {}", others.join(", ")),
+        };
+        let room = replica::intents::DETAIL_MOST.saturating_sub(others.len());
+        let mut detail = String::new();
+        for c in first.detail.chars() {
+            if detail.len() + c.len_utf8() > room {
+                break;
+            }
+            detail.push(c);
+        }
+        detail.push_str(&others);
+        Some(Refusal {
+            name: first.name,
+            detail: detail.trim_start_matches("; ").to_owned(),
+        })
+    }
+}
+
 /// How many of the nearest things that offer a bare act word are tried, nearest first, before it is refused (#7290).
 const OFFERED_TRIES: usize = 8;
 /// How many of the nearest things that offer a bare act word its refusal names (#7290).
@@ -2918,6 +2965,7 @@ impl Clock {
         };
         self.walks.remove(&id);
         self.chosen.remove(&id);
+        self.listed.remove(&id);
         self.in_flight.remove(&(o.key.clone(), o.sequence));
         self.deadlines.close(o.body, id);
         self.progress.retain(|p| p.0 != id);
@@ -6591,7 +6639,8 @@ impl Clock {
     /// A bare act word (#7290): `form` started on the nearest thing near that offers it and whose own start admits the
     /// body (its free places, its needs, its reach), trying the nearest [`OFFERED_TRIES`] in order. A thing with places
     /// is near when one is free on the body's own floor. The walk there is the form's own: one blocked on the way ends
-    /// the act blocked, as a named one does, and is not handed to the next. The act's end names the
+    /// the act blocked, and is not handed to the next: only a list of named things goes on ([`Clock::next_listed`]),
+    /// as its Soul chose each of them. The act's end names the
     /// thing chosen and how far it was. None admitting it, refused as the nearest refused, naming the nearest
     /// [`OFFERED_NAMED`] that offer it; none offering it, `form-not-offered`.
     #[allow(clippy::too_many_arguments)]
@@ -6721,6 +6770,82 @@ impl Clock {
         })
     }
 
+    /// An act on named things (#8276): the first of its alternatives still to try that can start, best first, each
+    /// checked now. None can: the first's refusal, with every other's once a walk of the list was blocked.
+    fn start_listed(
+        &mut self,
+        id: Id,
+        act: Act,
+        args: acts::Args,
+        intent: sim::forms::Intent,
+        tick: u64,
+        now: Micros,
+    ) -> Result<sim::forms::Asked, Refusal> {
+        let mut l = self.listed.remove(&id).map(|(.., l)| l).unwrap_or_default();
+        let walked = !l.failed.is_empty();
+        while let Some(c) = act.candidates.get(l.next) {
+            l.next += 1;
+            match self.forms.start(
+                self.replica.tree(),
+                self.bodies.as_mut(),
+                act.body,
+                &[(c.this, c.form.clone())],
+                &args,
+                intent,
+                tick,
+                now,
+            ) {
+                Ok(a) => {
+                    if act.candidates.len() > 1 {
+                        self.listed.insert(id, (act, intent, args, l));
+                    }
+                    return Ok(a);
+                }
+                Err(r) => l.failed.push((c.clone(), r)),
+            }
+        }
+        let first = l.failed.first().map(|(_, r)| r.clone());
+        Err(
+            if walked { l.refusal() } else { first }.unwrap_or_else(|| Refusal {
+                name: "no_candidate",
+                detail: String::new(),
+            }),
+        )
+    }
+
+    /// The walk to the alternative a list had started ended blocked, `why` saying by what, before anything of it was
+    /// done (#8276): the next is started at the coming tick, as a new act's is ([`Clock::start_listed`]), within the
+    /// same intent's expiry, unless an act of the body's own has begun since. `false` when the act ends here instead:
+    /// not such a list, or not such an end; with none left, its refusal is the whole list's.
+    fn next_listed(&mut self, id: Id, why: &mut Option<String>, how: &mut String) -> bool {
+        let Some((act, intent, args, mut l)) = self.listed.remove(&id) else {
+            return false;
+        };
+        if !self.forms.stopped_short(id) || self.forms.forms.running(act.body) {
+            return false;
+        }
+        let Some(at) = l.next.checked_sub(1).and_then(|n| act.candidates.get(n)) else {
+            return false;
+        };
+        l.failed.push((
+            at.clone(),
+            Refusal {
+                name: acts::BLOCKED,
+                detail: why.clone().unwrap_or_default(),
+            },
+        ));
+        if l.next < act.candidates.len() {
+            self.forming.push((id, act.clone(), intent, args.clone()));
+            self.listed.insert(id, (act, intent, args, l));
+            return true;
+        }
+        if let Some(r) = l.refusal() {
+            *how = r.name.to_owned();
+            *why = Some(r.detail);
+        }
+        false
+    }
+
     /// Hands the form acts taken since the last tick to the form runner (C2): each starts its run, joins the one
     /// going for its intent, gets its first receipt again, or is refused by name.
     fn start_forms(&mut self, now: Micros) {
@@ -6737,30 +6862,19 @@ impl Clock {
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
                 continue;
             }
-            let candidates: Vec<(Id, String)> = act
-                .candidates
-                .iter()
-                .map(|c| (c.this, c.form.clone()))
-                .collect();
+            let again = self.listed.contains_key(&id);
             let r = match by_kind {
                 Some((ranks, asked)) => {
                     self.start_ranked(id, &ranks, &asked, act.body, &args, intent, tick, now)
                 }
-                None => self.forms.start(
-                    self.replica.tree(),
-                    self.bodies.as_mut(),
-                    act.body,
-                    &candidates,
-                    &args,
-                    intent,
-                    tick,
-                    now,
-                ),
+                None => self.start_listed(id, act, args, intent, tick, now),
             };
             match r {
                 Ok(sim::forms::Asked::Applied(_)) => self.form_ended(id, "done".into(), None, now),
                 Ok(sim::forms::Asked::Started(run)) => self.form_started(id, run, now),
                 Ok(_) => {}
+                // A list whose last alternatives cannot start ends as the run before them would have (#8276).
+                Err(r) if again => self.form_ended(id, r.name.to_owned(), Some(r.detail), now),
                 Err(r) => self.end(id, |c| c.refused(actor, sequence, &r)),
             }
         }
@@ -6933,8 +7047,11 @@ impl Clock {
         self.parts_out(assembled, now);
         // The run's start/reservation must be published before its transfer is prepared.
         self.hold_solids(held, now);
-        for (id, how, why) in self.forms.ended() {
+        for (id, mut how, mut why) in self.forms.ended() {
             self.role_parts.2.ended(id, how == "done", now);
+            if self.next_listed(id, &mut why, &mut how) {
+                continue;
+            }
             self.form_ended(id, how, why, now);
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
@@ -7204,7 +7321,8 @@ impl Clock {
     /// C20's deadline entry and single progress answer also serve a planned gateway walk (C29). The progress answer
     /// goes now, with this tick's answers, so an act that starts a walk is answered accepted the tick after its commit
     /// (its place asked as it starts, #4974) rather than at its arrival deadline (W11, #4087), and the act is due at
-    /// its run's own deadline from here on. One whose act ends in this tick is dropped, as its answer says more. A walk
+    /// its run's own deadline from here on. One whose act ends in this tick is dropped, as its answer says more. A list
+    /// that goes on to its next alternative says so again as that one's run starts (#8276), with the new deadline. A walk
     /// also says when it is expected to end (#6621: its route at its gait, [`EXPECTED`]), beside its deadline.
     fn run_started(&mut self, id: Id, due: Micros, expected: Option<Micros>, now: Micros) {
         let Some(o) = self.open.get(&id) else {
@@ -10369,6 +10487,7 @@ pub fn start<S: Storage + 'static>(
         forming: Vec::new(),
         by_kind: BTreeMap::new(),
         chosen: BTreeMap::new(),
+        listed: BTreeMap::new(),
         engine: engine_parts
             .zip(stated)
             // 0.135 C2: a load is carried as its kind's entry states.

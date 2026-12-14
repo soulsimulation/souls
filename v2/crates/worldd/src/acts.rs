@@ -2086,6 +2086,10 @@ pub struct Acts {
     made_way: BTreeSet<(Id, usize)>,
     /// What blocked each body whose walk ended [`BLOCKED`], until its run's ending is read.
     blocked: BTreeMap<Id, String>,
+    /// Those of them whose walk was the run's approach, and the intents whose runs ended so at the last
+    /// [`Acts::ended`] with nothing of them written ([`Acts::stopped_short`], #8276).
+    approached: BTreeSet<Id>,
+    short: BTreeSet<Id>,
     /// The Soul's own walk (its driver) each body's run started beside (#4171): a point or a look while walking. Only
     /// a walk sent after the run leaves it (intents rule 10); the walk it started beside goes on with it.
     beside: BTreeMap<Id, Driver>,
@@ -3205,6 +3209,8 @@ impl Acts {
             made_way: BTreeSet::new(),
             beside: BTreeMap::new(),
             blocked: BTreeMap::new(),
+            approached: BTreeSet::new(),
+            short: BTreeSet::new(),
             planning: RefCell::new(Planning::default()),
             makes: RefCell::new(Makes::default()),
             aims: BTreeMap::new(),
@@ -4606,6 +4612,7 @@ impl Acts {
         let mut stalled = Vec::new();
         // Each walk ended blocked: the body and its leg's end (#7637).
         let mut stopped: Vec<(Id, [i64; 2])> = Vec::new();
+        let mut approached = std::mem::take(&mut self.approached);
         let made_way = self.made_way.clone();
         let fired = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
             for body in walking {
@@ -4617,6 +4624,7 @@ impl Acts {
             for (body, (node, here, aim, to)) in asked {
                 // Its walk, by run and step: legs set aside resume only within it (#7686).
                 let step = forms.at(body).unwrap_or(0);
+                let approaching = forms.approaching(body);
                 watch.walk(body, [forms.run_of(body).unwrap_or(0), step as u64]);
                 if !watch.seen(body, here, aim, to, now) {
                     continue;
@@ -4627,6 +4635,9 @@ impl Acts {
                     stalled.push((body, step, node, here, to));
                 } else if forms.stall(w, body, BLOCKED, now) {
                     blocked.push((body, blocker(w.tree, node, here)));
+                    if approaching {
+                        approached.insert(body);
+                    }
                     // Its walk is over: a later one starts a watch of its own, none of this one's legs set aside.
                     watch.forget(body);
                     stopped.push((body, to));
@@ -4659,6 +4670,7 @@ impl Acts {
                 }
                 continue;
             }
+            let approaching = self.forms.approaching(body);
             let ended = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
                 forms
                     .stall(w, body, BLOCKED, now)
@@ -4668,6 +4680,9 @@ impl Acts {
                 // Its walk is over: none of its legs set aside resume.
                 watch.forget(body);
                 blocked.push((body, why));
+                if approaching {
+                    approached.insert(body);
+                }
                 stopped.push((body, to));
             }
         }
@@ -4687,6 +4702,7 @@ impl Acts {
             .retain(|(b, _)| running.contains(b) || self.forms.at(*b).is_some());
         self.watch = watch;
         self.blocked.extend(blocked);
+        self.approached = approached;
         for t in fired {
             self.timer_fired(tree, bodies.as_deref_mut(), &t, tick);
         }
@@ -4951,16 +4967,28 @@ impl Acts {
     /// Runs that ended since the last call: each one's intent, its ending's name and, for [`BLOCKED`], what blocked
     /// its walk, or for a step the world refused, the refusal's words (a move out of reach: how far, what reach).
     pub fn ended(&mut self) -> Vec<(Id, String, Option<String>)> {
+        self.short.clear();
         std::mem::take(&mut self.forms.ended)
             .into_iter()
             .filter_map(|e| {
                 let why = self.blocked.remove(&e.body);
+                let approach = self.approached.remove(&e.body);
                 let why = why.filter(|_| e.how.as_str() == BLOCKED).or(e.why);
                 let id = self.runs.remove(&e.run)?;
                 self.timer_runs.remove(&id);
+                // Known still: an effect of it is in the log.
+                if approach && e.how.as_str() == BLOCKED && !self.forms.known(id) {
+                    self.short.insert(id);
+                }
                 Some((id, e.how.as_str().to_owned(), why))
             })
             .collect()
+    }
+
+    /// Whether `intent`'s run, one of those the last [`Acts::ended`] gave, was cut short on its way: its approach walk
+    /// ended [`BLOCKED`] before any effect of it, so another thing may be tried for it (#8276).
+    pub fn stopped_short(&self, intent: Id) -> bool {
+        self.short.contains(&intent)
     }
 
     /// A timer's run whose entries the world refused to write at `at` (#3991): the [`TIMER_REFUSED`] entry naming why,

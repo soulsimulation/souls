@@ -41,7 +41,7 @@ thread_local! {
 }
 
 /// Whether `frame` is an act's progress answer (C20, W11 #4087), which the answer helpers read past. An act has at
-/// most one: a second fails the test.
+/// most one (but a list whose walk was blocked, one for each alternative started, #8276): a second fails the test.
 fn progress_once(frame: &[u8]) -> bool {
     let Some(key) = answers::progress_of(frame) else {
         return false;
@@ -419,13 +419,16 @@ fn entries() -> Json {
     let rack = parse(
         &r#"{ "format": "souls-entry/1", "kind": "test:rack", "owner": "thing",
       "state": { "ringing": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
-      "points": { "edge": { "role": "rest", "at_mm": [0, 400, 0] }, "stand": { "role": "stand", "at_mm": [0, 0, -430] } },
+      "points": { "edge": { "role": "rest", "at_mm": [0, 400, 0] }, "stand": { "role": "stand", "at_mm": [0, 0, -430] },
+        "yonder": { "role": "stand", "at_mm": [-5500, 0, 340] } },
       "slots": { "rest": { "admits": "thing" } },
       "forms": {
         "ring_by_hand": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "stand" },
             { "step": "move", "move": "press", "at": "edge" }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
             { "change": "timer", "form": "fade", "after_us": 1000000, "event": "will_fade" }] },
+        "edge_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "move", "move": "press", "at": "edge" },
+            { "step": "walk_to", "point": "yonder" }], "effects": [] },
         "ring_holding": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }],
           "steps": [{ "step": "move", "move": "press", "at": "edge" }], "effects": [] },
         "ring": { "who": "anyone", "starts": "act", "steps": [],
@@ -1913,6 +1916,8 @@ mod held_select;
 mod hemmed_in_swing;
 #[path = "acts/kept_timers.rs"]
 mod kept_timers;
+#[path = "acts/listed.rs"]
+mod listed;
 #[path = "acts/make_way_one.rs"]
 mod make_way_one;
 #[path = "acts/mid_turn_copy.rs"]
@@ -2178,7 +2183,15 @@ fn lockstep_with(make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run
 
 /// [`lockstep_with`] on `built`, the world as built.
 fn lockstep_on(built: Replica, make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run {
-    let store = Mem::with(Vec::new());
+    lockstep_from(built, make, Mem::with(Vec::new()))
+}
+
+/// [`lockstep_on`] on the log `store` holds: a world started again after a stop reads it back.
+fn lockstep_from(
+    built: Replica,
+    make: fn() -> Result<Bodies, replica::effects::Refusal>,
+    store: Mem,
+) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| make()));
