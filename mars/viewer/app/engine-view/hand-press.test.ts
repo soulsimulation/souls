@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {templateFromGltf} from './people.ts';
 import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
-import {formPresses, pressWeight, type FormPress} from './activity-poses.ts';
+import {formPresses, pressAlong, pressWeight, type FormPress} from './activity-poses.ts';
 
 const press:FormPress={hand:'left',start:100_000_000,contact:100_250_000,end:100_550_000};
 test('a press reaches at its recorded contact and returns inside its recorded recovery',()=>{
@@ -14,6 +14,18 @@ test('a press reaches at its recorded contact and returns inside its recorded re
   assert.equal(pressWeight({...press,cut:100_100_000},100.4),0);
   assert.equal(pressWeight({...press,contact:press.start},100.1),0);
   assert.equal(formPresses([null,{}, {...press,hand:'unknown'}]),undefined);
+});
+
+// #8129: a slide, a turn or a tug: the hand stays on the thing from the contact to the second point, then lowers from there
+const slide:FormPress={hand:'right',start:100_000_000,contact:100_250_000,second:100_650_000,end:100_950_000};
+test('a press with a second point holds the hand on through the phase between, carrying it there, and lowers after',()=>{
+  for(const s of [100.25,100.4,100.65])assert.equal(pressWeight(slide,s),1,'on the thing at '+s);
+  assert.equal(pressWeight(slide,100.95),0);assert.ok(pressWeight(slide,100.8)>0&&pressWeight(slide,100.8)<1);
+  assert.equal(pressAlong(slide,100.25),0);assert.equal(pressAlong(slide,100.65),1);assert.equal(pressAlong(slide,100.9),1);assert.equal(pressAlong(press,100.4),0);
+  const cut={...slide,cut:100_450_000};assert.equal(pressAlong(cut,100.8),pressAlong(slide,100.45),'a cut keeps the share it reached');
+  assert.ok(pressWeight(cut,100.45+.25)>0&&pressWeight(cut,100.45+.3)===0,'and lowers over the last phase from the cut');
+  assert.equal(formPresses([{...slide,second:slide.end}]),undefined,'the second point comes before the end');
+  assert.equal(formPresses([{...slide,second:slide.contact}]),undefined,'and after the contact');
 });
 
 test('production rig press is continuous, uses its recorded free hand and retains seats and authoritative owners',async()=>{
@@ -46,5 +58,13 @@ test('production rig press is continuous, uses its recorded free hand and retain
   for(const age of [.56,.65,.849,.851]){const extra={activity:'idle',activityAge:age-.55,prevActivity:'operate',formPress:age<.85?[press]:undefined};assert.ok(distance(hand(draw(age,extra),'right'),hand(draw(age,{activity:'idle'},false),'right'))<.015,'old generic right arm never reappears after a recorded press '+age);}
   const fixed={hands:{left:[2.3,1,1] as [number,number,number]}};assert.ok(delta(draw(.25,fixed),draw(.25,{...fixed,activity:'idle'},false))<1e-5,'explicit native hand wins');
   for(const extra of [{prop:'cup'},{handHold:{with:'other',hand:'left',since:2000} as SampledHuman['handHold']},{partner:'other'}])assert.ok(delta(draw(.25,extra),draw(.25,{...extra,activity:'idle'},false))<.015,'held/paired hand ownership wins');
+  // #8129: on the rig, the hand goes from the first point to the second, continuously, and only the recorded hand
+  const slideAt=(age:number)=>{views.setFrame([{id:'press-rig',p:[2,0,1],yaw:0,walk:0,walkDist:0,activity:age<0||age>=.95?'idle':'operate',activityAge:Math.max(0,age),restAge:20,formPress:[slide]}],100+age);views.render(1);
+    return {points:views.meshPoints('press-rig',1),bones:views.bones('press-rig')['press-rig'],root:views.bodyObject('press-rig')!.position.clone()};};
+  const first=hand(slideAt(.25),'right'),second=hand(slideAt(.65),'right');console.log('second point palm travel (m)',distance(first,second));
+  assert.ok(distance(first,second)>.15,'the hand travels to its second point');
+  assert.ok(distance(hand(slideAt(.45),'left'),hand(draw(.45,{activity:'idle'},false),'left'))<.015,'the other hand stays as it was');
+  for(const boundary of [.25,.65,.95])assert.ok(delta(slideAt(boundary-1e-6),slideAt(boundary+1e-6))<.001,'skin continuity at '+boundary);
+  let before=slideAt(-1/60);for(let age=0;age<=1;age+=1/60){const now=slideAt(age);assert.ok(delta(before,now)<.15,'bounded frame displacement at '+age);before=now;}
   views.clear();setHumanGround(null);
 });

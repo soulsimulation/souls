@@ -41,6 +41,17 @@ test('every move draws its drawing, and a move with none draws nothing: the page
   assert.equal(Object.keys(GESTURES).length, Object.values(DRAWS).filter((d) => !d.hold && !d.toss).length);
 });
 
+// #8129: a move the page does not draw is not an action. Every move has a drawing file, but those drawn on a path of
+// their own; and those waiting for a library clip (#8128), which this list names until they have one.
+const OWN_PATH: Readonly<Record<string, string>> = { consume: 'held-entry.ts: the held thing to the mouth, from the world\'s consume record' };
+const AWAITING_CLIP: ReadonlySet<string> = new Set(['craft', 'pour', 'fill']);
+test('every move in content/moves is drawn: a drawing file, its own path, or a clip still to come (#8128)', () => {
+  const undrawn = moves.filter((m) => !DRAWS[m] && !(m in OWN_PATH) && !AWAITING_CLIP.has(m));
+  assert.deepEqual(undrawn, [], `moves the page does not draw: ${undrawn.join(', ')}`);
+  for (const m of [...Object.keys(OWN_PATH), ...AWAITING_CLIP]) assert.ok(moves.includes(m), `${m} is a move`);
+  for (const m of Object.keys(OWN_PATH)) assert.ok(!DRAWS[m], `${m} is drawn on its own path, not by a drawing file`);
+});
+
 // A drawing made of keys that loops: one hand from rest up to the head and back, over a 2 s move.
 const UP: KeyedDrawing = { us: 2_000_000, loop: true, keys: [
   { at_permille: 0, hands: [null, [60, 20, -600]] },
