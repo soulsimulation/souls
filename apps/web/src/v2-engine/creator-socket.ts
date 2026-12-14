@@ -421,7 +421,8 @@ export class V2Creator {
     // connected: the panel is told that, `early`, and reads the box once it speaks
     const early = (now: { connected: boolean }) => ({ v2: true as const, connected: now.connected, early: true as const, presence: now.connected ? 'listening' as const : 'away' as const, lastSeenAt: null, latest: null, log: [], queued: 0 });
     if (text === undefined) {
-      const first = await Promise.race([box.ready.then(() => null), this.who().then(() => this.saidNow() ?? new Promise<never>(() => {}))]);
+      const first = await Promise.race([box.ready.then(() => null), this.who().then(() => this.saidNow() ?? new Promise<never>(() => {}))])
+        .catch((e) => { const now = this.saidNow(); if (now) return now; throw e; });
       if (first) return early(first);
     }
     const a = text === undefined ? await box.read() : await box.send(text), t = ticketOf(a), untold = a.link === undefined && !a.unavailable, now = untold ? this.saidNow() : null;
@@ -442,6 +443,14 @@ export class V2Creator {
       const w = await this.who(), own = creatorGrant(g.owned, w.creator ? w.grant : null);   // #8069: this world's grant
       if (!own) { sock.stop(); throw new Error('You are not this world\'s creator.'); }
       self.attach(new MailBox(), sock, own);
+    });
+    // #8060: a box that could not be made (the directory out of reach, a new world's creator not known yet) is made
+    // again at the panel's next read, as it says ("Trying again"); it was kept, so the panel never knew. Not after a
+    // settled refusal: this person is not the creator.
+    const made = this.box;
+    void made.ready.catch(async () => {
+      const w = await this.who();
+      if (this.box === made && (w.creator || !settledRefusal(w.refused))) this.box = null;
     });
     return this.box;
   }

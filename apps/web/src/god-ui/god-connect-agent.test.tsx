@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 Object.assign(globalThis, { location: { origin: 'https://soul.example', pathname: '/w/hamlet/', search: '', hash: '', href: 'https://soul.example/w/hamlet/' } });
 const { Connect, OwnerGod } = await import('./GodModal.tsx');
 const { creatorPrompt } = await import('./god-api.ts');
-const { agentPaired, gatewayState, godAgentState } = await import('./god-agent-state.ts');
+const { CHECKING_MOST_MS, agentPaired, gatewayState, godAgentState } = await import('./god-agent-state.ts');
 const { approvedElsewhere, isCreatorRequest, nextWaiting, waitingOf } = await import('./V2PairDialog.tsx');
 
 const GRANT = `creator-${'2b'.repeat(16)}-7`, GUIDE = 'https://soul.example/w/hamlet/creator.md';
@@ -67,6 +67,21 @@ test('#5764: a request approved on the agent\'s link gives the card on the open 
   assert.equal(approvedElsewhere(before, [{ id: 's_wren' }]), null, 'declined or run out: no new Soul, nothing to follow');
   assert.equal(approvedElsewhere(before, [{ id: 's_wren' }, { id: 's_a' }, { id: 's_b' }]), null, 'two new Souls: not guessed');
   assert.equal(approvedElsewhere(null, [{ id: 's_new' }]), null, 'no list when the card opened: not guessed');
+});
+
+test('#8060: checking ends: after CHECKING_MOST_MS with no word the panel gives the line and says the agent is not known, never that it is not connected', () => {
+  const unknown = { v2: true as const, connected: false, unknown: true as const };
+  assert.ok(CHECKING_MOST_MS <= 5000);
+  for (const inbox of [null, unknown]) {
+    assert.equal(gatewayState(false, inbox, GRANT, false), 'checking');
+    assert.equal(gatewayState(false, inbox, GRANT, true), 'no-answer');
+  }
+  // the world's word, when it comes late, still decides
+  assert.equal(gatewayState(true, { connected: true }, GRANT, true), null);
+  assert.equal(gatewayState(false, { connected: false }, GRANT, true), 'not-connected');
+  const html = renderToStaticMarkup(<Connect url={GUIDE} grant={GRANT} state="no-answer" />);
+  assert.match(html, /data-connect-line/); assert.match(html, /has not said yet whether your agent is connected/);
+  assert.doesNotMatch(html, /Not connected/);
 });
 
 test('#7517: after a reload, until the inbox has said, God Mode is checking: never Not connected, nor the line again', () => {

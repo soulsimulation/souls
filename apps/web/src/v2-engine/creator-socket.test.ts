@@ -227,6 +227,18 @@ test('#8060: the exchange says whether the agent is connected, and the inbox say
   assert.deepEqual([box.connected, box.unknown, box.early], [true, undefined, undefined], 'the box\'s word stands, not the exchange\'s');
 });
 
+test('#8060: a box that could not be made is made again at the next read; after a settled refusal it is not', async () => {
+  const tick = () => new Promise((ok) => setTimeout(ok, 5));
+  for (const [refused, again] of [['creator-authority-unavailable', true], ['not-the-creator', false]] as const) {
+    const creator = new V2Creator('stream'), c = creator as unknown as { who: unknown; box: unknown };
+    c.who = async () => ({ creator: false, refused });
+    const first = creator.mailbox();   // this page names no mailbox, so it cannot be made
+    await assert.rejects(first.ready); await tick();
+    assert.equal(creator.mailbox() !== first, again, refused);
+    await tick();
+  }
+});
+
 test('#5006 row 13: Lightning is a storm for an hour and one strike where the camera looks, as the agent\'s weather and strike set them', async () => {
   const { s, sent } = signedIn();
   void s.edit(lightningSets(WORLD, [12.34, -8], 5_000_000_000));
