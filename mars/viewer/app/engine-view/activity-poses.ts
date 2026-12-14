@@ -15,9 +15,12 @@ import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
  *  space of its own, so a keyed move never hides an activity drawn below or in humans.ts). */
 const KEYED: ReadonlyMap<string, KeyedDrawing & { whole_body: boolean }> = new Map(Object.values(DRAWS).flatMap((d) => d.keys && d.us && d.activity ? [[d.activity, { keys: d.keys, us: d.us, loop: d.loop, whole_body: d.whole_body }]] : []));
 const keyedIds = (wholeBody: boolean) => [...KEYED].filter(([, d]) => d.whole_body === wholeBody).map(([id]) => id);
+/** #8128: the drawings that name a library clip, by their activity id (`clip:<move>`): clip-library.ts plays the clip,
+ *  this layer draws nothing of its own over it. An overlay, so the body keeps its posture (standing, or on its seat). */
+export const CLIPPED: ReadonlySet<string> = new Set(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [d.activity] : []));
 /** Overlay ids drawn on top of their base posture (sit / idle / sit-ground). */
 const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch'];
-export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...keyedIds(false)]);
+export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...keyedIds(false), ...CLIPPED]);
 /** Whole-body ids: the body point stays put and the viewer lays the body out from it along pose.yaw. */
 export const LYING: ReadonlySet<string> = new Set(['lie', 'nap', 'situps', 'bench-press', 'hammock', 'stargaze']);
 export const FACE_DOWN: ReadonlySet<string> = new Set(['pushups']);
@@ -76,9 +79,13 @@ export type FrameOpts = { /** #8127: drawn over a library clip, which keeps the 
 export type DrawKey = { at_permille: number; hands: readonly [readonly [number, number, number] | null, readonly [number, number, number] | null] | null; lean_mrad?: number; look_mrad?: number; hop_mm?: number };
 /** A drawing made of keys over the move's own length (`us`, its phases); `loop` repeats it for as long as its record runs. */
 export type KeyedDrawing = { keys: readonly DrawKey[]; us: number; loop: boolean };
-/** A drawing file as the page reads it (`draws.generated.ts`): a pose of the code below by id, or keys; or a hand hold.
- *  `activity` is the activity id the take plays: the pose's id, or `keys:<move>` for keys; none for a hold. */
-export type Drawing = { activity?: string; pose?: string; keys?: readonly DrawKey[]; us?: number; whole_body: boolean; loop: boolean; seated_ok: boolean; pair: boolean; hold: boolean; /** #5064: drawn as the held thing's pieces tossed hand to hand */ toss?: boolean };
+/** #8128: a library clip the rig carries, as a drawing names it: looped or played once (fitted to `fit_us` when given),
+ *  standing or on a seat. clip-library.ts plays it as it plays a pick of its own. */
+export type DrawnClip = { clip: string; mode: 'loop' | 'once'; fit_us?: number; body: 'stand' | 'seat' };
+/** A drawing file as the page reads it (`draws.generated.ts`): a pose of the code below by id, or keys, or a library
+ *  clip; or a hand hold. `activity` is the activity id the take plays: the pose's id, `keys:<move>` for keys,
+ *  `clip:<move>` for a clip; none for a hold. */
+export type Drawing = { activity?: string; pose?: string; keys?: readonly DrawKey[]; us?: number; clip?: DrawnClip; whole_body: boolean; loop: boolean; seated_ok: boolean; pair: boolean; hold: boolean; /** #5064: drawn as the held thing's pieces tossed hand to hand */ toss?: boolean };
 const GAP: Record<string, number> = { hug: 0.52, handshake: 0.85, 'high-five': 0.75, give: 0.9, take: 0.9 };
 /** #1977: a rider's hand on a basket's front rim, from the body root: [forward, outward, height above the floor]. */
 export const RIDE_RIM_HAND: HandGoal = [0.3, 0.16, 1.04];
@@ -209,6 +216,7 @@ export function activityFrame(activity: string, base: string, seconds: number, i
   }
   const keys = opts.keys ?? KEYED.get(activity);
   if (keys) return keyed(f, keys, since);
+  if (CLIPPED.has(activity)) return f;
   const down = seated ? -0.36 : -0.34;
   if(opts.game&&['play-frisbee','play-petanque','play-volleyball'].includes(activity)){
     const g=opts.game,shownTick=opts.gameTick??0,tick=g.releaseFrameTick??shownTick,dt=opts.gameDt??.05;

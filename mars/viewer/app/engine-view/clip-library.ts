@@ -4,6 +4,9 @@
 // random access, like the rest of the renderer. Roots, seats, contacts and hands stay the engine's; humans.ts
 // layers seat height, water surface, lying layout, hand IK, props, breathing and head look on top.
 
+import { DRAWS } from '../../../../apps/web/src/v2-engine/draws.generated.ts';
+import type { DrawnClip } from './activity-poses.ts';
+
 /** How the clip time follows the activity: a loop on take time (per-id phase), a one-shot from the activity's
  *  start (`since`), the first frame held, or a phase in [0, 1] given by the engine (sleepPose.standingFraction). */
 export type ClipMode = 'loop' | 'once' | 'hold' | 'phase';
@@ -39,14 +42,23 @@ export type PickContext = {
   partner?: boolean;
 };
 
+/** #8128: the picks of the drawings that name a clip (`content/draws/<move>.json` with `clip`), by their activity id
+ *  (`clip:<move>`): a new whole-body animation from data, no page code. */
+export const pickOfDrawn = (d: DrawnClip): LibraryPick => ({ clip: d.clip, mode: d.mode, ...(d.fit_us !== undefined ? { fit: d.fit_us / 1e6 } : {}), body: d.body });
+const DRAWN: ReadonlyMap<string, LibraryPick> = new Map(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [[d.activity, pickOfDrawn(d.clip)] as const] : []));
+
 /** Activities whose whole-body procedural frame (activity-poses.ts) the library clip replaces. Others keep theirs. */
-export const CLIP_BODY = new Set(['rest','lie', 'nap', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink']);
+export const CLIP_BODY = new Set(['rest','lie', 'nap', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
+  ...[...DRAWN].filter(([, p]) => p.body === 'stand').map(([id]) => id)]);
 
 export function libraryPick(c: PickContext): LibraryPick | null {
   if (c.sleep !== undefined) return { clip: 'LayToIdle', mode: 'phase', body: 'lie' };
   if (c.water === 'swim') return { clip: 'Swim_Fwd_Loop', mode: 'loop', body: 'swim', rate: 0.85 };
   if (c.water === 'tread') return { clip: 'Swim_Idle_Loop', mode: 'loop', body: 'tread' };
   const a = c.activity;
+  // a drawn clip plays in its own body only: a standing clip standing, a seat's on a seat; else the posture's own
+  const drawn = DRAWN.get(a);
+  if (drawn && !c.ground && c.seated === (drawn.body === 'seat')) return drawn;
   if(a==='rest')return {clip:'Standby_Loop',mode:'loop',body:'stand'};
   if (a === 'lie' || a === 'nap') return { clip: 'LayToIdle', mode: 'hold', body: 'lie' };
   if (c.ground) {
