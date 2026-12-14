@@ -6,9 +6,10 @@
 //   2. seen to first edit: the agent's answer to its first edit reaching the world. A live agent's model turns are in
 //      here; this tool's agent is a stand-in with none (the fixed commands an agent runs for the sentence, each one a
 //      fresh process of the creator client, as an agent's shell runs them), so what it records here is ours alone;
-//   3. edit to drawn: the first edit reaching the world to a new thing in the page's entity layer, drawn the next frame;
-//      and edit to shown: to the camera at rest on it (a fresh build closes God Mode and flies the camera there,
-//      fresh-build.ts), when the owner sees it built.
+//   3. edit to drawn: the first edit reaching the world to the last new thing landed. One edit's things drop in one
+//      after another (#6519: starts spread over up to 2 s, 2.5 s each), so a thing in the page's entity layer is not yet
+//      one the owner sees standing. And edit to shown: drawn, God Mode closed and the camera at rest on it (a fresh
+//      build closes God Mode and flies the camera there, fresh-build.ts).
 //
 //   node tools/god-skill/e2e/god-sentence-time.mjs <world page url> --home <creator's souls home> [--dev-name ada]
 //        [--storage <playwright storage state>] [--pair --directory <url> --gateway <ws url> [--approver Ada]]
@@ -84,29 +85,33 @@ export function takeTimes({ send, seen, commands = [], drawn = null, shown = nul
   };
 }
 
-/** In the page: the entity layer's ids now, and a watch, each frame, for ids not among them (the layer has them; drawn
- *  the next frame); then for what the owner is shown: a fresh build closes God Mode and flies the camera to it
- *  (fresh-build.ts), so the build is shown once God Mode is closed and the camera has stopped. Epoch ms. */
+/** In the page: the entity layer's ids now, and a watch, each frame, for ids not among them (inLayer: the layer has the
+ *  first; drawn: every one has landed from its drop-in); then for what the owner is shown: a fresh build closes God Mode and flies the camera to it
+ *  (fresh-build.ts), so the build is shown once it is drawn, God Mode is closed and the camera has stopped (cameraAt). Epoch ms. */
 function watchDrawn() {
   const w = /** @type {any} */ (window), ids = () => [...(w.__soulsEntity?.layer?.model?.entities?.keys?.() ?? [])];
   const before = new Set(ids()), now = () => performance.timeOrigin + performance.now(), start = performance.now();
-  const seen = w.__sentenceDrawn = { id: null, kind: null, things: 0, inLayer: null, drawn: null, godClosed: null, shown: null };
+  const seen = w.__sentenceDrawn = { id: null, kind: null, things: 0, inLayer: null, drawn: null, godClosed: null, cameraAt: null, shown: null };
   let last = null, peak = 0, closedAt = 0;
   const frame = () => {
     const fresh = ids().filter((id) => !before.has(id));
     if (seen.inLayer === null) {
       if (fresh.length) { const e = w.__soulsEntity.layer.model.entities.get(fresh[0]); Object.assign(seen, { id: fresh[0], kind: e?.def ?? e?.kind ?? null, inLayer: now() }); }
-    } else if (seen.drawn === null) { seen.drawn = now(); seen.things = fresh.length; }   // the frame after the layer had it
+    } else if (seen.drawn === null) {
+      const landed = (id) => { const d = w.__soulsEntity.layer.drawn?.get?.(id); return !!d && performance.now() >= d.t0 + d.dur * 1000; };
+      if (fresh.length && fresh.every(landed)) { seen.drawn = now(); seen.things = fresh.length; }
+    }
     if (seen.godClosed === null && !document.querySelector('dialog[data-god-modal][open]')) { seen.godClosed = now(); closedAt = performance.now(); }
     // the flight (camera.ts flyTo, eased in and out): its speed rises to a peak and falls back near zero as it arrives;
     // an idle camera's drift is far slower than that peak
     const p = w.__soulsEntity?.camera?.position, at = p ? [p.x, p.y, p.z] : null;
     const speed = at && last ? Math.hypot(at[0] - last[0], at[1] - last[1], at[2] - last[2]) : 0;
-    if (seen.godClosed !== null && seen.shown === null) {
+    if (seen.godClosed !== null && seen.cameraAt === null) {
       peak = Math.max(peak, speed);
       const arrived = peak > 0.05 ? speed < peak * 0.02 : performance.now() - closedAt > 300;   // no flight: it was in view
-      if (arrived && seen.drawn !== null) seen.shown = now();
+      if (arrived) seen.cameraAt = now();
     }
+    if (seen.shown === null && seen.cameraAt !== null && seen.drawn !== null) seen.shown = now();
     last = at;
     if (seen.shown === null && performance.now() - start < 60_000) requestAnimationFrame(frame);
   };
@@ -213,11 +218,16 @@ export async function sentenceTakes(ctx, url, { home, sentence = SENTENCE, scrip
         .then(() => tab.evaluate(() => /** @type {any} */ (window).__sentenceDrawn), async () => tab.evaluate(() => /** @type {any} */ (window).__sentenceDrawn));
       if (shots) await tab.screenshot({ path: `${shots}-take${k + 1}.png` }).catch(() => {});
       // the world as it was before the take, so each take builds on the same ground
-      if (commands.at(-1)?.edit && commands.at(-1).ok) await runGod(god, ['undo'], { home, pkg });
+      // (a build left standing would be in the next take's picture, and would pass for its own)
+      let restored = true;
+      if (commands.at(-1)?.edit && commands.at(-1).ok) {
+        await runGod(god, ['undo'], { home, pkg });
+        restored = await tab.waitForFunction((n) => /** @type {any} */ (window).__soulsEntity.layer.model.entities.size === n, had, { timeout: 10_000 }).then(() => true, () => false);
+      }
       const mine = frames.slice(from).map((f) => ({ ms: f.at - send, frame: f.frame }));
       const t = takeTimes({ send, seen, commands, drawn: drawn?.drawn ?? null, shown: drawn?.shown ?? null, frames: frames.slice(from) });
       const closed = frames.slice(from).find((f) => f.frame.close?.id === mail.id)?.at ?? null;
-      takes.push({ take: k + 1, entitiesBefore: had, closedAfterSendMs: closed == null ? null : closed - send, drawnThing: drawn?.id ? { kind: drawn.kind, things: drawn.things, ...Object.fromEntries(['inLayer', 'drawn', 'godClosed', 'shown'].map((k) => [`${k}AfterSendMs`, drawn[k] == null ? null : Math.round(drawn[k] - send)])) } : null, ...t,
+      takes.push({ take: k + 1, entitiesBefore: had, restored, closedAfterSendMs: closed == null ? null : closed - send, drawnThing: drawn?.id ? { kind: drawn.kind, things: drawn.things, ...Object.fromEntries(['inLayer', 'drawn', 'godClosed', 'cameraAt', 'shown'].map((k) => [`${k}AfterSendMs`, drawn[k] == null ? null : Math.round(drawn[k] - send)])) } : null, ...t,
         commands: commands.map((c) => ({ run: c.run, ok: c.ok, ...(c.said ? { said: c.said } : {}) })), frames: mine });
       log(`take ${k + 1}: send→seen ${t.sendToSeenMs} ms, seen→edit ${t.seenToEditMs} ms, edit→drawn ${t.editToDrawnMs} ms, →shown ${t.editToShownMs} ms; ours ${t.ourMs} ms`);
       await tab.waitForTimeout(1000);
@@ -227,7 +237,7 @@ export async function sentenceTakes(ctx, url, { home, sentence = SENTENCE, scrip
 }
 
 /** A2's bar: every take's send to shown (its three times, the third to shown) is there and at most `most` ms. */
-export const sentenceOk = (takes, most = 5000) => takes.length > 0 && takes.every((t) => t.ourMs != null && t.ourMs <= most);
+export const sentenceOk = (takes, most = 5000) => takes.length > 0 && takes.every((t) => t.ourMs != null && t.ourMs <= most && t.restored !== false);
 
 if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2), url = argv.find((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
@@ -252,7 +262,7 @@ if (isMain(import.meta.url)) {
     if (t.error) { console.log(`take ${t.take}: ${t.error}`); continue; }
     console.log(`take ${t.take}: send→seen ${t.sendToSeenMs} ms | seen→first edit ${t.seenToEditMs} ms | edit→drawn ${t.editToDrawnMs} ms, →shown ${t.editToShownMs} ms | ours (send→shown) ${t.ourMs} ms`);
     console.log(`  box took ${t.split.boxTookMs} ms, given to the agent ${t.split.givenToAgentMs} ms, read ${t.split.agentReadMs} ms after send; edit answered ${t.split.editAnsweredMs} ms, its command ended ${t.split.editCommandEndMs} ms after it reached the world`);
-    console.log(`  after send: the agent closed it ${t.closedAfterSendMs} ms; the thing in the layer ${t.drawnThing?.inLayerAfterSendMs} ms, God Mode closed ${t.drawnThing?.godClosedAfterSendMs} ms, the camera on it ${t.drawnThing?.shownAfterSendMs} ms`);
+    console.log(`  after send: the agent closed it ${t.closedAfterSendMs} ms; the first thing in the layer ${t.drawnThing?.inLayerAfterSendMs} ms, God Mode closed ${t.drawnThing?.godClosedAfterSendMs} ms, the camera at rest ${t.drawnThing?.cameraAtAfterSendMs} ms, all ${t.drawnThing?.things} things landed ${t.drawnThing?.drawnAfterSendMs} ms; ${t.entitiesBefore} things before, ${t.restored ? 'restored' : 'NOT RESTORED'}`);
     for (const c of t.split.commands) console.log(`  ${String(c.ms).padStart(6)} ms  (started ${c.startAfterSeenMs} ms after seen)  ${c.run}`);
   }
   console.log(ok ? 'ok' : 'over');

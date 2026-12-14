@@ -74,7 +74,7 @@ const WATER_SINK_M = 0.03;          // still water drawn this far below its leve
 const EASE_IN_S = 2.5, EASE_OUT_S = 0.6, DROP_M = 40;
 /** #6519: the things one edit places drop in one after another, in the order it lists them: STEP apart, all started
  *  within SPREAD. Drawing only: each is in the world (solid, usable) from the diff on. */
-export const ARRIVAL_STEP_S = 0.1, ARRIVAL_SPREAD_S = 2;
+export const ARRIVAL_STEP_S = 0.1, ARRIVAL_SPREAD_S = 1;   // #8151: 1 s (was 2), so a sentence is seen built within 5 s
 const easeOut = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
 /** P1 phones: motion that only changes a light's glow (lamps: ~790 on Eden 2026); no part of the thing moves. */
 const glowOnly = (def: StoredDef) => !!(def.components.light || def.components.lights) && !hasMotion({ ...def, components: { ...def.components, light: undefined, lights: undefined } } as StoredDef);

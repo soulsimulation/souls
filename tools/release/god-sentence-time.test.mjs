@@ -45,4 +45,5 @@ test('the three times come from the marks and the view socket frames', () => {
   assert.equal(sentenceOk([t, missing], 5000), false);
   assert.equal(sentenceOk([t], 1000), false);
   assert.equal(sentenceOk([], 5000), false);
+  assert.equal(sentenceOk([{ ...t, restored: false }], 5000), false, 'a build left standing spoils the next take');
 });
