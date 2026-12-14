@@ -2004,17 +2004,26 @@ impl Forms {
         // while others' turns run. Its own running turn is preempted as any is, below.
         // A leave (#7472): a run that starts with a rise out of a place the actor holds in the thing and hands the
         // actor `here` is always accepted. It holds only that place, whatever else it writes (a door it opens on its
-        // way), and another run holding the thing whole does not refuse it.
+        // way), and another run holding the thing whole does not refuse it. A form whose only steps are its own rises
+        // carries its `here` in them (a piano's `stop`): it hands the actor out when it ends a role of the actor's own.
+        // A leave of the actor's own role (#8306) is one also when the actor holds no place there (a DJ that went to
+        // the floor and left it with the dancer's leave, its DJ's link kept): it has no place to hold, so it reserves
+        // nothing, and nothing another run holds refuses it.
+        let ends_role = effects
+            .iter()
+            .any(|e| matches!(e, form_runner::Effect::Unlink { all: false, .. }));
         let hands_out = long.is_none()
             && matches!(steps.first(), Some(Step::Rise))
-            && effects
+            && (effects
                 .iter()
-                .any(|e| matches!(e, form_runner::Effect::Here));
+                .any(|e| matches!(e, form_runner::Effect::Here))
+                || (ends_role && steps.iter().all(|s| matches!(s, Step::Rise))));
         let leaves = hands_out
-            && w.places
-                .as_ref()
-                .and_then(|p| p.slots.held_place(body))
-                .is_some_and(|p| p.thing == node);
+            && (ends_role
+                || w.places
+                    .as_ref()
+                    .and_then(|p| p.slots.held_place(body))
+                    .is_some_and(|p| p.thing == node));
         // A leave of a place alone (#7485): one that writes no link holds the actor by nothing but the place it hands
         // it out of. Asked by a body that holds no place of the thing, it has nothing to leave, and is refused by name
         // before it writes anything else (a door it opens on its way). A leave that also unlinks a role is its role's.

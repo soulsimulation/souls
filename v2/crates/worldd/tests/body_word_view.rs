@@ -1,6 +1,6 @@
-//! #8306: the world's word to one body of its own, written at that body with no changes and not to an activity's
-//! members (an exit refused at an entry's end, `souls:not-released`, whose field 1 is the thing), reaches that body's
-//! Soul, and not a second Soul standing beside it.
+//! #8306: the world's word to a member that it was not let out at an end (`souls:not-released`, written at its body
+//! with no changes, whose field 1 is the thing) reaches that body's Soul, addressed as an activity's end is, and not a
+//! second Soul standing beside it. No other entry of that shape is delivered by it: each is asked by its event's name.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +12,7 @@ use replica::ids::{Hash, Id, Purpose, Scope as IdScope};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::views::Level;
 use replica::world_model::Audience;
-use worldd::views::subscription::{Hub, Request, Scope};
+use worldd::views::subscription::{Hub, Kind, Request, Scope};
 
 const BODY: &str =
     "souls:body@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2";
@@ -150,23 +150,36 @@ fn i8306_a_word_to_one_body_reaches_its_soul_and_not_the_one_beside_it() {
     };
     hub.tick(&part(&[effect(3, a, Actor::World, Vec::new(), word(WORD))]))
         .expect("the word");
-    let got = subs.map(|s| hub.drain(s).iter().any(|o| holds(&o.bytes, WORD)));
+    let got = subs.map(|s| {
+        hub.drain(s)
+            .iter()
+            .filter(|o| holds(&o.bytes, WORD))
+            .map(|o| o.kind)
+            .collect::<Vec<_>>()
+    });
     assert_eq!(
         got,
-        [true, false],
-        "to the body's own Soul, and to no one beside it"
+        [vec![Kind::Addressed], vec![]],
+        "once, addressed, to the body's own Soul, and to no one beside it"
     );
-    // A Soul's own entry with no changes at its body (a form's move, written by the Soul) is routed as before: to
-    // nobody by this rule.
-    const MOVE: &str = "souls:form-move";
-    hub.tick(&part(&[effect(
-        4,
-        a,
-        Actor::Soul(id(20)),
-        Vec::new(),
-        word(MOVE),
-    )]))
-    .expect("a Soul's own entry");
-    let got = subs.map(|s| hub.drain(s).iter().any(|o| holds(&o.bytes, MOVE)));
-    assert_eq!(got, [false, false], "nobody new");
+    // The same shape under any other name goes to nobody by this rule, whoever wrote it: a move's `souls:form-move`
+    // (a Soul's, or the world's own for a seat's move), and a word of the world's that no rule names.
+    for (k, (who, other)) in [
+        (Actor::Soul(id(20)), "souls:form-move"),
+        (Actor::World, "souls:form-move"),
+        (Actor::World, "test:wound-down"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let e = effect(4 + k as u64, a, who, Vec::new(), word(other));
+        hub.tick(&part(&[e])).expect("an entry of that shape");
+        let got = subs.map(|s| hub.drain(s).iter().any(|o| holds(&o.bytes, other)));
+        assert_eq!(got, [false, false], "{who:?} {other}: nobody new");
+    }
+    // Nor does a Soul's own entry under the word's name: only the world says it.
+    let e = effect(7, a, Actor::Soul(id(20)), Vec::new(), word(WORD));
+    hub.tick(&part(&[e])).expect("a Soul's own");
+    let got = subs.map(|s| hub.drain(s).iter().any(|o| holds(&o.bytes, WORD)));
+    assert_eq!(got, [false, false], "only the world's word");
 }

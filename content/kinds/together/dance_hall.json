@@ -58,7 +58,7 @@
           "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }
         }
       },
-      "needs": [{ "need": "unlinked", "link": "dancer", "end": "actor" }, { "need": "unlinked", "link": "dj", "end": "actor" }, { "need": "slot_free", "slot": { "arg": "spot" } }],
+      "needs": [{ "need": "unlinked", "link": "dancer", "end": "actor" }, { "need": "slot_free", "slot": { "arg": "spot" } }],
       "steps": [
         { "step": "walk_to", "point": { "arg": "spot" } },
         { "step": "move", "move": "dance", "for_s": 10 },
@@ -86,7 +86,7 @@
       "who": { "link": "dj" },
       "starts": "act",
       "needs": [],
-      "steps": [],
+      "steps": [{ "step": "rise" }],
       "effects": [
         { "change": "set", "field": "playing", "to": false, "event": "music_off" },
         { "change": "unlink", "link": "dj", "from": "actor", "event": "stopped_playing" },
@@ -195,7 +195,6 @@
     "dance_floor": "dance floor",
     "disco": "disco",
     "howto_dj": "Play the deck at the back of the floor and stay as long as you play; stopping the music ends the dance for everyone, and the world tells each of you; then leave it.",
-    "stop_the_music_first": "Stop the music before you leave the deck.",
     "the_music_stopped": "The music stopped: the dance is over, and each dancer and the DJ leaves it.",
     "howto_dance": "Join the dance once: you walk to a free place on the floor and dance your turn there (dance, jump, dance, cheer), facing the deck, then stay on your place; the dance is over when the DJ stops the music, and the world tells you so; then leave it."
   },

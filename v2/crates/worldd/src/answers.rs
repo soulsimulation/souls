@@ -7577,8 +7577,9 @@ impl Clock {
     /// an end over by more than [`crate::entry_ends::GRACE`] then is written without acting. Each tick only the ends
     /// due are read: each holder of a role at the thing the end is tied to is told at its own node, once, and its
     /// role's exit form is started as the body's own Soul under an intent minted from the timed thing and its role
-    /// link, through the forms' one start. A start refused is told at the body's node by its name, and asked again,
-    /// as a run that ended with the role still held is, no sooner than [`crate::entry_ends::AGAIN`]. Once nobody holds
+    /// link, through the forms' one start. A start refused twice running is told at the body's node by its name; a
+    /// refused start is asked again, as a run that ended with the role still held is, no sooner than
+    /// [`crate::entry_ends::AGAIN`]. Once nobody holds
     /// a role there, or [`crate::entry_ends::GRACE`] after the world first acted on it, the end is written on the timed
     /// thing, and each member still holding is told why.
     fn end_entries(&mut self, now: Micros) {
@@ -7619,9 +7620,8 @@ impl Clock {
                     let (why, words) = kept
                         .refused
                         .get(&(timed, h.link))
-                        .cloned()
-                        .unwrap_or_else(|| (ee::STILL_HELD.to_owned(), String::new()));
-                    out.extend(ee::not_released(tree, timed, h, &why, &words, now));
+                        .map_or((ee::STILL_HELD, ""), |(why, words, _)| (why, words));
+                    out.extend(ee::not_released(tree, timed, h, why, words, now));
                 }
                 out.extend(ee::ended(tree, timed, end, Some(place), false, now));
                 kept.first.remove(&(timed, end));
@@ -7708,12 +7708,10 @@ impl Clock {
             kept.started.insert(key, (id, now));
             busy.insert(h.body);
             if let Err(r) = started {
-                let said = (r.name.to_owned(), r.detail);
-                // Told once for each reason: a refusal asked again for the same reason says nothing more.
-                if kept.refused.get(&key).is_none_or(|was| was.0 != said.0) {
-                    refusals.push((timed, h, said.clone()));
+                // Told once for each reason, at its second refusal running.
+                if kept.refuse(key, r.name, &r.detail) {
+                    refusals.push((timed, h, (r.name, r.detail)));
                 }
-                kept.refused.insert(key, said);
             }
         }
         self.forms.release_sight();

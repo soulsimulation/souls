@@ -37,7 +37,7 @@
         }
       },
       "asker": { "sees": ["public"] },
-      "expect": { "verdict": "no", "reason": "slot_taken", "need": 2, "detail": { "node": "d1", "slot": "on_the_floor" } }
+      "expect": { "verdict": "no", "reason": "slot_taken", "need": 1, "detail": { "node": "d1", "slot": "on_the_floor" } }
     },
     {
       "name": "join_the_dance_already_a_dancer_who_walked_off",
