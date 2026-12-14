@@ -463,7 +463,7 @@ fn tz_root() -> PathBuf {
 
 /// Today's sky on the world's calendar (#8250): world time is the machine's clock (µs from the Unix epoch,
 /// [`answers::now`]), so the civil origin is 0 and a day is 86,400 s; the offsets are the world's own time zone's
-/// (`time_zone` in its `world.json`, an IANA name), New York's when it names none (Eden's, as always) or one the
+/// (an IANA name: its row in the directory's, #8253, else `time_zone` in its `world.json`), New York's when it names none (Eden's, as always) or one the
 /// machine's tz database does not hold, said once; the weather is seeded from the world's lineage.
 fn world_sky(lineage: Scope, zone: Option<&str>) -> sim::daylight::Config {
     use crate::time_zone::{NEW_YORK, UNTIL_YEAR, offsets, rule_of};
@@ -4006,6 +4006,29 @@ fn off_machine(
     Ok(off)
 }
 
+/// The world's time zone as its row in the directory `spec` names it (#8253, `directoryd::worlds::list::time_zone_of`),
+/// read once at the start; `None` when the row names none, or the store does not answer (said, and the world takes
+/// its world.json's zone or New York's until its next start).
+fn directory_time_zone(spec: &str, lineage: [u8; 16], zone: Id) -> Option<String> {
+    let read = || -> R<Option<String>> {
+        let store = Patient::new(supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?);
+        directoryd::worlds::list::time_zone_of(&store, &lineage, zone).map_err(refusal)
+    };
+    match read() {
+        Ok(z) => {
+            println!(
+                "time zone: {}",
+                z.as_deref().unwrap_or("none in the directory")
+            );
+            z
+        }
+        Err(e) => {
+            eprintln!("worldd: the world's time zone was not read from the directory: {e}");
+            None
+        }
+    }
+}
+
 /// The world's one creator, read from its record in the directory `spec` names (G1e, #3532) at the start, and again
 /// each [`CREATOR_EVERY`] on a thread of its own: a change replaces it (there is never more than one), and a failed
 /// read keeps the last.
@@ -4645,6 +4668,12 @@ fn serve(args: &[String]) -> R<()> {
         Some(spec) => Some(creator(spec, &built)?),
         None => None,
     };
+    // #8253: the world's time zone as its row in the directory names it (the site's registry gives it), else its
+    // world.json's; New York with neither.
+    let time_zone = bucket
+        .as_deref()
+        .and_then(|spec| directory_time_zone(spec, built.header.lineage.0, built.header.zone))
+        .or_else(|| meta.get("time_zone").and_then(Json::str).map(str::to_owned));
     // K16's text store on the disk, `<dir>/log.text` beside the log as `gateway-link` keeps it (O20b, #3523): a
     // world's words outlive a restart, and O20's shipper has them to ship.
     let text = sim::text::Store::open_dir(
@@ -4767,10 +4796,7 @@ fn serve(args: &[String]) -> R<()> {
     cfg.halted = Some(answers::exit_on_halt());
     // E6's day, night and weather on the world's calendar in its own zone, written at the first tick of a world whose
     // node holds none (C5) or holds another real-time calendar (#8250, `sim::daylight::settle`).
-    cfg.sky = Some(world_sky(
-        built.header.lineage,
-        meta.get("time_zone").and_then(Json::str),
-    ));
+    cfg.sky = Some(world_sky(built.header.lineage, time_zone.as_deref()));
     cfg.hatches = hatches(&dir.join("hatches"))?;
     // The engine's own acts (C2) and the activities they run (C30).
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
@@ -6224,6 +6250,63 @@ mod tests {
         let mut invalid = records;
         invalid.push(vec![0xff]);
         assert!(recovered_towns(&built, &initial, &invalid, &[], &[]).is_err());
+    }
+
+    /// #8253: a world whose row in the directory names America/Los_Angeles (as the site's launcher gives it) starts
+    /// on Los Angeles's offsets: Mars College 2027's case, UTC−8 on 14 Dec 2026 and UTC−7 on 1 Jul. With no zone in
+    /// its row it keeps New York's.
+    #[test]
+    fn n8253_a_world_registered_in_los_angeles_starts_on_its_offsets() {
+        use directoryd::directory::folder::Folder;
+        use directoryd::directory::store::{Store, When};
+        use replica::sky::{DAY_US, days_from_civil};
+        if !tz_root().join("America/Los_Angeles").is_file() {
+            eprintln!("no tz database here: skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("n8253-zone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (lineage, zone) = ([0x27; 16], Id::new(Scope([0x27; 16]), 1).unwrap());
+        let row = |tz: Option<&str>| {
+            let tz = tz.map_or_else(String::new, |z| format!(r#", "time_zone": "{z}""#));
+            format!(
+                r#"{{"worlds": [{{"name": "mars-college-2027", "lineage": "{}", "zone": "{}"{tz}}}]}}"#,
+                to_hex(&lineage),
+                principal_text(zone)
+            )
+            .into_bytes()
+        };
+        let store = Folder::new(dir.join("store"));
+        let spec = format!("folder:{}", dir.join("store").display());
+        let at = |cal: &sim::daylight::Config, y, m, d| {
+            let t = days_from_civil(y, m, d) * DAY_US;
+            cal.cal
+                .offsets
+                .iter()
+                .take_while(|o| o.0 <= t)
+                .last()
+                .unwrap()
+                .1
+                / 3_600_000_000
+        };
+        let etag = store
+            .put(
+                directoryd::worlds::list::KEY,
+                &row(Some("America/Los_Angeles")),
+                When::Absent,
+            )
+            .unwrap();
+        let tz = directory_time_zone(&spec, lineage, zone);
+        assert_eq!(tz.as_deref(), Some("America/Los_Angeles"));
+        let sky = world_sky(Scope(lineage), tz.as_deref());
+        assert_eq!((at(&sky, 2026, 12, 14), at(&sky, 2026, 7, 1)), (-8, -7));
+        store
+            .put(directoryd::worlds::list::KEY, &row(None), When::Is(&etag))
+            .unwrap();
+        let tz = directory_time_zone(&spec, lineage, zone);
+        assert_eq!(tz, None);
+        assert_eq!(at(&world_sky(Scope(lineage), None), 2026, 12, 14), -5);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -35,7 +35,7 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
   writeFileSync(join(client, 'soul-client.json'), JSON.stringify({ ...described('eden.mjs', 'client'), contract: 'souls-v2/1', version: '3.0.0', skill: described('skill.md', 'skill'), files }));
   writeFileSync(join(bodies, 'bodies.json'), '{"format":"souls/bodies/1","bodies":[]}');
   writeFileSync(join(web, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body><div id="root"></div></body></html>');
-  writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'eden', name: 'Eden', template: 'empty', createdAt: 1, owner: 'synthetic-owner' }] }));
+  writeFileSync(join(data, 'worlds.json'), JSON.stringify({ schema: 'world-launcher-registry/1', legacyBases: [], worlds: [{ slug: 'eden', name: 'Eden', template: 'empty', createdAt: 1, owner: 'synthetic-owner', ...(opts.edenZone ? { timeZone: opts.edenZone } : {}) }] }));
   const { v2Switch } = await import('./v2-switch.mjs');
   v2Switch({ binding: file, slug: 'eden', stream: '/s/eden/', routes, client, staticDir: join(dir, 'static-eden'), bodies });
   const writeRoute = (slug) => {
@@ -44,12 +44,19 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
     writeFileSync(routes, JSON.stringify(table));
   };
 
-  const stub = { asks: [], settings: [], rows: new Map(), expired: 0, firstSeen: new Map(), startingLeft: new Map(), fail: [...(opts.fail ?? [])] };
+  const stub = { asks: [], settings: [], zones: [], rows: new Map(), expired: 0, firstSeen: new Map(), startingLeft: new Map(), fail: [...(opts.fail ?? [])] };
   const directory = createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const answer = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
     // the public list (asked with no sign-in) leaves an unlisted world out, as directoryd's list_for(None) does
     if (req.method === 'GET' && req.url === '/v1/worlds') return answer(200, { worlds: [...stub.rows.values()].filter((r) => r.unlisted !== true), templates: ['hello-hamlet'] });
+    if (req.method === 'POST' && req.url === '/v1/worlds/operator/time-zone') {
+      // #8253: the operator's direct route (http.rs operator): refused through the proxy
+      const ask = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      stub.zones.push({ ...ask, forwarded: req.headers['x-forwarded-for'] ?? null });
+      if (req.headers['x-forwarded-for']) return answer(403, { refused: 'operator.direct-only' });
+      return answer(200, { world: { name: ask.world, time_zone: ask.time_zone } });
+    }
     if (req.method === 'POST' && req.url === '/v1/worlds/settings') {
       // a world's switches, by its creator alone (http.rs settings)
       const ask = JSON.parse(Buffer.concat(chunks).toString('utf8')), token = /^Bearer (test:\S+)$/.exec(req.headers.authorization ?? '')?.[1];
@@ -346,4 +353,17 @@ test('26 Nov: a created world\'s creator unlists and lists it as an old world\'s
   const on = await unlist(false, 'Bearer dev:ada');
   assert.deepEqual([on.status, on.body.unlisted], [200, false]);
   assert.equal((await listed())?.name, 'Mars Lab', 'back on the list');
+});
+
+test('#8253: each world the new engine runs is given its registry time zone on its directory row, directly, once', async t => {
+  const { base, stub, create } = await fixture(t, { dir: { edenZone: 'America/Los_Angeles', starting: 0 } });
+  for (let i = 0; i < 100 && !stub.zones.length; i++) await sleep(20);
+  assert.deepEqual(stub.zones, [{ world: 'eden', time_zone: 'America/Los_Angeles', fill: true, forwarded: null }], 'at the launcher\'s start, from this machine, as a fill');
+  // the list read again gives nothing again
+  await fetch(`${base}/__sim/worlds.json`); await sleep(100);
+  assert.equal(stub.zones.length, 1, 'once per world and zone');
+  // a New world on the new engine: its chosen zone, given once it is made (read at its next start)
+  const made = await create({ name: 'Willow Hollow', template: 'hello-hamlet', godName: 'Ada', timeZone: 'Europe/Lisbon' }, 'Bearer dev:ada');
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.deepEqual(stub.zones.slice(1), [{ world: 'willow-hollow', time_zone: 'Europe/Lisbon', fill: false, forwarded: null }]);
 });

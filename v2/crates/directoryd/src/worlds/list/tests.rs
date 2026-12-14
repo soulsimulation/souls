@@ -2291,3 +2291,169 @@ fn i8068_a_kept_name_record_answers_only_for_its_own_lineage() {
         "the list, and the new record"
     );
 }
+
+/// #8253: the site's launcher gives a world the time zone its registry holds by the operator's direct route
+/// (`POST /v1/worlds/operator/time-zone`), and the world reads it from its row at its start (`time_zone_of`, as
+/// `creator_of`). Through the proxy (a forwarded request) it is refused `operator.direct-only` and nothing changes; a
+/// name that is not a zone name is refused; null clears it. Mars College 2027's case: America/Los_Angeles.
+#[test]
+fn n8253_a_worlds_time_zone_reaches_its_row_by_the_operators_direct_route_alone() {
+    use crate::accounts::serve::{App, run};
+    use std::io::{Read, Write};
+    let store: &'static Memory = Box::leak(Box::new(Memory::default()));
+    import(store, person(1), 1, 1);
+    let (lineage, zone) = ([0x41; 16], Id::new(Scope([0x41; 16]), 1).expect("an id"));
+    let app = Arc::new(App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: None,
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: Some(Worlds::new(
+            Directory::new(
+                store as &(dyn Store + Send + Sync),
+                Name::new("m1").expect("a name"),
+            ),
+            BTreeMap::new(),
+            Box::new(|_| Ok(())),
+        )),
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || run(listener, app));
+    let set = |body: Json, forwarded: bool| -> (u16, Json) {
+        let body = body.to_string();
+        let via = if forwarded {
+            "x-forwarded-for: 203.0.113.9\r\n"
+        } else {
+            ""
+        };
+        let mut s = std::net::TcpStream::connect(&addr).expect("connects");
+        write!(
+            s,
+            "POST /v1/worlds/operator/time-zone HTTP/1.1\r\nhost: {addr}\r\n{via}content-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        (
+            out[9..12].parse().unwrap(),
+            serde_json::from_str(out.split("\r\n\r\n").nth(1).unwrap()).unwrap_or_default(),
+        )
+    };
+    let read = || time_zone_of(store, &lineage, zone).expect("read");
+    assert_eq!(read(), None, "no zone until the launcher gives one");
+    let la = json!({"world": "imp-1", "time_zone": "America/Los_Angeles"});
+    assert_eq!(
+        set(la.clone(), true),
+        (403, json!({"refused": "operator.direct-only"}))
+    );
+    assert_eq!(read(), None, "refused through the proxy: unchanged");
+    assert_eq!(
+        set(
+            json!({"world": "imp-1", "time_zone": "../etc/passwd"}),
+            false
+        ),
+        (400, json!({"refused": "time-zone-invalid"}))
+    );
+    assert_eq!(
+        set(
+            json!({"world": "nowhere", "time_zone": "America/Los_Angeles"}),
+            false
+        ),
+        (404, json!({"refused": "world-missing"}))
+    );
+    let (status, row) = set(la.clone(), false);
+    assert_eq!(status, 200, "{row}");
+    assert_eq!(row["world"]["time_zone"], "America/Los_Angeles");
+    assert_eq!(read().as_deref(), Some("America/Los_Angeles"));
+    assert_eq!(
+        set(la, false).0,
+        200,
+        "the same zone again: answered, not written"
+    );
+    let fill = set(
+        json!({"world": "imp-1", "time_zone": "Europe/Lisbon", "fill": true}),
+        false,
+    );
+    assert_eq!(fill.0, 200);
+    assert_eq!(
+        read().as_deref(),
+        Some("America/Los_Angeles"),
+        "a fill keeps a zone the row names"
+    );
+    let (_, list) = call(&addr, "GET", "/v1/worlds", None, &Json::Null);
+    assert_eq!(
+        list["worlds"][0]["time_zone"], "America/Los_Angeles",
+        "the list shows it"
+    );
+    assert_eq!(
+        set(json!({"world": "imp-1", "time_zone": null}), false).0,
+        200
+    );
+    assert_eq!(read(), None, "null clears it");
+    let fill = set(
+        json!({"world": "imp-1", "time_zone": "Europe/Lisbon", "fill": true}),
+        false,
+    );
+    assert_eq!(fill.0, 200);
+    assert_eq!(
+        read().as_deref(),
+        Some("Europe/Lisbon"),
+        "a fill gives a row that names none its zone"
+    );
+    // Its creator sets it in its settings; nobody else does.
+    let settings = |who: &str, tz: &str| {
+        call(
+            &addr,
+            "POST",
+            "/v1/worlds/settings",
+            Some(who),
+            &json!({"world": "imp-1", "time_zone": tz}),
+        )
+    };
+    assert_eq!(
+        settings("test:Bea", "Asia/Tokyo"),
+        (403, json!({"refused": "not-the-creator"}))
+    );
+    assert_eq!(read().as_deref(), Some("Europe/Lisbon"));
+}
+
+/// #8253: a world's creator sets its time zone (the settings' `time_zone`), checked in the same write; nobody else.
+#[test]
+fn n8253_the_creator_sets_the_worlds_time_zone_and_nobody_else() {
+    let (store, gets, forks) = (
+        Memory::default(),
+        AtomicUsize::new(0),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let w = worlds(&store, &gets, forks);
+    import(&store, person(1), 1, 1);
+    let (lineage, zone) = ([0x41; 16], Id::new(Scope([0x41; 16]), 1).expect("an id"));
+    let e = w
+        .creator_time_zone("imp-1", person(2), Some("Europe/Lisbon"))
+        .expect_err("not hers");
+    assert_eq!(e.name, "not-the-creator");
+    let row = w
+        .creator_time_zone("imp-1", person(1), Some("Europe/Lisbon"))
+        .expect("hers");
+    assert_eq!(row["time_zone"], "Europe/Lisbon");
+    assert_eq!(
+        time_zone_of(&store, &lineage, zone)
+            .expect("read")
+            .as_deref(),
+        Some("Europe/Lisbon")
+    );
+    for bad in ["", "/etc", "a/../b", "Europe/Lis bon", &"x".repeat(65)] {
+        assert_eq!(
+            w.creator_time_zone("imp-1", person(1), Some(bad))
+                .expect_err(bad)
+                .name,
+            "time-zone-invalid"
+        );
+    }
+}

@@ -869,11 +869,33 @@ export async function openLauncher(cfg = {}) {
           directory.rows = new Map(j.worlds.filter((x) => typeof x?.name === 'string').map((x) => [x.name, x]));
           for (const [name, row] of was) if (!directory.rows.has(name)) directory.rows.set(name, { ...row, unlisted: true });
           directory.answered = true;
+          giveTimeZones();
         }, () => {})
         .finally(() => { directory.at = Date.now(); directory.asking = null; });
     }
     return directory.asking ?? Promise.resolve();
   }
+  // #8253: the engine learns each world's time zone from its directory row, read at the world's start. Every world the
+  // new engine runs gets the zone this registry holds by the directory's operator route (direct from this machine,
+  // never through the proxy): at the launcher's start and whenever it reads the directory's list as a fill (a row that
+  // already names a zone, a creator's own choice, keeps it), and at a New world on the new engine. Once per world and
+  // zone in a run; an unreachable or failing directory is asked again at the next read.
+  const zonesGiven = new Map();
+  function giveTimeZone(world, timeZone, fill) {
+    if (!world || !isTimeZone(timeZone) || zonesGiven.get(world) === timeZone) return Promise.resolve();
+    zonesGiven.set(world, timeZone);
+    return fetch(`${directoryUrl}/v1/worlds/operator/time-zone`, { method: 'POST', signal: AbortSignal.timeout(3000),
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ world, time_zone: timeZone, fill }) })
+      .then(async (r) => {
+        if (r.ok) return;
+        if (r.status >= 500) zonesGiven.delete(world);
+        log(`${world}: its time zone ${timeZone} was not given to the directory: ${(await r.json().catch(() => ({}))).refused ?? r.status}`);
+      }, () => { zonesGiven.delete(world); });
+  }
+  function giveTimeZones() {
+    for (const w of registry.worlds) if (moved(w) && w.timeZone) void giveTimeZone(cutover?.v2World(w) ?? w.slug, w.timeZone, true);
+  }
+  giveTimeZones();
   function routeOnlyWorld(slug) {
     if (!slug || !SLUG_RE.test(slug) || registry.resolveSlug(slug) || !cutover?.routeOnly().includes(slug)) return null;
     void directoryWorlds();   // (at most every 10 s; this answer uses what the directory last said)
@@ -1057,6 +1079,7 @@ export async function openLauncher(cfg = {}) {
     }
     // the list's copy of the directory's rows, from an ask that starts after the row exists
     await directory.asking; directory.at = 0; await directoryWorlds();
+    if (typeof body?.timeZone === 'string') await giveTimeZone(slug, body.timeZone, false);   // #8253: read at its next start
     log(`created ${slug} (${template}) on the new engine, its creator ${d.world.creator}`);
     const made = routeOnlyWorld(slug);
     await lookGateways([made]);

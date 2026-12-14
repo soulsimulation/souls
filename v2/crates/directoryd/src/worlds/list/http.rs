@@ -149,19 +149,33 @@ pub fn settings(req: &Request, app: &App) -> Answer {
             Err(code) => return (400, json!({"refused": code}), format!("{note} {code}")),
         },
     };
-    match worlds.settings(
-        world,
-        account.principal,
-        switch("unlisted"),
-        switch("closed"),
-        picture.as_deref(),
-    ) {
+    // #8253: the world's time zone, read by the world at its next start (a string sets it, null clears it).
+    let zone = match body.get("time_zone") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(z)) => Some(Some(z.as_str())),
+        Some(_) => return (400, json!({"refused": "time-zone-invalid"}), note),
+    };
+    let set = worlds
+        .settings(
+            world,
+            account.principal,
+            switch("unlisted"),
+            switch("closed"),
+            picture.as_deref(),
+        )
+        .and_then(|row| match zone {
+            Some(z) => worlds.creator_time_zone(world, account.principal, z),
+            None => Ok(row),
+        });
+    match set {
         Ok(row) => (200, json!({"world": row}), note),
         Err(e) => {
             let status = match e.name {
                 "world-missing" => 404,
                 "not-the-creator" => 403,
                 "store-unreachable" | "contended" => 503,
+                "time-zone-invalid" => 400,
                 _ => 409,
             };
             (
@@ -514,4 +528,60 @@ pub fn visitors(req: &Request, app: &App) -> Answer {
         json!({"world": world, "welcome": welcome, "visitors": rows}),
         "visitors".into(),
     )
+}
+
+/// `POST /v1/worlds/operator/time-zone` with `{"world", "time_zone", "fill"}` (#8253): the operator's route, from this machine
+/// only and never through the proxy (refused `operator.direct-only`, as the pairing operator's routes are), by which
+/// the site's launcher gives each world the time zone its registry holds (`time_zone` null or absent clears it;
+/// `fill`: only a row that names none takes it). The world reads it at its next start. Answers `{"world": {...}}`, the row as set.
+pub fn operator(
+    app: &App,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    direct: bool,
+) -> Option<(u16, &'static str, String, String)> {
+    if !path.starts_with("/v1/worlds/operator/") {
+        return None;
+    }
+    let (status, body, note) = operator_answer(app, method, path, body, direct);
+    Some((status, "application/json", body.to_string(), note))
+}
+
+fn operator_answer(app: &App, method: &str, path: &str, body: &[u8], direct: bool) -> Answer {
+    if !direct {
+        return refuse(403, "operator.direct-only");
+    }
+    if path != "/v1/worlds/operator/time-zone" {
+        return refuse(404, "not-found");
+    }
+    if method != "POST" {
+        return refuse(405, "method");
+    }
+    let Some(worlds) = &app.worlds else {
+        return refuse(404, "no-worlds");
+    };
+    let Ok(b) = serde_json::from_slice::<Value>(body) else {
+        return refuse(400, "request");
+    };
+    let (Some(world), zone) = (b.get("world").and_then(Value::as_str), b.get("time_zone")) else {
+        return refuse(400, "request");
+    };
+    let zone = match zone {
+        None | Some(Value::Null) => None,
+        Some(Value::String(z)) => Some(z.as_str()),
+        Some(_) => return refuse(400, "time-zone-invalid"),
+    };
+    let fill = b.get("fill").and_then(Value::as_bool).unwrap_or(false);
+    match worlds.set_time_zone(world, zone, fill) {
+        Ok(row) => (200, json!({"world": row}), "operator-time-zone".into()),
+        Err(e) => {
+            let status = match e.name {
+                "world-missing" => 404,
+                "time-zone-invalid" => 400,
+                _ => 503,
+            };
+            refuse(status, e.name)
+        }
+    }
 }
