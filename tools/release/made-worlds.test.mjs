@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { madeSince, archiveWorld, archiveMadeSince, allArchived, ownWorlds, OWN_WORLDS, STANDING_WORLD, archiveLeftovers, isCheckWorld } from './made-worlds.mjs';
+import { madeSince, archiveWorld, unlistWorld, archiveMadeSince, allArchived, ownWorlds, OWN_WORLDS, STANDING_WORLD, archiveLeftovers, isCheckWorld } from './made-worlds.mjs';
 
 /** A page whose evaluate answers the archive and list asks in turn, as the directory would. */
 const fakePage = (answers, listed) => {
@@ -52,7 +52,7 @@ const toDirectory = (path) => DIRECTORY_PATHS.some((p) => (p.endsWith('/*') ? pa
 /** A signed-in page of that site: `evaluate` runs the clean-up's own code against it. The stand-in directory holds
  *  `rows` ({name, creator, unlisted?}) and answers as directoryd does: its own worlds to their creator, unlisted ones
  *  too, and an archive by the creator alone. */
-const sitePage = (me, rows) => {
+const sitePage = (me, rows, launcher = () => [404, { error: 'not found' }]) => {
   const asked = [];
   const directory = (method, path, body) => {
     if (method === 'POST' && path === '/v1/worlds/mine') return [200, { worlds: rows.filter((r) => r.creator === me).map(({ name, unlisted }) => ({ name, unlisted })) }];
@@ -68,7 +68,7 @@ const sitePage = (me, rows) => {
   const fetch = async (path, init = {}) => {
     const method = init.method ?? 'GET';
     asked.push(`${method} ${path}`);
-    const [status, body] = toDirectory(path) ? directory(method, path, init.body ? JSON.parse(init.body) : {}) : [404, { error: 'not found' }];
+    const [status, body] = (toDirectory(path) ? directory : launcher)(method, path, init.body ? JSON.parse(init.body) : {}, init.headers ?? {});
     return { status, json: async () => body };
   };
   return { asked, evaluate: async (fn, arg) => {
@@ -144,4 +144,22 @@ test('#8195: leftovers archives every check world the account holds and asks aga
 test('#8195: a check world is one a check names; never the standing world', () => {
   for (const w of ['first-day-213t041017', 'walk-0169b', 'walk-49201490117', 'god-walk-6303-b', 'recovery-release-175']) assert.ok(isCheckWorld(w), w);
   for (const w of [STANDING_WORLD, 'eden', 'mars-lab-7', 'rna-studio', 'first-day', 'walk-', 'Walk-1']) assert.ok(!isCheckWorld(w), w);
+});
+
+test('#8240: the standing world is unlisted by its creator through the site\'s own route, the launcher\'s, not the directory\'s', async () => {
+  const rows = [{ name: STANDING_WORLD, creator: 'checker' }];
+  // the launcher's owner route (launcher.mjs routeOnlyUnlisted): the creator's own sign-in, {unlisted}
+  const launcher = (method, path, body, headers) => {
+    if (method !== 'POST' || !/^\/__sim\/worlds\/[^/]+\/unlisted$/.test(path)) return [404, { error: 'not found' }];
+    if (headers.authorization !== 'Bearer session-token') return [401, { ok: false, code: 'signin-required' }];
+    const row = rows.find((r) => `/__sim/worlds/${r.name}/unlisted` === path);
+    if (!row) return [404, { ok: false, code: 'not-found' }];
+    row.unlisted = body.unlisted;
+    return [200, { ok: true, slug: row.name, unlisted: body.unlisted }];
+  };
+  const page = sitePage('checker', rows, launcher);
+  assert.equal(await unlistWorld(page, STANDING_WORLD), 'unlisted');
+  assert.deepEqual(page.asked, [`POST /__sim/worlds/${STANDING_WORLD}/unlisted`]);
+  assert.equal(rows[0].unlisted, true);
+  assert.equal(await unlistWorld(page, 'nowhere'), 'not-found', 'a refusal is named');
 });

@@ -1597,6 +1597,100 @@ fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
     assert_eq!(public(), ["my-mars-lab-2"]);
 }
 
+/// #8240 (release-look): the operator unlists and lists a created world by its directory row, with nobody's sign-in
+/// (`POST /v1/worlds/operator/settings`, what the launcher's `set-unlisted` asks), only on the directory's own machine:
+/// through a proxy it is refused and the row is as it was. Unlisted, the public list leaves it out and its creator's
+/// own list keeps it, marked, as when its creator unlists it.
+#[test]
+fn i8240_the_operator_unlists_a_created_world_on_the_directorys_machine_alone() {
+    use crate::accounts::serve::{App, run};
+    use std::io::{Read, Write};
+    let store: &'static (dyn Store + Send + Sync) = Box::leak(Box::new(Memory::default()));
+    let mut templates = BTreeMap::new();
+    templates.insert(
+        "mars-camp".to_owned(),
+        Template {
+            dir: "mars-camp".into(),
+            lineage: [0xe0; 16],
+            zone: Id::new(Scope([0xe0; 16]), 1).expect("an id"),
+        },
+    );
+    let app = Arc::new(App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: None,
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: Some(Worlds::new(
+            Directory::new(store, Name::new("m1").expect("a name")),
+            templates,
+            Box::new(|_| Ok(())),
+        )),
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || run(listener, app));
+
+    let ask = json!({"key": "click-1", "name": "release-look", "template": "mars-camp", "label": "Release look"});
+    assert_eq!(
+        call(&addr, "POST", "/v1/worlds", Some("test:Ada"), &ask).0,
+        200
+    );
+    let public = || {
+        let (_, list) = call(&addr, "GET", "/v1/worlds", None, &Json::Null);
+        list["worlds"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .filter_map(|r| r["name"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let op = |body: Json| call(&addr, "POST", "/v1/worlds/operator/settings", None, &body);
+    assert_eq!(public(), ["release-look"]);
+
+    // Through a proxy: refused, and it stays listed.
+    let body = json!({"world": "release-look", "unlisted": true}).to_string();
+    let mut s = std::net::TcpStream::connect(&addr).expect("connects");
+    write!(
+        s,
+        "POST /v1/worlds/operator/settings HTTP/1.1\r\nhost: {addr}\r\nx-forwarded-for: 192.0.2.9\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    assert!(out.starts_with("HTTP/1.1 403"), "{out}");
+    assert!(out.contains("operator.direct-only"), "{out}");
+    assert_eq!(public(), ["release-look"]);
+    // No such world, or no switch: refused.
+    assert_eq!(
+        op(json!({"world": "nowhere", "unlisted": true})),
+        (404, json!({"refused": "world-missing"}))
+    );
+    assert_eq!(
+        op(json!({"world": "release-look"})),
+        (400, json!({"refused": "unlisted"}))
+    );
+    // On the directory's machine: off the public list, still on its creator's own, marked.
+    let (status, row) = op(json!({"world": "release-look", "unlisted": true}));
+    assert_eq!(status, 200, "{row}");
+    assert_eq!(row["world"]["name"], "release-look");
+    assert_eq!(row["world"]["unlisted"], true);
+    assert!(public().is_empty(), "off the public list");
+    let (_, own) = call(&addr, "GET", "/v1/worlds", Some("test:Ada"), &Json::Null);
+    assert_eq!(own["worlds"][0]["name"], "release-look");
+    assert_eq!(own["worlds"][0]["unlisted"], true);
+    // And back on it.
+    assert_eq!(
+        op(json!({"world": "release-look", "unlisted": false})).0,
+        200
+    );
+    assert_eq!(public(), ["release-look"]);
+}
+
 const GIB: u64 = 1 << 30;
 
 /// A slice's folder (#5491) under the temporary folder, holding the four files the guard reads; `None` leaves a file
