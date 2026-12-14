@@ -69,6 +69,8 @@ node tools/client-eval/errands.mjs score .local/client-eval/sonnet-baseline,.loc
 node tools/client-eval/errands.mjs run --site local --names Rehearse --max-usd 3 --out .local/client-eval/walk-local
 # On the site, somebody signed in approves the Souls <prefix>-1 to <prefix>-8 while it runs, and confirms their retiring.
 node tools/client-eval/errands.mjs run --site https://soul.game --names <prefix> --max-usd 8 --out .local/client-eval/walk-site
+# --leave: the Souls stay in the world (no retire asked); --stills: a headless page follows each Soul, with a video, and
+# keeps a still and the page's record before and after its errand. Two seats in a row failing alike stop the walk.
 ```
 
 A live run first makes one tiny call through the seat's login and stops if it is refused (`claude auth status` can say
