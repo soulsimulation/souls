@@ -565,6 +565,11 @@ and at its start. A part taken up from rest outside an assembly records where it
 `[pose]` on the part), once: set down on the way and taken again, it keeps its first; laid back there (its support and
 slot, the same way up, within 0.1 m on the plan), its origin is `[]` again.
 
+A plan with `children.build` admitting one `mars:carry_activity` can use the joined members of its assembly
+to place parts. The carry's `member_steps` defaults to `assembly`. A carry on open ground still waits for its
+members' commands. A place's optional `approach_mdeg` selects the lay before a raise, independently of
+`turn_mdeg`. Omit it or use 0 for the usual lay. Use 180000 for the opposite lay of a front-back symmetric part.
+
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
   the place whose kind declares the joining link (a beam lists its two frames). `its` is required toward a kind whose

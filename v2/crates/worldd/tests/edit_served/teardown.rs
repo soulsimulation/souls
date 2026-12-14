@@ -1022,37 +1022,26 @@ fn a_holders_leave_waits_past_61_seconds_then_lays_down_once_the_sweep_is_clear(
 
 // --- Take-down by joined members (#5453). -----------------------------------------------------------------------------
 
-/// The take-apart activity's entry, as this test's own copy until a shipped entry says it (#5453; the member tests opt
-/// their copies in the same way): the crew's entry under another kind, with `state.member_steps: assembly` as the
-/// build's activity says it, `state.member_parts: out` (the direction: parts come out of their places; absent, they go
-/// in), and the crew kind it forms as its child; and the plan's entry with that activity listed as its child.
+/// Keep the shipped carry's assembly mode and add a direction to this test's copy for #5453.
+/// Only the test plan admits this activity, which forms its own crew.
 fn take_apart_entry(entries: &Path) {
     let text = std::fs::read_to_string(entries.join("carry.json")).unwrap();
     let mut e = json::parse(&text).unwrap();
     let json::Value::Obj(top) = &mut e else {
         panic!("an entry")
     };
-    let field = |n: u32, values: &str, default: &str| {
-        json::parse(&format!(
-            r#"{{"n":{n},"type":"enum","values":[{values}],"default":"{default}","audience":{{"rule":"everyone"}}}}"#
-        ))
-        .unwrap()
-    };
     for (k, v) in top.iter_mut() {
         if k == "kind" {
             *v = json::Value::s("mars:take_apart");
         }
+        if k == "state" {
+            let direction = json::parse(
+                r#"{"n":62,"type":"enum","values":["in","out"],"default":"out","audience":{"rule":"everyone"}}"#,
+            )
+            .unwrap();
+            super::member_steps::set(v, "member_parts", direction);
+        }
     }
-    top.push((
-        "state".into(),
-        json::Value::Obj(vec![
-            (
-                "member_steps".into(),
-                field(61, r#""none","assembly","moves""#, "assembly"),
-            ),
-            ("member_parts".into(), field(62, r#""in","out""#, "out")),
-        ]),
-    ));
     top.push((
         "children".into(),
         json::parse(r#"{"crew":{"kind":"mars:carry_activity","most":4}}"#).unwrap(),
@@ -1089,9 +1078,9 @@ fn take_apart_entry(entries: &Path) {
 /// Checked: one beam lies on the ground within 1 m of its pile (the bound of the take-down by intents), joined to
 /// nothing and held by nobody; both frames are still in their places; no member sent anything but its join.
 ///
-/// Gap: nothing takes a part out for a joined member. On main no runner reads `state.member_steps` (it lands with
-/// #6494); the runner there only fills empty places, from `Structure::waits`. The propose and the four joins are
-/// accepted and no part moves: "no seated beam was taken down within 240 s of the four joins" (10 Dec, main 8cabea650d).
+/// The runner fills empty places from `Structure::waits`. Taking a part out for a joined member
+/// remains a gap. In the original control the proposal and the four joins were
+/// accepted and no part moved. "no seated beam was taken down within 240 s of the four joins" (10 Dec, main 8cabea650d).
 #[test]
 #[ignore = "gap: #5453"]
 fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {

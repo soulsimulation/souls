@@ -174,6 +174,10 @@ fn prepared(
 }
 
 pub(super) fn join(y: &mut Yard, site: Id, workers: &[usize], opener: usize) -> Id {
+    join_receipt(y, site, workers, opener).0
+}
+
+fn join_receipt(y: &mut Yard, site: Id, workers: &[usize], opener: usize) -> (Id, Vec<u64>) {
     let kind = pinned_activity(&y.w, "mars:carry_activity");
     let proposed = y.hands[opener].act("activity:propose", site, BTreeMap::from([(1, kind)]));
     assert_eq!(proposed.kind, 1, "{proposed:?}");
@@ -183,7 +187,7 @@ pub(super) fn join(y: &mut Yard, site: Id, workers: &[usize], opener: usize) -> 
         y.ok(i, "activity:join", parent, BTreeMap::new(), "join once");
         assert_eq!(y.hands[i].sequence, before + 1);
     }
-    parent
+    (parent, proposed.entries)
 }
 
 pub(super) fn phase(w: &Seeded, part: Id, name: &str) -> bool {
@@ -288,11 +292,64 @@ pub(super) fn check(
 fn run(tag: &str, target: &str, dx: i64, dz: i64, workers: usize) {
     let (mut y, site, stock, joints) = prepared(tag, target, dx, dz, workers, None, false);
     let ids: Vec<_> = (0..workers).collect();
-    let parent = join(&mut y, site, &ids, workers);
+    let (parent, receipt) = join_receipt(&mut y, site, &ids, workers);
     let expected = ids.iter().map(|&i| (i, 1)).collect::<Vec<_>>();
     let fits = usize::from(target != "upright_a");
     let job = (parent, site, stock, y.slots[target]);
     check(&y, job, &expected, &joints, fits, 0);
+    if target == "s2" {
+        use super::super::member_bay::proposal;
+        use replica::effects::{Body, Change, Effect};
+
+        // #8233. Match the two proposals to the real opener and the crew that fitted this sheet.
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let n = t.node(t.handle(parent).unwrap()).unwrap();
+        let members = Node::from_fields(n.fields()).unwrap().members;
+        let m = &members[0];
+        let by = (Actor::Soul(m.soul), Cause::Intent(m.intent));
+        let (_, child) = super::super::member_steps::tracks(&y.w, stock, by);
+        let proposals = logged(&y.w)
+            .into_iter()
+            .flat_map(|p| p.effects)
+            .filter(|e| {
+                e.events
+                    .iter()
+                    .flatten()
+                    .any(|v| v.name.as_str() == "souls:activity-proposed")
+            })
+            .collect::<Vec<_>>();
+        let [opening, working] = proposals.as_slice() else {
+            panic!("one parent, one child")
+        };
+        let ids = (site, parent, y.w.ground);
+        let audit = |e: &Effect, opener, entries: &[u64]| {
+            proposal(e, n.kind(), ids, (opener, entries), &members)
+        };
+        let opener = y.hands[workers].soul;
+        assert_eq!(audit(opening, opener, &receipt).unwrap().0, parent);
+        assert_eq!(audit(working, opener, &receipt), Some((child, m.intent)));
+        assert!(audit(opening, m.soul, &receipt).is_none());
+        assert!(audit(opening, opener, &[]).is_none());
+        let mut wrong = working.clone();
+        wrong.envelope.cause = Cause::Intent(members[1].intent);
+        assert!(audit(&wrong, opener, &receipt).is_none());
+        let mut wrong = working.clone();
+        wrong.envelope.actor = Actor::Soul(opener);
+        assert!(audit(&wrong, opener, &receipt).is_none());
+        let mut wrong = opening.clone();
+        wrong.envelope.node = parent;
+        assert!(audit(&wrong, opener, &receipt).is_none());
+        let mut wrong = working.clone();
+        let Body::Changes(changes) = &mut wrong.body else {
+            panic!()
+        };
+        let Change::Create { node, .. } = &mut changes[0].change else {
+            panic!()
+        };
+        *node = parent;
+        assert!(audit(&wrong, opener, &receipt).is_none());
+    }
 }
 
 #[test]

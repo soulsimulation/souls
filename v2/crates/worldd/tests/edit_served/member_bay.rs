@@ -1,0 +1,691 @@
+//! A single proposal and four joins. Advance the served clock, checking each new effect in order.
+use super::member_unloaded::flat;
+use super::*;
+use replica::effects::{Body, Cause, Change, Effect, Part, read_id};
+use replica::rules::json::Value as J;
+use replica::world_model::plain;
+use sim::activity::carry::{F_GOAL, F_LOAD, Load, grips};
+use std::collections::BTreeSet;
+use worldd::assembly::in_slot;
+
+#[test]
+fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
+    build(
+        "a1",
+        "construction/deck_single",
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        13,
+        24,
+    );
+}
+
+fn pinned(file: &Path, expected: &str) -> J {
+    let bytes = std::fs::read(file).unwrap();
+    assert_eq!(
+        replica::encode::to_hex(&replica::ids::sha256(&bytes)),
+        expected
+    );
+    json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap()
+}
+
+fn field<'a>(v: &'a J, k: &str) -> &'a str {
+    v.get(k).unwrap().str().unwrap()
+}
+fn num(v: &J) -> i64 {
+    let J::Int(i) = v else {
+        panic!("expected integer")
+    };
+    i64::try_from(*i).unwrap()
+}
+fn mm(v: &J) -> i64 {
+    (v.to_json().parse::<f64>().unwrap() * 1000.).round() as i64
+}
+fn slot_kind(v: &J) -> &str {
+    let [k] = v.get("kinds").unwrap().arr().unwrap() else {
+        panic!("one admitted kind")
+    };
+    k.str().unwrap()
+}
+type Slots = [(String, J)];
+fn number(slots: &Slots, k: &str) -> u64 {
+    1 + slots.iter().position(|v| v.0 == k).unwrap() as u64
+}
+
+// Ground offsets in mm, in the creator's order. Row labels describe staging, not assignment.
+fn staging(slots: &Slots, root: &Path, deck: bool) -> Vec<(String, i64, i64, i64)> {
+    if !deck {
+        return slots
+            .iter()
+            .map(|(s, v)| {
+                let at = v.get("at_mm").unwrap().arr().unwrap();
+                let x = num(&at[0]);
+                (s.clone(), x + x.signum() * 500, num(&at[2]), 0)
+            })
+            .collect();
+    }
+    let fixture = pinned(
+        &root.join("tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json"),
+        "e819b101f1643f745b58410aba02897f6fb96dfcf716209a58e871d4430df66e",
+    );
+    fixture
+        .arr()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let s = field(r, "place");
+            let op = r.get("op").unwrap();
+            let admit = &slots[number(slots, s) as usize - 1].1;
+            assert_eq!(field(op, "kind"), slot_kind(admit));
+            let [x, y, z] = op.get("at").unwrap().arr().unwrap() else {
+                panic!()
+            };
+            assert_eq!(num(y), 0);
+            (
+                s.to_owned(),
+                mm(x) - 4000,
+                mm(z) - 8500,
+                op.get("yaw").map_or(0, num),
+            )
+        })
+        .collect()
+}
+
+fn place(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) -> BTreeMap<u64, Id> {
+    let mut maker = connect_socket(socket);
+    maker
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let mut basis = 0;
+    for seq in 1..=20 {
+        let bytes = edit_batch_intent(w, author.1, seq, basis, ops.to_vec());
+        maker
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        maker.write_all(&bytes).unwrap();
+        clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
+        let got = socket_end(&mut maker);
+        if got.reason == "edit.stale" {
+            basis = got.version;
+            continue;
+        }
+        assert_eq!(got.kind, 1, "staging {got:?}");
+        return got.names;
+    }
+    panic!("stale setup")
+}
+
+// A proposal names its place. Its Create change names the activity that must start.
+pub(super) fn proposal(
+    e: &Effect,
+    expected: &Name,
+    (site, parent, ground): (Id, Id, Id),
+    (opener, receipt): (Id, &[u64]),
+    members: &[replica::activity::Member],
+) -> Option<(Id, Id)> {
+    let env = e.envelope;
+    let (Actor::Soul(soul), Cause::Intent(intent)) = (env.actor, env.cause) else {
+        return None;
+    };
+    let Body::Changes(changes) = &e.body else {
+        return None;
+    };
+    let [c] = changes.as_slice() else { return None };
+    let Change::Create {
+        node, kind, pose, ..
+    } = &c.change
+    else {
+        return None;
+    };
+    if kind != expected || pose.frame.node != env.node || pose.frame.slot.is_some() {
+        return None;
+    }
+    let valid = if *node == parent {
+        env.node == site && soul == opener && receipt.contains(&env.sequence)
+    } else {
+        env.node == ground && members.iter().any(|m| (m.soul, m.intent) == (soul, intent))
+    };
+    valid.then_some((*node, intent))
+}
+
+pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) {
+    let d = scratch(tag);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let kinds = root.join("content/kinds");
+    let plan = pinned(&kinds.join(format!("{file}.json")), hash);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let rows = staging(slots, &root, n == 13);
+    assert_eq!((slots.len(), rows.len()), (n, n));
+    assert_eq!(rows.iter().map(|r| &r.0).collect::<BTreeSet<_>>().len(), n);
+    let entries = d.join("entries");
+    std::fs::create_dir(&entries).unwrap();
+    for group in ["construction", "carpentry"] {
+        for f in std::fs::read_dir(kinds.join(group)).unwrap() {
+            let f = f.unwrap();
+            if f.path().extension().is_some_and(|x| x == "json") {
+                let dst = entries.join(f.file_name());
+                assert!(!dst.exists());
+                std::fs::copy(f.path(), &dst).unwrap();
+                assert_eq!(
+                    std::fs::read(f.path()).unwrap(),
+                    std::fs::read(dst).unwrap()
+                );
+            }
+        }
+    }
+    std::fs::copy(
+        kinds.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        5,
+        (x / 1000 - 4, z / 1000 - 5),
+        Some(&entries),
+    );
+    let content = seeded_entries(&w);
+    let activity = worldd::activity_kinds::activity_kinds(&content)
+        .unwrap()
+        .into_iter()
+        .find(|a| plain(a.name.as_str()) == "mars:carry_activity")
+        .unwrap();
+    for (k, entry) in &content {
+        let actual = w
+            .dir
+            .join("entries")
+            .join(format!("{}.json", k.replace(':', ".")));
+        assert_eq!(
+            &json::parse(&std::fs::read_to_string(actual).unwrap()).unwrap(),
+            entry
+        );
+    }
+    let content = J::Obj(content);
+    let structure = sim::structure::Structure::from_entries(&content);
+    let author = creator(0xe3);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let ground = |k: &str, dx, dz| on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000));
+    let mut ops = vec![ground(field(&plan, "kind"), 0, 0)];
+    for (label, dx, dz, yaw) in rows {
+        let mut op = ground(
+            slot_kind(&slots[number(slots, &label) as usize - 1].1),
+            dx,
+            dz,
+        );
+        let Op::Place { name, at, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = ops.len() as u64 + 1;
+        at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+        ops.push(op);
+    }
+    let ids = place(&w, &socket, author, &ops);
+    let site = ids[&1];
+    let (mut copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let mut stock = BTreeSet::new();
+    for op in ops {
+        let Op::Place { name, kind, at, .. } = op else {
+            unreachable!()
+        };
+        let id = ids[&name];
+        let node = t.node(t.handle(id).unwrap()).unwrap();
+        assert_eq!(node.kind(), &kind);
+        assert_eq!((node.parent(), node.slot()), (Some(w.ground), None));
+        let p = node.place().unwrap();
+        assert_eq!(p.support, at.support);
+        let mut expected = (at.position, at.orientation);
+        if plain(kind.as_str()) == "mars:rack_upright_12ft" {
+            expected = Load::of(content.get(plain(kind.as_str())).unwrap())
+                .unwrap()
+                .resting(at.position, at.orientation)
+                .unwrap();
+        }
+        assert_eq!((p.position, p.orientation), expected);
+        assert!(
+            !t.links_at(id)
+                .iter()
+                .any(|e| structure.joint(t.ty(e).as_str()))
+        );
+        if id != site {
+            assert!(stock.insert(id))
+        }
+    }
+    assert_eq!(stock.len(), n);
+    for i in 1..=n as u64 {
+        assert_eq!(in_slot(t, site, i), None)
+    }
+    let compatible = t
+        .children(t.handle(w.ground).unwrap())
+        .unwrap()
+        .iter()
+        .filter_map(|h| t.node(*h))
+        .filter(|node| {
+            node.slot().is_none()
+                && slots
+                    .iter()
+                    .any(|(_, s)| slot_kind(s) == plain(node.kind().as_str()))
+        })
+        .map(|node| node.id())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(compatible, stock);
+
+    let points =
+        sim::ground::scene::slot_points(t, t.handle(site).unwrap(), t.handle(w.ground).unwrap())
+            .unwrap();
+    assert_eq!(points.len(), slots.len());
+    for (k, at) in points {
+        let xyz = slots[k as usize - 1].1.get("at_mm").unwrap().arr().unwrap();
+        assert_eq!(
+            at,
+            v3(
+                (x + num(&xyz[0])) * 1000,
+                num(&xyz[1]) * 1000,
+                (z + num(&xyz[2])) * 1000
+            )
+        );
+    }
+    // Save the log cursor before the setup walk. Only the served world authors the build.
+    let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
+    let mut base = Vec::new();
+    log.read_to_end(&mut base).unwrap();
+    let initial = sim::log::recover(&base).unwrap();
+    assert!(initial.torn.is_none());
+    let mut cursor = sim::log::At {
+        record: initial.first + initial.records.len() as u64,
+        offset: initial.end as u64,
+        crc: initial.last_crc,
+    };
+    let mut opener = Hand::new(&socket, &w, w.souls[4]);
+    let point = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
+    // In this test world the rehearsal point is off-map. The served walker names this nearest legal point.
+    let clear = point(-10000, -7500);
+    opener.walk_to(w.ground, clear);
+    let walked = socket_end(&mut opener.s);
+    assert_eq!(walked.kind, 1, "opener positioning {walked:?}");
+    let foreman = body_at(&w, body_of(&w, opener.soul));
+    assert!(flat(foreman, clear) <= sim::orders::ARRIVED);
+    let pin = pinned_activity(&w, "mars:carry_activity");
+    let got = opener.act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    assert_eq!(got.kind, 1, "{got:?}");
+    let parent = created_by(&w, &got.entries, "mars:carry_activity@");
+    let mut hands = [0, 1, 2, 3].map(|i| Hand::new(&socket, &w, w.souls[i]));
+    for h in &mut hands {
+        h.send("activity:join", parent, BTreeMap::new());
+    }
+    let mut receipts = BTreeMap::new();
+    for h in &mut hands {
+        let g = socket_end(&mut h.s);
+        assert_eq!(g.kind, 1, "{g:?}");
+        assert!(receipts.insert(h.soul, g.entries).is_none());
+    }
+    assert_eq!(opener.sequence, 2);
+    assert!(hands.iter().all(|h| h.sequence == 1));
+    let (joined, _) = served_copy(&w);
+    let t = joined.tree();
+    let node = t.node(t.handle(parent).unwrap()).unwrap();
+    assert_eq!(node.kind(), &activity.name);
+    assert_eq!(node.parent(), Some(site));
+    let ms = replica::activity::Node::from_fields(node.fields())
+        .unwrap()
+        .members;
+    assert_eq!(ms.len(), 4);
+    assert_eq!(
+        ms.iter().map(|m| m.intent).collect::<BTreeSet<_>>().len(),
+        4
+    );
+    let mut proposals = BTreeMap::new();
+    let mut leads = BTreeMap::new();
+    let mut feet = vec![foreman];
+    let stations = [
+        (-3000, -5000),
+        (-3500, -4134),
+        (-4500, -4134),
+        (-5000, -5000),
+    ];
+    for ((h, m), (dx, dz)) in hands.iter().zip(&ms).zip(stations) {
+        assert_eq!(h.soul, m.soul);
+        assert!(
+            t.links_at(m.soul)
+                .iter()
+                .any(|e| t.ty(e).as_str() == "souls:body-of"
+                    && t.link(e.link).unwrap().1[0] == m.body)
+        );
+        let body = t.node(t.handle(m.body).unwrap()).unwrap();
+        assert_eq!((body.parent(), body.slot()), (Some(w.ground), None));
+        let p = body.place().unwrap().position;
+        assert_eq!(p, point(dx, dz));
+        let diameter = 2 * sim::ground::HUMAN_RADIUS * 1000;
+        assert!(feet.iter().all(|q| flat(*q, p) > diameter));
+        feet.push(p);
+    }
+    for &p in &feet {
+        for id in &stock {
+            let at = t.node(t.handle(*id).unwrap()).unwrap().place().unwrap();
+            assert!(
+                !sim::ground::scene::cut_at(
+                    t,
+                    w.ground,
+                    *id,
+                    replica::pose::Frame {
+                        node: w.ground,
+                        slot: None
+                    },
+                    at.position,
+                    at.orientation,
+                    sim::ground::HUMAN_RADIUS,
+                    p
+                )
+                .unwrap()
+            );
+        }
+    }
+    eprintln!("admitted feet {feet:?}");
+    // A frame can use one child for the lay and another for the raise.
+    let mut joined_ids = BTreeSet::new();
+    let mut steps = BTreeSet::new();
+    let mut children = BTreeMap::new();
+    let mut pending = String::new();
+    let mut release = super::member_steps::SupportRelease::default();
+    let mut saw_release_wait = false;
+    let mut placed = BTreeMap::new();
+    let mut assigned = BTreeMap::new();
+    let mut phases = BTreeMap::<Id, Vec<String>>::new();
+    let mut held = BTreeSet::new();
+    let mut lifted = BTreeSet::new();
+    let mut finished = BTreeSet::new();
+    let mut last = format!("join before {}", slots[0].0);
+    let mut progress = world_tick(&w);
+    let mut remaining = slots[0].0.as_str();
+    let mut root_starts = 0;
+    loop {
+        let mut tail = Vec::new();
+        log.read_to_end(&mut tail).unwrap();
+        let chunk = sim::log::recover_from(&base, &tail, cursor)
+            .unwrap()
+            .unwrap();
+        assert!(chunk.torn.is_none());
+        cursor = sim::log::At {
+            record: chunk.first + chunk.records.len() as u64,
+            offset: chunk.end as u64,
+            crc: chunk.last_crc,
+        };
+        for bytes in chunk.records {
+            if sim::recorder::is_input(&bytes) {
+                continue;
+            }
+            let part = Part::read(&bytes).unwrap();
+            if part.effects.is_empty() {
+                continue;
+            }
+            structure
+                .check(copy.tree(), &part.effects)
+                .unwrap_or_else(|r| panic!("{last} {placed:?} {r:?}"));
+            copy.apply(&part).unwrap();
+            let t = copy.tree();
+            for e in &part.effects {
+                let env = e.envelope;
+                let temporary = release
+                    .observe(e, parent, &ms)
+                    .unwrap_or_else(|why| panic!("{} us before {remaining} {last} {why}", env.at));
+                saw_release_wait |= temporary;
+                assert!(!matches!(env.actor, Actor::Creator(_)));
+                for v in e.events.iter().flatten() {
+                    let f = &v.fields;
+                    let event = v.name.as_str();
+                    let actor = || {
+                        ms.iter()
+                            .find(|m| {
+                                env.actor == Actor::Soul(m.soul)
+                                    && env.cause == Cause::Intent(m.intent)
+                            })
+                            .expect("original member join")
+                    };
+                    match event {
+                        "souls:activity-joined" if env.node == parent => {
+                            let m = actor();
+                            assert!(receipts[&m.soul].contains(&env.sequence));
+                            assert!(joined_ids.insert(m.intent));
+                        }
+                        "souls:activity-proposed" => {
+                            let (id, intent) = proposal(
+                                e,
+                                &activity.name,
+                                (site, parent, w.ground),
+                                (opener.soul, &got.entries),
+                                &ms,
+                            )
+                            .expect("opener receipt or worker join");
+                            assert!(proposals.insert(id, intent).is_none());
+                        }
+                        "souls:activity-joined" | "souls:activity-left" => {
+                            actor();
+                        }
+                        "souls:activity-started" if env.node == parent => {
+                            actor();
+                            assert!(proposals.remove(&parent).is_some());
+                            root_starts += 1;
+                        }
+                        "souls:activity-started" => {
+                            let node = t.node(t.handle(env.node).unwrap()).unwrap();
+                            let fields = node.fields();
+                            assert_eq!(
+                                fields[&worldd::engine::steps::F_MEMBER_ACTIVITY],
+                                parent.to_value()
+                            );
+                            let Value::Array(goal) = &fields[&F_GOAL] else {
+                                panic!()
+                            };
+                            let Value::Array(load) = &fields[&F_LOAD] else {
+                                panic!()
+                            };
+                            let [plan, Value::Uint(slot)] = goal.as_slice() else {
+                                panic!()
+                            };
+                            let id = read_id(&load[0]).unwrap();
+                            assert_eq!(plan, &site.to_value());
+                            assert!(stock.contains(&id));
+                            if let Some(goal) = assigned.insert(id, *slot) {
+                                assert_eq!(goal, *slot);
+                                assert_eq!(phases[&id], ["souls:lift", "souls:set-down"]);
+                            }
+                            let crew = replica::activity::Node::from_fields(fields).unwrap();
+                            assert_eq!(actor().intent, crew.members[0].intent);
+                            assert_eq!(proposals.remove(&env.node), Some(actor().intent));
+                            leads.insert(env.node, actor().intent);
+                            for m in crew.members {
+                                assert!(
+                                    ms.iter().any(|p| (p.body, p.intent, p.soul)
+                                        == (m.body, m.intent, m.soul))
+                                );
+                            }
+                            assert!(children.insert(env.node, (id, *slot)).is_none());
+                            last = format!("take {} {id:?}", slots[*slot as usize - 1].0);
+                        }
+                        "souls:member-step" => {
+                            let m = actor();
+                            assert_eq!(f[&2], m.body.to_value());
+                            steps.insert(m.intent);
+                            last = format!("{:?} {:?} by {:?}", f[&3], f[&4], m.body);
+                        }
+                        "souls:member-waiting" => {
+                            let text = |k| match &f[&k] {
+                                Value::Bytes(b) => String::from_utf8(b.clone()).unwrap(),
+                                _ => panic!(),
+                            };
+                            assert_eq!((env.actor, env.cause), (Actor::World, Cause::World));
+                            pending = text(2);
+                            let joining = pending == "member.crew-missing" && joined_ids.len() < 4;
+                            let releasing =
+                                temporary && n == 13 && pending == "member.crew-missing";
+                            if !pending.is_empty() && !joining && !releasing {
+                                panic!(
+                                    "{} us before {remaining} {last} {pending} {} goals={children:?} seated={placed:?}",
+                                    env.at,
+                                    text(3)
+                                )
+                            }
+                        }
+                        "souls:carry-track" => {
+                            let child = read_id(&f[&1]).unwrap();
+                            let (id, slot) = children[&child];
+                            assert_eq!(id.to_value(), f[&2]);
+                            let Value::Text(phase) = &f[&3] else { panic!() };
+                            let phase = phase.as_str();
+                            last = format!("{} {id:?} {phase}", slots[slot as usize - 1].0);
+                            let done = matches!(phase, "souls:raised" | "souls:fitted");
+                            if done
+                                || matches!(
+                                    phase,
+                                    "souls:lift" | "souls:raise" | "souls:fit" | "souls:set-down"
+                                )
+                            {
+                                assert_eq!(actor().intent, leads[&child]);
+                                phases.entry(id).or_default().push(phase.to_owned());
+                            }
+                            if done {
+                                assert_eq!(in_slot(t, site, slot), Some(id));
+                                assert!(finished.insert(id));
+                            }
+                        }
+                        grips::GRIPS => {
+                            let h = grips::Holds::read(&Value::Map(f.clone())).unwrap();
+                            assert!(stock.contains(&h.load));
+                            let bodies = h.holds.iter().map(|g| g.body).collect::<BTreeSet<_>>();
+                            assert_eq!(bodies.len(), h.holds.len());
+                            assert!(bodies.iter().all(|b| ms.iter().any(|m| m.body == *b)));
+                            match h.phase.as_str() {
+                                grips::LIFT => {
+                                    let node = t.node(t.handle(h.load).unwrap()).unwrap();
+                                    let load =
+                                        Load::of(content.get(plain(node.kind().as_str())).unwrap())
+                                            .unwrap();
+                                    assert_eq!(load.crew, h.holds.len() as u64);
+                                    lifted.insert(h.load);
+                                }
+                                grips::HELD if h.holds.len() == 1 => {
+                                    let slot =
+                                        t.node(t.handle(h.load).unwrap()).unwrap().slot().unwrap();
+                                    if !structure.braced(t, site).unwrap().contains(&slot) {
+                                        held.insert(h.load);
+                                    }
+                                }
+                                grips::RETURN => {
+                                    panic!("{} us {last} reversed, {placed:?}", env.at)
+                                }
+                                _ => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for (idx, (label, s)) in slots.iter().enumerate() {
+                let k = idx as u64 + 1;
+                let id = in_slot(t, site, k);
+                if let Some(old) = placed.get(&k) {
+                    assert_eq!(id, Some(*old), "{label}");
+                    continue;
+                }
+                if let Some(id) = id {
+                    assert!(stock.contains(&id));
+                    let p = t.node(t.handle(id).unwrap()).unwrap();
+                    assert_eq!(plain(p.kind().as_str()), slot_kind(s));
+                    assert_eq!(p.place().unwrap().support, Support::Slot);
+                    placed.insert(k, id);
+                    remaining = slots
+                        .iter()
+                        .enumerate()
+                        .find(|(k, _)| !placed.contains_key(&(*k as u64 + 1)))
+                        .map_or("release", |(_, s)| s.0.as_str());
+                    progress = world_tick(&w);
+                    eprintln!("{} {label} {id:?} {last}", part.effects[0].envelope.at);
+                }
+            }
+        }
+        if placed.len() == n && children.keys().all(|id| copy.tree().handle(*id).is_none()) {
+            break;
+        }
+        assert!(
+            world_since(&w, progress) < Duration::from_secs(90),
+            "stalled before {remaining} {last} {pending} goals={children:?} seated={placed:?}"
+        );
+        pass(&w, Duration::from_millis(250));
+    }
+    assert_eq!((root_starts, joined_ids.len(), assigned.len()), (1, 4, n));
+    assert!(proposals.is_empty());
+    assert!(pending.is_empty());
+    assert!(!saw_release_wait || release.cleared());
+    assert_eq!(steps, joined_ids);
+    assert_eq!(lifted, stock);
+    assert_eq!(finished, stock);
+    let t = copy.tree();
+    assert!(structure.waits(t, site).unwrap().is_empty());
+    for (id, slot) in assigned {
+        assert_eq!(placed[&slot], id);
+        if slot_kind(&slots[slot as usize - 1].1) == "mars:rack_upright_12ft" {
+            assert_eq!(
+                phases[&id],
+                [
+                    "souls:lift",
+                    "souls:set-down",
+                    "souls:raise",
+                    "souls:raised"
+                ]
+            );
+        } else {
+            assert_eq!(phases[&id], ["souls:lift", "souls:fit", "souls:fitted"]);
+        }
+    }
+    let braced = structure.braced(t, site).unwrap();
+    assert_eq!(braced.len(), 2);
+    assert_eq!(held, braced.iter().map(|k| placed[k]).collect());
+    let inverse = placed
+        .iter()
+        .map(|(k, id)| (*id, *k))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(inverse.keys().copied().collect::<BTreeSet<_>>(), stock);
+    // Compare the undirected slot pairs, counting each native joint once.
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    let pair = |a: u64, b: u64| (a.min(b), a.max(b));
+    for (k, id) in placed {
+        let slot = &slots[k as usize - 1].1;
+        for j in slot.get("joins").and_then(J::arr).unwrap_or_default() {
+            expected.push(pair(k, number(slots, field(j, "to"))));
+        }
+        for e in t.links_at(id) {
+            let (ty, [a, b], ..) = t.link(e.link).unwrap();
+            if structure.joint(ty.as_str()) {
+                let edge = pair(inverse[&a], inverse[&b]);
+                if id == a {
+                    actual.push(edge)
+                }
+            }
+        }
+    }
+    expected.sort();
+    actual.sort();
+    assert_eq!(expected.len(), joints);
+    expected.dedup();
+    assert_eq!(expected.len(), joints);
+    assert_eq!(expected, actual);
+    let root = t.node(t.handle(parent).unwrap()).unwrap();
+    assert_eq!(
+        replica::activity::Node::from_fields(root.fields())
+            .unwrap()
+            .members,
+        ms
+    );
+    let (replay, _) = served_copy(&w);
+    assert_eq!(copy.version(), replay.version());
+    assert_eq!(
+        t.state_hashes_whole().unwrap(),
+        replay.tree().state_hashes_whole().unwrap()
+    );
+}

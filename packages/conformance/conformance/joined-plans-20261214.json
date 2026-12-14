@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-14 #6496. The new mars:deck_single and existing mars:shade_site admit one build child. mars:carry defaults to assembly member steps. Two still carry and raise a mars:rack_upright_12ft, one holds it for its two levels of bracing. No checks or budgets changed.",
+  "findings": []
+}
