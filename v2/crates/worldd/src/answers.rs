@@ -2910,8 +2910,8 @@ impl Clock {
     }
 
     /// [`Clock::answered`], or with `check` (a check-only edit, #8271) to its asker alone: no log row and no kept
-    /// answer, so the log, a restart from it and a checkpoint stand as if it was never sent (a repeat is checked
-    /// again).
+    /// answer, so the log stands as if it was never sent (a repeat is checked again). Its intent id, and the ids
+    /// reserved for its places, are taken in this run only, never written.
     fn answered_as(
         &mut self,
         check: bool,
@@ -3093,6 +3093,11 @@ impl Clock {
             }
         }
         let mut kept = Vec::new();
+        // #8271: a check-only edit writes nothing, so it keeps no words: one that carries some is refused by name.
+        if check && has_words(&value) {
+            let a = self.refusal(actor, sequence, CHECK_WORDS);
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         if has_words(&value) {
             // The words go to the store and the intent is logged with their references (V1b); refused, it is logged
             // without its intent.
@@ -4444,11 +4449,10 @@ impl Clock {
                 }
                 Ok(w) => (checked, w),
             };
-            // #8271: a check-only edit, judged by every guard below as its commit would be, and answered with what
-            // the commit would answer; nothing is written, installed or kept for an undo.
+            // #8271: a check-only edit, judged by every guard below as its commit would be (the walkers' town's own
+            // transaction among them, rolled back), and answered with what the commit would answer, a receipt with no
+            // entries and no names; nothing is written, installed or kept for an undo.
             if check {
-                let mut checked = checked;
-                keep(&mut checked);
                 let judged = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
                     if let Some(b) = &self.bodies {
                         places.check(&b.slots, &b.runner.controller)?;
@@ -4458,36 +4462,36 @@ impl Clock {
                         .as_ref()
                         .map(|b| buildsafe::judged(souls.clone(), &buildsafe::moving(b)));
                     let current_classes = self.bodies.as_ref().map(Bodies::classes);
-                    match (&self.bodies, &maps) {
-                        (Some(b), Some(maps)) => b.check_map_only(maps)?,
-                        (Some(_), None) => {
-                            return Err(Refused {
-                                op: None,
-                                name: "edit.map-unchecked",
-                                detail: "no walkers' map was prepared for the edit".into(),
-                            });
-                        }
-                        (None, _) => {}
+                    let mut check = || {
+                        sim::edit::check_guarded_classes(
+                            &self.replica,
+                            &mut reserved,
+                            &c,
+                            current.as_deref().unwrap_or(&souls),
+                            now,
+                            &self.structure,
+                            current_classes.as_ref().unwrap_or(&classes),
+                            &self.timed,
+                        )
+                    };
+                    match (&mut self.bodies, maps) {
+                        (Some(b), Some(maps)) => b.check_commit_map(maps, check),
+                        (Some(_), None) => Err(Refused {
+                            op: None,
+                            name: "edit.map-unchecked",
+                            detail: "no walkers' map was prepared for the edit".into(),
+                        }),
+                        (None, _) => check(),
                     }
-                    sim::edit::check_guarded_classes(
-                        &self.replica,
-                        &mut reserved,
-                        &c,
-                        current.as_deref().unwrap_or(&souls),
-                        now,
-                        &self.structure,
-                        current_classes.as_ref().unwrap_or(&classes),
-                        &self.timed,
-                    )
                 });
                 self.steps.remove(&id);
                 match judged {
-                    Ok(names) => self.end(id, |_| Answer::Receipt {
+                    Ok(_) => self.end(id, |_| Answer::Receipt {
                         actor,
                         sequence,
                         intent: id,
                         entries: Vec::new(),
-                        names,
+                        names: BTreeMap::new(),
                     }),
                     Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
                 }
@@ -11687,6 +11691,8 @@ struct Held {
     tries: u8,
 }
 
+/// #8271: a check-only edit that carries words (an event's): refused, since a check keeps none in the text store.
+const CHECK_WORDS: &str = "edit.check-has-words";
 /// An edit whose check panicked (#3958): answered by this name, the checker kept.
 const EDIT_FAILED: &str = "edit.failed";
 /// An edit sent when the checker's thread is gone (#3958): answered by this name, never left open.
@@ -13717,7 +13723,7 @@ mod tests {
     }
 
     /// #8271: a creator's edit marked check only is planned and judged as its edit is and answered as its commit
-    /// would answer it (a receipt naming the id it would mint, with no entries), and the log stays byte for byte as
+    /// would answer it (a receipt with no entries and no names), and the log stays byte for byte as
     /// it was: no part, no input record, no answer row. A Soul's check-only edit is refused as its edit is, and logs
     /// nothing either. The same batch sent as an edit then commits, under its own receipt.
     #[test]
@@ -13802,8 +13808,8 @@ mod tests {
             panic!("an answer")
         };
         assert!(
-            matches!(a.get(&6), Some(Value::Map(n)) if n.contains_key(&1)),
-            "the check names the id the commit would mint: {a:?}"
+            a.get(&6).is_none_or(|n| *n == Value::Map(BTreeMap::new())),
+            "a check names no id: {a:?}"
         );
         let soul = Actor::Soul(Id::new(Scope([0xdd; 16]), 1).unwrap());
         let refused = run(intent(soul, 1, true), 5);

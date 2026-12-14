@@ -899,7 +899,7 @@ pub fn wire_edit(
 
 /// #8271: a creator's check-only edit, as [`wire_edit`] makes an edit, marked [`crate::edit::wire::CHECK`]: the world
 /// plans and judges it with every rule an edit meets (structure, overlap, build safety) and answers it as its commit
-/// would, writing nothing: a receipt with no entries, naming the ids it would mint, or the refusal by name. A library
+/// would, writing nothing: a receipt with no entries and no names, or the refusal by name. A library
 /// without this function cannot ask it, so a client never sends a check as an edit.
 #[wasm_bindgen(js_name = wireEditCheck)]
 pub fn wire_edit_check(

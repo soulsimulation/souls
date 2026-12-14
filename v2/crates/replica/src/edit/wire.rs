@@ -44,8 +44,8 @@ pub const STEP_NAME_MOST: usize = 64;
 /// The parameter that names the build claim a batch is sent under (#3701), left out when none.
 pub const CLAIM: u64 = 6;
 /// The parameter that asks for a batch to be checked only (#8271): `{7: 1}`. The world plans and judges it with every
-/// rule a commit runs and answers it as the commit would, with nothing written: a receipt with no entries, naming
-/// the ids it would mint, or the refusal by name. A batch only, never an undo or a redo.
+/// rule a commit runs and answers it as the commit would, with nothing written: a receipt with no entries and no
+/// names, or the refusal by name. A batch only, never an undo or a redo, and one with no words.
 pub const CHECK: u64 = 7;
 
 /// What an edit intent asks for.

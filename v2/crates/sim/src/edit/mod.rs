@@ -423,10 +423,10 @@ pub fn commit_guarded_classes(
     Ok(Committed { part, names })
 }
 
-/// #8271: a check-only edit, answered as [`commit_guarded_classes`] would answer it, with `live` left as it was:
-/// the same guards in the same order (the stamps, the terrain, each body's guard, the overlaps, the structure rule on
-/// the part it would write, its room), and the ids it would mint. Never a second copy of a rule: both run
-/// [`guarded`] and then the write path's own check (`commit::check_guarded`).
+/// #8271: a check-only edit, judged as [`commit_guarded_classes`] would judge it, with `live` left as it was: the
+/// same guards in the same order (the stamps, the terrain, each body's guard, the overlaps, the structure rule on the
+/// part it would write, its room). Never a second copy of a rule: both run [`guarded`] and then the write path's own
+/// check (`commit::check_guarded`). Not run: the replica's own apply, which takes what those guards admitted.
 #[allow(clippy::too_many_arguments)]
 pub fn check_guarded_classes(
     live: &Replica,
@@ -437,10 +437,9 @@ pub fn check_guarded_classes(
     structure: &Structure,
     classes: &BTreeMap<Id, Size>,
     timed: &Defaults,
-) -> Result<BTreeMap<u64, Id>, Refused> {
-    let (names, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
-    crate::commit::check_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))?;
-    Ok(names)
+) -> Result<(), Refused> {
+    let (_, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
+    crate::commit::check_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))
 }
 
 /// The guards [`commit_guarded_classes`] runs before it writes, and the effects it would write under the ids it

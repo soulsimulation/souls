@@ -2,8 +2,8 @@
 //! every rule an edit meets and answered as its commit would answer it, with nothing written. Through the gateway on
 //! a served world with a Soul: five batches the world refuses (a thing through a thing, a thing under a table's top,
 //! a beam that would bury the Soul, a kind the world does not have, a place off the ground) are refused alike,
-//! checked and then sent, each check leaving the tree as it was; a batch the world takes is a receipt with no
-//! entries, and then commits.
+//! checked and then sent, each check leaving the tree and the log as they were; a batch the world takes is a receipt
+//! with no entries and no names, and then commits.
 #![allow(clippy::disallowed_methods)]
 include!("creator_restart/support.rs");
 include!("creator_geometry/actor.rs");
@@ -143,10 +143,12 @@ impl Case {
     /// was.
     async fn refused_alike(&mut self, ops: Vec<Op>, reason: &str, what: &str) {
         let (before, _) = served_copy(&self.w);
+        let log = logged(&self.w);
         let checked = self.send(ops.clone(), true).await;
         let (after, _) = served_copy(&self.w);
         assert_eq!(before.version(), after.version(), "{what}: the check wrote nothing");
         assert_eq!(before.tree().to_state(), after.tree().to_state(), "{what}");
+        assert_eq!(log, logged(&self.w), "{what}: the check logged nothing");
         let sent = self.send(ops, false).await;
         refused_as(&sent, reason, what);
         refused_as(&checked, reason, what);
@@ -154,6 +156,24 @@ impl Case {
         assert_eq!(minted(&checked.detail), minted(&sent.detail), "{what}: the same refusal");
         println!("{what}: {} {}", sent.reason, sent.detail);
     }
+}
+
+/// The log's records but its bodies' rows (a standing Soul's are written as the clock runs): parts' effects and
+/// answers, and input records, in order.
+fn logged(w: &Seeded) -> Vec<Vec<u8>> {
+    sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter_map(|r| {
+            if sim::recorder::is_input(&r) {
+                return Some(r);
+            }
+            let mut p = replica::effects::Part::read(&r).unwrap();
+            p.rest.remove(&answers::BODIES);
+            (!p.effects.is_empty() || !p.rest.is_empty()).then(|| encode(&p.to_value()).unwrap())
+        })
+        .collect()
 }
 
 /// `detail` with each id (`<scope>:<counter>`) written `<id>`.
@@ -206,16 +226,18 @@ async fn a_check_only_edit_is_refused_as_the_edit_is_and_writes_nothing() {
         .await;
     // A batch the world takes: checked, a receipt with no entries and nothing written; then sent, committed.
     let (before, _) = served_copy(&c.w);
+    let log = logged(&c.w);
     let legs = [[-1000, -1300], [1000, -1300], [-1000, 1300], [1000, 1300]]
         .map(|[x, z]| Value::Array([x, z, 25, 25, 0, 0, 750].map(int_of).to_vec()));
     let table = c.crate_at(-44, 40, BTreeMap::from([(F_SOLIDS, Value::Array(legs.to_vec()))]));
     let checked = c.send(vec![table.clone()], true).await;
     assert_eq!(checked.kind, 1, "the table, checked: {checked:?}");
     assert!(checked.entries.is_empty(), "a check writes no entry");
-    assert!(checked.names.contains_key(&1), "it names the id it would mint");
+    assert!(checked.names.is_empty(), "a check names no id");
     let (after, _) = served_copy(&c.w);
     assert_eq!(before.version(), after.version(), "the check wrote nothing");
     assert_eq!(before.tree().to_state(), after.tree().to_state());
+    assert_eq!(log, logged(&c.w), "the check logged nothing");
     let placed = c.send(vec![table], false).await;
     assert_eq!(placed.kind, 1, "the table, sent: {placed:?}");
     assert!(!placed.entries.is_empty(), "the edit writes its entries");

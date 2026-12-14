@@ -832,22 +832,41 @@ impl Bodies {
         }
     }
 
-    /// #8271: what [`Self::commit_map`] checks before it installs anything, for a check-only edit: the map basis
-    /// and the rebinds it would certify.
-    pub(crate) fn check_map_only(
-        &self,
-        maps: &crate::buildsafe::PreparedMaps,
+    /// #8271: [`Self::commit_map`] for a check-only edit: the map basis, the rebinds it would certify and the walkers'
+    /// town's own transaction on the prepared map and part, with `check` (the live write's guards, writing nothing)
+    /// where the commit's write would be; the town's transaction is then rolled back, whatever `check` answered.
+    pub(crate) fn check_commit_map(
+        &mut self,
+        maps: crate::buildsafe::PreparedMaps,
+        check: impl FnOnce() -> Result<(), replica::edit::Refused>,
     ) -> Result<(), replica::edit::Refused> {
-        self.check_map(maps)?;
+        self.check_map(&maps)?;
         self.runner
             .controller
             .certify_rebinds(&maps.rebinds)
-            .map(|_| ())
             .map_err(|r| replica::edit::Refused {
                 op: None,
                 name: r.name,
                 detail: r.detail,
+            })?;
+        // The transaction's own refusal, or the check's answer: the town is rolled back on either (`install_then`).
+        let mut judged = None;
+        let rolled = self.town.install_then(maps.live, &maps.part, || {
+            judged = Some(check());
+            Err::<(), _>(Refusal {
+                name: "edit.check-only",
+                detail: String::new(),
             })
+        });
+        match (judged, rolled) {
+            (Some(j), _) => j,
+            (None, Err(r)) => Err(replica::edit::Refused {
+                op: None,
+                name: r.name,
+                detail: r.detail,
+            }),
+            (None, Ok(())) => unreachable!("the check's transaction always rolls back"),
+        }
     }
 
     /// Pairs the town transaction with the existing live edit write. Every input refusal leaves both unchanged.
