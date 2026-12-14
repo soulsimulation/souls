@@ -9,6 +9,10 @@
 // say for each app; a later ask that matches is answered without a dialog, and logged as `shown: false`. The log is
 // also the memory, so a resumed session (a new process per turn) keeps what an earlier turn remembered.
 //
+// The hand answers the counted mode's ordinary permission dialogs only: prompts, which a person clicks. A refusal by the
+// agent's safety check or its permissions never reaches it and is never answered: the seat ends there (#8238,
+// tools/lib/seat-refusal.mjs).
+//
 //   node tools/first-day/hand.mjs --log <file> [--home <the walk's home>]   (a stdio MCP server; no dependencies)
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';

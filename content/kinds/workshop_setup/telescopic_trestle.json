@@ -190,7 +190,7 @@
     "model": "look:telescopic_trestle",
     "table": [
       {
-        "part": "rail",
+        "part": "slide",
         "field": "extension",
         "do": "slide",
         "axis": "y",
@@ -205,7 +205,7 @@
         "over_us": 350000
       },
       {
-        "part": "collar",
+        "part": "handle",
         "field": "collar_locked",
         "do": "rotate",
         "axis": "z",
@@ -274,7 +274,7 @@
             160
           ],
           "tint": "steel",
-          "role": "rail",
+          "role": "slide",
           "pivot": [
             0,
             650,
@@ -294,7 +294,7 @@
             30
           ],
           "tint": "handle",
-          "role": "collar",
+          "role": "handle",
           "pivot": [
             0,
             570,
@@ -314,7 +314,7 @@
             70
           ],
           "tint": "steel",
-          "role": "rail",
+          "role": "slide",
           "pivot": [
             0,
             650,
@@ -334,7 +334,7 @@
             70
           ],
           "tint": "steel",
-          "role": "rail",
+          "role": "slide",
           "pivot": [
             0,
             650,

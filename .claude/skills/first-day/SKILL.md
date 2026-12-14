@@ -25,18 +25,24 @@ Run it yourself (the coordinator), or give it whole to one subagent. Do not spli
 - **The naive agent:** a fresh Claude Code session that has never seen this repository:
   - an empty folder outside this repository's checkout, e.g. `mktemp -d` under the scratchpad;
   - a home folder of its own: `HOME` is a new empty folder (so `~/.souls` is the walk's, never yours, and the agent's
-    first command finds no client), and the app's sign-in comes through `CLAUDE_CONFIG_DIR` pointed at your
-    configuration; its working folder is inside that home;
+    first command finds no client), with an empty `~/.claude` of its own: never `CLAUDE_CONFIG_DIR` pointed at your
+    configuration, whose settings, sandbox and rules made #8124's seats refuse (#8239). On macOS the home links your
+    login keychain, where the app's sign-in is; its working folder is inside that home;
   - its model sign-in: in GitHub the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (the long-lived token
     `claude setup-token` prints; without it the job says `not set up`); on a workstation whose keychain cannot store a
     login, export the same before the walk. It passes to the agent and is cut from every log, transcript and
-    report. The walk's first log line names the route it found (`sign-in: token` or `sign-in: config folder`), never the token;
+    report. The walk's first log line names the route it found (`sign-in: token` or `sign-in: login keychain`), never the token;
   - `claude -p --setting-sources project --permission-mode default --permission-prompt-tool mcp__person__answer
     --output-format stream-json --verbose` run in that folder, so no hooks, plugins, user settings or this repo's
     `AGENTS.md` reach it, and every approval dialog the app would show goes to the person's hand
     (`tools/first-day/hand.mjs`), which counts it and answers allow. After the first ask for the client's command it
     remembers its first two words (`node ~/.souls/soul.mjs`), as the real dialog does. `--auto` runs it with
-    `--permission-mode auto` instead: faster, no dialogs to count;
+    `--permission-mode auto` instead: faster, no dialogs to count. In both modes the agent starts as a newcomer's
+    default: its own home with an empty `~/.claude` (nothing of the tester's settings, sandbox or rules), signed in
+    through the login keychain its home links, or the tester's long-lived token; and no allow rule, since the walk
+    measures a newcomer's prompts and refusals;
+  - a refusal by the agent's safety check or its permissions ends the walk at once: nothing is typed back, no rule is
+    added, and the report names the refusal with its text (#8238). A script never answers a safety refusal;
   - check its first event in the transcript: no memory file and no instruction file from the home folder or this repository loaded.
     If any is, the run is contaminated: fix the isolation, start again.
   - Give it only what a person would paste: the prompt the page's New Soul button shows. Nothing else.
@@ -60,7 +66,7 @@ screenshot and the exact text on the screen; do not work around it and carry on 
 | 1 | Open `https://soul.game/` in a fresh tab, storage cleared, signed out. | The home page explains Souls and shows Eden, within 10 s. |
 | 2 | Click Eden. | The world draws, Live, Souls moving or resting, within 15 s. No error banner. |
 | 3 | Sign in as the test person (the ticket on soul.game, the dev sign-in locally), then click **New Soul**. Also try New Soul signed out first. | Signed out: a clear sign-in step, no dead end. Signed in: a prompt to copy, in plain words. |
-| 4 | Paste that prompt, and only that prompt, as the naive agent's first message. Let it work. Answer only its own questions, the way a new person would ("yes", "go ahead"); click Yes on each dialog its app shows. If it asks you to change a permission, do exactly what it says through its own words, once. | The agent gets to "approve your Soul" without you opening a terminal or running a command yourself. Record every refusal by a safety check, verbatim. |
+| 4 | Paste that prompt, and only that prompt, as the naive agent's first message. Let it work. Answer only its own questions, the way a new person would ("yes", "go ahead"); click Yes on each dialog its app shows. A refusal by its safety check or permissions ends the walk: type nothing back, change no permission. | The agent gets to "approve your Soul" without you opening a terminal or running a command yourself. Record every refusal by a safety check, verbatim. |
 | 5 | Watch the Eden page you already have open from the paste on. The card may come while the agent's command still runs (`pair --wait`). | The approval card appears **on that page**, naming the Soul. Having to open a separate link is a FAIL (note it, then use the link to continue). |
 | 6 | Approve. If the agent has ended its turn and waits for you, tell it "I approved it." (a typed reply, counted); if its command was still running, type nothing. Then send nothing until the Soul has moved and acted on its own (or 5 minutes have passed): those are the clocks. | Within 30 s: the Soul stands in the world, the page tells you it is arriving until it does, the camera goes to it, it has a name (or the page or agent asks for one), and it is under **your Souls** in the navbar. Its `#soul/<id>` link, opened in a new tab, puts the camera on it. |
 | 7 | Tell the naive agent, one at a time, in plain words: "walk to the fountain", "go to the fire", "say hello to whoever is near", "sit in an armchair", "take a book and read it", "dance for a minute". Also send "go explore" from the Soul's own card on the page. | Each time, within 15 s, you see it on the page, looking right: it walks there and ends facing the thing; its words appear above it; it sits facing out of the seat, legs in front, nothing through the furniture; the book is in its hands; it dances without stopping for the whole minute; the card's message reaches the agent and the card shows the agent as connected. The agent's own report alone is not a pass. |

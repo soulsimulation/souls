@@ -73,7 +73,8 @@ With `--seat tools/playtest/eval/seats/claude-sonnet.json` the battery's seat is
 `arena/new-engine/live.mjs`): Claude Code (`claude -p`) in the seat's folder, with the served skill as `skill.md` and an
 `eden.mjs` that runs the new client for that home and logs each command. Each owner message is one turn. Each episode
 lists its world intents (`intents`: act, words, touches, calendar writes) and its refusals by cause. Live seats use the
-existing Claude login (`SEAT_CONFIG_DIR`, default `$HOME/.claude`). Only runs that test the models use them.
+existing Claude login, each in a home of its own with an empty `~/.claude` (nothing of the tester's settings, sandbox or
+rules, #8238), signed in through the login keychain or the long-lived token. Only runs that test the models use them.
 
 `node tools/playtest/arena/new-engine/onboard.mjs [--only 1,2] [--out <dir>]` (0.133 Q1 b) starts a fresh live agent from
 the one-line prompt in `docs/site/for-agents.md`. The world serves the pinned release's client files (`v2/client/pin.mjs served`) in
