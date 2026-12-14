@@ -5012,14 +5012,16 @@ impl<'a> View<'a> {
         };
         let t0 = self.now();
         // The body's own place (µm) tells which side of a pinch a start rounded or pushed onto it is on (#5595).
-        let r = map.route_from(
-            &mut self.scratch.borrow_mut(),
-            self.tree,
-            from,
-            Some(p),
-            goal,
-            has,
-        );
+        // The leg is walked on this node alone: a link is crossed only at a leg's end, so a line through a doorway
+        // beside the way leads a walker to where it cannot go on (#8275: through a pavilion open on all its sides,
+        // a little shorter than the ground round it that the walk was planned over). Where no such way is left (the
+        // ground changed, or it was sent where its walk was not planned), the line there is as a whole route gives it.
+        let mut scratch = self.scratch.borrow_mut();
+        let side = Some(p);
+        let r = map
+            .route_on_node(&mut scratch, self.tree, from, side, goal, has)
+            .or_else(|_| map.route_from(&mut scratch, self.tree, from, side, goal, has));
+        drop(scratch);
         let t1 = self.now();
         self.spend(|s| {
             s.searches += 1;
