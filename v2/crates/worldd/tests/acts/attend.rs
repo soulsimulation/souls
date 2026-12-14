@@ -451,36 +451,52 @@ fn hall_header(old: &Replica) -> Header {
 
 /// The furniture's creates, numbered from `next`, as one part under `header`.
 fn furniture_part(header: &Header, next: u64, zone: Id, notice: Option<bool>) -> Part {
-    let made = furniture_with(notice).len() as u64;
-    let links = entry_end::links()
-        .into_iter()
-        .enumerate()
-        .map(|(k, (link, ty, ends))| {
-            Effect {
-                envelope: Envelope {
-                    sequence: next + made + k as u64,
-                    at: 0,
-                    cause: Cause::World,
-                    actor: Actor::World,
+    made_part(header, next, zone, furniture_with(notice), true)
+}
+
+/// The creates of `things` (node, kind, where, fields), numbered from `next`, and the entry-end links when `links`, as
+/// one part under `header`.
+fn made_part(
+    header: &Header,
+    next: u64,
+    zone: Id,
+    things: Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)>,
+    links: bool,
+) -> Part {
+    let made = things.len() as u64;
+    let links = (if links {
+        entry_end::links()
+    } else {
+        Vec::new()
+    })
+    .into_iter()
+    .enumerate()
+    .map(|(k, (link, ty, ends))| {
+        Effect {
+            envelope: Envelope {
+                sequence: next + made + k as u64,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: ends[0],
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Link {
+                    link,
+                    ty: name(ty),
+                    ends,
+                    owner: replica::world_model::End::First,
                     audience: Audience::Everyone,
-                    node: ends[0],
                 },
-                body: Body::Changes(vec![ChangeRec {
-                    change: Change::Link {
-                        link,
-                        ty: name(ty),
-                        ends,
-                        owner: replica::world_model::End::First,
-                        audience: Audience::Everyone,
-                    },
-                    rest: Rest::new(),
-                }]),
-                events: None,
                 rest: Rest::new(),
-            }
-            .to_value()
-        });
-    let effects = furniture_with(notice)
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }
+        .to_value()
+    });
+    let effects = things
         .into_iter()
         .enumerate()
         .map(|(k, (node, kind, position, fields))| {

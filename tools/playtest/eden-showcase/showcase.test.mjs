@@ -46,6 +46,7 @@ test('viewsTrack: each view held in turn, its picture taken while it is held', (
 
 test('actsOf: steps for the seeded bodies only', () => {
   assert.equal(actsOf([{ body: 2, do: ['sit:?bench', '--wait'] }, { body: '*', do: ['say', 'hi'] }, { do: ['sleep', 2] }], 2).length, 3);
+  assert.equal(actsOf([{ body: 1, do: ['act', 'ring:?bell', '--wait'] }, { do: ['shot'] }], 1).length, 2, 'a shot step names no body (#8130)');
   assert.throws(() => actsOf([{ body: 3, do: ['say', 'hi'] }], 2), /"body" is 1 to 2/);
   assert.throws(() => actsOf([{ body: 1, do: [] }], 2), /"do"/);
   assert.throws(() => actsOf({}, 2), /a JSON list/);

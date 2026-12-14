@@ -148,7 +148,7 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
   train's proof issue. The capability is done when the coordinator has ticked that box, with evidence that it was
   seen working on the real address with real input.
 - Never commit secrets or bypass the secret scanner. Never publish device details (see above).
-- Repo skills in `.claude/skills/`: `first-day`, `e2e`, `souls-director`, `entry`, `coordinator-handoff`. Agent definitions in
+- Repo skills in `.claude/skills/`: `first-day`, `e2e`, `souls-director`, `entry`, `activity`, `coordinator-handoff`. Agent definitions in
   `.claude/agents/`: `coordinator`, `lane`, `reviewer`.
 
 ## Development coordinator

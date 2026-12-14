@@ -16,6 +16,8 @@ const scene = (over = {}) => ({ name: 'a', seconds: 10, world: { template: 'worl
 test('the committed scenes are valid, and a bad one is refused with its reasons', () => {
   for (const f of ['hamlet-stroll', 'hamlet-cottage-dolly', 'hamlet-planned']) assert.deepEqual(checkScene(JSON.parse(readFileSync(new URL(`./scenes/${f}.json`, import.meta.url), 'utf8'))), [], f);
   assert.deepEqual(checkScene(scene()), []);
+  assert.deepEqual(checkScene(scene({ music: true })), []);
+  assert.ok(checkScene(scene({ music: 'on' })).some((e) => e.startsWith('music')));
   const errs = checkScene(scene({ name: 'A B', beats: [{ at: -1, souls: ['cy'], do: [] }], camera: { follow: 'cy' } }));
   for (const w of ['name', 'beats[0].souls', 'beats[0].do', 'beats[0].at', 'camera']) assert.ok(errs.some((e) => e.startsWith(w)), `${w}: ${errs}`);
 });
@@ -53,6 +55,7 @@ test('a take is as long as its range, its live track or its seconds, and its add
   assert.equal(takeSeconds(null, 9), 9);
   assert.equal(takeUrl('http://127.0.0.1:1/w/a/', { hour: '17:30', shot: true }), 'http://127.0.0.1:1/w/a/?dpr=1&hour=17%3A30&track=%2F__lv%2Fshot.json');
   assert.equal(takeUrl('http://127.0.0.1:1/w/a/?dpr=2', {}), 'http://127.0.0.1:1/w/a/?dpr=2', 'a pinned ratio is kept');
+  assert.equal(takeUrl('http://127.0.0.1:1/w/a/', { sound: true }), 'http://127.0.0.1:1/w/a/?dpr=1&sound=1', 'a take with sound asks the page for it');
 });
 
 test('a span is named by moments as the page names them, and its camera is a range of take ticks', async () => {
