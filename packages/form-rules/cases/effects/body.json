@@ -1,0 +1,808 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:humanoid, the body itself (#8248): one body does every gesture standing (they change nothing but its moves), then sits, kneels, lies and leans by the bench, standing up after each: each posture form sets the posture with its event, and stand sets it back.",
+  "cases": [
+    {
+      "name": "body_gestures_and_postures",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "lamp1",
+              "bench1"
+            ]
+          },
+          "b1": {
+            "kind": "eden:humanoid",
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "lamp1": {
+            "kind": "eden:lamp_post"
+          },
+          "bench1": {
+            "kind": "eden:bench"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "b1",
+            "form": "wave",
+            "args": {}
+          },
+          "receipt": "rbody0",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "wave_at",
+            "args": {
+              "toward": "lamp1"
+            }
+          },
+          "receipt": "rbody1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "bow",
+            "args": {}
+          },
+          "receipt": "rbody2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "bow_to",
+            "args": {
+              "toward": "lamp1"
+            }
+          },
+          "receipt": "rbody3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "clap",
+            "args": {}
+          },
+          "receipt": "rbody4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "cheer",
+            "args": {}
+          },
+          "receipt": "rbody5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "toast",
+            "args": {}
+          },
+          "receipt": "rbody6",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "shrug",
+            "args": {}
+          },
+          "receipt": "rbody7",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "nod",
+            "args": {}
+          },
+          "receipt": "rbody8",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "nod_at",
+            "args": {
+              "toward": "lamp1"
+            }
+          },
+          "receipt": "rbody9",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "shake_head",
+            "args": {}
+          },
+          "receipt": "rbody10",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "shake_head_at",
+            "args": {
+              "toward": "lamp1"
+            }
+          },
+          "receipt": "rbody11",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "stretch",
+            "args": {}
+          },
+          "receipt": "rbody12",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "jump",
+            "args": {}
+          },
+          "receipt": "rbody13",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "dance",
+            "args": {}
+          },
+          "receipt": "rbody14",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "slump",
+            "args": {}
+          },
+          "receipt": "rbody15",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "look_around",
+            "args": {}
+          },
+          "receipt": "rbody16",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "point",
+            "args": {
+              "toward": "lamp1"
+            }
+          },
+          "receipt": "rbody17",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "go_to",
+            "args": {
+              "place": "lamp1"
+            }
+          },
+          "receipt": "rbody18",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "b1",
+                "field": "posture",
+                "n": 28,
+                "to": "stand"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:arrived",
+                "node": "b1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "look_at",
+            "args": {
+              "target": "lamp1"
+            }
+          },
+          "receipt": "rbody19",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "touch",
+            "args": {
+              "target": "lamp1"
+            }
+          },
+          "receipt": "rbody20",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "wait_by",
+            "args": {
+              "place": "lamp1"
+            }
+          },
+          "receipt": "rbody21",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "b1",
+                "field": "posture",
+                "n": 28,
+                "to": "stand"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:waited_by",
+                "node": "b1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "jumping_jacks",
+            "args": {}
+          },
+          "receipt": "rbody22",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "yoga",
+            "args": {}
+          },
+          "receipt": "rbody23",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "push_ups",
+            "args": {}
+          },
+          "receipt": "rbody24",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "sit_ups",
+            "args": {}
+          },
+          "receipt": "rbody25",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "exercise",
+            "args": {}
+          },
+          "receipt": "rbody26",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "sing",
+            "args": {}
+          },
+          "receipt": "rbody27",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "play_music",
+            "args": {}
+          },
+          "receipt": "rbody28",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "dine",
+            "args": {}
+          },
+          "receipt": "rbody29",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "listen",
+            "args": {}
+          },
+          "receipt": "rbody30",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "tell_story",
+            "args": {}
+          },
+          "receipt": "rbody31",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "stargaze",
+            "args": {}
+          },
+          "receipt": "rbody32",
+          "expect": {
+            "verdict": "yes",
+            "changes": [],
+            "events": [],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "sit_down",
+            "args": {
+              "spot": "bench1"
+            }
+          },
+          "receipt": "rbody33",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "b1",
+                "field": "posture",
+                "n": 28,
+                "to": "sit"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:sat_on_spot",
+                "node": "b1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "stand",
+            "args": {}
+          },
+          "receipt": "rbody34",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "b1",
+                "field": "posture",
+                "n": 28,
+                "to": "stand"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:stood_up",
+                "node": "b1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "kneel",
+            "args": {
+              "spot": "bench1"
+            }
+          },
+          "receipt": "rbody35",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "b1",
+                "field": "posture",
+                "n": 28,
+                "to": "kneel"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:knelt_on_spot",
+                "node": "b1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "stand",
+            "args": {}
+          },
+          "receipt": "rbody36",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "b1",
+                "field": "posture",
+                "n": 28,
+                "to": "stand"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:stood_up",
+                "node": "b1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "lie_down",
+            "args": {
+              "spot": "bench1"
+            }
+          },
+          "receipt": "rbody37",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "b1",
+                "field": "posture",
+                "n": 28,
+                "to": "lie"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:lay_on_spot",
+                "node": "b1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "stand",
+            "args": {}
+          },
+          "receipt": "rbody38",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "b1",
+                "field": "posture",
+                "n": 28,
+                "to": "stand"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:stood_up",
+                "node": "b1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "lean_on",
+            "args": {
+              "support": "bench1"
+            }
+          },
+          "receipt": "rbody39",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "b1",
+                "field": "posture",
+                "n": 28,
+                "to": "lean"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:leaned_on_support",
+                "node": "b1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {
+            "this": "b1",
+            "form": "stand",
+            "args": {}
+          },
+          "receipt": "rbody40",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "b1",
+                "field": "posture",
+                "n": 28,
+                "to": "stand"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:stood_up",
+                "node": "b1",
+                "changes": [
+                  0
+                ]
+              }
+            ],
+            "timers": []
+          }
+        }
+      ],
+      "after": {
+        "b1": {
+          "kind": "eden:humanoid",
+          "hands": {
+            "left": null,
+            "right": null
+          },
+          "fields": {
+            "posture": "stand"
+          }
+        }
+      }
+    }
+  ]
+}

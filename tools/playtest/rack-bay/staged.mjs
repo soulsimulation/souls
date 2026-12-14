@@ -44,6 +44,7 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 import { setupMissing, signInByTicket } from '../../release/test-person.mjs';
 import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
 import { AT, CAMERA, buildAndTakeDown, findIds, runner, stageLive } from './rack-bay.mjs';
+import { sharedRun } from '../lib/served-run.mjs';
 
 export const TEMPLATE = 'mars-camp';
 export const LABELS = ['ada', 'bo', 'cy', 'di'];
@@ -105,7 +106,7 @@ export function testOwner(site, name = 'Ada') {
   const post = async (path, body = {}) => {
     const launcher = path.startsWith('/__sim/');
     const r = await fetch(new URL(path, site), { method: 'POST', headers: { 'content-type': 'application/json', ...(launcher ? { authorization: `Bearer dev:${name}` } : {}) },
-      body: JSON.stringify(launcher ? body : { ...body, test_person: name, name }) });
+      body: JSON.stringify(launcher ? body : { ...body, test_person: name, ...(path === '/v1/pair/approve' ? {} : { name }) }) });
     return { status: r.status, body: await r.json().catch(() => ({})) };
   };
   return { post, owned: async () => (await post('/v1/account/view-token')).body.owned, close: async () => {} };
@@ -153,6 +154,7 @@ export async function agentFolder(world, folder) {
       ok({ answer, lines });
     });
   });
+  sharedRun().home(home, () => run(['quit']));  // #8262: its client ends with the process, however it ends
   return { folder, home, cli: async (...words) => (await run(words)).answer, run };
 }
 

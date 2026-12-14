@@ -1,0 +1,19 @@
+# Tells when no watch run has succeeded for 15 minutes, and when one does again (#8104; v2/docs/runbook/alerts.md, "The
+# beat"). souls-watch-hear.timer starts it each minute, apart from the asking, so a stopped or failing
+# souls-watch-ask.timer is told too. It reads the time from the look on loopback. BEAT_SINK: `workflow` sends the message
+# through watch.yml, to the watcher's own channel; beat.sh install sets `discord-webhook`, with the file, where there is one.
+[Unit]
+Description=Souls watch: hear whether it ran (#8104)
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=souls-watch-hear
+LoadCredential=token:@@TOKEN_FILE@@
+Environment=BEAT_SINK=workflow
+ExecStart=/usr/bin/env node /usr/local/lib/souls/watch/watch/beat.mjs hear --last http://127.0.0.1:8091/ops/watch?last --state ${STATE_DIRECTORY}/beat.json --sink ${BEAT_SINK} --token-file %d/token --repo soulsimulation/soulsimulation
+TimeoutStartSec=55s
+MemoryMax=256M
+ProtectSystem=strict
+ProtectHome=yes

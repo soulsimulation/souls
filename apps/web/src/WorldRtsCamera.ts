@@ -418,6 +418,9 @@ export class WorldRtsCamera {
     this.adopt();this.look={yaw:0,pitch:0};this.lookBlend=null;
     this.flight={fromT:cut?target.clone():this.pivot.clone(),toT:target.clone(),fromP:cut?eye.clone():this.camera.position.clone(),toP:eye.clone(),t:0};this.markerAge=0;
   }
+  /** #8151: your camera to `point` from `cameraDistance`, at the same angle (God Mode's flights: a fresh build, a ticket's
+   *  Go there). Its own pivot moves with it, so the gaze ends on the point. */
+  takeAndFlyTo(point:THREE.Vector3,cameraDistance:number){this.o.takeOver();this.flyTo(point,cameraDistance);}
   flyTo(point: THREE.Vector3,cameraDistance?:number) {
     this.adopt();const offset = this.camera.position.clone().sub(this.pivot);this.look={yaw:0,pitch:0};this.lookBlend=null;
     const distance=cameraDistance!==undefined&&Number.isFinite(cameraDistance)?Math.max(6,cameraDistance):Math.min(16,Math.max(6,offset.length()));

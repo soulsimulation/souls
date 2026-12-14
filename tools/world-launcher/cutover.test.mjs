@@ -818,7 +818,11 @@ test('#6341: a new-engine world serves every file its release lists, and a newly
   const answers = async (name) => { const r = await get(`/${name}`); return [r.status, Buffer.from(await r.arrayBuffer())]; };
   for (const { name } of set.files) assert.deepEqual(await answers(name), [200, readFileSync(join(client, name))], name);
   for (const [name, type] of [['safety.md', /markdown/], ['soul.mjs', /javascript/], ['soul.mjs.sha256', /text\/plain/], ['replica_bg.wasm', /wasm/]]) assert.match((await get(`/${name}`)).headers.get('content-type'), type, name);
-  assert.deepEqual(await answers('llms.txt'), [200, readFileSync(join(client, 'instructions.md'))], 'the instructions at /llms.txt');
+  // #8156: /llms.txt is the launcher's page about the world, linking the instructions, never the instructions themselves
+  const llms = await get('/llms.txt'), page = await llms.text();
+  assert.equal(llms.status, 200); assert.match(llms.headers.get('content-type'), /markdown/);
+  assert.ok(page.startsWith('# ') && page.includes('/w/fresh/instructions.md') && page.includes('/w/fresh/creator.md') && page.includes('/w/fresh/ (in a browser, no sign-in)'), page);
+  assert.notEqual(page, readFileSync(join(client, 'instructions.md'), 'utf8'));
   // what the list does not name falls through to today's answers
   for (const path of ['/nowhere.md', '/soul-client.json', '/node_modules/x/package.json']) {
     const r = await get(path); assert.equal(r.status, 404, path); assert.equal((await r.json()).code, 'world.new-engine', path);

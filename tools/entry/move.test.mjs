@@ -169,3 +169,21 @@ test('#6486: a drawing names a move and a pose the page has, or keys in order; a
   assert.match(refused({keys: [{at_permille: 0, hands: [null, hand]}, {at_permille: 9, hands: [hand, hand]}]}, 'clap', moves.clap), /every key or in none/);
   assert.match(refused({keys: [{at_permille: 0, hands: [null, [0.06, 0, 0]]}]}, 'clap', moves.clap), /whole millimetres/);
 });
+
+test('#8128: a drawing may name a clip the rig carries, by name; an unknown clip is refused by its name', async () => {
+  const {validateDraw} = await import('./move.mjs');
+  const {rigClips} = await import('./draws.mjs');
+  const clips = rigClips();
+  assert.ok(clips.has('Farm_Watering') && clips.has('Interact'), 'the kit lists its rigs\' clips');
+  const refused = (d, name = 'pour', move = moves.pour) => validateDraw(d, name, move, new Set(), new Set(), clips).map(e => `${e.path}: ${e.reason}`).join('; ');
+  assert.equal(refused({clip: 'Farm_Watering', mode: 'loop', body: 'stand'}), '');
+  assert.equal(refused({clip: 'Sitting_Talking_Loop', mode: 'once', fit_us: 2_000_000, body: 'seat'}), '', 'a clip may be drawn on a seat, once, fitted');
+  assert.match(refused({clip: 'Moonwalk_Loop', mode: 'loop', body: 'stand'}), /clip: "Moonwalk_Loop" is not a clip the rig carries/);
+  assert.match(refused({clip: 'Farm_Watering', mode: 'twice', body: 'stand'}), /mode: loop or once/);
+  assert.match(refused({clip: 'Farm_Watering', mode: 'loop', body: 'lie'}), /body: stand or seat/);
+  assert.match(refused({clip: 'Farm_Watering', mode: 'loop', fit_us: 9, body: 'stand'}), /only a clip played once is fitted/);
+  assert.match(refused({clip: 'Farm_Watering', mode: 'once', fit_us: 1.5, body: 'stand'}), /fit_us: a whole number/);
+  assert.match(refused({clip: 'Farm_Watering', mode: 'loop', body: 'stand', loop: true}), /no pose flags/);
+  assert.match(refused({clip: 'Farm_Watering', pose: 'wave', mode: 'loop', body: 'stand'}), /exactly one/);
+  assert.match(refused({pose: 'wave', mode: 'loop'}, 'wave', moves.wave), /mode: only a drawing that names a clip/);
+});

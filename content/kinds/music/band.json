@@ -88,7 +88,11 @@
   },
   "roles": {
     "leader": {
-      "need": "replaceable", "leads": ["player", "listener"],
+      "need": "replaceable",
+      "leads": [
+        "player",
+        "listener"
+      ],
       "places": {
         "in": "this",
         "slots": [
@@ -99,6 +103,14 @@
     "player": {
       "need": "optional",
       "open": true,
+      "part": {
+        "act": "play_music",
+        "while": {
+          "field": "playing",
+          "is": true
+        },
+        "on_beat": true
+      },
       "places": {
         "in": "here",
         "within_mm": 12000

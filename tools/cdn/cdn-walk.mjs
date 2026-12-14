@@ -5,13 +5,16 @@
 //   - a GLB/texture the shipped manifest maps is answered by the origin (status 200) instead of cdn.soul.game,
 //   - a cdn.soul.game (--cdn) request is not 200, an assets/br/ object did not arrive Content-Encoding br (CDN3),
 //     or a page loaded listed assets but none from cdn.soul.game,
-//   - the page's asset worker delivered GLBs but none from the CDN (window.__assetWorker.cdn === 0),
+//   - the page's asset worker delivered site models but none from the CDN (window.__assetWorker, less the world's own
+//     uploads: cdn-walk-page.mjs),
 //   - CDN4: a god upload (/worlds/w/<slug>/assets/<sha>.glb, not in the manifest) came from the origin with no request to
 //     the pull-through Worker (cdn.soul.game/w/<slug>/assets/<sha>.glb) for that sha first. Worker requests are counted
 //     per page as cdnUploads, split by the Worker's x-eden-cdn answer (miss = pulled from origin, hit = R2, edge = cache).
 //   - CACHE (2026-10-22): any same-origin immutable response (hashed bundle/part, or release-stable /modular, /mars-assets,
 //     /world-assets, wasm, fonts) without a long-lived public Cache-Control, or one Cloudflare answers DYNAMIC/BYPASS
 //     (rule and classes: origin-cache.mjs). A first-request MISS after a release passes. Counted per page as originImmutable.
+// A world's uploads on today's engine (/w/<slug>/v2/uploads/<hash>) come from the origin by design: counted as v2Uploads.
+// The last lines name every problem of every failed page ("PROBLEM <page> <device>: ..."), which ship.sh prints.
 // Read-only public page loads; no credentials.
 //   node tools/cdn/cdn-walk.mjs <outDir> <url>... [--manifest apps/web/src/cdn-manifest.json] [--wait 25000] [--devices desktop1,phone2] [--cdn https://cdn.soul.game]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { findPlaywright } from '../god-skill/lib/look.mjs';
 import { chromeLease } from '../god-skill/lib/chrome-lease.mjs';
 import { manifestAsset, readCdnManifest } from '../../apps/web/src/cdn-assets.ts';
+import { judgePage, uploadOf, v2UploadOf } from './cdn-walk-page.mjs';
 import { originCacheClass, originCacheProblem } from './origin-cache.mjs';
 import { recordWorldSockets } from '../world-launcher/deploy/socket-observer.mjs';
 
@@ -53,11 +57,12 @@ try {
     });
     page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
     page.on('response', (r) => {   // includes the dedicated asset worker's fetches
-      const u = new URL(r.url()); if (!ASSET.test(u.pathname)) return;
+      const u = new URL(r.url()), at = { host: u.host, pathname: u.pathname, cdnHost: CDN_HOST, siteHost: site }, v2 = !!v2UploadOf(at);
+      if (!v2 && !ASSET.test(u.pathname)) return;
       const cdn = u.host === CDN_HOST;
       const listed = cdn || !!manifestAsset(manifest, r.url(), page.url() || url), h = r.headers();
-      const upload = cdn ? /^\/w\/[a-z][a-z0-9-]{0,31}\/assets\/([0-9a-f]{64})\./.exec(u.pathname)?.[1] : !listed ? /^(?:\/worlds)?\/w\/[a-z][a-z0-9-]{0,31}\/assets\/([0-9a-f]{64})\.glb$/.exec(u.pathname)?.[1] : undefined;
-      reqs.push({ host: u.host, path: u.pathname + u.search, status: r.status(), encoding: h['content-encoding'] ?? null, listed, ...(upload ? { upload, worker: h['x-eden-cdn'] ?? null } : {}) });
+      const upload = uploadOf({ ...at, listed });
+      reqs.push({ host: u.host, path: u.pathname + u.search, status: r.status(), encoding: h['content-encoding'] ?? null, listed, ...(v2 ? { upload, v2 } : upload ? { upload, worker: h['x-eden-cdn'] ?? null } : {}) });
     });
     const navigationStatus = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 }).then(r => r?.status() ?? null).catch((e) => { errors.push('goto ' + e.message.slice(0, 120)); return null; });
     await page.waitForTimeout(WAIT);
@@ -65,26 +70,14 @@ try {
     const sockets = await page.evaluate(() => globalThis.__z1ws ?? []).catch(() => []);
     const tag = `${new URL(url).pathname.replace(/\W+/g, '-')}${dev}`;
     await page.screenshot({ path: `${out}/${tag}.png` }).catch(() => {});
-    const cdn = reqs.filter((r) => r.host === CDN_HOST);
-    const originListed = reqs.filter((r) => r.host !== CDN_HOST && r.listed && r.status === 200).map((r) => r.path);
-    const cdnUploads = cdn.filter((r) => r.upload), originUploads = reqs.filter((r) => r.host !== CDN_HOST && r.upload && r.status === 200);
-    const tried = new Set(cdnUploads.map((r) => r.upload));
-    const problems = [
-      ...originListed.map((p) => `origin served a CDN-listed asset: ${p}`),
-      ...cdn.filter((r) => r.status !== 200).map((r) => `CDN ${r.status}: ${r.path}`),
-      // CDN3: a precompressed object reaches Chrome (br over HTTPS) as its stored q11 bytes, never re-encoded.
-      ...cdn.filter((r) => r.status === 200 && r.path.startsWith('/assets/br/') && r.encoding !== 'br').map((r) => `CDN br object arrived ${r.encoding ?? 'identity'}: ${r.path}`),
-      ...(reqs.some((r) => r.listed) && !cdn.length ? [`listed assets loaded, none from ${CDN_HOST}`] : []),
-      ...(worker && worker.delivered > 0 && !worker.cdn && reqs.some((r) => r.listed && /\.glb$/.test(r.path)) ? [`asset worker delivered ${worker.delivered} GLBs, 0 from the CDN`] : []),
-      ...originUploads.filter((r) => !tried.has(r.upload)).map((r) => `god upload from the origin without a CDN attempt: ${r.path}`),
-      ...[...new Set(originCache.filter((r) => r.problem).map((r) => r.problem))],
-    ];
+    const { cdn, cdnUploads, originUploads, v2Uploads, originListed, problems } = judgePage({ reqs, worker, originCache, cdnHost: CDN_HOST });
     const row = { url, dev, sockets, navigationStatus, finalUrl: page.url(), total: reqs.length, cdn: cdn.length, cdnBr: cdn.filter((r) => r.encoding === 'br' && r.path.startsWith('/assets/br/')).length,
-      cdnUploads: cdnUploads.length, cdnUploadStates: Object.fromEntries(['miss', 'hit', 'edge'].map((k) => [k, cdnUploads.filter((r) => r.worker === k).length])), originUploads: originUploads.length, originImmutable: originCache.length, originCache, originCacheCf: Object.fromEntries([...new Set(originCache.map((r) => r.cf ?? '-'))].map((k) => [k, originCache.filter((r) => (r.cf ?? '-') === k).length])), originListed, worker, problems, errors, pass: problems.length === 0, reqs };
+      cdnUploads: cdnUploads.length, cdnUploadStates: Object.fromEntries(['miss', 'hit', 'edge'].map((k) => [k, cdnUploads.filter((r) => r.worker === k).length])), originUploads: originUploads.length, v2Uploads: v2Uploads.length, originImmutable: originCache.length, originCache, originCacheCf: Object.fromEntries([...new Set(originCache.map((r) => r.cf ?? '-'))].map((k) => [k, originCache.filter((r) => (r.cf ?? '-') === k).length])), originListed, worker, problems, errors, pass: problems.length === 0, reqs };
     rows.push(row); console.log(JSON.stringify({ ...row, reqs: undefined, originCache: undefined, sockets: undefined, originListed: originListed.slice(0, 5) }));
     await ctx.close();
   }
 } finally { await browser?.close(); release(); writeFileSync(`${out}/cdn-walk.json`, JSON.stringify(rows, null, 1)); }
 const failed = rows.filter((r) => !r.pass);
+for (const r of failed) for (const p of r.problems) console.log(`PROBLEM ${new URL(r.url).pathname} ${r.dev}: ${p}`);
 console.log(JSON.stringify({ result: failed.length ? 'FAIL' : 'PASS', pages: rows.length, failed: failed.length, out: `${out}/cdn-walk.json` }));
 if (failed.length) process.exitCode = 1;

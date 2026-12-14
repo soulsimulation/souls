@@ -24,6 +24,10 @@
 # The scheduled run posts one daily message at its first run on or after 07:00 UTC (#6527): its log says `"daily":1`.
 # A run more than 30 min after the last one says so first (one message, and `"silent_min"` in its log): the schedule is
 # GitHub's, and GitHub drops scheduled runs when it is busy.
+# GitHub keeps that schedule about twice a day, so a timer on the world machine asks for a run every five minutes (#8104,
+# v2/tools/ops/watch/beat.mjs, the runbook's "The beat"). Each good run ends by having the look write down the time, which
+# that machine and any other can read (`GET /ops/watch?last`). When there is none for 15 minutes the machine asks for a run
+# in mode `silent`, and in mode `back` when they return (`since`: the last good run): each sends that one message, nothing else.
 # `facts`, `restarts` and `daily` send nothing and change nothing; a world is named by its slug only when the public world list
 # has it, any other is `unlisted-<n>`.
 #
@@ -34,6 +38,18 @@
 # `canary: not configured` and ends green. WATCH_TOKEN, when set, lets it say the world was asleep. Its
 # lines (`canary.jsonl`, eight days, nothing secret) carry between runs in the Actions cache (`canary-state-*`); the
 # job summary has the day's numbers. The Souls folder is never cached or uploaded.
+#
+# The hourly check (#8113, v2/tools/ops/watch/door.mjs): what a new person does first. The test person signs in by a
+# one-time ticket (as first-day.yml), a new Soul's pairing request is made and withdrawn (no Soul is made), and each
+# listed world is read (its bootstrap, its stream's pointer, its gateway's answer to the view token; nothing acts). A
+# scheduled watch run keeps the time of the last ask in its state and, once 58 min have passed, asks for one run in
+# mode `door`: its own run (concurrency `watch-door`), so it never makes a watch run slow, red or late. While a run of
+# release.yml or first-day.yml is in progress (they hold the test person, group `test-person`) the sign-in and pairing
+# are skipped for that hour and its line says so. Two failed checks in a row send one message, the first good one after
+# them one more, as the canary. Secrets: CLERK_SECRET_KEY and SIM_FIRST_DAY_USER, in the `production` environment as for
+# first-day.yml; without them the job prints `door: not configured` and ends green. Its lines (`door.jsonl`, eight days,
+# public) carry in the Actions cache (`door-state-*`); the job summary has the day's table.
+#   gh workflow run watch.yml --ref main -f mode=door                       one hourly check now
 name: watch
 on:
   schedule:
@@ -41,23 +57,26 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: watch (as scheduled), test (one test message), facts (the look's numbers), restarts (since a time), daily (the day's table)
+        description: watch (as scheduled), test (one test message), facts (the look's numbers), restarts (since a time), daily (the day's table), silent and back (the machine's timer tells that no run succeeded since a time, and that one did again), door (the hourly check of sign-in, pairing and the listed worlds, #8113)
         type: choice
-        options: [watch, test, facts, restarts, daily]
+        options: [watch, test, facts, restarts, daily, silent, back, door]
         default: watch
       since:
-        description: For restarts, an ISO time (2026-12-01T00:00:00Z)
+        description: For restarts, silent and back, an ISO time (2026-12-01T00:00:00Z)
         type: string
         default: ''
 permissions:
   contents: read
   actions: write
   issues: write
+# `silent` and `back` have their own line: a newer waiting run replaces an older one, and these are said once. The hourly
+# check (`door`) has its own, so it never holds up a watch run.
 concurrency:
-  group: watch
+  group: ${{ contains(fromJSON('["silent","back"]'), inputs.mode) && 'watch-beat' || inputs.mode == 'door' && 'watch-door' || 'watch' }}
   cancel-in-progress: false
 jobs:
   watch:
+    if: (inputs.mode || 'watch') != 'door'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # For the deploy key that reads the look's token from the host (look-token.sh); nothing else here uses it.
@@ -76,7 +95,7 @@ jobs:
             tools/lib
       # WATCH_TOKEN reaches the later steps only through $GITHUB_ENV, masked; no step below names it.
       - name: The look's token
-        if: env.MODE != 'test'
+        if: env.MODE != 'test' && env.MODE != 'silent' && env.MODE != 'back'
         env:
           WATCH_TOKEN: ${{ secrets.WATCH_TOKEN }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -91,7 +110,7 @@ jobs:
         run: |
           if [ -n "$WATCH_DISCORD_WEBHOOK" ]; then sink=discord-webhook; else sink=github-issue; fi
           echo "sink=$sink" >> "$GITHUB_OUTPUT"
-          if [ "$MODE" != test ] && [ -z "${WATCH_TOKEN:-}" ]; then
+          if [[ "$MODE" != @(test|silent|back) ]] && [ -z "${WATCH_TOKEN:-}" ]; then
             echo "watcher: not configured"
             echo "watcher: not configured (no look token: neither the repository secret WATCH_TOKEN nor the host's watch env file)" >> "$GITHUB_STEP_SUMMARY"
             echo "ok=false" >> "$GITHUB_OUTPUT"
@@ -120,12 +139,31 @@ jobs:
         run: |
           if [ -s "$RUNNER_TEMP/state.json" ]; then echo "state: restored"; else echo "state: none (a first run: it tells what is in trouble now and learns the counters)"; fi
           node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --state "$RUNNER_TEMP/state.json" --sink "$SINK" --world-list "$WORLD_LIST"
+      # #8113: once 58 min have passed since the last ask (the state keeps its time), one run in mode `door`. Bounded and
+      # apart: it never fails or slows this run, and an ask that fails is made again by the next run.
+      - name: Ask for the hourly check when it is due
+        if: steps.watch.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
+        run: |
+          if [ "$(node v2/tools/ops/watch/door.mjs due --state "$RUNNER_TEMP/state.json")" = due ]; then
+            gh workflow run watch.yml --ref "$REF" -f mode=door && node v2/tools/ops/watch/door.mjs asked --state "$RUNNER_TEMP/state.json"
+          else
+            echo "the hourly check: not due"
+          fi
       - name: Save the state
         if: steps.watch.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/state.json
           key: watch-state-${{ github.run_id }}
+      - name: Record the success
+        if: steps.watch.outcome == 'success'
+        run: node v2/tools/ops/watch/beat.mjs record --instances "$INSTANCES"
       - name: Delete the older states
         if: steps.watch.outcome == 'success'
         env:
@@ -143,6 +181,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SINK: ${{ steps.cfg.outputs.sink }}
         run: node v2/tools/ops/watch/watch.mjs --test --sink "$SINK"
+      - name: The beat's message
+        if: steps.cfg.outputs.ok == 'true' && (env.MODE == 'silent' || env.MODE == 'back')
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          SINK: ${{ steps.cfg.outputs.sink }}
+          SINCE: ${{ inputs.since }}
+        run: node v2/tools/ops/watch/beat.mjs tell --mode "$MODE" --since "$SINCE" --sink "$SINK"
       - name: Facts
         if: steps.cfg.outputs.ok == 'true' && env.MODE == 'facts'
         shell: bash # -o pipefail: the table is in the log too, and a failed look still fails the step
@@ -226,5 +272,84 @@ jobs:
           KEEP: canary-state-${{ github.run_id }}
         run: |
           gh cache list --key canary-state- --limit 100 --json key --jq '.[].key' | while read -r key; do
+            [ "$key" = "$KEEP" ] || gh cache delete "$key"
+          done
+  # The hourly check (#8113): its own run, asked for by a watch run once an hour (above). In the `production` environment
+  # for the test person's ticket, as first-day.yml; the key reaches only the check's step and is never printed.
+  door:
+    if: inputs.mode == 'door'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: production
+    env:
+      SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+      NODE_OPTIONS: --dns-result-order=ipv4first
+    steps:
+      - name: Configured
+        id: cfg
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+          WATCH_DISCORD_WEBHOOK: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+        run: |
+          if [ -n "$WATCH_DISCORD_WEBHOOK" ]; then echo "sink=discord-webhook" >> "$GITHUB_OUTPUT"; else echo "sink=github-issue" >> "$GITHUB_OUTPUT"; fi
+          if [ -z "$CLERK_SECRET_KEY" ] || [ -z "$SIM_FIRST_DAY_USER" ]; then
+            echo "door: not configured"
+            echo "door: not configured (CLERK_SECRET_KEY and SIM_FIRST_DAY_USER, the production environment's, as for first-day.yml)" >> "$GITHUB_STEP_SUMMARY"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.cfg.outputs.ok == 'true'
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.cfg.outputs.ok == 'true'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.cfg.outputs.ok == 'true'
+        with:
+          node-version: 22
+      - name: Playwright's Chromium
+        if: steps.cfg.outputs.ok == 'true'
+        run: |
+          pnpm install --frozen-lockfile --filter @souls/web
+          # an install that fails fails this run, and is never taken for a sign-in that failed
+          pnpm --filter @souls/web exec playwright install --with-deps chromium > "$RUNNER_TEMP/playwright.log" 2>&1 || { tail -20 "$RUNNER_TEMP/playwright.log"; exit 1; }
+      - name: Restore the lines
+        if: steps.cfg.outputs.ok == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/door
+          key: door-state-${{ github.run_id }}
+          restore-keys: door-state-
+      - name: The hourly check
+        id: door
+        if: steps.cfg.outputs.ok == 'true'
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.WATCH_DISCORD_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          SINK: ${{ steps.cfg.outputs.sink }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/door"
+          node v2/tools/ops/watch/door.mjs run --site "$SIM_ORIGIN" --state "$RUNNER_TEMP/door/state.json" --out "$RUNNER_TEMP/door/door.jsonl" \
+            --sink "$SINK" --repo "$GITHUB_REPOSITORY"
+          node v2/tools/ops/watch/door.mjs --day "$(date -u +%F)" --out "$RUNNER_TEMP/door/door.jsonl" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save the lines
+        if: steps.door.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/door
+          key: door-state-${{ github.run_id }}
+      - name: Delete the older lines
+        if: steps.door.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEEP: door-state-${{ github.run_id }}
+        run: |
+          gh cache list --key door-state- --limit 100 --json key --jq '.[].key' | while read -r key; do
             [ "$key" = "$KEEP" ] || gh cache delete "$key"
           done

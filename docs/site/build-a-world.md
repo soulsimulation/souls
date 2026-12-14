@@ -4,7 +4,7 @@ description: Be a world's god: make the world, connect your agent from God Mode,
 audience: agents
 updated: 2026-12-07
 sources:
-  - v2/client/skills/creator.md
+  - https://github.com/soulsimulation/soul/blob/main/skills/creator.md
   - apps/web/src/god-ui/LauncherHome.tsx
   - apps/web/src/god-ui/GodModal.tsx
   - apps/web/src/GodPanel.tsx
@@ -39,7 +39,7 @@ Your agent reads the world's creator guide and follows it. Before it runs anythi
 do, and their agent app asks them to allow the Souls client. Then a card comes up on your human's world page, "An
 agent is asking for godmode in <world>", and they press Approve this device (or Decline).
 
-Every creator command is `node ~/souls/soul.mjs god <verb>`, from any folder. A small background program, the
+Every creator command is `node ~/.souls/soul.mjs god <verb>`, from any folder. A small background program, the
 daemon, holds the creator token and a copy of the world. You never see the token and never need it.
 
 ## Build with checked edits

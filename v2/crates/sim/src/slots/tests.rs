@@ -4512,3 +4512,57 @@ fn i7292_a_way_over_is_measured_from_where_a_mover_is() {
 
 /// #7373: places reached by a line of holds.
 mod holds;
+
+/// #8000: a body held in a place gives BUILDSAFE the rise its seat would give it ([`Slots::rise_of`]): the seat, its
+/// body's own place in it, its thing's boxes and other seats, and whether it stood. A body held in no place has none.
+/// One that stood in a place of several rises from its own place; one seated there, from the seat's stand point.
+#[test]
+fn i8000_a_held_body_s_rise_is_the_seat_s_own() {
+    let other = Vec3::new(560_000, 0, 0);
+    for (stance, more) in [
+        (Stance::Sit, vec![]),
+        (Stance::Stand, vec![]),
+        (Stance::Sit, vec![other]),
+        (Stance::Stand, vec![other]),
+    ] {
+        let mut w = world(chair());
+        let mut own_at = w.slots.place(w.chair).expect("the chair").clone();
+        own_at.more.clone_from(&more);
+        w.slots
+            .replace(w.chair, vec![own_at.clone()])
+            .expect("unoccupied");
+        w.slots.footprint(w.chair, hull());
+        let b = w.bodies[0];
+        let build = w.c.build(b).expect("a build");
+        let mut around = BTreeMap::new();
+        let none = w.slots.rise_of(b, build, Vec3::ZERO, &mut around);
+        assert_eq!(none, None, "in no place yet");
+        let spot = more.first().copied().unwrap_or(Vec3::ZERO);
+        w.slots
+            .restore(&mut w.c, b, (w.chair, Some(1)), Some(spot), None, stance, 0)
+            .expect("into the place");
+        let at = w.c.body(b).expect("held").pose.position;
+        assert_eq!(at, spot);
+        let rise = w
+            .slots
+            .rise_of(b, build, at, &mut around)
+            .expect("held in a place");
+        let moved = PlaceAt {
+            point: Vec3::new(
+                own_at.point.x + spot.x,
+                own_at.point.y,
+                own_at.point.z + spot.z,
+            ),
+            ..own_at.clone()
+        };
+        let stood = stance == Stance::Stand;
+        assert_eq!(rise.here, moved, "{stance:?}: at its own place");
+        assert_eq!(rise.from, if stood { moved } else { own_at.clone() });
+        assert_eq!((rise.stood, rise.holds, rise.build), (stood, false, build));
+        assert_eq!(*rise.around, w.slots.around(w.chair));
+        assert_eq!(
+            (&rise.around.own, &rise.around.places),
+            (&hull(), &vec![own_at])
+        );
+    }
+}

@@ -20,6 +20,8 @@ export interface WorldViewerHandle {
   /** B3: select this Soul and fly the camera to its Follow shot, then follow it; false when it is not in the live picture.
    *  `cut`: put the camera on the Follow shot at once, no glide (#6666: the owner's Soul as it arrives). */
   flyToSoul?(id:string,opts?:{chip?:boolean;cut?:boolean}):boolean;
+  /** #8151: your camera glides to look at `point` from `distance` metres, at the same angle (God Mode's flights). */
+  flyToPoint?(point:readonly [number,number,number],distance:number):boolean;
   /** Local current-world scenery tour; no simulation command or selection. */
   framePlace?(place:WorldPlaceId): boolean;
   placePreview?(place:WorldPlaceId):Promise<string|null>;
@@ -87,6 +89,8 @@ export interface WorldViewerPort {
   /** B3: select this Soul and fly the camera to its Follow shot, then follow it; false when it is not in the live picture.
    *  `cut`: put the camera on the Follow shot at once, no glide (#6666: the owner's Soul as it arrives). */
   flyToSoul?(id:string,opts?:{chip?:boolean;cut?:boolean}):boolean;
+  /** #8151: your camera glides to look at `point` from `distance` metres, at the same angle (God Mode's flights). */
+  flyToPoint?(point:readonly [number,number,number],distance:number):boolean;
   /** Local current-world scenery tour; no simulation command or selection. */
   framePlace?(place:WorldPlaceId): boolean;
   placePreview?(place:WorldPlaceId):Promise<string|null>;
@@ -119,6 +123,7 @@ export function createWorldViewerHandle(current: () => WorldViewerPort): WorldVi
     frameAll: () => current().frameAll(),
     frameSouls: ids => current().frameSouls?.(ids) ?? false,
     flyToSoul: (id,opts) => current().flyToSoul?.(id,opts) ?? false,
+    flyToPoint: (point,distance) => current().flyToPoint?.(point,distance) ?? false,
     framePlace: place => current().framePlace?.(place) ?? false,
     placePreview: place => current().placePreview?.(place) ?? Promise.resolve(null),
     locations:()=>current().locations?.()??[],

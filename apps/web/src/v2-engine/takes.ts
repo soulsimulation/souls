@@ -7,7 +7,7 @@
 // body is sampled at every tick between its own samples (never past its newest, as the v2 page draws it: no
 // extrapolation), faces the way it moves (the old take's yaw: atan2(dz, dx)), and walks while it moves.
 
-import { heldAt, heldEntriesAt, postureOf, type Held, type Seat } from './take-bodies.ts';
+import { gameKitOf, heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
@@ -60,7 +60,7 @@ export type Body = {
   /** Last begun consume observations; independent of activities and contact owners. */
   consumes?: readonly ConsumeMove[];
   /** Its gesture moves (take-gestures.ts), in start order. */
-  gestures?: Gesture[];
+  gestures?: BeatGesture[];
   /** P5d: its sits, lies and rises as the world records them (take-gestures.ts `SeatMove`), in start order. */
   seatMoves?: readonly SeatMove[];
   /** #7453: its climbs along lines of holds, as the world records them (take-holds.ts), in start order. */
@@ -464,7 +464,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
-    let juggleKey: string | undefined;
+    let juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
@@ -495,7 +495,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // P5d D2: seated, the drawing still eases into the seat's facing
       const drawn = standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary);
       // #6491: the partner is the world's: the body its move is aimed at (in pairs, the activity node's partner),
-      // never a guess from ids. Dancers on one beat start together, so they stay in step without one.
+      // never a guess from ids. Dancers on one beat need none to stay in step: each is drawn on the world's beat (`onBeat`).
       const nextPartner = g && !g.hold && other ? other.entity : null;
       if (k < ticks && nextPartner !== (partner ?? null)) { changes.push([k, b.entity, 'partner', nextPartner]); partner = nextPartner; }
       const press = pressAt(b.gestures, t), nextPress = JSON.stringify(press);
@@ -505,6 +505,9 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #6028: a one-hand gesture is drawn on the arm its record names; a take whose records name none never names it.
       const hand = gestureHandAt(b.gestures, t);
       if (k < ticks && hand !== (gestureHand ?? null)) { changes.push([k, b.entity, 'gestureHand', hand]); gestureHand = hand; }
+      // #8127: as a member of an activity, the move is drawn on the world's beat and not the body's own phase.
+      const beat = walking ? null : onBeatAt(b.gestures, t);
+      if (k < ticks && beat !== (onBeat ?? null)) { changes.push([k, b.entity, 'onBeat', beat]); onBeat = beat; }
       // #7453: on a line of holds the page draws each hand and foot where the world's record says (hold-line-pose.ts), and
       // no seat clip plays over the climb
       const holdLine = holdLineAt(b.holdClimbs, t), nextLine = holdLine ? JSON.stringify(holdLine) : null;
@@ -556,6 +559,11 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k < ticks && nextOn !== (on ?? null)) { changes.push([k, b.entity, 'on', nextOn]); on = nextOn; }
       const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? 'idle';
       if (nextActivity !== activity && k < ticks) { changes.push([k, b.entity, 'activity', nextActivity]); activity = nextActivity; }
+      // #8134: playing music, the instrument is the one it sits at, or the one in its hand (the music pose draws it);
+      // #8132: playing a card at a card table, a fan of cards (a listed stand-in, take-bodies.ts gameKitOf)
+      const nextInstrument = nextActivity === 'play-music' ? instrumentOf(seat?.of) ?? instrumentOf(prop ?? undefined)
+        : nextActivity === 'play-game' ? gameKitOf(seat?.of) : null;
+      if (k < ticks && nextInstrument !== (instrument ?? null) && (nextInstrument !== null || instrument !== undefined)) { changes.push([k, b.entity, 'instrument', nextInstrument]); instrument = nextInstrument; }
       const q = walking ? Math.round(m.speed * SPEED_Q) : null;
       if (k < ticks && (q === null ? speedQ !== null : speedQ === null || Math.abs(q - speedQ) > 2)) { changes.push([k, b.entity, 'speed', q]); speedQ = q; }
     }
@@ -648,6 +656,30 @@ export function gestureSpanRec(gestures: readonly Gesture[] | undefined, t: numb
   let g: Gesture | undefined;
   for (const x of gestures ?? []) if (x.start <= t && x.activity && !x.hold && ONE_OFF.has(x.activity)) g = x;
   return g && t < g.end + GESTURE_SPAN_TAIL ? { activity: g.activity!, start: g.start, end: g.end } : null;
+}
+
+/** #8127: a gesture the world starts on its own beat, because the body does it as a member of an activity (`onBeat`);
+ *  `recorded`: the end its record gave, before it was held to the beat (`heldToBeat`). */
+export type BeatGesture = Gesture & { onBeat?: true; recorded?: number };
+/** #8127: the world's beat in world µs: 120 a minute from world time 0 (`Tempo::per_minute(0, 0, 120)`, replica). The
+ *  stream names no tempo; a member's move starts only on a tick that crossed a whole beat (worldd `answers.rs`). */
+export const BEAT_US = 500_000;
+/** #8127: a member's move held to the next whole beat after its record's end, the soonest the world can start it again:
+ *  so a member between two repeats (jumping jacks: 4.2 s a set, one every 4.5 s) goes on in step with the others instead
+ *  of dropping to rest for the rest of the beat. The record's own end is kept: a run that ends before it (the body
+ *  left) cuts the move there, as for any other. */
+export function heldToBeat(g: Gesture): BeatGesture {
+  return { ...g, onBeat: true, recorded: g.end, end: Math.ceil(g.end / BEAT_US) * BEAT_US };
+}
+/** #8127: how long past its end a member's move is still said to be on the beat, µs: past the crossfade out of it, and
+ *  the beat at most until the world repeats it. */
+const ON_BEAT_TAIL = 1_000_000;
+/** #8127: the activity of the newest move begun by t, when the body does it on the world's beat as a member of an
+ *  activity (bridge.ts marks it), until ON_BEAT_TAIL after its end; else null. Pure. */
+export function onBeatAt(gestures: readonly BeatGesture[] | undefined, t: number): string | null {
+  let g: BeatGesture | undefined;
+  for (const x of gestures ?? []) if (x.start <= t && x.activity) g = x;
+  return g?.onBeat && t < g.end + ON_BEAT_TAIL ? g.activity : null;
 }
 
 /** #5979, #7796, #7821: 1 when the newest sample at or before t holds the body at a slot's point (a seat's, a bed's, a

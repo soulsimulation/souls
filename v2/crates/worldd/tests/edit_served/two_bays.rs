@@ -254,7 +254,7 @@ fn part_of_entry(all: &[replica::effects::Part], entry: u64) -> usize {
 }
 
 /// The served world, its six Souls each on its own connection, its creator's connection and the row.
-struct Row {
+pub(super) struct Row {
     w: Seeded,
     s: Served,
     hands: Vec<Hand>,
@@ -705,7 +705,7 @@ impl Row {
                 &format!("{place} carried to where it is fed from"),
             );
             self.put_ok(2, c, &place);
-            self.fed_over(c, &place);
+            Self::fed_over(&self.w, c, &place);
             assert_eq!(
                 joints_at(&self.w, joist),
                 2,
@@ -718,9 +718,9 @@ impl Row {
 
     /// Crew `c`'s set-in was a feed (FOR-FABLE 6): its node's samples reach the place's height while still more than
     /// 0.5 m from where it ends on the plan, then slide level to it.
-    fn fed_over(&self, c: Id, place: &str) {
+    pub(super) fn fed_over(w: &Seeded, c: Id, place: &str) {
         use replica::effects::{Body, Change};
-        let samples: Vec<Vec3> = logged(&self.w)
+        let samples: Vec<Vec3> = logged(w)
             .iter()
             .flat_map(|p| p.effects.iter())
             .filter_map(|e| match &e.body {
@@ -1366,8 +1366,8 @@ fn a_deck_beam_is_raised_by_two_and_held_once_their_hands_are_there() {
 
 /// #7757: a leave while the deck beam's crew's hands are still sliding on to the standing hold ends that slide: the
 /// leave's own contacts stand, never overwritten by the slide's (no more said in its phase), and no later contacts name
-/// #7757: a holder leaving while the crew's hands slide on to their hold. A leave is refused while the part turns
-/// (`raise.under-way`) and taken once it stands, inside the slide: the leaver's contacts go and the one left slides on
+/// #7757: a holder leaving while the crew's hands slide on to their hold. A leave asked while the part turns is kept
+/// (the fifth order) and taken once it stands, inside the slide: the leaver's contacts go and the one left slides on
 /// to its hold; with every holder gone the slide ends and nothing is held. No contact said after names a leaver.
 #[test]
 fn a_leave_while_the_hands_settle_ends_the_slide() {
@@ -1378,24 +1378,13 @@ fn a_leave_while_the_hands_settle_ends_the_slide() {
             "deck-beam-leave"
         });
         run_until(&r, crew, |h| h.phase == RAISE, "the raise never began");
-        // Ask to leave each tick until the part stands: the first leave taken lands inside the 1 s slide.
-        let t0 = world_tick(&r.w);
-        let before = loop {
-            let before = logged(&r.w).len();
-            let got = r.hands[1].act("activity:leave", crew, BTreeMap::new());
-            if got.kind == 1 {
-                break before;
-            }
-            assert_eq!(
-                got.reason, "raise.under-way",
-                "a leave mid-raise waits: {got:?}"
-            );
-            assert!(
-                world_since(&r.w, t0) < Duration::from_secs(60),
-                "the part never stood"
-            );
-            pass(&r.w, Duration::from_millis(50));
-        };
+        // Asked mid-raise, the leave is kept and taken once the part stands: it lands inside the 1 s slide.
+        let before = logged(&r.w).len();
+        let got = r.hands[1].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(
+            got.kind, 1,
+            "a leave mid-raise is taken once it stands: {got:?}"
+        );
         let at = r.holds(crew).expect("contacts at the leave");
         assert_eq!(at.phase, RAISE, "the leave lands inside the slide: {at:?}");
         let mut gone = vec![body_of(&r.w, r.w.souls[1])];

@@ -1,0 +1,12 @@
+# Starts souls-usage.service once a day (#8161), at 01:30 UTC: after the day ends and after the launcher's hourly
+# roll-up has taken in yesterday. A run missed while the machine was down is made up at boot (Persistent).
+[Unit]
+Description=Souls daily usage counts, each day at 01:30 UTC (#8161)
+
+[Timer]
+OnCalendar=*-*-* 01:30:00 UTC
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

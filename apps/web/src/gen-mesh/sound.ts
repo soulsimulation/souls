@@ -29,7 +29,7 @@ import { RADIO_STATIONS, stationEvents, TUNE, type RadioEvent } from './radio-st
 import { makeSinger, micChain, type Singer } from './voice.ts';
 import { pickTune, tuneNotes, type Tune } from '../../../../packages/form-rules/src/looks.ts';
 import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' };
-import { ambienceAt, condition, danceAudible, danceHits, endsGain, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceFloor, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
+import { ambienceAt, condition, danceAudible, danceHits, endsGain, entryPlayers, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceTrack, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
@@ -198,13 +198,13 @@ function playJukeboxes(host: Host, x: number, y: number, z: number) {
 }
 // S04 (#6221): a dance floor whose DJ plays is heard as a looping dance track (sound-plan.ts danceHits: kick on the world's
 // beat, the beat the dancers' loops start on), falling off with distance like a jukebox. Floors are picked out of the
-// emitter scan; each tick reads their DJ field live. A hit scheduled but not begun is cancelled when the DJ stops, the
+// emitter scan by their looks row (a tune of the dance mood, #8133); each tick reads their DJ field live. A hit scheduled but not begun is cancelled when the DJ stops, the
 // music switch goes off or the floor drops out of earshot. It follows the music switch and plays nothing under automation.
 const DANCE_SCORE = { notes: pieceNotes, pieces: PIECE_COUNT }, DANCE_AHEAD = 0.35, danceDone = new Map<string, number>(), danceQueued = new QueuedNotes<AudioNode>(), danceLog: { t: number; at: number; kind: string; gain: number }[] = [];
 let danceIds = new Set<string>(), danceNear = false, danceFloors: { id: string; playing: boolean; gain: number }[] = [];
-function danceFloorsOf(model: WorldModel, list: Emitter[]) {
+function danceFloorsOf(list: Emitter[]) {
   const ids = new Set<string>();
-  for (const e of list) if (e.spec.kind === 'music' && !e.cloud) { const ent = model.entities.get(e.id), def = ent && model.resolvedDef(ent.def); if (def && isDanceFloor(def)) ids.add(e.id); }
+  for (const e of list) if (e.spec.kind === 'music' && !e.cloud && isDanceTrack(e.spec)) ids.add(e.id);   // #8133: by its looks row
   return ids;
 }
 function danceSound(c: AudioContext, out: AudioNode, at: number, h: DanceHit, peak: number): AudioNode[] {
@@ -623,7 +623,7 @@ function unlock() {
 function step(host: Host) {
   const model = host.layer.model; if (!model) return;
   const now = performance.now(), seq = (model as unknown as { editSeq?: number }).editSeq ?? -2;
-  if (now - lastScan > 2000 || seq !== lastSeq) { objects = emittersOf(model); jukeboxIds = jukeboxesOf(model, objects); danceIds = danceFloorsOf(model, objects); radioIds = radiosOf(model, objects); if (seq !== lastSeq || now - lastScan > 10000 || !trees.count) scanWorld(model); lastScan = now; lastSeq = seq; }
+  if (now - lastScan > 2000 || seq !== lastSeq) { objects = emittersOf(model); jukeboxIds = jukeboxesOf(model, objects); danceIds = danceFloorsOf(objects); radioIds = radiosOf(model, objects); if (seq !== lastSeq || now - lastScan > 10000 || !trees.count) scanWorld(model); lastScan = now; lastSeq = seq; }
   const { x, y, z } = host.camera.position;
   listener = [x, y, z];
   const ground = host.layer.groundAt?.(x, z) ?? null;
@@ -641,9 +641,12 @@ function step(host: Host) {
   // entry 36: one audio clock reading per tick for every instrument and the voice (ctx.currentTime moves in 128-sample
   // steps while the tick runs: read per instrument, the voice landed up to one step (2.9 ms) off the piano's note)
   audioNow = ctx?.currentTime ?? 0;
-  if(ctx&&master&&typeof host.worldSeconds==='number')fluteAudio.update(ctx,master,host.worldSeconds,audioNow,host.residents?.()??[],[x,y,z],settings.muted);
+  // #8134: a body whose music the world publishes (a band's player) is heard by its entry's tune row; the scores found
+  // by an old activity's name (piano, drums, flute, a singer's accompanist) hear only the others
+  const published = entryPlayers(linkEnds()), scored: Host = published.size ? { ...host, residents: () => (host.residents?.() ?? []).filter((r) => !r.body || !published.has(r.body)) } : host;
+  if(ctx&&master&&typeof host.worldSeconds==='number')fluteAudio.update(ctx,master,host.worldSeconds,audioNow,scored.residents?.()??[],[x,y,z],settings.muted);
   playDanceFloors(host, x, y, z);   // S04: muted, the music switch and automation are its own gate
-  if (!settings.muted) { playPianos(host, x, y, z); playTunes(host, x, y, z); playJukeboxes(host, x, y, z); playDrums(host, x, y, z); playRadios(host, x, y, z); playSingers(host, x, y, z); } else { pianoNear = tuneNear = jukeboxNear = drumsNear = radioNear = voiceNear = false; for (const [id, r] of radios) dropRadio(id, r); if (singers.size && ctx) for (const [id, s] of singers) { s.voice.stop(ctx.currentTime); singers.delete(id); } }
+  if (!settings.muted) { playPianos(scored, x, y, z); playTunes(host, x, y, z); playJukeboxes(host, x, y, z); playDrums(scored, x, y, z); playRadios(host, x, y, z); playSingers(scored, x, y, z); } else { pianoNear = tuneNear = jukeboxNear = drumsNear = radioNear = voiceNear = false; for (const [id, r] of radios) dropRadio(id, r); if (singers.size && ctx) for (const [id, s] of singers) { s.voice.stop(ctx.currentTime); singers.delete(id); } }
   const heard: Heard[] = [], playlist = musicPlaying();
   for (const e of [...objects, ...ambient, ...people]) {
     if (tuneEmitter(e)) continue;   // a table's tune plays its notes (playTunes), never the generic music loop

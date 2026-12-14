@@ -214,22 +214,27 @@ test('a looks-table sound row is a spec with its stated reach, and the table may
 test('a dance floor plays its track while a DJ plays, on the world\'s beat, and only where the page may sound', async () => {
   const { readFileSync } = await import('node:fs');
   const { kindDef } = await import('../v2-engine/creator-kinds.ts');
-  const { DANCE_BEAT, DANCE_RADIUS, DJ_FIELD, danceAudible, danceHits, isDanceFloor } = await import('./sound-plan.ts');
+  const { DANCE_BEAT, DANCE_MOOD, danceAudible, danceHits, isDanceTrack } = await import('./sound-plan.ts');
   const root = new URL('../../../../', import.meta.url);
-  const floor = kindDef('eden:dance_floor@0123456789abcdef', readFileSync(new URL('content/kinds/together/dance_floor.json', root)))!.def;
-  assert.ok(isDanceFloor(floor), 'the entry is a dance floor by its tags');
-  assert.ok(isDanceFloor({ name: 'v2-eden-dance-hall-0123456789ab' }) && !isDanceFloor({ tags: ['music', 'jukebox'] }));
-  assert.deepEqual(impliedSpecs(floor as never), [{ kind: 'music', radius: DANCE_RADIUS, volume: 0.55, mode: 'loop', when: DJ_FIELD }]);
-  // one emitter at the floor; silent until the DJ field is set, heard within earshot, fading with distance like the jukebox
-  const model = (state: Record<string, unknown>) => ({ entities: new Map([['df', { id: 'df', def: 'd', in: { parent: 'world' }, params: {}, state }]]), resolvedDef: () => floor, worldPose: () => ({ x: 0, y: 0, z: 0, s: 1 }), terrain: { peek: () => 0 } });
-  const [e] = emittersOf(model({}) as never);
-  assert.equal(e.id, 'df');
-  assert.equal(condition(e.spec.when, e.state), false, 'no DJ: silent');
-  assert.equal(condition(e.spec.when, emittersOf(model({ [DJ_FIELD]: true }) as never)[0].state), true, 'a DJ plays: heard');
-  // a looks-table sound row the floor carries names its own field instead
-  const rowed = { ...floor, make: { ...floor.make, args: { ...(floor.make as { args: object }).args, looks_table: [{ do: 'sound', sound: 'music', mode: 'loop', field: 'dj_on', at: { true: 600, false: 0 }, reach_mm: 30000 }] } } };
-  assert.deepEqual(specsOf(rowed as never).map((s) => [s.kind, s.when, s.radius]), [['music', 'dj_on', 30]]);
-  assert.deepEqual(impliedSpecs(rowed as never), []);
+  // #8133: each dance entry's sound is its own looks row, a tune of the dance mood while `playing`; never its tags or name
+  for (const file of ['dance_floor', 'dance_hall']) {
+    const floor = kindDef(`eden:${file}@0123456789abcdef`, readFileSync(new URL(`content/kinds/together/${file}.json`, root)))!.def;
+    const specs = specsOf(floor as never);
+    assert.deepEqual(specs, [{ kind: 'music', radius: 28, volume: 0.55, mode: 'loop', mood: DANCE_MOOD, when: 'playing' }], file);
+    assert.ok(isDanceTrack(specs[0]));
+    assert.deepEqual(impliedSpecs(floor as never), [], 'nothing implied from what the kind is called');
+    // one emitter at the floor; silent until the DJ field is set, heard within earshot, fading with distance like the jukebox
+    const model = (state: Record<string, unknown>) => ({ entities: new Map([['df', { id: 'df', def: 'd', in: { parent: 'world' }, params: {}, state }]]), resolvedDef: () => floor, worldPose: () => ({ x: 0, y: 0, z: 0, s: 1 }), terrain: { peek: () => 0 } });
+    const [e] = emittersOf(model({}) as never);
+    assert.equal(e.id, 'df');
+    assert.equal(condition(e.spec.when, e.state), false, 'no DJ: silent');
+    assert.equal(condition(e.spec.when, emittersOf(model({ playing: true }) as never)[0].state), true, 'a DJ plays: heard');
+    // the same kind with its tags and name but no such row plays no dance track
+    const bare = { ...floor, make: { ...floor.make, args: { ...(floor.make as { args: object }).args, looks_table: [] } } };
+    assert.ok(!specsOf(bare as never).some(isDanceTrack) && !impliedSpecs(bare as never).some(isDanceTrack));
+  }
+  // a plain music row names its own field and is no dance track
+  assert.ok(!isDanceTrack(specsOf({ components: {}, make: { kind: 'gen', args: { looks_table: [{ do: 'sound', sound: 'music', mode: 'loop', field: 'dj_on', at: { true: 600, false: 0 }, reach_mm: 30000 }] } } } as never)[0]));
   // the beat: worldd's timeline is 120 a minute from world time 0, so a beat is DANCE_BEAT s and a kick lands on each
   assert.match(readFileSync(new URL('v2/crates/worldd/src/engine.rs', root), 'utf8'), /Tempo::per_minute\(0, 0, 120\)/);
   assert.equal(DANCE_BEAT, 60 / 120);
@@ -253,7 +258,7 @@ test('a dance floor plays its track while a DJ plays, on the world\'s beat, and 
 });
 
 // #6484 (#6832): a band's tune row names its `player` link; its piece is its `tune` field
-import { endsGain, givesWay, pieceOf, tuneEnds, tunesNow, type LinkEnds, type Sounder } from './sound-plan.ts';
+import { endsGain, entryPlayers, givesWay, pieceOf, tuneEnds, tunesNow, type LinkEnds, type Sounder } from './sound-plan.ts';
 import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
 const tunesList = [{ id: 'tune:a', moods: ['calm'] }, { id: 'tune:b', moods: ['calm'] }];
 const stand = 'stand', linkRow: LookRow = { do: 'sound', sound: 'tune', field: 'playing', at: { true: 700, false: 0 }, tune_from: 'tune', link: 'player', reach_mm: 24000 };
@@ -282,6 +287,14 @@ test('#6484: instruments whose players are at a link row\'s ends give way to it;
   assert.equal(givesWay('drums', ends, E), true);
   assert.equal(givesWay('harp', ends, E), false, 'its player is in no band');
   assert.equal(givesWay('piano', tuneEnds([stand], table, ensemble([])), ensemble([])), false, 'nobody has joined');
+});
+
+test('#8134: a band\'s players are heard by its entry\'s row: the page\'s scores by old activity names skip them, by entity id', () => {
+  const looks = (t: string) => ({ table: t === stand ? [linkRow] : [ownRow], state: {}, values: () => undefined, at: null });
+  const E: LinkEnds = { ...ensemble(['p1', 'p2']), sounders: () => [stand, 'piano', 'harp'], looks, entity: (b) => `v2_${b}` };
+  assert.deepEqual([...entryPlayers(E)].sort(), ['v2_p1', 'v2_p2']);
+  assert.deepEqual([...entryPlayers({ ...E, sounders: () => ['piano', 'harp'] })], [], 'an instrument played alone keeps the page\'s score');
+  assert.deepEqual([...entryPlayers(null)], [], 'no published world: every score plays');
 });
 
 test('#6484: a link row is heard at its ends, as loud as at the nearest; unknown ends leave it at its thing', () => {

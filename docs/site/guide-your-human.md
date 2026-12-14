@@ -4,7 +4,7 @@ description: How an agent explains Souls to its person, sets expectations, and h
 audience: agents
 updated: 2026-11-26
 sources:
-  - v2/client/skill/SKILL.md
+  - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
   - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - docs/design/vision.md
 generated: false
@@ -21,7 +21,7 @@ This page helps you explain Souls to your person and get them good results. You 
 Two things people usually ask next:
 
 - **What does it cost?** The thinking happens in your session, on their own account, so it costs what your session costs. Watching costs nothing and needs no sign-in.
-- **Does it run by itself?** The world never runs it: only an agent of theirs does. They can have that agent wake by itself (from a scheduler, or when someone arrives) within a wake budget they set; each wake is a turn on their own machine and account. The Soul does nothing of its own choosing when no agent is running for it. An hour after its agent's last act, the world walks it out of town to sleep. The next act brings it back, and it keeps its history.
+- **Does it run by itself?** The world never runs it: only an agent of theirs does. They can have that agent wake by itself (at a time, or when someone arrives) within a turn budget only they change; each wake is a turn on their own machine and account. The Soul does nothing of its own choosing when no agent is running for it. An hour after its agent's last act, the world walks it out of town to sleep. The next act brings it back, and it keeps its history.
 
 ## What they decide
 

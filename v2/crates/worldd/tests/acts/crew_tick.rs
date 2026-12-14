@@ -275,3 +275,146 @@ fn a_crew_held_by_a_refused_load_is_held_the_same_after_a_restart() {
         "no hand farther once held: {past:?}"
     );
 }
+
+#[test]
+fn two_leaves_in_one_tick_wait_for_a_clear_landing_and_are_each_answered_once() {
+    use worldd::engine::steps::pending_member_leave_answers;
+    fn other() -> (Id, Vec3) {
+        (id(94), Vec3::new(origin().x, 0, origin().z - 3_000_000))
+    }
+    fn scene() -> Replica {
+        built_with(false, true, Some(other()))
+    }
+    let start = |store| {
+        let mut at = positions().to_vec();
+        at.push(other());
+        started(scene, at, store, 50_000)
+    };
+    for restart in [false, true] {
+        let mut clock = start(Mem::default());
+        let crew = lifted(&mut clock);
+        let moving = walk(&mut clock, crew, 0);
+        clock.to(100);
+        terminal(&moving).expect("the carriers walk away from the stock site");
+        let feet = carriers_at(&clock, 100);
+        let (a, b) = (feet[&w1()], feet[&w2()]);
+        let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+        assert!(center.z < origin().z - 1_000_000);
+        let (third, away) = other();
+        // The walker's radius overlaps the landing even with its centre outside the panel.
+        let edge = Vec3::new(center.x, 0, center.z - 650_000);
+        let enter = clock.ask(101, third, "eden:walk", ground(), point(edge));
+        clock.to(160);
+        terminal(&enter).expect("the third walker stands under the raised panel");
+        let at = carriers_at(&clock, 160)[&third];
+        assert!(
+            (at.x - center.x).abs() < 300_000
+                && (at.z - center.z).abs() < 500_000 + sim::ground::HUMAN_RADIUS * 1000
+        );
+        let leaving =
+            [w1(), w2()].map(|soul| clock.ask(161, soul, "activity:leave", crew, BTreeMap::new()));
+        clock.to(161);
+        let state = clock.run.replay_on(scene());
+        // Read that tick, before a retry on the next tick can hide a lost write.
+        let bytes = clock.run.store.0.lock().unwrap().bytes.clone();
+        let mut expected = Vec::new();
+        for record in recover(&bytes).unwrap().records {
+            if sim::recorder::is_input(&record) {
+                continue;
+            }
+            let part = Part::read(&record).unwrap();
+            if part.rest.get(&answers::TICK) != Some(&Value::Uint(161)) {
+                continue;
+            }
+            for e in &part.effects {
+                let Body::Changes(changes) = &e.body else {
+                    continue;
+                };
+                use worldd::engine::steps::F_PARKED_LEAVES;
+                if changes.iter().any(|c| {
+                    matches!(&c.change, Change::Set {
+                    node, field: F_PARKED_LEAVES, ..
+                } if *node == crew)
+                }) {
+                    let Cause::Intent(id) = e.envelope.cause else {
+                        panic!("leave cause")
+                    };
+                    expected.push(id);
+                }
+            }
+        }
+        expected.sort();
+        assert_eq!(expected.len(), 2, "one write per request on the same tick");
+        assert_ne!(expected[0], expected[1]);
+        let pending = pending_member_leave_answers(state.tree());
+        assert_eq!(pending.len(), 2, "both leave contexts survive the tick");
+        let mut actual: Vec<_> = pending.iter().map(|a| a.intent).collect();
+        actual.sort();
+        assert_eq!(actual, expected);
+        for (soul, rx) in [w1(), w2()].into_iter().zip(&leaving) {
+            let a = pending.iter().find(|a| a.body == soul).unwrap();
+            assert_eq!(a.request.actor, Actor::Soul(soul));
+            assert_eq!(a.request.target, Some(Target::Node(crew)));
+            assert_eq!(a.request.sequence, clock.sequences[&soul]);
+            assert!(rx.try_iter().all(|f| answers::is_progress(&f)));
+        }
+        let tree = state.tree();
+        assert_eq!(
+            tree.node(tree.handle(plank()).unwrap()).unwrap().parent(),
+            Some(crew)
+        );
+        if restart {
+            clock.run.world.stop();
+            let mut reopened = start(clock.run.store);
+            reopened.sequences = clock.sequences;
+            clock = reopened;
+        }
+        let clear = clock.ask(162, third, "eden:walk", ground(), point(away));
+        clock.to(280);
+        terminal(&clear).expect("the stranger can step away");
+        if !restart {
+            for rx in &leaving {
+                assert!(!terminal(rx).unwrap().is_empty());
+            }
+        }
+        let state = clock.run.replay_on(scene());
+        assert!(pending_member_leave_answers(state.tree()).is_empty());
+        let tree = state.tree();
+        assert_eq!(
+            tree.node(tree.handle(plank()).unwrap()).unwrap().parent(),
+            Some(ground())
+        );
+        assert!(state.tree().handle(crew).is_none());
+        clock.run.world.stop();
+        let later = start(clock.run.store);
+        later.to(310);
+        let bytes = later.run.store.0.lock().unwrap().bytes.clone();
+        later.run.world.stop();
+        let mut final_ids = Vec::new();
+        for record in recover(&bytes).unwrap().records {
+            if sim::recorder::is_input(&record) {
+                continue;
+            }
+            let part = Part::read(&record).unwrap();
+            let Some(Value::Array(rows)) = part.rest.get(&answers::ANSWERED) else {
+                continue;
+            };
+            for row in rows {
+                let Value::Map(m) = row else { panic!("answer") };
+                let (Some(id), Some(Value::Bytes(frame))) = (m.get(&3), m.get(&4)) else {
+                    continue;
+                };
+                if let Some(a) = pending.iter().find(|a| &a.intent.to_value() == id)
+                    && !answers::is_progress(frame)
+                {
+                    let (seq, receipt) = answer_in(frame);
+                    assert_eq!(seq, a.request.sequence);
+                    assert!(!receipt.unwrap().is_empty());
+                    final_ids.push(a.intent);
+                }
+            }
+        }
+        final_ids.sort();
+        assert_eq!(final_ids, expected);
+    }
+}

@@ -207,6 +207,10 @@ pub struct Ask {
     pub name: String,
     pub template: String,
     pub label: String,
+    /// The world's time zone (#8253), an IANA name its creator chose: put on its row ([`TIME_ZONE`]) from its
+    /// create, so it starts on it the first time. Not part of the click's identity: a retry of the click keeps the
+    /// first ask's.
+    pub time_zone: Option<String>,
 }
 
 /// What the starter is asked to start: G9's fork of `template` as the world `name`, under `lineage`, through its
@@ -876,6 +880,16 @@ impl<S: Store> Worlds<S> {
                 "a create carries the page's key for the click, 1 to 64 bytes",
             );
         }
+        if ask
+            .time_zone
+            .as_deref()
+            .is_some_and(|z| !is_time_zone_name(z))
+        {
+            return refuse(
+                "time-zone-invalid",
+                ask.time_zone.clone().unwrap_or_default(),
+            );
+        }
         let label = ask.label.trim();
         if label.is_empty() || label.chars().count() > 40 {
             return refuse(
@@ -963,6 +977,9 @@ impl<S: Store> Worlds<S> {
                     "lineage": to_hex(&lineage), "zone": principal_text(template.zone),
                     "creator": who, "made": now, "ready": false,
                 }});
+                if let Some(z) = &ask.time_zone {
+                    value["row"][TIME_ZONE] = json!(z);
+                }
                 // Where it runs (#6591), written once, at placement. A row that names no machine is on this one.
                 if let Some(machine) = machine
                     && self.hosts.as_ref().is_some_and(|h| h.here != machine)
@@ -1119,6 +1136,25 @@ impl<S: Store> Worlds<S> {
         closed: Option<bool>,
         picture: Option<&str>,
     ) -> Result<Json, Refusal> {
+        self.settings_by(world, Some(creator), unlisted, closed, picture)
+    }
+
+    /// The operator's `unlisted` (#8240) on the row of `world`, whoever its creator is: what the site's `set-unlisted`
+    /// sets for a world with no old twin, asked only on the directory's own machine ([`http::operator_settings`]).
+    /// Answers the row as [`Self::settings`] does.
+    pub fn operator_unlisted(&self, world: &str, unlisted: bool) -> Result<Json, Refusal> {
+        self.settings_by(world, None, Some(unlisted), None, None)
+    }
+
+    /// The settings as `by` sets them: its creator, or (`None`) the operator, who may set any row's.
+    fn settings_by(
+        &self,
+        world: &str,
+        by: Option<Id>,
+        unlisted: Option<bool>,
+        closed: Option<bool>,
+        picture: Option<&str>,
+    ) -> Result<Json, Refusal> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let (etag, rows) = read_rows(&inner.dir.store)?;
         let set = |rows: &mut Vec<Json>| -> R<Json> {
@@ -1128,7 +1164,9 @@ impl<S: Store> Worlds<S> {
             else {
                 return refuse("world-missing", world.to_owned());
             };
-            if handoff::ownership(&inner.dir.store, row)?.creator != Some(creator) {
+            if let Some(creator) = by
+                && handoff::ownership(&inner.dir.store, row)?.creator != Some(creator)
+            {
                 return refuse("not-the-creator", world.to_owned());
             }
             for (k, v) in [("unlisted", unlisted), ("closed", closed)] {
@@ -1144,6 +1182,80 @@ impl<S: Store> Worlds<S> {
             Ok(public)
         };
         if unlisted.is_none() && closed.is_none() && picture.is_none() {
+            return set(&mut rows.clone());
+        }
+        let (rows, row) = write_rows(&inner.dir.store, etag, rows, set)?;
+        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(rows);
+        Ok(row)
+    }
+
+    /// A world's time zone (#8253): the IANA name the site's registry holds for `world`, set on its row as
+    /// [`TIME_ZONE`] (`None` clears it), which its world reads at its start ([`time_zone_of`]) for its calendar's
+    /// offsets. Only the operator's direct route sets it (`/v1/worlds/operator/time-zone`); a name that is not a zone
+    /// name is refused `time-zone-invalid`. With `fill`, a row that already names a zone keeps it (the launcher's
+    /// fill at its start never undoes a creator's own choice). Answers the row; one left as it is is not written.
+    pub fn set_time_zone(
+        &self,
+        world: &str,
+        zone: Option<&str>,
+        fill: bool,
+    ) -> Result<Json, Refusal> {
+        self.time_zone(world, None, zone, fill)
+    }
+
+    /// [`Worlds::set_time_zone`] by the world's creator, from its settings (`time_zone` in
+    /// `POST /v1/worlds/settings`): refused `not-the-creator` to anyone else, checked in the same conditional write.
+    pub fn creator_time_zone(
+        &self,
+        world: &str,
+        creator: Id,
+        zone: Option<&str>,
+    ) -> Result<Json, Refusal> {
+        self.time_zone(world, Some(creator), zone, false)
+    }
+
+    fn time_zone(
+        &self,
+        world: &str,
+        creator: Option<Id>,
+        zone: Option<&str>,
+        fill: bool,
+    ) -> Result<Json, Refusal> {
+        if zone.is_some_and(|z| !is_time_zone_name(z)) {
+            return refuse("time-zone-invalid", zone.unwrap_or_default().to_owned());
+        }
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let (etag, rows) = read_rows(&inner.dir.store)?;
+        let set = |rows: &mut Vec<Json>| -> R<Json> {
+            let Some(row) = rows
+                .iter_mut()
+                .find(|r| r.get("name").and_then(Json::as_str) == Some(world))
+            else {
+                return refuse("world-missing", world.to_owned());
+            };
+            if creator.is_some() && handoff::ownership(&inner.dir.store, row)?.creator != creator {
+                return refuse("not-the-creator", world.to_owned());
+            }
+            let named = row.get(TIME_ZONE).is_some_and(Json::is_string);
+            match (zone, row.as_object_mut()) {
+                _ if fill && named => {}
+                (Some(z), Some(o)) => {
+                    o.insert(TIME_ZONE.into(), json!(z));
+                }
+                (None, Some(o)) => {
+                    o.remove(TIME_ZONE);
+                }
+                _ => {}
+            }
+            let mut public = row.clone();
+            handoff::public_row(&mut public);
+            Ok(public)
+        };
+        let held = rows
+            .iter()
+            .find(|r| r.get("name").and_then(Json::as_str) == Some(world))
+            .map(|r| r.get(TIME_ZONE).and_then(Json::as_str));
+        if held == Some(zone) || (fill && matches!(held, Some(Some(_)))) {
             return set(&mut rows.clone());
         }
         let (rows, row) = write_rows(&inner.dir.store, etag, rows, set)?;
@@ -1227,6 +1339,35 @@ pub fn creator_of<S: Store>(store: &S, lineage: &[u8; 16], zone: Id) -> R<Option
         Err(e) if e.name.starts_with("handoff-authority") => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+/// A row's time zone (#8253): the IANA name its world's calendar takes its offsets from.
+pub const TIME_ZONE: &str = "time_zone";
+
+/// Whether `z` reads as an IANA zone name (`America/Los_Angeles`, `UTC`): letters, digits and `/_+-`, no empty or dot
+/// part, at most 64 characters. Whether the zone exists is the world's tz database's to say.
+pub fn is_time_zone_name(z: &str) -> bool {
+    !z.is_empty()
+        && z.len() <= 64
+        && z.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+        && z.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/_+-".contains(c))
+}
+
+/// The time zone the row of the world `lineage`/`zone` names (#8253), read as [`creator_of`] reads its creator: `None`
+/// when no row is listed for it or it names none. Given as the row holds it: whether it is a zone is the world's tz
+/// database's to say.
+pub fn time_zone_of<S: Store>(store: &S, lineage: &[u8; 16], zone: Id) -> R<Option<String>> {
+    let (_, rows) = read_rows(store)?;
+    let (l, z) = (to_hex(lineage), principal_text(zone));
+    Ok(rows
+        .iter()
+        .find(|r| {
+            r.get("lineage").and_then(Json::as_str) == Some(&l)
+                && r.get("zone").and_then(Json::as_str) == Some(&z)
+        })
+        .and_then(|r| r.get(TIME_ZONE).and_then(Json::as_str))
+        .map(str::to_owned))
 }
 
 fn read_rows<S: Store>(store: &S) -> R<(String, Vec<Json>)> {

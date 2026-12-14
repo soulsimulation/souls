@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { basename } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { personEnv, signInFrom } from './agent.mjs';
 
@@ -38,11 +38,12 @@ export function judge({ cwd, model = null, maxSec = 240, ...step }) {
   const args = ['-p', judgePrompt(step), '--setting-sources', 'project', '--strict-mcp-config', '--allowedTools', 'Read', '--output-format', 'json', ...(model ? ['--model', model] : [])];
   const t0 = Date.now();
   return new Promise((ok) => {
-    // signed in the way the naive agent is: an empty home of its own and the app's own setting (CLAUDE_CONFIG_DIR) for
-    // the sign-in, with the keychains linked as the agent's home has them (#6679: without them, on macOS, every verdict was
-    // "unclear": "OAuth session expired")
+    // an empty home of its own and the app's own setting (CLAUDE_CONFIG_DIR, the tester's) for the sign-in, with the
+    // keychains linked (#6679: without them, on macOS, every verdict was "unclear": "OAuth session expired"). The judge is
+    // no seat: it plays no Soul, so it keeps the tester's configuration, as before #8238
     const home = signInFrom(mkdtempSync(join(tmpdir(), 'first-day-judge-')));
-    const p = spawn('claude', args, { cwd, env: personEnv(process.env, { home }), stdio: ['ignore', 'pipe', 'pipe'] });
+    const configDir = process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME ?? homedir(), '.claude');
+    const p = spawn('claude', args, { cwd, env: personEnv(process.env, { home, configDir }), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     const timer = setTimeout(() => p.kill('SIGTERM'), maxSec * 1000);
     p.stdout.on('data', (d) => { out += d; });

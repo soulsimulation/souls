@@ -17,8 +17,8 @@ test('the owner writes at :15 and :45 for 8 hours (16 messages), apart from the 
 
 test('a turn row: tokens in, cache read, cost, seconds to the first command, an asked act in one call', () => {
   // two calls; the second wrote two events (a block each), counted once. The result's totals are the chat's so far.
-  const second = { ...bash("node ~/souls/soul.mjs act 'sit:a' 'sit:b' --for m1", 9000, 'msg_b') };
-  const events = [{ type: 'system', subtype: 'init' }, bash('node ~/souls/soul.mjs look', 4200, 'msg_a'), { ...second, message: { ...second.message, content: [{ type: 'text', text: 'sitting' }] } }, second, result];
+  const second = { ...bash("node ~/.souls/soul.mjs act 'sit:a' 'sit:b' --for m1", 9000, 'msg_b') };
+  const events = [{ type: 'system', subtype: 'init' }, bash('node ~/.souls/soul.mjs look', 4200, 'msg_a'), { ...second, message: { ...second.message, content: [{ type: 'text', text: 'sitting' }] } }, second, result];
   const row = turnRow({ events, result, ms: 15000, answered: true }, { at: 75 * 6e4, kind: 'message', asked: true, lines: [{ kind: 'mail', id: 'm1' }], costBefore: 0.03 });
   assert.equal(row.hour, 2);
   assert.equal(row.calls, 2);
@@ -35,11 +35,11 @@ test('a turn row: tokens in, cache read, cost, seconds to the first command, an 
 });
 
 test('the rules: chained commands, a sleep, a listener of its own and two act calls are each named', () => {
-  assert.deepEqual(followed(commandsOf([bash('node ~/souls/soul.mjs look && node ~/souls/soul.mjs find bench')])).why, ['chained']);
+  assert.deepEqual(followed(commandsOf([bash('node ~/.souls/soul.mjs look && node ~/.souls/soul.mjs find bench')])).why, ['chained']);
   assert.deepEqual(followed(commandsOf([bash('sleep 30')])).why, ['sleep', 'not the client']);
-  assert.deepEqual(followed(commandsOf([bash('node ~/souls/soul.mjs next')])).why, ['ran next']);
-  assert.deepEqual(followed(commandsOf([bash('node ~/souls/soul.mjs act a'), bash('node ~/souls/soul.mjs act b')]), { asked: true }).why, ['2 act calls']);
-  assert.equal(followed(commandsOf([bash('node ~/souls/soul.mjs say "hi; there | you"')])).ok, true, 'quoted words are not chaining');
+  assert.deepEqual(followed(commandsOf([bash('node ~/.souls/soul.mjs next')])).why, ['ran next']);
+  assert.deepEqual(followed(commandsOf([bash('node ~/.souls/soul.mjs act a'), bash('node ~/.souls/soul.mjs act b')]), { asked: true }).why, ['2 act calls']);
+  assert.equal(followed(commandsOf([bash('node ~/.souls/soul.mjs say "hi; there | you"')])).ok, true, 'quoted words are not chaining');
 });
 
 test('a compaction is counted, and the turns after it are judged apart in the hour table', () => {

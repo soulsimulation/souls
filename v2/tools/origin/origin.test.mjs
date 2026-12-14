@@ -545,6 +545,31 @@ test('#7960 joined words go packed as br to a reader that takes it: each part re
   } finally { o.s.close(); }
 });
 
+test('#7960 (scaling): joined words are packed once for many joiners, kept within a bound, and packed again when written again', async () => {
+  const table = Array.from({ length: 2000 }, (_, k) => `name ${k} of the world`).join('\n');
+  const gen = generation('joined-kept', 16), o = await origin({ packedBytes: 64 * 1024 });
+  for (let n = 0; n < 16; n++) writeFileSync(join(gen, `${n}.text`), `${table}\nsaid ${n}`);
+  try {
+    const url = o.url(gen, '0-15.words'), br = { 'accept-encoding': 'br' };
+    const answers = await Promise.all(Array.from({ length: 8 }, () => raw(url, br)));
+    const plain = await raw(url, { 'accept-encoding': 'gzip' });
+    for (const a of answers) { assert.equal(a.res.headers['content-encoding'], 'br'); assert.deepEqual(brotliDecompressSync(a.body), plain.body); }
+    assert.equal(o.stats.packedWords.packs, 1, 'eight joiners at once: one packing');
+    assert.equal(o.stats.packedWords.hits, 7);
+    assert.equal(Number(answers[0].res.headers['content-length']), answers[0].body.length);
+    assert.ok(o.stats.packedWords.bytes > 0 && o.stats.packedWords.bytes <= 64 * 1024);
+    // W7: a removed sentence writes a words file again: a new object, packed anew, and the old one is not served
+    writeFileSync(join(gen, '3.text'), `${table}\nsaid nothing`);
+    const again = await raw(url, br);
+    assert.match(brotliDecompressSync(again.body).toString(), /said nothing/);
+    assert.equal(o.stats.packedWords.packs, 2);
+    // the bound: many objects keep only the newest within it
+    for (let k = 0; k < 40; k++) { writeFileSync(join(gen, '5.text'), `${table}\nsaid ${k}`); await raw(url, br); }
+    assert.ok(o.stats.packedWords.bytes <= 64 * 1024, `${o.stats.packedWords.bytes} kept`);
+    assert.ok(o.stats.packedWords.entries < 42);
+  } finally { o.s.close(); }
+});
+
 test('#5239 a joined object is never sent, or kept by a cache, before all its files are there: the writer names a part before its words', async () => {
   const gen = generation('joined-2', 7), o = await origin();
   const missing = async (url, kind, why) => {

@@ -5,8 +5,11 @@
 import * as THREE from 'three';
 import { col, playaMottle } from './playa-mottle.ts';
 
-export const GROUND_PALETTES = ['grass', 'desert', 'dust', 'sand', 'snow', 'rock', 'garden', 'playa', 'meadow'] as const;
-export type GroundPalette = (typeof GROUND_PALETTES)[number];
+import { GROUND_PALETTES } from '@souls/ground';
+// #8148: the one list (content/ground/palettes.json), which the engine checks a creator's set by; each has a colour
+// below (ground-palette.test.ts)
+export { GROUND_PALETTES };
+export type GroundPalette = string;
 type P = { low: string; base: string; high: string; rock: string; snow?: number; snowC?: string; rockFrom: number; noise: number; shore: string };
 const PAL: Record<GroundPalette, P> = {
   grass: { low: '#a89b6f', base: '#5f9a4c', high: '#7e8a6e', rock: '#8d8a84', snow: 140, snowC: '#f2f4f6', rockFrom: 0.7, noise: 0.05, shore: '#a89b6f' },

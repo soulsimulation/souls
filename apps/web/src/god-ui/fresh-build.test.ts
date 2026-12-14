@@ -45,17 +45,20 @@ test('#8060: the world as found is what the stream shows once it has played the 
   assert.equal(none.found, true, 'a stream with no parts to play');
 });
 
-test('#8060: God Mode opened while the stream catches up stays open; a build after the world as found still closes it', (t) => {
+test('#8060: God Mode opened while the stream catches up stays open; a build after the world as found is flown to', (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 5000);
   cam.position.set(0, 12, 200); cam.lookAt(0, 0, 0);
   const g = globalThis as unknown as { window?: unknown; requestAnimationFrame?: unknown };
   const had = { window: g.window, raf: g.requestAnimationFrame };
+  let flights = 0;
   g.window = { __soulsEntity: { camera: cam, controls: { target: new THREE.Vector3() } } };
-  g.requestAnimationFrame = () => 0;
+  g.requestAnimationFrame = () => { flights++; return 0; };
   t.after(() => { g.window = had.window; g.requestAnimationFrame = had.raf; });
   let nodes = world(), found = false, closed = 0;
-  const stop = watchFreshBuilds({ open: () => true, close: () => { closed++; } }, { nodes: () => nodes, found: () => found });
+  // the store's close is within reach, as GodPanel has it: a watcher that called it would close God Mode
+  const god = { open: () => true, close: () => { closed++; } };
+  const stop = watchFreshBuilds(god, { nodes: () => nodes, found: () => found });
   t.after(stop);
   t.mock.timers.tick(LOOK_MS);
   // the parts since the last checkpoint: the things that stood there before the page opened
@@ -64,8 +67,10 @@ test('#8060: God Mode opened while the stream catches up stays open; a build aft
   found = true;
   t.mock.timers.tick(LOOK_MS);
   t.mock.timers.tick(LOOK_MS);
-  assert.equal(closed, 0, 'the world as found is not a fresh build');
+  assert.equal(flights, 0, 'the world as found is not a fresh build');
   nodes = new Map([...nodes, ['t.3', node('t.3', 'eden:camp_chair', 'w.1', [2, 0, 0])]]);
   t.mock.timers.tick(LOOK_MS);
-  assert.equal(closed, 1, 'a thing placed after it is');
+  assert.equal(flights, 1, 'a thing placed after it is flown to');
+  // #8254: a build the owner asked for in God Mode keeps God Mode open, so its ticket is seen reaching Done there
+  assert.equal(closed, 0, 'God Mode stays open through the build');
 });

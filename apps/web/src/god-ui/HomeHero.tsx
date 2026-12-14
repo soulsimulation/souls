@@ -3,8 +3,10 @@
 // are in styles.css beside the page's frame, and main.tsx's HomeFrame draws it too (without the choices, which need the
 // list), so nothing moves when the list comes.
 import { useEffect, useRef, useState } from 'react';
+import { NODE_NEEDED } from '../auth-ui.ts';
 import { BASE } from '../base-path.ts';
 import { copyText } from '../clipboard.ts';
+import { countEvent } from '../visitor-counts.ts';
 
 /** The film: one muted loop on the CDN and the still it opens on (the loop's first frame). These two are the first
  *  13.6 s of the README's film, 960x540, 1.35 MB. To change the film, put the new files on the CDN and change these two
@@ -50,17 +52,21 @@ export function HomeHero({ worlds, onJoin }: { worlds: HeroWorld[] | null; onJoi
   );
 }
 
-/** The line itself and Copy; with no clipboard (an insecure origin, a refusal) the line is selected so the person can copy it. */
+/** The line itself and Copy; with no clipboard (an insecure origin, a refusal) the line is selected so the person can copy it.
+ *  #8100: below it, the one sentence on Node, so a person without it learns that before anything happens. */
 function HeroPrompt() {
   const prompt = agentPrompt(location.origin), [copied, setCopied] = useState(false), box = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 2000); return () => clearTimeout(t); }, [copied]);
   const selectLine = () => { const s = getSelection(); if (box.current && s) s.selectAllChildren(box.current); };
-  const copy = () => { void copyText(prompt).then((ok) => { if (ok) setCopied(true); else selectLine(); }); };
+  const copy = () => { countEvent('agent line copied'); void copyText(prompt).then((ok) => { if (ok) setCopied(true); else selectLine(); }); };
   return (
-    <div className="lh-hero-prompt" data-hero-prompt="1">
-      <p ref={box} className="lh-hero-prompt-line" aria-label="Prompt for your agent">{prompt}</p>
-      <button type="button" className="lh-hero-copy" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button>
-    </div>
+    <>
+      <div className="lh-hero-prompt" data-hero-prompt="1">
+        <p ref={box} className="lh-hero-prompt-line" aria-label="Prompt for your agent">{prompt}</p>
+        <button type="button" className="lh-hero-copy" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button>
+      </div>
+      <p className="lh-hero-node" data-node-needed="1">{NODE_NEEDED} (<a href="https://nodejs.org" target="_blank" rel="noreferrer">nodejs.org</a>).</p>
+    </>
   );
 }
 

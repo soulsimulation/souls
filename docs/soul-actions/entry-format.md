@@ -565,6 +565,11 @@ and at its start. A part taken up from rest outside an assembly records where it
 `[pose]` on the part), once: set down on the way and taken again, it keeps its first; laid back there (its support and
 slot, the same way up, within 0.1 m on the plan), its origin is `[]` again.
 
+A plan with `children.build` admitting one `mars:carry_activity` can use the joined members of its assembly
+to place parts. The carry's `member_steps` defaults to `assembly`. A carry on open ground still waits for its
+members' commands. A place's optional `approach_mdeg` selects the lay before a raise, independently of
+`turn_mdeg`. Omit it or use 0 for the usual lay. Use 180000 for the opposite lay of a front-back symmetric part.
+
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
   the place whose kind declares the joining link (a beam lists its two frames). `its` is required toward a kind whose
@@ -872,7 +877,7 @@ not prove visible contact.
   the body's own kind (`eden:humanoid`) that takes no argument or only counts (`dance`, `clap`, `cheer`, `wave`, ...);
   one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
   state field of this entry and a value of it (`{"field": "playing", "is": true}`), and `on_beat: true` (optional)
-  starts the act on the world's beat. The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
+  starts the act on the world's beat (the dance floor's `dj` plays the deck with `play_music`, a band player's act, while `playing` is true, #8133). The world runs it (#6482, `v2/docs/intents.md` rule 5): while a member holds
   the role in its place (for `in: "here"`: the member, or what it sits in, within `within_mm` of the thing, or of what
   the thing stands on, in their one place, so a toast on a table counts the Souls round the table, #7241) and `while`
   holds, the world starts the act whenever the member does nothing else, ends it
@@ -943,6 +948,8 @@ not prove visible contact.
 
 ### An activity from a short file (`souls-activity/1`)
 
+The whole path from a short file to Souls doing it on a local Eden is [the recipe](new-activity.md).
+
 An activity at a thing can be written as one short file, `content/activities/<name>.json`, and expanded by
 [`tools/entry/activity.mjs`](../../tools/entry/activity.mjs) into the full entry and its case files (#6478). The engine
 reads only the full entry. The short file has `format` (`"souls-activity/1"`), `kind`, `card` (one sentence),
@@ -976,8 +983,8 @@ for a form whose `who` is `anyone`, `world` or a role's `link` and whose needs a
 `is` a value; any other form (a need of the hand, a field `at_least` a count) it names in its answer under
 `cases_not_written`, with why, and its cases are written by hand (the next section says how). A form that already has
 rule cases in another file there is left to them. `node tools/entry/activity.mjs --check` (run by
-the entry tests) fails when a written entry is not its short file's expansion. The party, shared meal, card game and
-hall lecture, and two open-ground activities (group jumping jacks, nod to each other), have short files beside their
+the entry tests) fails when a written entry is not its short file's expansion. The party, card game and hall lecture
+(the shared meal's entry is written from its short file since #8131), and two open-ground activities (group jumping jacks, nod to each other), have short files beside their
 hand-written entries, which keep their bytes; for those the check compares apart from form names and key order. The
 engine's kind reader (`v2/crates/replica/src/kinds/entry.rs`) reads past `from`; `raise_a_toast` is the first entry
 published from a short file.
@@ -1079,7 +1086,15 @@ page data beside the catalog, read by no engine, so it changes without a new mov
   goal for the right hand alone is drawn on the hand the world records. Keys are refused for a move that touches a
   point the world publishes (its `contact`, a `held_point`, or a form that makes it `at` a point of a thing): that
   move is drawn by a pose that goes there;
-- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`).
+- `{"hold": true}`: drawn as a hand hold with the member it reaches (`hold_hand`);
+- `{"clip": "<name>", "mode": "loop" | "once", "fit_us": n, "body": "stand" | "seat"}`
+  ([#8128](https://github.com/soulsimulation/soulsimulation/issues/8128)): a library clip the rig carries, a whole-body
+  animation as data. `clip` must be one the humanoid kit's manifest lists for every frame
+  (`mars/viewer/public/modular/humanoid/kit.json`, each frame's `clipNames`); `loop` repeats it, `once` plays it from the
+  move's start and holds its last frame (`fit_us`, only with `once`: stretched to end that long after the start);
+  `body` says where it is drawn, standing or on a seat, and the body's own posture is drawn anywhere else. Its activity
+  id is `clip:<move>`; it takes no pose flags (it is whole-body, loops by its mode and may overlay a seat when its body
+  is a seat's). Where the world publishes a hand point the clip is not played: the hand goes there.
 
 `whole_body` lays out the whole body (it never overlays a seat; `seated_ok` defaults to its opposite); `loop` repeats
 keys for as long as the record runs, and for any drawing draws one record on until the next cycle's begins (a dance on
@@ -1089,7 +1104,7 @@ drawing file draws nothing.
 
 **The cost of a new move** is two files and a page build, no page code: `content/moves/<name>.json` (and its line in
 worldd's list, `v2/crates/worldd/src/moves.rs`, which a test holds to the folder), and `content/draws/<name>.json`
-naming a pose the page has, or keys for a new one. `node tools/entry/draws.mjs` (run by the web build) validates the
+naming a pose the page has, keys for a new one, or a clip the rig carries. `node tools/entry/draws.mjs` (run by the web build) validates the
 drawings and writes the page's table, `apps/web/src/v2-engine/draws.generated.ts`; `--check` says whether it is current.
 
 ## The looks table
@@ -1104,7 +1119,7 @@ amount draws no plants) and `wilt` (permille of how far those plants hang, 0 fre
 water runs out, `content/kinds/garden/planter.json`). The part
 is a role of the model (the closed list of roles of the shape language, the one the look gate draws with), not the
 thing's name. A plant draws on plant roles (`stem`, `leaf`, `bloom`, `fruit`, `root`, and `shoot.1` to `shoot.6`
-for shoots that go one by one), raked sand or soil on `furrow.1` to `furrow.4`; never on a creature's limbs (`arm`,
+for shoots that go one by one), raked sand or soil on `furrow.1` to `furrow.4`; a thing's further amounts beside `fill` on `fill.2` to `fill.5`, a part that slides along a guide on `slide`, one a hand turns or swings to clamp or lock on `handle`; never on a creature's limbs (`arm`,
 `wing`, `ear`, `leg`), which creature gaits move. The amount comes from `at` (field value to amount, for a bool or enum) or from
 `range` and `to` (a whole-number field, linear between its ends, clamped; a fractional field is carried in permille).
 `over_us` makes a part take that long to get there. Part names and look ids use letters, digits and `_ - . : / @`
@@ -1117,7 +1132,10 @@ chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop
 carries, is required on every sound row. It is driven by a `field` (`at` or `range` + `to` give the loudness in permille, 0 is
 silent, so the sound stops when the field says so) or by a named `event` (with `level`, permille; played once from the record).
 A `tune` row names a tune by id (`tune`) or a mood tag (`mood`, which picks one from `content/tunes/tunes.json` by hashing the
-thing's id). A thing that carries sound to another place names the `link`. The function answers with what is heard
+thing's id). The mood `dance` is the page's dance track instead (#8133): a kick on every beat of the world's, a clap on
+the second and fourth, the bass and a melody, heard while the row's field is true, as the dance floor and the dance hall
+say (`{"do": "sound", "sound": "tune", "mood": "dance", "field": "playing", ...}`); the page finds a floor by this row,
+never by its kind's tags or name. A thing that carries sound to another place names the `link`. The function answers with what is heard
 (`sounds` on the part, or on `@self` when the row has no part): which sound, loud how, reaching how far, and the microseconds
 since the state began. A tune is notes, `[midi, start step, steps long]` over steps of `step_us`, repeating; which notes sound in
 a window of world time is `tuneNotes`, a pure function of time, so every viewer, live or in replay, is at the same point of it.
@@ -1161,11 +1179,12 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `engine-names` | a name using a word of today's engine | closed lists of steps, needs, changes |
 | `no-waiting` | a timer form that arms itself, a time of day in a name | `wait` is stated microseconds |
 | `bounded` | a link without `most`; state, links, forms or parts over the budget (`BUDGET`: 32 forms, 48 for a body's family, which cannot be split) | slots and lists carry `most` |
-| `way-out` | a form no sequence of forms can reach (a chain of needs with no start) | no |
+| `way-out` | a form no sequence of forms can reach (a chain of needs with no start), or a form for its holder on a thing that offers no way to hold it (no take; for a vehicle, no drive seat a body can take) | no |
 | `moves` | a thing says neither how it moves nor how long it lasts loose | no |
 | `card` | no card, or a card whose purpose text is over 80 characters | no (a card that is given must name a text entry) |
 | `no-labels` | a mood word in the card | no |
 | `refs` | a kind that is not loaded, or kinds in a circle | no |
+| `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), so the page refuses the whole shape and the thing is not drawn | no |
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,

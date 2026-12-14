@@ -10,11 +10,12 @@ const entryOf = (c) => JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8')
 
 test('#5381: the meal has a talk\'s shape: a required cook at a place in the thing, diners who sit near, one form in and one out each', () => {
   const e = entryOf(CASES.meal);
-  assert.deepEqual(e.roles.cook, { need: 'required', places: { in: 'this', slots: ['at_the_pot'] } });
+  assert.deepEqual(e.roles.cook, { need: 'required', leads: ['diner'], places: { in: 'this', slots: ['at_the_pot'] } });
   assert.equal(e.slots.at_the_pot.at_mm[1], 0, 'the cook stands at floor height');
-  assert.deepEqual(e.roles.diner, { need: 'optional', places: { in: 'here', posture: 'sit', within_mm: 6000 } });
+  // #8131: diners are the open role and eat while the meal is served
+  assert.deepEqual(e.roles.diner, { need: 'optional', open: true, part: { act: 'dine', while: { field: 'served', is: true }, on_beat: true }, places: { in: 'here', posture: 'sit', within_mm: 6000 } });
   const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
-  for (const [role, enter, exit] of [['cook', 'take_the_pot', 'step_away_from_the_pot'], ['diner', 'sit_down_to_eat', 'leave_the_table']]) {
+  for (const [role, enter, exit] of [['cook', 'join_cook', 'leave_cook'], ['diner', 'join_diner', 'leave_diner']]) {
     assert.equal(e.forms[enter].who, 'anyone');
     assert.deepEqual(links(e.forms[enter], 'link'), [role]);
     assert.deepEqual(e.forms[exit].who, { link: role });
@@ -78,7 +79,8 @@ test('#5383: the card game has the same shape: a required dealer at the deck in 
 
 test('#5430: the dance floor: a required DJ at the deck in the thing, dancers who stand on the floor\'s own spots, one form in and one out each', () => {
   const e = entryOf(CASES.dance);
-  assert.deepEqual(e.roles.dj, { need: 'required', leads: ['dancer'], places: { in: 'this', slots: ['at_the_deck'] } });
+  // #8133: the DJ's part, `play_music` on the beat (a band player's, #8134) while the music plays, as the dancers' is their dance
+  assert.deepEqual(e.roles.dj, { need: 'required', leads: ['dancer'], part: { act: 'play_music', while: { field: 'playing', is: true }, on_beat: true }, places: { in: 'this', slots: ['at_the_deck'] } });
   // #5883: one standing slot of 120 places on the floor (E16, a grid apart_mm apart inside its fits_mm), all facing
   // the deck; the kind's budget of 64 points and slots no longer limits the dancers.
   assert.deepEqual(e.roles.dancer.places.slots, ['on_the_floor']);
@@ -247,4 +249,31 @@ test('#6929: every dance-over member must read the matching end and ordinary lea
     assert.equal(publishedEnd({ events: wrong ? [wrong] : [] }, id, why), null);
   }
   assert.equal(publishedEnd({}, id, why), null);
+});
+
+test('#8132: the card table: four sit in, one deals, four cards in turn round the table, and the card on top takes the pile', () => {
+  const c = CASES.cards, e = entryOf(c);
+  assert.equal(e.kind, 'eden:card_table');
+  assert.equal(e.roles.player.open, true, 'a plain join takes a seat');
+  assert.equal(e.links.player.most, c.people.length);
+  assert.deepEqual(e.roles.now, { floor: 'turn', stage: 'phase' });
+  assert.equal(new Set(c.people.map((p) => p.body ?? `default:${p.look ?? ''}`)).size, c.people.length, 'each Soul looks different');
+  assert.ok(c.people.every((p) => !p.body), 'all on the humanoid body, whose hands hold the cards');
+  // the turns, replayed on the entry's own rules: the turn passes in joining order, the last card's player takes the pile
+  const order = c.people.map((p) => p.name), observer = c.observer;
+  let turn = null, top = null, pile = 0, winner = null;
+  for (const t of c.turns) {
+    const form = t.words[1].split(':')[0];
+    assert.ok(e.forms[form], `${form} is a form of the card table`);
+    if (form === 'deal') { assert.equal(turn, null); turn = t.person; pile = 0; }
+    if (form === 'play_card') { assert.equal(turn, t.person, `${t.person} plays on its own turn`); assert.ok(pile < 4); pile++; top = t.person; turn = order[(order.indexOf(t.person) + 1) % order.length]; }
+    if (form === 'take_the_pile') { assert.equal(top, t.person, 'the card on top takes the pile'); assert.equal(pile, 4); winner = t.person; turn = null; }
+    if (t.floor) assert.equal(t.floor, turn === observer ? 'you' : turn, `after ${t.person} ${form}`);
+  }
+  assert.equal(pile, 4, 'four cards, one each');
+  assert.equal(winner, 'Dov');
+  assert.deepEqual(c.turns.at(-1).inspect.linked.winner, [winner], 'the winner is read from the table after the last turn');
+  assert.deepEqual(c.turns.at(-1).inspect.linked.player, order, 'the players in joining order');
+  const { template } = sceneOf(c);
+  assert.deepEqual(template.batches[0].ops.filter((o) => o.op === 'place').map((o) => o.def), ['core/card_table@1']);
 });

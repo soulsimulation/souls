@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-13 #8135 (a conference's panel, seated): a new Engine v2 entry eden:panel_table (content/kinds/hall/panel_table.json), eden:hall_panel with its speakers and its moderator in seats of its own at one table, facing the room: slots seat_1 to seat_4 for the speakers and moderator_seat for the moderator, each a sit slot at the chair entry's seat height with its stand point in the aisle between the table and the chairs. Each join lists its own role's seats (takes.place.of, #7036), so a speaker is never given the moderator's. Links, the floor's forms, needs and events are hall_panel's. eden:hall_panel and the lecture kinds keep their bytes; no file under v2/crates changes. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

@@ -188,7 +188,7 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
     if (tab) out.video = await tab.close().catch((e) => String(e));
     writeFileSync(join(dir, 'band.json'), JSON.stringify(out, null, 1));
     log(`record: ${join(dir, 'band.json')}`);
-    if (hold) { log('holding: Ctrl-C to stop'); await new Promise((ok) => process.once('SIGINT', ok)); }
+    if (hold) { log('holding: Ctrl-C to stop'); await new Promise(() => setInterval(() => {}, 1 << 30)); }
     await eden.stop();
   }
   return out;

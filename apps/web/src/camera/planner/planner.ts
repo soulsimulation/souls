@@ -108,8 +108,8 @@ export const TUNING = {
   /** The big-sky wide: on a walk this long, none in the `vistaRest` seconds after one. */
   vistaWalk: 12, vistaShot: 8, vistaRest: 45, vistaLong: 10, vistaTurn: 40 * DEG,
   /** Slow moves (`Shot.over`), seconds: a push in or out, an arc at a beat or on a long hold, the way down from a
-   *  high wide. A high wide is held for `wideHold`. */
-  push: 5, arc: 7, round: 3.5, descend: 6, wideHold: 4,
+   *  high wide. A high wide is held for `wideHold`; one opening of a Follow in `wideOneIn` takes it (#5837). */
+  push: 5, arc: 7, round: 3.5, descend: 6, wideHold: 4, wideOneIn: 3,
   /** A blend round a walker is tested for a clear way over this long (the executor's blends take 1.5 to 4 s). */
   blend: 3,
   /** Behind the subject: more than `back` off its front, for `behind` seconds. */
@@ -125,6 +125,15 @@ export const TUNING = {
    *  over a group's only by `sceneHold` (`marginMoment` once the shot is old): a group is held, not re-framed. */
   sceneWide: 6, sceneHold: 0.15,
 };
+
+/** #5837: whether the opening of a Follow of `body` at world second `at` takes the high wide: about one in
+ *  `TUNING.wideOneIn`, from the body and the whole second alone, so it is the same on every page and in a replay. */
+export function opensWide(body: string, at: number): boolean {
+  let h = 0x811c9dc5 ^ Math.floor(at);
+  for (let i = 0; i < body.length; i++) h = Math.imul(h ^ body.charCodeAt(i), 0x01000193);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) % TUNING.wideOneIn === 0;
+}
 
 const tmp: Vec3 = [0, 0, 0], tmp2: Vec3 = [0, 0, 0];
 const clampTo = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -213,6 +222,11 @@ export class FollowPlanner {
   hand: { az: number; dist: number } | null = null;
   private handRoom: Shot | null = null; private handLostAt: number | null = null; private steeredAt = -1;
   private now = 0;
+  /** #5837: what the page says of this frame's Follow: the world's time (seconds; null: the caller's clock is it) and
+   *  whether the followed Soul is the viewer's own. `first`: the own Soul whose first Follow this is, until that Follow
+   *  ends; `known`: the own Souls followed before (a page's life). Follow only: Broadcast never sets it. */
+  viewer: { at: number; own: boolean } | null = null;
+  private first: string | null = null; private readonly known = new Set<string>();
 
   /** Going indoors (C11, interior.ts): the room's vantage while the subject is in a room, and that shot while it runs. */
   private readonly interior: Interior | null;
@@ -227,7 +241,7 @@ export class FollowPlanner {
     this.shot = this.next = null; this.pending = null; this.room = null; this.interior?.reset(); this.model.reset(); this.rig.reset(); this.subject = null; this.decideAt = -Infinity;
     this.failAt = Infinity; this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0; this.distrust = []; this.blindSince = null;
     this.types = []; this.lastClose = this.lastVista = this.lastRecover = -Infinity; this.resort = false; this.fromWide = false; this.side = 0; this.arrivingSince = this.roamSince = this.coveredSince = this.blockedSince = null;
-    this.sceneIn = null; this.sceneId = null; this.sceneSide = 0; this.release();
+    this.sceneIn = null; this.sceneId = null; this.sceneSide = 0; this.first = null; this.release();
   }
 
   /** #5389: the viewer's hand is let go of: the planner chooses alone again. */
@@ -319,7 +333,7 @@ export class FollowPlanner {
     return {
       sun: view.sun ?? null, beat, room, favour: this.side, arriving: arrive,
       close: (this.near && plain && !s.moving) || (plain && !opening && !s.moving && s.stood >= T.settle && beat <= BEAT && t - this.lastClose >= T.closeRest && shot?.kind !== 'close' && !shot?.high),
-      wide: this.sceneIn ? opening && (!!this.sceneIn.wide || s.radius > SCENE.big) : plain && opening && !this.direct,
+      wide: this.sceneIn ? opening && (!!this.sceneIn.wide || s.radius > SCENE.big) : plain && opening && !this.direct && this.first !== this.subjectKey && opensWide(this.subjectKey, this.viewer?.at ?? t),
       ...(this.sceneIn && s.kind === 'group' ? { scene: true } : {}),
       vista: plain && !opening && s.moving && s.walked >= T.vistaWalk && !!shot && !shot.drop && t - this.since >= T.vistaShot && t - this.lastVista >= T.vistaRest,
       ...(this.types.length && !opening ? { recent: this.types } : {}),
@@ -455,6 +469,8 @@ export class FollowPlanner {
     // (C19: a scene that asks for a high wide, or a big one, opens on the best high wide there is)
     const far = Math.hypot(view.eye[0] - s.centre[0], view.eye[1] - s.centre[1], view.eye[2] - s.centre[2]), opening = !glide && (jumped || far > 34 || !(far > 0.5) || !!this.sceneIn?.wide);
     this.shot = null; this.types = [];
+    // (#5837: the first Follow of one's own Soul never opens on the high wide; of the others, about one in three does)
+    if (this.viewer?.own && !this.known.has(this.subjectKey)) { this.known.add(this.subjectKey); this.first = this.subjectKey; }
     const list = this.scored(t, s, view, view.eye, opening), establish = !!this.sceneIn && opening && (!!this.sceneIn.wide || s.radius > SCENE.big);
     // (it is cut to, so it is chosen by the shot itself, not by how near it is to the view in hand)
     const pick = (l: typeof list) => (establish ? this.confirmed(t, s, [...l].sort((a, b) => b.v.quality - a.v.quality), (c) => !!c.shot.high) : null) ?? this.confirmed(t, s, l);
@@ -493,7 +509,8 @@ export class FollowPlanner {
     this.types = [typeOf(s, this.shot)];
     // (#5771: a cut only for a new subject or scene; a glide is a move, whatever the framing it goes to, unless no clear
     // way leads there: then the hard rule, no view through what stands between, keeps the cut)
-    if (best && (glide ? !(far > 0.5) || !this.wayClear(eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !best.shot.anchor) : jumped || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && best.shot.high))) this.pendingCut = true;
+    // (#5837: an opening of Follow is a cut whichever shot it takes, as it was when each took the high wide)
+    if (best && (glide ? !(far > 0.5) || !this.wayClear(eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !best.shot.anchor) : jumped || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && (best.shot.high || (!this.direct && !this.sceneIn))))) this.pendingCut = true;
     this.count(this.reason);
   }
 

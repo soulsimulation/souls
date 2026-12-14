@@ -550,14 +550,19 @@ export type DirectoryAct = 'retire' | 'revoke' | 'keep';
  *  `world.new-engine`: the directory does it instead (`/v1/account/souls/<act>`). A retire takes its token from the
  *  gateway and tells the world, whose body leaves by K10's one path (worldd directory.rs); a revoke takes only its
  *  token; a keep clears its agent's ask, so the agent's `retire wait` hears the owner kept it. Its grant is found in
- *  the person's own list; a Soul not on it is left alone. */
-export async function byDirectory(act: DirectoryAct, soulId: string, call: AccountCall, soulIdOf: (grant: string) => string): Promise<boolean> {
+ *  the person's own list; a Soul not on it is left alone, except that a retired one is no longer listed while a world
+ *  that cannot be reached still shows its body and its card (#8081): a retire of a Soul the person `owned` (the view
+ *  token's grants, which keep it) asks the directory, and its `soul-retired` is a retire done. */
+export async function byDirectory(act: DirectoryAct, soulId: string, call: AccountCall, soulIdOf: (grant: string) => string, owned?: () => Promise<readonly string[]>): Promise<boolean> {
   const listed = await call('/v1/account/souls', {});
   const rows = (listed?.body as { souls?: unknown } | null)?.souls;
-  const grant = Array.isArray(rows) ? rows.find((r) => r && typeof r.soul === 'string' && soulIdOf(r.soul) === soulId)?.soul as string | undefined : undefined;
-  if (listed?.status !== 200 || !grant) return false;
+  if (listed?.status !== 200 || !Array.isArray(rows)) return false;
+  let grant = rows.find((r) => r && typeof r.soul === 'string' && soulIdOf(r.soul) === soulId)?.soul as string | undefined;
+  if (!grant && act === 'retire' && owned) grant = (await owned()).find((g) => g.startsWith('soul-') && soulIdOf(g) === soulId);
+  if (!grant) return false;
   const done = await call(`/v1/account/souls/${act}`, act === 'retire' ? { soul: grant, confirm: true } : { soul: grant });
-  return done?.status === 200 && (done.body as { ok?: unknown } | null)?.ok === true;
+  const said = done?.body as { ok?: unknown; refused?: unknown } | null | undefined;
+  return (done?.status === 200 && said?.ok === true) || (act === 'retire' && said?.refused === 'soul-retired');
 }
 export const retireByDirectory = (soulId: string, call: AccountCall, soulIdOf: (grant: string) => string) => byDirectory('retire', soulId, call, soulIdOf);
 /** `byDirectory(act)` from this page, or null on an old-engine world. Each tells the navbar's list to ask again. */
@@ -568,9 +573,12 @@ export function v2Act(act: DirectoryAct): ((soulId: string) => Promise<boolean>)
   return async (soulId) => {
     if (pageSession() !== expected) return false;
     const { soulIdOf } = await import('./bridge.ts');
-    const call: AccountCall = async (path, body) => { const r = await accountPost(place, path, body, expected); return r && pageSession() === expected ? { status: r.status, body: await r.json().catch(() => null) } : null; };
-    const ok = await byDirectory(act, soulId, call, soulIdOf);
-    if (ok && pageSession() === expected) notifyAccountChanged();
+    // accountPost sends nothing once the session has changed; an answer to what was sent stands whatever the session
+    // does meanwhile (#8081: a 200 was dropped when the person's picture loaded during the retire)
+    const call: AccountCall = async (path, body) => { const r = await accountPost(place, path, body, expected); return r && { status: r.status, body: await r.json().catch(() => null) }; };
+    const owned = async () => pageSession() === expected ? (await viewToken(place)).owned.map((o) => o.grant) : [];
+    const ok = await byDirectory(act, soulId, call, soulIdOf, owned);
+    if (ok) notifyAccountChanged();
     return ok;
   };
 }

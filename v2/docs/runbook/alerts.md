@@ -34,9 +34,9 @@ fix.**
   (`watch-state-<run id>`: world ids, check names and counters, nothing secret). With no state (the first run, or an
   evicted cache) it does what a first run does: it tells what is in trouble now and only learns the counters.
 
-  **How late a message can be:** GitHub starts scheduled runs late when it is busy, often by 5 to 15 minutes, so
-  trouble that lasts is told within about 20 minutes, not two. A late message beats none. A small machine of our own
-  can take the job over later with the same command (`--every 60` keeps it running).
+  **How late a message can be:** GitHub keeps the schedule about twice a day, so a timer on the world machine asks for
+  each run ([the beat](#the-beat)): trouble that lasts is told within about six minutes. While that timer is stopped
+  only GitHub's own schedule is left, and a message can be hours late.
 
   **It needs no secret set by hand (#5640).** The look's token: the repository secret `WATCH_TOKEN` when the owner has
   set one; else the job, which runs in the `production` environment for its deploy key (as `offsite-backup.yml`
@@ -199,6 +199,62 @@ health page (O21, `/ops/health`) shows it in each world's Watcher row: a time mo
 the watcher has stopped looking. The watcher's own last run is in its state file (`last.at`, what it saw, what it
 sent).
 
+## The beat
+
+GitHub's own schedule dropped most runs (#7089: three in 30 hours), so the world machine asks for them (#8104).
+`v2/tools/ops/watch/beat.mjs`, started by two systemd timers there:
+
+| timer | when | what it does |
+|---|---|---|
+| `souls-watch-ask.timer` | every five minutes, on the five | asks GitHub for one run of `watch.yml` (`workflow_dispatch`, mode `watch`). A refusal is an exit 1 and one line in its journal, `the watch run was not accepted: HTTP <n>` |
+| `souls-watch-hear.timer` | every minute | reads when a watch run last succeeded. Over 15 minutes ago: one message, `Souls alert: the watch has stopped`. Fresh again: one `Souls recovered: the watch runs again`. Nothing in between; a message not accepted is sent again the next minute |
+
+**The last success.** A watch run that ended well has the look write down the time (`POST /ops/watch` with the look's
+token; the run's log says `success recorded on m1: yes`). `GET /ops/watch?last` gives it to anyone, with no token and
+nothing about any world: `{"last_success_ms": <unix ms or null>, "now_ms": <unix ms>}`. The hearing timer reads it on
+loopback.
+
+**What the beat cannot tell.** Both timers run on the world machine, so a machine that is down or hung tells nobody. A
+check that runs somewhere else reads the same address through the front door (#8112): no answer, or a time over 15
+minutes old, is trouble.
+
+**Where its message goes.** To the watcher's own channel (the Discord channel, or the issue `Souls watcher`), by asking
+for a run of `watch.yml` in mode `silent` or `back`: the machine's token can start runs and nothing else. So with GitHub
+starting no runs, or the token expired, that message cannot leave. To send it straight from the machine, put the Discord
+channel's webhook on one line in `/etc/souls/watch-webhook` (root, mode 600) and run the install again; it says which way
+the messages go.
+
+**The token.** A fine-grained GitHub token with only "Actions: read and write" on this repository, alone on one line in
+`/etc/souls/watch-dispatch.token` (root, mode 600; `WATCH_TOKEN_FILE` names another path at the install). systemd hands it to
+the two services; no environment, argument or log holds it. It was made on 13 Dec 2026 for 90 days, to about 13 Mar 2027:
+**renew it before then**, by replacing the file's one line. The next run reads the new one; nothing is restarted.
+
+**Install, stop, remove.** On the world machine, as root, once the release with #8104 is on it (the install refuses when
+the look is older):
+
+```text
+bash /usr/local/lib/souls/watch/watch/beat.sh install   # lays the units, asks for one run, then starts both timers
+bash /usr/local/lib/souls/watch/watch/beat.sh status    # when each timer runs next, and the last lines of both
+bash /usr/local/lib/souls/watch/watch/beat.sh stop      # asks for no more runs; the silence is told after 15 minutes
+bash /usr/local/lib/souls/watch/watch/beat.sh start     # asks again
+bash /usr/local/lib/souls/watch/watch/beat.sh remove    # undoes the install: both timers, their services, what was heard
+```
+
+For a pause that tells nobody, `remove`, then `install`. `stop` lasts until a reboot. A release refreshes the scripts;
+when it changes one of the four unit files, run `install` again.
+
+**When the message comes:** `status` first. `HTTP 401` is the token (expired or replaced wrongly), `HTTP 403` or `429` is
+GitHub refusing, `HTTP 422` is a changed `watch.yml`. With the asking accepted, read the runs (`gh run list --workflow
+watch.yml`): red or waiting ones say why. Runs that are green with `success recorded on m1: no (...)` mean the front door or
+the look did not take the time. If GitHub ever refuses a run every five minutes for good (12 an hour is far under its
+limits), the fallback is `watch.mjs` run from the same timer; it is not built.
+
+After more than 30 minutes of silence the watcher's next run also says so itself ([the daily line](#the-daily-line-6527)).
+
+**Checks:** `node --test v2/tools/ops/watch/beat.test.mjs` (the 20-minute stop, on a stepped clock), and
+`v2/tools/ops/watch/beat-linux.sh` (install, stop, start and remove on real systemd, with a stand-in for GitHub; the
+workflow `watch-beat-linux`).
+
 ## The daily line (#6527)
 
 **The daily line is the watcher's heartbeat. A morning without it means the watcher is not running**: look at the
@@ -302,6 +358,49 @@ restart by hand hides the cause.
 | `... at act: timeout` or `still-running` | the wave's receipt did not end in 60 s | a stalled world (the watcher's `stalled` or `lag`) |
 | `... at quit: <refusal>` | the client's background process did not end | the client's release (it ended with the runner) |
 | `Souls recovered: the canary Soul acts on production again (...)` | a good run after a told failure, with its two times | nothing |
+
+## The hourly check
+
+The canary reuses a paired Soul; nothing else tries what a new person does first. The hourly check (#8113,
+`v2/tools/ops/watch/door.mjs`) does, once an hour, from the watcher's workflow:
+
+- **sign-in:** the marked test person signs in to Eden's page by a one-time ticket (`tools/release/test-person.mjs`, as
+  `first-day.yml` does), and the directory gives that sign-in its view token;
+- **pairing:** a new Soul's pairing request is made at the directory, its poll says it waits, and it is withdrawn
+  (`/v1/pair/decline`), every time, also when a step after the request failed. Nothing is approved, so no Soul is
+  made. A request whose answer was lost is asked again with `replaces`, which refuses the first `superseded`;
+- **each listed world** (the public list only): its bootstrap names its stream, the stream's pointer is served, and its
+  gateway answers the hello and the view token (`view.started`, or `token.refused` where the test person owns no
+  Soul). A view socket watches and never acts, and wakes no world.
+
+**When.** Each scheduled watch run keeps the time of the last ask in its state (`door.asked_at`) and, once 58 minutes
+have passed, asks GitHub for one run of `watch.yml` in mode `door` (its own concurrency line, `watch-door`). So it holds
+whether runs come every five minutes or GitHub drops some, and a check that hangs or fails is its own red run, never
+a late or red watch run. `gh workflow run watch.yml --ref main -f mode=door` runs one now.
+
+**The test person is shared** with the release's look and the first-day walk (concurrency group `test-person`). The
+check does not join that group (a queued run there would replace a waiting walk): while a run of `release.yml` or
+`first-day.yml` is in progress it skips the sign-in and pairing for that hour, and its line says so; a skip is not a
+failure. It never signs the test person out (its own browser session simply ends), and changes no Soul or world of
+it. The listed worlds are read either way, without a view token when there is none.
+
+**Messages.** Two failed checks in a row send one message through the watcher's sink, the first good check after them
+one more, for each subject: the sign-in and pairing, each listed world, and the list itself. A world that leaves the
+list is forgotten without a word. Each run's job summary has the day's table (`door.mjs --day`, from `door.jsonl`,
+eight days in the Actions cache `door-state-*`); a day of it is what #8113's A2 asks for.
+
+| message | what failed | where to look |
+|---|---|---|
+| `- a new person cannot get in: sign-in: the provider refused a sign-in token (...)` | the ticket was not minted | the provider's key and the test person's id in the `production` environment |
+| `... sign-in: still signed out after 30 s` or `the provider's script did not load` | the page's sign-in | the page's sign-in on the real address, as a person tries it |
+| `... sign-in: the directory's view token answered <n>` | signed in at the provider, refused by the directory | the directory's sign-in (`/v1/account/*` behind the front door) |
+| `... pairing request: the directory answered ...` or `its poll answered ...` | a new Soul cannot ask to pair | the directory's pairing routes (`/v1/pair/*`) |
+| `... withdraw: the decline answered ...` | the request was left waiting (it only shows to the runner's address, and expires) | the directory's decline |
+| `- <world>: its bootstrap answered <n>`, `its stream's pointer ...`, `its gateway ...` | that listed world cannot be watched or reached | the front door's routes for the world, its gateway, the watcher's own messages for it |
+| `- the public world list could not be read` | `/__sim/worlds.json` | the launcher |
+
+Without `CLERK_SECRET_KEY` and `SIM_FIRST_DAY_USER` (the `production` environment's) the job prints
+`door: not configured` and ends green. **Checks:** `node --test v2/tools/ops/watch/door.test.mjs` (stand-ins only).
 
 ## The proof run
 

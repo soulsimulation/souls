@@ -133,6 +133,8 @@ fn humanoid() -> Family {
             r("souls:leg-right", Class::Locomotion, None),
             r("souls:hand-left", Class::Manipulator, Some(1)),
             r("souls:hand-right", Class::Manipulator, Some(2)),
+            // its eyes, as Eden's body has them: `play_music` looks at the playing (#8134, a DJ's part #8133)
+            r("souls:eyes", Class::Gaze, None),
             r("souls:voice", Class::Voice, None),
         ],
     }
@@ -443,6 +445,9 @@ fn entries() -> Json {
             "kind": ["test:none", "test:vessel"], "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
           "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }],
           "steps": [{ "step": "put", "move": "press", "at": "edge", "what": { "arg": "item" }, "slot": "rest" }] },
+        "post": { "who": "anyone", "starts": "act", "takes": { "letter": { "type": "thing", "select": { "of": "things",
+            "kind": "test:letter", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "letter" } }], "steps": [], "effects": [] },
         "stock": { "who": "anyone", "steps": [],
           "effects": [{ "change": "create", "kind": "PLANK", "into": "rest", "event": "stocked" }] },
         "overstock": { "who": "anyone", "steps": [],
@@ -497,14 +502,16 @@ fn entries() -> Json {
     )
     .unwrap();
     // A gesture on the body itself, a hand move with no walk (#4171: sent while its Soul walks); and the body's own
-    // `dance` as Eden's humanoid has it, needing empty hands, which a role's part runs (#6482).
+    // `dance` as Eden's humanoid has it, needing empty hands, which a role's part runs (#6482), and its `play_music` (#8134), a band player's and a DJ's part (#8133).
     let walker = parse(
         r#"{ "format": "souls-entry/1", "kind": "test:walker", "owner": "thing",
       "forms": { "wave": { "who": "anyone", "steps": [{ "step": "move", "move": "wave" }] },
         "jump": { "who": "anyone", "steps": [{ "step": "move", "move": "jump" }] },
         "dance": { "who": "anyone", "starts": "act", "takes": { "for": { "type": "count" } },
           "needs": [{ "need": "hand", "empty": true, "says": "put_down_first" }],
-          "steps": [{ "step": "move", "move": "dance", "for_s": { "arg": "for", "default": 3600 } }], "effects": [] } } }"#,
+          "steps": [{ "step": "move", "move": "dance", "for_s": { "arg": "for", "default": 3600 } }], "effects": [] },
+        "play_music": { "who": "anyone", "starts": "act", "takes": { "for": { "type": "count" } },
+          "steps": [{ "step": "move", "move": "play_music", "for_s": { "arg": "for", "default": 3600 } }], "effects": [] } } }"#,
     )
     .unwrap();
     // W14 (#4090): a planter watered with a can in hand, a kettle filled from the nearest tap on its ground, and the

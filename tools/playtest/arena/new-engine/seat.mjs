@@ -6,12 +6,17 @@
 //
 //   const seat = await pairSeat({ world, dir, label, pkg });   // world: arena/new-engine/world.mjs startWorld's answer
 //   await seat.join(); await seat.cli('act', '<id>', '--wait'); await seat.events(); await seat.stop();
+//
+// Each seat pairSeat pairs has its home told to a served run (lib/served-run.mjs, #8262): the runner's own (`run`),
+// else the process's shared one. So its client ends with the run, however the run ends, though the runner never calls
+// `stop`.
 import { spawn } from 'node:child_process';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { REPO_ROOT } from '../../../lib/paths.mjs';
 import { sleep } from '../../lib/clock.mjs';
 import { pinnedClient } from '../../../lib/pinned-client.mjs';
+import { sharedRun } from '../../lib/served-run.mjs';
 
 let client = null, known = null;
 /** The client a seat runs (#7363): soul's source (`SOUL_CLIENT_SRC=<a soul checkout>/src`) where a run needs unreleased
@@ -55,12 +60,16 @@ function runNode(args, { env, cwd, timeoutMs = 120_000, onText } = {}) {
 /** Pairs one Soul: pair.mjs asks, the test person `owner` (default `label`) approves, the token comes back into the
  *  seat's home. `name`: the Soul's name, saved by its owner on the directory (`/v1/account/souls/profile`), which the
  *  world gives its body (the page's name tag, its search).
- *  `approve(code)`: how the owner approves instead of the directory's dev approval (the smoke clicks the page's card). */
-export async function pairSeat({ world, dir, label, owner = label, name = null, pkg = REPLICA_PKG, approveMs = 60_000, approve = null }) {
+ *  `at`: the one folder that is both the seat's folder and its home, as a person's `~/.souls` is; by default the home is
+ *  `<dir>/<label>/.souls`.
+ *  `approve(code)`: how the owner approves instead of the directory's dev approval (the smoke clicks the page's card).
+ *  `run`: the served run the seat's client ends with (default the process's shared one). */
+export async function pairSeat({ world, dir, label, owner = label, name = null, pkg = REPLICA_PKG, approveMs = 60_000, approve = null, at = null, run = sharedRun() }) {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(label ?? '')) throw new Error('label: lowercase letters, digits, dashes');
-  const folder = resolve(dir, label), home = join(folder, '.souls'), log = join(folder, 'commands.jsonl');
+  const folder = at ? resolve(at) : resolve(dir, label), home = at ? folder : join(folder, '.souls'), log = join(folder, 'commands.jsonl');
   mkdirSync(folder, { recursive: true });
   const env = seatEnv(home, pkg);
+  endsWith(run, { folder, home, env });  // before pairing: a seat that fails while it pairs is ended too
   let asked = null;
   const asking = runNode([(await seatClient()).pair, ...pairArgs(world, label)], { cwd: folder, env, timeoutMs: approveMs + 30_000,
     onText: (t) => { asked ??= t.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve') ?? null; } });
@@ -84,19 +93,30 @@ export async function pairSeat({ world, dir, label, owner = label, name = null, 
     const named = await post('/v1/account/souls/profile', { soul: key, name });
     if (named.status !== 200) throw new Error(`${label}: naming the Soul ${name} answered ${named.status} ${await named.text().catch(() => "")} (a name is the world's once)`);
   }
-  return seatOf({ label, folder, home, soul: said.soul, env, log });
+  return seatOf({ label, folder, home, soul: said.soul, env, log, under: run });
 }
 
-/** A seat over an already paired home. */
-export function seatOf({ label, folder, home, soul, env, log }) {
+/** Tells `run` the seat's home, ended by the client's own `quit`. */
+function endsWith(run, { folder, home, env }) {
+  run.home(home, async () => runNode([(await seatClient()).cli, 'quit'], { cwd: folder, env, timeoutMs: 30_000 }));
+}
+
+/** A seat over an already paired home. The home may be another process's (a seat's own policy, a run over a live seat's
+ *  folder): its client ends with `run` only when one is given.
+ *  `under`: the run whose stop the seat's commands answer to (default `run`): once it is stopping a command is refused,
+ *  since one sent to a stopped client starts it again, and the stop waits for those already sent (#8262). */
+export function seatOf({ label, folder, home, soul, env, log, run = null, under = run }) {
+  if (run) endsWith(run, { folder, home, env });
   let body = null;
   const seat = {
     label, soul, home, folder,
     info: () => ({ id: label, soulId: soul, body, home }),
     /** The thin command with this seat's Soul; → its JSON answer (or {ok:false, raw}) */
     async cli(...words) {
+      under?.signal.throwIfAborted();
       const t = Date.now();
-      const r = await runNode([(await seatClient()).cli, ...words, '--soul', soul], { cwd: folder, env, timeoutMs: 120_000 });
+      const sent = seatClient().then((c) => runNode([c.cli, ...words, '--soul', soul], { cwd: folder, env, timeoutMs: 120_000 }));
+      const r = await (under ? under.starting(sent) : sent);
       const answer = lastJson(r.out) ?? { ok: false, raw: (r.out + r.err).slice(-500) };
       appendFileSync(log, JSON.stringify({ at: t, ms: Date.now() - t, words, answer }) + '\n');
       return answer;

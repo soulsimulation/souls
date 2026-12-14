@@ -56,7 +56,7 @@ function setup() {
   script(join(t, 'stubs/ssh'), `printf 'ssh\\t%s\\n' "$*" >> ${log}\nwhile [ "\${1:-}" = -o ]; do shift 2; done; shift\ncase "$*" in true) exit 0;; *" verify "*) cat > /dev/null; echo ok; exit 0;; "bash -s --"*) [ ! -e ${t}/ssh-drop ] || { cat > /dev/null; exit 255; }; [ ! -e ${t}/tamper-manifest ] || echo tampered >> ${root}/releases/${build}/RELEASE-MANIFEST.json; [ ! -e ${t}/tamper-keeper ] || echo '{"keeper":{"pid":1}}' > ${data}/keeper.json;; esac\nexec env -i PATH="${fakebin}:$PATH" HOME=/nonexistent bash -c "$*"`);
   script(join(t, 'stubs/scp'), `printf 'scp\\t%s\\n' "$*" >> ${log}\ndest="\${@: -1}"; dest="\${dest#*:}"\ncase "$dest" in\n*compact-backup.sh) cat > "$dest" <<'BK'\n#!/usr/bin/env bash\nB=$(mktemp -d ${t}/host/$1-$2-XXXXXX)\nfor f in worlds/eden/sim.db worlds/mars/sim.db accounts.sqlite body-collections.sqlite; do mkdir -p "$(dirname "$B/$f")"; : > "$B/$f"; echo '{"dropped":{}}'; done\necho "$B"\nBK\n;;\n*sim-quick-check.mjs) echo 'for (const f of process.argv.slice(2)) console.log("ok " + f);' > "$dest";;\n*) : > "$dest";;\nesac`);
   // build, browser and manifest tools
-  script(join(t, 'stubs/node'), `printf 'node\\t%s\\n' "$*" >> ${log}\nif [ -n "\${STUB_FAIL:-}" ] && [[ "$*" == *"$STUB_FAIL"* ]]; then exit 1; fi\ncase "$1" in *release-probe.mjs)\n  while [ $# -gt 0 ]; do [ "$1" = --out ] && out="$2"; shift; done\n  mkdir -p "$out"; touch "$out/ready"\n  for i in $(seq 1 600); do { [ -e "$out/released" ] || [ -e "$out/stop" ]; } && break; sleep 0.05; done\n  exit "\${STUB_PROBE_RC:-0}";;\nesac\nexit 0`);
+  script(join(t, 'stubs/node'), `printf 'node\\t%s\\n' "$*" >> ${log}\nif [ -n "\${STUB_FAIL:-}" ] && [[ "$*" == *"$STUB_FAIL"* ]]; then printf '%b' "\${STUB_SAY:-}"; exit 1; fi\ncase "$1" in *release-probe.mjs)\n  while [ $# -gt 0 ]; do [ "$1" = --out ] && out="$2"; shift; done\n  mkdir -p "$out"; touch "$out/ready"\n  for i in $(seq 1 600); do { [ -e "$out/released" ] || [ -e "$out/stop" ]; } && break; sleep 0.05; done\n  exit "\${STUB_PROBE_RC:-0}";;\nesac\nexit 0`);
   script(join(t, 'stubs/python'), `printf 'python\\t%s\\n' "$*" >> ${log}`);
   script(join(t, 'stubs/release'), `printf 'release\\t%s base=%s noinstall=%s\\n' "$*" "$SIM_WORLDS_BASE" "\${SIM_RELEASE_NO_INSTALL:-}" >> ${log}\n[ -z "\${STUB_EYES_WARN:-}" ] || echo "WARN edenEyes: degraded (\$STUB_EYES_WARN)"\nmkdir -p ${t}/lane/${build} ${root}/releases/${build}/tools/world-launcher/deploy\necho manifest > ${t}/lane/${build}/RELEASE-MANIFEST.json\necho manifest > ${root}/releases/${build}/RELEASE-MANIFEST.json\nprintf '${keeperSource}' > ${root}/releases/${build}/tools/world-launcher/keeper.mjs\ncp ${root}/releases/${PREV}/tools/world-launcher/deploy/activate.sh ${root}/releases/${build}/tools/world-launcher/deploy/activate.sh\ncp ${join(HERE, 'deploy/install.sh')} ${root}/releases/${build}/tools/world-launcher/deploy/install.sh\necho ${build} > ${root}/releases/${build}/BUILD`);
   // browsers: a folder that holds Chromium
@@ -229,6 +229,17 @@ test('a failed post-live verdict is recorded and the later evidence still runs',
   assert.equal(result.status, 'live-with-failures');
   assert.equal(result.detail, 'poster-verdict');
   assert.match(r.stdout, /is LIVE, with failed checks: poster-verdict/);
+});
+
+test('#8222: a failed cdn-walk prints the failed pages\' problems in the job log, or its last lines when it never judged a page', () => {
+  let s = setup(), r = s.run(s.base, { STUB_FAIL: 'cdn-walk.mjs', STUB_SAY: '{"url":"x"}\\nPROBLEM /w/eden/ phone2: origin served a CDN-listed asset: /a.glb\\n{"result":"FAIL"}\\n' });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /FAILED cdn-walk \(exit 1\)[^\n]*\n {3}PROBLEM \/w\/eden\/ phone2: origin served a CDN-listed asset: \/a\.glb\n/);
+  assert.doesNotMatch(r.stdout, /\{"result":"FAIL"\}/);
+  s = setup(); r = s.run(s.base, { STUB_FAIL: 'cdn-walk.mjs', STUB_SAY: 'Error: no browser\\n' });
+  assert.match(r.stdout, /FAILED cdn-walk[^\n]*\n {3}Error: no browser\n/);
+  s = setup(); r = s.run(s.base, { STUB_FAIL: 'cdn-walk.mjs' });
+  assert.equal(JSON.parse(readFileSync(join(s.out, 'ship-result.json'), 'utf8')).detail, 'cdn-walk', 'an empty log stops nothing');
 });
 
 // 25 Nov: /pair answered 403 because Caddy could not traverse /srv/sim-worlds (750). install.sh (run on every release)

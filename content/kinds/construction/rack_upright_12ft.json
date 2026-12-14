@@ -19,7 +19,7 @@
    "n": 28,
    "type": "int",
    "unit": "count",
-   "default": 2,
+   "default": 1,
    "audience": {
     "rule": "everyone"
    }
@@ -47,6 +47,24 @@
    "type": "int",
    "unit": "count",
    "default": 2,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "member_stand_mm": {
+   "n": 62,
+   "type": "int",
+   "unit": "mm",
+   "default": 1860,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "member_raise_foot_mm": {
+   "n": 63,
+   "type": "int",
+   "unit": "mm",
+   "default": 60,
    "audience": {
     "rule": "everyone"
    }
@@ -326,7 +344,7 @@
   "ever": true
  },
  "text": {
-   "card": "A 3.7 m (12 ft) rack frame: two carry, raise and hold it for its beams.",
+   "card": "Two carry and raise a 12 ft rack frame. One holds it for two levels of beams.",
    "frame": "frame"
  },
  "card": {

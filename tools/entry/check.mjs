@@ -14,6 +14,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as F from './format.mjs';
+import {KIT_ROLES} from '../../packages/generators/src/kit.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const KINDS_DIR = join(ROOT, 'content/kinds');
@@ -32,6 +33,7 @@ export const RULES = Object.freeze({
   shape: 'the entry is well formed (the format\'s own rules)',
   hatch: 'a code hatch is for what no declared form can say: it reads two or more fields, and a kind has at most four',
   refs: 'every kind it refers to is loaded, and kinds do not refer to each other in a circle',
+  drawn: 'every part its shape gives a role has a role the page\'s kit draws (KIT_ROLES)',
 });
 
 /** What "cheap" means, counted at the maximum. A kind over any of these is refused before it runs. */
@@ -42,6 +44,7 @@ const BYTES = {bool: 1, enum: 1, int: 8, duration: 8, text: 8};
 const LINK_EDGE_BYTES = 8;
 
 const CARD_MOST = 80;
+const ROLES = new Set(KIT_ROLES);
 const ENGINE_WORDS = new Set(['engine', 'server', 'mars', 'wire', 'tick', 'ticks', 'eden', 'mjs', 'json', 'glb', 'ts', 'js', 'file', 'path', 'api', 'rpc', 'cmd', 'sim']);
 const TIME_WORDS = new Set(['hour', 'hours', 'noon', 'midnight', 'daily', 'weekly', 'weekday', 'clock', 'dawn', 'dusk', 'morning', 'evening', 'sunrise', 'sunset', 'oclock', 'am', 'pm']);
 const LABEL_WORDS = ['quiet', 'cosy', 'cozy', 'calm', 'peaceful', 'lively', 'busy', 'bustling', 'crowded', 'lonely', 'relaxing', 'romantic', 'comfy', 'charming', 'popular', 'boring', 'cheerful', 'gloomy'];
@@ -112,6 +115,10 @@ function rules(entry) {
     for (const t of tokens(fn)) if (TIME_WORDS.has(t)) add('no-waiting', p, `"${fn}" names a time of day ("${t}"); times are the agent's, schedules are SA-F16's`, 'name the form for what it does');
     for (const k of ['needs', 'steps', 'effects']) if ((f[k]?.length ?? 0) > BUDGET.perForm) add('bounded', `${p}.${k}`, `${f[k].length} ${k}, more than ${BUDGET.perForm}`, `split the form so each has at most ${BUDGET.perForm} ${k}`);
   }
+  // drawn (#8251): the kit refuses a def whose shape names a role it does not know (`def.invalid`), so the thing is not drawn
+  (entry.looks?.shape?.shapes ?? []).forEach((s, i) => {
+    if (isObj(s) && s.role !== undefined && !ROLES.has(s.role)) add('drawn', `looks.shape.shapes.${i}.role`, `"${s.role}" is not a role of the page's kit, which refuses the shape`, 'use a role of KIT_ROLES (packages/generators/src/kit.ts) that fits the part, or add one there');
+  });
   for (const fname of Object.keys(state)) for (const t of tokens(fname)) if (TIME_WORDS.has(t)) add('no-waiting', `state.${fname}`, `"${fname}" names a time of day ("${t}")`, 'a schedule is SA-F16\'s; name the field for what it holds');
 
   // bounded: every link type says how many edges it holds, and state at its maximum is within the budget.
@@ -199,6 +206,15 @@ function wayOut(entry, add) {
         if (e.change === 'link') linked.add(e.link);
         if (e.change === 'timer') armed.add(e.form);
       }
+    }
+  }
+  // #8186: a form for its holder needs a way to come to hold the thing: a form of its own that puts it in the actor's hand
+  // (a take), or, for a vehicle, a drive seat a body can take (its holder is whoever sits there, replica's who_may).
+  const takes = Object.values(forms).some(f => (f.effects ?? []).some(e => e?.change === 'reparent' && e.what === 'this' && e.into === 'actor_hand'));
+  const drive = entry.vehicle?.drive, seat = typeof drive === 'string' && entry.slots?.[drive]?.admits === 'body';
+  if (entry.owner === 'thing' && !takes && !seat) {
+    for (const [fn, f] of Object.entries(forms)) {
+      if (f.who === 'holder' && (f.starts ?? 'act') === 'act') add('way-out', `forms.${fn}.who`, `"${fn}" is for whoever holds it, and nothing this kind offers puts it in a hand`, 'add a take: {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}], "steps": [{"step": "take"}], "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]}');
     }
   }
   for (const [fn, f] of Object.entries(forms)) {

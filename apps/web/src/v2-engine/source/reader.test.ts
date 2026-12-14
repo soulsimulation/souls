@@ -129,6 +129,8 @@ async function run(world: World, newest: number, served: number, polls: number, 
     if (path === '/a/headers/h') return 'header';
     const g = `/a/b/c/d/g/${generation}/`;
     if (path === `${g}baseline`) return baseline;
+    // #7986: the writer puts a words file beside its baseline and every part: here they hold none
+    if (path.startsWith(g) && path.endsWith('.text') && !(Number.parseInt(path.slice(g.length), 10) > served)) return encode([]);
     const n = path.startsWith(g) ? path.slice(g.length) : '';
     return /^\d+$/.test(n) && Number(n) <= served ? n : null;
   };

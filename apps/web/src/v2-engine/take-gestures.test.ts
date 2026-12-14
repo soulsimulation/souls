@@ -26,7 +26,8 @@ test('every move a body form runs plays a pose of its own, never another move\'s
   }
   for (const [move, want] of [['souls:nod@1', 'nod'], ['shake_head', 'shake-head'], ['shrug', 'shrug'], ['look_around', 'look-around'], ['slump', 'slump']])
     assert.equal(gestureOf(move), want, move);
-  for (const move of ['consume', 'pour', 'souls:walk', 'hold_hand']) assert.equal(gestureOf(move), null, move);
+  for (const move of ['consume', 'souls:walk', 'hold_hand']) assert.equal(gestureOf(move), null, move);
+  assert.equal(gestureOf('pour'), 'clip:pour', 'a move made at a point of a thing may be drawn by a clip (#8128)');
 });
 
 test('a standing body plays the gesture from the move start to its end, then stands idle; a cancel ends it early', () => {
@@ -194,6 +195,14 @@ test('run-owned ends preserve a different run at the same tick, but cut their ow
   const legacy = [gestureFrom({ name: 'eden:wave', start: 0, ends: [2_000_000] })!];
   cut(legacy, 500_000);
   assert.equal(legacy[0].end, 500_000, 'an old stream without run identity retains its body-wide behavior');
+});
+
+test('#8129: a contact move with a phase between contact and recovery presses to a second point at that phase\'s end', () => {
+  for (const name of ['slide', 'turn', 'tug', 'swing', 'stroke']) {
+    const g = gestureFrom({ name: `souls:${name}@1`, start: t0, ends: [t0 + 250_000, t0 + 650_000, t0 + 950_000], limbs: ['souls:hand-right'] })!;
+    assert.deepEqual(g.press, { hand: 'right', start: t0, contact: t0 + 250_000, second: t0 + 650_000, end: t0 + 950_000 }, name);
+  }
+  for (const name of ['knock', 'lock', 'press']) assert.equal(gestureFrom({ name, start: t0, ends: [t0 + 300_000, t0 + 750_000], limbs: ['souls:hand-left'] })!.press!.second, undefined, `${name} has one point`);
 });
 
 test('press keeps the actual hand and phase times, including cosmetic cancellation recovery across chunks',async()=>{

@@ -457,6 +457,18 @@ fn create_with(
     at: Vec3,
     fields: BTreeMap<u64, Value>,
 ) -> Value {
+    create_in(sequence, node, kind, (parent, None), at, fields)
+}
+
+/// [`create_with`] in slot `slot` of `parent` (supported by the slot), or on it.
+fn create_in(
+    sequence: u64,
+    node: Id,
+    kind: &str,
+    (parent, slot): (Id, Option<u64>),
+    at: Vec3,
+    fields: BTreeMap<u64, Value>,
+) -> Value {
     Effect {
         envelope: Envelope {
             sequence,
@@ -471,15 +483,15 @@ fn create_with(
                 node,
                 kind: name(&fullname(kind)),
                 pose: Pose {
-                    frame: Frame {
-                        node: parent,
-                        slot: None,
-                    },
+                    frame: Frame { node: parent, slot },
                     position: at,
                     orientation: Quat::IDENTITY,
-                    support: Support::Surface {
-                        surface: parent,
-                        height: 0,
+                    support: match slot {
+                        Some(_) => Support::Slot,
+                        None => Support::Surface {
+                            surface: parent,
+                            height: 0,
+                        },
                     },
                 },
                 audience: Audience::Everyone,
@@ -1267,6 +1279,130 @@ fn i7820_a_chest_set_down_and_lifted_again_leaves_no_cut() {
     run.stop();
 }
 
+/// #8001: a seated assembly, 6 m east and 3.5 m south of the first birth ([`seated_at`]): a frame with no box of its
+/// own and one slot 900 mm south of its origin (+z), holding a wall 3 m long east to west, 200 mm thick and 800 mm
+/// high in it; and a plank 2.4 m long, 200 mm wide and 100 mm high lying 3 m east and 3 m south of the birth, to be
+/// taken (a crate's kind: two hands, its `take`).
+fn world_seated() -> Replica {
+    let mut r = world();
+    let q = seated_at();
+    let s = first_spot();
+    let solids = |row: [u64; 7]| {
+        BTreeMap::from([(
+            sim::ground::scene::F_SOLIDS,
+            Value::Array(vec![Value::Array(row.map(Value::Uint).to_vec())]),
+        )])
+    };
+    let frame = BTreeMap::from([(
+        sim::ground::scene::F_SLOTS,
+        Value::Array(vec![Value::Array(
+            [1u64, 0, 0, 900].map(Value::Uint).to_vec(),
+        )]),
+    )]);
+    let v = r.version();
+    let wall = create_in(
+        v + 1,
+        seated_wall(),
+        CHEST,
+        (seated_frame(), Some(1)),
+        Vec3::ZERO,
+        solids([0, 0, 1500, 100, 0, 0, 800]),
+    );
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(r.header().hash().to_bytes())),
+        (
+            2,
+            Value::Array(vec![
+                create_with(v, seated_frame(), RACK, ground(), q, frame),
+                wall,
+                create_with(
+                    v + 2,
+                    plank(),
+                    CRATE,
+                    ground(),
+                    Vec3::new(s.x + 3_000_000, 0, s.z + 3_000_000),
+                    solids([0, 0, 1200, 100, 0, 0, 100]),
+                ),
+            ]),
+        ),
+    ])))
+    .unwrap();
+    r.apply(&Part::read(&part).unwrap())
+        .expect("the seated assembly and the plank");
+    r
+}
+
+fn seated_at() -> Vec3 {
+    let s = first_spot();
+    Vec3::new(s.x + 6_000_000, 0, s.z + 3_500_000)
+}
+fn seated_frame() -> Id {
+    id(9)
+}
+fn seated_wall() -> Id {
+    id(10)
+}
+fn plank() -> Id {
+    id(11)
+}
+
+/// #8001: a long thing set down beside a seated assembly lands clear of the part seated in it, not refused
+/// `edit.overlaps-thing`: the set-down's chooser meets what stands in a slot that has a point, as the rule judges it.
+/// Ada takes the plank, walks east to 800 mm north of the wall and sets it down `here`: it lies north to south as she
+/// holds it, so most places near her would lay its 2.4 m through the wall.
+#[test]
+fn i8001_a_long_thing_set_down_beside_a_seated_assembly_lands_clear() {
+    let (run, mut a, _b) = serve_built(
+        "i8001-seated",
+        Mem::with(Vec::new()),
+        None,
+        world_seated,
+        false,
+    );
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let ada_body = run.body_of(ada()).expect("Ada is born");
+    let s = first_spot();
+    walk_to(&mut a, s.x + 3_000_000, s.z + 3_500_000);
+    a.act("test:take", Some(plank()), BTreeMap::new())
+        .expect("the plank is taken");
+    assert_eq!(at(&run.replay(), plank()).0, Some(ada_body), "held by Ada");
+    let q = seated_at();
+    walk_to(&mut a, q.x, q.z);
+    let put = a.act(SET_DOWN, Some(plank()), word("here"));
+    println!("#8001 set down beside the seated wall: {put:?}");
+    put.expect("set down clear of the wall, not refused");
+    let r = run.replay();
+    let (parent, _, p) = at(&r, plank());
+    assert_eq!(parent, Some(ground()), "the plank is on the open ground");
+    let t = r.tree();
+    let g = t.handle(ground()).unwrap();
+    let boxes = |id: Id| {
+        let h = t.handle(id).unwrap();
+        let x = sim::ground::scene::xform_to(t, h, g).unwrap();
+        replica::kinds::solid::now(t.node(h).unwrap().fields(), x.pos, x.rot).unwrap()
+    };
+    let span = |b: &replica::kinds::solid::Solid, k: usize| {
+        let v = b.ring.iter().map(|p| p[k]);
+        (v.clone().min().unwrap(), v.max().unwrap())
+    };
+    for pb in boxes(plank()) {
+        for wb in boxes(seated_wall()) {
+            let (px, wx) = (span(&pb, 0), span(&wb, 0));
+            let (pz, wz) = (span(&pb, 1), span(&wb, 1));
+            println!("#8001 plank at {p:?}: x {px:?} z {pz:?}; wall x {wx:?} z {wz:?}");
+            let apart = px.1 <= wx.0 + 10_000
+                || wx.1 <= px.0 + 10_000
+                || pz.1 <= wz.0 + 10_000
+                || wz.1 <= pz.0 + 10_000;
+            assert!(
+                apart,
+                "the plank at {p:?} ({px:?}, {pz:?}) stands clear of the wall ({wx:?}, {wz:?})"
+            );
+        }
+    }
+    run.stop();
+}
+
 /// The thing in the bench's slot.
 fn made_on_bench(r: &Replica) -> Option<Id> {
     let t = r.tree();
@@ -1571,6 +1707,7 @@ mod makes {
                 },
                 has: sim::routes::HANDS,
                 crossing: None,
+                rise: None,
             }
         }
 

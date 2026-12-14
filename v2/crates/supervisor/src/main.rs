@@ -5,6 +5,7 @@
 //!                               (with --sleep $WORLDS_ROOT/alarms.sock when SOULS_SLEEP=1: a quiet world sleeps, O2)
 //! supervisor ready <world>      the unit's ExecStartPost (after worldd said READY=1): record that it serves
 //! supervisor exited <world>     the unit's ExecStopPost: record how it ended, from $SERVICE_RESULT and $EXIT_*
+//! supervisor unhold <world>     let a world held for memory go (#8105); world-start.sh runs it before it starts one
 //! supervisor health [<world>]   print the health record (every world's, without a name)
 //! supervisor pin <world> <hash> pin a build in the directory (W8's set_build)
 //! supervisor generation <world> print the world's store generation, its folder's `generation` (#4954), or `none`
@@ -90,8 +91,13 @@ fn world_arg(args: &[String]) -> Result<World, String> {
 /// #3365: the world from its folder, behind the gateway). Returns only on failure.
 fn launch(root: &Path, world: &World) -> i32 {
     let name = world.name();
+    let hold = health::memory_hold(&health::read(root, &name));
     if let Err(e) = health::record(root, &name, now_ms(), Event::Start) {
         eprintln!("launch: health record: {e}");
+    }
+    // #8105: killed for memory again and again: held, so it stops taking memory and processor time from the others.
+    if let Some(why) = hold {
+        return held(root, &name, &why);
     }
     let fences = supervisor::archive_fences();
     if let Err(e) = with_world_store(root, world, |s| {
@@ -240,6 +246,12 @@ fn run(args: &[String]) -> Result<i32, String> {
             );
             Ok(0)
         }
+        Some("unhold") => {
+            let name = world_arg(args)?.name();
+            let was = health::unhold(&root, &name, now_ms()).map_err(|e| e.to_string())?;
+            println!("{name} was {}held for memory", if was { "" } else { "not " });
+            Ok(0)
+        }
         Some("health") => {
             let names: Vec<String> = match args.get(2) {
                 Some(_) => vec![world_arg(args)?.name()],
@@ -334,7 +346,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             }
         }
         _ => Err(
-            "usage: supervisor launch|ready|exited|health|pin|generation|hash|directory-get|alarms|wake|stopped ... (see the crate's docs)"
+            "usage: supervisor launch|ready|exited|unhold|health|pin|generation|hash|directory-get|alarms|wake|stopped ... (see the crate's docs)"
                 .into(),
         ),
     }

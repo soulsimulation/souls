@@ -140,6 +140,13 @@ pub fn rise_point_by(
         node: at.floor,
         slot: None,
     };
+    let holds = |p: Vec3| !taken(p) && floor.place_built(body, frame, p, at.facing, build).is_ok();
+    rise_search(at, rise_bound(build), &holds)
+}
+
+/// [`rise_point_by`]'s search on its own (#8000): the first point, in the rise's order, that `holds`, within `bound` of
+/// the stand point of seat `at`, and whether it lies on the seat's exit.
+fn rise_search(at: &PlaceAt, bound: i64, holds: &dyn Fn(Vec3) -> bool) -> R<Option<(Vec3, bool)>> {
     let stand = at.stand()?;
     let (dx, dz) = (stand.x - at.point.x, stand.z - at.point.z);
     let len = (i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt() as i64;
@@ -157,8 +164,6 @@ pub fn rise_point_by(
             .map_err(turned)?;
         [f.x, f.z]
     };
-    let bound = rise_bound(build);
-    let holds = |p: Vec3| !taken(p) && floor.place_built(body, frame, p, at.facing, build).is_ok();
     let out = |d: [i64; 2], k: i64| {
         Vec3::new(
             stand.x + d[0] * k * RISE_STEP / 1_000_000,
@@ -187,6 +192,164 @@ pub fn rise_point_by(
         }
     }
     Ok(None)
+}
+
+/// The ground a body's rise is looked for on, on its seat's floor (#8000): the running world's surfaces ([`OnFloor`]),
+/// or a route map's, where BUILDSAFE asks the same rise of the ground after an edit (`crate::edit::safety`). Points are
+/// µm in the floor's frame, read by x and z.
+pub(crate) trait Footing {
+    /// Where the body stands at `p`, its hover included: none off the floor.
+    fn stand(&self, p: Vec3) -> Option<Vec3>;
+    /// Whether the body stands at `p`.
+    fn holds(&self, p: Vec3) -> bool {
+        self.stand(p).is_some()
+    }
+    /// Whether `p` lies over water or wading ground ([`Floors::wet`]).
+    fn wet(&self, p: Vec3) -> bool;
+    /// Whether the dry ground at `p` is sealed off from the main ground ([`Floors::sealed`]).
+    fn sealed(&self, p: Vec3) -> bool;
+}
+
+/// [`Footing`] on the running world's floor `floor`, node `node`.
+struct OnFloor<'a> {
+    floor: &'a Surface,
+    floors: &'a dyn Floors,
+    body: Id,
+    node: Id,
+    facing: Quat,
+    build: Build,
+}
+
+impl Footing for OnFloor<'_> {
+    fn stand(&self, p: Vec3) -> Option<Vec3> {
+        let frame = Frame {
+            node: self.node,
+            slot: None,
+        };
+        self.floor
+            .place_built(self.body, frame, p, self.facing, self.build)
+            .ok()
+            .map(|b| b.pose.position)
+    }
+
+    fn wet(&self, p: Vec3) -> bool {
+        self.floors.wet(self.node, p)
+    }
+
+    fn sealed(&self, p: Vec3) -> bool {
+        self.floors.sealed(self.node, p, self.build)
+    }
+}
+
+/// What a thing gives the rises of the bodies held in it: its own boxes ([`Slots::footprint`]) and its seats.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Around {
+    pub own: Footprint,
+    pub places: Vec<PlaceAt>,
+}
+
+/// Where a body held in a place rises from, and what its rise passes over: all [`find_rise`] reads besides the ground and
+/// the other bodies (#8000).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rise {
+    /// Its seat, moved to its own place for a body standing in a place of several (#5883 review: a dancer rises from its
+    /// own place's stand point, never the seat's).
+    pub from: PlaceAt,
+    /// Its seat at the body's own place in it (E16: a bench's places): where a step off or a climb out starts.
+    pub here: PlaceAt,
+    /// Whether it stands there (a lectern, a dance floor's place), rather than sits or lies.
+    pub stood: bool,
+    /// Whether its place is reached by a line of holds (#7373): it is climbed down.
+    pub holds: bool,
+    pub build: Build,
+    pub around: std::sync::Arc<Around>,
+}
+
+/// How a held body rises, and where it stands then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Risen {
+    /// It steps off at this point, the rise search's ([`rise_search`]); `way` when the straight line there is a way out.
+    Steps { to: Vec3, way: bool },
+    /// It climbs down its place's holds to this point.
+    Down(Vec3),
+    /// It climbs out to this point ([`climb_point`]).
+    Climbs(Vec3),
+    /// It is stood beside the exit's point that bodies take (#7647).
+    Beside(Vec3),
+}
+
+impl Risen {
+    /// Where it stands then (x and z).
+    pub(crate) fn to(self) -> Vec3 {
+        match self {
+            Risen::Steps { to, .. } | Risen::Down(to) | Risen::Climbs(to) | Risen::Beside(to) => to,
+        }
+    }
+}
+
+/// How and where the body of `r` rises on `g`, passing over the points `taken` calls taken and, where it can, those
+/// `in_way` calls in the way into another seat (#6718): the one rule of a rise, for the world's ([`Slots::stand`]) and for
+/// BUILDSAFE's question whether an edit leaves one (`crate::edit::safety`, #8000). `None`: it has no way out.
+///
+/// The rise search's point first ([`rise_search`]), off the seat's exit or for a body that stood only by a way out; then a
+/// climb out; then, for a seat with no holds, a point beside an exit that bodies take.
+pub(crate) fn find_rise(
+    g: &dyn Footing,
+    r: &Rise,
+    taken: &dyn Fn(Vec3) -> bool,
+    in_way: Option<&dyn Fn(Vec3) -> bool>,
+) -> R<Option<Risen>> {
+    let bound = rise_bound(r.build);
+    let search = |holds: &dyn Fn(Vec3) -> bool| rise_search(&r.from, bound, holds);
+    let free = |q: Vec3| !taken(q) && g.holds(q);
+    // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing, never
+    // through another cut (a table in front of the chair); else it stands at the stand point at once.
+    let clear = Climb::of(g, &r.here, &r.around.own, &|_| false, r.build);
+    // A point clear of the ways is kept only where the body would stand on it (below): else the rise is chosen as it is
+    // with no ways to keep clear of, never newly climbed out or refused.
+    let stands = |(p, on_exit): (Vec3, bool)| {
+        let way = clear.way_out(p);
+        if r.stood { way } else { on_exit || way }
+    };
+    let apart = match in_way {
+        Some(in_way) => search(&|q| !in_way(q) && free(q))?.filter(|&f| stands(f)),
+        None => None,
+    };
+    let found = match apart {
+        Some(found) => Some(found),
+        None => search(&free)?,
+    };
+    if let Some((to, on_exit)) = found {
+        if r.holds {
+            return Ok(Some(Risen::Down(to)));
+        }
+        let way = clear.way_out(to);
+        // A body that stood, with no way out along its step, is never put at the stand point at once: it climbs out
+        // below, or stays. Nor is a body seated whose rise point lies off the exit (#6607) with no way out to it: it is
+        // never set down beside its seat past a cut; it climbs out below instead.
+        if way || (!r.stood && on_exit) {
+            return Ok(Some(Risen::Steps { to, way }));
+        }
+    }
+    if let Some(to) = climb_point(g, &r.here, &r.around, taken, r.build)? {
+        return Ok(Some(Risen::Climbs(to)));
+    }
+    // #7647: a seated body is stood on its seat's exit at once, way or none (above), and its sit was admitted for that
+    // ([`Slots::can_rise`]). Where bodies take every point there and nothing else holds it (no way out, no climb out), it
+    // is stood instead at a point beside the exit's, within the same bound, that the floor reaches from it with no cut
+    // between ([`Climb::way_out`] from that point): so an admitted sit can rise wherever bodies leave it room, never
+    // refused `off-surface` because the seat's own point has no straight way to the side.
+    if r.holds || r.stood {
+        return Ok(None);
+    }
+    let Some((e, _)) = search(&|q| g.holds(q))?.filter(|&(_, on_exit)| on_exit) else {
+        return Ok(None);
+    };
+    let beside = Climb {
+        from: Vec3::new(e.x, 0, e.z),
+        ..clear
+    };
+    Ok(search(&|q| free(q) && beside.way_out(q))?.map(|(p, _)| Risen::Beside(p)))
 }
 
 /// Hands `body` into place `key.2` of seat `at` under driver `d` at `now`, held turned as its place faces (#6774), and
@@ -333,46 +496,65 @@ fn near_ring(r: &[[i64; 2]; 4], p: [i64; 2], grow: i64) -> bool {
     })
 }
 
-/// What a climb out (E11d) is checked against: the floor, the world's water on it ([`Floors::wet`]), the boxes of the
-/// thing climbed out of, and whether a body already stands at a point; from where (`from`, x and z) and the height of
+/// The points a climb out looks at, as squared distance, x and z from the seat's point: the grid of [`CLIMB_STEP`] within
+/// [`CLIMB_BOUND`], nearest first (ties by x, then z). Sorted once.
+fn climb_grid() -> &'static [(i64, i64, i64)] {
+    static GRID: std::sync::OnceLock<Vec<(i64, i64, i64)>> = std::sync::OnceLock::new();
+    GRID.get_or_init(|| {
+        let n = CLIMB_BOUND / CLIMB_STEP;
+        let mut grid: Vec<(i64, i64, i64)> = (-n..=n)
+            .flat_map(|i| (-n..=n).map(move |j| (i * CLIMB_STEP, j * CLIMB_STEP)))
+            .map(|(dx, dz)| (dx * dx + dz * dz, dx, dz))
+            .filter(|(d2, ..)| *d2 <= CLIMB_BOUND * CLIMB_BOUND)
+            .collect();
+        grid.sort_unstable();
+        grid
+    })
+}
+
+/// What a climb out (E11d) is checked against: the floor and the water on it ([`Footing`]), the boxes of the thing
+/// climbed out of, and whether a body already stands at a point; from where (`from`, x and z) and the height of
 /// the floor it starts from (`base`).
 struct Climb<'a> {
-    floor: &'a Surface,
-    floors: &'a dyn Floors,
+    ground: &'a dyn Footing,
     own: &'a [[[i64; 2]; 4]],
     taken: &'a dyn Fn(Vec3) -> bool,
-    body: Id,
-    node: Id,
-    facing: Quat,
     from: Vec3,
     base: i64,
     build: Build,
 }
 
-impl Climb<'_> {
-    fn frame(&self) -> Frame {
-        Frame {
-            node: self.node,
-            slot: None,
+impl<'a> Climb<'a> {
+    /// From the point of seat `at`, whose thing's own boxes are `own`.
+    fn of(
+        ground: &'a dyn Footing,
+        at: &PlaceAt,
+        own: &'a [[[i64; 2]; 4]],
+        taken: &'a dyn Fn(Vec3) -> bool,
+        build: Build,
+    ) -> Climb<'a> {
+        Climb {
+            ground,
+            own,
+            taken,
+            from: Vec3::new(at.point.x, 0, at.point.z),
+            base: at.point.y - at.place.height,
+            build,
         }
     }
 
     /// Where the body stands at `p` on the floor, when it may land there: a dry floor point within a step's height
     /// ([`crate::ground::STEP`]) of the floor it starts from, where no body stands.
     fn landing(&self, p: Vec3) -> Option<Vec3> {
-        let b = self
-            .floor
-            .place_built(self.body, self.frame(), p, self.facing, self.build)
-            .ok()?;
-        let foot = b.pose.position.y - self.build.hover_mm * 1000;
-        ((foot - self.base).abs() <= crate::ground::STEP * 1000 && !(self.taken)(b.pose.position))
-            .then_some(b.pose.position)
+        let at = self.ground.stand(p)?;
+        let foot = at.y - self.build.hover_mm * 1000;
+        ((foot - self.base).abs() <= crate::ground::STEP * 1000 && !(self.taken)(at)).then_some(at)
     }
 
     /// Whether landing at `l` leaves the body on the main ground: not in ground sealed off from it for its size
     /// ([`Floors::sealed`]), where it would be shut in.
     fn open(&self, l: Vec3) -> bool {
-        !self.floors.sealed(self.node, l, self.build)
+        !self.ground.sealed(l)
     }
 
     /// Whether the straight line from `from` to `to` is a way out, sampled every [`CLIMB_SAMPLE`]: each point off the
@@ -391,15 +573,12 @@ impl Climb<'_> {
                 0,
                 from.z + (dz * i128::from(k) / i128::from(n)) as i64,
             );
-            let here = self
-                .floor
-                .place_built(self.body, self.frame(), p, self.facing, self.build)
-                .is_ok();
+            let here = self.ground.holds(p);
             if on && !here {
                 return false;
             }
             if !here
-                && !self.floors.wet(self.node, p)
+                && !self.ground.wet(p)
                 && !self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow))
             {
                 return false;
@@ -423,10 +602,8 @@ impl Climb<'_> {
                 0,
                 from.z + (dz * i128::from(k) / i128::from(n)) as i64,
             );
-            self.floor
-                .place_built(self.body, self.frame(), p, self.facing, self.build)
-                .is_ok()
-                || self.floors.wet(self.node, p)
+            self.ground.holds(p)
+                || self.ground.wet(p)
                 || self.own.iter().any(|r| near_ring(r, [p.x, p.z], grow))
         })
     }
@@ -446,11 +623,7 @@ impl Climb<'_> {
                     from.z + (dz * i128::from(k) / i128::from(n)) as i64,
                 )
             })
-            .find(|&p| {
-                self.floor
-                    .place_built(self.body, self.frame(), p, self.facing, self.build)
-                    .is_ok()
-            })
+            .find(|&p| self.ground.holds(p))
             .unwrap_or(to)
     }
 
@@ -469,53 +642,33 @@ impl Climb<'_> {
 
     /// [`Climb::nearest`] among the landings `ok` keeps.
     fn nearest_where(&self, ok: &dyn Fn(Vec3) -> bool) -> Option<Vec3> {
-        let n = CLIMB_BOUND / CLIMB_STEP;
-        let mut grid: Vec<(i64, i64, i64)> = (-n..=n)
-            .flat_map(|i| (-n..=n).map(move |j| (i * CLIMB_STEP, j * CLIMB_STEP)))
-            .map(|(dx, dz)| (dx * dx + dz * dz, dx, dz))
-            .filter(|(d2, ..)| *d2 <= CLIMB_BOUND * CLIMB_BOUND)
-            .collect();
-        grid.sort_unstable();
-        grid.into_iter()
+        climb_grid()
+            .iter()
             .map(|(_, dx, dz)| Vec3::new(self.from.x + dx, 0, self.from.z + dz))
             .find_map(|p| self.landing(p).filter(|&l| ok(l) && self.way_out(l)))
     }
 }
 
 /// Where a body of `build` that cannot rise at its seat `at`'s stand point (nor beside it, [`rise_point`]) climbs out
-/// to on `floor` (E11d), with a way out from the seat's point: first the stand points of the thing's other seats
-/// (`others`, by slot), each with its own short search; then the nearest point of the floor within [`CLIMB_BOUND`] of
+/// to on `ground` (E11d), with a way out from the seat's point: first the stand points of the thing's other seats
+/// (`around`, by slot), each with its own short search; then the nearest point of the floor within [`CLIMB_BOUND`] of
 /// the seat's point, on a grid of [`CLIMB_STEP`] (ties by x, then z). A target is a dry floor point within a step's
 /// height of the seat's floor where no body stands (`taken`), and the line to it passes only over water, wading
-/// ground or the seat's thing's own boxes (`own`) before it reaches the floor. Never ground sealed off from the main
+/// ground or the seat's thing's own boxes before it reaches the floor. Never ground sealed off from the main
 /// ground ([`Floors::sealed`]) while an unsealed target is within the bound; with none, the nearest sealed one, so the
 /// body is never kept in its seat for good (a restart then places it out of the pocket). Bounded and the same for the
 /// same inputs. `None`: no such floor within the bound.
-#[allow(clippy::too_many_arguments)]
-pub fn climb_point<'a>(
-    floor: &Surface,
-    floors: &dyn Floors,
+fn climb_point(
+    ground: &dyn Footing,
     at: &PlaceAt,
-    others: impl Iterator<Item = &'a PlaceAt>,
-    own: &[[[i64; 2]; 4]],
+    around: &Around,
     taken: &dyn Fn(Vec3) -> bool,
-    body: Id,
     build: Build,
 ) -> R<Option<Vec3>> {
-    let cl = Climb {
-        floor,
-        floors,
-        own,
-        taken,
-        body,
-        node: at.floor,
-        facing: at.facing,
-        from: Vec3::new(at.point.x, 0, at.point.z),
-        base: at.point.y - at.place.height,
-        build,
-    };
+    let cl = Climb::of(ground, at, &around.own, taken, build);
+    let others = around.places.iter();
     for o in others.filter(|o| o.floor == at.floor && o.place.slot != at.place.slot) {
-        if let Some(p) = rise_point(floor, o, body, build, &|_| false)?
+        if let Some((p, _)) = rise_search(o, rise_bound(build), &|q| ground.holds(q))?
             && cl.near(p)
             && let Some(l) = cl.landing(p)
             && cl.open(l)
@@ -736,7 +889,7 @@ pub fn check_place_reach(thing: Id, height: i64, holds: &[Vec3], reach: i64) -> 
 
 /// A seat where it is: its thing, its kind's data, its slot's point and facing in the floor's frame (µm), and the
 /// floor's node, whose surface a body stands on to sit and is set back on.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceAt {
     pub thing: Id,
     pub place: Place,
@@ -1208,14 +1361,18 @@ impl Slots {
             .into_iter()
             .flat_map(|t| self.footprints[&t].iter().copied())
             .collect();
-        let cl = Climb {
+        let ground = OnFloor {
             floor,
             floors,
-            own: &own,
-            taken: &|_| false,
             body: id,
             node: frame.node,
             facing,
+            build,
+        };
+        let cl = Climb {
+            ground: &ground,
+            own: &own,
+            taken: &|_| false,
             from: Vec3::new(at.x, 0, at.z),
             base: at.y - build.hover_mm * 1000,
             build,
@@ -1383,34 +1540,23 @@ impl Slots {
             here.point.x += place.x;
             here.point.z += place.z;
         }
+        let ground = OnFloor {
+            floor,
+            floors,
+            body,
+            node: at.floor,
+            facing: at.facing,
+            build,
+        };
         let own = self
             .footprints
             .get(&at.thing)
             .map_or(&[][..], Vec::as_slice);
-        let clear = Climb {
-            floor,
-            floors,
-            own,
-            taken: &|_| false,
-            body,
-            node: at.floor,
-            facing: at.facing,
-            from: Vec3::new(here.point.x, 0, here.point.z),
-            base: here.point.y - at.place.height,
-            build,
-        };
-        Ok(clear.way_out(p)
-            || climb_point(
-                floor,
-                floors,
-                &here,
-                self.places_of(at.thing),
-                own,
-                &|_| false,
-                body,
-                build,
-            )?
-            .is_some())
+        if Climb::of(&ground, &here, own, &|_| false, build).way_out(p) {
+            return Ok(true);
+        }
+        let around = self.around(at.thing);
+        Ok(climb_point(&ground, &here, &around, &|_| false, build)?.is_some())
     }
 
     /// Every registered place, by thing and slot (#7688).
@@ -2605,14 +2751,18 @@ impl Slots {
             .footprints
             .get(&at.thing)
             .map_or(&[][..], Vec::as_slice);
-        let clear = Climb {
+        let ground = OnFloor {
             floor,
             floors,
-            own,
-            taken: &|_| false,
             body,
             node: at.floor,
             facing: at.facing,
+            build,
+        };
+        let clear = Climb {
+            ground: &ground,
+            own,
+            taken: &|_| false,
             from: Vec3::new(here.x, 0, here.z),
             base: at.point.y + d.y - at.place.height,
             build,
@@ -2782,14 +2932,18 @@ impl Slots {
             .footprints
             .get(&at.thing)
             .map_or(&[][..], Vec::as_slice);
-        let way = Climb {
+        let ground = OnFloor {
             floor,
             floors,
-            own,
-            taken: &|_| false,
             body: r.body,
             node: at.floor,
             facing: at.facing,
+            build,
+        };
+        let way = Climb {
+            ground: &ground,
+            own,
+            taken: &|_| false,
             from: Vec3::new(here.x, 0, here.z),
             base: there.y - at.place.height,
             build,
@@ -3346,11 +3500,91 @@ impl Slots {
         if hold.stance != Stance::Stand || !matches!(hold.state, State::Seated(_)) {
             return Ok(());
         }
-        let Some(at) = self.places.get(&seat_of(key)).cloned() else {
+        self.rise_asked(c, floors, body, now)
+    }
+
+    /// [`Slots::way_out`] for a body held in a place in any stance (#8000): its rise's refusal as [`Slots::stand`] would
+    /// answer it now, nothing moved. `Ok` for a body held in no place.
+    pub fn rise_asked(
+        &mut self,
+        c: &mut Controller,
+        floors: &dyn crate::mover::Floors,
+        body: Id,
+        now: Micros,
+    ) -> R<()> {
+        let Some(at) = self
+            .by_body
+            .get(&body)
+            .and_then(|&k| self.places.get(&seat_of(k)))
+            .cloned()
+        else {
             return Ok(());
         };
         self.stand_spaced(c, &at, floors, body, 0, now, true, true)
             .map(|_| ())
+    }
+
+    /// What `thing` gives the rises of the bodies held in it ([`Around`]).
+    pub fn around(&self, thing: Id) -> Around {
+        Around {
+            own: self.footprints.get(&thing).cloned().unwrap_or_default(),
+            places: self.places_of(thing).cloned().collect(),
+        }
+    }
+
+    /// Where `body`, held in a place with `position` in its slot's frame, would rise from (#8000): what
+    /// [`Slots::stand`] raises it by, for a body of `build`; `around` is what its thing gives ([`Slots::around`]), one
+    /// for every body held in it. None for a body held in no place.
+    pub fn rise_of(
+        &self,
+        body: Id,
+        build: Build,
+        position: Vec3,
+        around: &mut BTreeMap<Id, std::sync::Arc<Around>>,
+    ) -> Option<Rise> {
+        let at = self.places.get(&seat_of(*self.by_body.get(&body)?))?;
+        let around = around
+            .entry(at.thing)
+            .or_insert_with(|| std::sync::Arc::new(self.around(at.thing)));
+        let around = std::sync::Arc::clone(around);
+        Some(self.rise_from(at, body, build, Some(position), around))
+    }
+
+    /// Where `body` rises from out of seat `at`.
+    fn rise_from(
+        &self,
+        at: &PlaceAt,
+        body: Id,
+        build: Build,
+        position: Option<Vec3>,
+        around: std::sync::Arc<Around>,
+    ) -> Rise {
+        let moved = |by: Vec3| {
+            let mut to = at.clone();
+            if let Ok(d) = at.facing.rotate(by) {
+                to.point.x += d.x;
+                to.point.z += d.z;
+            }
+            to
+        };
+        let key = self.by_body.get(&body);
+        let stood = key
+            .and_then(|k| self.held.get(k))
+            .is_some_and(|h| h.stance == Stance::Stand);
+        Rise {
+            from: match key {
+                Some(&(_, _, k)) if stood && at.most() > 1 => moved(at.spot(k)),
+                _ => at.clone(),
+            },
+            here: match position {
+                Some(p) if !at.more.is_empty() => moved(Vec3::new(p.x, 0, p.z)),
+                _ => at.clone(),
+            },
+            stood,
+            holds: !self.holds_of(at.thing, at.place.slot).is_empty(),
+            build,
+            around,
+        }
     }
 
     /// [`Slots::stand`]'s search as a crowd relaxes it (#7469): the classes' distance apart first, then at most two
@@ -3415,36 +3649,23 @@ impl Slots {
             node: at.floor,
             slot: None,
         };
-        // A step off or a climb out starts from the body's own place in the seat (E16: a bench's places), never from
-        // another.
-        let mut here = at.clone();
-        if !at.more.is_empty()
-            && let Some(p) = c.body(body).map(|b| b.pose.position)
-            && let Ok(d) = at.facing.rotate(Vec3::new(p.x, 0, p.z))
-        {
-            here.point.x += d.x;
-            here.point.z += d.z;
-        }
-        // A body that stood in its slot (a standing slot: its point is where the feet are, #5669) steps off it as a
-        // walk would: handed onto the floor's frame at the slot's point, its height kept, and carried by the world to
-        // where it stands ([`step_down_track`]), never set down at the floor's height at once, never put at the stand
-        // point at once. With no way out it climbs out by the same carry, or stays, refused by name.
-        let stood = self
-            .by_body
-            .get(&body)
-            .and_then(|k| self.held.get(k))
-            .is_some_and(|h| h.stance == Stance::Stand);
-        // #5883 review: one that stood in a place of several (a dancer on a floor) rises from its own place's stand
-        // point, never the seat's (the floor's middle, place 0's): the seat moved by its place's offset.
-        let mut from = at.clone();
-        if stood
-            && at.most() > 1
-            && let Some(&(_, _, k)) = self.by_body.get(&body)
-            && let Ok(d) = at.facing.rotate(at.spot(k))
-        {
-            from.point.x += d.x;
-            from.point.z += d.z;
-        }
+        // A step off or a climb out starts from the body's own place in the seat, and a body that stood in a place of
+        // several rises from its own place's stand point ([`Rise`]). A body that stood in its slot (a standing slot: its
+        // point is where the feet are, #5669) steps off it as a walk would: handed onto the floor's frame at the slot's
+        // point, its height kept, and carried by the world to where it stands ([`step_down_track`]), never set down at
+        // the floor's height at once, never put at the stand point at once. With no way out it climbs out by the same
+        // carry, or stays, refused by name.
+        let rise = self.rise_from(
+            at,
+            body,
+            build,
+            c.body(body).map(|b| b.pose.position),
+            std::sync::Arc::new(self.around(at.thing)),
+        );
+        let Rise {
+            from, here, stood, ..
+        } = &rise;
+        let stood = *stood;
         // A rise never lands on a body (P4e R2): a point within LANDING_ROOM of one held in a seat is taken, and within
         // the two classes' distance apart ([`Size::apart_mm`], as make-way and a restart's placing keep it, #6718) of
         // one standing on the floor, or of where the world is moving one to (a step off or a climb out begun before it,
@@ -3544,95 +3765,68 @@ impl Slots {
                 ex * ex + ez * ez < room * room
             })
         };
-        // The step's line is a way out, as a climb out's is: off the floor only over water or the seat's own thing,
-        // never through another cut (a table in front of the chair); else it stands at the stand point at once.
-        let own = self
-            .footprints
-            .get(&at.thing)
-            .map_or(&[][..], Vec::as_slice);
-        let clear = Climb {
+        let ground = OnFloor {
             floor,
             floors: all,
-            own,
-            taken: &|_| false,
             body,
             node: at.floor,
             facing: at.facing,
-            from: Vec3::new(here.point.x, 0, here.point.z),
-            base: here.point.y - at.place.height,
             build,
         };
-        // #7647: a seated body is stood on its seat's exit at once, way or none (below), and its sit was admitted for
-        // that ([`Slots::can_rise`]). Where bodies take every point there and nothing else holds it (no way out, no
-        // climb out), it is stood instead at a point beside the exit's, within the same bound, that the floor reaches
-        // from it with no cut between ([`Climb::way_out`] from that point): so an admitted sit can rise wherever bodies
-        // leave it room, never refused `off-surface` because the seat's own point has no straight way to the side.
-        let exit = if stood {
-            None
-        } else {
-            rise_point_by(floor, &from, body, build, &|_| false)?
-                .filter(|&(_, on_exit)| on_exit)
-                .map(|(p, _)| p)
+        let Some(risen) = find_rise(&ground, &rise, &taken, Some(&in_way))? else {
+            // P4e: when a body standing at the stand point is the reason, the words name it.
+            let by = rise_point(floor, from, body, build, &|_| false)?
+                .and_then(|p| {
+                    near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
+                        .into_iter()
+                        .map(|(o, _)| o)
+                        .find(|&o| o != body)
+                })
+                .map_or(String::new(), |o| {
+                    format!("{} stands where it would rise, and ", show(o))
+                });
+            return refuse(
+                "off-surface",
+                format!(
+                    "{}: {by}no floor within {CLIMB_BOUND} µm of the slot by a way out",
+                    show(at.thing)
+                ),
+            );
         };
-        let beside = |p: Vec3| {
-            exit.is_some_and(|e| {
-                Climb {
-                    from: Vec3::new(e.x, 0, e.z),
-                    ..clear
-                }
-                .way_out(p)
-            })
+        let placed = floor.place_built(body, frame, risen.to(), at.facing, build)?;
+        if ask {
+            return Ok(None);
+        }
+        let edge = || {
+            Climb::of(&ground, here, &rise.around.own, &|_| false, build)
+                .first_on(placed.pose.position)
         };
-        // A point clear of the ways is kept only where the body would stand on it (below): else the rise is chosen as
-        // it is with no ways to keep clear of, never newly climbed out or refused.
-        let stands = |(p, on_exit): (Vec3, bool)| {
-            let way = clear.way_out(p);
-            if stood { way } else { on_exit || way }
-        };
-        let found = match rise_point_by(floor, &from, body, build, &|q| taken(q) || in_way(q))?
-            .filter(|&f| stands(f))
-        {
-            Some(found) => Some(found),
-            None => rise_point_by(floor, &from, body, build, &taken)?,
-        };
-        if let Some((p, on_exit)) = found {
-            let placed = floor.place_built(body, frame, p, at.facing, build)?;
+        match risen {
             // A place with a line of holds is climbed down (#7373): handed onto the floor's frame at its place, its
             // height kept, and carried down through each hold to where it stands at the foot, never set down at once.
-            if !self.holds_of(at.thing, at.place.slot).is_empty() {
-                if ask {
-                    return Ok(None);
-                }
+            Risen::Down(_) => {
                 let mut from = placed;
                 from.pose.position = here.point;
                 let h = c.stand(body, driver, from, now)?;
                 let down = self.climb_down(c, at, body, here.point, placed.pose.position, now)?;
                 self.down.insert(body, down);
-                return Ok(Some(h));
+                Ok(Some(h))
             }
-            let (dx, dz) = (
-                i128::from(placed.pose.position.x - here.point.x),
-                i128::from(placed.pose.position.z - here.point.z),
-            );
-            let way = clear.way_out(placed.pose.position);
-            if ask && (way || (!stood && on_exit)) {
-                return Ok(None);
-            }
-            if stood && way {
+            Risen::Steps { .. } if stood => {
                 let mut from = placed;
                 from.pose.position = here.point;
                 let h = c.stand(body, driver, from, now)?;
-                let edge = clear.first_on(placed.pose.position);
                 c.carry(
                     body,
-                    step_down_track(at.floor, here.point, edge, placed.pose.position),
+                    step_down_track(at.floor, here.point, edge(), placed.pose.position),
                 )?;
-                return Ok(Some(h));
+                Ok(Some(h))
             }
-            // A body that stood, with no way out along its step, is never put at the stand point at once: it climbs
-            // out below, or stays. Nor is a body seated whose rise point lies off the exit (#6607) with no way out to
-            // it: it is never set down beside its seat past a cut; it climbs out below instead.
-            if !stood && (on_exit || way) {
+            Risen::Steps { way, .. } => {
+                let (dx, dz) = (
+                    i128::from(placed.pose.position.x - here.point.x),
+                    i128::from(placed.pose.position.z - here.point.z),
+                );
                 let len = (dx * dx + dz * dz).isqrt();
                 if !step_off || len < i128::from(STEP_OFF_MIN) || !way {
                     let h = c.stand(body, driver, placed, now)?;
@@ -3654,96 +3848,40 @@ impl Slots {
                         land: Some(at.floor),
                     },
                 )?;
-                return Ok(Some(h));
+                Ok(Some(h))
             }
-        }
-        let own = self
-            .footprints
-            .get(&at.thing)
-            .map_or(&[][..], Vec::as_slice);
-        let to = climb_point(
-            floor,
-            all,
-            &here,
-            self.places_of(at.thing),
-            own,
-            &taken,
-            body,
-            build,
-        )?;
-        let Some(to) = to else {
-            // #7647: else refused; beside the exit's point, where bodies leave room and the floor reaches.
-            if self.holds_of(at.thing, at.place.slot).is_empty()
-                && let Some((p, _)) =
-                    rise_point_by(floor, &from, body, build, &|q| taken(q) || !beside(q))?
-            {
-                let placed = floor.place_built(body, frame, p, at.facing, build)?;
-                if ask {
-                    return Ok(None);
-                }
+            Risen::Beside(_) => {
                 let h = c.stand(body, driver, placed, now)?;
                 self.face_seat(c, at, body, driver)?;
-                return Ok(Some(h));
+                Ok(Some(h))
             }
-            // P4e: when a body standing at the stand point is the reason, the words name it.
-            let by = rise_point(floor, &from, body, build, &|_| false)?
-                .and_then(|p| {
-                    near.bodies_within(at.floor, [p.x, p.z], crate::controller::LANDING_ROOM)
-                        .into_iter()
-                        .map(|(o, _)| o)
-                        .find(|&o| o != body)
-                })
-                .map_or(String::new(), |o| {
-                    format!("{} stands where it would rise, and ", show(o))
+            Risen::Climbs(_) => {
+                let mut up = placed;
+                up.pose.position.x = here.point.x;
+                up.pose.position.z = here.point.z;
+                if stood {
+                    up.pose.position.y = here.point.y;
+                }
+                let from = up.pose.position;
+                let to = placed.pose.position;
+                let h = c.stand(body, driver, up, now)?;
+                self.face_seat(c, at, body, driver)?;
+                let track = if stood {
+                    step_down_track(at.floor, from, edge(), to)
+                } else {
+                    climb_track(at.floor, to)
+                };
+                c.carry(body, track)?;
+                self.climbs.push(ClimbOut {
+                    body,
+                    thing: at.thing,
+                    from,
+                    to,
+                    at: now,
                 });
-            return refuse(
-                "off-surface",
-                format!(
-                    "{}: {by}no floor within {CLIMB_BOUND} µm of the slot by a way out",
-                    show(at.thing)
-                ),
-            );
-        };
-        let landed = floor.place_built(body, frame, to, at.facing, build)?;
-        if ask {
-            return Ok(None);
+                Ok(Some(h))
+            }
         }
-        let mut placed = landed;
-        placed.pose.position.x = here.point.x;
-        placed.pose.position.z = here.point.z;
-        if stood {
-            placed.pose.position.y = here.point.y;
-        }
-        let from = placed.pose.position;
-        let h = c.stand(body, driver, placed, now)?;
-        self.face_seat(c, at, body, driver)?;
-        let track = if stood {
-            let line = Climb {
-                floor,
-                floors: all,
-                own,
-                taken: &|_| false,
-                body,
-                node: at.floor,
-                facing: at.facing,
-                from: Vec3::new(here.point.x, 0, here.point.z),
-                base: here.point.y - at.place.height,
-                build,
-            };
-            let edge = line.first_on(landed.pose.position);
-            step_down_track(at.floor, from, edge, landed.pose.position)
-        } else {
-            climb_track(at.floor, landed.pose.position)
-        };
-        c.carry(body, track)?;
-        self.climbs.push(ClimbOut {
-            body,
-            thing: at.thing,
-            from,
-            to: landed.pose.position,
-            at: now,
-        });
-        Ok(Some(h))
     }
 }
 

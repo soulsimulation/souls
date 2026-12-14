@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NewSoulDialog } from './BringAgent.tsx';
-import { CHAT_APP_DOOR, ChatAppDoor, chatAppAddress, claudeInstallLink } from './ChatAppDoor.tsx';
+import { CHAT_APP_DOOR, CHATGPT_PLUGINS, ChatAppDoor, chatAppAddress, claudeInstallLink } from './ChatAppDoor.tsx';
 import { chatAppDoorOn } from './chat-app-door-switch.ts';
 
 const WORLD = 'https://sim.example/w/eden';
@@ -71,5 +71,8 @@ test('the door: closed at first; open, Claude by its install link, the world\'s 
   assert.match(claude, /Add<\/b>, then <b>Connect[\s\S]*Always allow/);
   const chatgpt = renderToStaticMarkup(<ChatAppDoor worldUrl={WORLD} open app="chatgpt"/>);
   assert.match(chatgpt, /Plugins[\s\S]*Add custom MCP server[\s\S]*Connection[\s\S]*I understand and want to continue[\s\S]*Create as a plugin/);
-  assert.match(chatgpt, /Business, Enterprise and Edu/);
+  assert.ok(chatgpt.includes(`href="${CHATGPT_PLUGINS}"`), 'ChatGPT\'s step 1 opens its Plugins page');
+  // #8103: the dialog says which plans each app needs
+  assert.match(chatgpt, /Business, Enterprise and Edu[\s\S]*not the phone app/);
+  assert.match(claude, /Any Claude plan[\s\S]*Free allows one custom connector[\s\S]*Team or Enterprise an Owner adds it/);
 });

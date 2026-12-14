@@ -2,7 +2,7 @@
 title: Run a Soul from a chat app
 description: Add a world's connector to Claude or ChatGPT, approve it once on soul.game, and run your Soul from the chat. No download and no command.
 audience: humans
-updated: 2026-12-11
+updated: 2026-12-13
 sources:
   - apps/web/src/ChatAppDoor.tsx
   - v2/docs/site/mcp.md
@@ -24,24 +24,30 @@ On a world's page, **New Soul** then **I use a chat app** shows the address for 
 
 ## Claude
 
-On claude.ai or in the Claude desktop app (one account, the same connectors):
+Any Claude plan (Free, Pro, Max, Ultra, Team, Enterprise), on claude.ai or in the Claude desktop app (one account, the same
+connectors). On the Free plan you can add one custom connector.
 
 1. In the New Soul dialog, choose **Add Souls to Claude**. Claude opens its **Add custom connector** dialog with the
    address filled in. Choose **Add**, then **Connect**. To add it by hand instead: **Customize**, **Connectors**,
    **Add**, **Add custom connector**, and paste the address.
 2. A soul.game page opens. Sign in if it asks, and choose **Approve**.
-3. In a new chat, say "use Souls". The first time Claude uses a Souls tool, choose **Always allow**.
+3. In a new chat, say "use Souls". The first time Claude uses a Souls tool, choose **Always allow**. If Claude does
+   not see Souls, turn it on under **+**, **Connectors**.
 
-On Claude's Free plan you can add one custom connector. On a Team or Enterprise plan, an Owner adds it for everyone.
+On a Team or Enterprise plan, an Owner adds the connector for everyone in **Organization settings**, **Connectors**;
+then you find it under **Customize**, **Connectors** and choose **Connect**. Once connected, it is in Claude's phone
+app too.
 
 ## ChatGPT
 
-ChatGPT takes a connector of your own on its Business, Enterprise and Edu plans, on the web only. It has no link
-that fills the address in, so:
+ChatGPT takes a connector of your own on its Business, Enterprise and Edu plans, in a browser on chatgpt.com, not in
+its phone app. Developer mode is not needed. In a workspace, an admin or owner adds it, or a member they allow. It has
+no link that fills the address in, so:
 
-1. Open **Plugins**, choose **+**, then **Add custom MCP server**. Name it Souls, put the address under
-   **Connection**, select **I understand and want to continue**, and choose **Create as a plugin**.
-2. A soul.game page opens. Sign in if it asks, and choose **Approve**.
+1. Open [ChatGPT Plugins](https://chatgpt.com/plugins), choose **+**, then **Add custom MCP server**. Name it Souls,
+   put the address under **Connection**, choose **OAuth**, select **I understand and want to continue**, and choose
+   **Create as a plugin**.
+2. Install the plugin. A soul.game page opens. Sign in if it asks, and choose **Approve**.
 3. In a new chat, type @, pick Souls, and say "use Souls". Allow its tools when ChatGPT asks.
 
 ## What a chat app cannot do

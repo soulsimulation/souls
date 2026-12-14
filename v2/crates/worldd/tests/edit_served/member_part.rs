@@ -1,0 +1,471 @@
+use super::super::{
+    creator_bay::{BUILT, plan_world},
+    member_steps::{set, work},
+};
+use super::*;
+use replica::activity::Node;
+use replica::effects::Cause;
+use sim::activity::carry::grips;
+use worldd::assembly::in_slot;
+
+fn prepared(
+    tag: &str,
+    target: &str,
+    dx: i64,
+    dz: i64,
+    workers: usize,
+    offset: Option<i128>,
+    private: bool,
+) -> (Yard, Id, Id, Vec<Id>) {
+    let d = scratch(tag);
+    let (facts, slots) = plan_world(&d, true);
+    let entries = d.join("entries");
+    for name in ["carry", "deck_bay"] {
+        let path = entries.join(format!("{name}.json"));
+        let mut e = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        if name == "carry" {
+            work(&mut e, "assembly");
+        } else {
+            let child = r#"{"build":{"kind":"mars:carry_activity","most":1}}"#;
+            set(&mut e, "children", json::parse(child).unwrap());
+        }
+        std::fs::write(path, e.to_json()).unwrap();
+    }
+    if let Some(mm) = offset {
+        let file = entries.join("rack_upright_12ft.json");
+        let mut e = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let mut state = e.get("state").unwrap().clone();
+        let mut foot = state.get("member_raise_foot_mm").unwrap().clone();
+        set(&mut foot, "default", json::Value::Int(mm));
+        set(&mut state, "member_raise_foot_mm", foot);
+        set(&mut e, "state", state);
+        std::fs::write(file, e.to_json()).unwrap();
+    }
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let nodes = served_nodes(&d, &facts);
+    let site = nodes["deck-bay"];
+    let start = if target == "upright_a" {
+        (x - 6_000, z - 7_000)
+    } else {
+        (x + 6_000, z - 5_000)
+    };
+    let w = seed_entries(
+        &d,
+        &facts,
+        workers as u64 + 1,
+        (start.0 / 1000, start.1 / 1000),
+        Some(&entries),
+    );
+    let (maker_id, actor) = creator(0xe3);
+    static_creator(&w, maker_id);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let mut ops = Vec::new();
+    let mark = || BTreeMap::from([(replica::who_may::F_ACCESS, Value::Uint(2))]);
+    let (count, expected): (usize, &[&str]) = match target {
+        "upright_a" => (1, &[]),
+        "j1" => (11, &["beam_high_l", "beam_high_r"]),
+        "s1" => (13, &["j1", "j2", "j3"]),
+        "s2" => (13, &["j3", "j4", "j5"]),
+        _ => panic!("unknown target"),
+    };
+    for &(kind, name) in &BUILT[..count] {
+        let loose = name == target;
+        let part = rules
+            .kinds
+            .keys()
+            .find(|k| replica::world_model::plain(k) == kind)
+            .unwrap();
+        let parent = if loose { w.ground } else { site };
+        let mut at = Spot {
+            slot: Some(slots[name]),
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Slot,
+        };
+        if loose {
+            at.slot = None;
+            at.position = v3((x + dx) * 1000, 0, (z + dz) * 1000);
+            at.support = Support::Surface {
+                surface: w.ground,
+                height: 0,
+            };
+            if target == "upright_a" {
+                at.position.y = 38_000;
+                at.orientation = Quat::new(759_250_125, -759_250_125, 0, 0).unwrap();
+            }
+        }
+        ops.push(Op::Place {
+            name: slots[name],
+            kind: Name::new(part).unwrap(),
+            parent: Ref::Node(parent),
+            at,
+            audience: Audience::Everyone,
+            fields: if private && loose {
+                mark()
+            } else {
+                BTreeMap::new()
+            },
+        });
+    }
+    // A nearer, private frame must not hide the usable one.
+    if target == "upright_a" && !private {
+        let mut rival = ops[0].clone();
+        let Op::Place {
+            name, at, fields, ..
+        } = &mut rival
+        else {
+            panic!()
+        };
+        *name = slots["upright_b"];
+        at.position.x = (x - 7000) * 1000;
+        *fields = mark();
+        ops.push(rival);
+    }
+    // Creator setup only, using the normal edit, support and default joint rules.
+    let mut maker = connect_socket(&socket);
+    maker
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let mut basis = 0;
+    let placed = (1..=20)
+        .find_map(|seq| {
+            let bytes = edit_batch_intent(&w, actor, seq, basis, ops.clone());
+            maker
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            maker.write_all(&bytes).unwrap();
+            clock_sent(&maker, clock_of(&w.dir).as_ref(), maker_id, seq);
+            let got = socket_answer(&mut maker);
+            basis = got.version;
+            if got.reason == "edit.stale" {
+                return None;
+            }
+            assert_eq!(got.kind, 1, "static supports and loose part {got:?}");
+            Some(got.names)
+        })
+        .unwrap();
+    let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let y = Yard {
+        w,
+        _s: server,
+        hands,
+        slots,
+        nodes,
+        x,
+        z,
+    };
+    let stock = placed[&y.slots[target]];
+    let (copy, _) = served_copy(&y.w);
+    for &(_, name) in &BUILT[..count] {
+        let slot = y.slots[name];
+        let at = in_slot(copy.tree(), site, slot);
+        assert_eq!(at, (name != target).then_some(placed[&slot]));
+    }
+    assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
+    let mut joints: Vec<_> = expected
+        .iter()
+        .map(|name| placed[&y.slots[*name]])
+        .collect();
+    joints.sort();
+    (y, site, stock, joints)
+}
+
+pub(super) fn join(y: &mut Yard, site: Id, workers: &[usize], opener: usize) -> Id {
+    join_receipt(y, site, workers, opener).0
+}
+
+fn join_receipt(y: &mut Yard, site: Id, workers: &[usize], opener: usize) -> (Id, Vec<u64>) {
+    let kind = pinned_activity(&y.w, "mars:carry_activity");
+    let proposed = y.hands[opener].act("activity:propose", site, BTreeMap::from([(1, kind)]));
+    assert_eq!(proposed.kind, 1, "{proposed:?}");
+    let parent = created_by(&y.w, &proposed.entries, "mars:carry_activity@");
+    for &i in workers {
+        let before = y.hands[i].sequence;
+        y.ok(i, "activity:join", parent, BTreeMap::new(), "join once");
+        assert_eq!(y.hands[i].sequence, before + 1);
+    }
+    (parent, proposed.entries)
+}
+
+pub(super) fn phase(w: &Seeded, part: Id, name: &str) -> bool {
+    logged(w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .any(|ev| {
+            ev.name.as_str() == "souls:carry-track"
+                && ev.fields[&2] == part.to_value()
+                && matches!(&ev.fields[&3], Value::Text(t) if t.as_str() == name)
+        })
+}
+
+pub(super) fn until(w: &Seeded, done: impl Fn() -> bool) {
+    let from = world_tick(w);
+    while !done() {
+        assert!(world_since(w, from) < Duration::from_secs(60));
+        pass(w, Duration::from_secs(1));
+    }
+}
+
+// Use the same audit after the joined beam and rail fixtures. Check physical events and every walk cause.
+pub(super) fn check(
+    y: &Yard,
+    (parent, site, stock, slot): (Id, Id, Id, u64),
+    workers: &[(usize, u64)],
+    expected: &[Id],
+    fits: usize,
+    from: usize,
+) {
+    let w = &y.w;
+    let done = || in_slot(served_copy(w).0.tree(), site, slot);
+    until(w, || done() == Some(stock));
+    let (copy, _) = served_copy(w);
+    let tree = copy.tree();
+    let ms = Node::from_fields(tree.node(tree.handle(parent).unwrap()).unwrap().fields())
+        .unwrap()
+        .members;
+    assert_eq!(ms.len(), workers.len());
+    // The first two workers in the check carried the part. A holder may have joined the parent earlier.
+    let ms: Vec<_> = workers
+        .iter()
+        .map(|&(i, sequence)| {
+            let h = &y.hands[i];
+            let m = ms.iter().find(|m| m.soul == h.soul).unwrap();
+            assert_eq!((m.body, h.sequence), (body_of(w, h.soul), sequence));
+            m
+        })
+        .collect();
+    assert_ne!(ms[0].intent, ms[1].intent);
+    assert_eq!(y.joined(stock), expected);
+    let by = (Actor::Soul(ms[0].soul), Cause::Intent(ms[0].intent));
+    let (done, fit_crew) = super::super::member_steps::tracks(w, stock, by);
+    let mut contacts = false;
+    for e in logged(w)[from..].iter().flat_map(|p| &p.effects) {
+        for v in e.events.iter().flatten() {
+            let cause = |m: &replica::activity::Member| {
+                assert_eq!(e.envelope.cause, Cause::Intent(m.intent), "{v:?}");
+                assert_eq!(e.envelope.actor, Actor::Soul(m.soul));
+            };
+            if v.name.as_str() == "souls:member-step" {
+                let by = ms.iter().find(|m| m.body.to_value() == v.fields[&2]);
+                cause(by.unwrap());
+            }
+            if v.name.as_str() == grips::GRIPS {
+                let hands = grips::Holds::read(&Value::Map(v.fields.clone())).unwrap();
+                if hands.load == stock && hands.phase == grips::RETURN {
+                    cause(ms[0]);
+                    assert!(ms[..2].iter().all(|m| hands.of(m.body).is_some()));
+                }
+                if hands.load == stock && hands.phase == grips::LIFT {
+                    assert_eq!(hands.holds.len(), 2);
+                    assert!(ms[..2].iter().all(|m| hands.of(m.body).is_some()));
+                    contacts = true;
+                }
+            }
+        }
+    }
+    assert!(contacts);
+    if fits == 0 {
+        let expected = [
+            "souls:lift",
+            "souls:set-down",
+            "souls:raise",
+            "souls:raised",
+        ];
+        assert_eq!(done, expected);
+        assert_eq!(crews_on(w, stock), (1, 0));
+    } else {
+        let mut wanted = vec!["souls:lift"];
+        wanted.extend(vec!["souls:fit"; fits]);
+        wanted.push("souls:fitted");
+        assert_eq!(done, wanted);
+        assert_eq!(crews_on(w, stock), (0, 0));
+        if expected.len() == 3 || y.slots.get("j1") == Some(&slot) {
+            super::super::two_bays::Row::fed_over(w, fit_crew, "one-piece feed");
+        }
+    }
+}
+
+fn run(tag: &str, target: &str, dx: i64, dz: i64, workers: usize) {
+    let (mut y, site, stock, joints) = prepared(tag, target, dx, dz, workers, None, false);
+    let ids: Vec<_> = (0..workers).collect();
+    let (parent, receipt) = join_receipt(&mut y, site, &ids, workers);
+    let expected = ids.iter().map(|&i| (i, 1)).collect::<Vec<_>>();
+    let fits = usize::from(target != "upright_a");
+    let job = (parent, site, stock, y.slots[target]);
+    check(&y, job, &expected, &joints, fits, 0);
+    if target == "s2" {
+        use super::super::member_bay::proposal;
+        use replica::effects::{Body, Change, Effect};
+
+        // #8233. Match the two proposals to the real opener and the crew that fitted this sheet.
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let n = t.node(t.handle(parent).unwrap()).unwrap();
+        let members = Node::from_fields(n.fields()).unwrap().members;
+        let m = &members[0];
+        let by = (Actor::Soul(m.soul), Cause::Intent(m.intent));
+        let (_, child) = super::super::member_steps::tracks(&y.w, stock, by);
+        let proposals = logged(&y.w)
+            .into_iter()
+            .flat_map(|p| p.effects)
+            .filter(|e| {
+                e.events
+                    .iter()
+                    .flatten()
+                    .any(|v| v.name.as_str() == "souls:activity-proposed")
+            })
+            .collect::<Vec<_>>();
+        let [opening, working] = proposals.as_slice() else {
+            panic!("one parent, one child")
+        };
+        let ids = (site, parent, y.w.ground);
+        let audit = |e: &Effect, opener, entries: &[u64]| {
+            proposal(e, n.kind(), ids, (opener, entries), &members)
+        };
+        let opener = y.hands[workers].soul;
+        assert_eq!(audit(opening, opener, &receipt).unwrap().0, parent);
+        assert_eq!(audit(working, opener, &receipt), Some((child, m.intent)));
+        assert!(audit(opening, m.soul, &receipt).is_none());
+        assert!(audit(opening, opener, &[]).is_none());
+        let mut wrong = working.clone();
+        wrong.envelope.cause = Cause::Intent(members[1].intent);
+        assert!(audit(&wrong, opener, &receipt).is_none());
+        let mut wrong = working.clone();
+        wrong.envelope.actor = Actor::Soul(opener);
+        assert!(audit(&wrong, opener, &receipt).is_none());
+        let mut wrong = opening.clone();
+        wrong.envelope.node = parent;
+        assert!(audit(&wrong, opener, &receipt).is_none());
+        let mut wrong = working.clone();
+        let Body::Changes(changes) = &mut wrong.body else {
+            panic!()
+        };
+        let Change::Create { node, .. } = &mut changes[0].change else {
+            panic!()
+        };
+        *node = parent;
+        assert!(audit(&wrong, opener, &receipt).is_none());
+    }
+}
+
+#[test]
+fn member_two_by_four() {
+    run("ms-j1", "j1", 4_700, J1_Z, 2);
+}
+
+#[test]
+fn member_sheet() {
+    run("ms-s1", "s1", 4_700, S1_Z, 2);
+}
+
+#[test]
+fn member_bay_final_sheet_with_four_joins() {
+    run("ms-s2", "s2", 7_500, 2_707, 4);
+}
+
+#[test]
+fn member_frame_laid_then_raised() {
+    run("ms-raise", "upright_a", -3_200, -1_508, 2);
+}
+
+#[test]
+fn member_frame_restarts_after_the_lay_without_another_join() {
+    let (mut y, site, stock, joints) =
+        prepared("ms-lay-resume", "upright_a", -3_200, -1_508, 2, None, false);
+    let parent = join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || {
+        phase(&y.w, stock, "souls:set-down") && where_is(&y.w, stock).0 == Some(y.w.ground)
+    });
+    assert!(!phase(&y.w, stock, "souls:raise"));
+    let at = where_is(&y.w, stock);
+    assert_eq!((at.0, at.1), (Some(y.w.ground), None));
+    assert!(super::super::member_unloaded::flat(at.2, y.at(0, -1_508)) <= skills::route::AT_SPOT);
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    // A restarted test clock has already passed tick zero. As in the held-crew
+    // restart control, exercise ordinary startup, with no new commands.
+    y._s = serve_with(&y.w, &y.w.dir.with_file_name("r"), None);
+    y._s.line("listening ", 120);
+    assert_eq!(where_is(&y.w, stock), at);
+    let start = Instant::now();
+    while !phase(&y.w, stock, "souls:raised") {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    assert_eq!(where_is(&y.w, stock).0, Some(site));
+    let job = (parent, site, stock, y.slots["upright_a"]);
+    check(&y, job, &[(0, 1), (1, 1)], &joints, 0, 0);
+}
+
+pub(super) fn reason(w: &Seeded, name: &str) -> Option<(Id, String)> {
+    logged(w).iter().flat_map(|p| &p.effects).find_map(|e| {
+        let v = e.events.iter().flatten().find(|v| {
+            v.name.as_str() == "souls:member-waiting"
+                && v.fields[&2] == Value::Bytes(name.as_bytes().to_vec())
+        })?;
+        assert_eq!(
+            (e.envelope.actor, e.envelope.cause),
+            (Actor::World, Cause::World)
+        );
+        let Value::Bytes(bytes) = &v.fields[&3] else {
+            panic!()
+        };
+        Some((
+            replica::effects::read_id(&v.fields[&1]).unwrap(),
+            String::from_utf8(bytes.clone()).unwrap(),
+        ))
+    })
+}
+
+#[test]
+fn signed_foot_outside_the_native_raise_waits_before_walking() {
+    let (mut y, site, stock, _) =
+        prepared("ms-foot", "upright_a", -3200, -1508, 2, Some(-300), false);
+    let parent = join(&mut y, site, &[0, 1], 2);
+    let why = || reason(&y.w, "raise.not-at-slot");
+    until(&y.w, || why().is_some());
+    assert_eq!(why().unwrap().0, parent);
+    assert!(phase(&y.w, stock, "souls:lift"));
+    assert!(!phase(&y.w, stock, "souls:set-down"));
+}
+
+#[test]
+fn a_seated_beam_blocks_the_rear_sheet_worker() {
+    let (mut y, site, stock, _) = prepared("ms-held", "s2", 1500, 607, 4, None, false);
+    let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
+    let w = &y.w;
+    let blocked = || reason(w, "souls:crew-held-up");
+    until(w, || blocked().is_some());
+    let (child, detail) = blocked().unwrap();
+    let beam = in_slot(served_copy(w).0.tree(), site, y.slots["beam_low_r"]).unwrap();
+    let ms = [0, 1].map(|i| body_of(w, y.hands[i].soul));
+    for id in [ms[1], beam] {
+        assert!(detail.contains(&replica::world_model::show(id)), "{detail}");
+    }
+    let feet = ms.map(|id| body_at(w, id));
+    pass(w, Duration::from_secs(1));
+    assert_eq!(feet, ms.map(|id| body_at(w, id)));
+    assert_eq!(where_is(w, stock).0, Some(child));
+    assert!(!phase(w, stock, "souls:fit"));
+    y.leave(1, parent);
+    assert_eq!(tree_members(&y.w, parent), Some(3));
+    let t = served_copy(&y.w).0;
+    assert_eq!(in_slot(t.tree(), site, y.slots["s2"]), None);
+}
+
+#[test]
+fn private_stock_is_not_assigned() {
+    let (mut y, site, stock, _) = prepared("ms-private", "upright_a", -3200, -1508, 2, None, true);
+    let parent = join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || reason(&y.w, "object.private").is_some());
+    let why = reason(&y.w, "object.private");
+    assert_eq!(why, Some((parent, String::new())));
+    assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
+    assert!(!phase(&y.w, stock, "souls:lift"));
+}

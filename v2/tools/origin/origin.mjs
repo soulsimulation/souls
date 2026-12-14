@@ -247,8 +247,9 @@ export function sharedFiles(cacheBytes, stats = {}) {
 export const PARTS_MOST = 128, WORDS_MOST = 1024, STEP = 4;
 /** Each answer of a joined object is sent through one buffer of at most SEND bytes. */
 const SEND = 16 * 1024;
-/** #7960: how joined words are packed for a reader that takes br. Each part's words file holds the world's whole table
- *  of words again (Eden: 152 files of 197 KB, a 30 MB object, sent as it is to every page that joined), so a window
+/** #7960: how joined words are packed for a reader that takes br. Before #7986 each part's words file held the world's
+ *  whole table of words again (Eden: 152 files of 197 KB, a 30 MB object, sent as it is to every page that joined; a
+ *  generation written then, or a writer's first part after a start, still does), so a window
  *  over one file (lgwin 18, 256 KB) packs it to 41 KB in about 25 ms. Quality 3 holds an encoder of about 1.4 MB
  *  while it packs (quality 4 and up: 5 MB), for tens of ms where the 30 MB answer took seconds of the network. gzip's 32 KB window finds none of that (6 MB), so only br is offered. */
 export const JOINED_WORDS_BR = { params: { [zlib.BROTLI_PARAM_QUALITY]: 3, [zlib.BROTLI_PARAM_LGWIN]: 18 } };
@@ -349,18 +350,54 @@ async function sendJoined(res, { size, path, inos, sizes }, stats) {
 }
 
 /**
+ * #7960 (scaling): joined words packed once and kept, so a join wave packs each object once (about 25 ms and a 1.4 MB
+ * encoder on Eden), not once per page. `key` names the object and the files it holds (lookJoined's tag), so words
+ * written again (W7) are a new key. Requests while it packs share the one packing. The newest are kept up to `most`
+ * bytes of packed objects (Eden's is 41 KB); `stats.packedWords` is the gauge: entries, bytes, packs, hits, and fails
+ * (an object that could not be read whole: that request packs on its way, as before). → (key, found) => Buffer|null
+ */
+export function packedWords(most, stats, send) {
+  const kept = new Map(), gauge = stats.packedWords = { entries: 0, bytes: 0, most, packs: 0, hits: 0, fails: 0 };
+  const count = () => { gauge.entries = kept.size; gauge.bytes = [...kept.values()].reduce((a, e) => a + (e.body?.length ?? 0), 0); };
+  return async (key, found) => {
+    const had = kept.get(key);
+    if (had) { gauge.hits++; kept.delete(key); kept.set(key, had); return had.body ?? had.packing; }
+    const e = {};
+    kept.set(key, e);
+    gauge.packs++;
+    e.packing = new Promise((done) => {
+      const out = createBrotliCompress(JOINED_WORDS_BR), chunks = [];
+      let ended = false;
+      out.on('data', (c) => chunks.push(c));
+      out.on('end', () => { ended = true; done(Buffer.concat(chunks)); });
+      out.on('close', () => { if (!ended) done(null); });
+      out.on('error', () => done(null));
+      void send(found, out);
+    }).then((body) => {
+      if (!body || body.length > most) { if (kept.get(key) === e) kept.delete(key); if (!body) gauge.fails++; count(); return body; }
+      e.body = body;
+      count();
+      for (const k of [...kept.keys()]) { if (gauge.bytes <= most) break; if (k !== key) { kept.delete(k); count(); } }
+      return body;
+    });
+    return e.packing;
+  };
+}
+
+/**
  * An origin over `dir`, with the site's pages from `site` ({web, data}; site.mjs). `stats` counts what it served.
  * `cacheBytes` bounds the immutable buffers held after their requests end (sharedFiles); joined objects are sent from
  * their files (sendJoined; `stats.joined`). `stallMs` is how long a response may go with its reader taking nothing
  * before the connection is closed (`stats.stalled`).
  */
-export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, stallMs = 20_000, alarms = process.env.ORIGIN_ALARMS } = {}) {
+export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.ORIGIN_CACHE_MB ?? 64) * 2 ** 20, packedBytes = Number(process.env.ORIGIN_PACKED_WORDS_MB ?? 8) * 2 ** 20, stallMs = 20_000, alarms = process.env.ORIGIN_ALARMS } = {}) {
   const watched = watchedSender(alarms);
   const root = resolve(dir), pages = siteRoutes(site), worlds = worldRoutes(site.worldRoutes, site.machines), upgrade = upgradeRefusal(site.client);
   const stats = { pointer: 0, immutable: 0, miss: 0, stalled: 0, passed: 0, passFailed: 0, passRefused: 0, machines: worlds.state.machines, perPath: recentCounts(PATHS_MOST), bytes: {}, // bytes: served, by first segment (O11)
     joined: { sent: 0, cut: 0, sending: 0, sendingMost: 0 } };
   const shared = sharedFiles(cacheBytes, stats);
   const encode = encoder(stats);
+  const packedJoined = packedWords(packedBytes, stats, (found, out) => sendJoined(out, found, stats.joined));
   const server = createServer(async (req, res) => {
     const miss = () => {
       stats.miss++;
@@ -402,16 +439,21 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
         const first = served.split(sep, 1)[0];
         stats.bytes[first] = (stats.bytes[first] ?? 0) + found.size;
       }
-      // #7960: joined words are packed on their way (JOINED_WORDS_BR), never built or kept
+      // #7960: joined words go packed as br (JOINED_WORDS_BR)
       const packed = joined.kind === 'words' && chooseEncoding(req.headers['accept-encoding']) === 'br';
+      // #7960 (scaling): packed once per object and its files (its tag), and kept (packedWords): N joiners pay once
+      const kept = packed ? await packedJoined(`${dirname(file)}|${joined.from}-${joined.to}|${found.etag}`, found) : null;
       res.writeHead(200, {
         'content-type': 'application/octet-stream', 'cache-control': joined.kind === 'words' ? TEXT : IMMUTABLE,
-        ...(packed ? { 'content-encoding': 'br', vary: 'accept-encoding', etag: `W/${found.etag}` } : { etag: found.etag, 'content-length': found.size }),
+        ...(packed ? { 'content-encoding': 'br', vary: 'accept-encoding', etag: `W/${found.etag}`, ...(kept ? { 'content-length': kept.length } : {}) }
+          : { etag: found.etag, 'content-length': found.size }),
       });
       if (req.method === 'HEAD') return res.end();
       res.setTimeout(stallMs, () => { stats.stalled++; res.destroy(); });
       if (!packed) return sendJoined(res, found, stats.joined);
-      // a cut answer ends the stream unfinished (no last chunk), which the page and a cache take as not whole
+      if (kept) return res.end(kept);
+      // not kept (it could not be packed whole): packed on the way; a cut answer ends the stream unfinished (no last
+      // chunk), which the page and a cache take as not whole
       const out = createBrotliCompress(JOINED_WORDS_BR);
       pipeline(out, res, () => {});
       return sendJoined(out, found, stats.joined);
@@ -539,7 +581,7 @@ function serveOne(dir, port, host, every) {
   const figures = () => {
     const cpu = process.cpuUsage();
     return { index, pid: process.pid, started, pointer: stats.pointer, immutable: stats.immutable, miss: stats.miss,
-      stalled: stats.stalled, passed: stats.passed, passFailed: stats.passFailed, passRefused: stats.passRefused, machines: stats.machines, reads: stats.reads, bytes: stats.bytes, joined: stats.joined, cpu_s: (cpu.user + cpu.system) / 1e6, rss_bytes: process.memoryUsage.rss() };
+      stalled: stats.stalled, passed: stats.passed, passFailed: stats.passFailed, passRefused: stats.passRefused, machines: stats.machines, reads: stats.reads, bytes: stats.bytes, joined: stats.joined, packedWords: stats.packedWords, cpu_s: (cpu.user + cpu.system) / 1e6, rss_bytes: process.memoryUsage.rss() };
   };
   const end = () => {
     const f = figures();

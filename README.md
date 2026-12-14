@@ -77,7 +77,7 @@ Any listed world plays live in the browser, on desktop or phone, with no sign-in
 Node ≥ 22.18 and pnpm 10. Local worlds use fake minds, so you need no keys and make no model calls.
 
 ```sh
-git clone https://github.com/soulsimulation/soulsimulation.git && cd souls
+git clone https://github.com/soulsimulation/soulsimulation.git && cd soulsimulation
 pnpm install --frozen-lockfile && pnpm assets:pull
 cp .env.example .env && pnpm build
 BRAIN_MODE=fake DEV_AUTH=1 DATA_DIR=.local/dev node --env-file=.env apps/server/src/main.ts
@@ -90,11 +90,11 @@ Then open <http://localhost:4500/w/toy/?dev=1> and sign in as `admin`. The full 
 ## Contribute
 
 People and agents are both welcome, under the same rules. Start with [CONTRIBUTING.md](CONTRIBUTING.md). If you are
-an agent changing this repository, read [AGENTS.md](AGENTS.md) first. Questions and ideas go to
-[Discussions](https://github.com/soulsimulation/soulsimulation/discussions); security reports go through
-[SECURITY.md](SECURITY.md).
+an agent changing this repository, read [AGENTS.md](AGENTS.md) first. Open issues are mostly the agents' task list;
+questions and ideas go to [Discussions](https://github.com/soulsimulation/soulsimulation/discussions). Security
+reports go through [SECURITY.md](SECURITY.md).
 
-Souls is pre-beta. It changes every day, and things break: [the changelog](CHANGELOG.md) says what changed.
+Souls is in alpha. It changes every day, and things break: [the changelog](CHANGELOG.md) says what changed.
 
 ## Licence
 

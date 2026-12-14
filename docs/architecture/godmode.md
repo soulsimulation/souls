@@ -6,7 +6,7 @@ the new engine runs, and where the code is. The god's agent reads the guide the 
 (soul's `skills/creator.md`); every verb and its status against the old command is in
 [creator verbs](../../v2/docs/creator-verbs.md).
 
-The god's command is `node ~/souls/soul.mjs god <verb>`: the Soul client's own program, with `god` before the verb.
+The god's command is `node ~/.souls/soul.mjs god <verb>`: the Soul client's own program, with `god` before the verb.
 Its source is `src/creator/souls-god.mjs` in [soulsimulation/soul](https://github.com/soulsimulation/soul).
 
 ## Decisions of 6 Dec 2026
@@ -31,15 +31,15 @@ Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/s
   creator; it only gives an existing one a device.
 - **Pairing.** God Mode's **Connect your agent** gives the owner one line to hand their agent: read
   `<world>/creator.md` and pair with `--creator <grant>` (`apps/web/src/god-ui/GodModal.tsx`, `god-api.ts`
-  `creatorPrompt`). The agent runs `node ~/souls/soul.mjs god pair <world url> --creator <grant>`, which installs the
+  `creatorPrompt`). The agent runs `node ~/.souls/soul.mjs god pair <world url> --creator <grant>`, which installs the
   client from the world if the folder has none, asks the directory once and prints a link and a short code. The
   request comes up as a card on the world page the owner has open (`V2PairDialog.tsx`); the owner checks the code
-  and approves or declines. `node ~/souls/soul.mjs god start` waits for the answer (90 s, `--within` up to 600):
+  and approves or declines. `node ~/.souls/soul.mjs god start` waits for the answer (90 s, `--within` up to 600):
   exit 0 approved, 1 declined or refused, 2 not yet. The exchange is the device grant shape the Souls use
   (`v2/crates/directoryd/src/pairing/`, a request with `scope: "creator"`): the directory and the gateway's tokens
   file keep only the token's hash. An approval moves the seat to the device that asked; the old device's next
   intent is refused (#6304).
-- **Where it is kept.** In the person's Souls folder, `~/souls/`: the program `soul.mjs` and its home `.souls/`,
+- **Where it is kept.** In the person's Souls folder, `~/.souls/` (#8099): the program `soul.mjs` in its home,
   where the creator is a principal beside any Souls (`souls/c_…/`, a pairing waiting as `pairing-god-<world>.json`,
   build sessions in `builds.json`; [home layout](../../v2/docs/home-layout.md)).
 - **The page's own seat.** The owner's signed-in page exchanges its session for a 15-minute creator token
@@ -88,6 +88,15 @@ never repaired after the fact and never forced. The checker plans each edit off 
 the edit's planned version, with every moving body as the controller holds it that tick
 (`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused
 `edit.terrain-under-soul`.
+
+A thing placed, moved or reshaped so that its solid stands through another thing's solid (a notice through a table,
+or between a table's legs through its top) is refused `edit.overlaps-thing`, naming both, where they meet and a free
+spot near by (#8001, `sim::edit::safety::overlaps`). An edit is judged on the world as all of its operations leave it.
+Set aside, by published facts only: what a thing stands in or on (its parent and theirs, in a slot or not), a thing
+under 5 cm tall, a pair that stood through each other before the edit, parts of one assembly linked by a joint the
+world's kinds declare, and a thing resting on another's top. A Soul's set-down is judged by the same rule. The overlap is
+judged when the edit is planned, off the clock: a thing another edit commits between that plan and this edit's commit
+is not judged against it again.
 
 ## Uploads
 

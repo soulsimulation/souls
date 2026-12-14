@@ -41,3 +41,28 @@ export function sitemapXml({ origin, base = '', worlds = [], pages = [] }) {
     '',
   ].join('\n');
 }
+
+// #8160: the addresses people and tools try first. /terms and /privacy go to their sections of the docs page;
+// /favicon.ico is the build's 32 px icon (apps/web/vite.config.ts, assets/sim-icon-32-<hash>.png); security.txt
+// (RFC 9116) names SECURITY.md's private report address.
+
+/** Site paths that redirect (302) to a docs section, relative to the launcher's base. */
+export const SITE_REDIRECTS = Object.freeze({ '/terms': '/docs/terms#terms', '/privacy': '/docs/terms#privacy' });
+
+/** Where SECURITY.md asks for reports: the repository's private security advisories. */
+export const SECURITY_CONTACT = 'https://github.com/soulsimulation/soulsimulation/security/advisories/new';
+
+/** /.well-known/security.txt: contact, an expiry a year after `now` (ms), English, and its own canonical address. */
+export function securityTxt({ origin, base = '', now }) {
+  return [
+    `Contact: ${SECURITY_CONTACT}`,
+    `Expires: ${new Date(now + 365 * 86_400_000).toISOString()}`,
+    'Preferred-Languages: en',
+    `Canonical: ${origin}${base}/.well-known/security.txt`,
+    'Policy: https://github.com/soulsimulation/soulsimulation/blob/main/SECURITY.md',
+    '',
+  ].join('\n');
+}
+
+/** The build's 32 px icon among the names in its assets folder, or null. */
+export const faviconAsset = (names) => names.find((n) => /^sim-icon-32-[0-9a-f]{10}\.png$/.test(n)) ?? null;

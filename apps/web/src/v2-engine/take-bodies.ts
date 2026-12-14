@@ -13,7 +13,7 @@ import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-re
 /** A body's place in a thing's slot, as the take draws it: its seat's height over the floor (mm), lying or riding, the
  *  heading it faces out of, and (#6812) `in`, the page's id of the thing whose slot it is, so the body is drawn in that
  *  thing's drawn frame (a boat's bob and roll). */
-export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; in?: string };
+export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
 /** #6812: the highest seat (mm over the floor) the page's seated pose reaches with its feet on the floor
  *  (mars/viewer/app/engine-view/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
  *  with the body's feet off the floor, so its seat is still where the world has the slot. */
@@ -60,6 +60,30 @@ export function propOf(kind: string): string {
   const name = kind.split('@')[0].split(':').pop()!.toLowerCase();
   for (const [re, prop] of PROP_WORDS) if (re.test(name)) return prop;
   return 'tool';
+}
+
+/** #8134: the instrument the old page's music pose plays (activity-poses.ts `play-music`: drums, a piano's or a
+ *  keyboard's keys, a bow or a flute), by words in the kind of the thing a player sits at, as props are found. */
+const INSTRUMENT_WORDS: [RegExp, string][] = [
+  [/drum/, 'drums'], [/piano|keyboard/, 'piano'], [/bass/, 'bass'], [/cello/, 'cello'], [/viola/, 'viola'],
+  [/violin|fiddle/, 'violin'], [/guitar/, 'guitar'], [/flute/, 'flute'],
+];
+
+/** The instrument a body playing music at a thing of `kind` plays, or null. */
+export function instrumentOf(kind: string | undefined): string | null {
+  if (!kind) return null;
+  const name = kind.split('@')[0].split(':').pop()!.toLowerCase();
+  for (const [re, instrument] of INSTRUMENT_WORDS) if (re.test(name)) return instrument;
+  return null;
+}
+
+/** #8132: what a body playing a game holds while its `play_card` move runs at a thing of `kind`: a fan of cards at a
+ *  thing whose kind has cards (the card table), else null. A listed stand-in (as #8129's second point is): the world
+ *  holds no cards in the player's hand; the page draws them from the world's facts, the move that runs and the seat
+ *  it is made from. The world holding a real hand is a follow-up. */
+export function gameKitOf(kind: string | undefined): string | null {
+  if (!kind) return null;
+  return /card/.test(kind.split('@')[0].split(':').pop()!.toLowerCase()) ? 'cards' : null;
 }
 
 /** A change of what a body holds: world time (µs) and the prop, null when its hands are empty again. */

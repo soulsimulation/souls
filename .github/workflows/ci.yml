@@ -137,6 +137,7 @@ jobs:
           tools/assets/manifest.test.mjs
           tools/assets/mars-web.test.mjs
           tools/assets/mars-web.paths.test.mjs
+          tools/cdn/cdn-walk.test.mjs
           .github/scripts/ci-scope.test.mjs
           .github/scripts/workflow-pipes.test.mjs
           .github/scripts/ci-main.test.mjs

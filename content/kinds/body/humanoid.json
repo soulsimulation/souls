@@ -976,6 +976,48 @@
       ],
       "effects": []
     },
+    "play_music": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "for": {
+          "type": "count"
+        }
+      },
+      "needs": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "play_music",
+          "for_s": {
+            "arg": "for",
+            "default": 3600
+          }
+        }
+      ],
+      "effects": []
+    },
+    "dine": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "for": {
+          "type": "count"
+        }
+      },
+      "needs": [],
+      "steps": [
+        {
+          "step": "move",
+          "move": "dine",
+          "for_s": {
+            "arg": "for",
+            "default": 3600
+          }
+        }
+      ],
+      "effects": []
+    },
     "listen": {
       "who": "anyone",
       "starts": "act",

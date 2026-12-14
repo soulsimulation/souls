@@ -8,15 +8,17 @@ import { launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
 export const VIEWPORT = { width: 1280, height: 800 };
 
 /** A browser and a context. On a release runner (SHIP_GPU=<label>, release.yml's and first-day.yml's hardware GL pick)
- *  its flags are the release checks' own (tools/world-launcher/deploy/ship/browser.mjs), never SwiftShader. */
-export async function openBrowser({ out, headed = false, gpu = 'metal', env = process.env }) {
+ *  its flags are the release checks' own (tools/world-launcher/deploy/ship/browser.mjs), never SwiftShader. `ownSignals`:
+ *  the caller answers SIGINT and SIGTERM and needs the browser while it does (#8225); Playwright's own answer
+ *  closes the browser at once. */
+export async function openBrowser({ out, headed = false, gpu = 'metal', env = process.env, ownSignals = false }) {
   browsersPath();
   const pw = resolvePlaywright();
   if (!pw) throw new Error('no Playwright (install the workspace\'s dependencies: pnpm install --frozen-lockfile)');
   const { args } = env.SHIP_GPU ? launchOptions([], env) : launchArgs({ gpu });
   const video = join(out, 'video'); mkdirSync(video, { recursive: true });
   const opts = { viewport: VIEWPORT, recordVideo: { dir: video, size: VIEWPORT }, locale: 'en-US' };
-  const browser = await pw.chromium.launch({ headless: !headed, args });
+  const browser = await pw.chromium.launch({ headless: !headed, args, ...(ownSignals ? { handleSIGINT: false, handleSIGTERM: false } : {}) });
   const context = await browser.newContext(opts);
   return { context, browser, close: async () => { await context.close(); await browser.close(); } };
 }
@@ -70,6 +72,17 @@ export function pageState(page) {
 export async function waitLive(page, sec = 15) {
   const t0 = Date.now();
   try { await page.waitForFunction(() => /^Live/.test(document.querySelector('[data-viewer-status]')?.textContent?.trim() ?? ''), null, { timeout: sec * 1000 }); return (Date.now() - t0) / 1000; } catch { return null; }
+}
+
+/** Opens the Soul `id`'s card and keeps the person's camera on it, as the card's Follow does. → false when the card
+ *  offers no Follow. */
+export async function followSoul(page, id) {
+  await page.evaluate((id) => { location.hash = `soul/${encodeURIComponent(id)}`; }, id).catch(() => {});
+  await pause(1500);
+  const follow = page.locator('button.soul-follow').first();
+  if (!await follow.isVisible().catch(() => false)) return false;
+  if ((await follow.getAttribute('aria-pressed')) !== 'true') await follow.click().catch(() => {});
+  return true;
 }
 
 export async function shot(page, file) {
@@ -160,6 +173,60 @@ export function thingIds(page) {
 /** Whether God mode says the creator's agent is connected (its panel no longer shows the gateway). */
 export function godConnected(page) {
   return page.evaluate(() => { const p = document.querySelector('[data-god-panel]'); return !!p && !p.hasAttribute('data-gateway'); }).catch(() => false);
+}
+
+/** God Mode's panel when it is open (apps/web/src/god-ui/GodModal.tsx's `Frame`), and its button (GodButton.tsx). */
+export const GOD_PANEL = 'dialog[data-god-modal][open]';
+export const GOD_BUTTON = '[data-god-open], [aria-label^="God mode"]';
+
+/** #8204: opens God Mode unless its panel is open already. A new world's page opens at `#god` with the panel open over
+ *  the button, so a click there only times out: the button is clicked only when the panel is closed. → {button (the
+ *  page has one), already (the panel was open), clicked, open (the panel is visible at the end), error (the click's)}. */
+export async function openGod(page, { timeout = 15_000 } = {}) {
+  const panel = page.locator(GOD_PANEL).first(), button = page.locator(GOD_BUTTON).first();
+  const r = { button: await button.count().then((n) => n > 0, () => false), already: await panel.isVisible().catch(() => false), clicked: false, open: false, error: null };
+  if (!r.already) await button.click({ timeout }).then(() => { r.clicked = true; }, (e) => { r.error = String(e?.message ?? e).split('\n')[0]; });
+  r.open = r.already || await panel.waitFor({ state: 'visible', timeout }).then(() => true, () => false);
+  return r;
+}
+
+/** #8206: the post-check's God Mode step. `want` (the person made the world): God Mode opens (`openGod`), else the step
+ *  fails. Not `want` (Eden, whose gods the test person is not one of): nothing is clicked, and the page must offer no
+ *  God Mode. → openGod's fields plus `errors` (none when the step passed). */
+export async function godCheck(page, { want, timeout = 15_000 } = {}) {
+  if (want) {
+    const r = await openGod(page, { timeout });
+    return { ...r, errors: r.open ? [] : ['no God Mode panel' + (r.error ? ` (god click: ${r.error})` : '')] };
+  }
+  const button = await page.locator(GOD_BUTTON).first().count().then((n) => n > 0, () => false);
+  const open = await page.locator(GOD_PANEL).first().isVisible().catch(() => false);
+  return { button, already: open, clicked: false, open, error: null,
+    errors: button || open ? [`God Mode offered to a person who is not this world's god (button ${button}, panel ${open})`] : [] };
+}
+
+/** #8228: the things `ids` as the page has them now: each one's definition in the page's model (`def`, what it is
+ *  drawn as: checks.mjs `kindOf` reads its kind from it), its place, whether the page draws it, and where in the picture (`at`: x and y from -1 to 1, 0 the middle;
+ *  null behind the camera). A thing no longer in the model is left out. */
+export function thingsOnPage(page, ids) {
+  return page.evaluate((ids) => {
+    const e = window.__soulsEntity ?? window.__simEntity, layer = e?.layer, camera = e?.camera, out = [];
+    for (const id of ids) {
+      const ent = layer?.model?.entities?.get?.(id);
+      if (!ent) continue;
+      const x = { id, def: ent.def ?? null, p: null, drawn: false, at: null };
+      try {
+        const w = layer.model.worldPose(ent); x.p = [w.x, w.y, w.z];
+        x.drawn = layer.keptView?.(id)?.visible === true;
+        const obj = layer.contextObjects?.(id)?.[0], v = camera.position.clone();
+        if (obj) obj.getWorldPosition(v); else v.set(w.x, w.y, w.z);
+        v.y += 0.5;   // the camera is aimed half a metre above the thing's foot (cameraOnThings)
+        v.project(camera);
+        if (v.z > -1 && v.z < 1) x.at = [v.x, v.y];
+      } catch { /* no place on the page */ }
+      out.push(x);
+    }
+    return out;
+  }, ids).catch(() => []);
 }
 
 /** #8054: puts the camera on the things `ids` (W3's placed thing), so the still shows it and not a busy scene: their

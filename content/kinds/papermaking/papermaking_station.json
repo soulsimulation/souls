@@ -544,7 +544,7 @@
     "model": "look:papermaking_station",
     "table": [
       {
-        "part": "water_stock",
+        "part": "fill",
         "field": "water",
         "do": "scale",
         "axis": "y",
@@ -558,7 +558,7 @@
         ]
       },
       {
-        "part": "fibre_stock",
+        "part": "fill.2",
         "field": "fibre",
         "do": "scale",
         "axis": "x",
@@ -572,7 +572,7 @@
         ]
       },
       {
-        "part": "drain",
+        "part": "fill.3",
         "field": "drain_water",
         "do": "scale",
         "axis": "y",
@@ -586,7 +586,7 @@
         ]
       },
       {
-        "part": "mesh_mat",
+        "part": "fill.4",
         "field": "stage",
         "do": "show",
         "at": {
@@ -598,7 +598,7 @@
         }
       },
       {
-        "part": "press_mat",
+        "part": "fill.5",
         "field": "stage",
         "do": "show",
         "at": {
@@ -610,7 +610,7 @@
         }
       },
       {
-        "part": "mesh_mat",
+        "part": "fill.4",
         "field": "mat_water",
         "do": "scale",
         "axis": "y",
@@ -624,7 +624,7 @@
         ]
       },
       {
-        "part": "press_mat",
+        "part": "fill.5",
         "field": "mat_water",
         "do": "scale",
         "axis": "y",
@@ -638,20 +638,7 @@
         ]
       },
       {
-        "part": "platen",
-        "field": "stage",
-        "do": "slide",
-        "axis": "y",
-        "at": {
-          "0": 0,
-          "1": 0,
-          "2": 0,
-          "3": 0,
-          "4": -170
-        }
-      },
-      {
-        "part": "screw",
+        "part": "slide",
         "field": "stage",
         "do": "slide",
         "axis": "y",
@@ -876,7 +863,7 @@
             460
           ],
           "tint": "wood",
-          "role": "platen"
+          "role": "slide"
         },
         {
           "kind": "box",
@@ -891,7 +878,7 @@
             25
           ],
           "tint": "metal",
-          "role": "screw"
+          "role": "slide"
         },
         {
           "kind": "box",
@@ -934,7 +921,7 @@
             420
           ],
           "tint": "wet",
-          "role": "mesh_mat",
+          "role": "fill.4",
           "pivot": [
             -500,
             867,
@@ -954,7 +941,7 @@
             420
           ],
           "tint": "wet",
-          "role": "press_mat",
+          "role": "fill.5",
           "pivot": [
             0,
             890,
@@ -974,7 +961,7 @@
             120
           ],
           "tint": "water",
-          "role": "water_stock",
+          "role": "fill",
           "pivot": [
             -610,
             870,
@@ -994,7 +981,7 @@
             120
           ],
           "tint": "fibre",
-          "role": "fibre_stock",
+          "role": "fill.2",
           "pivot": [
             320,
             870,
@@ -1028,7 +1015,7 @@
             420
           ],
           "tint": "water",
-          "role": "drain",
+          "role": "fill.3",
           "pivot": [
             -500,
             515,

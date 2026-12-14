@@ -176,7 +176,8 @@ fn conjured_parts_rest_as_their_kind_says() {
     let mut c = Conjure::serve("rest", 2);
     let g = c.w.ground;
     let row_z = -32 * M;
-    let xs = [48 * M, 53 * M, 57 * M, 59 * M, 61 * M];
+    // The 12 ft frame at 54 m, not 53: the frame laid over the front carrier below lies between it and the first (#8001).
+    let xs = [48 * M, 54 * M, 57 * M, 59 * M, 61 * M];
     let ops = PARTS
         .iter()
         .zip(xs)
@@ -345,16 +346,18 @@ fn conjured_parts_rest_as_their_kind_says() {
         (2, "edit.would-bury"),
         "{got:?}"
     );
-    // The judge sees the lying pose: a frame whose point is 1 m beside the Soul would stand clear of it (0.61 m either
-    // side of the point), but lies over it (1.22 m either side); so too turned 90 degrees, lying along z.
+    // The judge sees the lying pose: a frame whose point is 1.1 m beside the Soul would stand clear of it (0.61 m either
+    // side of the point), but lies over it (1.22 m either side); so too, 1 m off, turned 90 degrees, lying along z.
+    // Each lies clear of the row's parts (#8001): along x 1.1 m off, not 1 m, between the row's first two parts; along
+    // z half a metre east of the Soul (still over it), past the end of the row's first frame.
     for (at, turn, what) in [
         (
-            Vec3::new(stood.x + 1_000_000, 0, stood.z),
+            Vec3::new(stood.x + 1_100_000, 0, stood.z),
             Quat::IDENTITY,
             "no turn",
         ),
         (
-            Vec3::new(stood.x, 0, stood.z + 1_000_000),
+            Vec3::new(stood.x + 500_000, 0, stood.z + 1_000_000),
             yaw(90),
             "turned 90 degrees",
         ),
@@ -485,7 +488,8 @@ fn rows_of_conjured_parts_lie_side_by_side() {
             &mut all,
         );
     }
-    // The help's 2x2 grids: (kind, x gap, z gap mm), and the grid's middle (m).
+    // The help's 2x2 grids: (kind, x gap, z gap mm), and the grid's middle (m). North of the ring's solid middle (x 64
+    // to 86 m, z -11 to 11 m), which a grid at z -10 m stood through (#8001).
     let grids: [(&'static str, i64, i64, i64); 5] = [
         (PARTS[0], 2_800, 1_600, 45),
         (PARTS[1], 4_000, 1_600, 53),
@@ -497,7 +501,7 @@ fn rows_of_conjured_parts_lie_side_by_side() {
         lay(
             &mut c,
             plain,
-            &spots(x * M, -10 * M, 2, 2, gx, gz),
+            &spots(x * M, 14 * M, 2, 2, gx, gz),
             Quat::IDENTITY,
             &format!("a 2x2 grid of {plain}"),
             &mut all,

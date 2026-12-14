@@ -2,7 +2,7 @@
 // No world and no model.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { commandsFromStream, intentsOf, refusalRate, splitWords, outcomeOf } from './live.mjs';
+import { commandsFromStream, intentsOf, isIntent, refusalRate, splitWords, outcomeOf } from './live.mjs';
 import { classify, codeIn, ONE_LINE, placeThings } from './onboard.mjs';
 
 test("an agent's client calls are read from its Bash calls, quotes and all, and each world intent's end and cause", () => {
@@ -18,6 +18,8 @@ test("an agent's client calls are read from its Bash calls, quotes and all, and 
   ];
   const intents = intentsOf(commandsFromStream(calls));
   assert.deepEqual(intents.map((i) => [i.words[0], i.end, i.cause]), [['act', 'done', null], ['act', 'refused', 'intent.text-not-a-name'], ['act', 'refused', 'mail-not-found'], ['say', 'sent', null]]);
+  for (const w of ['join ab-1', 'leave', 'walk 3,4', 'plan act:wave', 'calendar add x', 'set-down ab-1 here', 'object ab-1 open', 'converse start ab-2']) assert.ok(isIntent(w.split(' ')), w);
+  for (const w of ['plan', 'plan list', 'together kinds', 'carry list', 'converse', 'calendar', 'look', 'object ab-1', 'first --why', 'pending']) assert.ok(!isIntent(w.split(' ')), w);
   assert.deepEqual(outcomeOf({ ok: false, phase: 'refused', receipt: {}, code: 'spot-none-near' }), { end: 'refused', cause: 'spot-none-near' });
   const r = refusalRate(intents);
   assert.deepEqual([r.intents, r.refused, r.per1000], [4, 2, 500]);
