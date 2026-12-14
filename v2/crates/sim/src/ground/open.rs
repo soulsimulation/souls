@@ -97,6 +97,20 @@ impl Index {
         self.parts.values().map(|p| &*p.scene)
     }
 
+    /// The child of the ground whose part of the scene holds the doorway `link` (a step off one of its floors, a
+    /// doorway it places), if one does (#8213).
+    pub fn holder(&self, link: Id) -> Option<Id> {
+        self.parts
+            .iter()
+            .find(|(_, p)| p.scene.doorways.iter().any(|d| d.link == link))
+            .map(|(k, _)| *k)
+    }
+
+    /// The open ground's own doorways (its gates), as the index holds them.
+    pub fn gates(&self) -> &[Doorway] {
+        &self.gates
+    }
+
     /// Whether `other` is this very index (the same shared handles), for [`crate::walk::town::Basis::same`].
     pub fn same(&self, other: &Index) -> bool {
         self.ground == other.ground

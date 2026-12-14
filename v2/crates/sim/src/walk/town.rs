@@ -418,6 +418,24 @@ fn reach(b: &Building) -> Option<[i64; 4]> {
     })
 }
 
+/// The building whose floor's outline step is `link` (its id is derived from the floor and the edge,
+/// `crate::ground::scene::step_id`), under the child of the open ground whose part of the scene holds it as a doorway
+/// (#8213). A step whose far side met no open ground (another thing stood there) is no link its building is known
+/// with; when its meets change, that building is read again.
+fn step_holder(after: &Tree, index: &Index, link: Id) -> Option<Id> {
+    let mut stack = vec![after.handle(index.holder(link)?)?];
+    while let Some(h) = stack.pop() {
+        let n = after.node(h)?;
+        if plain(n.kind().as_str()) == FLOOR
+            && crate::ground::scene::step_id(n.id(), link.counter()) == link
+        {
+            return n.parent();
+        }
+        stack.extend(after.children(h).unwrap_or(&[]).iter().copied());
+    }
+    None
+}
+
 /// Whether `thing` is a building in `tree`, as a whole build lists them (`Map::build_cut`): there, with a floor among
 /// its children. A thing whose last floor was removed (#5216: a deck whose one floor went) is one no longer.
 fn is_building(tree: &Tree, thing: Id) -> bool {
@@ -1677,7 +1695,14 @@ impl Town {
         let mut squares = Vec::new();
         // The links whose meets on a square cut again changed: their buildings are read again on the new meets.
         let mut moved = BTreeSet::new();
+        // The squares whose pieces the change changed, as boxes (µm).
+        let mut reshaped = Vec::new();
         for (sq, pieces, meets, on, wet) in r.squares {
+            if open.squares.get(&sq).is_none_or(|old| **old != pieces) {
+                let s = crate::ground::SQUARE * 1000;
+                let (x, z) = (i64::from(sq.0) * s, i64::from(sq.1) * s);
+                reshaped.push([x, z, x + s, z + s]);
+            }
             let old: Vec<Meet> = cut(sq).unwrap_or_default();
             if old != meets {
                 let links = old.iter().chain(&meets).map(|m| m.link);
@@ -1717,9 +1742,16 @@ impl Town {
                 Some((t, _)) => {
                     things.insert(*t);
                 }
-                None => {
-                    unowned.insert(l);
-                }
+                // A floor's outline step that met no open ground before (another thing stood there) is known to no
+                // building: its building is read again on the new meets, as a whole build reads it (#8213).
+                None => match step_holder(after, &basis.index, l) {
+                    Some(t) => {
+                        things.insert(t);
+                    }
+                    None => {
+                        unowned.insert(l);
+                    }
+                },
             }
         }
         let cut: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
@@ -1729,6 +1761,15 @@ impl Town {
         // built the whole ground).
         for (t, r) in basis.reach.iter().chain(basis.ends.iter()) {
             if tops_at.iter().any(|b| overlap(*r, *b)) {
+                things.insert(*t);
+            }
+        }
+        // A link's end on the open ground stands on the nearest dry ground there (`Open::near`), read from the pieces
+        // of the squares about it: where those pieces changed, though the link's meets did not, each building with a
+        // link's end there is read again on them, as a whole build reads it (#8213: a cabin removed beside another's
+        // step moved where that step lands by millimetres).
+        for (t, r) in basis.ends.iter() {
+            if reshaped.iter().any(|b| overlap(*r, *b)) {
                 things.insert(*t);
             }
         }

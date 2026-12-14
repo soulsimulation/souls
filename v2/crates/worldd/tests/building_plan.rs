@@ -265,3 +265,129 @@ fn eden_a_cottage_plans_within_500_ms_and_judges_as_the_whole_world_guard() {
         "A1: a cottage plans in at most 500 ms at p95 ({p95:.1} ms)"
     );
 }
+
+impl Eden {
+    /// The buildings on Eden's open ground (children of it with a floor that holds a room), in the tree's order: not
+    /// a footpath, a court or a river, which are walked as the open ground (their removal builds it whole).
+    fn buildings(&self) -> Vec<Id> {
+        let tree = self.live.tree();
+        let gh = tree.handle(self.ground).expect("the ground");
+        let is = |c: &replica::tree::Handle, kind: &str| {
+            tree.node(*c)
+                .is_some_and(|n| replica::world_model::plain(n.kind().as_str()) == kind)
+        };
+        let roomed = |f: &replica::tree::Handle| {
+            is(f, import_eden::FLOOR)
+                && tree
+                    .children(*f)
+                    .is_some_and(|k| k.iter().any(|r| is(r, import_eden::ROOM)))
+        };
+        tree.children(gh)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|&&c| tree.children(c).is_some_and(|k| k.iter().any(roomed)))
+            .filter_map(|&c| tree.node(c).map(|n| n.id()))
+            .collect()
+    }
+
+    /// Building `b` removed, as the checker takes it.
+    fn removal(&self, b: Id) -> Result<replica::edit::Checked, replica::edit::Refused> {
+        let e = Edit {
+            claim: None,
+            intent: Id::new(Scope([0x12; 16]), b.counter()).expect("an id"),
+            actor: Actor::Creator(self.world.creator),
+            planned: self.live.version(),
+            ops: vec![Op::Remove { node: Ref::Node(b) }],
+        };
+        check(e, &self.live.frozen(), &self.world)
+    }
+}
+
+/// #8213: a building removed from Eden plans within #8150's bar, judged as the whole-world guard judges it. The shop
+/// `cd:3610` (whose removal opens a step off its neighbour's floor) and 19 more of Eden's buildings, each removed alone
+/// from Eden as it is, as the world's checker plans it; each planned again with the whole-world guard, and both
+/// committed with the same bodies about it: the verdicts and the parts committed are the same.
+#[test]
+#[ignore = "a measure: needs Eden's facts exported with its map; release build"]
+fn eden_a_building_removed_plans_within_500_ms_and_judges_as_the_whole_world_guard() {
+    let w = eden();
+    let copy = w.live.frozen();
+    let all = w.buildings();
+    println!("{} buildings with rooms on Eden's open ground", all.len());
+    let shop = *all
+        .iter()
+        .find(|&&b| replica::world_model::show(b) == "cd:3610")
+        .expect("Eden's shop cd:3610");
+    let removed: Vec<Id> = std::iter::once(shop)
+        .chain(
+            all.iter()
+                .copied()
+                .filter(|&b| b != shop)
+                .step_by(all.len() / 19)
+                .take(19),
+        )
+        .collect();
+    let mut ms = Vec::new();
+    for b in removed {
+        let name = replica::world_model::show(b);
+        let known = Known::of(&w.town);
+        let checked = w.removal(b).expect("the removal is checked");
+        let t = Instant::now();
+        let on = sim::edit::plan_classes(
+            checked,
+            &copy,
+            Some(w.ground),
+            Some(&known),
+            [],
+            Minter::new(Scope([0x77; 16])),
+        );
+        ms.push(t.elapsed().as_secs_f64() * 1e3);
+        drop(known);
+        let whole = sim::edit::plan(
+            w.removal(b).expect("the removal is checked"),
+            &copy,
+            Some(w.ground),
+        );
+        let (on, whole) = match (on, whole) {
+            (Ok(a), Ok(b)) => (a, b),
+            (a, b) => {
+                let why = |r: &Result<sim::edit::Planned, replica::edit::Refused>| {
+                    r.as_ref().err().map(|e| (e.name, e.detail.clone()))
+                };
+                assert_eq!(why(&a), why(&b), "{name}: both plans refused alike");
+                println!("{name}: both refused at the plan: {:?}", why(&a));
+                continue;
+            }
+        };
+        let at = copy
+            .tree()
+            .node(copy.tree().handle(b).expect("the building"))
+            .and_then(|n| n.place())
+            .expect("its place")
+            .position;
+        let around = bodies(&w, at.x / 1_000_000, at.z / 1_000_000);
+        let (a, c) = (verdict(&w, &on, &around), verdict(&w, &whole, &around));
+        assert_eq!(
+            a, c,
+            "{name}: the town's verdict is the whole-world guard's"
+        );
+        println!(
+            "{name}: planned on the town in {:.1} ms, {}",
+            ms.last().unwrap(),
+            a.err().unwrap_or_else(|| "committed".into())
+        );
+    }
+    ms.sort_by(f64::total_cmp);
+    let p95 = ms[(ms.len() * 95).div_ceil(100) - 1];
+    println!(
+        "{} buildings removed on the town: p50 {:.1} ms, p95 {p95:.1} ms, most {:.1} ms",
+        ms.len(),
+        ms[ms.len() / 2],
+        ms[ms.len() - 1]
+    );
+    assert_eq!(ms.len(), 20, "20 removals");
+    assert!(
+        p95 <= 500.0,
+        "a building removed plans in at most 500 ms at p95 ({p95:.1} ms)"
+    );
+}
