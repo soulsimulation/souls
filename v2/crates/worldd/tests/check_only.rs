@@ -220,7 +220,18 @@ async fn a_check_only_edit_is_refused_as_the_edit_is_and_writes_nothing() {
     let off = c.crate_at(5_000, 5_000, BTreeMap::new());
     c.refused_alike(vec![off], "edit.off-ground", "a crate off the ground")
         .await;
-    // A structure fault: a kind the world does not have.
+    // A structure fault: a beam in a slot its support has not.
+    let mut slotless = c.beam_op();
+    if let Op::Place { at, .. } = &mut slotless {
+        at.slot = Some(99);
+    }
+    c.refused_alike(
+        vec![slotless],
+        "edit.child-not-admitted",
+        "a beam in no slot",
+    )
+    .await;
+    // A kind the world does not have.
     let mut unknown = c.crate_at(-44, 46, BTreeMap::new());
     if let Op::Place { kind, .. } = &mut unknown {
         *kind = Name::new("test:nothing@0000000000000000").unwrap();
