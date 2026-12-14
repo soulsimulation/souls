@@ -2933,3 +2933,161 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
     );
     assert!(acts.ties.is_empty(), "the tie is over");
 }
+
+/// #8187 (Eden's every-act sweep, 13 Dec): a thing drawn over its own area in the world's frame (a garden bed, placed
+/// at the origin, its outline a field) is reached where its walks go, its entry's points laid on its outline, not at
+/// the origin where it is placed (a bed's soil read 188 m off from its middle); and a move out of reach names a place
+/// to stand within reach, from which its own measure is within reach, on the drawn bed and on a thing placed as any
+/// other (a crate's lid 3 m off).
+#[test]
+fn i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_its_outline() {
+    use replica::rules::json::{Value as Json, parse};
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    // 12 m by 10 m in the square, its middle at (11, 10) m; the crate at (-10, -10) m.
+    let area = "[[5000, 5000], [17000, 5000], [17000, 15000], [5000, 15000]]";
+    let mut facts = parse(&generated.text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    let kind = |r: &str, name: &str, form: &str| {
+        parse(&format!(
+            r#"{{"ref": "{r}", "hash": "{}", "name": "{name}", "form": "{form}", "layer": "solid", "door": false,
+                "mesh": false, "slots": 0}}"#,
+            replica::encode::to_hex(&replica::ids::sha256(format!("souls/testworld/{r}").as_bytes()))
+        ))
+        .unwrap()
+    };
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => {
+                a.push(kind("core-bed-area@1", "core:bed_area", "area"));
+                a.push(kind("core-crate@1", "core:crate", "point"));
+            }
+            ("things", Json::Arr(a)) => {
+                a.push(
+                    parse(&format!(
+                        r#"{{"id": "drawn", "def": "core-bed-area@1", "ref": "core-bed-area@1", "parent": null,
+                        "pose": [0, 0, 0, 0], "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "bed",
+                        "worldShape": true, "shape": {{"area": {area}}}}}"#
+                    ))
+                    .unwrap(),
+                );
+                a.push(
+                    parse(
+                        r#"{"id": "crate", "def": "core-crate@1", "ref": "core-crate@1", "parent": null,
+                        "pose": [-10000, 0, -10000, 0], "world": [-10000, 0, -10000, 0], "scale_ppm": 1000000,
+                        "name": "crate"}"#,
+                    )
+                    .unwrap(),
+                );
+            }
+            _ => {}
+        }
+    }
+    let imported = import_eden::load(&facts.to_json()).expect("the imported world");
+    let (ground, bed, crate_) = (
+        imported.nodes["ground"],
+        imported.nodes["drawn"],
+        imported.nodes["crate"],
+    );
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut town =
+        Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let entry_key =
+        |id: Id| entry_of(&town.tree.node(town.tree.handle(id).unwrap()).unwrap()).to_owned();
+    // A planter's entry, as Eden's garden beds borrow it; a crate whose lid is 0.9 m up.
+    let kinds = Json::Obj(vec![
+        (
+            entry_key(bed),
+            parse(r#"{"geometry": {"bounds_mm": [900, 900, 500]}, "points": {"soil": {"at_mm": [0, 372, 0]}}}"#)
+                .unwrap(),
+        ),
+        (
+            entry_key(crate_),
+            parse(r#"{"geometry": {"bounds_mm": [400, 400, 400]}, "points": {"lid": {"at_mm": [0, 900, 0]}}}"#)
+                .unwrap(),
+        ),
+    ]);
+    let on_ground = |town: &Town, n: u64, x: i64, z: i64| {
+        let id = Id::new(Scope([0xcb; 16]), n).unwrap();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let b = town.surfaces[&ground]
+            .place(id, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
+            .unwrap();
+        (id, b)
+    };
+    // In the bed's middle, 3 m past its south edge, and 3 m from the crate.
+    let (mid, out, by_crate) = (
+        on_ground(&town, 1, 11_000_000, 10_300_000),
+        on_ground(&town, 2, 11_000_000, 18_000_000),
+        on_ground(&town, 3, -10_000_000, -13_000_000),
+    );
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let reach = 600_000;
+    let point = |p: &str| Name::new(p).unwrap();
+    // Measures `asks` (each a body, a thing and its point) with `bodies` where they stand: each distance, and each
+    // place to stand within reach.
+    let measure =
+        |town: &mut Town, bodies: Vec<(Id, sim::mover::Body)>, asks: &[(Id, Id, &str)]| {
+            let split = town.split(1);
+            let sight = Sight {
+                builds: Arc::new(bodies.iter().map(|(b, _)| (*b, Build::STANDARD)).collect()),
+                bodies: Arc::new(bodies.into_iter().collect()),
+                carrying: Arc::new(BTreeSet::new()),
+                tree: split.shared.tree,
+                split: Some(RefCell::new(split)),
+                kind: Name::new("souls:body").unwrap(),
+                kinds: &kinds,
+                toward: &toward,
+                asked: RefCell::new(BTreeMap::new()),
+                context: BTreeMap::new(),
+                walks: BTreeMap::new(),
+                sit_walks: BTreeMap::new(),
+                approaches: Default::default(),
+                goals: BTreeSet::new(),
+                walk_moves: BTreeMap::new(),
+                planning: &planning,
+                makes: &makes,
+                near: BTreeMap::new(),
+                marks: BTreeMap::new(),
+                map: Arc::new(Versions::default()),
+            };
+            asks.iter()
+                .map(|&(body, thing, p)| {
+                    (
+                        sight
+                            .distance(body, &Effector::Held, None, thing, &point(p))
+                            .expect("measured"),
+                        sight.stand_within(body, thing, &point(p), reach),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+    let first = measure(
+        &mut town,
+        vec![mid, out, by_crate],
+        &[
+            (mid.0, bed, "soil"),
+            (out.0, bed, "soil"),
+            (by_crate.0, crate_, "lid"),
+        ],
+    );
+    assert!(
+        first[0].0 <= reach,
+        "the soil is at the bed's middle: {} µm",
+        first[0].0
+    );
+    for ((far, stand), (thing, p)) in first[1..].iter().zip([(bed, "soil"), (crate_, "lid")]) {
+        assert!(*far > reach, "{p}: out of reach first, {far} µm");
+        let [x, z] = stand.unwrap_or_else(|| panic!("{p}: a place to stand"));
+        // Stood there, the move's own measure is within its reach.
+        let there = on_ground(&town, 9, x, z);
+        let (near, _) = measure(&mut town, vec![there], &[(there.0, thing, p)])[0];
+        assert!(near <= reach, "{p}: {near} µm from ({x}, {z})");
+    }
+}

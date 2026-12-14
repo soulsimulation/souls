@@ -4585,6 +4585,11 @@ impl<'a> View<'a> {
         out
     }
 
+    /// The open ground this view walks on: the node whose plan a walk to a point is given on.
+    pub fn ground(&self) -> Id {
+        self.ground
+    }
+
     /// Whether `at` (µm, `node`'s frame) is dry ground sealed off from the main ground for this view's body size: a
     /// pocket no walk from the world's entry reaches ([`crate::mover::Floors::sealed`]). Off the ground, or with no
     /// entry known ([`Town::set_entry`]), false.

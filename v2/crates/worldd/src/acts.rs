@@ -1154,13 +1154,21 @@ impl Sight<'_> {
 /// is long along x (a hedge's, a bridge's: x at least twice z), else on the box of its line's or outline's points
 /// ([`on_outline`]: a pond, a garden, a winding channel). `None` for any other thing or point.
 pub fn on_drawn_shape(n: &replica::tree::NodeRef<'_>, entry: &Json, point: &str) -> Option<Vec3> {
+    let p = ["points", "areas"]
+        .iter()
+        .find_map(|k| um(entry.get(k)?.get(point)?.get("at_mm")))?;
+    laid_on_drawn_shape(n, entry, p)
+}
+
+/// Point `p` of entry `entry`'s own frame (µm) laid on thing `n`'s own shape, as [`on_drawn_shape`] lays a named point:
+/// the rule a walk to such a thing's point goes by, which its reach is measured by too (#8187: a garden bed's soil,
+/// drawn over its area, was measured at the world's origin, where the thing is placed). `None` for a thing not drawn
+/// in its parent's frame, or an entry with no bounds.
+pub fn laid_on_drawn_shape(n: &replica::tree::NodeRef<'_>, entry: &Json, p: Vec3) -> Option<Vec3> {
     use import_eden::{F_LINE, F_OUTLINE};
     if n.place().is_some_and(|p| p.position != Vec3::ZERO) {
         return None;
     }
-    let p = ["points", "areas"]
-        .iter()
-        .find_map(|k| um(entry.get(k)?.get(point)?.get("at_mm")))?;
     let bounds = um(entry.get("geometry")?.get("bounds_mm"))?;
     if let Some(line) = n.fields().get(&F_LINE).and_then(drawn) {
         if bounds.x >= 2 * bounds.z {
@@ -1169,6 +1177,28 @@ pub fn on_drawn_shape(n: &replica::tree::NodeRef<'_>, entry: &Json, point: &str)
         return on_outline(p, bounds, &line);
     }
     on_outline(p, bounds, &n.fields().get(&F_OUTLINE).and_then(drawn)?)
+}
+
+/// Point `q` of thing `n` drawn in its parent's frame ([`laid_on_drawn_shape`]) raised by the height of the parent's
+/// ground under it, when the parent is a surface the view holds (the open ground): a drawn thing's heights are above
+/// the ground, as its shape's are. `None` off that ground.
+fn over_ground(view: &View<'_>, n: &replica::tree::NodeRef<'_>, q: Vec3) -> Option<Vec3> {
+    let parent = n.parent()?;
+    let frame = replica::pose::Frame {
+        node: parent,
+        slot: None,
+    };
+    let under = view
+        .surfaces()
+        .get(&parent)?
+        .place(
+            n.id(),
+            frame,
+            Vec3::new(q.x, 0, q.z),
+            replica::pose::Quat::IDENTITY,
+        )
+        .ok()?;
+    Some(Vec3::new(q.x, q.y + under.pose.position.y, q.z))
 }
 
 /// A line's or an outline's points (`[[x, z], ...]` mm) as `[x, z]` µm.
@@ -1600,6 +1630,12 @@ impl Sight<'_> {
                     f.parent() == Some(target) && f.place().is_none_or(|p| p.position == Vec3::ZERO)
                 });
             let on = |p: Vec3| {
+                // A thing drawn over its own shape (a garden bed's area) has its points laid on that shape, as its walks
+                // are, and its heights above the ground under them, as the shape's are (#8187).
+                let p = match laid_on_drawn_shape(&n, &entry, p) {
+                    Some(q) => over_ground(view, &n, q).unwrap_or(q),
+                    None => p,
+                };
                 if own_floor {
                     return Some(p);
                 }
@@ -1805,6 +1841,7 @@ impl Reach for Sight<'_> {
                 .and_then(|ps| ps.get(point.as_str()))
                 .and_then(|p| p.get("at_mm")),
         )?;
+        let at = laid_on_drawn_shape(&n, &entry, at).unwrap_or(at);
         let p = self
             .with_view(body, |view| {
                 self.carry(view, target, at, &|f| self.same_frame(f, floor))
@@ -1813,6 +1850,68 @@ impl Reach for Sight<'_> {
             .1;
         let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
         Some(([p.x - a.x, p.z - a.z], edge))
+    }
+
+    /// #8187: where `body` may stand to make a move of reach `reach` at the point `point` its entry declares of
+    /// `target` (a thing argument's thing at its origin, when the point stands for one), on the open ground's plan, as a walk to a point is given:
+    /// the point laid and carried onto the body's floor as [`Sight::to_thing`] carries it, the place nearest it
+    /// ([`View::stand_near`]) whose middle is within the reach and the body's edge, less how near a walk comes to its
+    /// end ([`skills::route::AT_GOAL`]), of it, when a walk from where the body stands may reach it
+    /// ([`View::stand_reached`]); kept only when the move's own measure from there ([`Sight::to_thing`], height and
+    /// all) is within its reach. Lookups only: it runs on the clock, so no walk is searched for. None for a body in a
+    /// slot (it rises first), a move at a body or at a point the entry does not declare (a seat's contact), or no such
+    /// place.
+    fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
+        let me = self.bodies.get(&body)?;
+        if me.pose.support == replica::pose::Support::Slot {
+            return None;
+        }
+        let target = match point.as_str() {
+            AT_SELF => return None,
+            AT_ARG => *self.toward.get(&body)?,
+            _ => target,
+        };
+        if self.bodies.contains_key(&target) {
+            return None;
+        }
+        let (floor, _) = self.body_on_floor(body, me);
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        // A point its entry declares, or the thing a thing argument names (its origin); none for another contact (a
+        // seat's, which its walk goes to).
+        let declared = um(entry
+            .get("points")
+            .and_then(|ps| ps.get(point.as_str()))
+            .and_then(|p| p.get("at_mm")));
+        let at = match declared {
+            Some(at) => at,
+            None if point.as_str() == AT_ARG => Vec3::ZERO,
+            None => return None,
+        };
+        let at = laid_on_drawn_shape(&n, &entry, at).unwrap_or(at);
+        let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
+        let within = reach + edge - skills::route::AT_GOAL;
+        if within <= 0 {
+            return None;
+        }
+        let (on, spot, plan) = self
+            .with_view(body, |view| {
+                let (on, p) = self.carry(view, target, at, &|f| self.same_frame(f, floor))?;
+                // The place nearest the point, and joined on foot to where the body stands (one lookup each: no walk
+                // is searched for on the clock).
+                let near = view.stand_near(on, p, within, None)?;
+                let spot =
+                    view.stand_reached(on, near, (sim::walk::node_of(me), me.pose.position))?;
+                let to_plan = sim::ground::scene::xform_to(
+                    self.tree,
+                    self.tree.handle(on)?,
+                    self.tree.handle(view.ground())?,
+                )
+                .ok()?;
+                Some((on, spot, to_plan.point(spot).ok()?))
+            })
+            .flatten()?;
+        (self.to_thing(body, on, spot, target, point)? <= reach).then_some([plan.x, plan.z])
     }
 
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else

@@ -519,7 +519,10 @@ fn entries() -> Json {
       "forms": { "water": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:can" }],
         "steps": [], "effects": [{ "change": "set", "field": "water", "to": 1, "event": "watered" }] },
         "push": { "who": "anyone", "starts": "act", "takes": { "who": { "type": "thing" } },
-          "steps": [{ "step": "move", "move": "press", "toward": { "arg": "who" } }], "effects": [] } } }"#,
+          "steps": [{ "step": "move", "move": "press", "toward": { "arg": "who" } }], "effects": [] },
+        "press_here": { "who": "anyone", "starts": "act",
+          "steps": [{ "step": "move", "move": "press", "at": "soil", "from": "here" }], "effects": [] } },
+      "points": { "soil": { "role": "contact", "at_mm": [0, 372, 0] } } }"#,
     )
     .unwrap();
     let kettle = parse(
@@ -2023,6 +2026,40 @@ fn i6980_a_move_toward_a_thing_argument_walks_to_that_argument() {
         gap(after, at(&r, planter())) > gap(before, at(&r, planter())),
         "not walked toward the planter"
     );
+    run.stop();
+}
+
+/// #8187 (Eden's every-act sweep, 13 Dec): a move made where the body stands (`from: here`, no walk before it) at a
+/// point beyond its reach (the planter's soil, 2.2 m off) is refused `out-of-reach` naming a place to stand within
+/// reach on the open ground's plan; a walk there and the same act again is done.
+#[test]
+fn i8187_out_of_reach_names_a_place_to_stand_and_the_act_is_done_from_there() {
+    let (run, mut a, _) = serve("i8187");
+    let none = BTreeMap::new;
+    let refused = a.act("test:press_here", Some(planter()), none());
+    let words = a.detail().unwrap_or_default();
+    println!("#8187 the press from 2.2 m: {refused:?}: {words}");
+    assert_eq!(refused, Err("out-of-reach".to_owned()));
+    let (_, place) = words
+        .rsplit_once("; next: stand at (")
+        .unwrap_or_else(|| panic!("a place to stand named: {words}"));
+    let (x, z) = place
+        .strip_suffix(") mm")
+        .and_then(|p| p.split_once(", "))
+        .expect("x and z");
+    let to = Vec3::new(
+        x.parse::<i64>().unwrap() * 1000,
+        0,
+        z.parse::<i64>().unwrap() * 1000,
+    );
+    let soil = at(&run.replay(), planter());
+    let gap = (i128::from(to.x - soil.x).pow(2) + i128::from(to.z - soil.z).pow(2)).isqrt();
+    assert!(gap < 900_000, "the place is by the planter: {gap} µm");
+    a.act("test:walk", Some(ground()), point(to))
+        .expect("walked to the place named");
+    let done = a.act("test:press_here", Some(planter()), none());
+    println!("#8187 the press from {to:?}: {done:?}");
+    done.expect("pressed from the place named");
     run.stop();
 }
 

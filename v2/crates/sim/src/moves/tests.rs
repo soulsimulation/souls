@@ -908,3 +908,78 @@ fn an_unaimed_move_takes_the_hand_its_content_declares() {
         );
     }
 }
+
+/// #8187's geometry: the body stands at `at` on the plan and the point it moves at is at `point` (both µm); a place
+/// to stand within reach of the point is the one `stand` names, or none.
+struct Standing {
+    at: std::cell::Cell<[i64; 2]>,
+    point: [i64; 2],
+    stand: Option<[i64; 2]>,
+}
+
+impl Reach for Standing {
+    fn distance(&self, _: Id, _: &Effector, _: Option<&Name>, _: Id, _: &Name) -> Option<i64> {
+        let [a, p] = [self.at.get(), self.point];
+        Some(((a[0] - p[0]).pow(2) + (a[1] - p[1]).pow(2)).isqrt())
+    }
+
+    fn stand_within(&self, _: Id, _: Id, _: &Name, _: i64) -> Option<[i64; 2]> {
+        self.stand
+    }
+}
+
+/// #8187 (Eden's every-act sweep, 13 Dec): after a walk to a thing that ends far from the point its act's move is
+/// made at (a garden bed's soil 188 m off, a narrowboat's hatch 0.94 m off), the move is refused `out-of-reach` naming
+/// a place to stand within reach, on the open ground's plan; from that place the same move is done. With no place
+/// known, the words are as before.
+#[test]
+fn i8187_a_move_out_of_reach_names_a_place_to_stand_and_is_done_from_there() {
+    let press = content_move("press");
+    let geo = Standing {
+        at: std::cell::Cell::new([0, 0]),
+        point: [3_000_000, -940_000],
+        stand: Some([2_600_000, -700_000]),
+    };
+    let start = |w: &mut World, geo: &Standing| {
+        w.moves.start(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            geo,
+            w.body,
+            &press,
+            w.target,
+            0,
+        )
+    };
+    let mut w = world();
+    let r = start(&mut w, &geo).expect_err("out of reach");
+    assert_eq!(r.name, "out-of-reach");
+    assert!(
+        r.detail.ends_with("; next: stand at (2600, -700) mm"),
+        "{}",
+        r.detail
+    );
+    // From the place it names, the move is done.
+    let [x, z] = geo.stand.expect("a place");
+    geo.at.set([x, z]);
+    let n = start(&mut w, &geo).expect("within reach from the place named");
+    let mut how = None;
+    while let Some(t) = w.due.fire(Micros::MAX) {
+        if let Some(Fired::Done(r) | Fired::Cancelled(r)) =
+            w.moves.fire(&mut w.c, &mut w.due, &mut w.mint, &geo, &t)
+        {
+            how = r.ended.map(|e| e.how.as_str().to_owned());
+        }
+    }
+    assert!(w.moves.record(n).is_none());
+    assert_eq!(how.as_deref(), Some("done"));
+    // No place known: no place named.
+    let none = Standing {
+        at: std::cell::Cell::new([0, 0]),
+        point: [3_000_000, 0],
+        stand: None,
+    };
+    let r = start(&mut world(), &none).expect_err("out of reach");
+    assert!(!r.detail.contains("next:"), "{}", r.detail);
+}

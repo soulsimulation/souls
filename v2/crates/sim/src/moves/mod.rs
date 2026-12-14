@@ -8,7 +8,8 @@
 //! - **Reach first.** Before any claim, the distance from the effector to the thing's contact point is asked of the
 //!   geometry ([`Reach`]): one distance, no limbs solved, from the hand or from the named tip of a tool held in it
 //!   ([`Reach::tip`], B4). Beyond the move's reach it is refused `out-of-reach` with the
-//!   distance and the reach, and nothing changes. At contact the distance is asked again; beyond reach then, the move
+//!   distance and the reach, and where to stand to reach it when the geometry knows a place ([`Reach::stand_within`],
+//!   `; next: stand at (x, z) mm`, #8187), and nothing changes. At contact the distance is asked again; beyond reach then, the move
 //!   is cancelled `out-of-reach`.
 //! - **Seen from afar** (#5063). A move that aims ([`Effector::Aim`]: a look, a point) at a thing the body sees
 //!   ([`Reach::seen`]) beyond its reach but within [`SIGHT`] is made from afar: it starts as any other, its words say
@@ -115,6 +116,14 @@ pub trait Reach {
     fn round(&self, _body: Id, _target: Id, _point: &Name) -> Option<([i64; 2], i64)> {
         None
     }
+
+    /// Where `body` may stand to make a move of reach `reach` (µm) at the point `point` of `target` (#8187): a place a
+    /// body may stand on, the nearest by its walk from where it stands, on the open ground's plan (x and z, µm), as a walk
+    /// to a point takes it. A move refused `out-of-reach` names it, so the walk there and the move again are done. None:
+    /// no such place is known. The N lane answers it.
+    fn stand_within(&self, _body: Id, _target: Id, _point: &Name, _reach: i64) -> Option<[i64; 2]> {
+        None
+    }
 }
 
 /// The effector a move reaches with: the hand's, or the named tip of a tool held in it.
@@ -161,6 +170,16 @@ fn measure(
     let thing = aimed.or((!at_arg).then_some(target));
     let aims = mv.effector == Effector::Aim;
     let seen = thing.filter(|&t| aims && d <= SIGHT && geo.seen(body, t));
+    // #8187: where to stand to reach it, asked only of a refusal, unless the world does not name the thing (in a
+    // closed container).
+    let next = || match thing {
+        Some(_) => geo
+            .stand_within(body, target, &mv.contact, mv.reach)
+            .map_or_else(String::new, |[x, z]| {
+                format!("; next: stand at ({}, {}) mm", x / 1000, z / 1000)
+            }),
+        None => String::new(),
+    };
     let about = match aimed {
         Some(t) => format!("{mm} mm to {}, reach {reach} mm", show(t)),
         None if at_arg => format!("beyond its reach of {reach} mm"),
@@ -179,9 +198,9 @@ fn measure(
             } else {
                 "not in sight".to_owned()
             };
-            refuse("out-of-reach", format!("{name}: {about}, {why}"))
+            refuse("out-of-reach", format!("{name}: {about}, {why}{}", next()))
         }
-        None => refuse("out-of-reach", format!("{name}: {about}")),
+        None => refuse("out-of-reach", format!("{name}: {about}{}", next())),
     }
 }
 
