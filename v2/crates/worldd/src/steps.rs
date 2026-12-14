@@ -719,11 +719,32 @@ impl Engine {
             let stations = stations(
                 load,
                 grips,
-                pose.position,
-                pose.orientation,
+                (pose.position, pose.orientation),
                 &self.entries,
                 n.kind(),
                 &bodies,
+                |across, ends| {
+                    let ph = tree.handle(plan)?;
+                    let turn = asm
+                        .seating_turn(
+                            n.kind().as_str(),
+                            parent.kind().as_str(),
+                            Some(slot),
+                            pose.orientation,
+                            parent.place()?.orientation,
+                        )
+                        .ok()?;
+                    let at = sim::ground::scene::slot_point(tree, ph, slot)?;
+                    let center = at.plus(turn.rotate(load.middle).ok()?).ok()?;
+                    let axis = load.lies_along(turn).ok()??;
+                    if center.y.checked_sub(load.half.y)? >= sim::ground::BODY_HIGH * 1000
+                        || center.y.checked_add(load.half.y)? <= sim::ground::BODY_LOW * 1000
+                    {
+                        return None;
+                    }
+                    let solids = sim::ground::scene::solids_under(tree, ph, ph).ok()?;
+                    open_side(center, axis, load.half_length, across, ends, &solids)
+                },
             )?;
             let stations = match self.raise_here(tree, ground, (plan, slot), part, origin)? {
                 Some(geo) => vec![geo.lifter_at(geo.spec.height), geo.footer_at()],
@@ -920,15 +941,61 @@ fn station_distance(entry: Option<&Json>, field: &str) -> R<Option<i64>> {
     Ok(Some(d))
 }
 
+/// Prefer the open side of a low slot when the opposite working strip ends at
+/// solids in both directions and has less than a body's width to step away.
+/// A preference only. The ordinary walks, grip checks and landing guard still decide.
+fn open_side(
+    center: Vec3,
+    axis: [i64; 2],
+    half: i64,
+    across: i64,
+    ends: [i64; 2],
+    solids: &[sim::ground::scene::Solid],
+) -> Option<i64> {
+    use sim::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS, cut_round};
+    let blocked = |along, side| {
+        let a = Load::stand_at([0, 0], axis, [along, 0]);
+        let b = Load::stand_at([0, 0], axis, [0, side]);
+        let Ok(point) = center
+            .plus(Vec3::new(a[0], 0, a[1]))
+            .and_then(|v| v.plus(Vec3::new(b[0], 0, b[1])))
+        else {
+            return true;
+        };
+        if check_delta(center, point).is_err() {
+            return true;
+        }
+        solids.iter().any(|s| {
+            s.y1 > BODY_LOW * 1000
+                && s.y0 < BODY_HIGH * 1000
+                && cut_round(&s.ring, [point.x, point.z], HUMAN_RADIUS)
+        })
+    };
+    for side in [across, -across] {
+        let beyond = side.checked_add(side.signum() * 2 * HUMAN_RADIUS * 1000)?;
+        if blocked(-half, side)
+            && blocked(half, side)
+            && blocked(0, beyond)
+            && !blocked(-half, -side)
+            && !blocked(half, -side)
+            && !blocked(0, -beyond)
+            && ends.into_iter().all(|along| !blocked(along, -side))
+        {
+            return Some(-side);
+        }
+    }
+    None
+}
+
 /// End stations follow the lying load's own axis. Standing carriers approach the existing grips.
 fn stations(
     load: &Load,
     grips: &[Grip],
-    origin: Vec3,
-    turn: Quat,
+    (origin, turn): (Vec3, Quat),
     entries: &Json,
     kind: &Name,
     bodies: &[Id],
+    same_side: impl FnOnce(i64, [i64; 2]) -> Option<i64>,
 ) -> R<Vec<Vec3>> {
     if bodies.len() < 2 || bodies.len() > load.most() {
         return Err(refusal("crew.size", "the load needs a grip per carrier"));
@@ -950,18 +1017,28 @@ fn stations(
     if let Some(axis) = load.lies_along(turn)? {
         let center = world(load.middle)?;
         let [back, front] = span.map_or_else(|| load.places(), |n| [-n, n]);
-        return [[front, across], [back, -across]]
-            .into_iter()
-            .chain(sides.iter().map(|(_, p)| *p))
-            .map(|[along, cross]| {
-                let a = Load::stand_at([0, 0], axis, [along, 0]);
-                let b = Load::stand_at([0, 0], axis, [0, cross]);
-                Vec3::new(a[0], 0, a[1])
-                    .plus(Vec3::new(b[0], 0, b[1]))
-                    .and_then(|d| d.plus(Vec3::new(center.x, 0, center.z)))
-                    .map_err(|_| invalid_station())
-            })
-            .collect();
+        let side =
+            if bodies.len() == 2 && across != 0 && across.unsigned_abs() <= load.half_length as u64
+            {
+                same_side(across, [back, front])
+            } else {
+                None
+            };
+        return [
+            [front, side.unwrap_or(across)],
+            [back, side.unwrap_or(-across)],
+        ]
+        .into_iter()
+        .chain(sides.iter().map(|(_, p)| *p))
+        .map(|[along, cross]| {
+            let a = Load::stand_at([0, 0], axis, [along, 0]);
+            let b = Load::stand_at([0, 0], axis, [0, cross]);
+            Vec3::new(a[0], 0, a[1])
+                .plus(Vec3::new(b[0], 0, b[1]))
+                .and_then(|d| d.plus(Vec3::new(center.x, 0, center.z)))
+                .map_err(|_| invalid_station())
+        })
+        .collect();
     }
     let holds = grips::assign(
         grips,
@@ -1012,11 +1089,11 @@ mod station_tests {
             stations(
                 &stated.loads[&k],
                 &stated.grips[&k],
-                origin,
-                Quat::IDENTITY,
+                (origin, Quat::IDENTITY),
                 &entries,
                 full,
                 &bodies,
+                |_, _| None,
             )
         };
         let points = positions(Vec3::ZERO).unwrap();
@@ -1031,6 +1108,44 @@ mod station_tests {
             positions(Vec3::new(0, 0, i64::MAX)).unwrap_err().name,
             "member.stance-invalid"
         );
+    }
+
+    // Three sides of a low planter. Reversing its last board reverses the
+    // sign of the working offset, but the outside stays on the same side.
+    #[test]
+    fn working_side_follows_the_solid_faces_of_an_assembly() {
+        use sim::ground::scene::Solid;
+        let wall = |x0, x1, z0, z1| Solid {
+            ring: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
+            y0: 0,
+            y1: 600_000,
+            loose: false,
+        };
+        let mut pieces = vec![
+            wall(-1_600_000, -1_500_000, 0, 1_100_000),
+            wall(1_500_000, 1_600_000, 0, 1_100_000),
+        ];
+        let side = |axis, pieces: &[Solid]| {
+            open_side(
+                Vec3::ZERO,
+                [axis, 0],
+                1_500_000,
+                500_000,
+                [-800_000, 800_000],
+                pieces,
+            )
+        };
+        assert_eq!(side(1_500_000, &pieces), None);
+        pieces.push(wall(-1_500_000, 1_500_000, 1_100_000, 1_200_000));
+        assert_eq!(side(1_500_000, &pieces), Some(-500_000));
+        assert_eq!(side(-1_500_000, &pieces), Some(500_000));
+        pieces.push(wall(770_000, 830_000, -550_000, -450_000));
+        assert_eq!(side(1_500_000, &pieces), None);
+        pieces[3].y0 = sim::ground::BODY_HIGH * 1000;
+        pieces[3].y1 = pieces[3].y0 + 100_000;
+        assert_eq!(side(1_500_000, &pieces), Some(-500_000));
+        pieces[0].y1 = sim::ground::BODY_LOW * 1000;
+        assert_eq!(side(1_500_000, &pieces), None);
     }
 
     #[test]

@@ -17,6 +17,33 @@ fn prepared(
     offset: Option<i128>,
     private: bool,
 ) -> (Yard, Id, Id, Vec<Id>) {
+    prepare_in(
+        tag,
+        target,
+        (dx, dz),
+        workers,
+        offset,
+        private,
+        Layout::Current,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Current,
+    TwoPosts,
+    Neighbour,
+}
+
+fn prepare_in(
+    tag: &str,
+    target: &str,
+    (dx, dz): (i64, i64),
+    workers: usize,
+    offset: Option<i128>,
+    private: bool,
+    layout: Layout,
+) -> (Yard, Id, Id, Vec<Id>) {
     let d = scratch(tag);
     let (facts, slots) = plan_world(&d, true);
     let entries = d.join("entries");
@@ -42,6 +69,41 @@ fn prepared(
         std::fs::write(file, e.to_json()).unwrap();
     }
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    // Retain the old walk between two posts as a separate obstruction control.
+    if layout == Layout::TwoPosts {
+        let path = entries.join("rack_upright_12ft.json");
+        let mut entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut geometry = entry.get("geometry").unwrap().clone();
+        let rows = json::parse("[[-572,0,38,38,0,0,3658],[572,0,38,38,0,0,3658]]").unwrap();
+        set(&mut geometry, "solids_mm", rows);
+        set(&mut entry, "geometry", geometry);
+        std::fs::write(path, entry.to_json()).unwrap();
+    }
+    let facts = if layout == Layout::Neighbour {
+        let mut f = json::parse(&facts).unwrap();
+        let json::Value::Obj(ref mut top) = f else {
+            panic!()
+        };
+        let json::Value::Arr(things) = &mut top.iter_mut().find(|(k, _)| k == "things").unwrap().1
+        else {
+            panic!()
+        };
+        let mut next = things
+            .iter()
+            .find(|r| r.get("id").and_then(json::Value::str) == Some("deck-bay"))
+            .unwrap()
+            .clone();
+        set(&mut next, "id", json::Value::s("next"));
+        set(
+            &mut next,
+            "pose",
+            json::parse(&format!("[{},0,{z},0]", x + 5000)).unwrap(),
+        );
+        things.push(next);
+        f.to_json()
+    } else {
+        facts
+    };
     let nodes = served_nodes(&d, &facts);
     let site = nodes["deck-bay"];
     let start = if target == "upright_a" {
@@ -109,6 +171,18 @@ fn prepared(
                 BTreeMap::new()
             },
         });
+    }
+    // Both frames and all four braces, seated by the same ordinary edit.
+    if layout == Layout::Neighbour {
+        let mut braces = ops[..6].to_vec();
+        for part in &mut braces {
+            let Op::Place { name, parent, .. } = part else {
+                panic!()
+            };
+            *name += 100;
+            *parent = Ref::Node(nodes["next"]);
+        }
+        ops.extend(braces);
     }
     // A nearer, private frame must not hide the usable one.
     if target == "upright_a" && !private {
@@ -437,7 +511,16 @@ fn signed_foot_outside_the_native_raise_waits_before_walking() {
 
 #[test]
 fn a_seated_beam_blocks_the_rear_sheet_worker() {
-    let (mut y, site, stock, _) = prepared("ms-held", "s2", 1500, 607, 4, None, false);
+    let (mut y, site, stock, _) = prepare_in(
+        "ms-held",
+        "s2",
+        (1500, 607),
+        4,
+        None,
+        false,
+        Layout::TwoPosts,
+    );
+    closing::frames(&y, site, 2);
     let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
     let w = &y.w;
     let blocked = || reason(w, "souls:crew-held-up");
@@ -468,4 +551,126 @@ fn private_stock_is_not_assigned() {
     assert_eq!(why, Some((parent, String::new())));
     assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
     assert!(!phase(&y.w, stock, "souls:lift"));
+}
+
+mod closing {
+    use super::super::super::member_unloaded::step_points;
+    use super::*;
+
+    pub(super) fn frames(y: &Yard, site: Id, rows: usize) {
+        let (copy, _) = served_copy(&y.w);
+        let tree = copy.tree();
+        for slot in ["upright_a", "upright_b"] {
+            let id = in_slot(tree, site, y.slots[slot]).unwrap();
+            let frame = tree.node(tree.handle(id).unwrap()).unwrap();
+            let Value::Array(solids) = &frame.fields()[&sim::ground::scene::F_SOLIDS] else {
+                panic!()
+            };
+            assert_eq!(solids.len(), rows);
+            if rows == 3 {
+                assert_eq!(
+                    solids[2],
+                    Value::Array([0, 0, 534, 19, 0, 0, 3658].map(Value::Uint).to_vec())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_web_closes_the_original_sheet_pickup_before_lift() {
+        let (mut y, site, stock, _) = prepared("ms-closed", "s2", 1500, 607, 4, None, false);
+        frames(&y, site, 3);
+        let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
+        let w = &y.w;
+        let loose = where_is(w, stock);
+        let refused = || reason(w, "member.place-unreachable");
+        until(w, || refused().is_some() || phase(w, stock, "souls:lift"));
+        assert_eq!(refused().unwrap().0, parent);
+        let rear = body_of(w, y.hands[1].soul);
+        assert!(step_points(w, rear).contains(&v3((y.x + 236) * 1000, 0, (y.z + 607) * 1000)));
+        pass(w, Duration::from_secs(1));
+        assert_eq!(where_is(w, stock), loose);
+        assert!(!phase(w, stock, "souls:lift"));
+        assert!(!phase(w, stock, "souls:fit"));
+        assert!(reason(w, "souls:crew-held-up").is_none());
+        assert_eq!(in_slot(served_copy(w).0.tree(), site, y.slots["s2"]), None);
+    }
+
+    #[test]
+    fn a_reachable_rear_worker_holds_at_the_next_low_beam() {
+        // Stock east of the second bay. Both pickup points are outside,
+        // with the rear worker 379 mm clear of its right low beam.
+        let (mut y, site, stock, _) = prepare_in(
+            "ms-neighbour",
+            "s2",
+            (7240, 607),
+            4,
+            None,
+            false,
+            Layout::Neighbour,
+        );
+        let next = y.nodes["next"];
+        frames(&y, site, 3);
+        frames(&y, next, 3);
+        let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
+        let w = &y.w;
+        let refused = || reason(w, "souls:crew-held-up");
+        until(w, || refused().is_some() || phase(w, stock, "souls:fit"));
+        let (child, detail) = refused().unwrap();
+        let beam = in_slot(served_copy(w).0.tree(), next, y.slots["beam_low_r"]).unwrap();
+        let workers = [0, 1].map(|i| body_of(w, y.hands[i].soul));
+        let said = format!(
+            "{} would walk into {}, seated in {}",
+            replica::world_model::show(workers[1]),
+            replica::world_model::show(beam),
+            replica::world_model::show(next)
+        );
+        assert!(detail.starts_with(&said), "{detail}");
+        assert!(phase(w, stock, "souls:lifted"));
+        assert!(reason(w, "member.place-unreachable").is_none());
+        let held = || {
+            let (copy, _) = served_copy(w);
+            let hands = worldd::engine::holds_on(copy.tree(), child).unwrap();
+            assert_eq!(hands.load, stock);
+            assert_eq!(hands.phase, grips::CARRY);
+            assert_eq!(hands.holds.len(), 2);
+            assert!(workers.iter().all(|id| hands.of(*id).is_some()));
+        };
+        held();
+        let feet = workers.map(|id| body_at(w, id));
+        assert_eq!(where_is(w, stock).0, Some(child));
+        let start = logged_all(w).len();
+        pass(w, Duration::from_secs(1));
+        for part in &logged_all(w)[start..] {
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(i) = workers.iter().position(|id| *id == body) {
+                        assert_eq!(pose.position, feet[i]);
+                    }
+                }
+            }
+        }
+        assert_eq!(workers.map(|id| body_at(w, id)), feet);
+        held();
+        assert_eq!(where_is(w, stock).0, Some(child));
+        assert!(!phase(w, stock, "souls:fit"));
+        y.leave(1, parent);
+        assert_eq!(tree_members(&y.w, parent), Some(3));
+        grips_said(&y.w, child, |phase, _| phase == grips::RELEASED);
+        let (copy, _) = served_copy(&y.w);
+        let tree = copy.tree();
+        for id in [parent, child] {
+            if let Some(node) = tree.handle(id).and_then(|h| tree.node(h)) {
+                let activity = Node::from_fields(node.fields()).unwrap();
+                assert!(activity.members.iter().all(|m| m.body != workers[1]));
+            }
+        }
+        let (on, slot, at) = where_is(&y.w, stock);
+        assert_eq!((on, slot, at.y), (Some(y.w.ground), None, 0));
+        assert_eq!(
+            in_slot(served_copy(&y.w).0.tree(), site, y.slots["s2"]),
+            None
+        );
+        assert!(!phase(&y.w, stock, "souls:fit"));
+    }
 }
