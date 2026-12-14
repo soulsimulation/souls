@@ -95,6 +95,21 @@ node tools/client-eval/every-act.mjs run --dir .local/every-act/<fresh> --seats 
 node tools/client-eval/every-act.mjs table .local/every-act/eden.json --dir .local/every-act/<that run> --md .local/every-act/eden.md
 ```
 
+## Two routes, one fact (#8125, S8)
+
+`routes.mjs` checks that what a Soul reads about another Soul agrees across the routes that say it. On a local world
+(fake minds, the pinned client, the engine from the shared build) eight Souls sit, take and set down things, walk, and
+join and leave activities, by scripted commands. Every `--every` seconds they finish the act they are in and wait;
+then each Soul is read by its own `look`, by another Soul's `find <name>` and `look`, and by that Soul's `inspect` of
+every seat and held thing a route names. Each fact two routes both state (the seat, what is held and by whom, a held
+thing's name, the place, the distance between the two Souls) is compared. A disagreement is read again after the
+oldest copy's stated `age` and a second; one still there is a defect (`lasting`). The share that agrees is S8 on
+#8122. Eight clients and a world: run it on the build machine, not a laptop.
+
+```sh
+node tools/client-eval/routes.mjs run --dir .local/routes/<fresh> --seats 8 --minutes 10 --out .local/routes/r.json --md .local/routes/r.md
+```
+
 ## A client release candidate, as production serves it (#7189)
 
 `cut-proof.mjs` proves a candidate built from soulsimulation/soul before it is pinned: a local Eden world
