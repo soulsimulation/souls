@@ -21,9 +21,9 @@
   },
   "slots": {
     "north": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 460, -620], "stand": "north_stand"},
-    "east": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [620, 460, 0], "stand": "east_stand"},
-    "south": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 460, 620], "stand": "south_stand"},
-    "west": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-620, 460, 0], "stand": "west_stand"}
+    "east": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [620, 460, 0], "yaw_mdeg": 270000, "stand": "east_stand"},
+    "south": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 460, 620], "yaw_mdeg": 180000, "stand": "south_stand"},
+    "west": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-620, 460, 0], "yaw_mdeg": 90000, "stand": "west_stand"}
   },
   "geometry": {"bounds_mm": [1600, 940, 1600]},
   "children": {"hand": {"kind": "eden:card_hand", "most": 4}},
