@@ -926,6 +926,7 @@ fn working_crew() -> (World, Id) {
     let mut walks = vec![];
     w.engine.member_builds(
         &w.tree,
+        &[],
         &mut b,
         w.now,
         &mut walks,
@@ -1361,8 +1362,25 @@ fn working_crew_stops_only_the_joined_walk_and_names_the_obstruction() {
         w.now,
         true,
         Some((id(1), goal)),
-        None,
+        Some([0, 1_000_000]),
     );
+    let walking = b.place_walks();
+    let (mut todo, mut joins) = (vec![], BTreeMap::new());
+    w.engine.member_builds(
+        &w.tree,
+        &[],
+        &mut b,
+        w.now,
+        &mut todo,
+        &mut joins,
+        |_, _| false,
+        &walking,
+    );
+    let face = sim::activity::carry::yaw_toward([0, 1_000_000]).unwrap();
+    assert_eq!(todo, [(crew, front, id(10), id(1), goal, face)]);
+    b.runner.overflow.insert(front);
+    assert_eq!(b.take_places_by(&todo, &joins).1, [key], "retry");
+    b.runner.overflow.remove(&front);
     let why = replica::effects::Refusal {
         name: worldd::answers::CREW_HELD_UP,
         detail: "blocked at the post".into(),

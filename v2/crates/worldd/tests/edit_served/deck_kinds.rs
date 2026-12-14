@@ -1275,3 +1275,6 @@ fn deck_a_carried_sheet_turned_across_a_decks_edge_is_refused_before_anything_mo
 
 #[path = "member_beam.rs"]
 mod member_beam;
+
+#[path = "member_part.rs"]
+mod member_part;

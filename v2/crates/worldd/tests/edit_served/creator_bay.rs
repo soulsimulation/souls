@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 /// N2's test world with an empty deck bay of the camp's kinds (`content/kinds/construction/deck_bay.json`) at its
 /// site when `seeded` (else the site is empty), the construction kinds its entries. Returns the facts and the bay's
 /// slot numbers, by name.
-fn plan_world(d: &Path, seeded: bool) -> (String, BTreeMap<String, u64>) {
+pub(super) fn plan_world(d: &Path, seeded: bool) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -113,7 +113,7 @@ fn plan_world(d: &Path, seeded: bool) -> (String, BTreeMap<String, u64>) {
 }
 
 /// The deck bay's parts in the order a crew builds it: `(kind, slot)`.
-const BUILT: [(&str, &str); 14] = [
+pub(super) const BUILT: [(&str, &str); 14] = [
     ("mars:rack_upright_12ft", "upright_a"),
     ("mars:rack_upright_12ft", "upright_b"),
     ("mars:deck_beam", "beam_low_l"),

@@ -254,7 +254,7 @@ fn part_of_entry(all: &[replica::effects::Part], entry: u64) -> usize {
 }
 
 /// The served world, its six Souls each on its own connection, its creator's connection and the row.
-struct Row {
+pub(super) struct Row {
     w: Seeded,
     s: Served,
     hands: Vec<Hand>,
@@ -705,7 +705,7 @@ impl Row {
                 &format!("{place} carried to where it is fed from"),
             );
             self.put_ok(2, c, &place);
-            self.fed_over(c, &place);
+            Self::fed_over(&self.w, c, &place);
             assert_eq!(
                 joints_at(&self.w, joist),
                 2,
@@ -718,9 +718,9 @@ impl Row {
 
     /// Crew `c`'s set-in was a feed (FOR-FABLE 6): its node's samples reach the place's height while still more than
     /// 0.5 m from where it ends on the plan, then slide level to it.
-    fn fed_over(&self, c: Id, place: &str) {
+    pub(super) fn fed_over(w: &Seeded, c: Id, place: &str) {
         use replica::effects::{Body, Change};
-        let samples: Vec<Vec3> = logged(&self.w)
+        let samples: Vec<Vec3> = logged(w)
             .iter()
             .flat_map(|p| p.effects.iter())
             .filter_map(|e| match &e.body {
