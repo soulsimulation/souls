@@ -707,3 +707,77 @@ mod closing {
         assert!(!phase(&y.w, stock, "souls:fit"));
     }
 }
+
+/// #8305: a world restarted behind its clock runs every owed tick back to back until it has caught up. A frame laid
+/// at its foot just before the stop is raised once by the same crew after the restart, and is never turned back and
+/// raised again while the world catches up. The first run is on the test clock; the restart is on the machine's
+/// clock, stepped so that the world is `behind` behind it, with an edit checker that takes 1 s for a seating's maps
+/// (`WORLDD_TEST_SEAT_DELAY_MS`), as a busy one may: a wait counted in ticks is over long before.
+fn raised_once_while_catching_up(tag: &str, behind: Duration) {
+    let (mut y, site, stock, _) = prepared(tag, "upright_a", -3_200, -1_508, 2, None, false);
+    join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || {
+        phase(&y.w, stock, "souls:set-down") && where_is(&y.w, stock).0 == Some(y.w.ground)
+    });
+    assert!(!phase(&y.w, stock, "souls:raise"));
+    let from = logged(&y.w).len();
+    let tick = world_tick(&y.w);
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    // The test clock's world time is real time from the epoch (rate one): the machine's clock is set to the last
+    // tick's end plus `behind`.
+    let step = y.w.dir.with_file_name("clock-step");
+    let real = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let wanted = (tick + 1) * TICK_US + i64::try_from(behind.as_micros()).unwrap();
+    std::fs::write(
+        &step,
+        (wanted - i64::try_from(real.as_micros()).unwrap()).to_string(),
+    )
+    .unwrap();
+    let again = y.w.dir.with_file_name("r");
+    let env = [
+        ("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap()),
+        ("WORLDD_TEST_SEAT_DELAY_MS", "1000"),
+    ];
+    y._s = serve_env(&y.w, &again, None, &env);
+    y._s.line("listening ", 120);
+    let start = Instant::now();
+    while !phase(&y.w, stock, "souls:raised") {
+        assert!(start.elapsed() < Duration::from_secs(120), "never raised");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    let words: Vec<String> = logged(&y.w)[from..]
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:carry-track" && v.fields[&2] == stock.to_value())
+        .map(|v| match &v.fields[&3] {
+            Value::Text(t) => t.as_str().to_owned(),
+            _ => panic!(),
+        })
+        .collect();
+    assert_eq!(words, ["souls:raise", "souls:raised"], "behind {behind:?}");
+    assert_eq!(where_is(&y.w, stock).0, Some(site));
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock step and the seat delay are a debug build's only"
+)]
+fn a_frame_raised_while_the_world_catches_up_30_s_is_raised_once() {
+    raised_once_while_catching_up("ms-catch30", Duration::from_secs(30));
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock step and the seat delay are a debug build's only"
+)]
+fn a_frame_raised_while_the_world_catches_up_10_min_is_raised_once() {
+    raised_once_while_catching_up("ms-catch600", Duration::from_secs(600));
+}
