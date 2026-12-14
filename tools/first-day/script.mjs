@@ -74,6 +74,13 @@ export const PLACED_WAIT_SEC = 300;
 /** The World path's first build: the person's answer when the connected agent asks what to build first (W3). One small
  *  thing any template has room and a kind for. */
 export const WORLD_FIRST_BUILD = 'Put a bench near the middle of the world, where I can see it.';
+/** What that asks for, and the kinds that are it (#8228): the world's names for a bench to sit on. A workbench or a
+ *  craft's bench is another thing. */
+export const WORLD_FIRST_KIND = { asked: 'bench', kinds: ['bench', 'park_bench', 'camp_bench', 'bench_seat', 'repairable_bench'] };
+/** What the judge is asked to look for in W3's still: the thing's kind in plain words (#8228). Asked only whether
+ *  "something" was placed, it could not tell the placed bench from the template's own. */
+export const placedExpect = (kind) => `A ${kind}, which the creator's agent placed, stands in the world in the middle of the picture. Is a ${kind} seen there, in the middle? `
+  + `Other things around it belong to the world, nothing marks the ${kind} as new, and it may be night. Answer fail when no ${kind} is seen in the middle, and unclear when you cannot tell.`;
 
 /** The targets (.claude/skills/first-day/SKILL.md): reported as met or missed, never a failed release (yet). Each is
  *  [path, what, the measure's key, at most]. */

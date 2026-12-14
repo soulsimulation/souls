@@ -43,12 +43,12 @@ import { REPO_ROOT } from '../lib/paths.mjs';
 import { readJsonl } from '../playtest/lib/jsonl.mjs';
 import { naiveFolder, walkHome, personEnv, hideSignIn, signInRoute, agentFlags, say, liveSession, personRule, contamination, turnSummary, stopAgentProcesses, tally, measureFetches, readBytes, handLog } from './agent.mjs';
 import { pairToApproval } from './pairing.mjs';
-import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, openGod, followSoul } from './page.mjs';
-import { checkStep, arrivalChecks, mine, soulClocks } from './checks.mjs';
+import { openBrowser, watchConsole, pageState, waitLive, shot, publicShot, accountShown, openTimed, readCard, approveCard, thingIds, godConnected, cameraOnThings, thingsOnPage, openGod, followSoul } from './page.mjs';
+import { checkStep, arrivalChecks, mine, soulClocks, seenDone, placedChecks } from './checks.mjs';
 import { judgeAll } from './judge.mjs';
 import { company } from './company.mjs';
 import { stepPassed, findingsOf, confusingOf, markdown, walkOf } from './report.mjs';
-import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, targetsOf, farPlace } from './script.mjs';
+import { PLAYBOOK, EXPLORE, SOUL_NAME, TEST_PERSON, ACTING_WAIT_SEC, PLACED_WAIT_SEC, WORLD_FIRST_BUILD, WORLD_FIRST_KIND, placedExpect, targetsOf, farPlace } from './script.mjs';
 import { LIMITS as LOOK_LIMITS } from '../release/look.mjs';
 import { ownWorlds, archiveMadeSince, allArchived } from '../release/made-worlds.mjs';
 import { setupMissing, signInByTicket, accountPost, retireNamed } from '../release/test-person.mjs';
@@ -234,15 +234,19 @@ async function worldPath({ context, home, local = false, naiveAgent, firstEventC
     if (path.tPlaced != null) {
       await sleep(3000);
       placed = [...new Set([...placed, ...await fresh()])];
-      const on = await cameraOnThings(wp, placed);
+      // #8228: on the one that was asked for, when it is among them
+      const asked = placedChecks(await thingsOnPage(wp, placed), WORLD_FIRST_KIND).id;
+      const on = await cameraOnThings(wp, asked ? [asked] : placed);
       path.placedIds = placed.slice(0, 20); path.placedAt = on?.at?.map((v) => Math.round(v * 10) / 10) ?? null;
-      s.notes = [on?.moved ? `the camera was put on the ${placed.length} new thing(s) at ${path.placedAt.join(', ')}` : `the camera could not be put on the new thing(s)${on ? '' : ': no place on the page'}`];
+      s.notes = [on?.moved ? `the camera was put on ${asked ? `the ${WORLD_FIRST_KIND.asked}, of` : 'the'} ${placed.length} new thing(s), at ${path.placedAt.join(', ')}` : `the camera could not be put on the new thing(s)${on ? '' : ': no place on the page'}`];
       await sleep(1500);
-      if (on?.moved) s.expect = `${s.expect} The camera looks at the new thing, in the middle of the picture.`;
     }
     s.shots = [await capture(wp, 'W3', 'after')];
+    // what was placed and where the picture has it, as the still was taken; the judge is told its kind (#8228)
+    const what = path.tPlaced != null ? placedChecks(await thingsOnPage(wp, placed), WORLD_FIRST_KIND) : null;
+    if (what) s.expect = placedExpect(what.kind ?? WORLD_FIRST_KIND.asked);
     s.checks = [{ check: 'placed', ok: path.tPlaced != null, detail: path.tPlaced == null ? (path.tConnected == null ? 'the agent never connected, so it was asked for nothing' : `nothing new in ${PLACED_WAIT_SEC} s after "${WORLD_FIRST_BUILD}"`)
-      : path.tBuilt != null ? `a new thing ${path.tBuilt} s after "${WORLD_FIRST_BUILD}" (${path.tPlaced} s after the paste)` : `a new thing ${path.tPlaced} s after the paste, unasked`, severity: 'major' }];
+      : path.tBuilt != null ? `a new thing ${path.tBuilt} s after "${WORLD_FIRST_BUILD}" (${path.tPlaced} s after the paste)` : `a new thing ${path.tPlaced} s after the paste, unasked`, severity: 'major' }, ...(what?.checks ?? [])];
     steps.push(s);
     Object.assign(path, await counts(agent, { pageClicks: clicks, typed, until: built }));
   } finally {
@@ -664,16 +668,15 @@ export async function firstDay(opts) {
           if (done && elapsed >= minSec && ((still >= 5 && m?.doing !== 'walking' && !(m && riding(m))) || Date.now() - done > stepSettle * 1000)) break;
         }
         await running;
-        const lagAfterReply = Math.max(0, (lastMove - done) / 1000);
         sd.shots.push(await capture(page, d.id, 'after'));
-        const after = await pageState(page);
+        const after = await pageState(page), reply = rep.turns.at(-1)?.summary.final ?? '';
         const stillGoing = mine(after, soul)?.doing === 'walking' || (Date.now() - lastMove) / 1000 < 5;
         sd.seconds = reacted != null ? Math.round(reacted * 10) / 10 : 'no visible reaction';
         sd.checks = [...checkStep(d, { before, after, trail: trailX, soul, consoleErrors: con.since(n) }),
           { check: 'reacted-in-time', ok: reacted != null && reacted <= (d.limitSec ?? 15), detail: reacted != null ? `first visible change after ${reacted.toFixed(1)} s` : 'nothing visible changed', severity: 'major' },
-          { check: 'seen-done', ok: !stillGoing && lagAfterReply <= 30, detail: stillGoing ? `the page still showed it moving ${stepSettle} s after the agent said it was done` : `the picture settled ${Math.round(lagAfterReply)} s after the agent's reply`, severity: 'major' }];
+          seenDone(d, { trail: trailX, after, soul, reply, replyAt: done, lastMove, stillGoing, settleSec: stepSettle })];
         sd.consoleErrors = con.since(n);
-        sd.agentSaid = rep.turns.at(-1)?.summary.final.slice(0, 400);
+        sd.agentSaid = reply.slice(0, 400);
         writeFileSync(join(out, 'state', `${d.id}.json`), JSON.stringify({ before, after, trail: trailX.map((x) => ({ at: x.at, me: mine(x, soul), speech: x.speech.filter((w) => w.soul === soul.id), live: x.live, chip: x.chip, ticks: x.ticks })) }));
         steps.push(sd);
         waitBefore = stepSettle;

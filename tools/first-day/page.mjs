@@ -204,6 +204,31 @@ export async function godCheck(page, { want, timeout = 15_000 } = {}) {
     errors: button || open ? [`God Mode offered to a person who is not this world's god (button ${button}, panel ${open})`] : [] };
 }
 
+/** #8228: the things `ids` as the page has them now: each one's definition in the page's model (`def`, what it is
+ *  drawn as: checks.mjs `kindOf` reads its kind from it), its place, whether the page draws it, and where in the picture (`at`: x and y from -1 to 1, 0 the middle;
+ *  null behind the camera). A thing no longer in the model is left out. */
+export function thingsOnPage(page, ids) {
+  return page.evaluate((ids) => {
+    const e = window.__soulsEntity ?? window.__simEntity, layer = e?.layer, camera = e?.camera, out = [];
+    for (const id of ids) {
+      const ent = layer?.model?.entities?.get?.(id);
+      if (!ent) continue;
+      const x = { id, def: ent.def ?? null, p: null, drawn: false, at: null };
+      try {
+        const w = layer.model.worldPose(ent); x.p = [w.x, w.y, w.z];
+        x.drawn = layer.keptView?.(id)?.visible === true;
+        const obj = layer.contextObjects?.(id)?.[0], v = camera.position.clone();
+        if (obj) obj.getWorldPosition(v); else v.set(w.x, w.y, w.z);
+        v.y += 0.5;   // the camera is aimed half a metre above the thing's foot (cameraOnThings)
+        v.project(camera);
+        if (v.z > -1 && v.z < 1) x.at = [v.x, v.y];
+      } catch { /* no place on the page */ }
+      out.push(x);
+    }
+    return out;
+  }, ids).catch(() => []);
+}
+
 /** #8054: puts the camera on the things `ids` (W3's placed thing), so the still shows it and not a busy scene: their
  *  middle, from the world's model (the entity layer's `worldPose`, else the shown take), looked at from about 12 m (more
  *  for a spread batch) along the camera's current heading, as God Mode's own fly-to does (apps/web/src/god-ui/camera.ts).
