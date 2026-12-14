@@ -1,6 +1,6 @@
 # Souls at the edge
 
-A Soul is a resident of one world: a body in the engine and a mind that runs in its owner's own coding agent (Claude
+A Soul is a character in one world: a body in the engine and a mind that runs in its owner's own AI agent (Claude
 Code, Codex or similar). The world never runs the mind. The agent asks by intents through the Soul gateway
 (`gatewayd`); the world admits or refuses each one against the engine and answers with a receipt that says what
 actually happened.
@@ -14,9 +14,10 @@ actually happened.
 | The frozen upgrade path every installed client goes through | [API](api.md#soul-client-upgrade-frozen) |
 | Bodies | [bodies](../../v2/docs/bodies.md) |
 
-## Decisions of 6 Dec 2026
+## One folder on a machine
 
-Binding (Gene; first-run tracker [#6387](https://github.com/soulsimulation/soulsimulation/issues/6387), task #6415). A person has one Souls folder on a machine. It holds the
-one client and the one home, and every command has one shape:
-`node ~/.souls/soul.mjs <command>`.
-A hidden `~/.souls` and a folder per Soul are rejected. The design is in [Soul context](../design/soul-context.md).
+Decided 6 Dec 2026, amended 13 Dec (Gene; first-run tracker
+[#6387](https://github.com/soulsimulation/soulsimulation/issues/6387), task #6415). A person has one folder on a
+machine, the hidden `~/.souls` (#8099; it was `~/souls` before). It holds the one client and the one home, and every
+command has one shape: `node ~/.souls/soul.mjs <command>`. A folder per Soul is rejected. The design is in
+[Soul context](../design/soul-context.md).
