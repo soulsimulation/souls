@@ -71,9 +71,22 @@ async function endHome(home, quit, quitMs) {
   return true;
 }
 
-/** Each client the homes record that still runs, sent SIGTERM at once: what a process can still do as it exits. */
+/** A client command (`souls.mjs`, `souls-god.mjs`, `soul.mjs`) this process started, still being answered. */
+const COMMAND = /\/(?:souls|souls-god|soul)\.mjs(?:\s|$)/;
+/** What a process can still do as it exits, at once: end each client command it started that is still being answered
+ *  (one would start its client again to answer, after the process has gone), then send SIGTERM to each client of the
+ *  homes, recorded or still starting (its command line names the home). */
 function endAtExit(homes) {
-  for (const dir of homes) for (const pid of clientsOf(dir)) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
+  let rows = [];
+  try { rows = execFileSync('ps', ['-axww', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 64_000_000 }).split('\n'); } catch { /* none to read */ }
+  for (const row of rows) {
+    const [pid, ppid] = row.trim().split(/\s+/, 2).map(Number);
+    if (ppid === process.pid && COMMAND.test(row)) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+  }
+  for (const dir of homes) {
+    const starting = processesNaming(`--home ${dir} `).filter((p) => p.command.includes('daemon.mjs')).map((p) => p.pid);
+    for (const pid of new Set([...clientsOf(dir), ...starting])) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
+  }
 }
 
 /**

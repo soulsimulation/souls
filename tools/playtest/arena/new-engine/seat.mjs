@@ -93,7 +93,7 @@ export async function pairSeat({ world, dir, label, owner = label, name = null, 
     const named = await post('/v1/account/souls/profile', { soul: key, name });
     if (named.status !== 200) throw new Error(`${label}: naming the Soul ${name} answered ${named.status} ${await named.text().catch(() => "")} (a name is the world's once)`);
   }
-  return seatOf({ label, folder, home, soul: said.soul, env, log });
+  return seatOf({ label, folder, home, soul: said.soul, env, log, under: run });
 }
 
 /** Tells `run` the seat's home, ended by the client's own `quit`. */
@@ -102,8 +102,10 @@ function endsWith(run, { folder, home, env }) {
 }
 
 /** A seat over an already paired home. The home may be another process's (a seat's own policy, a run over a live seat's
- *  folder): its client ends with `run` only when one is given. */
-export function seatOf({ label, folder, home, soul, env, log, run = null }) {
+ *  folder): its client ends with `run` only when one is given.
+ *  `under`: the run whose stop the seat's commands answer to (default `run`): once it is stopping a command is refused,
+ *  since one sent to a stopped client starts it again, and the stop waits for those already sent (#8262). */
+export function seatOf({ label, folder, home, soul, env, log, run = null, under = run }) {
   if (run) endsWith(run, { folder, home, env });
   let body = null;
   const seat = {
@@ -111,8 +113,10 @@ export function seatOf({ label, folder, home, soul, env, log, run = null }) {
     info: () => ({ id: label, soulId: soul, body, home }),
     /** The thin command with this seat's Soul; → its JSON answer (or {ok:false, raw}) */
     async cli(...words) {
+      under?.signal.throwIfAborted();
       const t = Date.now();
-      const r = await runNode([(await seatClient()).cli, ...words, '--soul', soul], { cwd: folder, env, timeoutMs: 120_000 });
+      const sent = seatClient().then((c) => runNode([c.cli, ...words, '--soul', soul], { cwd: folder, env, timeoutMs: 120_000 }));
+      const r = await (under ? under.starting(sent) : sent);
       const answer = lastJson(r.out) ?? { ok: false, raw: (r.out + r.err).slice(-500) };
       appendFileSync(log, JSON.stringify({ at: t, ms: Date.now() - t, words, answer }) + '\n');
       return answer;
