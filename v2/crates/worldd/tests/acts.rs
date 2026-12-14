@@ -1985,11 +1985,12 @@ fn i3888_a_forms_needs_are_the_worlds_at_commit() {
     assert!(!thrown.expect("the throw lands").is_empty());
     assert_eq!(disc(&run), Some(Value::Text(name("test:end_b"))));
     // The disc is at end b now: a's throw from end a is refused by the state need (need 0).
+    // What the throw would make so already is (#8183), and the detail says it.
     let again = a.act("test:throw_from_end_a_to_end_b", Some(court()), none());
     assert_eq!(again, Err("field_differs".to_owned()));
     assert_eq!(
         a.detail().as_deref(),
-        Some("its disc is end_b; it must be end_a")
+        Some("its disc is already end_b; nothing needs doing")
     );
     run.stop();
 }
