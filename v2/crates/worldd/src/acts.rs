@@ -1205,6 +1205,28 @@ fn on_surface(view: &View<'_>, node: Id, who: Id, at: Vec3) -> Option<Vec3> {
     Some(placed.pose.position)
 }
 
+/// Where a walk to `feet` (on surface `node`) may leave `who`, at its farthest (#8187): sixteen points round it, each at
+/// the surface's height there. They are the corners of a figure drawn round the circle a walk ends in (of radius
+/// [`skills::route::AT_GOAL`]; its corners a fiftieth further out), so on level or evenly sloped ground a move's measure
+/// is nowhere in the circle more than at the farthest of them. A point off the surface, where no walk ends, is left out.
+fn ends_round<'a>(
+    view: &'a View<'_>,
+    node: Id,
+    who: Id,
+    feet: Vec3,
+) -> impl Iterator<Item = Vec3> + 'a {
+    // A quarter of them, in thousandths of the circle's radius.
+    const CORNERS: [(i64, i64); 4] = [(1_020, 0), (943, 391), (722, 722), (391, 943)];
+    let part = |k: i64| skills::route::AT_GOAL * k / 1000;
+    CORNERS
+        .into_iter()
+        .flat_map(|(u, v)| [(u, v), (-v, u), (-u, -v), (v, -u)])
+        .filter_map(move |(u, v)| {
+            let at = Vec3::new(feet.x + part(u), feet.y, feet.z + part(v));
+            on_surface(view, node, who, at)
+        })
+}
+
 /// Whether thing `n` is drawn in its parent's frame: placed at its origin, with a line or an outline field, as Eden's
 /// land features are ([`laid_on_drawn_shape`], [`nearest_on_drawn_shape`]).
 fn drawn_in_parent(n: &replica::tree::NodeRef<'_>) -> bool {
@@ -1914,10 +1936,12 @@ impl Reach for Sight<'_> {
     /// the place nearest it ([`View::stand_near`]) within the reach and the body's edge, less how near a walk comes to
     /// its end ([`skills::route::AT_GOAL`]), and at most [`STAND_WITHIN_MOST`], of it; joined on foot to where the
     /// body stands ([`View::stand_reached`]); where a walk to that point of the plan ends on the body's own floor
-    /// ([`View::level_under`]), its feet at the terrain's height on the open ground; and kept only when the move's own measure from there ([`Sight::to_thing`], height and
-    /// all) is within its reach less [`skills::route::AT_GOAL`], so wherever the walk ends it is within. Lookups only:
-    /// it runs on the clock, so no walk is searched for. None for a body in a slot (it rises first), a move at a body
-    /// or at a point the entry does not declare (a seat's contact), or no such place.
+    /// ([`View::level_under`]), its feet at the terrain's height on the open ground; and kept only when the move's own
+    /// measure from there ([`Sight::to_thing`], height and all) is within its reach less
+    /// [`skills::route::AT_GOAL`], and within its reach from each place round it the walk may end at, at the ground's
+    /// height there ([`ends_round`]), so wherever the walk ends it is within. Lookups only: it runs on the clock, so no
+    /// walk is searched for. None for a body in a slot (it rises first), a move at a body or at a point the entry does
+    /// not declare (a seat's contact), or no such place.
     fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
         let me = self.bodies.get(&body)?;
         if me.pose.support == replica::pose::Support::Slot {
@@ -1951,7 +1975,7 @@ impl Reach for Sight<'_> {
         if within <= 0 {
             return None;
         }
-        let (on, spot, plan) = self
+        let (on, spot, plan, ends) = self
             .with_view(body, |view| {
                 let (on, p) = self.carry(view, target, at, &|f| self.same_frame(f, floor))?;
                 // The place nearest the point, and joined on foot to where the body stands (lookups only: no walk is
@@ -1980,11 +2004,17 @@ impl Reach for Sight<'_> {
                 } else {
                     landed
                 };
-                Some((on, feet, plan))
+                let ends: Vec<Vec3> = ends_round(view, on, body, feet).collect();
+                Some((on, feet, plan, ends))
             })
             .flatten()?;
-        // Within reach from anywhere the walk may end, as near as it comes to its end.
-        (self.to_thing(body, on, spot, target, point)? <= reach - skills::route::AT_GOAL)
+        // Within reach from anywhere the walk may end, as near as it comes to its end: across the ground, and on a slope
+        // as much lower or higher as that leaves it.
+        let within = |from: Vec3, most: i64| {
+            self.to_thing(body, on, from, target, point)
+                .is_some_and(|gap| gap <= most)
+        };
+        (within(spot, reach - skills::route::AT_GOAL) && ends.iter().all(|&e| within(e, reach)))
             .then_some([plan.x, plan.z])
     }
 

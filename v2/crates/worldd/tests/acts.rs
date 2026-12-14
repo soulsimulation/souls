@@ -156,13 +156,17 @@ fn town() -> (Town, Id) {
 
 /// [`town`], with the test world's nodes by name (`building/floor-0`, ...).
 fn town_named() -> (Town, BTreeMap<String, Id>) {
-    let w = testworld::generate(1, 0).expect("the test world");
+    town_from(&testworld::generate(1, 0).expect("the test world").text)
+}
+
+/// [`town_named`] from the facts `text`.
+fn town_from(text: &str) -> (Town, BTreeMap<String, Id>) {
     let Import {
         tree,
         mut rules,
         nodes,
         ..
-    } = import_eden::load(&w.text).expect("the test world loads");
+    } = import_eden::load(text).expect("the test world loads");
     // The world's own kinds too, and its ground admits what the world's does (its activities): the town takes the
     // parts the world writes to it.
     let world_rules = tree_rules();
@@ -1083,11 +1087,22 @@ fn serve_as(tag: &str, store: Mem, with_bodies: bool) -> (Run, Client, Client) {
             activity(CARRY, ["test:front", "test:back"]),
         ],
     ));
+    serve_world(tag, world(), entries(), cfg, store)
+}
+
+/// World `made` served by `cfg` with the entries `kinds` on the log `store` holds, and its two walkers' Souls.
+fn serve_world(
+    tag: &str,
+    made: Replica,
+    kinds: Json,
+    cfg: Config,
+    store: Mem,
+) -> (Run, Client, Client) {
     let rules = Rules {
-        kinds: entries().into(),
+        kinds: kinds.into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    let world = answers::start(made, rules, store.clone(), cfg).expect("the world starts");
     let path = std::env::temp_dir().join(format!("c2-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
@@ -1971,6 +1986,8 @@ mod no_reach;
 mod seat_held;
 #[path = "acts/shipped_hatch.rs"]
 mod shipped_hatch;
+#[path = "acts/sloped_ground.rs"]
+mod sloped_ground;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 
