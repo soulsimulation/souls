@@ -148,10 +148,12 @@ is skipped. `manifest` merges only receipt-verified paths into the manifest's `w
 - `node tools/cdn/cdn-walk.mjs <outDir> <url>... [--manifest <file>] [--wait <ms>] [--devices desktop1,phone2]`: the
   release's runtime check. Playwright Chromium, desktop and phone, asset worker on. It fails when the origin answers an asset
   the manifest maps, a CDN request is not 200, a `br` object arrives without `Content-Encoding: br`, the worker
-  delivered GLBs but none from the CDN, a god upload came from the origin without a Worker request first, or a
+  delivered site models but none from the CDN, a god upload came from the origin without a Worker request first, or a
   same-origin immutable response lacks a long-lived cache policy (`origin-cache.mjs`).
+  A world's own uploads are not site models: those on today's engine (`/w/<slug>/v2/uploads/<hash>`) come from the
+  origin by design and are counted as `v2Uploads`. Its last lines name each failed page's problems (`PROBLEM …`).
 - Local tests (no credentials or network): `node --test tools/cdn/cdn.test.mjs tools/cdn/manifest-integrity.test.mjs
-  tools/cdn/world-scoped.test.mjs tools/cdn/origin-cache.test.mjs` and `python3 -B tools/cdn/install_key_test.py`.
+  tools/cdn/world-scoped.test.mjs tools/cdn/origin-cache.test.mjs tools/cdn/cdn-walk.test.mjs` and `python3 -B tools/cdn/install_key_test.py`.
   `manifest-integrity.test.mjs` checks every manifest alias against the repository files.
 
 ## The uploads Worker
