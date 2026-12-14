@@ -532,6 +532,10 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::tint::check(*f, v) {
                         return refuse(here, "edit.tint-malformed", why);
                     }
+                    // #8148: the ground's palette, on the open ground alone and a palette of the list
+                    if let Err(why) = crate::ground_palette::check(*f, k, v) {
+                        return refuse(here, crate::ground_palette::UNKNOWN, why);
+                    }
                 }
                 if let Ref::Node(p) = parent {
                     parents.push((i, *p));
@@ -581,6 +585,10 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, code, words);
                 }
                 let (k, _) = named(*node)?;
+                // #8148: the ground's palette, on the open ground alone and a palette of the list
+                if let Err(why) = crate::ground_palette::check(*field, &k, to) {
+                    return refuse(here, crate::ground_palette::UNKNOWN, why);
+                }
                 if defined::is_definition(&k) {
                     return refuse(
                         here,
@@ -651,6 +659,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Some((code, words)) = crate::fields::world_only(*field) {
                     return refuse(here, code, words);
+                }
+                if *field == crate::ground_palette::F_GROUND_PALETTE {
+                    return refuse(
+                        here,
+                        crate::ground_palette::UNKNOWN,
+                        "the ground's palette is set whole, never in rows",
+                    );
                 }
                 if *field == DOOR_GEOMETRY || *field == 7 {
                     return refuse(

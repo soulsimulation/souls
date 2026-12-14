@@ -1395,6 +1395,10 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     {
                         return Err((code, words.into()));
                     }
+                    for (f, v) in fields {
+                        crate::ground_palette::check(*f, kind.as_str(), v)
+                            .map_err(|why| (crate::ground_palette::UNKNOWN, why))?;
+                    }
                     if kinds
                         .as_ref()
                         .is_some_and(|k| !k.contains_key(kind.as_str()))
@@ -1447,7 +1451,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     if let Some((code, words)) = crate::fields::world_only(*field) {
                         return Err((code, words.into()));
                     }
-                    named(*node)?;
+                    let (k, _) = named(*node)?;
+                    crate::ground_palette::check(*field, &k, to)
+                        .map_err(|why| (crate::ground_palette::UNKNOWN, why))?;
                     written = crate::edit::write_size(None, written, to)
                         .map_err(|r| (r.name, r.detail))?;
                     if targets.contains(&(*node, *field)) {
@@ -1458,6 +1464,12 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 Op::Rows { node, field, rows } => {
                     if let Some((code, words)) = crate::fields::world_only(*field) {
                         return Err((code, words.into()));
+                    }
+                    if *field == crate::ground_palette::F_GROUND_PALETTE {
+                        return Err((
+                            crate::ground_palette::UNKNOWN,
+                            "the ground's palette is set whole, never in rows".into(),
+                        ));
                     }
                     if *field == crate::edit::DOOR_GEOMETRY || *field == 7 {
                         return Err((

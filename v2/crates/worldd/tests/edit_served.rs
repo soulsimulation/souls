@@ -3532,6 +3532,8 @@ mod arrival_point;
 mod body_family;
 #[path = "edit_served/creator_timed.rs"]
 mod creator_timed;
+#[path = "edit_served/ground_palette.rs"]
+mod ground_palette;
 #[path = "edit_served/held_words.rs"]
 mod held_words;
 
