@@ -420,43 +420,95 @@ struct DryTri {
     piece: u32,
 }
 
+impl DryTri {
+    /// Whether `p` lies on the inner side of every side by `least` or more: 0 takes its edges in.
+    fn holds(&self, p: [i64; 2], least: i128) -> bool {
+        let (v, b, w) = (&self.corners, &self.bounds, p.map(i128::from));
+        b[0] <= p[0]
+            && b[1] <= p[1]
+            && p[0] <= b[2]
+            && p[1] <= b[3]
+            && (0..3).all(|k| {
+                let (a, b) = (v[k].map(i128::from), v[(k + 1) % 3].map(i128::from));
+                (b[0] - a[0]) * (w[1] - a[1]) - (b[1] - a[1]) * (w[0] - a[0]) >= least
+            })
+    }
+}
+
 /// The dry triangles of a node near a place ([`Map::ground_in`]).
 pub(crate) struct GroundIn {
     tris: Vec<DryTri>,
+    /// The box it was read for: no point outside it is asked.
+    around: [i64; 4],
     /// The triangle the last point asked of lay inside: the next one is mostly beside it.
     last: std::cell::Cell<usize>,
+    /// How many points were asked, and, past [`GroundIn::FEW`], the triangles by the cell of the box they reach.
+    asked: std::cell::Cell<u32>,
+    cells: std::cell::OnceCell<Vec<Vec<usize>>>,
     /// Whether there is water or wading ground in the squares (or floor) it was read from.
     pub(crate) water: bool,
 }
 
 impl GroundIn {
+    /// The cells along each side of the box.
+    const CELLS: i64 = 16;
+    /// The points asked before the cells are made: a rise that steps off at once asks fewer.
+    const FEW: u32 = 100;
+
     /// The piece that holds `p` (µm, x and z), its edges included, and its height: by the mover's rule, as
-    /// [`Map::spot_exact`] finds it.
+    /// [`Map::spot_exact`] finds it. None outside the box it was read for.
     pub(crate) fn at(&self, p: [i64; 2]) -> Option<(u32, i64)> {
-        let w = p.map(i128::from);
-        // Whether every side of triangle `k` has `p` on its inner side by `least` or more: 0 takes its edges in.
-        let holds = |k: usize, least: i128| {
-            self.tris.get(k).is_some_and(|t| {
-                let (v, b) = (&t.corners, &t.bounds);
-                b[0] <= p[0]
-                    && b[1] <= p[1]
-                    && p[0] <= b[2]
-                    && p[1] <= b[3]
-                    && (0..3).all(|k| {
-                        let (a, b) = (v[k].map(i128::from), v[(k + 1) % 3].map(i128::from));
-                        (b[0] - a[0]) * (w[1] - a[1]) - (b[1] - a[1]) * (w[0] - a[0]) >= least
-                    })
-            })
-        };
+        let [x0, z0, x1, z1] = self.around;
+        if p[0] < x0 || p[1] < z0 || p[0] > x1 || p[1] > z1 {
+            return None;
+        }
         // A point inside a triangle lies in no other; one on an edge is the first's that has it.
-        let last = self.last.get();
-        let k = if holds(last, 1) {
-            last
+        let of = |k: usize| self.tris.get(k).map(|t| (t.piece, t.y));
+        if (self.tris.get(self.last.get())).is_some_and(|t| t.holds(p, 1)) {
+            return of(self.last.get());
+        }
+        self.asked.set(self.asked.get().saturating_add(1));
+        let holds = |k: &usize| self.tris.get(*k).is_some_and(|t| t.holds(p, 0));
+        let k = if self.asked.get() <= Self::FEW {
+            (0..self.tris.len()).find(holds)?
         } else {
-            (0..self.tris.len()).find(|&k| holds(k, 0))?
+            let cells = self.cells.get_or_init(|| self.by_cell());
+            let [i, j] = self.cell(p);
+            cells
+                .get((i * Self::CELLS + j) as usize)?
+                .iter()
+                .copied()
+                .find(holds)?
         };
         self.last.set(k);
-        self.tris.get(k).map(|t| (t.piece, t.y))
+        of(k)
+    }
+
+    /// The cell of the box holding `p`, or nearest it.
+    fn cell(&self, p: [i64; 2]) -> [i64; 2] {
+        let [x0, z0, x1, z1] = self.around;
+        let of = |v: i64, a: i64, b: i64| {
+            let wide = (b - a) / Self::CELLS + 1;
+            ((v - a).div_euclid(wide)).clamp(0, Self::CELLS - 1)
+        };
+        [of(p[0], x0, x1), of(p[1], z0, z1)]
+    }
+
+    /// The triangles whose box reaches each cell, in their order.
+    fn by_cell(&self) -> Vec<Vec<usize>> {
+        let mut out = vec![Vec::new(); (Self::CELLS * Self::CELLS) as usize];
+        for (k, t) in self.tris.iter().enumerate() {
+            let b = t.bounds;
+            let (lo, hi) = (self.cell([b[0], b[1]]), self.cell([b[2], b[3]]));
+            for i in lo[0]..=hi[0] {
+                for j in lo[1]..=hi[1] {
+                    if let Some(c) = out.get_mut((i * Self::CELLS + j) as usize) {
+                        c.push(k);
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
@@ -1989,7 +2041,10 @@ impl Map {
         }
         GroundIn {
             tris: out,
+            around: b,
             last: std::cell::Cell::new(0),
+            asked: std::cell::Cell::new(0),
+            cells: std::cell::OnceCell::new(),
             water,
         }
     }
