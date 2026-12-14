@@ -7,6 +7,7 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 import { isMain } from '../../lib/is-main.mjs';
 import { answersOf, finalBySequence } from '../observer/new-engine/receipts.mjs';
 import { readPlan } from './v1-build-plan.mjs';
+import { sharedRun } from '../lib/served-run.mjs';
 
 const LIST_ORIGIN = { x: 4, z: 8.5 };
 
@@ -457,6 +458,7 @@ async function simulatedHarness(dir, signal) {
         await mkdir(folder, { mode: 0o700 });
         const env = { PATH: process.env.PATH, HOME: folder, SOULS_HOME: home, BRAIN_MODE: 'fake' };
         const run = command(process.execPath, [file], { cwd: folder, env, signal });
+        sharedRun().home(home, () => run(creator ? ['god', 'quit'] : ['quit'], 7000, null));  // #8262: ended at the process's exit too
         cleanups.push(async () => {
           await run(creator ? ['god', 'quit'] : ['quit'], 7000, null);
           await stopHome(home);
