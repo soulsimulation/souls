@@ -543,7 +543,16 @@ fn entries() -> Json {
         "effects": [{ "change": "set", "field": "water", "by": -100, "event": "drew" }] } } }"#,
     )
     .unwrap();
+    // #8185: a letter's own take, so a post with none near says "in hand" (no letter is placed in the test world).
+    let letter = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:letter", "owner": "thing",
+      "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
+        "steps": [{ "step": "take" }],
+        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#,
+    )
+    .unwrap();
     Json::Obj(vec![
+        ("test:letter".into(), letter),
         (PLANTER.into(), planter),
         (KETTLE.into(), kettle),
         ("test:tap".into(), tap),
