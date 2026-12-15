@@ -734,10 +734,7 @@ fn i8306_a_dj_playing_and_a_dancer_are_both_let_out_at_the_end_of_a_notice_tied_
         .collect();
     println!("#8306 dance: out {out:?} us after they are told");
     assert!(
-        out.len() == 2
-            && out
-                .iter()
-                .all(|us| us.is_some_and(|us| us < 3_000_000)),
+        out.len() == 2 && out.iter().all(|us| us.is_some_and(|us| us < 3_000_000)),
         "each is out within 3 s of being told: {out:?}"
     );
     assert_eq!(
