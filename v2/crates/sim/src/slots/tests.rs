@@ -3035,6 +3035,104 @@ fn a_body_that_stood_with_no_way_down_is_refused_never_put_down() {
     assert_eq!(w.slots.holder(w.chair), Some(b), "its slot still held");
 }
 
+/// #8451 follow-up: a body an older build left standing in a place its rise cannot let it out of (a lectern at the back
+/// of a stage 470 mm up whose own box runs 3.7 m out, the floor beyond it: no rise point by a way out within the rise's
+/// bound, no climb out within [`super::CLIMB_BOUND`]) is handed back there by a restart, as the log has it, and let out
+/// at once by the restart's own last resort ([`Slots::let_out_restored`]): handed onto the floor at its place, its
+/// place let go, and carried along the straight way out over the stage's own box to the floor's nearest point, never
+/// set down at once, never through another cut. It stands there and a walk takes its legs. With no such line (the same
+/// place, no box of its own: the floor cut back under it), it is never moved: held, refused by name
+/// (`place-no-way-out`).
+#[test]
+fn i8451_a_restart_lets_a_body_out_of_a_place_it_cannot_rise_from_by_a_straight_way_out() {
+    let place = Place {
+        height: 470_000,
+        stand: [0, 489_000],
+        ..chair()
+    };
+    let point = Vec3::new(0, 470_000, 20_000);
+    let near_body = |w: &World, b: Id| {
+        let others: Vec<Vec3> = w
+            .bodies
+            .iter()
+            .filter(|&&o| o != b)
+            .filter_map(|&o| w.c.body(o).map(|m| m.pose.position))
+            .collect();
+        move |p: Vec3| {
+            others.iter().any(|q| {
+                let (dx, dz) = (i128::from(p.x - q.x), i128::from(p.z - q.z));
+                dx * dx + dz * dz < 600_000i128 * 600_000
+            })
+        }
+    };
+    for own in [true, false] {
+        let mut w = world_with(place.clone(), point, 3_800, 4_800_000);
+        if own {
+            w.slots.footprint(
+                w.chair,
+                vec![[
+                    [-250_000, -250_000],
+                    [250_000, -250_000],
+                    [250_000, 3_700_000],
+                    [-250_000, 3_700_000],
+                ]],
+            );
+        }
+        let b = w.bodies[0];
+        assert_eq!(
+            stand_in(&mut w, b)
+                .expect_err("no hand-in admits it now")
+                .name,
+            "place-no-stand-point"
+        );
+        restored_standing(&mut w, b);
+        let taken = near_body(&w, b);
+        let floors = w.floors.clone();
+        let out = w
+            .slots
+            .let_out_restored(&mut w.c, &floors, b, &taken, 1_000_000)
+            .expect("asked");
+        println!("own box {own}: {out:?}");
+        if !own {
+            let super::LetOut::Held(r) = out else {
+                panic!("no straight way out: held, {out:?}")
+            };
+            assert_eq!(r.name, super::NO_WAY_OUT);
+            assert_eq!(
+                w.c.body(b).unwrap().pose.support,
+                Support::Slot,
+                "never moved"
+            );
+            assert!(!w.c.carried(b));
+            assert_eq!(w.slots.held_by(b), Some(w.chair), "held there");
+            continue;
+        }
+        let super::LetOut::SetDown(to) = out else {
+            panic!("let out: {out:?}")
+        };
+        assert_eq!(w.slots.holder(w.chair), None, "its place let go at once");
+        assert!(w.c.carried(b), "carried, never set down at once");
+        let path = step_until_landed(&mut w, b, 1_000_000);
+        for s in path.windows(2) {
+            let (dx, dz) = (i128::from(s[1].x - s[0].x), i128::from(s[1].z - s[0].z));
+            assert!(
+                dx * dx + dz * dz <= 200_000i128 * 200_000,
+                "at a walk's pace, a tick at a time: {s:?}"
+            );
+            assert!(s[1].x.abs() <= 250_000, "over the stage's own box: {s:?}");
+        }
+        let me = w.c.body(b).unwrap().pose;
+        assert!(matches!(me.support, Support::Surface { .. }), "{me:?}");
+        assert_eq!(
+            (me.position.x, me.position.z),
+            (to.x, to.z),
+            "where it was let out to"
+        );
+        assert!(me.position.z >= 3_800_000, "on the floor: {me:?}");
+        assert!(w.c.claim(b, &walk_shape()).is_ok(), "a walk takes its legs");
+    }
+}
+
 /// `b`'s hand-in standing into the chair's slot at 0 µs (the sit move in the standing stance, as a form's standing
 /// hand-off asks it), on the world's floors as [`run_near`] reads them: its answer.
 fn stand_in(w: &mut World, b: Id) -> Result<crate::moves::Instance, replica::effects::Refusal> {

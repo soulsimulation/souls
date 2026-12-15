@@ -707,6 +707,21 @@ pub enum Resumed {
     Overlaps,
 }
 
+/// What a restart does with a body it handed back into a place whose rise cannot let it out
+/// ([`Slots::let_out_restored`], #8451).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LetOut {
+    /// Its rise lets it out: held there, as before.
+    Rises,
+    /// Let go of its place and carried, along a straight way out, to this point on its floor.
+    SetDown(Vec3),
+    /// No way out at all: held there, refused by name ([`NO_WAY_OUT`]).
+    Held(Refusal),
+}
+
+/// The refusal of a restart's way out for a body held in a place with none ([`LetOut::Held`]).
+pub const NO_WAY_OUT: &str = "place-no-way-out";
+
 /// What a restart does with a body it finds on a line of holds (#7373, #7478, [`Slots::resume_on_holds`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OnHolds {
@@ -2226,6 +2241,105 @@ impl Slots {
         self.by_body.insert(body, key);
         self.changed.push(key.0);
         Ok(blocked.map(|w| way_refusal(thing, w)))
+    }
+
+    /// A restart's way out for `body`, just handed back into its place ([`Slots::restore`]) where its rise cannot let
+    /// it out ([`Slots::can_rise`]: no rise point by a way out, no climb out): a place an older build handed it into,
+    /// which no hand-in admits now (#8451). Left there, the restart would hand it back the same way on every start,
+    /// held for good. Its rise already takes every climb out the world has, so what is left is the restart's own last
+    /// resort for a body it finds where it may not stand ([`Slots::resume`]'s [`Resumed::Nearest`]): the floor's
+    /// nearest point, off any sealed pocket and where no body stands (`taken`), whose straight line from the body's
+    /// place is a way out (over water, wading ground or its thing's own boxes, never through another cut). There it is
+    /// handed onto its floor at its place, its height kept, let go of its place, and carried by the world down to that
+    /// point at a walk's pace ([`step_down_track`]), never set down at once, never through geometry. With no such point
+    /// it stays held and is refused by name, `place-no-way-out`, for its restart to say. `Rises` for a body whose rise
+    /// lets it out, or one held in no place, or still moving into or out of one.
+    pub fn let_out_restored(
+        &mut self,
+        c: &mut Controller,
+        floors: &dyn crate::mover::Floors,
+        body: Id,
+        taken: &dyn Fn(Vec3) -> bool,
+        now: Micros,
+    ) -> R<LetOut> {
+        let Some(&key) = self.by_body.get(&body) else {
+            return Ok(LetOut::Rises);
+        };
+        let Some(Hold {
+            stance,
+            state: State::Seated(driver),
+            ..
+        }) = self.held.get(&key).copied()
+        else {
+            return Ok(LetOut::Rises);
+        };
+        let Some(at) = self.places.get(&seat_of(key)).cloned() else {
+            return Ok(LetOut::Rises);
+        };
+        let Some(build) = c.build(body) else {
+            return Ok(LetOut::Rises);
+        };
+        let Some(floor) = floors.for_build(build).and_then(|f| f.get(&at.floor)) else {
+            return Ok(LetOut::Rises);
+        };
+        if self.can_rise(floors, floor, &at, key.2, stance, body, build)? {
+            return Ok(LetOut::Rises);
+        }
+        // From its own place in the seat (E16), as its rise would start.
+        let mut here = at.clone();
+        if let Ok(o) = at.facing.rotate(at.spot(key.2)) {
+            here.point.x += o.x;
+            here.point.z += o.z;
+        }
+        let ground = OnFloor {
+            floor,
+            floors,
+            body,
+            node: at.floor,
+            facing: at.facing,
+            build,
+        };
+        let own = self
+            .footprints
+            .get(&at.thing)
+            .map_or(&[][..], Vec::as_slice);
+        let cl = Climb::of(&ground, &here, own, &|_| false, build);
+        let frame = Frame {
+            node: at.floor,
+            slot: None,
+        };
+        let base = Vec3::new(here.point.x, at.point.y - at.place.height, here.point.z);
+        let placed = |p: Vec3| floor.place_built(body, frame, p, at.facing, build).ok();
+        let out = crate::ground::exits::nearest_where(floor.pieces(), base, &|p| {
+            !floors.sealed(at.floor, p, build)
+                && placed(p).is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
+        })
+        .and_then(|(_, p)| placed(p));
+        let (Some(to), Some(d)) = (out, driver) else {
+            return Ok(LetOut::Held(Refusal {
+                name: NO_WAY_OUT,
+                detail: format!(
+                    "{}: no rise, no climb out and no straight way out to its floor from {}'s place; held there",
+                    show(at.thing),
+                    show(body)
+                ),
+            }));
+        };
+        let mut from = to;
+        from.pose.position = here.point;
+        c.stand(body, d, from, now)?;
+        c.release(body, d)?;
+        c.carry(
+            body,
+            step_down_track(
+                at.floor,
+                here.point,
+                cl.first_on(to.pose.position),
+                to.pose.position,
+            ),
+        )?;
+        self.release_body(body);
+        Ok(LetOut::SetDown(to.pose.position))
     }
 
     /// The place of the slot its pose's frame names that `body`, at `position` in that frame, is held in while away

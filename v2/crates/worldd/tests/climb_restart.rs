@@ -1807,3 +1807,162 @@ fn a_walk_out_never_ends_on_a_body_that_walked_out_before() {
     );
     done[&id(102)].clone().expect("the second walk is done");
 }
+
+/// #8470: a restart whose log has a body standing in a place it cannot rise from (an older build's hand-in, which none
+/// admits now, #8451: a lectern on a long platform over a hole in the ground, its stand point and everything within a
+/// climb out's bound off the ground) is never handed back there to be held for good. Handed back, it is let out at once
+/// along the straight way out over the platform's own box to the ground's nearest point (`resume-let-out`), carried
+/// there, its place let go, and its next walk is done. The same place with no box of its own has no straight way out:
+/// it stays held there, named `resume-boxed-in`, its entry carrying the refusal (`place-no-way-out`) in words.
+#[test]
+fn i8470_a_restart_lets_a_body_out_of_a_place_it_cannot_rise_from_and_it_walks() {
+    let town_again = town;
+    let (town, ground) = town();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    // A hole with no ground within 3.4 m of its middle, on a grid of 0.2 m.
+    let clear = |p: Vec3| {
+        (-17..=17).all(|i: i64| {
+            (-17..=17).all(|j: i64| {
+                i * i + j * j > 17 * 17
+                    || !on(
+                        &town,
+                        ground,
+                        Vec3::new(p.x + i * 200_000, 0, p.z + j * 200_000),
+                    )
+            })
+        })
+    };
+    let off = (0..200)
+        .flat_map(|i| (0..200).map(move |j| Vec3::new(-40_000_000 + i * 400_000, 0, j * 400_000)))
+        .find(|&p| clear(p))
+        .expect("a hole 6.8 m across");
+    let (_, near) =
+        sim::ground::exits::nearest(town.surfaces[&ground].pieces(), off).expect("ground");
+    let start = (0..400)
+        .flat_map(|i| (0..400).map(move |j| Vec3::new(-40_000_000 + i * 200_000, 0, j * 200_000)))
+        .find(|&p| on(&town, ground, p))
+        .expect("ground");
+    println!("#8470 the lectern over the hole at {off:?}, the ground's nearest point {near:?}");
+    for own in [true, false] {
+        let (town, _) = town_again();
+        let body = id(1);
+        let thing = id(50);
+        // Facing the ground's nearest point, so the platform runs out to it.
+        let (dx, dz) = ((near.x - off.x) as f64, (near.z - off.z) as f64);
+        let len = (dx * dx + dz * dz).sqrt();
+        let (ux, uz) = (dx / len, dz / len);
+        let placed = Placed::from([(
+            body,
+            (
+                Pose {
+                    frame: Frame {
+                        node: thing,
+                        slot: Some(1),
+                    },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Slot,
+                },
+                Some(sim::controller::Stance::Stand),
+            ),
+        )]);
+        let first = town.surfaces[&ground]
+            .place(body, frame, start, Quat::IDENTITY)
+            .unwrap();
+        let mut b = Bodies::new(town, TICK).expect("the bodies");
+        b.add_body_at(humanoid(), first, &placed)
+            .expect("it starts");
+        b.add_place(PlaceAt {
+            thing,
+            place: Place {
+                slot: 1,
+                height: 450_000,
+                stand: [0, 300_000],
+            },
+            point: Vec3::new(off.x, 450_000, off.z),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+        })
+        .expect("its place");
+        if own {
+            // The platform: 0.5 m wide, from 0.25 m behind the lectern to 0.1 m short of the ground.
+            let at = |t: f64, s: f64| {
+                [
+                    off.x + (ux * t - uz * s) as i64,
+                    off.z + (uz * t + ux * s) as i64,
+                ]
+            };
+            let (t0, t1) = (-250_000.0, len - 100_000.0);
+            b.slots.footprint(
+                thing,
+                vec![[
+                    at(t0, -250_000.0),
+                    at(t1, -250_000.0),
+                    at(t1, 250_000.0),
+                    at(t0, 250_000.0),
+                ]],
+            );
+        }
+        let refused = b.seat_placed(&placed, &Default::default(), 0);
+        assert!(
+            refused.is_empty(),
+            "handed back into its place: {refused:?}"
+        );
+        b.begin(0);
+        let mut now = TICK;
+        b.step(now);
+        let why: Vec<Value> = b
+            .wind_log
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == "souls:restarted")
+            .filter_map(|ev| ev.fields.get(&7).cloned())
+            .collect();
+        let named = restarted(&mut b);
+        println!("#8470 own box {own}: {named:?} {why:?}");
+        assert_eq!(named.len(), 1, "one entry, with the first tick: {named:?}");
+        if !own {
+            let [Value::Bytes(w)] = why.as_slice() else {
+                panic!("the refusal in words: {why:?}")
+            };
+            assert!(
+                String::from_utf8_lossy(w).starts_with("place-no-way-out: "),
+                "{why:?}"
+            );
+            assert_eq!(b.resumed, vec![(body, "resume-boxed-in")]);
+            assert_eq!(b.slots.held_by(body), Some(thing), "held there");
+            assert!(!b.runner.controller.carried(body), "never moved");
+            continue;
+        }
+        assert!(why.is_empty(), "no words for a body let out: {why:?}");
+        assert_eq!(b.resumed, vec![(body, "resume-let-out")]);
+        assert_eq!(b.slots.held_by(body), None, "its place let go");
+        let mut last = b.runner.controller.body(body).unwrap().pose.position;
+        while b.runner.controller.carried(body) {
+            now += TICK;
+            assert!(now < 20 * S, "landed within 20 s");
+            b.step(now);
+            let p = b.runner.controller.body(body).unwrap().pose.position;
+            let (dx, dz) = (i128::from(p.x - last.x), i128::from(p.z - last.z));
+            assert!(
+                dx * dx + dz * dz <= 100_000i128 * 100_000,
+                "a walk's pace: {last:?} to {p:?}"
+            );
+            last = p;
+        }
+        let p = b.runner.controller.body(body).unwrap().pose;
+        assert!(
+            matches!(p.support, Support::Surface { .. }),
+            "standing: {p:?}"
+        );
+        assert!(on_after(&b, ground, p.position), "on the ground: {p:?}");
+        let (r, moved) = walk_east(&mut b, ground, body, id(101), &mut now);
+        assert_eq!(r, Ok(()), "its next walk is done");
+        assert!(moved, "and moves it");
+    }
+}
