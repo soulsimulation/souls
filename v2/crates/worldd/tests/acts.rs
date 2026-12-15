@@ -1968,6 +1968,8 @@ mod crowd_gate;
 mod crowd_seat_reach;
 #[path = "acts/crowded_take.rs"]
 mod crowded_take;
+#[path = "acts/door_swing.rs"]
+mod door_swing;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
 #[path = "acts/form_walk_bodies.rs"]

@@ -411,6 +411,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         context: BTreeMap::from([(id, (intent, 0, 0))]),
         walks: BTreeMap::new(),
         approaches: Default::default(),
+        swing_sets: Default::default(),
         sit_walks: BTreeMap::new(),
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
@@ -852,6 +853,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         context: BTreeMap::new(),
         walks: BTreeMap::from([(id, (2, building, Name::new(point).unwrap()))]),
         approaches: Default::default(),
+        swing_sets: Default::default(),
         sit_walks: BTreeMap::new(),
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
@@ -966,6 +968,7 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
         context: BTreeMap::new(),
         walks: BTreeMap::from([(id, (2, thing, Name::new("path").unwrap()))]),
         approaches: Default::default(),
+        swing_sets: Default::default(),
         sit_walks: BTreeMap::new(),
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
@@ -1033,6 +1036,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         context: BTreeMap::new(),
         walks: BTreeMap::new(),
         approaches: Default::default(),
+        swing_sets: Default::default(),
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         sit_walks: BTreeMap::new(),
@@ -1232,6 +1236,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         walks: BTreeMap::from([(id, (0, thing, Name::new(point).unwrap()))]),
         sit_walks: BTreeMap::new(),
         approaches: Default::default(),
+        swing_sets: Default::default(),
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
@@ -1700,6 +1705,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         walks: BTreeMap::new(),
         sit_walks: BTreeMap::new(),
         approaches: Default::default(),
+        swing_sets: Default::default(),
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
@@ -1759,6 +1765,139 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
     );
 }
 
+/// #8300: an outer door between the open ground and a building's ground floor swings through a Soul on either side of
+/// it, whichever side opens it, and never through one a storey up. The synthetic world's front door (1.5 m, between the
+/// ground and the first room) given a leaf hinged at its west end: opening it inward, a Soul inside on the ground floor
+/// in the leaf's way is held for an opener outside on the ground; opening it outward, a Soul outside in its way is held
+/// for an opener inside; the Soul straight above the one inside, on the upper floor, is held by neither.
+#[test]
+fn i8300_an_outer_door_swings_through_a_soul_on_either_floor_and_none_a_storey_up() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let ground = imported.nodes["ground"];
+    let (floor0, floor1) = (
+        imported.nodes["building/floor-0"],
+        imported.nodes["building/floor-1"],
+    );
+    let (building, door) = (
+        imported.nodes["building"],
+        imported.nodes["door-building-front"],
+    );
+    let (r0, r1) = (
+        imported.nodes["building/r0a"],
+        imported.nodes["building/r1a"],
+    );
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut town =
+        Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let placed = |town: &Town, id: Id| {
+        town.tree
+            .node(town.tree.handle(id).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+    };
+    let kind = plain(
+        town.tree
+            .node(town.tree.handle(door).unwrap())
+            .unwrap()
+            .kind(),
+    )
+    .to_owned();
+    let (y0, y1) = (placed(&town, r0).position.y, placed(&town, r1).position.y);
+    let place = placed(&town, building);
+    // The door in the building's frame: its middle in the front wall, 5 m west of the building's middle; its hinge
+    // 0.75 m west of that. In front of it (-z) is the open ground; behind it (+z) the first room.
+    let (dx, dz) = (-5_000_000, -6_000_000);
+    let on_ground = |x: i64, z: i64| {
+        place
+            .position
+            .plus(place.orientation.rotate(Vec3::new(x, 0, z)).unwrap())
+            .unwrap()
+    };
+    let soul = |town: &Town, n: u64, floor: Id, at: Vec3| {
+        let id = Id::new(Scope([0xca; 16]), n).unwrap();
+        let frame = Frame {
+            node: floor,
+            slot: None,
+        };
+        let b = town.surfaces[&floor]
+            .place(id, frame, at, Quat::IDENTITY)
+            .unwrap();
+        (id, b)
+    };
+    // 0.6 m along the wall from the hinge and 0.6 m into the room; 0.6 m out from the hinge onto the ground; straight
+    // above the one inside, upstairs; and 1 m before the door's middle outside, and 1 m behind it inside, clear of both
+    // swings' edges by more than a body.
+    let inside = soul(&town, 1, floor0, Vec3::new(dx - 150_000, y0, dz + 600_000));
+    let upstairs = soul(&town, 2, floor1, Vec3::new(dx - 150_000, y1, dz + 600_000));
+    let outside = soul(&town, 3, ground, on_ground(dx - 150_000, dz - 600_000));
+    let opener_out = soul(&town, 4, ground, on_ground(dx + 1_600_000, dz - 1_000_000));
+    let opener_in = soul(
+        &town,
+        5,
+        floor0,
+        Vec3::new(dx + 1_600_000, y0, dz + 1_000_000),
+    );
+    let all = [inside, upstairs, outside, opener_out, opener_in];
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let mut held = |turn: i64, opener: Id| -> Vec<Id> {
+        let entry = replica::rules::json::parse(&format!(
+            r#"{{"kind":"t:door","state":{{"open":{{"n":6,"type":"bool","default":false}}}},
+            "geometry":{{"bounds_mm":[1500,2100,100],"parts":{{"leaf":{{"field":"open","axis":"y",
+              "pivot_mm":[-750,0,0],"edge_mm":[740,0,0],"turn_mdeg":{{"true":{turn},"false":0}}}}}}}}}}"#
+        ))
+        .unwrap();
+        let kinds = Json::Obj(vec![(kind.clone(), entry)]);
+        let split = town.split(1);
+        let sight = Sight {
+            bodies: Arc::new(all.into_iter().collect()),
+            carrying: Arc::new(BTreeSet::new()),
+            tree: split.shared.tree,
+            split: Some(RefCell::new(split)),
+            builds: Arc::new(all.iter().map(|b| (b.0, Build::STANDARD)).collect()),
+            kind: Name::new("souls:body").unwrap(),
+            kinds: &kinds,
+            toward: &toward,
+            asked: RefCell::new(BTreeMap::new()),
+            context: BTreeMap::new(),
+            walks: BTreeMap::new(),
+            sit_walks: BTreeMap::new(),
+            approaches: Default::default(),
+            swing_sets: Default::default(),
+            goals: BTreeSet::new(),
+            walk_moves: BTreeMap::new(),
+            planning: &planning,
+            makes: &makes,
+            near: BTreeMap::new(),
+            marks: BTreeMap::new(),
+            map: Arc::new(Versions::default()),
+        };
+        sight
+            .in_swing(opener, door, &[(6, replica::encode::Value::Uint(1))])
+            .into_iter()
+            .map(|(b, _)| b)
+            .collect()
+    };
+    // -90 degrees turns the leaf from +x onto +z: into the room.
+    let inward = held(-90_000, opener_out.0);
+    println!("#8300 opened inward from outside, held: {inward:?}");
+    assert_eq!(
+        inward,
+        vec![inside.0],
+        "the Soul inside, from outside; none upstairs"
+    );
+    let outward = held(90_000, opener_in.0);
+    println!("#8300 opened outward from inside, held: {outward:?}");
+    assert_eq!(
+        outward,
+        vec![outside.0],
+        "the Soul outside, from inside; none upstairs"
+    );
+}
+
 /// #4330, #4339: a move at a thing argument names that thing for viewers, unless it is in a closed container: the
 /// record is seen by everyone, so a hidden thing's id stays out of it (the record keeps the form's own node).
 #[test]
@@ -1798,6 +1937,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             context: BTreeMap::new(),
             walks: BTreeMap::new(),
             approaches: Default::default(),
+            swing_sets: Default::default(),
             sit_walks: BTreeMap::new(),
             goals: BTreeSet::new(),
             walk_moves: BTreeMap::new(),
@@ -1924,6 +2064,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         walks: BTreeMap::new(),
         sit_walks: BTreeMap::new(),
         approaches: Default::default(),
+        swing_sets: Default::default(),
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
@@ -2075,6 +2216,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         walks: BTreeMap::new(),
         sit_walks: BTreeMap::new(),
         approaches: Default::default(),
+        swing_sets: Default::default(),
         goals: BTreeSet::new(),
         walk_moves: BTreeMap::new(),
         planning: &planning,
@@ -3276,6 +3418,7 @@ fn i8187_on_ground_at(raise_mm: i64) {
             walks: BTreeMap::new(),
             sit_walks: BTreeMap::new(),
             approaches: Default::default(),
+            swing_sets: Default::default(),
             goals: BTreeSet::new(),
             walk_moves: BTreeMap::new(),
             planning: &planning,

@@ -305,6 +305,8 @@ export class V2Bridge {
       if (g?.point) for (let n = this.nodes.get(m.target!), depth = 0; n && depth <= 32; n = this.nodes.get(n.parent ?? ''), depth++) {
         if (n.at !== null && n.at > m.start) { delete g.point; break; }
       }
+      // #8300: a press whose record says where on its thing it touches puts the hand there (take-gestures.ts `FormPress.at`)
+      if (g?.press && m.touch) { const w = this.world(m.touch.on, 0, m.start); if (w) { const v = rotate(w.q, m.touch.at); g.press.at = [(w.p[0] + v[0]) / 1e6, (w.p[1] + v[1]) / 1e6, (w.p[2] + v[2]) / 1e6]; } }
       if (g) t.gestures.push(this.memberMove(m, t.gestures) ? heldToBeat(g) : g);
     }
     // #8127: a member's move held to the beat (takes.ts `heldToBeat`) is cut only by a run that ends before its record does

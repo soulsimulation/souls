@@ -78,3 +78,12 @@ test('press hand, named target and phase times survive the shared decoder with a
     assert.equal(g.end, Number(cut), 'field9 still cuts the same run');
   }
 });
+
+test('#8300: a touch (field 12) is where on its thing the hand touches, as contact begins and as the move ends', () => {
+  const m = record(0);
+  m.set(12, new Map<number, unknown>([[1, id(20)], [2, [380000, 1040000, 70000]], [3, [-570000, 1040000, 880000]]]));
+  assert.deepEqual(throughCBOR(m).touch, { on: key(20), at: [380000, 1040000, 70000], to: [-570000, 1040000, 880000] });
+  assert.equal(throughCBOR(record(0)).touch, undefined, 'a move with no touch says none');
+  m.set(12, new Map<number, unknown>([[1, id(20)], [2, [1, 2]]]));
+  assert.throws(() => throughCBOR(m), /not a touch/);
+});
