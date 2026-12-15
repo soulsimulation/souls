@@ -740,6 +740,18 @@ fn only_there(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
             .all(|s| matches!(s, Step::WalkTo { .. } | Step::Wait(_)))
 }
 
+/// Whether a form with `steps` and `effects` is moves alone (#8301): every step a move, at least one, no effect and no
+/// long form's stages. Done by a body in a place of its thing, it changes nothing of the thing and reserves none of it:
+/// it holds nothing against another run, and is not refused by another run holding the thing whole (a pick-up). The
+/// rule is general, for every thing and form: a diner's `dine` at its bowl, and the `steer` of a boat or bicycle made
+/// from its seat. A body in no place of the thing, or a form with an effect, still reserves the thing as before.
+fn moves_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
+    !long
+        && effects.is_empty()
+        && !steps.is_empty()
+        && steps.iter().all(|s| matches!(s, Step::Move { .. }))
+}
+
 /// Whether a form with `steps` and `effects` only rises the actor out of its slot and changes only the actor's own
 /// links (#5873 review: a dancer's leave, a DJ's stop): every step a rise, at least one, and every effect a link or an
 /// unlink of the actor's own, or the actor left where it stands (`here`). It holds at most the slot the body is in,
@@ -2150,6 +2162,12 @@ impl Forms {
                     .filter(|p| p.thing == node)
                     .map(|p| (node, p.place.slot)),
             ),
+            // #8301: a member's moves at its own place (a diner eating from its bowl) change nothing of the thing and
+            // reserve none of it: the place is the body's already, so each member's run goes at once, and a form that
+            // changes the thing (the bread passed) is not kept waiting on them.
+            false if moves_only(&steps, &effects, long.is_some()) && held_slot.is_some() => {
+                Some(None)
+            }
             false => at_own.filter(|_| seat_only).map(|held| Some((node, held))),
         };
         let reserves = node != body

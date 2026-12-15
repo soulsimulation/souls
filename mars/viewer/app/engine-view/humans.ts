@@ -300,6 +300,8 @@ type View = {
   pointAimTime?: number;
   /** #6028: the hand the world recorded for the one-hand gesture now drawn (or returning); absent: none named. */
   gestureHand?: 'left' | 'right';
+  /** #8301: where the world says the moving hand touches (a diner's bowl), world metres [x, y, z]. */
+  handAt?: [number, number, number];
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   prevAct?: string;
@@ -465,6 +467,8 @@ export type SampledHuman = {
   pointAimTime?: number;
   /** #6028: the hand the world recorded for the one-hand gesture now drawn (or returning); absent: none named. */
   gestureHand?: 'left' | 'right';
+  /** #8301: where the world says the moving hand touches (a diner's bowl), world metres [x, y, z]. */
+  handAt?: [number, number, number];
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   /** #5624: the newest one-off gesture as the take records it (v2 takes.ts `gestureSpan`, world µs), from its start until
@@ -509,6 +513,11 @@ const OVERLAYS = new Set(['eat', 'serve', 'drink', ...ACTIVITY_OVERLAYS]);
 const CUP_LIPS = { fwd: 0.1, up: 0.02 } as const;
 /** #2197: where the eating palm stops, from the head bone: in front of the chin, with the food above it at the lips. */
 const EAT_PALM = { fwd: 0.11, up: -0.06, side: 0.02 } as const;
+/** #8301: how far above the point the world says an eating hand touches (its bowl's rim) the palm is drawn, m: a
+ *  stand-in for the spoon between them; it moves the hand only up, never off the point across. The page has no list of
+ *  its stand-ins in one place yet (each is listed where it is drawn, as hold-line-pose.ts lists its own): this is its
+ *  listing (AGENTS.md "Drawing follows the world's contacts"). */
+const EAT_PALM_OVER = 0.05;
 const INTERACT = new Set(['browse', 'post-letter', 'give', 'take', 'hand-over']);
 const PELVIS = 0.09; // m from the hip joints down to the sitting surface (thigh/buttock thickness)
 const PALM_LIFT = 0.02; // m: palm centre above a surface the hand lies flat on (half a hand's thickness)
@@ -1099,7 +1108,7 @@ export class HumanViews {
       v.activity = act;
       if(v.handActuator&&!f.handActuator)v.lastHandActuator=v.handActuator;else if(f.handActuator)v.lastHandActuator=undefined;
       v.handActuator=f.handActuator;v.handActuatorTime=f.handActuatorTime;v.watering=f.watering;v.wateringTime=f.wateringTime;v.letGo=f.letGo;v.letGoTime=f.letGoTime;v.cup=f.cup;v.cupTime=f.cupTime;v.transfer=f.transfer;v.transferTime=f.transferTime;
-      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
+      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.handAt=f.handAt; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
       v.sleepPose = f.sleepPose;
       v.shore = f.shore;
       v.shoreTime = f.shoreTime;
@@ -1814,6 +1823,8 @@ export class HumanViews {
           t.copy(head).addScaledVector(_fwd,.125).addScaledVector(UP,.005).addScaledVector(_right,left?.14:.36);
         }
         // #2197: the eating hand ends just below and in front of this rig's lips, so the food held up in its fingers meets the mouth
+        // #8301: away from the mouth it is at the point the world says it touches (its own bowl), the palm just above it
+        if(act.mouth!==undefined&&!left&&v.handAt)t.set(v.handAt[0],v.handAt[1]+EAT_PALM_OVER,v.handAt[2]);
         if(act.mouth&&!left&&v.spine?.head){const head=v.spine.head.getWorldPosition(V());t.lerp(head.addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,EAT_PALM.side),act.mouth);}
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;

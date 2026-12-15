@@ -11,6 +11,10 @@
 //! its cause. What the clock keeps beside it ([`Kept`]) is a cache: the intent it started on each body, how its run
 //! ended, and when a start was last refused, which a restart only loses.
 //!
+//! A part is the body's own form, or (#8301, `"on": "this"`) a form of the thing the role is held on, done at the
+//! member's own place: its `hands_at` argument is given the point that place's hands work at (the slot's `hands_at`, a diner's bowl),
+//! so what the form's move touches is the member's own.
+//!
 //! No kind, role or act is named here: every name comes from an entry.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +68,10 @@ struct Role {
     on_beat: bool,
     cond: Option<While>,
     place: Place,
+    /// #8301: the act is a form of the thing, not of the body.
+    on_this: bool,
+    /// #8301: the act's argument given the point its member's place works at, and that point by the place's slot number.
+    reach: Option<(String, BTreeMap<u64, String>)>,
 }
 
 /// The parts the world's entries declare, by the role link's full type (`<namespace>:<role>`).
@@ -84,11 +92,15 @@ pub struct Due {
     pub thing: Id,
     /// The role's link: the act's cause.
     pub link: Id,
-    /// The body's own form to run.
+    /// The form to run: the body's own, or the thing's ([`Due::on`]).
     pub act: String,
     pub on_beat: bool,
     /// Whether the body stands in the role's place.
     pub placed: bool,
+    /// The node whose form [`Due::act`] is: the body, or (#8301) the thing.
+    pub on: Id,
+    /// #8301: the act's argument and the point the member's place works at, given to it as a part's name.
+    pub reach: Option<(String, String)>,
 }
 
 impl Parts {
@@ -135,6 +147,24 @@ impl Parts {
                     }),
                     _ => Place::Any,
                 };
+                // #8301: the act is a form of the thing; `hands_at` names its argument given each place's point.
+                let on_this = part.get("on").and_then(Json::str) == Some("this");
+                let reach = part.get("hands_at").and_then(Json::str).map(|arg| {
+                    let by_slot = entry
+                        .get("slots")
+                        .and_then(Json::obj)
+                        .unwrap_or(&[])
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, (_, s))| {
+                            Some((
+                                k as u64 + 1,
+                                s.get("hands_at").and_then(Json::str)?.to_owned(),
+                            ))
+                        })
+                        .collect();
+                    (arg.to_owned(), by_slot)
+                });
                 let from = entry
                     .get("links")
                     .and_then(|l| l.get(role))
@@ -150,6 +180,8 @@ impl Parts {
                         on_beat: part.get("on_beat") == Some(&Json::Bool(true)),
                         cond,
                         place,
+                        on_this,
+                        reach,
                     });
             }
         }
@@ -204,6 +236,17 @@ impl Parts {
                     if !role.cond.as_ref().is_none_or(|c| c.holds(thing.fields())) {
                         continue;
                     }
+                    // #8301: the point the member's own place works at, when it sits in a slot of the thing. A part
+                    // that gives one and finds none (a member not in its place) is not placed, so it waits.
+                    let in_slot = tree
+                        .handle(body)
+                        .and_then(|h| tree.node(h))
+                        .filter(|n| n.parent() == Some(e.other))
+                        .and_then(|n| n.slot());
+                    let reach = role.reach.as_ref().map(|(arg, by_slot)| {
+                        (arg.clone(), in_slot.and_then(|s| by_slot.get(&s)).cloned())
+                    });
+                    let reached = reach.as_ref().is_none_or(|(_, p)| p.is_some());
                     out.push(Due {
                         body,
                         soul: soul.unwrap_or_else(|| soul_of(tree, body)),
@@ -211,7 +254,9 @@ impl Parts {
                         link: e.link,
                         act: role.act.clone(),
                         on_beat: role.on_beat,
-                        placed: placed(tree, body, e.other, &role.place),
+                        placed: reached && placed(tree, body, e.other, &role.place),
+                        on: if role.on_this { e.other } else { body },
+                        reach: reach.and_then(|(arg, p)| Some((arg, p?))),
                     });
                 }
             }

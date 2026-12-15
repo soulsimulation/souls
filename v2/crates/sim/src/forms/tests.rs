@@ -3761,6 +3761,136 @@ fn i4575_a_form_that_only_takes_a_seat_reserves_the_seat() {
     }
 }
 
+/// #8301: the edges of the rule that a form of moves alone, done by a body in a place of its thing, reserves none of the
+/// thing. Two seated bodies' such forms both start; one starts while another run holds the thing whole; a body in no
+/// place of the thing still reserves it; and a moves form with an effect still does.
+#[test]
+fn i8301_a_moves_only_form_from_a_place_of_the_thing_reserves_none_of_it() {
+    use skills::form_runner::{Effect, Of, Step};
+    let limits = Limits::default();
+    // A hand move that reaches anything the test's reach says (5 m), so each run stays under way while it is read.
+    let reaching = |b: &mut Bench| {
+        let mut mv = b
+            .library
+            .iter()
+            .find(|m| m.name.as_str() == "souls:press")
+            .expect("press")
+            .clone();
+        mv.name = Name::new("test:eat").expect("a name");
+        mv.reach = 20_000_000;
+        mv.seated = true;
+        b.library.push(mv);
+        b.snap.far = true;
+    };
+    let moves = || {
+        vec![Step::Move {
+            name: Name::new("test:eat").expect("a name"),
+            at: None,
+            on: None,
+            repeat: None,
+        }]
+    };
+    let start =
+        |b: &mut Bench, body: Id, node: Id, steps: Vec<Step>, effects: Vec<Effect>, n: u64| {
+            b.look();
+            let now = b.now;
+            let (mut w, forms) = b.world();
+            forms.start(
+                &mut w,
+                body,
+                node,
+                intent(body, n),
+                steps,
+                effects,
+                limits,
+                now,
+            )
+        };
+    let seated = |b: &mut Bench, bench: Id, [left, right]: [u64; 2], ada: Id, bea: Id| {
+        b.steps(ada, bench, sit_at(left), intent(ada, 0), limits)
+            .expect("Ada's sit starts");
+        b.steps(bea, bench, sit_at(right), intent(bea, 0), limits)
+            .expect("Bea's sit starts");
+        b.run(30_000_000);
+        assert!(
+            b.forms.ended.iter().all(|e| e.how.as_str() == "done"),
+            "{:?}",
+            b.forms.ended
+        );
+        assert_eq!(b.forms.holder(bench), None);
+    };
+
+    // Two seated bodies' moves alone both start, and neither holds the bench.
+    let (mut b, bench, slots, ada, bea) = two_seat_bench();
+    reaching(&mut b);
+    seated(&mut b, bench, slots, ada, bea);
+    let first = start(&mut b, ada, bench, moves(), Vec::new(), 1);
+    let second = start(&mut b, bea, bench, moves(), Vec::new(), 1);
+    println!("#8301 both seated: Ada {first:?}, Bea {second:?}");
+    assert!(matches!(first, Ok(Asked::Started(_))), "{first:?}");
+    assert!(matches!(second, Ok(Asked::Started(_))), "{second:?}");
+    assert_eq!(b.forms.holder(bench), None, "nothing reserved");
+    assert!(
+        b.forms.running(ada) && b.forms.running(bea),
+        "both under way"
+    );
+
+    // One starts while another run holds the thing whole (a pick-up of the bench by a body in no place of it).
+    let (mut b, bench, [left, _], ada, bea) = two_seat_bench();
+    reaching(&mut b);
+    b.steps(ada, bench, sit_at(left), intent(ada, 0), limits)
+        .expect("Ada's sit starts");
+    b.run(30_000_000);
+    let pick_up = vec![Step::Wait(5_000_000), Step::Hand];
+    start(
+        &mut b,
+        bea,
+        bench,
+        pick_up,
+        vec![Effect::Take { what: Of::This }],
+        0,
+    )
+    .expect("Bea's pick-up starts");
+    assert_eq!(b.forms.holder(bench), Some(bea));
+    let eat = start(&mut b, ada, bench, moves(), Vec::new(), 1);
+    println!("#8301 while held whole: Ada {eat:?}");
+    assert!(matches!(eat, Ok(Asked::Started(_))), "{eat:?}");
+    assert_eq!(
+        b.forms.holder(bench),
+        Some(bea),
+        "the pick-up still holds it"
+    );
+
+    // A body in no place of the thing still reserves it with its moves.
+    let (mut b, bench, _, _, bea) = two_seat_bench();
+    reaching(&mut b);
+    start(&mut b, bea, bench, moves(), Vec::new(), 0).expect("Bea's moves start");
+    assert_eq!(
+        b.forms.holder(bench),
+        Some(bea),
+        "a standing body's moves hold the thing"
+    );
+
+    // A seated body's moves with an effect still reserve it.
+    let (mut b, bench, slots, ada, bea) = two_seat_bench();
+    reaching(&mut b);
+    seated(&mut b, bench, slots, ada, bea);
+    start(
+        &mut b,
+        ada,
+        bench,
+        moves(),
+        vec![Effect::Take { what: Of::This }],
+        1,
+    )
+    .expect("Ada's moves start");
+    assert_eq!(
+        b.forms.holder(bench),
+        Some(ada),
+        "moves with an effect hold the thing"
+    );
+}
+
 /// #4575 review: a seat run whose seat is on another thing (E14, a lecture's `attend` on a bench) holds its own thing
 /// shared. A whole-thing form at the lecture (its `finish`) is refused `thing-reserved` naming the attendee while the
 /// attend runs, a second attendee is not kept from the other seat by it, and once both have sat the finish starts.

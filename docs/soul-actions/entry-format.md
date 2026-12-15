@@ -873,7 +873,7 @@ not prove visible contact.
   members, then the first in the entry's order.
 - **open** (`true` or `false`, #6592) says whether a plain `join` may take the role. Left out, it is `true` only for
   an `optional` role, so a game's player roles say `"open": true` for a Soul's client to take one without naming it.
-- **part** (#6592) says what a member does while it holds the role: `{"act", "while", "on_beat"}`. `act` is a form of
+- **part** (#6592) says what a member does while it holds the role: `{"act", "while", "on_beat", "on", "hands_at"}`. `act` is a form of
   the body's own kind (`eden:humanoid`) that takes no argument or only counts (`dance`, `clap`, `cheer`, `wave`, ...);
   one that takes a thing or a place is refused, so nobody has to choose a target for a Soul. `while` (optional) is a
   state field of this entry and a value of it (`{"field": "playing", "is": true}`), and `on_beat: true` (optional)
@@ -883,7 +883,16 @@ not prove visible contact.
   holds, the world starts the act whenever the member does nothing else, ends it
   when `while` turns false, and starts it again after any act of the member's own. The Soul client still sends the
   act once after a join (#6477). The world reads parts from the entries it starts with; a kind a creator defines in a running
-  world does not have its parts run yet.
+  world does not have its parts run yet. With `"on": "this"` (#8301) `act` is a form of this kind instead, done by the
+  member at its own place, and `hands_at` names that form's argument of type `part`: the world gives it the point the
+  member's slot names as its `hands_at` (a slot of this kind, `{"hands_at": "bowl_west_1"}`), so each diner's `dine`
+  move goes to its own bowl and its record names that contact for the page to draw. A member not in such a slot does
+  not start it. The rule this rests on is general, for every thing and form, not only a part `on: "this"`: a form
+  whose steps are moves alone (no effect, no stages), done by a body in a place of the thing, reserves nothing of the
+  thing (its place is the body's already) and is not refused by another run holding the thing whole. So every member's
+  part runs at once and a form that changes the thing (the bread passed) is not kept waiting; so is the `steer` of the
+  bicycle, canoe, motorboat, narrowboat, rowing boat and sailboat when steered from a seat, which no longer holds the
+  whole vehicle. A body in no place of the thing, or a form with an effect, reserves the thing as before.
 - **turn** (souls#7921) says when it is the role's turn, in a game whose sides take turns: a state field of this entry
   and a value of it, the shape of a part's `while` (`{"field": "turn", "is": "dark"}`), or, for an enum field one of
   whose values is the role's own name, the field alone (`{"field": "turn"}`: white's turn while `turn` is `white`).
@@ -960,10 +969,11 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
   points (`stand` left out is `by_<slot>`); `{"in": "this", "posture": "sit", "slots": {"<slot>": {"at_mm", "stand",
-  "yaw_mdeg", "stand_mm"}}}` are the activity's own seats (a shared meal's places at its table, #8301): each a sitting
-  slot facing `yaw_mdeg`, got onto from its stand point at `stand_mm` on the floor (beside or behind it, so the walk and
-  the step onto the seat cross nothing of the thing's but the seat: `tools/entry/table-places.test.mjs`), its join
-  walking there and sitting, its leave rising; `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity: a member who stands up off it keeps
+  "yaw_mdeg", "stand_mm", "hands_at"}}}` are the activity's own seats (a shared meal's places at its table, #8301): each a
+  sitting slot facing `yaw_mdeg`, got onto from its stand point at `stand_mm` on the floor (beside or behind it, so the
+  walk and the step onto the seat cross nothing of the thing's but the seat: `tools/entry/table-places.test.mjs`), its
+  join walking there and sitting, its leave rising; `hands_at` (optional) names the contact point that place's hands
+  work at (each diner's own bowl), given to the role's part `on: "this"` (above); `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity: a member who stands up off it keeps
   its link while it stays within `within_mm` of the activity in its place (to use a thing there, then sit back down),
   and loses it beyond that, told why (`souls:out-of-reach`, #7943);
   `{"in": "here", "within_mm", "slots": {...}}` are standing places on open ground, written as the slots and stands

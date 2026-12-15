@@ -7955,7 +7955,8 @@ impl Clock {
     /// ([`crate::parts::intent_id`]), so every entry it writes names the link as its cause. A part `on_beat` starts
     /// only on a tick that crossed a beat of the world's line. A refused start is silent: nothing is answered, and it
     /// is asked again no sooner than [`crate::parts::AGAIN`]. An act the world started whose part is no longer due
-    /// (its `while` turned false, its link went) is ended as a Soul's stop ends its run.
+    /// (its `while` turned false, its link went) is ended as a Soul's stop ends its run. A part `on` the thing (#8301) is
+    /// the thing's form, started with the point the member's own place works at.
     fn take_parts(&mut self, now: Micros) {
         let (parts, line, kept) = &mut self.role_parts;
         if parts.is_empty() {
@@ -8044,12 +8045,18 @@ impl Clock {
                 Actor::Soul(d.soul),
                 &bytes,
             );
+            // #8301: the body's own form, or the thing's, with the point its place works at as the form's argument.
+            let mut args = acts::Args::default();
+            if let Some((arg, point)) = &d.reach {
+                args.values
+                    .insert(arg.clone(), skills::form_runner::Arg::Name(point.clone()));
+            }
             let started = self.forms.start(
                 self.replica.tree(),
                 self.bodies.as_mut(),
                 d.body,
-                &[(d.body, d.act.clone())],
-                &acts::Args::default(),
+                &[(d.on, d.act.clone())],
+                &args,
                 intent,
                 tick,
                 now,
