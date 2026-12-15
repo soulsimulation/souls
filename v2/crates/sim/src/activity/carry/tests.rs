@@ -2945,3 +2945,77 @@ mod retake {
         assert!(written.iter().all(|d| *d == 0.0), "{written:?}");
     }
 }
+
+#[test]
+fn the_ends_choose_one_grip_height_in_either_order_without_changing_the_load_entry() {
+    use super::{HEIGHT, Load};
+    use replica::kinds::sizes::Build;
+    let base = Load::board();
+    let walk = Build::STANDARD;
+    let hover = Build {
+        hover_mm: 1450,
+        ..walk
+    };
+    let stated = Build {
+        grip_mm: Some(971),
+        ..hover
+    };
+    for (a, b, expected) in [
+        (walk, walk, HEIGHT),
+        (hover, walk, 1_100_000),
+        (hover, hover, 1_150_000),
+        (stated, hover, 1_060_500),
+        (
+            Build {
+                grip_mm: Some(1000),
+                ..walk
+            },
+            walk,
+            HEIGHT,
+        ),
+    ] {
+        let load = base.for_ends([a, b]).unwrap();
+        assert_eq!(load, base.for_ends([b, a]).unwrap());
+        assert_eq!(load.grip, expected);
+        assert_eq!(load.carried, expected);
+        assert_eq!(load.reversed().unwrap().carried_at().unwrap(), expected);
+    }
+    for hover_mm in [1, 299, 300, i64::MAX] {
+        let short = Build { hover_mm, ..walk };
+        assert_eq!(
+            base.for_ends([short, walk]).unwrap_err().name,
+            "carry-grip-out-of-reach"
+        );
+    }
+    assert_eq!(base.grip, HEIGHT);
+    assert_eq!(base.carried, HEIGHT);
+}
+
+#[test]
+fn recovery_uses_the_recorded_height_over_the_floor_to_find_what_the_load_rests_on() {
+    use super::{Load, rest_top};
+    let mut load = Load::board();
+    load.half.y = 51_000;
+    let top = 1_040_000;
+    let fixed = Fixed::with_heights(
+        vec![[
+            [-100_000, -100_000],
+            [100_000, -100_000],
+            [100_000, 100_000],
+            [-100_000, 100_000],
+        ]],
+        vec![[0, top]],
+    );
+    let ends = ([1_350_000, 0], [-1_350_000, 0]);
+    let floor = 320_000;
+    for (height, expected) in [
+        (1_050_000, 0),
+        (1_090_999, 0),
+        (1_091_000, top),
+        (1_150_000, top),
+    ] {
+        let recorded = load.at_height(floor + height, floor);
+        assert_eq!(recorded.as_held().unwrap().1[0], height - 51_000);
+        assert_eq!(rest_top(&fixed, &recorded, ends, &[]).unwrap(), expected);
+    }
+}

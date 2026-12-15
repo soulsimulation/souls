@@ -676,7 +676,7 @@ impl Engine {
                     self.header.clone(),
                     self.rules.clone(),
                 );
-                if let Some(l) = self.held_load(live, ra.part) {
+                if let Some(l) = self.held_load(live, ra.part, None) {
                     carry.load = l;
                 }
                 let mut tree = live.frozen();
@@ -1315,7 +1315,7 @@ impl Engine {
         {
             let track = Track {
                 link: None,
-                line: vec![end],
+                line: vec![super::root_at(c, ra.lifter, end)?],
                 speed: PACE,
                 to: ra.ground,
                 arrive: None,
@@ -1337,7 +1337,7 @@ impl Engine {
             {
                 let track = Track {
                     link: None,
-                    line: vec![place],
+                    line: vec![super::root_at(c, ra.footer, place)?],
                     speed: PACE,
                     to: ra.ground,
                     arrive: None,
@@ -1466,7 +1466,7 @@ impl Engine {
                     if far > 0 && way_is_ground(c, town, ra.ground, b, at, goal) {
                         let track = Track {
                             link: None,
-                            line: vec![goal],
+                            line: vec![super::root_at(c, b, goal)?],
                             speed,
                             to: ra.ground,
                             arrive: None,

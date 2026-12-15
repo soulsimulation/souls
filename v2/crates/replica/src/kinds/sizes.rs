@@ -128,7 +128,7 @@ impl Size {
     }
 }
 
-/// What a family's kind says of its body's size: its class, height and hover height.
+/// What a family's kind says of its body's size: its class, height, hover and optional grip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Build {
     pub size: Size,
@@ -136,6 +136,8 @@ pub struct Build {
     pub height_mm: i64,
     /// Held this far above the surface below it, mm; 0 stands.
     pub hover_mm: i64,
+    /// A floating body's stated grip above the surface, mm. Absent means 300 mm below its root.
+    pub grip_mm: Option<i64>,
 }
 
 impl Build {
@@ -144,9 +146,10 @@ impl Build {
         size: Size::Standard,
         height_mm: 1_750,
         hover_mm: 0,
+        grip_mm: None,
     };
 
-    /// Reads a family kind's `size`, `height` and `hover` fields (their defaults). A field missing, of another type
+    /// Reads a family kind's `size`, `height` and optional `hover` and `grip` defaults. A required field missing, of another type
     /// or out of range is refused as `family-size`.
     pub fn of(kind: &KindDef) -> R<Build> {
         let field = |name: &str| kind.state.values().find(|f| f.name.as_str() == name);
@@ -175,10 +178,22 @@ impl Build {
         if height_mm == 0 {
             return bad("height is more than nothing");
         }
+        if hover_mm.checked_mul(1000).is_none() {
+            return bad("hover is too high");
+        }
+        let grip_mm = if field("grip").is_some() {
+            match mm("grip", true) {
+                Ok(n) if n > 0 && n.checked_mul(1000).is_some() => Some(n),
+                _ => return bad("grip is a positive whole number of mm"),
+            }
+        } else {
+            None
+        };
         Ok(Build {
             size,
             height_mm,
             hover_mm,
+            grip_mm,
         })
     }
 

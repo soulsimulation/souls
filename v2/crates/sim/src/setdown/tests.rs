@@ -805,6 +805,7 @@ fn build_of(size: Size) -> Build {
         size,
         height_mm: 1_750,
         hover_mm: 0,
+        grip_mm: None,
     }
 }
 

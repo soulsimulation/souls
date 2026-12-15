@@ -48,6 +48,7 @@ pub const DEFAULT: Build = Build {
     size: Size::Standard,
     height_mm: 1_750,
     hover_mm: 0,
+    grip_mm: None,
 };
 
 /// The shortest and tallest a look's height is read as, mm (#7427): the editor's range.
@@ -151,8 +152,14 @@ impl Catalogue {
                 size: Size::from_name(text("size")?).map_err(|r| bad(&r.detail))?,
                 height_mm: mm("height")?,
                 hover_mm: mm("hover")?,
+                grip_mm: e.get("grip").map(|_| mm("grip")).transpose()?,
             };
-            if build.height_mm <= 0 || build.hover_mm.checked_mul(1000).is_none() {
+            if build.height_mm <= 0
+                || build.hover_mm.checked_mul(1000).is_none()
+                || build
+                    .grip_mm
+                    .is_some_and(|n| n == 0 || n.checked_mul(1000).is_none())
+            {
                 return Err(bad("body dimensions"));
             }
             let name = text("preset")?.to_owned();
@@ -287,6 +294,23 @@ mod tests {
               {{"preset": "verdelis", "hash": "{H}", "size": "large", "height": 1450, "hover": 1450}}]}}"#
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn a_floating_preset_can_state_its_own_grip() {
+        let read = |value: &str| {
+            Catalogue::read(&format!(
+                r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"floating","hash":"{H}","size":"medium","height":1450,"hover":1450,"grip":{value}}}]}}"#
+            ))
+        };
+        assert_eq!(cat().find("verdelis").unwrap().build.grip_mm, None);
+        assert_eq!(
+            read("971").unwrap().find("floating").unwrap().build.grip_mm,
+            Some(971)
+        );
+        for invalid in ["0", "-1", "null", "9223372036854776"] {
+            assert!(read(invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]

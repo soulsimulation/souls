@@ -935,10 +935,12 @@ impl Controller {
         let Some(s) = self.get(body) else {
             return refuse("body-unknown", "no such body");
         };
-        if (s.build.size, s.build.hover_mm) != (build.size, build.hover_mm) {
+        if (s.build.size, s.build.hover_mm, s.build.grip_mm)
+            != (build.size, build.hover_mm, build.grip_mm)
+        {
             return refuse(
                 "body-change-class",
-                "a height change keeps the class and hover",
+                "a height change keeps the class, hover and grip",
             );
         }
         Ok(())
@@ -3001,6 +3003,10 @@ mod class_tests {
             },
             Build {
                 hover_mm: 10,
+                ..short
+            },
+            Build {
+                grip_mm: Some(900),
                 ..short
             },
         ] {

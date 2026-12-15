@@ -27,6 +27,10 @@ fn admit_build(entries: &Path, file: &str) {
 }
 
 fn supported(tag: &str, shade: bool) -> (Yard, Id, Id, u64) {
+    supported_with_builder(tag, shade, false)
+}
+
+fn supported_with_builder(tag: &str, shade: bool, floating: bool) -> (Yard, Id, Id, u64) {
     let d = scratch(tag);
     let (facts, slots) = if shade {
         super::super::shade::shade_world(&d, true)
@@ -71,6 +75,23 @@ fn supported(tag: &str, shade: bool) -> (Yard, Id, Id, u64) {
         ((x - 4_000) / 1000, (z - 5_000) / 1000),
         Some(&entries),
     );
+    if floating {
+        let hash = "31".repeat(32);
+        let bodies = format!(
+            r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"hover","hash":"{hash}","size":"standard","height":1450,"hover":1450}}]}}"#
+        );
+        std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+        let path = w.dir.join("world.json");
+        let mut world = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut rows = world.get("souls").unwrap().arr().unwrap().to_vec();
+        let json::Value::Arr(row) = &mut rows[0] else {
+            panic!("first worker")
+        };
+        assert_eq!(row.len(), 3);
+        row.push(json::Value::s("hover"));
+        set(&mut world, "souls", json::Value::Arr(rows));
+        std::fs::write(path, world.to_json()).unwrap();
+    }
     let socket = d.join("s");
     let server = serve_clocked(&w, &socket);
     server.line("listening ", 120);
@@ -456,6 +477,19 @@ fn member_beam_after_joins() {
     let job = (parent, site, stock, slot);
     audit(&y, job, &[(0, 1), (5, 4)], &both, 1, begin);
     assert!(served_copy(&y.w).0.tree().handle(child).is_none());
+}
+
+#[test]
+fn floating_member_takes_and_fits_the_rail_on_its_original_join() {
+    let (mut y, site, stock, slot) = supported_with_builder("ms-hover-rail", true, true);
+    let parent = join(&mut y, site, &[0, 5], 6);
+    let front = body_of(&y.w, y.hands[0].soul);
+    assert_eq!(body_at(&y.w, front).y, 1_450_000);
+    let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+    both.sort();
+    let job = (parent, site, stock, slot);
+    audit(&y, job, &[(0, 1), (5, 1)], &both, 1, 0);
+    assert_eq!(body_at(&y.w, front).y, 1_450_000);
 }
 
 #[test]

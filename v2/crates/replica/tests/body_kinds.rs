@@ -106,3 +106,22 @@ fn a_class_reaches_further_by_its_radius_beyond_the_standard() {
     let more: Vec<i64> = Size::ALL.iter().map(|s| s.reach_more_mm()).collect();
     assert_eq!(more, vec![0, 0, 110, 220, 1_020]);
 }
+
+#[test]
+fn family_grip_is_an_optional_positive_height_above_the_surface() {
+    for (value, expected) in [("870", Some(870)), ("0", None), ("9223372036854776", None)] {
+        let text = GHOST.replace(
+            "4: {1: \"radius\"",
+            &format!(
+                "5: {{1: \"grip\", 2: \"int\", 3: {value}, 4: \"public\"}}, 4: {{1: \"radius\""
+            ),
+        );
+        let mut kinds = Kinds::default();
+        let loaded = kinds.load(&[("grip.diag", &text)]);
+        let kind = kinds.get(loaded[0].as_str()).unwrap();
+        match expected {
+            Some(mm) => assert_eq!(Build::of(kind).unwrap().grip_mm, Some(mm)),
+            None => assert_eq!(Build::of(kind).unwrap_err().name, "family-size"),
+        }
+    }
+}
