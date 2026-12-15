@@ -215,8 +215,8 @@ nothing about any world: `{"last_success_ms": <unix ms or null>, "now_ms": <unix
 loopback.
 
 **What the beat cannot tell.** Both timers run on the world machine, so a machine that is down or hung tells nobody. A
-check that runs somewhere else reads the same address through the front door (#8112): no answer, or a time over 15
-minutes old, is trouble.
+check that runs somewhere else reads the same address through the front door: [the outside check](#the-outside-check)
+(#8112).
 
 **Where its message goes.** To the watcher's own channel (the Discord channel, or the issue `Souls watcher`), by asking
 for a run of `watch.yml` in mode `silent` or `back`: the machine's token can start runs and nothing else. So with GitHub
@@ -254,6 +254,47 @@ After more than 30 minutes of silence the watcher's next run also says so itself
 **Checks:** `node --test v2/tools/ops/watch/beat.test.mjs` (the 20-minute stop, on a stepped clock), and
 `v2/tools/ops/watch/beat-linux.sh` (install, stop, start and remove on real systemd, with a stand-in for GitHub; the
 workflow `watch-beat-linux`).
+
+## The outside check
+
+The beat's timers and every other watch run on the world machine, so a machine that is down, hung or out of memory
+tells nobody until GitHub next starts a run (#8112). The outside check runs somewhere else: a scheduled worker at the
+CDN provider already in use, `souls-outside-check`, every five minutes (`v2/tools/ops/outside/`). Each run looks at
+what anyone outside sees:
+
+- the home page (`https://soul.game/`) answers 200;
+- Eden's public stream pointer (its bootstrap names the stream) is under 60 s behind now (#8040's rule, shared with the
+  release's look);
+- the watcher's last success (`/ops/watch?last`, [the beat](#the-beat)) is under 15 minutes old.
+
+Two failed looks in a row send one message, `Souls alert (outside check): soul.game does not answer from outside`, with
+one line for each problem. The first good look after that sends one `Souls recovered (outside check)`. Nothing in
+between. A message not delivered is sent again at the next run. The messages go where the watcher's go: the issue
+`Souls watcher` (a fine-grained token with only "Issues: read and write" on this repository, held by the provider as the
+worker's secret `GITHUB_TOKEN`), or the watcher's Discord channel when it is given a webhook instead. Its state, the
+failed looks so far and whether they were told, is one key in the KV namespace `souls-outside-check-state`.
+
+**Deploy, stop, remove.** With `CLOUDFLARE_API_TOKEN` (an API token on the account with "Workers Scripts: Edit" and
+"Workers KV Storage: Edit") and `CLOUDFLARE_ACCOUNT_ID` in the environment:
+
+```text
+OUTSIDE_GITHUB_TOKEN_FILE=<file> bash v2/tools/ops/outside/deploy.sh deploy   # makes the KV namespace once, deploys, sets the secret
+bash v2/tools/ops/outside/deploy.sh stop     # keeps the worker but takes away its schedule: no looks, no messages
+bash v2/tools/ops/outside/deploy.sh start    # gives the schedule back
+bash v2/tools/ops/outside/deploy.sh remove   # deletes the worker and its KV namespace
+bash v2/tools/ops/outside/deploy.sh tail     # its log, live: one line a run, `outside check: ok` or the problems
+```
+
+Without the script, the provider's dashboard stops it the same way: the worker `souls-outside-check`, Settings,
+Triggers, remove the cron. A stop is silent: nothing says the check has stopped.
+
+**When the message comes:** its lines say what failed. All three with `no answer` means the site does not answer at
+all: the front door or the machine; start with [the machine](#seeing-the-watcher-itself) and the host's own console.
+Only the pointer means Eden's world is down or stuck. Only the watcher's last success means the watch itself has
+stopped, and [the beat](#the-beat) says why.
+
+**Checks:** `node --test v2/tools/ops/outside/check.test.mjs` (A1: a stand-in site with its pointer blocked gives one
+alert at the second look, ten minutes in, and one recovery, run through the worker's own entry on a stepped clock).
 
 ## The daily line (#6527)
 

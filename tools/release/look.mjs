@@ -35,6 +35,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isMain } from '../lib/is-main.mjs';
+import { streamBehind } from '../../v2/tools/ops/outside/pointer.mjs';
 import { godOpenOk, godOpenTakes } from '../god-skill/e2e/god-open-time.mjs';
 import { STANDING_WORLD } from './made-worlds.mjs';
 import { chromium, launchOptions } from '../world-launcher/deploy/ship/browser.mjs';
@@ -51,20 +52,8 @@ export const LIMITS = { home: 30, start: 180, world: 120, soulMoves: 30, signIn:
  *  half second and the address keeps one a second; a world stopped or starting left its last one behind. */
 export const STREAM_BEHIND_S = 10;
 
-/** #8040: how far (s) the world's public stream pointer is behind now: the later of the world time its newest part
- *  ends at (field 4) and the world time it says it is still until (field 7, `quiet_until`: a still world's present, an
- *  asleep world's next due change), against the world time now from its anchor (fields 5 and 6, world time against
- *  wall time). `p`: the pointer's numbered fields (replica::stream::Pointer) as a Map; `nowMs`: wall time. Negative is
- *  ahead (asleep until a due change). → seconds, or null when it is not a pointer. */
-export function streamBehind(p, nowMs) {
-  const n = (k) => (p?.get?.(k) === undefined ? null : Number(p.get(k)));
-  const [to, quiet, world, wall] = [n(4), n(7), n(5), n(6)];
-  if (!Number.isFinite(world) || !Number.isFinite(wall)) return null;
-  const reach = Math.max(...[to, quiet].filter(Number.isFinite));
-  if (!Number.isFinite(reach)) return null;
-  const now = world + (nowMs - wall) * 1000;
-  return Math.round((now - reach) / 1e5) / 10;
-}
+// #8040's rule for how far a world's stream pointer is behind now, shared with the outside check (#8112).
+export { streamBehind };
 
 /** #8040: waits, at most `ms`, for the world `world` to be up from the outside, as the release left it: its bootstrap
  *  (`/w/<world>/v1/bootstrap`) names its public stream, and the stream's pointer, written by the world itself, reaches
