@@ -115,6 +115,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         SOFA,
         MEADOW,
         CUT_FLOWER,
+        // #8301: the shared meal's bread, Eden's roll by its own name.
+        "eden:bread_roll",
     ]
     .iter()
     .enumerate()

@@ -125,6 +125,11 @@ What each part does, in one line each (the entry format has the rest):
   (`join <thing> ringer`).
 - Forms beyond join and leave (here `ring`, and the world's `hush` on a timer). The tool writes `join_<role>` and
   `leave_<role>` for you.
+- `slots`: places of the thing's own that no role takes, carried into the entry as written after the roles' places
+  (so a seat's number never changes): a place a thing rests in. The shared meal's bread (#8301) is the example: the
+  roll rests in a bread place between two diners; a diner takes it into its hand (`take_bread`) and sets it down in
+  the place beyond it (`pass_bread`), so it moves only in a hand. The tool writes rule cases for state needs only:
+  a form with hand or held needs brings its own cases (`packages/form-rules/cases/shared_meal_bread.json`).
 - `looks.shape`: the parts the look gate draws and the page shows; copy a nearby kind's and change sizes. Whole
   millimetres only. A `cyl`'s `at` is its middle, not its foot: a post 1000 mm tall standing on the ground is
   `"at": [0, 500, 0], "h": 1000`.
