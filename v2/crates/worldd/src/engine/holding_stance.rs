@@ -1,0 +1,504 @@
+//! A standing holder keeps both hands on the part while rounding its end.
+//! Check the actual supported steps again as the world takes them.
+use super::{Engine, carry_room, fixed_seated, holds_on, root_at, stance_reaches, stands, turning};
+use replica::ids::Id;
+use replica::kinds::sizes::Build;
+use replica::pose::{Quat, Vec3};
+use replica::time::Micros;
+use replica::tree::Tree;
+use sim::activity::carry::{Fixed, grips};
+use sim::controller::{Controller, Track};
+use sim::ground::scene::{Xform, xform_to};
+use sim::mover::Body;
+use sim::walk::town::Town;
+use std::collections::BTreeMap;
+
+fn inverse(x: Xform, p: Vec3) -> Option<Vec3> {
+    let [w, i, j, k] = x.rot.parts();
+    let inv = Quat::new(w, -i, -j, -k)
+        .or_else(|_| Quat::new(-w, i, j, k))
+        .ok()?;
+    inv.rotate(p.minus(x.pos).ok()?).ok()
+}
+
+fn part_pose(tree: &Tree, part: Id, ground: Id) -> Option<Xform> {
+    xform_to(tree, tree.handle(part)?, tree.handle(ground)?).ok()
+}
+
+/// The root's actual step enclosed by a rectangle, against the full height
+/// of fixed and already seated material, including the part being held.
+fn clear(fixed: &Fixed, build: Build, a: Vec3, b: Vec3) -> bool {
+    let r = build.size.radius_mm() * 1000;
+    let (l, h) = (a.x.min(b.x) - r, a.x.max(b.x) + r);
+    let (n, f) = (a.z.min(b.z) - r, a.z.max(b.z) + r);
+    let band = [
+        build.hover_mm * 1000,
+        (build.hover_mm + build.height_mm) * 1000,
+    ];
+    fixed
+        .hit_but(&[[l, n], [h, n], [h, f], [l, f]], band, &[])
+        .is_none()
+}
+
+/// One holder's own swept body, including the other holders and workers outside its activity.
+fn body_clear(
+    tree: &Tree,
+    ground: Id,
+    c: &Controller,
+    path: &dyn Fn(Id) -> Option<[Body; 2]>,
+    id: Id,
+) -> bool {
+    let Some(p) = carry_room::body_path(tree, ground, c, path, id) else {
+        return false;
+    };
+    c.ids().all(|b| {
+        b == id
+            || carry_room::body_path(tree, ground, c, path, b)
+                .is_some_and(|q| carry_room::apart(p, q))
+    })
+}
+
+/// The controller alone moves the holder. Keep the supported trace for comparison
+/// at admission, including when a controller tick goes across the bend.
+pub(super) struct Stance {
+    activity: Id,
+    part: Id,
+    grip: grips::Hold,
+    build: Build,
+    pub(super) ground: Id,
+    pose: Xform,
+    version: u64,
+    face: Vec3,
+    trace: Vec<Vec3>,
+    stopped: bool,
+    generation: u64,
+}
+
+impl Stance {
+    pub(super) fn check_ground(&mut self, v: &sim::ground::Versions) {
+        self.stopped |= self.version != v.of(self.ground);
+    }
+
+    fn current(&self, tree: &Tree, c: &Controller) -> bool {
+        c.build(self.grip.body) == Some(self.build)
+            && part_pose(tree, self.part, self.ground)
+                .is_some_and(|x| x.pos == self.pose.pos && x.rot == self.pose.rot)
+            && holds_on(tree, self.activity).is_some_and(|h| {
+                h.phase == grips::HELD && h.load == self.part && h.holds.contains(&self.grip)
+            })
+    }
+
+    pub(super) fn arrived(&self) -> bool {
+        self.trace.len() == 1
+    }
+
+    pub(super) fn installed(&self, c: &Controller) -> bool {
+        c.activity_track_generation(self.grip.body, self.activity) == Some(self.generation)
+            && c.track_line(self.grip.body).and_then(|l| l.last()) == self.trace.first()
+    }
+
+    pub(super) fn admit(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        walls: Option<&Fixed>,
+        loads: &BTreeMap<Id, (Id, Option<carry_room::Sweep>)>,
+        path: &dyn Fn(Id) -> Option<[Body; 2]>,
+    ) -> bool {
+        let b = self.grip.body;
+        if !self.installed(c) {
+            return true;
+        }
+        let matches = path(b).is_some_and(|[a, z]| {
+            let mut trace = self.trace.iter().rev();
+            a.pose.frame == z.pose.frame
+                && a.pose.frame.node == self.ground
+                && a.pose.support == z.pose.support
+                && trace.next() == Some(&a.pose.position)
+                && trace.next() == Some(&z.pose.position)
+                && walls.is_some_and(|f| clear(f, self.build, a.pose.position, z.pose.position))
+        });
+        if self.stopped
+            || !matches
+            || !self.current(tree, c)
+            || !body_clear(tree, self.ground, c, path, b)
+            || !carry_room::avoids(loads, b, tree, c, path, std::iter::once(b))
+        {
+            self.stopped = true;
+            return false;
+        }
+        self.trace.pop();
+        true
+    }
+
+    fn keep(&mut self, tree: &Tree, c: &mut Controller, town: &Town) -> bool {
+        let b = self.grip.body;
+        if !self.installed(c) {
+            if !c.carried(b)
+                && self.arrived()
+                && self.current(tree, c)
+                && c.body(b).is_some_and(|m| m.pose.position == self.trace[0])
+                && let Ok((_, at)) = stands(c, b)
+                && let Some(f) = sim::controller::facing_toward(at, self.face)
+            {
+                let _ = c.face(b, f);
+            }
+            return false;
+        }
+        if !self.stopped && self.current(tree, c) {
+            return true;
+        }
+        // No retry or ownership transfer. Cancel only the track still ours and
+        // keep the exact current footing. An unrelated replacement is untouched.
+        self.stopped = true;
+        if let Some(floors) = c.build(b).and_then(|v| town.surfaces_for(v.size))
+            && let Ok(Some(cancel)) = c.prepare_activity_track_cancel(b, self.activity, floors)
+        {
+            c.cancel_activity_track(cancel);
+        }
+        self.installed(c)
+    }
+}
+
+/// Check an authorized holder on the same controller and class surfaces as
+/// a turn. Try the direct way, then rounding the end. There is no reroute
+/// once installed, and no change to the part or to any other worker.
+struct Approach<'a> {
+    tree: &'a Tree,
+    town: &'a Town,
+    dt: Micros,
+    now: Micros,
+    activity: Id,
+    part: Id,
+}
+
+impl Approach<'_> {
+    fn preview(&self, c: &Controller, grip: grips::Hold, walls: &Fixed) -> Option<(Track, Stance)> {
+        let body = grip.body;
+        let build = c.build(body)?;
+        let (ground, feet) = stands(c, body).ok()?;
+        let x = part_pose(self.tree, self.part, ground)?;
+        let (at, face) = grips::stance_for(&grip, build.size)?;
+        let local = inverse(x, feet)?;
+        let flat = |p: Vec3| x.point(p).ok().map(|p| Vec3::new(p.x, feet.y, p.z));
+        let (to, face, round) = (flat(at)?, flat(face)?, flat(Vec3::new(at.x, 0, local.z))?);
+        let [Ok(a), Ok(b)] = grip.hands.map(|p| x.point(p)) else {
+            return None;
+        };
+        if [a, b]
+            .iter()
+            .any(|p| p.y - feet.y > sim::slots::standing_reach(build))
+        {
+            return None;
+        }
+        let preview = |line: Vec<Vec3>| {
+            if !stance_reaches(feet, &line, [a, b]) {
+                return None;
+            }
+            let line = line
+                .into_iter()
+                .map(|p| root_at(c, body, p).ok())
+                .collect::<Option<Vec<_>>>()?;
+            let track = Track {
+                link: None,
+                line,
+                speed: crate::assembly::SET_IN_PACE,
+                to: ground,
+                arrive: None,
+                hold: false,
+            };
+            let trace =
+                turning::check_track_support(c, body, &track, self.town, self.dt, self.now).ok()?;
+            for w in trace.windows(2) {
+                let path = |id| {
+                    if id == body {
+                        Some([w[0], w[1]])
+                    } else {
+                        Some([*c.body(id)?; 2])
+                    }
+                };
+                if !stance_reaches(w[1].pose.position, &[], [a, b])
+                    || !clear(walls, build, w[0].pose.position, w[1].pose.position)
+                    || !body_clear(self.tree, ground, c, &path, body)
+                {
+                    return None;
+                }
+            }
+            Some((
+                track,
+                trace.into_iter().rev().map(|m| m.pose.position).collect(),
+            ))
+        };
+        let (track, trace) = preview(vec![to]).or_else(|| preview(vec![round, to]))?;
+        let stance = Stance {
+            activity: self.activity,
+            part: self.part,
+            grip,
+            build,
+            ground,
+            pose: x,
+            version: self.town.versions.of(ground),
+            face,
+            trace,
+            stopped: false,
+            generation: 0,
+        };
+        Some((track, stance))
+    }
+}
+
+impl Engine {
+    pub(super) fn stance_walks(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        town: &Town,
+        now: Micros,
+    ) {
+        self.stance_face.retain(|_, s| s.keep(live, c, town));
+        let pending = std::mem::take(&mut self.stances);
+        let Some(dt) = self.controller_tick else {
+            return;
+        };
+        let mut fixed = BTreeMap::new();
+        for activity in pending {
+            let Some(h) = holds_on(live, activity).filter(|h| h.phase == grips::HELD) else {
+                continue;
+            };
+            if self.half_width(live, h.load).is_none() {
+                continue;
+            };
+            let Some(members) = self.activities.members(activity) else {
+                continue;
+            };
+            let approach = Approach {
+                tree: live,
+                town,
+                dt,
+                now,
+                activity,
+                part: h.load,
+            };
+            for grip in h.holds {
+                let body = grip.body;
+                if c.carried(body) || !members.iter().any(|m| m.body == body) {
+                    continue;
+                }
+                let Ok((ground, _)) = stands(c, body) else {
+                    continue;
+                };
+                let Ok((walls, _)) = fixed
+                    .entry(ground)
+                    .or_insert_with(|| fixed_seated(live, &self.loads, ground))
+                else {
+                    continue;
+                };
+                if let Some((track, mut stance)) = approach.preview(c, grip, walls)
+                    && c.carry_for_activity(body, activity, track).is_ok()
+                    && let Some(generation) = c.activity_track_generation(body, activity)
+                {
+                    stance.generation = generation;
+                    self.stance_face.insert(body, stance);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::turning::support_tests::{fixture, town};
+    use super::*;
+
+    #[test]
+    fn material_across_the_middle_blocks_an_otherwise_clear_stance() {
+        let fixed = Fixed::with_heights(
+            vec![[
+                [-1_000, -40_000],
+                [1_000, -40_000],
+                [1_000, 40_000],
+                [-1_000, 40_000],
+            ]],
+            vec![[1_500_000, 1_600_000]],
+        );
+        let [a, b] = [-310_000, 310_000].map(|x| Vec3::new(x, 0, 0));
+        for p in [a, b] {
+            assert!(clear(&fixed, Build::STANDARD, p, p));
+        }
+        assert!(!clear(&fixed, Build::STANDARD, a, b));
+        assert!(clear(
+            &fixed,
+            Build {
+                height_mm: 1400,
+                ..Build::STANDARD
+            },
+            a,
+            b
+        ));
+    }
+
+    #[test]
+    fn two_clear_ticks_can_have_an_unsafe_body_chord() {
+        let (_, tree, c, act) = fixture(Some(Vec3::new(1_470_000, 0, 559_500)), 400_000);
+        let b = act.body;
+        let ground = c.body(b).unwrap().pose.frame.node;
+        let path = |id| {
+            let m = *c.body(id)?;
+            let mut n = m;
+            if id == b {
+                n.pose.position.z += 20_000;
+            }
+            if m.pose.position.z == 559_500 {
+                n.pose.position.x += 60_000;
+                n.pose.position.z += 20_000;
+            }
+            Some([m, n])
+        };
+        for k in 0..2 {
+            assert!(body_clear(
+                &tree,
+                ground,
+                &c,
+                &|id| Some([path(id)?[k]; 2]),
+                b
+            ));
+        }
+        assert!(!body_clear(&tree, ground, &c, &path, b));
+    }
+
+    #[test]
+    fn an_interrupted_stance_ends_only_the_owned_track_at_real_support() {
+        use replica::effects::{Actor, Cause};
+        enum Stop {
+            ChangedMap,
+            Replacement,
+            Reinstalled,
+            SetDown,
+            Leave,
+        }
+        for stop in [
+            Stop::ChangedMap,
+            Stop::Replacement,
+            Stop::Reinstalled,
+            Stop::SetDown,
+            Stop::Leave,
+        ] {
+            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            let activity = act.target.unwrap();
+            let mut town = town(&e, &tree, &act);
+            let b = act.body;
+            let before = c.body(b).unwrap().pose;
+            let ground = before.frame.node;
+            let transfer = Id::new(replica::ids::Scope([19; 16]), 1).unwrap();
+            e.carries
+                .remove(&activity)
+                .unwrap()
+                .set_down_here(&mut tree, 5_000_000, ground, None, transfer)
+                .unwrap();
+            let mut h = holds_on(&tree, activity).unwrap();
+            h.phase = grips::HELD.into();
+            e.activities.next = tree.next();
+            e.activities
+                .carry_grips(
+                    &mut tree,
+                    activity,
+                    &h,
+                    (5_000_000, Actor::World, Cause::World),
+                )
+                .unwrap();
+            let mut to = before.position;
+            to.z += 300_000;
+            let track = Track {
+                link: None,
+                line: vec![to],
+                speed: crate::assembly::SET_IN_PACE,
+                to: ground,
+                arrive: None,
+                hold: false,
+            };
+            let trace =
+                turning::check_track_support(&c, b, &track, &town, 50_000, 5_000_000).unwrap();
+            let mut s = Stance {
+                activity,
+                part: h.load,
+                grip: h.of(b).unwrap().clone(),
+                build: c.build(b).unwrap(),
+                ground,
+                pose: part_pose(&tree, h.load, ground).unwrap(),
+                version: town.versions.of(ground),
+                face: Vec3::ZERO,
+                trace: trace.iter().rev().map(|m| m.pose.position).collect(),
+                stopped: false,
+                generation: 0,
+            };
+            c.carry_for_activity(b, activity, track.clone()).unwrap();
+            s.generation = c.activity_track_generation(b, activity).unwrap();
+            let path = |id| {
+                if id == b {
+                    Some([trace[0], trace[1]])
+                } else {
+                    Some([*c.body(id)?; 2])
+                }
+            };
+            assert!(s.admit(
+                &tree,
+                &c,
+                Some(&Fixed::new(Vec::new())),
+                &BTreeMap::new(),
+                &path
+            ));
+            c.step(&town.surfaces, 50_000, 5_000_000);
+            let stopped = c.body(b).unwrap().pose;
+            assert_ne!(stopped.position, before.position);
+            let replace = matches!(stop, Stop::Replacement | Stop::Reinstalled);
+            if matches!(stop, Stop::Reinstalled) {
+                c.carry_for_activity(b, activity, track).unwrap();
+            } else if replace {
+                c.carry_on(b, track).unwrap();
+            }
+            if matches!(stop, Stop::Leave) {
+                h.holds.retain(|g| g.body != b);
+                e.activities.next = tree.next();
+                e.activities
+                    .carry_grips(
+                        &mut tree,
+                        activity,
+                        &h,
+                        (5_050_000, Actor::World, Cause::World),
+                    )
+                    .unwrap();
+                assert!(!s.current(&tree, &c));
+            } else if matches!(stop, Stop::SetDown) {
+                let [a, z] = [trace[1], trace[2]];
+                let pos = stopped.position;
+                let x = pos.x;
+                let edge = pos.z + s.build.size.radius_mm() * 1000 + 1_000;
+                let fixed = Fixed::new(vec![[
+                    [x - 1_000, edge],
+                    [x + 1_000, edge],
+                    [x + 1_000, edge + 1_000],
+                    [x - 1_000, edge + 1_000],
+                ]]);
+                assert!(clear(&fixed, s.build, pos, pos));
+                let path = |id| {
+                    if id == b {
+                        Some([a, z])
+                    } else {
+                        Some([*c.body(id)?; 2])
+                    }
+                };
+                assert!(!s.admit(&tree, &c, Some(&fixed), &BTreeMap::new(), &path));
+            } else {
+                town.versions.bump([&ground]);
+                s.check_ground(&town.versions);
+            }
+            if !matches!(stop, Stop::Leave) {
+                assert!(s.stopped);
+            }
+            assert!(!s.keep(&tree, &mut c, &town));
+            assert_eq!(c.carried(b), replace);
+            assert_eq!(c.body(b).unwrap().pose, stopped);
+            assert_eq!(stopped.support, before.support);
+        }
+    }
+}

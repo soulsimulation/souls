@@ -1808,8 +1808,14 @@ impl Controller {
     /// Whether the current track still belongs to this activity. Completion and
     /// replacement release ownership, including replacement by an ordinary world track.
     pub fn on_activity_track(&self, body: Id, activity: Id) -> bool {
-        self.get(body)
-            .is_some_and(|s| s.track.is_some() && s.track_activity == Some(activity))
+        self.activity_track_generation(body, activity).is_some()
+    }
+
+    /// Each installation is distinct, even a replacement by the same activity on the same route.
+    pub fn activity_track_generation(&self, body: Id, activity: Id) -> Option<u64> {
+        let slot = self.get(body)?;
+        (slot.track.is_some() && slot.track_activity == Some(activity))
+            .then_some(slot.track_generation)
     }
 
     /// The points left of the track `body` is carried along, if any (a step aside's guard, #6196).

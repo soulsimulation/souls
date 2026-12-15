@@ -11,7 +11,7 @@ use sim::mover::Body;
 type Sample = (Vec3, Quat);
 
 #[derive(Clone, Copy)]
-struct Path {
+pub(super) struct Path {
     feet: [Vec3; 2],
     size: Size,
     height: i64,
@@ -47,7 +47,7 @@ fn dot(a: Vec3, b: Vec3) -> i128 {
         + i128::from(a.z) * i128::from(b.z)
 }
 
-fn apart(a: Path, b: Path) -> bool {
+pub(super) fn apart(a: Path, b: Path) -> bool {
     let relative = |i: usize| b.feet[i].minus(a.feet[i]).ok();
     let (Some(p), Some(q)) = (relative(0), relative(1)) else {
         return false;
@@ -241,7 +241,7 @@ pub(super) fn avoids(
     })
 }
 
-fn body_path(
+pub(super) fn body_path(
     tree: &Tree,
     ground: Id,
     controller: &Controller,

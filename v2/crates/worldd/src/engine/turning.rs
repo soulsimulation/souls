@@ -197,7 +197,7 @@ fn reach_at_start(
 /// the movement the world will make: at each step it keeps its surface and support, makes progress, and crosses no
 /// step between its two places (`check_level_chord`); at the end it stands exactly on the track's end, supported.
 /// Nothing is changed.
-fn check_track_support(
+pub(super) fn check_track_support(
     c: &Controller,
     body: Id,
     track: &Track,
@@ -691,7 +691,10 @@ pub(crate) mod support_tests {
         Part::read(&encode(&v).expect("bytes")).expect("a part")
     }
 
-    fn fixture(stranger: Option<Vec3>, reach: i64) -> (Engine, Tree, Controller, Act) {
+    pub(in crate::engine) fn fixture(
+        stranger: Option<Vec3>,
+        reach: i64,
+    ) -> (Engine, Tree, Controller, Act) {
         fixture_with_hover(stranger, reach, 0)
     }
 
@@ -1157,7 +1160,7 @@ pub(crate) mod support_tests {
         }
     }
 
-    fn town(e: &Engine, tree: &Tree, act: &Act) -> Town {
+    pub(in crate::engine) fn town(e: &Engine, tree: &Tree, act: &Act) -> Town {
         let ground = e.carries[&act.target.unwrap()].ground;
         let mut town = Town::new(
             tree.frozen(),
