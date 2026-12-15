@@ -245,6 +245,34 @@ impl State<'_> {
             out.push(("fields".into(), Value::Obj(fields)));
             out.push(("links".into(), Value::Obj(links)));
             out.push(("slots".into(), Value::Obj(slots)));
+            // Its pending timers and, for a ride under way, when its trip ends (#8184): the world's own next changes of
+            // its fields, so a refusal says when waiting is the way out. A timer is named by its form as the world pins
+            // it (`ns:form`); R2 reads the entry's own name.
+            let timers: Vec<Value> = self
+                .tree
+                .timers_on(id)
+                .map(|(t, s)| {
+                    Value::object([
+                        ("id", Value::Str(key(t))),
+                        (
+                            "form",
+                            Value::s(
+                                s.name
+                                    .as_str()
+                                    .rsplit_once(':')
+                                    .map_or(s.name.as_str(), |(_, f)| f),
+                            ),
+                        ),
+                        ("due_us", Value::Int(i128::from(s.due))),
+                    ])
+                })
+                .collect();
+            if !timers.is_empty() {
+                out.push(("timers".into(), Value::Arr(timers)));
+            }
+            if let Some(at) = self.bodies.and_then(|b| b.slots.trip_ends_at(id, self.now)) {
+                out.push(("trip_ends_us".into(), Value::Int(i128::from(at))));
+            }
         }
         Some(out)
     }
@@ -553,6 +581,15 @@ pub fn check(
         detail.push(' ');
         detail.push_str(&d.to_json());
     }
+    // A form the world starts is asked by nobody, so its refusal (`souls:timer-refused`) tells no one to wait.
+    if f.get("who").and_then(Value::str) != Some("world")
+        && let Some(w) = verdict
+            .get("detail")
+            .and_then(|d| d.get("changes"))
+            .and_then(|c| changes_said(verdict.get("detail")?.get("field")?.str()?, c))
+    {
+        detail.push_str(&w);
+    }
     // A body a seat holds is in the posture the hold keeps it in (its `posture`, stated above, #7274). A need of the
     // body's own posture that this one does not meet is the hold's to answer, as the hold refuses the legs of a move
     // not made from a seat (#4143): `resource-held`, naming what holds it and what frees it (#7192), not the posture.
@@ -583,6 +620,59 @@ pub fn check(
         });
     }
     Err(Refusal { name, detail })
+}
+
+/// When the world itself next changes a refused need's field (R2's `changes`, #8184), as words: what it becomes, in
+/// how many seconds and by what (the trip under way ending, or a form the world starts), then the wait as the next
+/// step when that, or a later change on the way, meets the need; or, when a form the world starts will be refused on
+/// the way (`stops`), what that form lacks. None when `changes` says neither.
+fn changes_said(field: &str, changes: &Value) -> Option<String> {
+    let whole = |v: &Value, k: &str| match v.get(k) {
+        Some(Value::Int(n)) => Some(*n),
+        _ => None,
+    };
+    let plain = |v: &Value| v.str().map_or_else(|| v.to_json(), str::to_owned);
+    let spaced = |f: &str| f.replace('_', " ");
+    let mut out = String::new();
+    if let (Some(in_s), Some(to)) = (whole(changes, "in_s"), changes.get("to")) {
+        let by = match changes.get("form").and_then(Value::str) {
+            Some(form) => format!("by the world's {form}"),
+            None => "when its trip ends".to_owned(),
+        };
+        out = format!(
+            "; its {} becomes {} in {in_s} s, {by}",
+            spaced(field),
+            plain(to)
+        );
+        match whole(changes, "met_in_s") {
+            Some(met) if met > in_s => out.push_str(&format!(
+                ", and as needed in {met} s; next: wait {met} s, then ask again"
+            )),
+            Some(_) => out.push_str(&format!("; next: wait {in_s} s, then ask again")),
+            None => out.push_str(", which is not as needed"),
+        }
+    }
+    if let Some(stops) = changes.get("stops") {
+        let wanted: Vec<String> = stops
+            .get("wanted")
+            .and_then(Value::obj)
+            .unwrap_or(&[])
+            .iter()
+            .map(|(k, v)| match k.as_str() {
+                "is" => plain(v),
+                k => format!("{} {}", spaced(k), plain(v)),
+            })
+            .collect();
+        out.push_str(&format!(
+            "; the world's {} in {} s will be refused: its {} will be {} then, and must be {}",
+            stops.get("form").and_then(Value::str)?,
+            whole(stops, "in_s")?,
+            spaced(stops.get("field").and_then(Value::str)?),
+            plain(stops.get("found")?),
+            wanted.join(" and ")
+        ));
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// Whether bound steps do their hand step where the body stands: a [`Step::Hand`] with no walk, move or seat before
@@ -653,5 +743,38 @@ mod tests {
         );
         let none = replica::rules::json::parse("{}").unwrap();
         assert_eq!(link_kind(&none, "own:stand@2"), "own:stand");
+    }
+
+    /// #8184: a change the world makes in time reads as what the field becomes, when and by what, and the wait as the
+    /// next step only when waiting brings what the need asks.
+    #[test]
+    fn a_change_in_time_is_said_with_the_wait_when_it_meets_the_need() {
+        let said = |c: &str| changes_said("under_way", &replica::rules::json::parse(c).unwrap());
+        assert_eq!(
+            said(r#"{"trip_end":true,"to":false,"in_s":5,"met_in_s":5}"#).unwrap(),
+            "; its under way becomes false in 5 s, when its trip ends; next: wait 5 s, then ask again"
+        );
+        assert_eq!(
+            said(r#"{"form":"leaf","to":"leafy","in_s":3600,"met_in_s":176400}"#).unwrap(),
+            "; its under way becomes leafy in 3600 s, by the world's leaf, and as needed in 176400 s; next: wait 176400 s, then ask again"
+        );
+        assert_eq!(
+            said(r#"{"form":"sprout","to":"sprout","in_s":60}"#).unwrap(),
+            "; its under way becomes sprout in 60 s, by the world's sprout, which is not as needed"
+        );
+        assert_eq!(
+            said(r#"{"stops":{"form":"sprout","in_s":86400,"field":"water","found":0,"wanted":{"at_least":1360000}}}"#).unwrap(),
+            "; the world's sprout in 86400 s will be refused: its water will be 0 then, and must be at least 1360000"
+        );
+        let both = said(
+            r#"{"form":"sprout","to":"sprout","in_s":60,"stops":{"form":"leaf","in_s":90,"field":"lid_up","found":false,"wanted":{"is":true}}}"#,
+        )
+        .unwrap();
+        assert!(!both.contains("next:"), "no wait that never helps: {both}");
+        assert!(
+            both.ends_with("its lid up will be false then, and must be true"),
+            "{both}"
+        );
+        assert_eq!(said(r#"{"form":"sprout","to":"sprout"}"#), None);
     }
 }

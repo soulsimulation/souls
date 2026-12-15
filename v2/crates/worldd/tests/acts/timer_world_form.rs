@@ -242,6 +242,36 @@ fn i3991_a_timer_whose_needs_no_longer_hold_is_refused_by_name_at_its_due_time()
     run.stop();
 }
 
+/// #8184: the bell's echo comes due while it still rings, so the world refuses its own form, and its fade a second later
+/// would meet the echo's need. Nobody asked for the echo, so the refusal written on the bell tells no one to wait.
+#[test]
+// A real world on the real clock: an answer's time is real time.
+#[allow(clippy::disallowed_methods)]
+fn i8184_a_refusal_of_the_worlds_own_form_tells_no_one_to_wait() {
+    let (run, mut a, _) = serve("i8184-echo");
+    let rung = a.act("test:ring_twice", Some(rack()), BTreeMap::new());
+    assert!(!rung.expect("the ring lands").is_empty(), "one receipt");
+    let t0 = std::time::Instant::now();
+    let mut refused = Vec::new();
+    while refused.is_empty() && t0.elapsed() < Duration::from_secs(6) {
+        std::thread::sleep(Duration::from_millis(100));
+        refused = rack_events(&run, worldd::acts::TIMER_REFUSED);
+    }
+    println!("#8184 the echo refused: {refused:?}");
+    let (_, fields) = refused.first().expect("the refusal is written");
+    assert_eq!(fields.get(&3).map(String::as_str), Some("echo"));
+    let said = fields.get(&4).expect("why");
+    assert!(
+        said.contains(r#""changes":{"form":"fade""#),
+        "the fade would meet it: {said}"
+    );
+    assert!(
+        !said.contains("next:") && !said.contains("becomes"),
+        "no words for nobody: {said}"
+    );
+    run.stop();
+}
+
 /// #3991 (3): a world goes away with its form's timer pending (asleep, its alarm at the timer's due time) and is
 /// started again from its log, with no bodies, after the due time has passed. It catches up exactly: the timer fires
 /// at its own due time, not at the wake, and then nothing is due, so the world may sleep again. Before, a world with

@@ -2043,6 +2043,77 @@ fn n14_a_trip_ends_at_the_next_stop_and_a_board_waits_for_the_cabin() {
     assert!(w.slots.boardable_seat(w.chair, 26_000_000).is_ok());
 }
 
+/// #8184: what a refusal says of a trip's end is when the world then ends it. One cabin: between its stops, just
+/// arrived, and standing before the next trip. Then a second seat out of step, which comes to a stop and leaves it
+/// before the first arrives: at every tick of two minutes, the time said is the tick the trip next ends at.
+#[test]
+fn n14_trip_ends_at_says_when_the_world_then_ends_the_trip() {
+    use replica::encode::Value;
+    const TICK: i64 = 50_000;
+    let mut w = world(chair());
+    cabin(&mut w);
+    assert_eq!(w.slots.trip_ends_at(w.chair, 0), None, "no trip to end");
+    w.slots.trip_ends(w.chair, vec![(28, Value::Uint(0))]);
+    assert!(w.slots.trip_ended(0).is_empty());
+    // It stands 10 s, crosses in 3 s and stands 10 s at the far stop.
+    assert_eq!(w.slots.trip_ends_at(w.chair, 1_000_000), Some(13_000_000));
+    assert!(w.slots.trip_ended(11_000_000).is_empty());
+    assert_eq!(
+        w.slots.trip_ends_at(w.chair, 11_000_000),
+        Some(13_000_000),
+        "between stops"
+    );
+    assert_eq!(
+        w.slots.trip_ends_at(w.chair, 13_020_000),
+        Some(13_020_000),
+        "just arrived, its end not yet told"
+    );
+    assert_eq!(w.slots.trip_ended(13_050_000).len(), 1);
+    assert_eq!(
+        w.slots.trip_ends_at(w.chair, 13_050_000),
+        Some(26_000_000),
+        "ended: the next trip's end, back at its own stop"
+    );
+
+    let mut w = world(chair());
+    cabin(&mut w);
+    let at = w.slots.place(w.chair).expect("the chair").clone();
+    let (_, _, course) = w.slots.slot_courses().next().expect("its run");
+    let mut quick = course.clone();
+    quick.stations.iter_mut().for_each(|s| s.dwell = 1_000_000);
+    w.slots
+        .run(
+            w.chair,
+            at.place.slot + 1,
+            &quick,
+            vec![(0, at.clone()), (1, at)],
+            &std::collections::BTreeSet::from([0]),
+        )
+        .expect("a second run");
+    w.slots.trip_ends(w.chair, vec![(28, Value::Uint(0))]);
+    let (mut said, mut ended) = (Vec::new(), Vec::new());
+    for now in (0..120_000_000).step_by(usize::try_from(TICK).unwrap()) {
+        if !w.slots.trip_ended(now).is_empty() {
+            ended.push(now);
+        }
+        said.push((now, w.slots.trip_ends_at(w.chair, now).expect("a time")));
+    }
+    assert!(ended.len() > 5, "{ended:?}");
+    assert!(
+        said.contains(&(10_500_000, 16_000_000)),
+        "past 13 s, when only one stands"
+    );
+    for (now, at) in said {
+        let Some(next) = ended.iter().find(|e| **e > now) else {
+            continue;
+        };
+        assert!(
+            (*next - at) >= 0 && next - at < TICK,
+            "at {now}: said {at}, ended {next}"
+        );
+    }
+}
+
 /// N14 review: a big wheel's gondolas share one stand point, so the free-slot choice was always gondola 1, aloft 14
 /// steps of 16. A request naming no slot takes a gondola that waits at the platform now, whichever it is.
 #[test]

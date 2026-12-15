@@ -156,6 +156,14 @@ test('#8123: a refusal is by a stated rule only when it names a way; today\'s `t
   assert.equal(refused('not_holding_kind', 'a watering can in hand (eden:watering_can)', { act: 'walk:a-1' }).why, 'hand-try-elsewhere');
   // the name of what is missing, alone, is no reason
   assert.equal(refused('thing.none-selected', 'bowl', { act: 'take:a-1' }).why, 'no-usable-reason');
+  // a state the world brings in time (a ride's trip ends), with when: a rule; one it changes but never to the state wanted, not
+  assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'under_way', found: 1, wanted: { is: false }, changes: { trip_end: true, to: false, in_s: 143, met_in_s: 143 } }, fix: null }] }).result, 'refused');
+  assert.equal(refused('field_differs', 'need 0 (state) {"field":"apples","found":0,"wanted":{"at_least":1},"changes":{"form":"restock","to":12,"in_s":250,"met_in_s":250}}', { act: 'take_apple:a-1' }).result, 'refused');
+  assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'stage', found: 'seed', wanted: { is: 'bare' }, changes: { form: 'sprout', to: 'sprout', in_s: 60 } }, fix: null }] }).why, 'state-no-way');
+  // a planter sown dry: the world names the water `sprout` will lack and what it must be, its rule (#8184)
+  const dry = { form: 'sprout', in_s: 86400, field: 'water', found: 0, wanted: { at_least: 1360000 } };
+  assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'stage', found: 'seed', wanted: { is: 'fruiting' }, changes: { stops: dry } }, fix: null }] }).result, 'refused');
+  assert.equal(refused('field_differs', `need 0 (state) {"field":"stage","found":"seed","wanted":{"is":"fruiting"},"changes":{"stops":${JSON.stringify(dry)}}}; the world's sprout in 86400 s will be refused: its water will be 0 then, and must be at least 1360000`).result, 'refused');
   // a state with no form that sets it; with one (fix), a rule
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'music', found: 'happy', wanted: { is: 'silent' } }, fix: null }] }).why, 'state-no-way');
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'on', found: 0, wanted: { is: true } }, fix: { form: 'switch_on' } }] }).result, 'refused');

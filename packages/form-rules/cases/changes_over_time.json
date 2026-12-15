@@ -1,0 +1,1499 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "#8184: a refused state need says when the world itself next changes the field and when that meets it, from the node's pending timers of forms the world starts (and the timers those set) and the end of a ride's trip under way. A form whose needs on the thing's fields fail when it comes due changes nothing, and is named in `stops` when it was its turn. The tries of the 13 Dec sweep (#8123), a kettle the issue does not name, and the cases it must not reach.",
+ "cases": [
+  {
+   "name": "carousel_board_while_under_way_says_when_its_trip_ends",
+   "act": {
+    "this": "t1",
+    "form": "board",
+    "args": {
+     "seat": "horse_1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:carousel",
+      "fields": {
+       "under_way": 1
+      },
+      "trip_ends_us": 1142500000
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "under_way",
+     "found": 1,
+     "wanted": {
+      "is": false
+     },
+     "changes": {
+      "trip_end": true,
+      "to": false,
+      "in_s": 143,
+      "met_in_s": 143
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "locomotive_put_out_fire_while_under_way_says_when_its_trip_ends",
+   "act": {
+    "this": "t1",
+    "form": "put_out_fire"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:locomotive",
+      "fields": {
+       "fire": true,
+       "under_way": 1
+      },
+      "trip_ends_us": 1040000000
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "under_way",
+     "found": 1,
+     "wanted": {
+      "is": false
+     },
+     "changes": {
+      "trip_end": true,
+      "to": false,
+      "in_s": 40,
+      "met_in_s": 40
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "planter_pick_while_it_sprouts_in_dry_soil_names_the_water_it_will_lack",
+   "act": {
+    "this": "t1",
+    "form": "pick",
+    "args": {
+     "basket": "k1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "sprout"
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "leaf",
+        "due_us": 4600000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "sprout",
+     "wanted": {
+      "is": "fruiting"
+     },
+     "changes": {
+      "stops": {
+       "form": "leaf",
+       "in_s": 3600,
+       "field": "water",
+       "found": 331000,
+       "wanted": {
+        "at_least": 1360000
+       }
+      }
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "planter_pick_sown_dry_names_the_water_it_will_lack_and_no_wait",
+   "act": {
+    "this": "t1",
+    "form": "pick",
+    "args": {
+     "basket": "k1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "seed",
+       "ripening": {
+        "value": 0,
+        "per_s": 1,
+        "set_us": 1000000000
+       }
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "sprout",
+        "due_us": 87400000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "seed",
+     "wanted": {
+      "is": "fruiting"
+     },
+     "changes": {
+      "stops": {
+       "form": "sprout",
+       "in_s": 86400,
+       "field": "water",
+       "found": 0,
+       "wanted": {
+        "at_least": 1360000
+       }
+      }
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "planter_pick_sown_and_watered_once_grows_twice_then_dries_and_no_wait",
+   "act": {
+    "this": "t1",
+    "form": "pick",
+    "args": {
+     "basket": "k1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "seed",
+       "ripening": {
+        "value": 0,
+        "per_s": 1,
+        "set_us": 1000000000
+       },
+       "water": {
+        "value": 4000000,
+        "per_s": -15,
+        "set_us": 1000000000
+       }
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "sprout",
+        "due_us": 87400000000
+       },
+       {
+        "id": "tm2",
+        "form": "leaf",
+        "due_us": 87400000000
+       },
+       {
+        "id": "tm3",
+        "form": "flower",
+        "due_us": 87400000000
+       },
+       {
+        "id": "tm4",
+        "form": "fruit",
+        "due_us": 87400000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "seed",
+     "wanted": {
+      "is": "fruiting"
+     },
+     "changes": {
+      "form": "sprout",
+      "to": "sprout",
+      "in_s": 86400,
+      "stops": {
+       "form": "flower",
+       "in_s": 259200,
+       "field": "water",
+       "found": 112000,
+       "wanted": {
+        "at_least": 1360000
+       }
+      }
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "planter_pick_leafy_and_just_watered_says_when_it_fruits",
+   "act": {
+    "this": "t1",
+    "form": "pick",
+    "args": {
+     "basket": "k1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "leafy",
+       "ripening": {
+        "value": 0,
+        "per_s": 1,
+        "set_us": 1000000000
+       },
+       "water": {
+        "value": 4000000,
+        "per_s": -15,
+        "set_us": 1000000000
+       }
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "flower",
+        "due_us": 87400000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "leafy",
+     "wanted": {
+      "is": "fruiting"
+     },
+     "changes": {
+      "form": "flower",
+      "to": "flowering",
+      "in_s": 86400,
+      "met_in_s": 172800
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "planter_pick_flowering_but_not_ripe_when_its_timer_comes_names_the_ripening",
+   "act": {
+    "this": "t1",
+    "form": "pick",
+    "args": {
+     "basket": "k1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "flowering",
+       "ripening": {
+        "value": 0,
+        "per_s": 1,
+        "set_us": 1000000000
+       },
+       "water": {
+        "value": 4000000,
+        "per_s": -15,
+        "set_us": 1000000000
+       }
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "fruit",
+        "due_us": 4600000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "flowering",
+     "wanted": {
+      "is": "fruiting"
+     },
+     "changes": {
+      "stops": {
+       "form": "fruit",
+       "in_s": 3600,
+       "field": "ripening",
+       "found": 3600,
+       "wanted": {
+        "at_least": 86400
+       }
+      }
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "shop_counter_take_apple_with_none_says_when_it_restocks",
+   "act": {
+    "this": "t1",
+    "form": "take_apple"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shop_counter",
+      "fields": {
+       "apples": 0
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "restock",
+        "due_us": 1249000001
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "apples",
+     "found": 0,
+     "wanted": {
+      "at_least": 1
+     },
+     "changes": {
+      "form": "restock",
+      "to": 12,
+      "in_s": 250,
+      "met_in_s": 250
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "potted_plant_sow_while_it_grows_says_it_changes_but_never_to_bare",
+   "act": {
+    "this": "t1",
+    "form": "sow"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "seed",
+       "ripening": {
+        "value": 86340,
+        "per_s": 1,
+        "set_us": 1000000000
+       }
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "sprout",
+        "due_us": 1060000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "seed",
+     "wanted": {
+      "is": "bare"
+     },
+     "changes": {
+      "form": "sprout",
+      "to": "sprout",
+      "in_s": 60
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "potted_plant_sow_while_it_dries_never_names_the_water_that_would_not_bring_bare_soil",
+   "act": {
+    "this": "t1",
+    "form": "sow"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "seed",
+       "ripening": {
+        "value": 86340,
+        "per_s": 1,
+        "set_us": 1000000000
+       },
+       "water": {
+        "value": 0,
+        "per_s": 0,
+        "set_us": 1000000000
+       }
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "sprout",
+        "due_us": 1060000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "seed",
+     "wanted": {
+      "is": "bare"
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "kettle_switch_on_while_heating_says_when_it_boils",
+   "act": {
+    "this": "t1",
+    "form": "switch_on"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:kettle",
+      "fields": {
+       "heating": 1,
+       "water": 1000,
+       "heat": {
+        "value": 55000,
+        "per_s": 500,
+        "set_us": 1000000000
+       }
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "boiled",
+        "due_us": 1090000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "heating",
+     "found": 1,
+     "wanted": {
+      "is": false
+     },
+     "changes": {
+      "form": "boiled",
+      "to": false,
+      "in_s": 90,
+      "met_in_s": 90
+     }
+    }
+   }
+  },
+  {
+   "name": "carousel_board_under_way_with_no_trip_end_known_says_nothing_of_when",
+   "act": {
+    "this": "t1",
+    "form": "board",
+    "args": {
+     "seat": "horse_1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:carousel",
+      "fields": {
+       "under_way": 1
+      }
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "under_way",
+     "found": 1,
+     "wanted": {
+      "is": false
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "shop_counter_take_apple_with_none_and_no_restock_pending_says_nothing_of_when",
+   "act": {
+    "this": "t1",
+    "form": "take_apple"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shop_counter",
+      "fields": {
+       "apples": 0
+      }
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "apples",
+     "found": 0,
+     "wanted": {
+      "at_least": 1
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "planter_pick_while_bare_with_a_leaf_timer_pending_says_nothing_of_when",
+   "act": {
+    "this": "t1",
+    "form": "pick",
+    "args": {
+     "basket": "k1"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "bare"
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "leaf",
+        "due_us": 1060000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "bare",
+     "wanted": {
+      "is": "fruiting"
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "shop_counter_take_apple_with_a_pending_timer_of_an_act_says_nothing_of_when",
+   "act": {
+    "this": "t1",
+    "form": "take_apple"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shop_counter",
+      "fields": {
+       "apples": 0
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "take_apple",
+        "due_us": 1060000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "apples",
+     "found": 0,
+     "wanted": {
+      "at_least": 1
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "music_box_two_timers_due_at_once_fire_in_the_order_the_thing_holds_them",
+   "act": {
+    "this": "t1",
+    "form": "dust"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "test:music_box",
+      "fields": {},
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "b_unlatch",
+        "due_us": 1060000000
+       },
+       {
+        "id": "tm2",
+        "form": "a_open",
+        "due_us": 1060000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "lid",
+     "found": "shut",
+     "wanted": {
+      "is": "open"
+     },
+     "changes": {
+      "form": "b_unlatch",
+      "to": "ajar",
+      "in_s": 60,
+      "met_in_s": 60
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "music_box_the_same_two_the_other_way_round_never_open_it",
+   "act": {
+    "this": "t1",
+    "form": "dust"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "test:music_box",
+      "fields": {},
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "a_open",
+        "due_us": 1060000000
+       },
+       {
+        "id": "tm2",
+        "form": "b_unlatch",
+        "due_us": 1060000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "lid",
+     "found": "shut",
+     "wanted": {
+      "is": "open"
+     },
+     "changes": {
+      "form": "b_unlatch",
+      "to": "ajar",
+      "in_s": 60
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "music_box_a_form_that_waits_on_a_field_only_the_owner_sees_says_nothing_of_when",
+   "act": {
+    "this": "t1",
+    "form": "dust"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "test:music_box",
+      "fields": {
+       "spring": 5
+      },
+      "timers": [
+       {
+        "id": "tm1",
+        "form": "c_spring",
+        "due_us": 1060000000
+       }
+      ]
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "lid",
+     "found": "shut",
+     "wanted": {
+      "is": "open"
+     }
+    },
+    "fix": null
+   }
+  },
+  {
+   "name": "music_box_hum_while_it_turns_promises_nothing_its_trips_end_does_not_set_back",
+   "act": {
+    "this": "t1",
+    "form": "hum"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 1000000000,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "test:music_box",
+      "fields": {
+       "turning": 1,
+       "tune": "waltz"
+      },
+      "trip_ends_us": 1060000000
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "tune",
+     "found": "waltz",
+     "wanted": {
+      "is": "none"
+     }
+    },
+    "fix": null
+   }
+  }
+ ]
+}
