@@ -18,8 +18,9 @@
 //   `stream`       its public stream (health `stream.state`, R12) is `stopped`, or still `recovering` more than
 //                  STREAM_RECOVERING_MS after the world's last start in the restart record (#8431). Since #8424 a world
 //                  listens before its stream's first flush, so a stream that fails then or never serves leaves a world
-//                  that answers and that no viewer can see. `recovering` is set only at a start, `degraded` (a
-//                  recovery the store refuses, tried again) is not judged here.
+//                  that answers and that no viewer can see. `recovering` is set only at a start. `degraded` (a
+//                  recovery the store refuses, tried again) has no start time in the health file, so the watcher
+//                  times it from when it first saw it (watch.mjs, DEGRADED_MS); the row carries `stream` for that.
 // A world the supervisor holds (`held`: the launcher refused it for good, #7783, or it was killed for memory three times
 // within 30 minutes, #8105, so it is not restarted) is in trouble too, `held`, with the launcher's reason, until an
 // operator starts it again, whatever the alarm record says of it.
@@ -327,6 +328,8 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
       oom_kill: field(join(cgroup, `worldd@${world}.service`, 'memory.events'), 'oom_kill'), ...restarts(root, world, t),
       unit: unitFacts(cgroup, `worldd@${world}`), gateway: unitFacts(cgroup, GATEWAY(world)),
       held_bytes: Number.isFinite(mem?.held_bytes) ? mem.held_bytes : null, in_use_bytes: Number.isFinite(mem?.in_use_bytes) ? mem.in_use_bytes : null,
+      // #8431: the public stream's state, for the watcher, which times how long it stays `degraded`.
+      stream: live?.stream?.state ? { state: live.stream.state, fault: live.stream.fault ?? null, tries: live.stream.tries ?? null } : null,
       ticks: Number.isFinite(live?.ticks?.count) ? { count: live.ticks.count, over_budget: Number.isFinite(live.over_budget) ? live.over_budget : null } : null,
       cost_usd_day: cost.usd?.[world] ?? null };
     // #7783: a world the launcher refused for good is not restarted; it is listed with the reason until an operator acts.
