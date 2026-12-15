@@ -55,6 +55,12 @@ const { godState, watchInbox } = await import('./god-store.ts');
 const { CHECKING_MOST_MS } = await import('./god-agent-state.ts');
 const { OwnerGod } = await import('./GodModal.tsx');
 const { AGENT_NOW_MS } = await import('../v2-engine/creator-socket.ts');
+const { BoxSocket } = await import('../v2-engine/owner-mailbox.ts');
+/** Each box made: its socket starts while the view token is asked (`BoxSocket.early`), and whether it has made its
+ *  WebSocket when a refusal stops it depends on how soon `cborg` loads (CI's Node 22: before; Node 26: after), so the
+ *  tests count boxes here, never sockets made. */
+const early = mock.method(BoxSocket, 'early');
+const boxes = () => early.mock.callCount();
 
 const settle = () => act(async () => { for (let i = 0; i < 12; i++) await new Promise((ok) => setImmediate(ok)); });
 /** `ms` pass, a quarter second at a time, what they start settled each time. */
@@ -64,7 +70,7 @@ const said = () => { const i = godState().inbox; return i && [i.connected, i.unk
 /** A returning owner's page: `exchange` and `view` answer the gateway's exchange and the directory's view token. */
 async function owner(account: string, exchange: () => Response, view: () => Response | Promise<Response>) {
   const asked = { exchange: 0, view: 0 }, saved = globalThis.fetch;
-  Ws.made = [];
+  Ws.made = []; early.mock.resetCalls();
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
   globalThis.fetch = async (input) => {
     const path = new URL(String(input)).pathname;
@@ -102,11 +108,13 @@ test('#8060: a box made again after a failure is the one watched: its word reach
   try {
     await settle();
     assert.deepEqual(said(), [false, false, true]);
-    assert.equal(o.asked.view, 1); assert.equal(Ws.made.length, 0, 'refused before its socket began');
+    assert.equal(o.asked.view, 1); assert.equal(boxes(), 1);
+    assert.ok(Ws.made.every((w) => w.readyState === 3), 'the refused box\'s socket, if it began, is closed');
     up = true;
     await pass(13_000);   // the wait, and the closed panel's next poll
-    assert.equal(o.asked.view, 2, 'the box was made again');
-    const ws = Ws.made[0]!;
+    assert.equal(o.asked.view, 2); assert.equal(boxes(), 2, 'the box was made again');
+    const ws = Ws.made.at(-1)!;
+    assert.equal(ws.readyState, 0, 'the new box\'s own socket');
     ws.opens(); await settle(); ws.signsIn(); await settle();
     assert.deepEqual(said(), [false, false, true], 'the gateway has not said yet');
     ws.says(true); await settle();
@@ -119,15 +127,15 @@ test('#8060: a gateway that answers 503 is not asked again at each read: a faile
   try {
     const read = async () => { const r = o.creator.inbox().then(() => 'told', () => 'failed'); await settle(); return r; };
     for (let i = 0; i < 5; i++) assert.equal(await read(), 'failed');
-    assert.equal(Ws.made.length, 1, 'five reads, one socket');
+    assert.equal(boxes(), 1, 'five reads, one box');
     const first = o.asked.exchange;
     assert.ok(first <= 2, `five reads, ${first} exchanges`);
     await pass(1000); await read();
-    assert.equal(Ws.made.length, 2, 'made again after a second');
+    assert.equal(boxes(), 2, 'made again after a second');
     await pass(1000); await read();
-    assert.equal(Ws.made.length, 2, 'the next wait is two');
+    assert.equal(boxes(), 2, 'the next wait is two');
     await pass(1000); await read();
-    assert.equal(Ws.made.length, 3);
+    assert.equal(boxes(), 3);
     assert.ok(o.asked.exchange <= 3 * first);
   } finally { o.done(); }
 });
