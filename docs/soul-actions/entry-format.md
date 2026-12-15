@@ -1199,6 +1199,7 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `no-labels` | a mood word in the card | no |
 | `refs` | a kind that is not loaded, or kinds in a circle | no |
 | `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), so the page refuses the whole shape and the thing is not drawn | no |
+| `reach` | a place of a slot a form puts a thing at or takes one from that no stand point, slot `stand` or seat of the kind brings within 950 mm of the shoulder (700 to 1450 mm above the feet, the standard 1.75 m build), or that is above the standing reach; or put or take forms in a kind that names no stand point or seat. It is the world's own rule (`v2/crates/sim/src/slots/hand_places.rs`, `place-out-of-reach` at run time), mirrored in `tools/entry/reach.mjs` | no |
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,
