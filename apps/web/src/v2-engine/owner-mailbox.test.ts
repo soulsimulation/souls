@@ -351,6 +351,51 @@ test('#8060: an early box socket connects and says hello before its view token c
   } finally { Object.assign(globalThis, { WebSocket: was }); }
 });
 
+test('#8060: the gateway\'s word that comes before the box is attached reaches it when it is', async () => {
+  const was = globalThis.WebSocket;
+  Object.assign(globalThis, { WebSocket: FakeWs }); FakeWs.made = [];
+  try {
+    let give!: (g: { token: string; expires: number }) => void;
+    const asked = new Promise<{ token: string; expires: number }>((ok) => { give = ok; });
+    const s = BoxSocket.early('ws://gw/v2/ws', asked, () => asked);
+    await settle();
+    const ws = FakeWs.made[0];
+    ws.opened(); ws.said(new Map([[1, 2]]));
+    give({ token: 'view-1', expires: Date.now() / 1000 + 120 });
+    await settle();
+    ws.said(new Map([[4, 'view.started']]));
+    // the gateway says it once, on sign-in: here before the page's creator exchange has let the box attach
+    const word = JSON.stringify({ agent: { grant: GRANT, connected: false, listening: false } });
+    ws.onmessage?.({ data: word });
+    const box = new V2OwnerMailbox(async (self) => { self.attach(new OwnerBox(), s, GRANT); });
+    const inbox = await box.read();
+    assert.equal((inbox.link as { state?: string } | undefined)?.state, 'disconnected', 'the box knows the agent is not connected: the panel stops checking');
+    s.stop();
+  } finally { Object.assign(globalThis, { WebSocket: was }); }
+});
+
+test('#8060: an owner of many Souls: the creator\'s agent\'s word, said after more than 64 others\', is kept, the latest for each grant', async () => {
+  const was = globalThis.WebSocket;
+  Object.assign(globalThis, { WebSocket: FakeWs }); FakeWs.made = [];
+  try {
+    const g = { token: 'view-1', expires: Date.now() / 1000 + 120 };
+    const s = BoxSocket.early('ws://gw/v2/ws', Promise.resolve(g), async () => g);
+    await settle();
+    const ws = FakeWs.made[0];
+    const say = (grant: string, connected: boolean) => ws.onmessage?.({ data: JSON.stringify({ agent: { grant, connected, listening: false } }) });
+    for (let i = 0; i < 200; i++) ws.onmessage?.({ data: JSON.stringify({ mail: { id: `m_${i}`, state: 'read' } }) });
+    for (let i = 0; i < 200; i++) say(`soul-${'ab'.repeat(16)}-${i}`, true);
+    say(GRANT, true); say(GRANT, false);
+    const got: string[] = [];
+    s.onText = (t) => got.push(t);
+    const agents = got.map((t) => (JSON.parse(t) as { agent?: { grant: string; connected: boolean } }).agent).filter((a) => a !== undefined);
+    assert.equal(agents.length, 201, 'one word for each grant');
+    assert.deepEqual(agents.filter((a) => a.grant === GRANT).map((a) => a.connected), [false], 'the latest');
+    assert.equal(got.length - agents.length, 64, 'other frames are still bounded');
+    s.stop();
+  } finally { Object.assign(globalThis, { WebSocket: was }); }
+});
+
 test('#8060: an early box socket whose view token is refused closes, and does not come back', async () => {
   const was = globalThis.WebSocket;
   Object.assign(globalThis, { WebSocket: FakeWs }); FakeWs.made = [];

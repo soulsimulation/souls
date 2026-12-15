@@ -21,9 +21,12 @@ export const inboxKnows = (inbox: { unknown?: true } | null): boolean => !!inbox
 /** What God Mode shows in place of the command box (null: the agent is paired and connected, so the box itself). With
  *  `grant` (a world the new engine runs) or a paired agent, it is 'checking' until the inbox has said (#7517: after a
  *  reload it said "Not connected" and gave the line again while the agent was connected). */
-export type GatewayState = 'checking' | 'not-paired' | 'connecting' | 'not-connected';
-export function gatewayState(paired: boolean, inbox: { connected: boolean; unknown?: true } | null, grant: string | null): GatewayState | null {
+export type GatewayState = 'checking' | 'no-answer' | 'not-paired' | 'connecting' | 'not-connected';
+/** #8060: the longest the panel says only that it is checking. After it the state is 'no-answer': it says the world has
+ *  not said, and gives the line, so nobody waits without end. The world's word, when it comes, still decides. */
+export const CHECKING_MOST_MS = 5000;
+export function gatewayState(paired: boolean, inbox: { connected: boolean; unknown?: true } | null, grant: string | null, waited = false): GatewayState | null {
   if (paired && inbox?.connected && !inbox.unknown) return null;
-  if ((paired || grant) && !inboxKnows(inbox)) return 'checking';
+  if ((paired || grant) && !inboxKnows(inbox)) return waited ? 'no-answer' : 'checking';
   return grant ? 'not-connected' : !paired ? 'not-paired' : 'connecting';
 }

@@ -11,7 +11,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use gatewayd::creator::{self, Exchange};
 use gatewayd::receipts::Receipts;
-use gatewayd::token::{Grant, Tokens};
+use gatewayd::token::{Grant, Token, Tokens};
 use gatewayd::{Gateway, Log, resume, socket};
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode};
@@ -107,6 +107,11 @@ async fn next(ws: &mut Ws) -> Value {
 
 /// Signs in with `token` over the socket, as a browser does (by message after the first frame): the outcome's name.
 async fn sign_in(url: &str, token: &str) -> String {
+    signed_in(url, token).await.1
+}
+
+/// [`sign_in`], with the socket, kept open while held.
+async fn signed_in(url: &str, token: &str) -> (Ws, String) {
     let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
     let hello = Hello {
         protocol: PROTOCOL,
@@ -126,7 +131,7 @@ async fn sign_in(url: &str, token: &str) -> String {
         panic!("an outcome")
     };
     match o.get(&4) {
-        Some(Value::Text(n)) => n.as_str().to_owned(),
+        Some(Value::Text(n)) => (ws, n.as_str().to_owned()),
         other => panic!("an outcome's name, not {other:?}"),
     }
 }
@@ -164,7 +169,28 @@ async fn w5_a4_only_the_worlds_creator_gets_a_token_and_its_socket_signs_in() {
         assert_eq!(stored.len(), 1);
         assert_eq!(stored[0].0, grant);
     }
+    // #8060: the answer says whether the creator's agent is connected, as its box's socket is told: not yet here, and
+    // once a socket is signed in for the grant, yes.
+    let said = |c: bool| {
+        format!(
+            ",{}",
+            gatewayd::mailbox::agent(grant, c, false).trim_start_matches('{')
+        )
+    };
+    assert!(
+        body.ends_with(&said(false)),
+        "{}",
+        body.replace(&token, "<token>")
+    );
     assert_eq!(sign_in(&url, &token).await, resume::STARTED);
+    let (_agent, _) = signed_in(&url, &token).await;
+    let (_, body) = exchange(&base, Some("test:maker")).await;
+    assert!(body.ends_with(&said(true)), "the agent is connected now");
+    gw.tokens.write().unwrap().revoke(
+        &Token::parse(body.split('"').nth(3).unwrap())
+            .unwrap()
+            .hash(),
+    );
 
     // Another signed-in account, a session the directory refuses, and none: refused by name, nothing stored.
     for (session, want, name) in [
