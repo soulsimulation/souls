@@ -83,8 +83,32 @@ function tableRoles(root: THREE.Object3D, look: Look, ctx: MeshCtx) {
       mesh.onBeforeRender = function (...a) { before.apply(this, a); const placed = place(), key = JSON.stringify(placed); if (key !== last) { last = key; placeParts(root, placed); } };
     }
   }
+  // #8444: a row with `over_us` takes that long to go from the state before to this one, counted from when the page has
+  // the world's change (the state the picture of this thing drew last); a new picture comes with each change of state
+  const span_ms = Math.max(0, ...table.map((r) => r.over_us ?? 0)) / 1000, key = JSON.stringify(state), was = lastDrawn.get(ctx.entity.id);
+  if (!was) lastDrawn.set(ctx.entity.id, { key, state });
+  else if (was.key !== key) lastDrawn.set(ctx.entity.id, { key, state, prev: was.state, since: performance.now() });
+  const now = lastDrawn.get(ctx.entity.id)!;
+  if (now.prev && now.since !== undefined && span_ms > 0 && performance.now() - now.since < span_ms) {
+    const prev = now.prev, from = now.since, eased = () => tableLooks({ table, state, prev, t_us: Math.round((performance.now() - from) * 1000), now_us: looksClock() ?? undefined, fields });
+    const moved = new Set(table.map((r) => r.part).filter((x): x is string => typeof x === 'string'));
+    const inPart = (o: THREE.Object3D | null): boolean => !!o && o !== root && (moved.has(o.userData.role as string) || inPart(o.parent));
+    let mesh: THREE.Object3D | undefined; root.traverse((o) => { if ((o as THREE.Mesh).isMesh && !inPart(o)) mesh ??= o; });
+    // the moving parts keep their matrices live while they move (WorldEntityLayer.freeze), as a turning wheel's do
+    root.traverse((o) => { if (moved.has(o.userData.role as string)) o.userData.animates = true; });
+    if (mesh && !root.userData.looksEased) {
+      // placed each frame until the move is over, then once more at its end (the table clamps the time to over_us)
+      root.userData.looksEased = true; const before = mesh.onBeforeRender; let done = false;
+      mesh.onBeforeRender = function (...a) { before.apply(this, a); if (done) return; done = performance.now() - from >= span_ms; placeParts(root, eased()); };
+    }
+    placeParts(root, eased());
+    return;
+  }
   placeParts(root, place());
 }
+/** #8444: each thing's state as its picture last drew it, and when that state reached the page (ms, performance.now()),
+ *  so the next picture eases its moving parts from it over the row's `over_us`. */
+const lastDrawn = new Map<string, { key: string; state: ReturnType<typeof declaredState>; prev?: ReturnType<typeof declaredState>; since?: number }>();
 function placeParts(root: THREE.Object3D, placed: Record<string, Placement>) {
   const tint = new THREE.Color();
   root.traverse((o) => {

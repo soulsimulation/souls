@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FLUTE_FADE, PIANO_FADE, PIANO_STEP, drumHands, pianoHands, pianoLanes, voiceAt, type Accompanist } from './piano-score.ts';
 import {gameContact,type RecordedGame} from './recorded-games.ts';
 import {rowingStroke} from './rowing-motion.ts';
-import {seesawAngle, swingAngle} from './play-motion.ts';
+import {swingAngle} from './play-motion.ts';
 import {storytellingPose} from './storytelling-pose.ts';
 import {WORLD_BEAT} from './clip-library.ts';
 import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
@@ -149,8 +149,8 @@ export type ActivityFrame = {
   look: number;
   /** Head yaw about the world up axis (rad, + toward the body's left): a pointing Soul looking where it points. */
   lookYaw?: number;
-  /** leisure: riding a playground seat (play-motion.ts): the swing's or the see-saw plank's angle now (rad). */
-  ride?: { kind: 'swing' | 'seesaw'; angle: number };
+  /** leisure: riding a playground swing (play-motion.ts): its angle now (rad). */
+  ride?: { kind: 'swing'; angle: number };
   /** Entry 36: hand goals relative to the body root instead of the shoulder: [forward, outward, height above the floor]
    *  (a hand on a fixed thing at a set height: the mic stand's grip), and each arm's blend weight toward its goal (the
    *  arm eases from the base posture to the goal and back) and how far its fingers close. */
@@ -291,15 +291,15 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     case 'garden': { const dig = Math.sin(t * 3.2), k = tri(t * 0.2);
       f.hands = [[0.42, -0.06, -0.62 + 0.02 * k], [0.46 + 0.08 * dig, 0.05, -0.64 + 0.06 * Math.abs(dig)]]; f.lean = 0.62 + 0.06 * dig; f.feetOut = 0.17; f.look = 0.2; return f; }
     // leisure: holding the swing's chains at shoulder height, leaning back as it goes forward; the see-saw's handle in
-    // front, the same rhythm for both ends (world seconds); a picnic is eating sat low on the blanket; lying in a hammock
+    // front; a picnic is eating sat low on the blanket; lying in a hammock
     // with the head propped, or flat on the grass with the hands behind the head, looking up
     // cycling (engine gait 'cycle'): hands on the bars, leaning forward a little; humans.ts puts the feet on the pedals
     case 'cycle': f.hands = [[0.34, 0.06, -0.36], [0.34, 0.06, -0.36]]; f.lean = 0.32; f.look = -0.12; return f;
     case 'tell-story': return Object.assign(f, storytellingPose(t));
     case 'swing': { const angle = swingAngle(t), v = Math.cos((t * 2 * Math.PI) / 2.7);
       f.hands = [[0.02, 0.03, 0.14], [0.02, 0.03, 0.14]]; f.lean = -0.1 * v; f.look = -0.05 - 0.08 * v; f.ride = { kind: 'swing', angle }; return f; }
-    case 'seesaw': { const angle = seesawAngle(seconds);
-      f.hands = [[0.26, -0.1, -0.3], [0.26, -0.1, -0.3]]; f.lean = 0.08; f.look = -0.05; f.ride = { kind: 'seesaw', angle }; return f; }
+    // #8444: the see-saw's own motion is the world's (its plank follows the kind's `low_end`); this pose only holds the handle
+    case 'seesaw': f.hands = [[0.26, -0.1, -0.3], [0.26, -0.1, -0.3]]; f.lean = 0.08; f.look = -0.05; return f;
     case 'picnic': { const k = S(Math.max(0, Math.sin(t * 0.7)));
       f.hands = [[0.3, -0.1, down - 0.04], [0.32 - 0.14 * k, -0.08 - 0.08 * k, down + 0.48 * k]]; f.look = 0.25 * (1 - k); return f; }
     case 'hammock': f.lying = { face: 'back', raise: 0.22 }; f.hands = [[0.28, -0.1, 0.04], [0.3, -0.06, 0.04]]; f.look = 0.1; return f;
