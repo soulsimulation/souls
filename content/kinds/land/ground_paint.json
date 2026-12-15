@@ -2,6 +2,7 @@
   "format": "souls-entry/1",
   "kind": "eden:ground_paint",
   "owner": "place",
+  "ground": {"cover": "ground"},
   "geometry": {
     "bounds_mm": [
       20000,

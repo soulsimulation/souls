@@ -2,6 +2,7 @@
   "format": "souls-entry/1",
   "kind": "eden:wildflowers",
   "owner": "place",
+  "ground": {"cover": "plants", "palettes": ["meadow"]},
   "geometry": {
     "bounds_mm": [
       4000,

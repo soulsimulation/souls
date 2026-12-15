@@ -60,9 +60,7 @@ export function buildPark(b:Builder,t:Terrain,trees:Trees,motion?:DecorationSink
   [-.7,.7].forEach((x,i)=>drawDecoration(b,motion,{kind:'swing-seat',pivot:[14+x,2.3,100],phase:i},d=>{for(const c of [-.22,.22])d.box('metal',x+c,.5,0,.02,1.8,.02,'#999');d.box('timber',x,.44,0,.5,.06,.25,'#e0b04a');}));b.pop();}
  {b.push(20,0,99.5,0);b.box('metal',0,0,0,1.4,1.8,1.4,'#c45a4a');b.box('timber',0,1.8,0,1.6,.1,1.6,'#e0b04a');b.quad('metal',[-.4,1.85,.8],[.4,1.85,.8],[.4,.1,3.6],[-.4,.1,3.6],'#e8c84a');b.box('metal',0,1.9,0,1.6,.8,.06,'#3d5a80');b.cone('roof',0,2.6,0,1.1,.9,4,'#c45a4a');b.pop();}
  {b.push(24,0,105,.3);for(let i=0;i<4;i++)for(let j=0;j<3;j++){b.box('metal',-1.5+i,0,-1+j,.06,2,.06,'#3a7a5a');}for(let y=.6;y<2.1;y+=.7){b.box('metal',0,y,-1,3,.05,.05,'#3a7a5a');b.box('metal',0,y,1,3,.05,.05,'#3a7a5a');}b.pop();}
- {b.push(15,0,106,0);b.box('metal',0,0,0,.3,.51,.3,'#555');
-  // see-saw: plank (top 0.6 m at rest, level) and two handles turn about the pivot with its riders (play-motion.ts)
-  drawDecoration(b,motion,{kind:'seesaw',pivot:[15,.55,106]},d=>{d.box('timber',0,.52,0,3.2,.08,.3,'#e05a3a');for(const x of [-1.05,1.05]){d.box('metal',x,.6,0,.04,.32,.04,'#3d5a80');d.box('metal',x,.9,0,.04,.04,.36,'#3d5a80');}});b.pop();}
+ // the see-saw at (15, 106) is the world's thing (`park-see-saw`, eden:see_saw): its plank tilts with the world's low end (#8444)
  for(const [x,z,yaw] of [[12,111,0],[26,111,0]] as [number,number,number][]){b.push(x,0,z,yaw);bench(b,'#3d5a80');b.pop();}
  // a bicycle dock by the park path, just south of the inhabited rectangle's edge (z 85), where the Regions draw only flat
  // path stubs (#6884): four bicycles; one disappears for each that is out

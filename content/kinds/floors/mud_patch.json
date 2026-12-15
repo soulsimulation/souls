@@ -1,0 +1,9 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:mud_patch",
+  "owner": "place",
+  "ground": {"cover": "ground"},
+  "geometry": {"bounds_mm":[20000,100,20000]},
+  "text": {"card":"A patch of wet mud on the ground.","ground":"ground","mud":"mud"},
+  "card": {"text":"card","category":"ground","synonyms":["mud"]}
+}

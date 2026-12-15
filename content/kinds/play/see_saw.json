@@ -75,7 +75,7 @@
         "field": "low_end",
         "do": "rotate",
         "axis": "x",
-        "at": { "end_1": 9000, "end_2": -9000 },
+        "at": { "end_1": -9000, "end_2": 9000 },
         "over_us": 1000000
       }
     ]

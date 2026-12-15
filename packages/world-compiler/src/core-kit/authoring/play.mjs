@@ -1,6 +1,12 @@
 // Play and rides (L4): swings, slide, see-saw, sandpit, climbing frame, goal, ferris wheel (spins on
 // role `wheel`), carousel (spins on role `wheel`). Origin on the ground, front +z.
+import { readFileSync } from 'node:fs';
 import { box, cap, cbox, cone, cyl, kitDef, limb, seat, sph, stand, tor, withRole } from './dsl.mjs';
+
+// #8444: the see-saw's plank tilts with its kind's `low_end`. The picture's moving part (role `boom`, about the pivot) and
+// the looks table that turns it are the kind entry's own (`content/kinds/play/see_saw.json`), read here so there is one table.
+const SEE_SAW = JSON.parse(readFileSync(new URL('../../../../../content/kinds/play/see_saw.json', import.meta.url), 'utf8'));
+const seeSawState = Object.fromEntries(Object.entries(SEE_SAW.state).map(([k, f]) => [k, { type: f.type, values: f.values, default: f.default }]));
 
 const RED = '#d9534f', BLUE = '#3a8fd9', YEL = '#f1c84b', GRN = '#2e9e5a', STEEL = '#7d8783', WOOD = '#a47a4c', WHITE = '#f2efe6';
 const play = (name, description, tags, shapes, palette, extra = {}) => kitDef({ name, description, tags: ['play', ...tags], shapes, palette, round: 0.02, ...extra });
@@ -41,8 +47,10 @@ export default [
       ...[0.3, 0.7, 1.1, 1.5].map((y) => box([0, y, -1.12], [0.6, 0.04, 0.06], 'frame')), box([0, 0.9, 0.5], [0.6, 0.05, 2.4], 'chute', { pitch: 0.62 }), box([0.32, 1.0, 0.5], [0.04, 0.2, 2.4], 'chute', { pitch: 0.62 }), box([-0.32, 1.0, 0.5], [0.04, 0.2, 2.4], 'chute', { pitch: 0.62 })],
     { frame: STEEL, deck: WOOD, chute: YEL }),
   play('see-saw', 'A see-saw: a plank on a pivot with two handles; seats two.', ['see-saw', 'playground', 'seat'],
-    [cyl([0, 0.3, 0], 0.18, 0.5, 'frame', { roll: Math.PI / 2, seg: 8 }), cbox([0, 0.15, 0], [0.5, 0.3, 0.4], 'frame'), cbox([0, 0.5, 0], [0.28, 0.06, 3.6], 'plank'), ...[-1.4, 1.4].map((z) => tor([0, 0.72, z], 0.15, 0.025, 'handle', { yaw: Math.PI / 2, arc: Math.PI, seg: 6 }))],
-    { frame: STEEL, plank: RED, handle: '#2b2b2b' }, { slots: [seat('end-1', [0, 0.53, -1.6], 0), seat('end-2', [0, 0.53, 1.6], Math.PI)], components: { seat: { height: 0.53 } } }),
+    [cyl([0, 0.3, 0], 0.18, 0.5, 'frame', { roll: Math.PI / 2, seg: 8 }), cbox([0, 0.15, 0], [0.5, 0.3, 0.4], 'frame'),
+      ...withRole('boom', [0, 0.49, 0], [cbox([0, 0.5, 0], [0.28, 0.06, 3.6], 'plank'), ...[-1.4, 1.4].map((z) => tor([0, 0.72, z], 0.15, 0.025, 'handle', { yaw: Math.PI / 2, arc: Math.PI, seg: 6 }))])],
+    { frame: STEEL, plank: RED, handle: '#2b2b2b' }, { slots: [seat('end-1', [0, 0.53, -1.6], 0), seat('end-2', [0, 0.53, 1.6], Math.PI)], components: { seat: { height: 0.53 } },
+      state: seeSawState, extraArgs: { looks_table: SEE_SAW.looks.table } }),
   play('sandpit', 'A square wooden sandpit with a bucket and spade.', ['sandpit', 'playground', 'sand'],
     [cbox([0, 0.15, -1.2], [2.5, 0.3, 0.1], 'wood'), cbox([0, 0.15, 1.2], [2.5, 0.3, 0.1], 'wood'), cbox([-1.2, 0.15, 0], [0.1, 0.3, 2.3], 'wood'), cbox([1.2, 0.15, 0], [0.1, 0.3, 2.3], 'wood'), box([0, 0.12, 0], [2.3, 0.2, 2.3], 'sand'),
       cyl([0.5, 0.31, 0.3], 0.1, 0.18, 'bucket', { r2: 0.12, seg: 8 }), box([-0.4, 0.25, -0.3], [0.08, 0.02, 0.4], 'spade', { yaw: 0.6 })],

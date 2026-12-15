@@ -64,6 +64,8 @@ import { MotionInstancer } from './MotionInstancer.ts';
 import { StreamRing, sectorsWithin, sectorDistance } from './StreamRing.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
+/** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
+const SEAT_ON_PART_M = 0.15;
 
 export type EntitySnapshot = { contract: string; worldId: string; seq: number; counter?: number; seed?: string; constants: WorldModel['constants']; state: WorldModel['state']; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; assetBytes?: Record<string, number>; builds?: PublicSite[]; buildsRev?: number; now?: number };
 /** #8364 `handed`: the things this diff takes into a hand or sets down from one, drawn there and gone at once (no drop or
@@ -892,6 +894,32 @@ export class WorldEntityLayer {
   /** #6812: the move thing `id`'s drawing makes from where it rests (world frame), as of its last frame; null when it is
    *  drawn where it rests or is not one `carrying` named. */
   drawnMoveOf(id: string): THREE.Matrix4 | null { return this.carriers.get(id) ?? null; }
+  /** #8444: the move for a body seated at `seat` (world metres) in thing `id`: the thing's own drawn move, then that of
+   *  the part its looks table moves (gen-mesh/vocab-look.ts: a see-saw's plank) when the seat lies on that part as it
+   *  was built, so a rider goes up and down with the end it sits on. No kind is named: any part a looks row moves
+   *  carries what sits on it. Null when neither moves. */
+  drawnMoveAt(id: string, seat: readonly number[]): THREE.Matrix4 | null {
+    const whole = this.carriers.get(id) ?? null, obj = this.drawn.get(id)?.obj;
+    if (!obj) return whole;
+    const p = this.seatPoint.set(seat[0], seat[1], seat[2]);
+    if (whole) p.applyMatrix4(this.invMove.copy(whole).invert());   // where the seat is on the thing as it rests
+    let part: THREE.Object3D | null = null;
+    obj.traverse((o) => {
+      if (part || !o.userData.looksRest || !o.parent) return;
+      const r = o.userData.looksRest as { rot: number[]; pos: number[]; scale: number[] };
+      this.partRest.compose(this.restPos.fromArray(r.pos), this.restQuat.setFromEuler(this.restEuler.set(r.rot[0], r.rot[1], r.rot[2], o.rotation.order)), this.restScale.fromArray(r.scale)).premultiply(o.parent.matrixWorld);
+      this.partBox.setFromObject(o, true);   // drawn now; brought back to how it was built below
+      this.partBox.applyMatrix4(this.invMove.copy(o.matrixWorld).invert()).applyMatrix4(this.partRest).expandByScalar(SEAT_ON_PART_M);
+      if (this.partBox.containsPoint(p)) part = o;
+    });
+    if (!part) return whole;
+    const move = drawnMove(this.partRest, (part as THREE.Object3D).matrixWorld, this.partMove);
+    if (still(move)) return whole;
+    return whole ? move.multiply(whole) : move;
+  }
+  private readonly seatPoint = new THREE.Vector3(); private readonly invMove = new THREE.Matrix4(); private readonly partRest = new THREE.Matrix4();
+  private readonly partMove = new THREE.Matrix4(); private readonly partBox = new THREE.Box3(); private readonly restPos = new THREE.Vector3();
+  private readonly restQuat = new THREE.Quaternion(); private readonly restEuler = new THREE.Euler(); private readonly restScale = new THREE.Vector3();
   /** PERF-STREAM: top-level things by name, rebuilt when the world's records change (poseOverride ran a find over every
    *  record for every ride on every frame: 4 s of a 50,000-thing world's first half minute). */
   private names: { key: object; size: number; map: Map<string, Entity> } | null = null;

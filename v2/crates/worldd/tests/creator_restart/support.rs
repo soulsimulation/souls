@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -41,7 +41,7 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 struct Served {
-    child: Child,
+    child: Arc<Mutex<Child>>,
     lines: Receiver<String>,
 }
 
@@ -62,8 +62,9 @@ impl Served {
 
 impl Drop for Served {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -71,6 +72,8 @@ struct Seeded {
     dir: PathBuf,
     root: Id,
     ground: Id,
+    /// The worldd serving this world now (`serve_env`), so a read of what it serves waits while it runs.
+    serving: Mutex<Weak<Mutex<Child>>>,
 }
 
 fn seed_entries(
@@ -106,7 +109,12 @@ fn seed_entries(
         "seed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    Seeded { dir, root, ground }
+    Seeded {
+        dir,
+        root,
+        ground,
+        serving: Mutex::new(Weak::new()),
+    }
 }
 
 fn static_creator(w: &Seeded, creator: Id) {
@@ -169,7 +177,36 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
             }
         });
     }
+    let child = Arc::new(Mutex::new(child));
+    *w.serving.lock().unwrap() = Arc::downgrade(&child);
     Served { child, lines }
+}
+
+/// The file `views/<path>` of `w`, once its public stream has written it: worldd listens before the stream's first
+/// flush (#8424), so it is waited for as long as the worldd serving `w` runs. A worldd that ended, or none serving, is
+/// a failure that says so.
+fn served_file(w: &Seeded, path: &Path) -> Vec<u8> {
+    let at = w.dir.join("views").join(path);
+    loop {
+        match std::fs::read(&at) {
+            Ok(bytes) => return bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("{}: {e}", at.display()),
+        }
+        let ended = match w.serving.lock().unwrap().upgrade() {
+            Some(child) => child
+                .lock()
+                .unwrap()
+                .try_wait()
+                .expect("worldd's state")
+                .map(|status| format!("worldd ended ({status})")),
+            None => Some("no worldd serves this world".to_owned()),
+        };
+        if let Some(why) = ended {
+            panic!("{why} before its public stream wrote {}", at.display());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn basis(lineage: Scope, sequence: u64) -> Value {
@@ -334,20 +371,10 @@ fn served_copy(w: &Seeded) -> (replica::apply::Replica, replica::tree::Rules) {
     let first = replica::effects::Part::read(first).expect("a non-input log record is a part");
     let path = PathBuf::from(replica::stream::header_path(&prefix))
         .with_file_name(replica::encode::to_hex(&first.header));
-    // A creator answer can beat publication of the view. Keep this log snapshot
-    // and wait only for the file named by its first part.
-    let file = w.dir.join("views").join(&path);
-    let end = Instant::now() + Duration::from_secs(30);
-    let bytes = loop {
-        match std::fs::read(&file) {
-            Ok(bytes) => break bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && Instant::now() < end => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(e) => panic!("the actual served header: {e}"),
-        }
-    };
-    let header = replica::effects::Header::read(&bytes).expect("a canonical served header");
+    let header = replica::effects::Header::read(
+        &served_file(w, &path),
+    )
+    .expect("a canonical served header");
     assert_eq!(
         header.hash().to_bytes(),
         first.header,

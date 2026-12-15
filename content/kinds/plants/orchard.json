@@ -2,6 +2,7 @@
   "format": "souls-entry/1",
   "kind": "eden:orchard",
   "owner": "place",
+  "ground": {"cover": "plants"},
   "geometry": {
     "bounds_mm": [
       10000,

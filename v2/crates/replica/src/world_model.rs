@@ -29,6 +29,73 @@ pub const SECTION_CHILDREN: u64 = 11;
 /// The entry format's section for how a thing moves (SA-F10, #2882), read here as `{1: how}`: `one_hand` and
 /// `two_hands` are held in that many hands (Engine v2 B4, #2739); any other `how` is not held.
 pub const SECTION_MOTION: u64 = 18;
+/// The entry format's section for what a kind is as ground cover (#8371), beside the kind (not in its hash):
+/// `{1: cover, 2: [palettes]}`, read by [`cover_of`].
+pub const SECTION_GROUND: u64 = 25;
+/// The most palettes a kind of ground cover names.
+pub const COVER_PALETTES_MOST: usize = 8;
+
+/// What a kind is as ground cover (section 25, #8371): what a client or the page grows or lays over an outline, read
+/// from the kind and never from its name. `cover` is `plants` (grown over an outline: a meadow, a wood, reeds) or
+/// `ground` (laid on one: a lawn, sand, gravel); `palettes` are the ground palettes whose ground it lays, for a client
+/// that lays an area in a palette's own ground (none: no palette lays it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cover {
+    pub cover: String,
+    pub palettes: Vec<String>,
+}
+
+/// A kind's section 25, checked as the entry check (`tools/entry/format.mjs`) checks an entry's `ground`: none, or
+/// `{1: "plants" | "ground", 2: [palette, ...]}` on a thing or a place, its palettes (when given) 1 to
+/// [`COVER_PALETTES_MOST`] lower-case words, none twice. The fact is additive: a kinds text whose section 25 this
+/// refuses still loads that kind ([`parse_kinds`] never reads it; [`parse_kinds_and_covers`] gives it no cover), so a
+/// kept line of an older form never stops a world; a creator's definition with a bad one is refused
+/// (`kinds::defined`), and so is an entry ([`check_cover`]).
+pub fn cover_of(kind: &BTreeMap<u64, Value>, name: &str) -> Result<Option<Cover>, Refusal> {
+    let Some(v) = kind.get(&SECTION_GROUND) else {
+        return Ok(None);
+    };
+    let Value::Map(m) = v else {
+        return source(format!("{name}: section 25 is {{1: cover, 2: [palettes]}}"));
+    };
+    if m.keys().any(|k| *k != 1 && *k != 2) {
+        return source(format!(
+            "{name}: section 25 holds only 1 (cover) and 2 (palettes)"
+        ));
+    }
+    if matches!(kind.get(&SECTION_OWNER), Some(Value::Text(t)) if t.as_str() == "family") {
+        return source(format!("{name}: a body's family is no ground cover"));
+    }
+    let cover = text(m.get(&1), "section 25's cover")?;
+    if cover != "plants" && cover != "ground" {
+        return source(format!(
+            "{name}: section 25's cover is plants or ground, not {cover}"
+        ));
+    }
+    let palettes: Vec<String> = match m.get(&2) {
+        None => Vec::new(),
+        v => array(v, "section 25's palettes")?
+            .iter()
+            .map(|p| text(Some(p), "a palette"))
+            .collect::<Result<_, _>>()?,
+    };
+    let word = |p: &String| {
+        p.len() <= 32
+            && p.starts_with(|c: char| c.is_ascii_lowercase())
+            && p.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+    };
+    if (m.contains_key(&2) && palettes.is_empty())
+        || palettes.len() > COVER_PALETTES_MOST
+        || !palettes.iter().all(word)
+        || palettes.iter().collect::<BTreeSet<_>>().len() != palettes.len()
+    {
+        return source(format!(
+            "{name}: section 25's palettes are at most {COVER_PALETTES_MOST} lower-case words, none twice"
+        ));
+    }
+    Ok(Some(Cover { cover, palettes }))
+}
 
 /// What a kind admits (rule 5): as children, and in each numbered slot. Each list holds plain `namespace:name`s and
 /// categories (`thing`, `body`); a category is matched against the child kind's own [`Kind::owner`].
@@ -565,6 +632,25 @@ pub fn take_revisions(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<
 /// Reads the kinds file: one kind per line, `{1: name, 2: owner, 6: {slot: [admits]}, 11: [admits]}`. Each line is
 /// also read by T3's kind reader, and the kinds are keyed by their full names, `namespace:name@hash`.
 pub fn parse_kinds(text_: &str) -> Result<BTreeMap<String, Kind>, Refusal> {
+    parse_kinds_and_covers(text_).map(|(kinds, _)| kinds)
+}
+
+/// One kind line's section 25, checked by [`cover_of`]: what a creator's definition and the import hold an entry's
+/// `ground` to.
+pub fn check_cover(line: &str) -> Result<Option<Cover>, Refusal> {
+    let Value::Map(k) = read(line)? else {
+        return source("a kind is a map");
+    };
+    let name = text(k.get(&1), "a kind's section 1")?;
+    cover_of(&k, &name)
+}
+
+/// A kinds text's kinds by full name, and what each that says is as ground cover.
+pub type KindsAndCovers = (BTreeMap<String, Kind>, BTreeMap<String, Cover>);
+
+/// [`parse_kinds`], with what each kind is as ground cover (section 25, [`cover_of`]) by full name, for the kinds
+/// that say it in a form that reads.
+pub fn parse_kinds_and_covers(text_: &str) -> Result<KindsAndCovers, Refusal> {
     let lines: Vec<&str> = text_
         .lines()
         .filter(|l| !l.split('#').next().unwrap_or("").trim().is_empty())
@@ -575,11 +661,14 @@ pub fn parse_kinds(text_: &str) -> Result<BTreeMap<String, Kind>, Refusal> {
         .collect::<Result<Vec<_>, _>>()?;
     let full = name_kinds(&sources).map_err(|r| Refusal::Source(r.to_string()))?;
     let mut kinds = BTreeMap::new();
+    let mut covers = BTreeMap::new();
     for line in lines {
         let Value::Map(k) = read(line)? else {
             return source("a kind is a map");
         };
         let name = text(k.get(&1), "a kind's section 1")?;
+        // Additive: a section 25 that does not read gives the kind no cover, and never refuses it.
+        let cover = cover_of(&k, &name).ok().flatten();
         let mut slots = BTreeMap::new();
         if let Some(s) = k.get(&SECTION_SLOTS) {
             let Value::Map(s) = s else {
@@ -622,9 +711,12 @@ pub fn parse_kinds(text_: &str) -> Result<BTreeMap<String, Kind>, Refusal> {
         let Some(full_name) = full.get(&name) else {
             return source(format!("{name} was not named by T3's kind reader"));
         };
+        if let Some(cover) = cover {
+            covers.insert(full_name.to_string(), cover);
+        }
         kinds.insert(full_name.to_string(), kind);
     }
-    Ok(kinds)
+    Ok((kinds, covers))
 }
 
 /// Reads a world fixture (layout in `fixtures/world-model/door.diag`) against `kinds`. A node's kind is written as a
