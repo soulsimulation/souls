@@ -29,7 +29,9 @@ function play() {
   for (let n = 0; n < 16; n++) b.receive({ t: 'part', p: { number: n, from: T0 + n * 500_000, to: T0 + (n + 1) * 500_000, removed: [], samples: [],
     nodes: n === 2 ? [{ ...cup, parent: 'b.7', slot: 5, pos: IN_HAND }] : n === 6 ? [{ ...cup, slot: 2 }] : [],
     carryChanges: n === 2 ? [{ at: TAKE, node: 'c.1', pose: { parent: 'b.7', slot: 5, pos: IN_HAND, rot: [Q, 0, 0, 0] } }]
-      : n === 6 ? [{ at: PUT, node: 'c.1', pose: { parent: 't.1', slot: 2, pos: [0, 0, 0], rot: [Q, 0, 0, 0] } }] : [] } as never });
+      : n === 6 ? [{ at: PUT, node: 'c.1', pose: { parent: 't.1', slot: 2, pos: [0, 0, 0], rot: [Q, 0, 0, 0] } }] : [],
+    // the form that takes or puts ends on that tick (its run's end), as a take or a put at a form's end does
+    runEnds: n === 2 ? [{ body: 'b.7', at: TAKE }] : n === 6 ? [{ body: 'b.7', at: PUT }] : [] } as never });
   const takes = b.view.takes.chunks.map((c) => c.take as unknown as Take);
   return (us: number) => {
     const tick = Math.round(us / 50_000), t = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks)!;
@@ -50,6 +52,7 @@ test('#8364: at a take the hand reaches the cup\'s grip where it rests, and hold
   // the grip [0.04, 0.06, 0] on the table's slot 1 [-0.4, 0.75, 0], less the cup's place in the hand (0.1 m along the
   // body's +z, the world's +x)
   for (const t of [TAKE - REACH_IN, TAKE, TAKE + REACH_HOLD]) near(at(t).handAt, [-0.46, 0.81, 0], `the hand's point at ${(t - T0) / 1e6} s`);
+  assert.equal(at(TAKE + REACH_HOLD).activity, REACH, 'the hand stays at the cup past the take, though the form ends on it');
   assert.deepEqual(held(at(TAKE - 50_000)), [], 'not in the hand before the take');
   assert.deepEqual(held(at(TAKE)), ['c.1'], 'in the hand from the take\'s own tick, not its part\'s end');
   assert.notEqual(at(TAKE + REACH_HOLD + REACH_OUT).activity, REACH, 'and the reach is over');
@@ -60,6 +63,7 @@ test('#8364: at a put the hand carries the cup to where the world sets it, and h
   assert.equal(at(PUT - REACH_IN).activity, REACH);
   // the grip on slot 2 [0.4, 0.75, 0], less the cup's place in the hand as it was
   for (const t of [PUT - REACH_IN, PUT, PUT + REACH_HOLD]) near(at(t).handAt, [0.34, 0.81, 0], `the hand's point at ${(t - T0) / 1e6} s`);
+  assert.equal(at(PUT + REACH_HOLD).activity, REACH, 'the hand stays where it set the cup, though the form ends on the put');
   for (const t of [PUT - REACH_IN, PUT - 50_000]) assert.deepEqual(held(at(t)), ['c.1'], `in the hand at ${(t - T0) / 1e6} s`);
   assert.deepEqual(held(at(PUT)), [], 'and let go on the put\'s own tick, not its part\'s start');
 });
