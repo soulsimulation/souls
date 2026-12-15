@@ -2369,7 +2369,7 @@ impl Heavens {
 fn sets_weather(part: &Part) -> bool {
     part.effects.iter().any(|e| match &e.body {
         Body::Changes(cs) => cs.iter().any(|c| {
-            matches!(&c.change, Change::Set { field, .. }
+            matches!(&c.change, Change::Set { field, .. } | Change::Rows { field, .. }
                 if *field == sky::F_WEATHER_NEXT || sim::edit::weather::FIELDS.contains(field))
         }),
         _ => false,
