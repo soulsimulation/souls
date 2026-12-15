@@ -435,9 +435,19 @@ fn entries() -> Json {
         &r#"{ "format": "souls-entry/1", "kind": "test:rack", "owner": "thing",
       "state": { "ringing": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
       "points": { "edge": { "role": "rest", "at_mm": [0, 400, 0] }, "stand": { "role": "stand", "at_mm": [0, 0, -430] },
-        "yonder": { "role": "stand", "at_mm": [-5500, 0, 340] } },
-      "slots": { "rest": { "admits": "thing" } },
+        "yonder": { "role": "stand", "at_mm": [-5500, 0, 340] },
+        "by_end": { "role": "stand", "at_mm": [1500, 0, 600], "yaw_mdeg": 180000 } },
+      "slots": { "rest": { "admits": "thing" }, "far": { "admits": "thing", "at_mm": [3000, 900, 0] },
+        "end": { "admits": "thing", "at_mm": [1500, 900, 0] } },
       "forms": {
+        "put_far": { "who": "anyone", "starts": "act", "takes": { "item": { "type": "thing", "select": { "of": "things",
+            "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }], "steps": [{ "step": "walk_to", "point": "stand" }],
+          "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "far", "event": "put_far" }] },
+        "put_end": { "who": "anyone", "starts": "act", "takes": { "item": { "type": "thing", "select": { "of": "things",
+            "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }], "steps": [{ "step": "walk_to", "point": "stand" }],
+          "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "end", "event": "put_end" }] },
         "ring_by_hand": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "stand" },
             { "step": "move", "move": "press", "at": "edge" }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
@@ -1978,6 +1988,8 @@ mod effect_refused;
 mod form_walk_bodies;
 #[path = "acts/form_walk_marks.rs"]
 mod form_walk_marks;
+#[path = "acts/hand_place.rs"]
+mod hand_place;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
 #[path = "acts/held_select.rs"]

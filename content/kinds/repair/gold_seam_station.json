@@ -6,7 +6,7 @@
     "condition": { "n": 28, "type": "enum", "values": ["cracked", "restored"], "default": "cracked", "audience": { "rule": "everyone" } }
   },
   "points": {
-    "work": { "role": "stand", "at_mm": [0, 0, 850], "yaw_mdeg": 180000 },
+    "work": { "role": "stand", "at_mm": [0, 0, 850], "yaw_mdeg": 180000 }, "by_the_brush": {"role": "stand", "at_mm": [550, 0, -170], "yaw_mdeg": 270000},
     "crack": { "role": "contact", "at_mm": [0, 1200, 200] }
   },
   "geometry": { "bounds_mm": [600, 1280, 480] },
