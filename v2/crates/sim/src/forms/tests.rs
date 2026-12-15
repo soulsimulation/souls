@@ -4319,7 +4319,10 @@ fn i5873_the_dance_floors_joins_hold_their_own_places() {
             "join_the_dance",
             Args::from([("spot".to_owned(), Arg::Name("on_the_floor".to_owned()))]),
         ),
-        ("play_the_deck", Args::new()),
+        (
+            "play_the_deck",
+            Args::from([("place".to_owned(), Arg::Name("at_the_deck".to_owned()))]),
+        ),
     ] {
         // as the world binds it: each move with no point made at the body itself (`reach::targets`, AT_SELF)
         let (e, _) = crate::reach::targets(&e, form, &args).expect("targets");
@@ -4556,7 +4559,9 @@ fn i5873_a_member_leaves_while_others_turns_run_and_during_its_own() {
     assert_eq!(hows, ["left", "done"], "its turn left, its leave done");
     let slots = b.slots.as_ref().expect("slots");
     assert_eq!(slots.holder_in(floor, s1), None, "Ada is out of its place");
-    // the dance floor's own leave and stop bind to a rise and the actor's own unlink only
+    // the dance floor's own leave and its DJ's stop, as their entry binds them (the stop also turns the music off,
+    // #8306): asked from a place there or from none (a DJ off its deck), each starts while another's run holds the
+    // whole floor, and never holds the whole floor itself: another takes a place while it runs
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let e = parse(&std::fs::read_to_string(root.join("together/dance_floor.json")).expect("read"))
         .expect("JSON");
@@ -4565,7 +4570,48 @@ fn i5873_a_member_leaves_while_others_turns_run_and_during_its_own() {
         let steps = bind_with(&e, form, &Args::new()).expect("binds");
         let effects = bind_effects_args(&e, form, &Args::new()).expect("binds");
         println!("#5873 review: {form}: {steps:?} {effects:?}");
-        assert!(super::rise_out_only(&steps, &effects, false), "{form}");
+        for (placed, busy) in [(true, true), (true, false), (false, true), (false, false)] {
+            let (mut b, floor, [s1, s2, _], [ada, bea, ..]) = three_spots();
+            if placed {
+                b.steps(ada, floor, stand(s1), intent(ada, 0), Limits::default())
+                    .expect("started");
+                b.run(5_000_000);
+            }
+            if busy {
+                let hop = vec![Step::Move {
+                    name: Name::new("test:hop").expect("a name"),
+                    at: None,
+                    on: None,
+                    repeat: Some(6_000_000),
+                }];
+                b.steps(bea, floor, hop, intent(bea, 0), Limits::default())
+                    .expect("started");
+                b.until_moving(bea, 0);
+            }
+            b.look();
+            let now = b.now;
+            let (mut w, forms) = b.world();
+            let left = forms.start(
+                &mut w,
+                ada,
+                floor,
+                intent(ada, 1),
+                steps.clone(),
+                effects.clone(),
+                Limits::default(),
+                now,
+            );
+            let said = format!("{form}, placed {placed}, busy {busy}: {left:?}");
+            assert!(matches!(left, Ok(Asked::Started(_))), "{said}");
+            if !busy {
+                // another takes its own place while the leave runs: the whole floor is not held
+                let other = b.steps(bea, floor, stand(s2), intent(bea, 0), Limits::default());
+                assert!(
+                    matches!(other, Ok(Asked::Started(_))),
+                    "{said}; then {other:?}"
+                );
+            }
+        }
     }
 }
 
