@@ -221,6 +221,108 @@ pub fn check_hand_places(
     Ok(())
 }
 
+/// The thing's stand points a body walks to (`points.<name>` with `role: stand`, and each slot's `stand`), as
+/// [`work_points`] lists them, without its seats.
+fn stand_points(entry: &Json) -> Vec<(String, Vec3)> {
+    let seats: Vec<&str> = entry
+        .get("slots")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|(_, s)| s.get("admits").and_then(Json::str) == Some("body"))
+        .map(|(n, _)| n.as_str())
+        .collect();
+    work_points(entry)
+        .into_iter()
+        .filter(|(n, _)| !seats.contains(&n.as_str()))
+        .collect()
+}
+
+/// The stand point of `entry` from which a body of build `build` reaches place `place` (µm in the thing's frame):
+/// of those within an arm of the shoulder ([`from_shoulder`]), the nearest the place, ties by name. `None` when none.
+pub fn reaching_stand(entry: &Json, place: Vec3, build: Build) -> Option<(String, Vec3)> {
+    let arm = scaled(build, ARM);
+    stand_points(entry)
+        .into_iter()
+        .map(|(n, at)| (from_shoulder(at, place, build), n, at))
+        .filter(|(d, _, _)| *d <= arm)
+        .min_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)))
+        .map(|(_, n, at)| (n, at))
+}
+
+/// #8375: the form's walk goes to the stand point its hand place is reached from, so the check and the move use one
+/// point. The form's last walk to one of the thing's own stand points (by name, or a slot's name for its stand) is
+/// aimed, when that point does not reach the place its `effects` put at or take from now ([`hand_places`]), at the
+/// stand point that does ([`reaching_stand`]), facing as that point says. With none, `place-out-of-reach`. A form with
+/// no such walk (a diner's take from its seat) is left as it is: [`check_hand_places`] judges it.
+pub fn aim_walk(
+    tree: &Tree,
+    node: Id,
+    entry: &Json,
+    effects: &[Effect],
+    build: Build,
+    steps: &mut [skills::form_runner::Step],
+) -> R<()> {
+    use skills::form_runner::Step;
+    let Some((slot, place)) = hand_places(tree, node, entry, effects).into_iter().next() else {
+        return Ok(());
+    };
+    let Some(k) = steps.iter().rposition(|s| {
+        matches!(
+            s,
+            Step::WalkTo {
+                on: None,
+                approach: false,
+                ..
+            }
+        )
+    }) else {
+        return Ok(());
+    };
+    let Step::WalkTo { point, .. } = &steps[k] else {
+        return Ok(());
+    };
+    let named = point.as_str();
+    // A slot's name walks to its stand point.
+    let stand = entry
+        .get("slots")
+        .and_then(|s| s.get(named))
+        .and_then(|s| s.get("stand"))
+        .and_then(Json::str)
+        .unwrap_or(named);
+    let stands = stand_points(entry);
+    let Some((_, walked)) = stands.iter().find(|(n, _)| n == stand) else {
+        return Ok(());
+    };
+    if from_shoulder(*walked, place, build) <= scaled(build, ARM) {
+        return Ok(());
+    }
+    let Some((to, at)) = reaching_stand(entry, place, build) else {
+        return check_hand_place(node, &slot, place, entry, build);
+    };
+    let face = entry
+        .get("points")
+        .and_then(|p| p.get(&to))
+        .and_then(|p| p.get("yaw_mdeg"))
+        .and_then(|y| match y {
+            Json::Int(m) => i64::try_from(*m).ok(),
+            _ => None,
+        })
+        .and_then(|m| replica::pose::Quat::from_yaw_mdeg(m).ok())
+        .and_then(|q| q.rotate(Vec3::new(0, 0, 1_000_000)).ok());
+    let Some(name) = replica::encode::Name::new(&to) else {
+        return Ok(());
+    };
+    steps[k] = Step::WalkTo {
+        point: name,
+        at,
+        on: None,
+        approach: false,
+        face,
+    };
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,6 +425,18 @@ mod tests {
             super::super::check_place_reach(thing(), reach, &[], reach),
             Ok(())
         );
+    }
+
+    /// #8375: the sawhorse's outer places are reached from the stand points beside them, its middle from `side`.
+    #[test]
+    fn i8375_each_place_has_its_own_reaching_stand_point() {
+        let entry = parse(SAWHORSE).unwrap();
+        let build = super::super::STANDARD_BUILD;
+        let names: Vec<String> = places(&entry, "top")
+            .into_iter()
+            .map(|p| reaching_stand(&entry, p, build).expect("reached").0)
+            .collect();
+        assert_eq!(names, ["side_left", "side", "side_right"]);
     }
 
     /// #8375: a thing whose entry names no point a body works from is not judged (it is walked to itself).

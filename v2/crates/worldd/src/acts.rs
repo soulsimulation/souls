@@ -5178,6 +5178,9 @@ impl Acts {
                 }
                 sim::forms::Forms::to_role_place(w, body, *node, &entry, form, &mut steps);
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
+                // #8375: a put or take walks to the stand point that reaches its place, the one the check above found.
+                let build = w.controller.build(body).unwrap_or(sim::slots::STANDARD_BUILD);
+                sim::slots::hand_places::aim_walk(w.tree, *node, &entry, &effects, build, &mut steps)?;
                 if let Some(sets) = hatched {
                     effects.retain(|e| {
                         !matches!(e, skills::form_runner::Effect::Set { field, .. }

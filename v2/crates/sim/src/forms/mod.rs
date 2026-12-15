@@ -2434,7 +2434,16 @@ impl Forms {
                     crate::reach::approach_argument(&mut steps, t);
                 }
                 Self::to_role_place(w, body, node, entry, form, &mut steps);
-                Ok((steps, form_runner::bind_effects_args(entry, form, args)?))
+                let effects = form_runner::bind_effects_args(entry, form, args)?;
+                // #8375: a put or take walks to the stand point that reaches its place.
+                let build = w
+                    .controller
+                    .build(body)
+                    .unwrap_or(crate::slots::STANDARD_BUILD);
+                crate::slots::hand_places::aim_walk(
+                    w.tree, node, entry, &effects, build, &mut steps,
+                )?;
+                Ok((steps, effects))
             }
         };
         let known =
