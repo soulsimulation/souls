@@ -1898,6 +1898,103 @@ fn i8300_an_outer_door_swings_through_a_soul_on_either_floor_and_none_a_storey_u
     );
 }
 
+/// #8354: a Soul in the swing of a door in a wall, asked to open it, is sent to a place clear of the swing that it can
+/// stand on and walk to: on its own side of the wall, never in the wall or the room's far side of it. Before, the
+/// places round the handle were only checked against the swing, and the nearest was in the wall.
+#[test]
+fn i8354_the_place_clear_of_a_walled_doors_swing_has_room_and_is_reached() {
+    // The town twice: one split for the sight, one to stand a probe in.
+    let made = || {
+        let generated = testworld::generate(1, 0).expect("the synthetic world");
+        let imported = import_eden::load(&generated.text).expect("the imported world");
+        let ground = imported.nodes["ground"];
+        let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+        let town = Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0))
+            .expect("the town");
+        (town, imported.nodes)
+    };
+    let (mut town, nodes) = made();
+    let (probing, _) = made();
+    let floor0 = nodes["building/floor-0"];
+    let door = nodes["door-building-front"];
+    let r0 = nodes["building/r0a"];
+    let node = |id: Id| town.tree.node(town.tree.handle(id).unwrap()).unwrap();
+    let kind = plain(node(door).kind()).to_owned();
+    let y0 = node(r0).place().unwrap().position.y;
+    // The door in the building's frame (as in the #8300 test): its middle 5 m west of the building's, in the front
+    // wall at z -6 m, its hinge 0.75 m west of that; the room behind it (+z). The opener stands 0.6 m into the room,
+    // 0.15 m west of the middle: in the leaf's swing into the room.
+    let (dx, dz) = (-5_000_000, -6_000_000);
+    let frame = Frame {
+        node: floor0,
+        slot: None,
+    };
+    let opener = Id::new(Scope([0xca; 16]), 1).unwrap();
+    let me = town.surfaces[&floor0]
+        .place(
+            opener,
+            frame,
+            Vec3::new(dx - 150_000, y0, dz + 600_000),
+            Quat::IDENTITY,
+        )
+        .unwrap();
+    let entry = replica::rules::json::parse(
+        r#"{"kind":"t:door","state":{"open":{"n":6,"type":"bool","default":false}},
+        "geometry":{"bounds_mm":[1500,2100,100],"parts":{"leaf":{"field":"open","axis":"y",
+          "pivot_mm":[-750,0,0],"edge_mm":[740,0,0],"turn_mdeg":{"true":-90000,"false":0}}}}}"#,
+    )
+    .unwrap();
+    let kinds = Json::Obj(vec![(kind, entry)]);
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let split = town.split(1);
+    let sight = Sight {
+        bodies: Arc::new(BTreeMap::from([(opener, me)])),
+        carrying: Arc::new(BTreeSet::new()),
+        tree: split.shared.tree,
+        split: Some(RefCell::new(split)),
+        builds: Arc::new(BTreeMap::from([(opener, Build::STANDARD)])),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::new(),
+        sit_walks: BTreeMap::new(),
+        approaches: Default::default(),
+        swing_sets: BTreeMap::from([(opener, (door, vec![(6, replica::encode::Value::Uint(1))]))]),
+        goals: BTreeSet::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
+        map: Arc::new(Versions::default()),
+    };
+    // The handle, just inside the room, 0.6 m east of the middle; the approach aims where the opener stands.
+    let at = Vec3::new(dx + 600_000, y0, dz + 100_000);
+    let q = sight.clear_of_swing(opener, me.pose.position, floor0, at);
+    println!("#8354 clear of the walled door's swing: {q:?} (the wall's line z {dz})");
+    assert!(
+        !sight
+            .in_swing(opener, door, &[(6, replica::encode::Value::Uint(1))])
+            .is_empty(),
+        "the opener starts in the swing"
+    );
+    let probe = Id::new(Scope([0xca; 16]), 2).unwrap();
+    assert!(
+        probing.surfaces[&floor0]
+            .place(probe, frame, q, Quat::IDENTITY)
+            .is_ok(),
+        "the place has room to stand: {q:?}"
+    );
+    assert!(
+        q.z > dz + 300_000,
+        "on the opener's side of the wall, clear of it by a body: {q:?}"
+    );
+}
+
 /// #4330, #4339: a move at a thing argument names that thing for viewers, unless it is in a closed container: the
 /// record is seen by everyone, so a hidden thing's id stays out of it (the record keeps the form's own node).
 #[test]

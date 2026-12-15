@@ -1215,3 +1215,10 @@ starts only when no body stands where the part would sweep, its body's radius ab
 clear of it first (its approach is aimed out of the sweep); a body that cannot, or another Soul standing there, has the
 move refused `in-the-swing`, naming who stands in the way and a step that works (where to stand, or to wait until the
 other stands clear). The world never pushes or moves a body for it.
+
+The same holds whatever turns the part. It is checked again as the effects land, a long form's stage effects
+included, and for a timer's world form, which has no body of its own. A creator's edit that sets the field while a
+Soul stands in the swing is refused `edit.in-the-swing`, naming the Soul (BUILDSAFE: refused, not repaired). The page
+draws the turn over its looks row's `over_us` after the field changes. Until then a walk sent to end in the swing is
+refused `in-the-swing`, with the time to walk there again. The places offered to stand clear are places the body can
+stand on and walk to, so by a door in a wall they are on the body's own side of it.

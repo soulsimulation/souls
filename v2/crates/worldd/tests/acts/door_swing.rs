@@ -251,6 +251,17 @@ fn door_world_as(
     second: Vec3,
     lockstep: bool,
 ) -> (DoorRun, Client) {
+    door_world_with(t, tag, (first, second), lockstep, |_| {})
+}
+
+/// [`door_world_as`], the thing's entry as `more` makes it.
+fn door_world_with(
+    t: Hinged,
+    tag: &str,
+    (first, second): (Vec3, Vec3),
+    lockstep: bool,
+    more: fn(&mut Json),
+) -> (DoorRun, Client) {
     let old = world();
     let header = header_with_door(t, old.header().stored());
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
@@ -278,7 +289,9 @@ fn door_world_as(
     let Json::Obj(loaded) = &mut kinds else {
         unreachable!()
     };
-    loaded.push((t.kind.into(), entry(t)));
+    let mut thing = entry(t);
+    more(&mut thing);
+    loaded.push((t.kind.into(), thing));
     let world = answers::start(
         initial.frozen(),
         Rules {
@@ -446,12 +459,22 @@ fn walked_in_while_it_swings_is_refused(t: Hinged) {
         point(into),
         walk.0,
     );
-    let (done, ran) = std::sync::mpsc::channel();
-    world
-        .events
-        .send(answers::Event::RunTo { tick: 200, done })
-        .unwrap();
-    ran.recv().unwrap();
+    let run_to = |tick| {
+        let (done, ran) = std::sync::mpsc::channel();
+        world
+            .events
+            .send(answers::Event::RunTo { tick, done })
+            .unwrap();
+        ran.recv().unwrap();
+    };
+    // The open's move began with the walker clear: its record is written, the walker still where it started.
+    run_to(WALK_IN_AT - 1);
+    assert!(!run.touches().is_empty(), "the open's move began");
+    assert!(
+        !in_swing(t, run.at(w2()), true),
+        "with the walker clear of the swing: the refusal is the check as the effects land"
+    );
+    run_to(200);
     let final_of = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
         let ends: Vec<_> = rx
             .try_iter()
@@ -478,6 +501,151 @@ fn walked_in_while_it_swings_is_refused(t: Hinged) {
         !run.open(),
         "it stays shut, the leaf not through the walker"
     );
+}
+
+/// The thing's entry with a form that opens it by a timer (#8354): `prop` sets a 1 s timer whose world form `blow_open`,
+/// with no steps, opens it.
+fn with_a_timer(e: &mut Json) {
+    let Json::Obj(top) = e else { unreachable!() };
+    let Some((_, Json::Obj(forms))) = top.iter_mut().find(|(k, _)| k == "forms") else {
+        unreachable!()
+    };
+    let more = parse(
+        r#"{ "prop": { "who": "anyone", "starts": "act", "steps": [],
+               "effects": [{ "change": "timer", "form": "blow_open", "after_us": 1000000, "event": "will_open" }] },
+             "blow_open": { "who": "world", "starts": "timer", "steps": [],
+               "needs": [{ "need": "state", "field": "open", "is": false }],
+               "effects": [{ "change": "set", "field": "open", "to": true, "event": "opened" }] } }"#,
+    )
+    .unwrap();
+    let Json::Obj(more) = more else {
+        unreachable!()
+    };
+    forms.extend(more);
+}
+
+/// #8354: a timer's world form that would open the thing while a Soul stands in its swing leaves it shut; with nobody
+/// in the swing, the same timer opens it.
+fn a_timer_never_swings_it_through_a_soul(t: Hinged) {
+    for (second, opens) in [(off_hinge(600, 400), false), (at2(), true)] {
+        assert_eq!(in_swing(t, second, true), !opens);
+        let (run, _) = door_world_with(
+            t,
+            if opens { "timer-clear" } else { "timer" },
+            (off_hinge(900, -700), second),
+            true,
+            with_a_timer,
+        );
+        let world = run.world.as_ref().unwrap();
+        let (prop, _rx) = std::sync::mpsc::channel();
+        let bytes = intent_bytes(w1(), 1, "eden:prop", Some(door()), BTreeMap::new());
+        world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: 1,
+                bytes,
+                reply: prop,
+            })
+            .unwrap();
+        let (done, ran) = std::sync::mpsc::channel();
+        world
+            .events
+            .send(answers::Event::RunTo { tick: 60, done })
+            .unwrap();
+        ran.recv().unwrap();
+        println!(
+            "#8354 {} timer, second Soul at {second:?}: open {}",
+            t.kind,
+            run.open()
+        );
+        assert_eq!(run.open(), opens, "opened only with nobody in the swing");
+    }
+}
+
+/// #8354: a walk sent, while the page still draws the leaf turning (its looks' `over_us` after the open lands), to end
+/// in its swing is refused `in-the-swing`, saying when to walk there again; once the drawn turn is over, the same walk
+/// goes.
+fn a_walk_into_the_drawn_turn_is_refused(t: Hinged) {
+    let edge = (0..2_000)
+        .rev()
+        .step_by(10)
+        .find(|k| in_swing(t, off_hinge(*k, *k), true))
+        .unwrap();
+    let into = off_hinge(edge - 300, edge - 300);
+    let (run, _) = door_world_as(t, "drawn", off_hinge(900, -700), at2(), true);
+    let world = run.world.as_ref().unwrap();
+    let send = |tick, sequence, soul, verb: &str, target, parameters| {
+        let (reply, rx) = std::sync::mpsc::channel();
+        let bytes = intent_bytes(soul, sequence, verb, target, parameters);
+        world
+            .events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        rx
+    };
+    let run_to = |tick| {
+        let (done, ran) = std::sync::mpsc::channel();
+        world
+            .events
+            .send(answers::Event::RunTo { tick, done })
+            .unwrap();
+        ran.recv().unwrap();
+    };
+    let ended = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
+        rx.try_iter()
+            .find(|f| answers::progress_of(f).is_none())
+            .map(|f| answer_in(&f).1)
+    };
+    let open = send(1, 1, w1(), "eden:open", Some(door()), BTreeMap::new());
+    // Tick by tick until the open lands: the thing's field set, which the page then draws turning.
+    let mut tick = 1;
+    while !run.open() {
+        tick += 1;
+        assert!(tick < 100, "the open lands");
+        run_to(tick);
+    }
+    // The next tick: the leaf is still drawn turning for most of its 0.9 s.
+    let walk = send(tick + 1, 1, w2(), "test:walk", Some(ground()), point(into));
+    run_to(tick + 25);
+    let early = ended(&walk);
+    println!("#8354 {} walk into the drawn turn: {early:?}", t.kind);
+    let Some(Err(name)) = early else {
+        panic!("refused: {early:?}")
+    };
+    assert_eq!(name, "in-the-swing");
+    // 1.5 s later the drawing is over: the same walk goes.
+    let again = send(tick + 30, 2, w2(), "test:walk", Some(ground()), point(into));
+    run_to(tick + 120);
+    let later = ended(&again);
+    assert!(
+        matches!(ended(&open), Some(Ok(_))),
+        "the open was answered done"
+    );
+    println!(
+        "#8354 {} the same walk after the drawn turn: {later:?}",
+        t.kind
+    );
+    assert!(matches!(later, Some(Ok(_))), "it goes: {later:?}");
+}
+
+#[test]
+fn i8354_door_a_timer_never_swings_it_through_a_soul() {
+    a_timer_never_swings_it_through_a_soul(DOOR);
+}
+
+#[test]
+fn i8354_garden_gate_a_timer_never_swings_it_through_a_soul() {
+    a_timer_never_swings_it_through_a_soul(GATE);
+}
+
+#[test]
+fn i8354_door_a_walk_into_the_drawn_turn_is_refused_until_it_has_turned() {
+    a_walk_into_the_drawn_turn_is_refused(DOOR);
+}
+
+#[test]
+fn i8354_garden_gate_a_walk_into_the_drawn_turn_is_refused_until_it_has_turned() {
+    a_walk_into_the_drawn_turn_is_refused(GATE);
 }
 
 /// The tick the second Soul's walk into the swing arrives at, 50 ms each: after the open's move starts, with the leaf
