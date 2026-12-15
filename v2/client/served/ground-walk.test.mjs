@@ -185,7 +185,7 @@ test('served ground walk: current planner result moves the ordinarily joined bod
   for(const s of seats){
     s.observer=await observe(s);
     writeFileSync(join(home,'config.json'),JSON.stringify({worlds:{local:{gateway:s.observer.gateway,directory:origin}}}));
-    s.rt=runtimeOf(home,s.soul);s.p=(await run(process.execPath,[DAEMON,'--home',home,'--soul',s.soul,'--pkg',pkg],true,{cwd:s.rt.dir})).p;daemons.push(s);
+    s.rt=runtimeOf(home,s.soul);s.p=(await run(process.execPath,[DAEMON,'--home',home,'--soul',s.soul,'--pkg',pkg],true,{cwd:s.rt.dir,env:{SOULS_APPLY_ENTRIES:'0'}}) /* #8347: this test's own copy follows by hash, as before client 0.6.31 */).p;daemons.push(s);
     await until(async()=>{try{return(await request(s.rt.socket,{op:'status'})).connected;}catch{return false;}});
     const joined=await cli(s.soul,'act','life:join');reports.lastJoin=joined;save();assert.equal(joined.ok,true);assert.equal(joined.sent,true);
     await until(async()=>{const st=await request(s.rt.socket,{op:'status'});return st.connected&&!st.syncing&&st.answered>=1&&st.unanswered.length===0&&typeof st.hearing==='string'&&st.hearing!==s.id&&st.viewGrants>0;});
