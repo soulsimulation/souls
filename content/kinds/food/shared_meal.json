@@ -33,7 +33,7 @@
     "diner": {
       "n": 2,
       "from": "body",
-      "most": 12,
+      "most": 6,
       "audience": {
         "rule": "everyone"
       }
@@ -48,12 +48,114 @@
         -1450
       ]
     },
+    "by_west_1": {
+      "role": "stand",
+      "at_mm": [
+        -1300,
+        0,
+        -400
+      ],
+      "yaw_mdeg": 90000
+    },
+    "by_west_2": {
+      "role": "stand",
+      "at_mm": [
+        -1300,
+        0,
+        300
+      ],
+      "yaw_mdeg": 90000
+    },
+    "by_west_3": {
+      "role": "stand",
+      "at_mm": [
+        -1300,
+        0,
+        1000
+      ],
+      "yaw_mdeg": 90000
+    },
+    "by_east_1": {
+      "role": "stand",
+      "at_mm": [
+        1300,
+        0,
+        -400
+      ],
+      "yaw_mdeg": 270000
+    },
+    "by_east_2": {
+      "role": "stand",
+      "at_mm": [
+        1300,
+        0,
+        300
+      ],
+      "yaw_mdeg": 270000
+    },
+    "by_east_3": {
+      "role": "stand",
+      "at_mm": [
+        1300,
+        0,
+        1000
+      ],
+      "yaw_mdeg": 270000
+    },
     "pot": {
       "role": "contact",
       "at_mm": [
         0,
         950,
         -1110
+      ]
+    },
+    "bowl_west_1": {
+      "role": "contact",
+      "at_mm": [
+        -270,
+        790,
+        -400
+      ]
+    },
+    "bowl_west_2": {
+      "role": "contact",
+      "at_mm": [
+        -270,
+        790,
+        300
+      ]
+    },
+    "bowl_west_3": {
+      "role": "contact",
+      "at_mm": [
+        -270,
+        790,
+        1000
+      ]
+    },
+    "bowl_east_1": {
+      "role": "contact",
+      "at_mm": [
+        270,
+        790,
+        -400
+      ]
+    },
+    "bowl_east_2": {
+      "role": "contact",
+      "at_mm": [
+        270,
+        790,
+        300
+      ]
+    },
+    "bowl_east_3": {
+      "role": "contact",
+      "at_mm": [
+        270,
+        790,
+        1000
       ]
     }
   },
@@ -67,13 +169,114 @@
         -1450
       ],
       "stand": "by_the_pot"
+    },
+    "west_1": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [
+        -720,
+        460,
+        -400
+      ],
+      "yaw_mdeg": 90000,
+      "stand": "by_west_1"
+    },
+    "west_2": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [
+        -720,
+        460,
+        300
+      ],
+      "yaw_mdeg": 90000,
+      "stand": "by_west_2"
+    },
+    "west_3": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [
+        -720,
+        460,
+        1000
+      ],
+      "yaw_mdeg": 90000,
+      "stand": "by_west_3"
+    },
+    "east_1": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [
+        720,
+        460,
+        -400
+      ],
+      "yaw_mdeg": 270000,
+      "stand": "by_east_1"
+    },
+    "east_2": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [
+        720,
+        460,
+        300
+      ],
+      "yaw_mdeg": 270000,
+      "stand": "by_east_2"
+    },
+    "east_3": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [
+        720,
+        460,
+        1000
+      ],
+      "yaw_mdeg": 270000,
+      "stand": "by_east_3"
     }
   },
   "geometry": {
     "bounds_mm": [
-      900,
+      1760,
       1000,
       3000
+    ],
+    "solids_mm": [
+      [
+        0,
+        0,
+        450,
+        1200,
+        0,
+        0,
+        775
+      ],
+      [
+        -720,
+        300,
+        150,
+        950,
+        0,
+        0,
+        460
+      ],
+      [
+        720,
+        300,
+        150,
+        950,
+        0,
+        0,
+        460
+      ]
     ]
   },
   "roles": {
@@ -101,9 +304,16 @@
         "on_beat": true
       },
       "places": {
-        "in": "here",
-        "posture": "sit",
-        "within_mm": 6000
+        "in": "this",
+        "slots": [
+          "west_1",
+          "west_2",
+          "west_3",
+          "east_1",
+          "east_2",
+          "east_3"
+        ],
+        "posture": "sit"
       }
     }
   },
@@ -114,6 +324,9 @@
       "takes": {
         "place": {
           "type": "slot",
+          "of": [
+            "at_the_pot"
+          ],
           "select": {
             "of": "free_slots",
             "in": "this",
@@ -182,12 +395,20 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "seat": {
+        "place": {
           "type": "slot",
+          "of": [
+            "west_1",
+            "west_2",
+            "west_3",
+            "east_1",
+            "east_2",
+            "east_3"
+          ],
           "select": {
             "of": "free_slots",
-            "in": "parent",
-            "anchor": "this",
+            "in": "this",
+            "anchor": "me",
             "order": "nearest",
             "rank": 1
           }
@@ -197,7 +418,7 @@
         {
           "need": "slot_free",
           "slot": {
-            "arg": "seat"
+            "arg": "place"
           }
         }
       ],
@@ -205,13 +426,13 @@
         {
           "step": "walk_to",
           "point": {
-            "arg": "seat"
+            "arg": "place"
           }
         },
         {
           "step": "sit",
           "slot": {
-            "arg": "seat"
+            "arg": "place"
           }
         }
       ],
@@ -226,7 +447,7 @@
           "change": "reparent",
           "what": "actor",
           "into": {
-            "arg": "seat"
+            "arg": "place"
           },
           "event": "sat_down"
         }
@@ -521,6 +742,92 @@
           "tint": "soup"
         },
         {
+          "kind": "box",
+          "at": [
+            -720,
+            445,
+            300
+          ],
+          "size": [
+            300,
+            30,
+            1900
+          ],
+          "round": 6,
+          "tint": "wood"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -720,
+            215,
+            -550
+          ],
+          "size": [
+            240,
+            430,
+            50
+          ],
+          "tint": "wood"
+        },
+        {
+          "kind": "box",
+          "at": [
+            -720,
+            215,
+            1150
+          ],
+          "size": [
+            240,
+            430,
+            50
+          ],
+          "tint": "wood"
+        },
+        {
+          "kind": "box",
+          "at": [
+            720,
+            445,
+            300
+          ],
+          "size": [
+            300,
+            30,
+            1900
+          ],
+          "round": 6,
+          "tint": "wood"
+        },
+        {
+          "kind": "box",
+          "at": [
+            720,
+            215,
+            -550
+          ],
+          "size": [
+            240,
+            430,
+            50
+          ],
+          "tint": "wood"
+        },
+        {
+          "kind": "box",
+          "at": [
+            720,
+            215,
+            1150
+          ],
+          "size": [
+            240,
+            430,
+            50
+          ],
+          "tint": "wood"
+        },
+        {
           "kind": "lathe",
           "at": [
             -270,
@@ -562,6 +869,104 @@
             -270,
             805,
             -400
+          ],
+          "r": 75,
+          "h": 12,
+          "segments": 10,
+          "tint": "soup",
+          "role": "fill"
+        },
+        {
+          "kind": "lathe",
+          "at": [
+            -270,
+            755,
+            300
+          ],
+          "profile": [
+            [
+              0,
+              0
+            ],
+            [
+              50,
+              0
+            ],
+            [
+              95,
+              80
+            ],
+            [
+              85,
+              80
+            ],
+            [
+              45,
+              12
+            ],
+            [
+              0,
+              12
+            ]
+          ],
+          "segments": 10,
+          "tint": "shell"
+        },
+        {
+          "kind": "cyl",
+          "at": [
+            -270,
+            805,
+            300
+          ],
+          "r": 75,
+          "h": 12,
+          "segments": 10,
+          "tint": "soup",
+          "role": "fill"
+        },
+        {
+          "kind": "lathe",
+          "at": [
+            -270,
+            755,
+            1000
+          ],
+          "profile": [
+            [
+              0,
+              0
+            ],
+            [
+              50,
+              0
+            ],
+            [
+              95,
+              80
+            ],
+            [
+              85,
+              80
+            ],
+            [
+              45,
+              12
+            ],
+            [
+              0,
+              12
+            ]
+          ],
+          "segments": 10,
+          "tint": "shell"
+        },
+        {
+          "kind": "cyl",
+          "at": [
+            -270,
+            805,
+            1000
           ],
           "r": 75,
           "h": 12,
@@ -621,9 +1026,9 @@
         {
           "kind": "lathe",
           "at": [
-            -270,
+            270,
             755,
-            400
+            300
           ],
           "profile": [
             [
@@ -657,9 +1062,9 @@
         {
           "kind": "cyl",
           "at": [
-            -270,
+            270,
             805,
-            400
+            300
           ],
           "r": 75,
           "h": 12,
@@ -672,7 +1077,7 @@
           "at": [
             270,
             755,
-            400
+            1000
           ],
           "profile": [
             [
@@ -708,7 +1113,7 @@
           "at": [
             270,
             805,
-            400
+            1000
           ],
           "r": 75,
           "h": 12,
@@ -756,7 +1161,7 @@
     "eat": "eat",
     "serve": "serve",
     "howto_cook": "Take the pot, serve the meal, and stay as long as you cook; step away from the pot to go.",
-    "howto_eat": "Sit down at the table; once the cook serves, you eat, and you may pass the bread; leave the table to go.",
+    "howto_eat": "Sit down at a free place at the table; once the cook serves, you eat from your bowl, and you may pass the bread; leave the table to go.",
     "already_served": "the meal is served already",
     "not_served_yet": "the cook has not served yet",
     "already_passed": "the bread has been passed already"

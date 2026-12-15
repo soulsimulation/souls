@@ -83,7 +83,7 @@ fn i7943_a_member_near_the_thing_keeps_its_tie_off_its_seat() {
     };
     for (path, form, want) in [
         ("celebration/party.json", "join_the_party", Some(6_000_000)),
-        ("food/shared_meal.json", "join_diner", Some(6_000_000)),
+        ("games/card_game.json", "sit_in_to_play", Some(6_000_000)),
     ] {
         let e = entry(path);
         let t = tie_of(&e, form, &taken(&e, form), node, node).expect("a tie");
@@ -106,6 +106,11 @@ fn i7943_a_member_near_the_thing_keeps_its_tie_off_its_seat() {
         skills::form_runner::role_within(&entry("games/chess_table.json"), "white"),
         None,
         "a player's place is its slot"
+    );
+    assert_eq!(
+        skills::form_runner::role_within(&entry("food/shared_meal.json"), "diner"),
+        None,
+        "#8301: a diner's place is its own place at the table"
     );
 
     // Off its seat (nobody holds it in the synthetic world), running no form of the tie's own thing.
