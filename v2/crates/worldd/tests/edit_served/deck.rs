@@ -446,6 +446,10 @@ fn deck_joists_on_rails_take_a_sheet_and_a_joist_under_it_stays_until_the_sheet_
     }
 
     // The sheet: on one joist refused, on both in.
+    k.walk(
+        &[(2, Deck::at(2_400, 900)), (3, Deck::at(-2_400, 900))],
+        "the joist crew leaves the sheet clear",
+    );
     let c = k.crew_at((0, 1), SHEET_ENDS, "Souls 1 and 2 to the sheet's ends");
     done(k.take(0, c, sheet), "Souls 1 and 2 take the sheet");
     let got = k.put(0, c, "sheet", Some(&[jb]));
@@ -933,6 +937,11 @@ impl Bay {
             self.leave(2, c);
             self.leave(3, c);
         }
+        // Step off the loose stock before the next crew raises it.
+        self.walk(
+            &[(2, Bay::at(-2_900, 850)), (3, Bay::at(2_900, 850))],
+            "the previous pair walks clear of the sheets",
+        );
         let [j2, j3, j4] = self.joists;
         for (k, (slot, on)) in [("s1", [j2, j3]), ("s2", [j3, j4])].into_iter().enumerate() {
             let sz = SHEETS_Z[k];

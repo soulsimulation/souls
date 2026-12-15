@@ -200,6 +200,16 @@ async fn six_souls_seat_one_rack_beam_each_at_its_own_grip() {
         3 * M,
     )
     .await;
+    // The fourth carrier is now free and still stands on the leading side.
+    // Leave the next three their path east before they pick it up.
+    let last = body_at(&w, body_of(&w, s8.soul));
+    walk_all(
+        &s,
+        &mut [&mut *s8],
+        &[v3(last.x, 0, at.z + 3 * M)],
+        "the fourth worker clears the next carry",
+    )
+    .await;
     let at = carry_by(&s, &mut [&mut *s5, &mut *s6, &mut *s7], &l, beam, at, 3 * M).await;
 
     // Six take it, carry it to 2.5 m west of the slot and step east to the bay's mouth: the front and the back in line
