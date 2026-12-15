@@ -252,7 +252,27 @@ fn run(kind: Restart) {
     });
     // A, B, S, T, E, C, D, F, U, V: 2 m apart along x from (x, z).
     let names = ["A", "B", "S", "T", "E", "C", "D", "F", "U", "V"];
-    let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = if std::env::var("EDEN_FACTS").is_ok() {
+        library
+    } else {
+        // Keep the N2 facts unchanged. The yard already has its stand, frames and beams, whose entries
+        // participate in the import. The frame's children admit the carry activity.
+        let entries = d.join("entries");
+        std::fs::create_dir(&entries).unwrap();
+        for entry in [
+            "body/humanoid.json",
+            "seating/chair.json",
+            "construction/frame_stand.json",
+            "construction/rack_upright.json",
+            "construction/rack_beam.json",
+            "construction/carry.json",
+        ] {
+            let file = Path::new(entry).file_name().unwrap();
+            std::fs::copy(library.join(entry), entries.join(file)).unwrap();
+        }
+        entries
+    };
     let w = seed_entries(&d, &text, names.len() as u64, (x, z), Some(&entries));
     let (maker, actor) = creator(0x56);
     static_creator(&w, maker);

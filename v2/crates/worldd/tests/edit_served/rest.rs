@@ -29,10 +29,9 @@ struct Conjure {
     _s: Served,
     socket: PathBuf,
     world: UnixStream,
-    actor: Actor,
+    creator: Id,
     rules: replica::tree::Rules,
     edits: u64,
-    planned: u64,
 }
 
 impl Conjure {
@@ -40,10 +39,10 @@ impl Conjure {
         let d = scratch(tag);
         let (facts, _) = yard_world(&d);
         let w = seed_entries(&d, &facts, souls, (52, -20), Some(&d.join("entries")));
-        let (id, actor) = creator(0xe2);
+        let (id, _) = creator(0xe2);
         static_creator(&w, id);
         let socket = d.join("s");
-        let s = serve_with(&w, &socket, None);
+        let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
         let (_, rules) = served_copy(&w);
         let world = connect_socket(&socket);
@@ -55,10 +54,9 @@ impl Conjure {
             _s: s,
             socket,
             world,
-            actor,
+            creator: id,
             rules,
             edits: 0,
-            planned: 0,
         }
     }
 
@@ -94,20 +92,27 @@ impl Conjure {
     }
 
     fn edit(&mut self, ops: Vec<Op>) -> Got {
-        loop {
-            self.edits += 1;
-            let bytes =
-                edit_batch_intent(&self.w, self.actor, self.edits, self.planned, ops.clone());
-            self.world
-                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
-                .unwrap();
-            self.world.write_all(&bytes).unwrap();
-            let got = socket_answer(&mut self.world);
-            self.planned = self.planned.max(got.version);
-            if got.reason != "edit.stale" {
-                return got;
-            }
-        }
+        // The clock stays here until this edit arrives. Plan against the actual served version, including any walks.
+        let (copy, _) = served_copy(&self.w);
+        self.edits += 1;
+        let bytes = edit_batch_intent(
+            &self.w,
+            Actor::Creator(self.creator),
+            self.edits,
+            copy.version(),
+            ops,
+        );
+        self.world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        self.world.write_all(&bytes).unwrap();
+        clock_sent(
+            &self.world,
+            clock_of(&self.w.dir).as_ref(),
+            self.creator,
+            self.edits,
+        );
+        socket_answer(&mut self.world)
     }
 
     fn placed(&mut self, ops: Vec<Op>, what: &str) -> Vec<Id> {
