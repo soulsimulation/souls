@@ -334,10 +334,20 @@ fn served_copy(w: &Seeded) -> (replica::apply::Replica, replica::tree::Rules) {
     let first = replica::effects::Part::read(first).expect("a non-input log record is a part");
     let path = PathBuf::from(replica::stream::header_path(&prefix))
         .with_file_name(replica::encode::to_hex(&first.header));
-    let header = replica::effects::Header::read(
-        &std::fs::read(w.dir.join("views").join(&path)).expect("the actual served header"),
-    )
-    .expect("a canonical served header");
+    // A creator answer can beat publication of the view. Keep this log snapshot
+    // and wait only for the file named by its first part.
+    let file = w.dir.join("views").join(&path);
+    let end = Instant::now() + Duration::from_secs(30);
+    let bytes = loop {
+        match std::fs::read(&file) {
+            Ok(bytes) => break bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => panic!("the actual served header: {e}"),
+        }
+    };
+    let header = replica::effects::Header::read(&bytes).expect("a canonical served header");
     assert_eq!(
         header.hash().to_bytes(),
         first.header,
