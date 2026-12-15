@@ -6,6 +6,7 @@
 //   node tools/entry/plan.mjs --check         say whether those files are as this writes them; exit 1 if not
 //   node tools/entry/plan.mjs --bays <n> [--deck-mm <mm>] [--stair <bay>:<l|r> | --stair none] [--kind <ns:name>]
 //                                             print one row's entry
+//   Add --joined --kind <creator:name> to admit a build activity under a kind in your own namespace.
 //
 // A row of n bays has n + 1 frames: each bay's beams meet the frame before it at its front seats and the frame after it
 // at its back seats, so a frame between two bays is one place that both bays' beams join. Each bay has a low and a high
@@ -19,7 +20,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isMain} from '../lib/is-main.mjs';
-import {loadDir} from './format.mjs';
+import {joinErrors, loadDir, validateEntry} from './format.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DIR = 'content/kinds/construction';
@@ -52,9 +53,30 @@ function seat(frame, face, side, y) {
   return hit[0][0];
 }
 
-/** One row of deck bays as a plan entry. `stair` is `{bay, side}` or null. */
-export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, kind = `mars:deck_row_${bays}`, kinds = libraryKinds()}) {
+/** The assembly activity is published from its source entry as `<kind>_activity`. */
+function buildChild(kinds) {
+  const source = need(kinds, 'mars:carry');
+  const kind = `${source.kind}_activity`;
+  if (kind !== 'mars:carry_activity') fail('mars:carry must publish mars:carry_activity');
+  const [error] = validateEntry(source);
+  if (error) fail(`${source.kind} ${error.path}: ${error.reason}`);
+  const roles = Object.keys(source.roles ?? {}).filter(name => name !== 'now' && name !== 'lasts_s');
+  if (roles.length < 2) fail(`${source.kind} needs at least two activity roles`);
+  if (source.state?.member_steps?.default !== 'assembly') fail(`${source.kind} needs member_steps.default assembly`);
+  return {kind, most: 1};
+}
+
+/** One row of deck bays as a plan entry. `stair` is `{bay, side}` or null. Joined rows use a creator's own namespace. */
+export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joined = false,
+  kind = joined ? undefined : `mars:deck_row_${bays}`, kinds = libraryKinds()}) {
   if (!(Number.isSafeInteger(bays) && bays >= 1)) fail('bays is a whole number from 1');
+  if (joined) {
+    if (typeof kind !== 'string') fail('joined rows require an explicit kind in your own namespace');
+    const ns = kind.split(':')[0];
+    if (ns === 'souls' || ns === 'eden' || [...kinds.keys()].some(name => name.startsWith(`${ns}:`))) {
+      fail(`${ns}: is reserved or in the library; use your own namespace for joined rows`);
+    }
+  }
   const [frame, beam, joist, sheet, flight] = ['frame', 'beam', 'joist', 'sheet', 'flight'].map(p => ({kind: PARTS[p], entry: need(kinds, PARTS[p])}));
   if (stair && !(Number.isSafeInteger(stair.bay) && stair.bay >= 1 && stair.bay <= bays && ['l', 'r'].includes(stair.side))) fail(`the stair goes on a bay from 1 to ${bays}, side l or r`);
   const levels = [...new Set(joints(frame.entry).map(([, p]) => p.at_mm[1]))].sort((a, b) => a - b);
@@ -104,6 +126,11 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, kind 
     motion: {how: 'fixed'}, loose: {ever: true}, text: {card}, card: {text: 'card'},
   };
   entry.looks = {shape: groundMarks(entry, kinds)};
+  if (joined) {
+    entry.children = {build: buildChild(kinds)};
+    const [error] = [...validateEntry(entry), ...joinErrors(entry, kinds)];
+    if (error) fail(`${error.path}: ${error.reason}`);
+  }
   return entry;
 }
 
@@ -157,11 +184,13 @@ export function library(root = ROOT) {
 function arg(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
 
 export function main(argv = process.argv.slice(2), root = ROOT) {
+  const joined = argv.includes('--joined');
+  if (joined && !argv.includes('--bays')) fail('--joined requires --bays');
   if (argv.includes('--bays')) {
     const s = arg(argv, '--stair'), [bay, side] = s && s !== 'none' ? s.split(':') : [];
     const stair = s === 'none' ? null : s ? {bay: Number(bay), side} : undefined;
     const bays = Number(arg(argv, '--bays'));
-    process.stdout.write(write(deckRow({bays, deckMm: arg(argv, '--deck-mm') ? Number(arg(argv, '--deck-mm')) : undefined, stair, kind: arg(argv, '--kind'), kinds: libraryKinds(root)})));
+    process.stdout.write(write(deckRow({bays, deckMm: arg(argv, '--deck-mm') ? Number(arg(argv, '--deck-mm')) : undefined, stair, joined, kind: arg(argv, '--kind'), kinds: libraryKinds(root)})));
     return 0;
   }
   const check = argv.includes('--check');
