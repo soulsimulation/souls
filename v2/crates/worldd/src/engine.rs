@@ -648,8 +648,8 @@ pub struct Engine {
     set_down_why: BTreeMap<Id, (&'static str, Micros)>,
     /// Crews newly holding a standing part (#5067, E209).
     stances: BTreeSet<Id>,
-    /// Held support to approaching stock. Consider a given carry once.
-    approaching: BTreeMap<Id, Id>,
+    /// Held support to (approaching stock, waiting at the outer end).
+    approaching: BTreeMap<Id, (Id, bool)>,
     /// #7757: each raise's crew whose hands go from where the raise ended to where a standing part is held, its
     /// contacts sampled until they are there (`raise::Finishing`): held only then.
     finishing_holds: BTreeMap<Id, raise::Finishing>,
