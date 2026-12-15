@@ -961,7 +961,7 @@ fn take_intent(
     {
         Sent::Sent => {
             // W10: told to the owner while a message given to this agent is open.
-            gw.sent_intent(&grant.key(), sequence, verb.as_str());
+            gw.sent_intent(&grant.key(), session, sequence, verb.as_str());
             None
         }
         Sent::Restarting => {

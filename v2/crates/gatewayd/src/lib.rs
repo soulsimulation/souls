@@ -624,12 +624,11 @@ impl Gateway {
         self.agents_changed(&mut hub);
     }
 
-    /// Whether any grant holds an open socket here now: the mailbox is read only then ([`mailbox::run`]).
+    /// Whether any grant's agent holds an open socket here now: the mailbox is read only then ([`mailbox::run`]), since
+    /// a page's own socket is given none of it.
     pub fn agents_signed_in(&self) -> bool {
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        hub.grants
-            .values()
-            .any(|h| h.sessions.values().any(|l| !l.frames.is_closed()))
+        hub.grants.values().any(Held::agent)
     }
 
     fn agents_changed(&self, hub: &mut Hub) {
@@ -731,8 +730,9 @@ impl Gateway {
         }
     }
 
-    /// The mailbox's open messages, `(grant key, id, text frame)`: each given once to each of its grant's signed-in
-    /// sockets. A message no longer open is forgotten, so ids given stay as few as the open messages.
+    /// The mailbox's open messages, `(grant key, id, text frame)`: each given once to each of its grant's agent's
+    /// signed-in sockets, never to a page's own (#8335: it was, and the box was told the message was picked with no
+    /// agent there). A message no longer open is forgotten, so ids given stay as few as the open messages.
     pub fn post_mail(&self, open: Vec<(Vec<u8>, String, String)>) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let ids: BTreeSet<&str> = open.iter().map(|(_, id, _)| id.as_str()).collect();
@@ -750,7 +750,7 @@ impl Gateway {
                 continue;
             };
             let mut given = false;
-            for live in held.sessions.values_mut() {
+            for live in held.sessions.values_mut().filter(|l| !l.page) {
                 if !live.mailed.contains(id) && live.mail.try_send(frame.clone()).is_ok() {
                     live.mailed.insert(id.clone());
                     given = true;
@@ -908,12 +908,14 @@ impl Gateway {
         }
     }
 
-    /// W10: the grant `key` sent intent `sequence` (`verb`) to the world. Noted, and told to its owner, only while a
-    /// message given to it is open.
-    pub fn sent_intent(&self, key: &[u8], sequence: u64, verb: &str) {
+    /// W10: the grant `key`'s socket signed in as `session` sent intent `sequence` (`verb`) to the world. Noted, and
+    /// told to its owner, only while a message given to it is open, and only from its agent: a page's own edit is not
+    /// the agent's work on that message (#8335).
+    pub fn sent_intent(&self, key: &[u8], session: u64, sequence: u64, verb: &str) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = hub.grants.get_mut(key)
             && !held.mailed.is_empty()
+            && held.sessions.get(&session).is_some_and(|l| !l.page)
         {
             held.doing.insert(sequence, verb.to_owned());
             self.tell_watchers(key, mailbox::doing(sequence, verb, "sent", None));
@@ -1523,6 +1525,52 @@ mod tests {
         gw.detach(creator, agent.session);
         assert!(watching.try_recv().is_err(), "let go twice, told once");
         now(false, false);
+    }
+
+    #[test]
+    fn a_command_waits_for_the_agent_and_the_pages_own_edits_are_not_its_work() {
+        let gw = gateway();
+        let creator = grant("creator");
+        let (_, _, mut watching) = gw.watch(&[creator]);
+        watching.try_recv().unwrap();
+        let open = || {
+            vec![(
+                creator.key(),
+                "m_1".to_owned(),
+                r#"{"mail":{"id":"m_1"}}"#.to_owned(),
+            )]
+        };
+        // The page only: the mailbox is not read for it, and a command read anyway is given to nobody. It waits, and
+        // the box hears nothing, as with no page.
+        let mut page = page_in(&gw, creator);
+        assert!(!gw.agents_signed_in());
+        gw.post_mail(open());
+        assert!(page.mail.try_recv().is_err(), "not the page's");
+        assert!(watching.try_recv().is_err(), "not picked");
+        // The page's edit while the command waits: not told as work on it.
+        gw.sent_intent(&creator.key(), page.session, 1, "edit");
+        assert!(
+            watching.try_recv().is_err(),
+            "the page's edit is not the agent's"
+        );
+        // The agent comes: given the command, which is picked; its intents are its work, the page's are not.
+        let mut agent = sign_in(&gw, creator);
+        watching.try_recv().unwrap();
+        assert!(gw.agents_signed_in());
+        gw.post_mail(open());
+        assert_eq!(agent.mail.try_recv().unwrap(), r#"{"mail":{"id":"m_1"}}"#);
+        assert!(page.mail.try_recv().is_err());
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            r#"{"mail":{"id":"m_1","state":"picked"}}"#
+        );
+        gw.sent_intent(&creator.key(), page.session, 2, "edit");
+        assert!(watching.try_recv().is_err(), "the page's edit, still not");
+        gw.sent_intent(&creator.key(), agent.session, 3, "edit");
+        assert_eq!(
+            watching.try_recv().unwrap(),
+            mailbox::doing(3, "edit", "sent", None)
+        );
     }
 
     #[test]
