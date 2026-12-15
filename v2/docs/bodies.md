@@ -440,7 +440,10 @@ have places to stand for a medium body and none for a large one, and a large bod
 one rule for where a walk before a sit ends (`View::walk_end`, from `PlaceAt::walk_end`, within the sit's reach), and
 writes `place-classes.json` (`souls-place-classes/1`) beside the entries, served by `gatewayd --entries` after them:
 the classes judged, then each seat some class cannot take, with its thing, its slot's name and those classes
-(`cannot`). Unusable is certain; usable is not proved, as no route is searched (`"proves": "cannot"`). A seat not
+(`cannot`). A class whose body the place would not let out again is listed too (#8476): the hand-in's own rule
+(`sim::slots::rises_out`, which refuses it `place-no-stand-point`), asked on the class's surfaces in the stance a form
+takes the place in (standing for a standing slot), so a standing place by a wall is listed for the classes too large to
+step out of it. Unusable is certain; usable is not proved, as no route is searched (`"proves": "cannot"`). A seat not
 listed is one every judged class can use, as far as the fact proves. An agent does not offer its body a seat its class
 cannot take. After a god's edit or its undo (#7688), the edit checker's thread, never the clock, judges again the
 places the edit touched and those near ground it cut again, and writes the file again when the fact changed; a

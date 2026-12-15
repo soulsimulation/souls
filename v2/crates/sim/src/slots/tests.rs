@@ -3386,6 +3386,142 @@ fn i8451_a_standing_place_admits_only_a_body_its_rise_lets_out() {
     );
 }
 
+/// #8476: the entry rule a hand-in is refused `place-no-stand-point` by is [`super::rises_out`] itself, the rule worldd's
+/// published place classes ask for each class: over #8451's two places (one by a cut, one raised over its thing's own
+/// box), for a standard and a medium body, taken standing and seated, a hand-in is refused `place-no-stand-point`
+/// exactly where `rises_out`, asked with the world's own holds and the thing's [`Slots::around`], says the body is
+/// not let out again.
+#[test]
+fn i8476_the_hand_in_and_rises_out_agree_for_each_class_and_stance() {
+    let by_a_cut = (
+        Place {
+            height: 0,
+            stand: [0, 100_000],
+            ..chair()
+        },
+        Vec3::new(0, 0, 0),
+        60,
+        false,
+    );
+    let raised = (
+        Place {
+            height: 470_000,
+            stand: [0, 489_000],
+            ..chair()
+        },
+        Vec3::new(0, 470_000, 20_000),
+        528,
+        true,
+    );
+    let mut seen = Vec::new();
+    for (name, (place, point, front, own)) in [("by a cut", by_a_cut), ("raised", raised)] {
+        for size in [Size::Standard, Size::Medium] {
+            for stance in [Stance::Stand, Stance::Sit] {
+                let mut w = world_with(place.clone(), point, front, 700_000);
+                if own {
+                    w.slots.footprint(
+                        w.chair,
+                        vec![[
+                            [-250_000, -250_000],
+                            [250_000, -250_000],
+                            [250_000, 228_000],
+                            [-250_000, 228_000],
+                        ]],
+                    );
+                }
+                let build = replica::kinds::sizes::Build {
+                    size,
+                    ..replica::kinds::sizes::Build::STANDARD
+                };
+                let b = w.mint.mint().expect("id");
+                let frame = Frame {
+                    node: fixture(1),
+                    slot: None,
+                };
+                let placed = w.floors[&fixture(1)]
+                    .place(b, frame, Vec3::new(-1_500_000, 0, 600_000), Quat::IDENTITY)
+                    .expect("placed");
+                w.c.add_built(family(), placed, build).expect("added");
+                w.slots.admit(b, build);
+                w.every_class = true;
+                let case = format!("{name}, {}, {stance:?}", size.name());
+                let at = w.slots.place(w.chair).expect("the place").clone();
+                let rises = super::rises_out(
+                    &Wet {
+                        floors: &w.floors,
+                        water: &w.water,
+                        sealed: &w.sealed,
+                        every_class: w.every_class,
+                    },
+                    &w.floors[&fixture(1)],
+                    &at,
+                    0,
+                    stance,
+                    b,
+                    build,
+                    !w.slots.holds_of(w.chair, at.place.slot).is_empty(),
+                    std::sync::Arc::new(w.slots.around(w.chair)),
+                )
+                .expect("judged");
+                let refused = hand_in_as(&mut w, b, stance)
+                    .err()
+                    .is_some_and(|r| r.name == "place-no-stand-point");
+                assert_eq!(rises, !refused, "{case}");
+                seen.push((case, rises));
+            }
+        }
+    }
+    let seen: Vec<(&str, bool)> = seen.iter().map(|(c, a)| (c.as_str(), *a)).collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("by a cut, standard, Stand", false),
+            ("by a cut, standard, Sit", true),
+            ("by a cut, medium, Stand", false),
+            ("by a cut, medium, Sit", true),
+            ("raised, standard, Stand", true),
+            ("raised, standard, Sit", true),
+            ("raised, medium, Stand", true),
+            ("raised, medium, Sit", true),
+        ],
+        "which bodies are let out"
+    );
+}
+
+/// `b`'s hand-in into the chair's slot at 0 µs in `stance` (the sit move, as a form's sit or standing hand-off asks
+/// it), on the world's floors as [`run_near`] reads them: its answer.
+fn hand_in_as(
+    w: &mut World,
+    b: Id,
+    stance: Stance,
+) -> Result<crate::moves::Instance, replica::effects::Refusal> {
+    let req = Request {
+        body: b,
+        thing: w.chair,
+        slot: None,
+        mv: &mv("souls:sit"),
+        stance,
+    };
+    w.slots
+        .commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &Wet {
+                floors: &w.floors,
+                water: &w.water,
+                sealed: &w.sealed,
+                every_class: w.every_class,
+            },
+            &[req],
+            0,
+        )
+        .remove(0)
+        .1
+}
+
 /// #5883: a body handed standing into a slot of several places (E16: a dance floor's one slot for its dancers) takes
 /// the free place nearest where it stands, the one its walk aimed at, not the lowest; a sit into the same slot keeps
 /// the lowest free place, as before. A body already in the nearest place leaves it to the next nearest.

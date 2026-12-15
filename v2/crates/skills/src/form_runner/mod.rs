@@ -773,8 +773,9 @@ fn approach_in_areas(entry: &Value, bound: &mut Vec<Step>) -> Result<(), Refusal
 }
 
 /// Whether slot `slot` of the kind `entry` is a standing slot (C33, #3598): it admits a body and names no posture
-/// (a phone box's inside, a pool table's side, a balloon's basket).
-fn standing(entry: &Value, slot: &str) -> bool {
+/// (a phone box's inside, a pool table's side, a balloon's basket). A form's `reparent` of the actor into one hands it
+/// in standing (`stand_in`); worldd's place classes judge its rise so too (#8476).
+pub fn standing(entry: &Value, slot: &str) -> bool {
     entry
         .get("slots")
         .and_then(|ss| ss.get(slot))
