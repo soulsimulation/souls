@@ -1,0 +1,18 @@
+# The outside check (#8112; v2/docs/runbook/alerts.md, "The outside check"): a scheduled worker at the CDN provider,
+# every five minutes. deploy.sh adds the state's KV namespace (bound as STATE) and the account at deploy time, so no id
+# is kept here.
+name = "souls-outside-check"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+ORIGIN = "https://soul.game"
+WORLD = "eden"
+GITHUB_REPOSITORY = "soulsimulation/soulsimulation"
+
+[observability]
+enabled = true
