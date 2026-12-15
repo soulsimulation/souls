@@ -10,11 +10,11 @@ use replica::intents::Fallback;
 fn west_rack() -> Id {
     id(71)
 }
-fn east_rack() -> Id {
+pub(super) fn east_rack() -> Id {
     id(72)
 }
 
-fn racks() -> Replica {
+pub(super) fn racks() -> Replica {
     let at = |dx: i64, dz: i64| Vec3::new(at1().x + dx, 0, at1().z + dz);
     let mut changes = built();
     changes.push(create(
@@ -56,7 +56,7 @@ fn stop(sequence: u64, of: u64) -> Vec<u8> {
 }
 
 /// The first Soul's act of `ranks`, best first.
-fn listed(sequence: u64, ranks: &[(&str, Id)], expiry: i64) -> Vec<u8> {
+pub(super) fn listed(sequence: u64, ranks: &[(&str, Id)], expiry: i64) -> Vec<u8> {
     let bytes = intent_bytes(
         w1(),
         sequence,
@@ -82,17 +82,17 @@ fn listed(sequence: u64, ranks: &[(&str, Id)], expiry: i64) -> Vec<u8> {
 /// 5.6 s, the second's would be at 12.35 s.
 const EXPIRY: i64 = 8_000_000;
 
-fn far() -> i64 {
+pub(super) fn far() -> i64 {
     answers::now() + 600_000_000
 }
 
-type Frames = std::sync::mpsc::Receiver<Vec<u8>>;
+pub(super) type Frames = std::sync::mpsc::Receiver<Vec<u8>>;
 /// An act's count of progress answers, its final answer and that answer's words.
-type Ended = (usize, Result<(), String>, String);
+pub(super) type Ended = (usize, Result<(), String>, String);
 /// What each form run was done at, and how each ended.
-type Runs = (Vec<Id>, Vec<String>);
+pub(super) type Runs = (Vec<Id>, Vec<String>);
 
-fn arrive(run: &Run, tick: i64, bytes: Vec<u8>) -> Frames {
+pub(super) fn arrive(run: &Run, tick: i64, bytes: Vec<u8>) -> Frames {
     let (reply, rx) = std::sync::mpsc::channel();
     run.world
         .events
@@ -101,7 +101,7 @@ fn arrive(run: &Run, tick: i64, bytes: Vec<u8>) -> Frames {
     rx
 }
 
-fn run_to(run: &Run, tick: i64) {
+pub(super) fn run_to(run: &Run, tick: i64) {
     let (done, ran) = std::sync::mpsc::channel();
     run.world
         .events
@@ -111,7 +111,7 @@ fn run_to(run: &Run, tick: i64) {
 }
 
 /// How many progress answers the act had, its one final answer, and that answer's words.
-fn ended(rx: &Frames) -> Ended {
+pub(super) fn ended(rx: &Frames) -> Ended {
     let (progress, ends): (Vec<_>, Vec<_>) = rx
         .try_iter()
         .partition(|f| answers::progress_of(f).is_some());
@@ -130,7 +130,7 @@ fn ended(rx: &Frames) -> Ended {
 }
 
 /// Every form run of the first Soul in the log, in order: the thing it was done at when it started, and how each ended.
-fn runs(store: &Mem) -> Runs {
+pub(super) fn runs(store: &Mem) -> Runs {
     let log = store.0.lock().unwrap().bytes.clone();
     let (mut at, mut how) = (Vec::new(), Vec::new());
     for rec in recover(&log).unwrap().records {

@@ -1992,6 +1992,8 @@ mod mid_turn_copy;
 mod named_args;
 #[path = "acts/no_reach.rs"]
 mod no_reach;
+#[path = "acts/reopened.rs"]
+mod reopened;
 #[path = "acts/seat_held.rs"]
 mod seat_held;
 #[path = "acts/shipped_hatch.rs"]
