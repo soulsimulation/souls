@@ -660,6 +660,9 @@ struct Sight<'a> {
     walks: BTreeMap<Id, (usize, Id, Name)>,
     /// The bodies whose walk in progress is an approach to a move's point (#3688).
     approaches: BTreeSet<Id>,
+    /// #8300: of those, each one whose form sets fields of its thing: the thing and those fields' new values, so the
+    /// approach is aimed clear of what a moving part would sweep.
+    swing_sets: BTreeMap<Id, (Id, Vec<(u64, replica::encode::Value)>)>,
     /// Each run's walk in progress right before a sit into a slot the places hold: its step, the seat's floor and its
     /// stand point on that floor (moved clear at registration when the entry's point is blocked).
     sit_walks: BTreeMap<Id, (usize, Id, Vec3)>,
@@ -1562,6 +1565,7 @@ impl Geometry for Sight<'_> {
         } else {
             (node, at, None)
         };
+        let aim = aim.map(|a| self.clear_of_swing(body, a, node, at));
         let mut planning = self.planning.borrow_mut();
         let query = FormQuery::Walk {
             node,
@@ -1818,7 +1822,180 @@ impl Sight<'_> {
     }
 }
 
+impl Sight<'_> {
+    /// #8300: the space the moving parts of `target` would sweep if its fields `sets` (by number) took those values,
+    /// each part's wedge carried onto the floor `body` stands on ([`Sight::carry`]), with that floor. None when no
+    /// part would turn.
+    fn sweeps_on_floor(
+        &self,
+        body: Id,
+        target: Id,
+        sets: &[(u64, replica::encode::Value)],
+    ) -> Option<(Id, Vec<replica::kinds::parts::Sweep>)> {
+        use replica::kinds::parts;
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let number = |field: &str| match entry.get("state")?.get(field)?.get("n")? {
+            Json::Int(k) => u64::try_from(*k).ok(),
+            _ => None,
+        };
+        let after = |field: &str| {
+            let k = number(field)?;
+            let (_, v) = sets.iter().find(|(f, _)| *f == k)?;
+            parts::held_words(&entry, field, v)
+        };
+        let fields = n.fields();
+        let found = parts::sweeps(&entry, &parts::held(&entry, fields), &after);
+        if found.is_empty() {
+            return None;
+        }
+        let me = self.bodies.get(&body)?;
+        let (floor, _) = self.body_on_floor(body, me);
+        let on = |x: i64, z: i64| {
+            self.with_view(body, |view| {
+                self.carry(view, target, Vec3::new(x, 0, z), &|f| {
+                    self.same_frame(f, floor)
+                })
+            })
+            .flatten()
+            .map(|(_, q)| [q.x, q.z])
+        };
+        let carried = found
+            .iter()
+            .filter_map(|(_, s)| {
+                let pivot = on(s.pivot[0], s.pivot[1])?;
+                let end = |d: [i64; 2]| {
+                    on(s.pivot[0] + d[0], s.pivot[1] + d[1])
+                        .map(|q| [q[0] - pivot[0], q[1] - pivot[1]])
+                };
+                Some(parts::Sweep {
+                    pivot,
+                    from: end(s.from)?,
+                    to: end(s.to)?,
+                })
+            })
+            .collect();
+        Some((floor, carried))
+    }
+
+    /// #8300: an approach's aim `aim` (on floor `floor`, at the move's point `at`) moved clear of what a part of the
+    /// run's thing would sweep, by the body's radius and how near a walk comes to its end ([`skills::route::AT_GOAL`]),
+    /// so the body stands outside the swing when the move starts: of the places round the point within a hand's reach
+    /// ([`SWING_RINGS_MM`], every [`SWING_STEP_MDEG`]) that are so clear, the one nearest the body; with none, the
+    /// place nearest the aim that is.
+    fn clear_of_swing(&self, body: Id, aim: Vec3, floor: Id, at: Vec3) -> Vec3 {
+        let Some((thing, sets)) = self.swing_sets.get(&body) else {
+            return aim;
+        };
+        let Some((on, sweeps)) = self.sweeps_on_floor(body, *thing, sets) else {
+            return aim;
+        };
+        if on != floor {
+            return aim;
+        }
+        let clear = self.radius_of(body) + skills::route::AT_GOAL;
+        let held = |q: [i64; 2]| sweeps.iter().any(|s| s.holds(q, clear));
+        if !held([aim.x, aim.z]) {
+            return aim;
+        }
+        let from = self.bodies.get(&body).map_or(aim, |b| b.pose.position);
+        let gap =
+            |q: [i64; 2]| (i128::from(q[0] - from.x)).pow(2) + (i128::from(q[1] - from.z)).pow(2);
+        let round = SWING_RINGS_MM.iter().flat_map(|r| {
+            (0..360_000 / SWING_STEP_MDEG).filter_map(move |k| {
+                let v = replica::pose::Quat::from_yaw_mdeg(k * SWING_STEP_MDEG)
+                    .ok()?
+                    .rotate(Vec3::new(r * 1000, 0, 0))
+                    .ok()?;
+                Some([at.x + v.x, at.z + v.z])
+            })
+        });
+        let q = round
+            .filter(|q| !held(*q))
+            .min_by_key(|q| gap(*q))
+            .unwrap_or_else(|| {
+                sweeps
+                    .iter()
+                    .fold([aim.x, aim.z], |q, s| s.clear_of(q, clear))
+            });
+        Vec3::new(q[0], aim.y, q[1])
+    }
+
+    /// How far a body keeps clear of a part's sweep, µm: its class's radius.
+    fn radius_of(&self, body: Id) -> i64 {
+        self.builds
+            .get(&body)
+            .map_or(replica::kinds::sizes::Size::Standard.radius_mm(), |b| {
+                b.size.radius_mm()
+            })
+            * 1000
+    }
+}
+
 impl Reach for Sight<'_> {
+    /// #8300: each body on `body`'s floor whose edge is within the sweep ([`Sight::sweeps_on_floor`]), with the place
+    /// nearest it clear of every part's sweep by its radius.
+    fn touch(
+        &self,
+        target: Id,
+        point: &Name,
+        sets: &[(u64, replica::encode::Value)],
+    ) -> Option<(Vec3, Vec3)> {
+        use replica::kinds::parts;
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        let entry = entry_as_written(self.kinds, self.tree, &n)?;
+        let name = point.as_str().rsplit(':').next()?;
+        entry.get("points")?.get(name)?.get("part")?;
+        let fields = n.fields();
+        let now = parts::held(&entry, fields);
+        let number = |field: &str| match entry.get("state")?.get(field)?.get("n")? {
+            Json::Int(k) => u64::try_from(*k).ok(),
+            _ => None,
+        };
+        let after = |field: &str| {
+            number(field)
+                .and_then(|k| sets.iter().find(|(f, _)| *f == k))
+                .and_then(|(_, v)| parts::held_words(&entry, field, v))
+                .or_else(|| now(field))
+        };
+        // A part at rest leaves its points where the entry writes them.
+        let at = |posed: Option<Json>| {
+            let p = posed.unwrap_or_else(|| entry.as_ref().clone());
+            let a = p.get("points")?.get(name)?.get("at_mm")?;
+            let mm = |i: usize| match a.arr()?.get(i)? {
+                Json::Int(v) => i64::try_from(*v).ok()?.checked_mul(1000),
+                _ => None,
+            };
+            Some(Vec3::new(mm(0)?, mm(1)?, mm(2)?))
+        };
+        Some((
+            at(parts::posed(&entry, &now))?,
+            at(parts::posed(&entry, &after))?,
+        ))
+    }
+
+    fn in_swing(
+        &self,
+        body: Id,
+        target: Id,
+        sets: &[(u64, replica::encode::Value)],
+    ) -> Vec<(Id, [i64; 2])> {
+        let Some((floor, sweeps)) = self.sweeps_on_floor(body, target, sets) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (id, b) in self.bodies.iter() {
+            let (on, p) = self.body_on_floor(body, b);
+            let r = self.radius_of(*id);
+            if on != floor || !sweeps.iter().any(|s| s.holds([p.x, p.z], r)) {
+                continue;
+            }
+            let clear = sweeps.iter().fold([p.x, p.z], |q, s| s.clear_of(q, r));
+            out.push((*id, clear));
+        }
+        out
+    }
+
     /// To another body, from feet to feet, each where it is ([`Sight::body_on_floor`]: a seated one at its seat); to a
     /// thing, from the body's edge to its point or its nearest surface
     /// ([`Sight::to_thing`]), else to its place in the tree; across x and z, and in height beyond the body's reach
@@ -3370,6 +3547,20 @@ pub(crate) fn entry_in<'a>(
     tree: &Tree,
     n: &replica::tree::NodeRef<'_>,
 ) -> Option<std::borrow::Cow<'a, Json>> {
+    let entry = entry_as_written(kinds, tree, n)?;
+    // #8300: a point on a moving part is where the part has carried it (a door's handle on its open leaf).
+    let fields = n.fields();
+    let posed = replica::kinds::parts::posed(&entry, &replica::kinds::parts::held(&entry, fields));
+    Some(posed.map_or(entry, std::borrow::Cow::Owned))
+}
+
+/// A node's entry as its kind writes it: its points where they are with every moving part at rest ([`entry_in`] poses
+/// them).
+fn entry_as_written<'a>(
+    kinds: &'a Json,
+    tree: &Tree,
+    n: &replica::tree::NodeRef<'_>,
+) -> Option<std::borrow::Cow<'a, Json>> {
     kinds
         .get(entry_of(n))
         .map(std::borrow::Cow::Borrowed)
@@ -3378,6 +3569,12 @@ pub(crate) fn entry_in<'a>(
                 .map(std::borrow::Cow::Owned)
         })
 }
+
+/// #8300: how far from a move's point the places an approach clear of a swing may stand, mm: within a hand's reach of
+/// it from a body's edge (a move's usual reach, 600 mm, and a standard body's radius, 280 mm).
+const SWING_RINGS_MM: [i64; 3] = [500, 650, 800];
+/// #8300: the turn between two such places on a ring, millidegrees.
+const SWING_STEP_MDEG: i64 = 15_000;
 
 /// The plain name (`namespace:name`) of a node's kind.
 fn plain(kind: &Name) -> &str {
@@ -4149,6 +4346,7 @@ impl Acts {
         let context = self.forms.planning_context();
         let walks = self.forms.walks();
         let approaches = self.forms.approaches();
+        let swing_sets = self.forms.approach_sets();
         self.planning.borrow_mut().keep(&context);
         let mut sit_walks = BTreeMap::new();
         let mut near = BTreeMap::new();
@@ -4271,6 +4469,7 @@ impl Acts {
             context,
             walks,
             approaches,
+            swing_sets,
             sit_walks,
             goals: self.forms.goal_walks(),
             walk_moves: self

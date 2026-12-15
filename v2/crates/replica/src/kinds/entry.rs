@@ -9,9 +9,10 @@
 //! - **4** links, numbered by each type's `n`: `{1: name, 2: from, 3: most, 4: most_per}`;
 //! - **5** points, numbered 1, 2, ... in the file's order: `{1: name, 2: at_mm, 3: role, 4: yaw_mdeg}`, and for a
 //!   `joint` (a connector) `5: connector kind, 6: the kind it mates with`; a grip may declare
-//!   `7: hand_offsets_mm`, two centered local vectors for its lying hand contacts;
+//!   `7: hand_offsets_mm`, two centered local vectors for its lying hand contacts; a point on a moving part names it,
+//!   `8: part` (#8300);
 //! - **6** slots, numbered 1, 2, ... in the file's order: `{1: what it admits, 2: at_mm, 3: name, 4?: approach_mdeg}` (0 omitted, 180000 the reverse lay approach);
-//! - **7** geometry `{1: bounds_mm, 2: front, 3: solids_mm, 4: floors, 5: stairs, 6: ladders, 7: under}` (E4: `"none"`
+//! - **7** geometry `{1: bounds_mm, 2: front, 3: solids_mm, 4: floors, 5: stairs, 6: ladders, 7: under, 8: parts}` (E4: `"none"`
 //!   for a thing with no front; 3, its own walk boxes, [`super::defined::solids_of`]; 4 to 6, what it is walked on and
 //!   up, [`super::ways`]; 7, `"open"` for a thing given no box under its slots, [`super::defined::under_open`], left
 //!   out for `"boxed"`, the default, so a kind that says nothing keeps its hash), **18** motion `{1: how}`, **19** loose `{1: 1}` (ever) or `{2: us}`;
@@ -80,6 +81,12 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
                         (5, stairs),
                         (6, ladders),
                         (7, under(v)?),
+                        (
+                            8,
+                            v.get("parts")
+                                .map(|p| in_order(p, moving_part))
+                                .transpose()?,
+                        ),
                     ]),
                 )
             }
@@ -259,6 +266,30 @@ fn point(n: &str, p: &Value) -> Result<String, String> {
         (5, p.get("connector").map(quoted).transpose()?),
         (6, p.get("mates").map(quoted).transpose()?),
         (7, hand_offsets(p)?),
+        (8, p.get("part").map(quoted).transpose()?),
+    ]))
+}
+
+/// A moving part (`geometry.parts`, #8300, [`super::parts`]): `{1: name, 2: field, 3: axis, 4: pivot_mm, 5: edge_mm,
+/// 6: [[value, turn_mdeg], ...]}`, its turns in the file's order.
+fn moving_part(n: &str, p: &Value) -> Result<String, String> {
+    let turns = p
+        .get("turn_mdeg")
+        .and_then(Value::obj)
+        .map(|t| {
+            t.iter()
+                .map(|(k, v)| Ok(format!("[{}, {}]", name(k)?, diag(v)?)))
+                .collect::<Result<Vec<_>, String>>()
+                .map(|rows| format!("[{}]", rows.join(", ")))
+        })
+        .transpose()?;
+    Ok(map(&[
+        (1, Some(name(n)?)),
+        (2, p.get("field").map(quoted).transpose()?),
+        (3, p.get("axis").map(quoted).transpose()?),
+        (4, p.get("pivot_mm").map(diag).transpose()?),
+        (5, p.get("edge_mm").map(diag).transpose()?),
+        (6, turns),
     ]))
 }
 
