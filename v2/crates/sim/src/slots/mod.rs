@@ -2030,15 +2030,21 @@ impl Slots {
         // A body handed in standing into a slot of several places takes the free one nearest it (#5883), the place its
         // walk aimed at; every other the lowest free place, as before. #8492: of the places that take it
         // ([`Slots::takes`]), as its walk was aimed; where none does, the place it would have taken, refused below.
+        // Judged where the seat stands now: a slot that moves with its cabin at its own stop, as `can_rise` judges it
+        // below (its refusals by name come there, after `place-taken`).
+        let here = match self.stop_now(key, now, crate::links::boarding::CROSSING) {
+            Ok(Some((p, true))) => p,
+            _ => at,
+        };
         let pick = |ok: &dyn Fn(u32) -> bool| {
-            if r.stance == Stance::Stand && at.most() > 1 {
-                self.nearest_free_spot(key, at, c, r.body, ok)
+            if r.stance == Stance::Stand && here.most() > 1 {
+                self.nearest_free_spot(key, here, c, r.body, ok)
             } else {
                 self.free_spot_where(key, ok)
             }
         };
-        let spot = if at.most() > 1 {
-            pick(&self.taking(c, floors, at, r.stance, r.body))
+        let spot = if here.most() > 1 {
+            pick(&self.taking(c, floors, here, r.stance, r.body))
         } else {
             None
         }

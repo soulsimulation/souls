@@ -4476,8 +4476,17 @@ impl Acts {
                     let near = b.runner.controller.near();
                     let (controller, floors): (_, &dyn sim::mover::Floors) =
                         (&b.runner.controller, &b.town);
+                    // the cheap look at who stands there first, then the entry rule
                     let skip = |k: u32, walker: Id| {
-                        !controller.build(walker).is_some_and(|build| {
+                        p.facing.rotate(p.spot(k)).is_ok_and(|d| {
+                            near.bodies_within(
+                                p.floor,
+                                [stand.x + d.x, stand.z + d.z],
+                                sim::controller::LANDING_ROOM,
+                            )
+                            .iter()
+                            .any(|(o, _)| *o != walker)
+                        }) || !controller.build(walker).is_some_and(|build| {
                             b.slots.takes(
                                 floors,
                                 p,
@@ -4486,14 +4495,6 @@ impl Acts {
                                 walker,
                                 build,
                             )
-                        }) || p.facing.rotate(p.spot(k)).is_ok_and(|d| {
-                            near.bodies_within(
-                                p.floor,
-                                [stand.x + d.x, stand.z + d.z],
-                                sim::controller::LANDING_ROOM,
-                            )
-                            .iter()
-                            .any(|(o, _)| *o != walker)
                         })
                     };
                     let aimed = aim_places(&mut self.aims, (node, slot), &walkers, &free, &skip);
