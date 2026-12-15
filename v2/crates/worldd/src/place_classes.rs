@@ -20,7 +20,8 @@
 //!   only when no place of it both walks and lets the class out: each place `k` judged by the walk to it
 //!   ([`PlaceAt::walk_end_of`], the act's own: a standing place's own stand point, else the seat's) and by the entry
 //!   rule for that place, in order, the first that takes the class ending the search. So a seat whose first place is
-//!   in a wall's clearance and whose next is open is listed for no class: a body handed into the next is let out.
+//!   in a wall's clearance and whose next is open is listed for no class. The world sends a body there by the same
+//!   rule ([`sim::slots::Slots::takes`]): a walk is aimed at, and a hand-in takes, only a place that takes it.
 //! - **Unusable is certain; usable is not proved.** No route is searched (it needs a walker, and Eden has thousands of
 //!   places), so a class not named as unable may still find no way there from where it stands (a place sealed off, a
 //!   doorway shut). The fact says so itself: `"proves": "cannot"`.
@@ -854,6 +855,40 @@ mod tests {
         // The same on one thread as on many.
         let on_one = PlaceClasses::of_on(&mut town, &kinds, &two, 1);
         assert_eq!(on_one.to_json().to_json(), fact.to_json().to_json());
+        // The world sends a body where the fact says (#8492 review): the hand-in's predicate (`Slots::takes`, which
+        // picks its place) agrees with the fact's rule place by place, for every class, and a medium walker joining
+        // the empty seat is aimed at place 1, not place 0, where its hand-in would be refused.
+        let mut slots = sim::slots::Slots::new();
+        slots.add(two[0].clone()).expect("a place");
+        let body = Id::new(Scope([0x7c; 16]), 1).unwrap();
+        for size in [Size::Small, Size::Medium, Size::Large] {
+            let build = Build {
+                size,
+                ..Build::STANDARD
+            };
+            for k in 0..2 {
+                assert_eq!(
+                    slots.takes(&town, &two[0], k, Stance::Stand, body, build),
+                    super::rises_out(&town, &two[0], k, e, size),
+                    "{} at place {k}",
+                    size.name()
+                );
+            }
+        }
+        let medium = Build {
+            size: Size::Medium,
+            ..Build::STANDARD
+        };
+        let skip =
+            |k: u32, walker: Id| !slots.takes(&town, &two[0], k, Stance::Stand, walker, medium);
+        let aimed = crate::acts::aim_places(
+            &mut BTreeMap::new(),
+            (s, 1),
+            &[(body, 0)],
+            &slots.free_places(s, 1),
+            &skip,
+        );
+        assert_eq!(aimed, vec![((body, 0), 1)], "aimed at place 1");
     }
 
     /// Flat ground 32 m square, the mark `s` at (8 m, 8 m) and wall `a` 400 mm west of it (as in `by_a_wall`); wall

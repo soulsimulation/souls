@@ -1673,6 +1673,25 @@ impl Slots {
             .map(Some)
     }
 
+    /// Whether place `spot` of seat `at` takes `body` of `build` in `stance` by the hand-in's entry rule (#8492):
+    /// [`Slots::lets_out`], true where `floors` holds no surface of the seat's floor for the build (the hand-in passes
+    /// over it), false where the rule is refused. The one predicate the hand-in's choice of place ([`Slots::commit`]),
+    /// a walk's aim (`worldd::acts`'s `aim_places`, [`Slots::place_stand`]) and the published place classes (worldd's
+    /// `place_classes`, by [`rises_out`]) agree by, so a place the fact offers is the one the body is sent to.
+    #[allow(clippy::too_many_arguments)]
+    pub fn takes(
+        &self,
+        floors: &dyn Floors,
+        at: &PlaceAt,
+        spot: u32,
+        stance: Stance,
+        body: Id,
+        build: Build,
+    ) -> bool {
+        self.lets_out(floors, at, spot, stance, body, build)
+            .is_ok_and(|out| out.unwrap_or(true))
+    }
+
     /// Whether a body of `build` held in place `spot` of seat `at`, sitting or standing (`stance`), has somewhere to
     /// rise to on `floor` (#1960): [`rises_out`] with this world's holds and what the seat's thing gives its rise.
     #[allow(clippy::too_many_arguments)]
@@ -1740,8 +1759,13 @@ impl Slots {
 
     /// The lowest free place of the seat `key`, if it has one (E16).
     fn free_spot(&self, key: Key) -> Option<u32> {
+        self.free_spot_where(key, &|_| true)
+    }
+
+    /// The lowest free place of the seat `key` that `ok` keeps (#8492: one that takes the body, [`Slots::takes`]).
+    fn free_spot_where(&self, key: Key, ok: &dyn Fn(u32) -> bool) -> Option<u32> {
         let most = self.places.get(&key)?.most();
-        (0..most).find(|k| !self.held.contains_key(&(key.0, key.1, *k)))
+        (0..most).find(|k| !self.held.contains_key(&(key.0, key.1, *k)) && ok(*k))
     }
 
     /// The free places of the seat of `thing` in `slot`, lowest first (E16); none for a slot that is no seat.
@@ -1757,17 +1781,24 @@ impl Slots {
     /// not the lowest, measured from each place's stand point (where a walk to it ends, [`spot_stand`]). A walker is
     /// sent to the lowest free place (`worldd::acts`'s `aim_places`), so bodies fill a slot in its places' order, an
     /// arrangement's fill order (#6774: the front row first, a line from its head). The lowest free place when the body
-    /// stands on no floor of the seat's.
-    fn nearest_free_spot(&self, key: Key, at: &PlaceAt, c: &Controller, body: Id) -> Option<u32> {
+    /// stands on no floor of the seat's. Only places `ok` keeps (#8492: those that take the body, [`Slots::takes`]).
+    fn nearest_free_spot(
+        &self,
+        key: Key,
+        at: &PlaceAt,
+        c: &Controller,
+        body: Id,
+        ok: &dyn Fn(u32) -> bool,
+    ) -> Option<u32> {
         let Some(me) = c
             .body(body)
             .map(|b| b.pose)
             .filter(|p| p.frame.node == at.floor && p.frame.slot.is_none())
         else {
-            return self.free_spot(key);
+            return self.free_spot_where(key, ok);
         };
         (0..at.most())
-            .filter(|k| !self.held.contains_key(&(key.0, key.1, *k)))
+            .filter(|k| !self.held.contains_key(&(key.0, key.1, *k)) && ok(*k))
             .filter_map(|k| {
                 let s = spot_stand(at, k)?;
                 let dx = i128::from(s.x - me.position.x);
@@ -1780,10 +1811,32 @@ impl Slots {
 
     /// Where `body` stands to be handed standing into the seat of `thing` in `slot` when it has several places (#5883):
     /// the stand point of the free place it would take ([`Slots::take`]: the one nearest it), the seat's stand point
-    /// moved by that place's offset, as a walk to it aims. None for a seat of one place, or with no place free.
-    pub fn place_stand(&self, c: &Controller, body: Id, thing: Id, slot: u64) -> Option<Vec3> {
+    /// moved by that place's offset, as a walk to it aims. None for a seat of one place, or with no place free. On
+    /// `floors`, as the hand-in picks ([`Slots::takes`], #8492).
+    pub fn place_stand(
+        &self,
+        c: &Controller,
+        floors: &dyn Floors,
+        body: Id,
+        thing: Id,
+        slot: u64,
+    ) -> Option<Vec3> {
         let at = self.places.get(&(thing, slot)).filter(|p| p.most() > 1)?;
-        spot_stand(at, self.nearest_free_spot((thing, slot), at, c, body)?)
+        let ok = self.taking(c, floors, at, Stance::Stand, body);
+        spot_stand(at, self.nearest_free_spot((thing, slot), at, c, body, &ok)?)
+    }
+
+    /// [`Slots::takes`] for `body` as `c` holds its build, by place: no place takes a body `c` does not hold.
+    fn taking<'s>(
+        &'s self,
+        c: &'s Controller,
+        floors: &'s dyn Floors,
+        at: &'s PlaceAt,
+        stance: Stance,
+        body: Id,
+    ) -> impl Fn(u32) -> bool + 's {
+        let build = c.build(body);
+        move |k| build.is_some_and(|b| self.takes(floors, at, k, stance, body, b))
     }
 
     /// The stand point of the place `body` holds standing in a seat of several places (#5883): the seat's stand point
@@ -1975,12 +2028,21 @@ impl Slots {
             return refuse("place-unknown", format!("{} slot {slot}", show(r.thing)));
         };
         // A body handed in standing into a slot of several places takes the free one nearest it (#5883), the place its
-        // walk aimed at; every other the lowest free place, as before.
-        let spot = if r.stance == Stance::Stand && at.most() > 1 {
-            self.nearest_free_spot(key, at, c, r.body)
-        } else {
-            self.free_spot(key)
+        // walk aimed at; every other the lowest free place, as before. #8492: of the places that take it
+        // ([`Slots::takes`]), as its walk was aimed; where none does, the place it would have taken, refused below.
+        let pick = |ok: &dyn Fn(u32) -> bool| {
+            if r.stance == Stance::Stand && at.most() > 1 {
+                self.nearest_free_spot(key, at, c, r.body, ok)
+            } else {
+                self.free_spot_where(key, ok)
+            }
         };
+        let spot = if at.most() > 1 {
+            pick(&self.taking(c, floors, at, r.stance, r.body))
+        } else {
+            None
+        }
+        .or_else(|| pick(&|_| true));
         let Some(spot) = spot else {
             let by: Vec<String> = self
                 .holders_in(r.thing, slot)
