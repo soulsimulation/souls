@@ -1,5 +1,10 @@
 //! A two-place timber plan and both parts arrive by creator edits after startup (#8142).
 use super::*;
+
+#[path = "defined_assembly/revisions.rs"]
+mod revisions;
+#[path = "defined_assembly/slots.rs"]
+mod slots;
 use replica::effects::{Cause, read_id};
 use replica::kinds::defined;
 use sim::activity::carry::{F_GOAL, F_LOAD, grips};
@@ -43,11 +48,23 @@ struct Live {
 
 impl Live {
     fn start(tag: &str) -> Self {
+        Self::seed(tag, false)
+    }
+    fn seed(tag: &str, mixed: bool) -> Self {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
         let entries = d.join("entries");
         std::fs::create_dir_all(&entries).unwrap();
-        for path in ["construction/carry.json", "body/humanoid.json"] {
+        let mut paths = vec!["construction/carry.json", "body/humanoid.json"];
+        if mixed {
+            paths.extend([
+                "carpentry/shade_site.json",
+                "carpentry/timber_bent.json",
+                "carpentry/timber_rail.json",
+                "carpentry/shade_cloth.json",
+            ]);
+        }
+        for path in paths {
             let path = root.join(path);
             std::fs::copy(&path, entries.join(path.file_name().unwrap())).unwrap();
         }
