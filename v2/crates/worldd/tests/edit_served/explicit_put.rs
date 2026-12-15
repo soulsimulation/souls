@@ -141,8 +141,36 @@ fn interrupted_explicit_put_gets_one_restart_answer() {
     let (mut y, crew, site, stock, slot) = begin_put("put-restart", false);
     y._s.child.kill().unwrap();
     y._s.child.wait().unwrap();
-    y._s = serve_with(&y.w, &y.w.dir.with_file_name("r"), None);
-    y._s.line("listening ", 120);
+    // The first tick queues the interruption. Listening can precede its log write.
+    // Wait for both in either order, without sending the placement again.
+    let hand = &y.hands[0];
+    let actor = Value::Map(BTreeMap::from([
+        (1, Value::Uint(1)),
+        (2, hand.soul.to_value()),
+    ]));
+    let hash = replica::encode::to_hex(&replica::ids::sha256(&encode(&actor).unwrap()));
+    let marker = format!(
+        "worldd: join-delivery stage=log-durable actor-hash={hash} sequence={} kind=2 ",
+        hand.sequence
+    );
+    y._s = serve_env(
+        &y.w,
+        &y.w.dir.with_file_name("r"),
+        None,
+        &[("SOULS_JOIN_DELIVERY_TRACE", "1")],
+    );
+    let end = Instant::now() + Duration::from_secs(120);
+    let (mut listening, mut durable) = (false, false);
+    while !(listening && durable) {
+        let left = end
+            .checked_duration_since(Instant::now())
+            .expect("restart deadline");
+        let line = y._s.lines.recv_timeout(left).unwrap_or_else(|_| {
+            panic!("restart ended without both signals: listening={listening} durable={durable}")
+        });
+        listening |= line.starts_with("listening ");
+        durable |= line.starts_with(&marker);
+    }
     y._s.child.kill().unwrap();
     y._s.child.wait().unwrap();
     assert_eq!(put_answer(&y, crew, stock).1.reason, "act.interrupted");
