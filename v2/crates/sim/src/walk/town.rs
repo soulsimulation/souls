@@ -2220,7 +2220,9 @@ impl Town {
                             }
                             Change::Set { node, field, .. } if Self::words(tree, *node, *field) => {
                             }
-                            Change::Remove { node } | Change::Set { node, .. } => {
+                            Change::Remove { node }
+                            | Change::Set { node, .. }
+                            | Change::Rows { node, .. } => {
                                 refs.insert(*node);
                             }
                             Change::Reparent { node, from, pose } => {
@@ -4143,6 +4145,10 @@ impl World for Town {
             .iter()
             .filter_map(|m| Some((m.who, m.place_of?)))
             .collect();
+        spots.place_partners = marks
+            .iter()
+            .filter_map(|m| Some((m.who, m.place_partner?)))
+            .collect();
         spots.write_sized(&mut ClassGrounds(gs), &asks, &others, at)
     }
 
@@ -4470,7 +4476,7 @@ impl<'a> View<'a> {
     }
 
     /// The surface `body` steps on: its node's, or on wading ground or water the open ground's wet one (#3225).
-    fn surface_of(&self, body: &Body) -> Option<&'a Surface> {
+    pub(crate) fn surface_of(&self, body: &Body) -> Option<&'a Surface> {
         let node = node_of(body);
         match (self.ground_of(body), self.water) {
             (crate::gaits::Ground::Dry, _) | (_, None) => self.surfaces.get(&node),

@@ -1086,3 +1086,103 @@ fn a_place_at_day_30_has_its_kinds_timed_fields_set_at_the_commit() {
     }
     assert_eq!(state_hash(fresh.tree()).expect("a hash"), w.state());
 }
+
+/// #8380: rows into a field of rows (a land edit's terrain tiles) are written as the rows they change, and their undo
+/// and redo as the rows they put back: no part carries the whole field, and each leaves the field as a set would.
+#[test]
+fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
+    const ROWS: u64 = 90;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    let row = |k: u64, b: u8| {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Bytes(vec![b; 4096]),
+        ])
+    };
+    let whole = |b: &[u8]| Value::Array((0..64).map(|k| row(k, b[k as usize])).collect());
+    let held = |w: &W| {
+        let tree = w.live.tree();
+        tree.node(tree.handle(cr).expect("the crate"))
+            .expect("the crate")
+            .fields()
+            .get(&ROWS)
+            .cloned()
+    };
+    let rows_of = |part: &Part| -> Vec<(Id, u64, Vec<Value>)> {
+        part.effects
+            .iter()
+            .flat_map(|e| e.changes())
+            .filter_map(|c| match &c.change {
+                Change::Rows { node, field, rows } => Some((*node, *field, rows.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    let before = vec![1u8; 64];
+    w.edit(
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: whole(&before),
+        }],
+        None,
+    );
+    let mut after = before.clone();
+    after[5] = 2;
+    after[40] = 3;
+    // Three rows sent, one the same as the field holds: the part carries the two that differ.
+    let c = w.edit(
+        vec![Op::Rows {
+            node: Ref::Node(cr),
+            field: ROWS,
+            rows: vec![row(5, 2), row(40, 3), row(7, 1)],
+        }],
+        None,
+    );
+    assert_eq!(
+        rows_of(&c.part),
+        vec![(cr, ROWS, vec![row(5, 2), row(40, 3)])]
+    );
+    assert!(
+        c.part.stored().len() < 16 << 10,
+        "{} bytes",
+        c.part.stored().len()
+    );
+    assert_eq!(held(&w), Some(whole(&after)));
+    let r = w.undo(&mut ok()).expect("undone");
+    assert_eq!(
+        rows_of(&r.part),
+        vec![(cr, ROWS, vec![row(5, 1), row(40, 1)])]
+    );
+    assert!(
+        r.part.stored().len() < 16 << 10,
+        "{} bytes",
+        r.part.stored().len()
+    );
+    assert_eq!(held(&w), Some(whole(&before)), "the rows before it");
+    let r = w.redo().expect("redone");
+    assert_eq!(
+        rows_of(&r.part),
+        vec![(cr, ROWS, vec![row(5, 2), row(40, 3)])]
+    );
+    assert_eq!(held(&w), Some(whole(&after)));
+    // A row the field does not hold is added: the field is set whole, as before.
+    let c = w.edit(
+        vec![Op::Rows {
+            node: Ref::Node(cr),
+            field: ROWS,
+            rows: vec![row(64, 9)],
+        }],
+        None,
+    );
+    assert!(rows_of(&c.part).is_empty(), "a row added is a set");
+    assert_eq!(
+        held(&w).map(|v| match v {
+            Value::Array(r) => r.len(),
+            _ => 0,
+        }),
+        Some(65)
+    );
+}

@@ -1318,6 +1318,10 @@ struct Kinds {
 
 impl Kinds {
     fn serve(tag: &str) -> Kinds {
+        Self::serve_using(tag, |w, socket| serve_with(w, socket, None))
+    }
+
+    fn serve_using(tag: &str, serve: fn(&Seeded, &Path) -> Served) -> Kinds {
         let d = scratch(tag);
         let (facts, slots) = kinds_world(&d);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -1329,7 +1333,7 @@ impl Kinds {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = serve_with(&w, &socket, None);
+        let s = serve(&w, &socket);
         s.line("listening ", 120);
         // The import with the entries, as the world's (`worldd seed --entries`): the 12 ft frames' ladders and floors
         // and the sheets' floors are nodes too, so each name finds the node the served world gave it.
@@ -1435,10 +1439,8 @@ impl Kinds {
         self.ok(got, what);
     }
 
-    /// The frame as `deck_kinds.rs` builds it: Souls 2 and 3 put frame 1 in `upright_a`, Souls 4 and 5 frame 2 in
-    /// `upright_b`, each pair holding it; Souls 1 and 6 seat the four beams; the holders let go. Then each 2x4 is
-    /// seated across the two 1.8 m beams by Souls 1 and 6 at its ends, from where it lies.
-    fn build(&mut self) {
+    /// Seat both frames and all four beams by their ordinary intents, keeping both frame crews in place.
+    fn brace_frames(&mut self) -> ([(usize, usize, Id); 2], Id) {
         let mut holds = Vec::new();
         for (f, dz, (a, b), slot) in [
             (0, -1_448, (1, 2), "upright_a"),
@@ -1453,7 +1455,7 @@ impl Kinds {
             self.ok(got, "a 12 ft frame taken");
             let got = self.put(a, hold, slot, &[]);
             self.ok(got, slot);
-            holds.push(((a, b), hold));
+            holds.push((a, b, hold));
         }
         let mut crew = None;
         for (slot, dx, from) in KBEAM {
@@ -1478,11 +1480,16 @@ impl Kinds {
             self.ok(got, slot);
             assert_eq!(joints_at(&self.w, beam), 2, "{slot} joins both frames");
         }
-        for ((a, b), hold) in holds {
+        (holds.try_into().expect("two frame crews"), crew.unwrap())
+    }
+
+    /// Build the same frame, let its holders go, then seat the 2x4s across the two 1.8 m beams.
+    fn build(&mut self) {
+        let (holds, c) = self.brace_frames();
+        for (a, b, hold) in holds {
             self.leave(a, hold);
             self.leave(b, hold);
         }
-        let c = crew.unwrap();
         self.leave(0, c);
         self.leave(5, c);
         // #7101: the frames' posts are on the walk map from the start, so their holders stand clear of them, within a
@@ -1521,7 +1528,7 @@ impl Kinds {
 
     /// Two holders for frame `f`, Souls `a` and `b` beside its edges outside the bay: a crew offered on the frame
     /// (`carry offer <b> --on <frame>`), accepted.
-    fn holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
+    fn offer_holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
         let z = outside(FRAME_Z[f]);
         self.walk(
             &[(a, (KBESIDE, z)), (b, (-KBESIDE, z))],
@@ -1543,7 +1550,11 @@ impl Kinds {
         );
         let entries = got.entries.clone();
         self.ok(got, "a holders' crew offered on the frame");
-        let made = created_by(&self.w, &entries, "mars:carry_activity@");
+        created_by(&self.w, &entries, "mars:carry_activity@")
+    }
+
+    fn holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
+        let made = self.offer_holders(f, (a, b));
         let got = self.hands[b].act("activity:accept", made, BTreeMap::new());
         self.ok(got, "the other holder accepts");
         made
@@ -1569,6 +1580,193 @@ impl Kinds {
 fn origin_at(w: &Seeded, part: Id) -> Option<replica::pose::Pose> {
     let (copy, _) = served_copy(w);
     sim::activity::carry::origin(copy.tree(), part)
+}
+
+/// Two leaves in one tick. Only the first ends support, so only its receipt owns the new facts.
+#[test]
+fn a_same_tick_spare_leave_does_not_claim_the_last_holders_update() {
+    same_tick_leaves("td8441pair", false);
+}
+
+/// Both leaves end support. Publish the final facts once, on the second receipt.
+#[test]
+fn a_same_tick_pair_of_final_leaves_updates_once() {
+    same_tick_leaves("td8441both", true);
+}
+
+fn same_tick_leaves(tag: &str, both_last: bool) {
+    use replica::effects::{Body, Change};
+    use sim::structure::F_KEEPS;
+
+    let mut k = Kinds::serve_using(tag, serve_clocked);
+    let ([(a, b, first), (c, d, second)], _) = k.brace_frames();
+    k.leave(a, first);
+    if both_last {
+        k.leave(d, second);
+    }
+    k.hands[b].send("activity:leave", first, BTreeMap::new());
+    k.hands[c].send("activity:leave", second, BTreeMap::new());
+    let left = socket_end(&mut k.hands[b].s);
+    let right = socket_end(&mut k.hands[c].s);
+    assert_eq!((left.kind, right.kind), (1, 1));
+    let log = logged(&k.w);
+    let batch = log
+        .iter()
+        .find(|part| {
+            [left.entries[0], right.entries[0]]
+                .iter()
+                .all(|seq| part.effects.iter().any(|e| e.envelope.sequence == *seq))
+        })
+        .expect("both releases committed together");
+    assert!(left.entries[0] < right.entries[0]);
+    let mut updates = Vec::new();
+    for effect in &batch.effects {
+        if let Body::Changes(rows) = &effect.body {
+            for row in rows {
+                if matches!(row.change, Change::Set { node, field: F_KEEPS, .. } if node == k.bay())
+                {
+                    updates.push(effect.envelope);
+                }
+            }
+        }
+    }
+    assert_eq!(updates.len(), 1);
+    let (owner, other, who) = if both_last {
+        (right, left, c)
+    } else {
+        (left, right, b)
+    };
+    assert!(owner.entries.contains(&updates[0].sequence));
+    assert!(!other.entries.contains(&updates[0].sequence));
+    assert_eq!(updates[0].actor, Actor::Soul(k.hands[who].soul));
+    let (copy, _) = served_copy(&k.w);
+    let tree = copy.tree();
+    let structure =
+        sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&k.w)));
+    let live = structure.keeps(tree, k.bay()).unwrap();
+    let plan = tree.node(tree.handle(k.bay()).unwrap()).unwrap();
+    assert_eq!(
+        plan.fields().get(&F_KEEPS),
+        Some(&sim::structure::Structure::keeps_value(&live))
+    );
+}
+
+/// #8441: the spare holder's departure leaves the support rule unchanged. The last holder's
+/// ordinary leave updates that rule in the same receipt, even though none of the parts move.
+#[test]
+fn a_frame_holders_departure_commits_the_new_assembly_keeps() {
+    use replica::effects::{Body, Change};
+    use sim::structure::{F_KEEPS, Structure};
+    use std::collections::BTreeSet;
+
+    let mut k = Kinds::serve("td8441");
+    let (holds, crew) = k.brace_frames();
+    let bay = k.bay();
+    let slot = k.slots["beam_low_r"];
+    let frame1 = k.slots["upright_a"];
+    let frame2 = k.slots["upright_b"];
+    let beam = k.beam("beam_low_r");
+    let structure = Structure::from_entries(&json::Value::Obj(seeded_entries(&k.w)));
+    let all: BTreeSet<_> = [frame1, frame2]
+        .into_iter()
+        .chain(KBEAM.map(|(name, _, _)| k.slots[name]))
+        .collect();
+    let expected = |held: &[u64]| {
+        all.iter()
+            .copied()
+            .filter(|id| *id != slot && !held.contains(id))
+            .collect::<Vec<_>>()
+    };
+    let assert_keeps = |w: &Seeded, dependencies: Vec<u64>| {
+        let (copy, _) = served_copy(w);
+        let tree = copy.tree();
+        let node = tree.node(tree.handle(bay).unwrap()).unwrap();
+        let live = structure.keeps(tree, bay).unwrap();
+        assert_eq!(
+            live[&slot], dependencies,
+            "the live rule's exact dependent slots"
+        );
+        assert_eq!(
+            node.fields().get(&F_KEEPS),
+            Some(&Structure::keeps_value(&live)),
+            "the published dependencies match the live rule"
+        );
+        assert_eq!(worldd::assembly::in_slot(tree, bay, slot), Some(beam));
+        assert_eq!(joints_at(w, beam), 2);
+    };
+    let assert_receipt = |w: &Seeded, got: Got, updates: usize| {
+        assert_eq!(got.kind, 1, "the support change is accepted: {got:?}");
+        let published = logged(w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter(|e| got.entries.contains(&e.envelope.sequence))
+            .filter_map(|e| match &e.body {
+                Body::Changes(changes) => Some(changes),
+                _ => None,
+            })
+            .flatten()
+            .filter(|r| matches!(r.change, Change::Set { node, field: F_KEEPS, .. } if node == bay))
+            .count();
+        assert_eq!(
+            published, updates,
+            "the receipt contains its changed facts once"
+        );
+    };
+
+    assert_keeps(&k.w, Vec::new());
+    let [(a, b, first), (c, d, second)] = holds;
+    for (soul, hold, changes, dependencies) in [
+        (a, first, 0, Vec::new()),
+        (b, first, 1, expected(&[frame2])),
+        (c, second, 0, expected(&[frame2])),
+        (d, second, 1, expected(&[])),
+    ] {
+        let got = k.hands[soul].act("activity:leave", hold, BTreeMap::new());
+        assert_keeps(&k.w, dependencies);
+        assert_receipt(&k.w, got, changes);
+    }
+
+    let got = k.act(0, "part:unseat", crew, beam);
+    refused_as(
+        &got,
+        "support.none",
+        "the beam may not leave both unsupported frames",
+    );
+    assert_keeps(&k.w, expected(&[]));
+
+    let rehold_first = k.offer_holders(0, (a, b));
+    assert_keeps(&k.w, expected(&[]));
+    let got = k.hands[b].act("activity:accept", rehold_first, BTreeMap::new());
+    assert_receipt(&k.w, got, 1);
+    assert_keeps(&k.w, expected(&[frame1]));
+    let rehold_second = k.offer_holders(1, (c, d));
+    assert_keeps(&k.w, expected(&[frame1]));
+    let got = k.hands[d].act("activity:accept", rehold_second, BTreeMap::new());
+    assert_receipt(&k.w, got, 1);
+    assert_keeps(&k.w, Vec::new());
+    for (soul, hold, changes, dependencies) in [
+        (a, rehold_first, 0, Vec::new()),
+        (b, rehold_first, 1, expected(&[frame2])),
+        (c, rehold_second, 0, expected(&[frame2])),
+        (d, rehold_second, 1, expected(&[])),
+    ] {
+        let got = k.hands[soul].act("activity:leave", hold, BTreeMap::new());
+        assert_keeps(&k.w, dependencies);
+        assert_receipt(&k.w, got, changes);
+    }
+
+    let socket = k.w.dir.with_file_name("s");
+    let Kinds {
+        w,
+        _s: served,
+        hands,
+        ..
+    } = k;
+    drop(hands);
+    drop(served);
+    let restarted = serve_with(&w, &socket, None);
+    restarted.line("listening ", 120);
+    assert_keeps(&w, expected(&[]));
 }
 
 /// The take-down without the deck (N5), on the scripted build's kinds, by six Souls' ordinary intents:

@@ -319,7 +319,9 @@ impl Replica {
                             out.extend(self.subtree_and_ends(*node));
                             out.extend(self.node_parent(*node));
                         }
-                        Change::Reparent { node, .. } | Change::Set { node, .. } => out.push(*node),
+                        Change::Reparent { node, .. }
+                        | Change::Set { node, .. }
+                        | Change::Rows { node, .. } => out.push(*node),
                         Change::Motion(m) => out.push(m.node),
                         Change::Link { link, ends, .. } => {
                             new_links.insert(*link, *ends);

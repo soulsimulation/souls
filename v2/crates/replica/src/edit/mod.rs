@@ -168,6 +168,59 @@ pub fn merged_rows(now: Option<&Value>, rows: &[Value]) -> Option<Value> {
     Some(Value::Array(out))
 }
 
+/// The field `now` with each of `rows` in place of the row whose first two values are its own, as
+/// [`crate::effects::Change::Rows`] applies them (#8380); `None` when `now` is not a field of rows, a row has fewer
+/// than two values, or a row names none of `now`'s (a row added is a set of the whole field, as before).
+pub fn replaced_rows(now: Option<&Value>, rows: &[Value]) -> Option<Value> {
+    let key = |r: &Value| match r {
+        Value::Array(r) if r.len() >= 2 => {
+            crate::encode::encode(&Value::Array(r[..2].to_vec())).ok()
+        }
+        _ => None,
+    };
+    let Some(Value::Array(now)) = now else {
+        return None;
+    };
+    let mut at = BTreeMap::new();
+    for (i, r) in now.iter().enumerate() {
+        at.insert(key(r)?, i);
+    }
+    let mut out = now.clone();
+    for r in rows {
+        out[*at.get(&key(r)?)?] = r.clone();
+    }
+    Some(Value::Array(out))
+}
+
+/// The rows of `to` that differ from `now`'s, when `to` is `now` with only those rows replaced
+/// ([`replaced_rows`] gives `to` back from them): both fields of rows of one length, row for row the same first two
+/// values, each pair once. `None` otherwise, or when no row differs; the change is then a set of the whole field.
+pub fn changed_rows(now: &Value, to: &Value) -> Option<Vec<Value>> {
+    let (Value::Array(now), Value::Array(to)) = (now, to) else {
+        return None;
+    };
+    if now.len() != to.len() {
+        return None;
+    }
+    let mut keys = BTreeSet::new();
+    let mut out = Vec::new();
+    for (a, b) in now.iter().zip(to) {
+        let (Value::Array(a), Value::Array(b)) = (a, b) else {
+            return None;
+        };
+        if a.len() < 2 || b.len() < 2 || a[..2] != b[..2] {
+            return None;
+        }
+        if !keys.insert(crate::encode::encode(&Value::Array(a[..2].to_vec())).ok()?) {
+            return None;
+        }
+        if a != b {
+            out.push(Value::Array(b.clone()));
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// The most values a link's row carries.
 pub const LINK_ROW_MOST: usize = 16;
 

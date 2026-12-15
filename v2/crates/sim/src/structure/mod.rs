@@ -620,6 +620,14 @@ impl Structure {
                         {
                             geometry.insert(*node);
                         }
+                        // #8380: a rows write carries only the rows that differ, so it always changes its field.
+                        if matches!(e.envelope.actor, Actor::Creator(_))
+                            && let Change::Rows { node, field, .. } = &c.change
+                            && matches!(*field, 12 | replica::kinds::solid::F_HELD_BOX)
+                            && tree.handle(*node).is_some()
+                        {
+                            geometry.insert(*node);
+                        }
                         if let Change::Create {
                             node, kind, pose, ..
                         } = &c.change
@@ -657,7 +665,8 @@ impl Structure {
             let named: Vec<Id> = match c {
                 Change::Create { node, .. }
                 | Change::Remove { node }
-                | Change::Set { node, .. } => {
+                | Change::Set { node, .. }
+                | Change::Rows { node, .. } => {
                     vec![*node]
                 }
                 Change::Reparent { node, from, pose } => vec![*node, from.node, pose.frame.node],

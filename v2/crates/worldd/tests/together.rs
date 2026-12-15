@@ -32,6 +32,7 @@ use replica::effects::{
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::{Intent, Target};
+use replica::kinds::sizes::{Build, Size};
 use replica::moves::Place;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::{Value as Json, parse};
@@ -298,6 +299,7 @@ const C_DANCE: &str = "test:c_dance_together";
 /// The most Souls a test world holds (#6481 A2: twenty in rows); [`serve`]'s world has the first four.
 const MOST_SOULS: u64 = 20;
 /// Content's handshake, hug, high-five and holding hands, standing where their entries place them (0.134 item 5).
+const CLOSE_WAVE: &str = "test:close_wave";
 const W_HANDSHAKE: &str = "test:w_handshake";
 const W_HUG: &str = "test:w_hug";
 const W_HIGH_FIVE: &str = "test:w_high_five";
@@ -349,6 +351,7 @@ fn kinds() -> Vec<(&'static str, String)> {
         (ROWS, pinned(ROWS, 26)),
         (C_JUMPS, pinned(C_JUMPS, 27)),
         (C_DANCE, pinned(C_DANCE, 28)),
+        (CLOSE_WAVE, pinned(CLOSE_WAVE, 29)),
     ]
 }
 
@@ -601,6 +604,7 @@ fn tree_rules() -> TreeRules {
                         HOLD_AT,
                         DANCE_AT,
                         W_HANDSHAKE,
+                        CLOSE_WAVE,
                         W_HUG,
                         W_HIGH_FIVE,
                         W_HOLD,
@@ -631,6 +635,7 @@ fn tree_rules() -> TreeRules {
             (full(HOLD_AT), k("activity", &[])),
             (full(DANCE_AT), k("activity", &[])),
             (full(W_HANDSHAKE), k("activity", &[])),
+            (full(CLOSE_WAVE), k("activity", &[])),
             (full(W_HUG), k("activity", &[])),
             (full(W_HIGH_FIVE), k("activity", &[])),
             (full(W_HOLD), k("activity", &[])),
@@ -734,17 +739,49 @@ fn bodies_of(
     placed: &worldd::bodies::Placed,
     souls: u64,
 ) -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = town();
+    bodies_built(
+        indoor,
+        placed,
+        souls,
+        Build::STANDARD,
+        prepared(Size::Standard),
+    )
+}
+
+// Prepare the class and its planner before the clock starts.
+fn prepared(size: Size) -> (Town, Town, Id) {
+    let (mut town, ground) = town();
+    town.prepare_classes([size]).unwrap();
+    let planner = town.copy().unwrap();
+    (town, planner, ground)
+}
+
+fn bodies_built(
+    indoor: bool,
+    placed: &worldd::bodies::Placed,
+    souls: u64,
+    build: Build,
+    (town, planner, ground): (Town, Town, Id),
+) -> Result<Bodies, replica::effects::Refusal> {
     let on = |n: u64| {
         let node = if indoor && n <= 2 { floor() } else { ground };
-        let p = if indoor && n <= 2 { indoors(n) } else { at(n) };
+        let mut p = if indoor && n <= 2 { indoors(n) } else { at(n) };
+        if build.size != Size::Standard && n == 1 {
+            p.x += 2_000_000; // Leave the walking pair in the open.
+        }
         let frame = Frame { node, slot: None };
-        town.surfaces[&node].place(soul(n), frame, p, Quat::IDENTITY)
+        town.surfaces_for(build.size).unwrap()[&node].place_built(
+            soul(n),
+            frame,
+            p,
+            Quat::IDENTITY,
+            build,
+        )
     };
     let starts = (1..=souls).map(on).collect::<Result<Vec<_>, _>>()?;
-    let mut b = Bodies::new(town, 50_000)?;
+    let mut b = Bodies::with_planner(town, planner, 50_000)?;
     for p in starts {
-        b.add_body_at(humanoid(), p, placed)?;
+        b.add_body_at_built(humanoid(), p, placed, build)?;
     }
     // 0.135 R1: a chair north-west of the Souls, out of every other test's way, facing +z.
     let place = Place::from_value(&decode(&fixture_bytes(CHAIR)?).unwrap().value)?;
@@ -882,9 +919,21 @@ fn serve_gone(tag: &str, store: Mem, indoor: bool, gone_after: Micros) -> Run {
 
 /// [`serve_gone`] with Souls 1 to `souls` on the ground (#6481 A2).
 fn serve_souls(tag: &str, store: Mem, indoor: bool, gone_after: Micros, souls: u64) -> Run {
+    serve_built(tag, store, indoor, gone_after, souls, Build::STANDARD)
+}
+
+fn serve_built(
+    tag: &str,
+    store: Mem,
+    indoor: bool,
+    gone_after: Micros,
+    souls: u64,
+    build: Build,
+) -> Run {
     let (mut cfg, rules) = config(indoor, gone_after);
+    let towns = prepared(build.size);
     cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
-        bodies_of(indoor, placed, souls)
+        bodies_built(indoor, placed, souls, build, towns)
     }));
     let world =
         answers::start(world_of(souls), rules, store.clone(), cfg).expect("the world starts");
@@ -930,6 +979,7 @@ fn config(indoor: bool, gone_after: Micros) -> (Config, Rules) {
             rows(),
             content_shaped(C_JUMPS, "calisthenics/group_jumps"),
             content_shaped(C_DANCE, "together/dance_together"),
+            content_touch(CLOSE_WAVE, "handshake", "souls:wave"),
             content_touch(W_HANDSHAKE, "handshake", "souls:handshake"),
             content_touch(W_HUG, "hug", "souls:hug"),
             content_touch(W_HIGH_FIVE, "high_five", "souls:high_five"),
@@ -985,6 +1035,7 @@ impl Run {
                             HOLD_AT,
                             DANCE_AT,
                             W_HANDSHAKE,
+                            CLOSE_WAVE,
                             W_HUG,
                             W_HIGH_FIVE,
                             W_HOLD,
@@ -1219,8 +1270,23 @@ impl Run {
 /// world, so each starts from the walk-up.
 #[test]
 fn t1_each_touch_after_a_walk_up_is_accepted_and_plays() {
-    for (i, (kind, mv, reach, placed)) in WALKED.into_iter().enumerate() {
-        let run = serve(&format!("walk-up-{i}"));
+    // #8383: both Medium partners must close inside ordinary passing clearance to touch.
+    let cases = WALKED
+        .into_iter()
+        .map(|case| (Size::Standard, case))
+        .chain([(Size::Medium, WALKED[0])]);
+    for (i, (size, (kind, mv, reach, placed))) in cases.enumerate() {
+        let run = serve_built(
+            &format!("walk-up-{i}"),
+            Mem::with(Vec::new()),
+            false,
+            worldd::away::GONE_AFTER,
+            4,
+            Build {
+                size,
+                ..Build::STANDARD
+            },
+        );
         let (mut a, mut b) = (run.client(3), run.client(2));
         a.act("eden:walk", Some(soul(2)), &[])
             .expect("Soul 3 walks up to Soul 2");
@@ -1269,6 +1335,43 @@ fn t1_each_touch_after_a_walk_up_is_accepted_and_plays() {
         println!("item 5: {kind} accepted {from} µm apart; placed {at} µm apart; both moves {how}");
         run.stop();
     }
+}
+
+/// #8383: the same 550 mm stands as a handshake, but waving touches nothing.
+#[test]
+fn an_aimed_move_keeps_both_medium_bodies_clear() {
+    let run = serve_built(
+        "aimed",
+        Mem::with(Vec::new()),
+        false,
+        worldd::away::GONE_AFTER,
+        4,
+        Build {
+            size: Size::Medium,
+            ..Build::STANDARD
+        },
+    );
+    let (mut a, mut b) = (run.client(3), run.client(2));
+    a.act("eden:walk", Some(soul(2)), &[]).expect("walk up");
+    let offer = run.created(&a.offer(CLOSE_WAVE, 2).expect("offered"));
+    b.act("activity:accept", Some(offer), &[])
+        .expect("accepted");
+    let room = Size::Medium.apart_mm(Size::Medium) * 1000;
+    let distance = |r: &Run| apart(r.last(3).0, r.last(2).0);
+    assert!(until(&run, |r| distance(r) < 1_100_000), "approached");
+    // Watch both approach walks past the point where unguarded steps would reach the stands.
+    std::thread::sleep(Duration::from_secs(1));
+    let mut pair = [at(2), at(3)];
+    for (body, p) in run.rows() {
+        if body == soul(2) {
+            pair[0] = p;
+        } else if body == soul(3) {
+            pair[1] = p;
+        }
+        let d = apart(pair[0], pair[1]);
+        assert!(d >= room, "a wave grants no contact: {d} µm apart");
+    }
+    run.stop();
 }
 
 /// 0.134 item 5: two Souls 5 m apart are still too far for each touch. Soul 3 walks to a point 5 m from Soul 2; each

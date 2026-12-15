@@ -532,6 +532,35 @@ function stock(entry, err) {
   }
 }
 
+/** The form that fills stock `name` from empty, as `kind:form`, or `null` (#8421): a Soul's act other than the take
+ *  that raises its count (a letter posted, a book put back), a world form that raises it and that some form other than
+ *  the take arms, or an act of another kind in `others` that moves some into a thing's field of that name (an angler's
+ *  catch into a creel). A restock that only the take arms never starts from empty: a copy at 0 is never taken from, so
+ *  it is never restocked. */
+export function refillFromEmpty(entry, name, others = []) {
+  const s = entry?.stock?.[name];
+  const forms = isObj(entry?.forms) ? entry.forms : {};
+  if (!isObj(s)) return null;
+  const raises = (f) => (Array.isArray(f?.effects) ? f.effects : []).some((e) =>
+    (e?.change === 'set' && e.field === s.count && ((isInt(e.to) && e.to > 0) || (isInt(e.by) && e.by > 0))) ||
+    (e?.change === 'transfer' && e.into === 'this' && (e.into_field ?? e.field) === s.count));
+  const arms = (g, form) => (Array.isArray(g?.effects) ? g.effects : []).some((e) => e?.change === 'timer' && e.form === form);
+  for (const [fname, f] of Object.entries(forms).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (fname === s.take || !raises(f)) continue;
+    if (f.starts === 'act') return `${entry.kind}:${fname}`;
+    if (f.starts === 'timer' && Object.entries(forms).some(([gname, g]) => gname !== s.take && gname !== fname && arms(g, fname))) return `${entry.kind}:${fname}`;
+  }
+  for (const other of others) {
+    if (!isObj(other?.forms) || other.kind === entry.kind) continue;
+    for (const [fname, f] of Object.entries(other.forms)) {
+      if (f?.starts !== 'act') continue;
+      const into = (Array.isArray(f.effects) ? f.effects : []).some((e) => e?.change === 'transfer' && e.into !== 'this' && isObj(e.into) && (e.into_field ?? e.field) === s.count);
+      if (into) return `${other.kind}:${fname}`;
+    }
+  }
+  return null;
+}
+
 /** What a container lists as its stock: [{stock, kind, count, carries}] once the count may be read, else `null`. A kind
  *  whose count is a closed field shows it only once it is opened (Engine v2 E22); a shelf or a stall is always open.
  *  `fields` is the thing's state by field name. */

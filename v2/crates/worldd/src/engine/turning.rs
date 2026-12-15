@@ -15,7 +15,7 @@
 //!   point and that body: still, walking or carried, a holder of a standing part included. Like
 //!   `carry-turn-walking`, it is a wait: asked again once that body has moved away, the turn goes ahead. Bodies count
 //!   where they are when the turn is asked; one that walks into the way after the turn has begun is not stopped by it.
-//!   Only the carriers' ways round are checked, not the load's sweep between them.
+//!   #8419 checks actual body sizes and the material sweep along the supported preview before the turn.
 //! - **Measured, not refused** (#6502): the farthest any carrier's hand is from its feet on the plan as the turn
 //!   begins, in the turn's log line, until one reach rule for hands is settled.
 //! - **Refused before anything moves, off support** (`carry-turn-blocked`, #7758): when a carrier's own walk round
@@ -82,7 +82,7 @@ fn turned(p: Vec3, mid: Vec3, mdeg: i64) -> R<Vec3> {
 
 /// Whether the plan segment from `a` to `b` comes strictly within `room` of `p`, exactly in integers. A distance too
 /// large to square counts as near.
-fn near_chord(a: Vec3, b: Vec3, p: Vec3, room: i64) -> bool {
+pub(super) fn near_chord(a: Vec3, b: Vec3, p: Vec3, room: i64) -> bool {
     let d = |u: i64, v: i64| i128::from(u) - i128::from(v);
     let (dx, dz, px, pz) = (d(b.x, a.x), d(b.z, a.z), d(p.x, a.x), d(p.z, a.z));
     let room = i128::from(room);
@@ -204,7 +204,7 @@ fn check_track_support(
     town: &Town,
     dt: Micros,
     now: Micros,
-) -> R<()> {
+) -> R<Vec<sim::mover::Body>> {
     let blocked = |why: &str| {
         refusal(
             "carry-turn-blocked",
@@ -245,6 +245,7 @@ fn check_track_support(
         .carry_on(body, track.clone())
         .map_err(|r| blocked(r.name))?;
     let mut at = now;
+    let mut trace = vec![moved];
     while preview.carried(body) {
         let before = *preview
             .body(body)
@@ -270,6 +271,7 @@ fn check_track_support(
         let after = preview
             .body(body)
             .ok_or_else(|| blocked("preview body is missing"))?;
+        trace.push(*after);
         if after.pose.frame != before.pose.frame || after.pose.support != before.pose.support {
             return Err(blocked("track changed frame or support"));
         }
@@ -296,7 +298,7 @@ fn check_track_support(
             "track did not land at its exact supported endpoint",
         ));
     }
-    Ok(())
+    Ok(trace)
 }
 
 impl Engine {
@@ -421,6 +423,7 @@ impl Engine {
         // Each carrier's arc, a point a tick, over ground its body stands on.
         let span = ticks * HOIST_TICK;
         let mut walks = Vec::new();
+        let mut previews = std::collections::BTreeMap::new();
         for body in &members {
             let (on, feet) = stands(c, *body)?;
             if on != ground || c.carried(*body) {
@@ -470,7 +473,7 @@ impl Engine {
                 arrive: None,
                 hold: false,
             };
-            check_track_support(c, *body, &track, town, dt, now)?;
+            previews.insert(*body, check_track_support(c, *body, &track, town, dt, now)?);
             walks.push((*body, super::root_at(c, *body, feet)?, track));
         }
         // #6502: each carrier's way round, from where it stands, against the bodies outside the crew, before anything
@@ -487,6 +490,46 @@ impl Engine {
             })
             .collect();
         check_turn_room(c, ground, &paths)?;
+        // #8419: replay the supported steps in lockstep before installing the first one. A carrier
+        // already at its endpoint stands there for the remaining steps.
+        let [first, second, ..] = members.as_slice() else {
+            return Err(refusal("carry-not-lifted", show(activity)));
+        };
+        let mut from = carry
+            .track
+            .last()
+            .map(|(_, p, q)| (*p, *q))
+            .ok_or_else(|| refusal("carry-not-lifted", show(activity)))?;
+        for i in 1..previews.values().map(Vec::len).max().unwrap_or(0) {
+            let path = |id| {
+                if let Some(trace) = previews.get(&id) {
+                    let at = |j: usize| trace[j.min(trace.len() - 1)];
+                    Some([at(i - 1), at(i)])
+                } else {
+                    Some([*c.body(id)?; 2])
+                }
+            };
+            let foot = |body| {
+                path(body)
+                    .and_then(|[_, b]| super::feet(&b))
+                    .ok_or_else(|| refusal("body-unknown", show(body)))
+            };
+            let to = carry.node_at(foot(*first)?, foot(*second)?)?;
+            if !super::carry_room::clear(
+                tree,
+                c,
+                &path,
+                carry,
+                [*first, *second],
+                Some(&[from, to]),
+            ) {
+                return Err(refusal(
+                    "carry-turn-way-occupied",
+                    "a carrier or the load would meet a body; next: turn it once the way is clear",
+                ));
+            }
+            from = to;
+        }
         // #6502, measured before any turn refuses on it: the farthest hand from its feet as the turn begins.
         let reach = carry
             .track
@@ -894,6 +937,26 @@ pub(crate) mod support_tests {
         assert_eq!(c.bodies().copied().collect::<Vec<_>>(), bodies);
         assert!(c.ids().all(|b| !c.carried(b)));
         assert!(e.out.is_empty());
+    }
+
+    #[test]
+    fn turn_refuses_body_and_material_passes_before_installing_tracks() {
+        // Both are outside the old 315 mm arc guard. Only the load reaches the second one.
+        for r in [1_360_000, 500_000] {
+            let (mut e, mut tree, mut c, act) = fixture(Some(Vec3::new(r, 0, r)), 400_000);
+            e.controller_tick = Some(125_000);
+            let town = town(&e, &tree, &act);
+            let before = tree.to_state();
+            let bodies: Vec<_> = c.bodies().copied().collect();
+            let error = e
+                .turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
+                .expect_err("the turn is blocked before anyone starts");
+            assert_eq!(error.name, "carry-turn-way-occupied");
+            assert_eq!(tree.to_state(), before);
+            assert_eq!(c.bodies().copied().collect::<Vec<_>>(), bodies);
+            assert!(c.ids().all(|b| !c.carried(b)));
+            assert!(e.out.is_empty());
+        }
     }
 
     #[test]

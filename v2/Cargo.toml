@@ -29,6 +29,9 @@ members = [
     "tools/walk-gate",
     "tools/wasm-load",
 ]
+# `crates/*` also matches dot-folders, and Cargo's members take no "skip dot-folders" pattern: a coding agent's
+# harness folder there (`.claude`, holding no Cargo.toml) would otherwise fail every build of the workspace.
+exclude = ["crates/.claude"]
 resolver = "3"
 
 [workspace.package]

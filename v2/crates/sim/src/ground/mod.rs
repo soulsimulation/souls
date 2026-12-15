@@ -1405,10 +1405,14 @@ pub fn terrain_only(part: &Part, ground: Id) -> bool {
         };
         for c in changes {
             match &c.change {
-                Change::Set { node, field, .. } if *node == ground && *field == scene::F_TILES => {
+                Change::Set { node, field, .. } | Change::Rows { node, field, .. }
+                    if *node == ground && *field == scene::F_TILES =>
+                {
                     tiles = true
                 }
-                Change::Set { node, field, .. } if *node == ground && SHAPE.contains(field) => {
+                Change::Set { node, field, .. } | Change::Rows { node, field, .. }
+                    if *node == ground && SHAPE.contains(field) =>
+                {
                     return false;
                 }
                 Change::Create { node, .. }
@@ -1481,7 +1485,11 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
                 Change::Create { node, .. }
                 | Change::Remove { node }
                 | Change::Reparent { node, .. } => ids.push(*node),
-                Change::Set { node, field, .. } if SHAPE.contains(field) => ids.push(*node),
+                Change::Set { node, field, .. } | Change::Rows { node, field, .. }
+                    if SHAPE.contains(field) =>
+                {
+                    ids.push(*node)
+                }
                 Change::Link { ends: e, .. } if ends => ids.extend(e),
                 Change::Unlink { link } if ends => {
                     if let Some((_, e, ..)) = before.link(*link) {

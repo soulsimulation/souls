@@ -126,6 +126,8 @@
 // worldd's real clock (`Real`): the one place the process reads time.
 #![allow(clippy::disallowed_methods)]
 
+mod support_facts;
+
 use crate::acts::{self, Acts};
 use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, Placed};
 use crate::buildsafe;
@@ -2389,7 +2391,7 @@ impl Heavens {
 fn sets_weather(part: &Part) -> bool {
     part.effects.iter().any(|e| match &e.body {
         Body::Changes(cs) => cs.iter().any(|c| {
-            matches!(&c.change, Change::Set { field, .. }
+            matches!(&c.change, Change::Set { field, .. } | Change::Rows { field, .. }
                 if *field == sky::F_WEATHER_NEXT || sim::edit::weather::FIELDS.contains(field))
         }),
         _ => false,
@@ -6921,6 +6923,11 @@ impl Clock {
         if let Some(e) = self.engine.as_ref() {
             // An act may have ended a join after the previous place pass, even if the body joined again.
             b.retain_place_walks(|a, body, join| join.is_none_or(|id| e.join_current(a, body, id)));
+            let walks = b.place_walks();
+            b.runner
+                .place_partners(walks.into_iter().filter_map(|(a, body)| {
+                    e.place_partner(a, body).map(|partner| (a, body, partner))
+                }));
             b.runner.carrying(e.carried_loads());
             b.runner.crews(e.crew_bodies(self.replica.tree()));
             // Two walking hand in hand hold each other: a follow with a place beside its leader.
@@ -6939,6 +6946,7 @@ impl Clock {
             }
             b.runner.activity_memberships(memberships);
         } else {
+            b.runner.place_partners([]);
             b.runner.holders(BTreeSet::new());
         }
         // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
@@ -7958,6 +7966,7 @@ impl Clock {
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = self.replica.version() + k as u64;
         }
+        support_facts::refresh(&self.replica, &self.structure, &mut effects)?;
         let part = sim::commit::write_guarded(&mut self.replica, &effects, &self.structure)?;
         self.unsealed = true;
         for e in &part.effects {

@@ -70,7 +70,7 @@ import type {ShoreContactV1} from '../../../../packages/engine-contract/src/shor
 import type { DepictionBeat } from './station-depiction.ts';
 import { sleepGoal, sleepHands, sleepHeadPitch, sleepRestWeight, sleepHeadRestLift } from './sleep.ts';
 import { PRONE_ACTIVITY } from '../../engine/construction/handup.ts';
-import { ACTIVITY_OVERLAYS, CARRY_HAND, GESTURE_RETURN, GROUND_SEAT, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
+import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { accompanistOf } from './piano-score.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
@@ -1337,6 +1337,17 @@ export class HumanViews {
       : pn ? blendFrames(null, act0, pn.settle)
       : blendFrom ? blendFrames(handed(activityFrame(blendFrom, v.prevBase ?? 'idle', tSec, phaseOf(blendFrom), { actorId: h.name, since:v.prevDuration===undefined?undefined:v.prevDuration+v.since! }),blendFrom), act0, smooth(v.since! / ACT_BLEND))
       : act0;
+    // #8439: a reach by a hand that holds the thing starts (a put) or ends (a take) at the carry point on its own envelope
+    // (below), so that arm is never crossfaded with the plain posture, which would drop it, and the thing, to the side and
+    // back: it follows the current frame alone (the reach, or after it the carry). The rest of the body crossfades as before.
+    if (blendFrom && act && (v.activity === 'reach' || blendFrom === 'reach')) {
+      const hand = v.gestureHand ?? 'right', k = hand === 'left' ? 0 : 1;
+      if (heldProjections(v.heldEntries, v.nativeHands).some(p => p.hand === hand)) {
+        const hands: [HandGoal | null, HandGoal | null] = [act.hands?.[0] ?? null, act.hands?.[1] ?? null], handW: [number, number] = [act.handW?.[0] ?? 1, act.handW?.[1] ?? 1];
+        hands[k] = act0?.hands?.[k] ?? null; handW[k] = act0?.handW?.[k] ?? 1;
+        act = {...act, hands: hands[0] || hands[1] ? hands : null, handW};
+      }
+    }
     const tilt = pn?.tilt ? pn.tilt.k : 1;
     if(act&&pn?.tilt)act={...act,handW:[(act.handW?.[0]??1)*tilt,(act.handW?.[1]??1)*tilt]};
     if(act && waveActive && !waveClip)act.handW=act.hands?.[0]&&!act.hands[1]?[waveBlend,0]:[0,waveBlend];
@@ -1826,7 +1837,15 @@ export class HumanViews {
         // #8301: away from the mouth it is at the point the world says it touches (its own bowl), the palm just above it
         if(act.mouth!==undefined&&!left&&v.handAt)t.set(v.handAt[0],v.handAt[1]+EAT_PALM_OVER,v.handAt[2]);
         // #8364: a take's or a put's reach puts the palm on the thing's grip where the world has it rest
-        if(act.reach!==undefined&&v.handAt&&armSide(v,i)===(v.gestureHand??'right'))t.lerp(V().set(v.handAt[0],v.handAt[1],v.handAt[2]),act.reach);
+        // #8439: a hand that holds the thing (a put's before its moment, a take's after) reaches from, and comes back to,
+        // the carry point it is drawn at holding (CARRY_HAND), not from hanging: no drop of the arm and the thing between
+        if(act.reach!==undefined&&armSide(v,i)===(v.gestureHand??'right')){
+          const at=v.handAt?V().set(v.handAt[0],v.handAt[1],v.handAt[2]):null;
+          if(heldProjections(v.heldEntries,v.nativeHands).some(p=>p.hand===armSide(v,i))){
+            const goal=at??V().copy(t);
+            t.copy(_s).addScaledVector(_fwd,CARRY_HAND[0]).addScaledVector(_right,(left?-1:1)*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]).lerp(goal,act.reach);
+          } else if(at)t.lerp(at,act.reach);
+        }
         if(act.mouth&&!left&&v.spine?.head){const head=v.spine.head.getWorldPosition(V());t.lerp(head.addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,EAT_PALM.side),act.mouth);}
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;

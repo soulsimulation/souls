@@ -115,7 +115,9 @@
       "is": "bare"
      }
     },
-    "fix": null
+    "fix": {
+     "form": "clear"
+    }
    }
   },
   {

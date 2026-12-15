@@ -78,6 +78,8 @@ export const TIMEOUT_MS = 8_000;   // a look pauses 2.5 s between its two reads
 export const MEMORY_PCT = 85;
 export const RESTARTS = 3;
 export const DISK_PCT = 10;
+/** #8431: how long a world's public stream may stay `degraded` (its recovery refused and tried again) before it is trouble. */
+export const DEGRADED_MS = 15 * 60_000;
 export const NEW_WORLD_GB = 1;      // the directory's DIRECTORYD_FIT_NEW_BYTES default (#5491)
 export const RESERVE_GB = 2;        // its DIRECTORYD_FIT_RESERVE_BYTES default
 export const TASKS_PER_WORLD = 45;  // a world's ~30 threads and its gateway's
@@ -283,7 +285,7 @@ export function transitions(prev, seen, instances, now) {
   // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
   // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of |late ticks of )?world .+|memory|service .+|disk|full) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of |late ticks of |stream of )?world .+|memory|service .+|disk|full) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push(`- ${name} (no longer on the machine)`);
       delete checks[name];
@@ -320,6 +322,21 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   const shown = send.public ? (m) => publicText(m, bodies, slugs) : (m) => m;
   const t = now(), ticked = {}, quiet = silence(state, t);
   for (const [name, body] of Object.entries(bodies)) Object.assign(seen, (ticked[name] = lateTicks(name, state.kills?.[name], body)).seen);
+  // #8431: a stream `degraded` past DEGRADED_MS. Its health says no start time, so the first run that saw it degraded
+  // is kept (`degraded`), as agreeing looks are, and forgotten once it is not.
+  const degraded = {};
+  for (const [name, body] of Object.entries(bodies)) {
+    for (const w of body.worlds) {
+      if (!w.stream) continue;
+      const key = `stream of world ${w.world} on ${name}`;
+      let v = null;
+      if (w.stream.state === 'degraded') {
+        const first = degraded[key] = state.degraded?.[key] ?? t;
+        if (t - first > DEGRADED_MS) v = `stream: its public stream has been degraded for ${span(t - first)}${w.stream.tries == null ? '' : `, ${w.stream.tries} tries refused`}: ${String(w.stream.fault ?? 'no fault recorded').slice(0, 200)}`;
+      }
+      seen[key] = Array(LOOKS).fill(v);
+    }
+  }
   const { down, up, checks } = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t);
   const killed = [], unplanned = [], restarting = [], counted = { ...(state.kills ?? {}) };
   for (const [name, body] of Object.entries(bodies)) {
@@ -357,7 +374,7 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   const last = { at: t, seen, sent: msgs, delivered, daily: posted, silent_ms: quiet.gaps.reduce((n, g) => n + g.to - g.from, 0) };
   // `door`: when the hourly check (door.mjs, #8113) was last asked for, carried for door.mjs `due`
   return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), runs, ...(delivered ? {} : { silent: quiet.gaps }), last,
-    ...(state.door ? { door: state.door } : {}) };
+    ...(state.door ? { door: state.door } : {}), ...(Object.keys(degraded).length ? { degraded } : {}) };
 }
 
 /** One world's day: its share of time up (null when it was stopped or asleep all day), restarts, ticks on time

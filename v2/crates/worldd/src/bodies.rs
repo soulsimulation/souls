@@ -410,8 +410,8 @@ pub struct Bodies {
     /// steps back from, so it does not stand where the next Soul takes the slot.
     step_back: BTreeMap<Id, StepBack>,
     /// Each member's walk to its place in an activity (0.135 G3), by (activity, body): the walk, and the place it
-    /// goes to and whether the walk uses a membership join.
-    place_moves: BTreeMap<(Id, Id), (Id, Vec3, bool)>,
+    /// goes to, whether the walk uses a membership join and the starting distance to that place (µm).
+    place_moves: BTreeMap<(Id, Id), (Id, Vec3, bool, i128)>,
     /// Each member off its place after a walk there (#7044: it ended elsewhere, or could not start), by (activity,
     /// body), with that place: it waits where it stands until its activity's other place walks have ended, then walks
     /// again ([`Bodies::take_places`]).
@@ -3606,7 +3606,7 @@ impl Bodies {
 
     /// End a withdrawn place walk only while it still owns the body. Another order may have replaced it.
     pub(crate) fn retain_place_walks(&mut self, keep: impl Fn(Id, Id, Option<Id>) -> bool) {
-        self.place_moves.retain(|&(a, body), (id, _, joined)| {
+        self.place_moves.retain(|&(a, body), (id, _, joined, _)| {
             if keep(a, body, joined.then_some(*id)) {
                 return true;
             }
@@ -3672,7 +3672,7 @@ impl Bodies {
             // On it (`ON_SPOT`, where a walk to it ends): a member farther walks, so two members end at most twice that
             // off the distance their places keep (0.134 item 5, #7475), whatever order they came in.
             let mut on = gap <= i128::from(skills::route::ON_SPOT);
-            if let Some(&(id, goal, joined)) = self.place_moves.get(&key) {
+            if let Some(&(id, goal, joined, began)) = self.place_moves.get(&key) {
                 let live = self.live.get(&body).is_some_and(|(i, _)| *i == id);
                 let displaced = self
                     .runner
@@ -3684,7 +3684,18 @@ impl Bodies {
                     // Granted a spot off its place and no nearer it than the member stands: the walk ends here. One
                     // granted a nearer spot (its place kept by a wider body's room) walks to it, and ends off its place.
                     let stands = place_gap(m.pose.position, goal);
-                    let astray = self.runner.overflow.contains(&body)
+                    // When the arrangement changes, keep a grant that still fits or
+                    // brings the member nearer the new place (#8383). End an obsolete
+                    // walk only once no farther from the old place than it began.
+                    let obsolete = goal != to
+                        && stands <= began
+                        && self
+                            .runner
+                            .granted
+                            .get(&body)
+                            .is_some_and(|g| place_gap(*g, to) > gap.max(i128::from(ON_PLACE)));
+                    let astray = obsolete
+                        || self.runner.overflow.contains(&body)
                         || displaced.is_some_and(|distance| distance >= stands);
                     if !(live && astray) {
                         continue;
@@ -3800,12 +3811,14 @@ impl Bodies {
         walked: &mut Vec<(Id, Id)>,
     ) {
         let (activity, body) = key;
-        let started = by
-            .or_else(|| self.mint.mint().ok())
-            .filter(|id| self.walk_own(body, node, to, *id, activity).is_ok());
+        let started = by.or_else(|| self.mint.mint().ok()).and_then(|id| {
+            let began = place_gap(self.runner.controller.body(body)?.pose.position, to);
+            self.walk_own(body, node, to, id, activity).ok()?;
+            Some((id, began))
+        });
         match started {
-            Some(id) => {
-                self.place_moves.insert(key, (id, to, by.is_some()));
+            Some((id, began)) => {
+                self.place_moves.insert(key, (id, to, by.is_some(), began));
                 walked.push(key);
             }
             None => {
@@ -4686,6 +4699,55 @@ mod taken_tests {
         assert!(b.runner.running(other));
     }
 
+    #[test]
+    fn a_changed_place_keeps_a_valid_grant_and_turns_an_obsolete_walk_under_its_join() {
+        let (activity, body, join) = (id(100), id(1), id(201));
+        let key = (activity, body);
+        let joins = BTreeMap::from([(key, join)]);
+        let point = |x| Vec3::new(x, 0, 30 * M);
+        let (mut b, ground) = world(&[(body, point(0))]);
+        b.runner
+            .activity_memberships(BTreeMap::from([(body, BTreeSet::from([activity]))]));
+        let place = |x| [(activity, body, id(101), ground, point(x), Quat::IDENTITY)];
+        let pos = |b: &Bodies| b.runner.controller.body(body).unwrap().pose.position;
+        let old = 4 * M;
+        let new = -2 * M;
+        let (_, started) = b.take_places_by(&place(old), &joins);
+        assert_eq!(started, [key]);
+        for _ in 0..5 {
+            b.step(b.runner.now + b.runner.tick);
+        }
+        let from = pos(&b);
+        assert!(from.x > 0 && from.x < old);
+        for target in [old, old - ON_PLACE] {
+            let (_, started) = b.take_places_by(&place(target), &joins);
+            assert!(started.is_empty());
+            assert_eq!(b.runner.granted[&body], point(old));
+            assert_eq!(b.runner.asks[&body].1, join);
+        }
+
+        // Turn back while still walking. The old request no longer fits, and
+        // the new place must be reached without first walking to the old one.
+        let (_, started) = b.take_places_by(&place(new), &joins);
+        assert_eq!(started, [key]);
+        assert_eq!(pos(&b), from);
+        assert_eq!(b.runner.asks[&body].0.point(), point(new));
+        assert_eq!(b.runner.asks[&body].1, join);
+        for _ in 0..80 {
+            let before = pos(&b);
+            b.step(b.runner.now + b.runner.tick);
+            assert!(pos(&b).x <= before.x);
+            assert!(flat(before, pos(&b)) <= i128::from(WALK * b.runner.tick / M));
+            let (taken, started) = b.take_places_by(&place(new), &joins);
+            assert!(started.is_empty() && taken.off.is_empty());
+            if taken.placed == [key] {
+                assert!(flat(pos(&b), point(new)) <= i128::from(skills::route::ON_SPOT));
+                return;
+            }
+        }
+        panic!("the replacement walk did not finish");
+    }
+
     /// #8308: an earlier member took the target, so another was granted a ring.
     /// The worker must get back to the point under its original join once it clears.
     #[test]
@@ -4764,7 +4826,7 @@ mod taken_tests {
                     vacated = true;
                 }
                 for k in walked {
-                    let (order, goal, joined) = b.place_moves[&k];
+                    let (order, goal, joined, _) = b.place_moves[&k];
                     assert!(joined);
                     assert_eq!(order, joins[&k]);
                     assert_eq!(goal, if k == key { point } else { other });
@@ -5189,6 +5251,10 @@ mod taken_tests {
             );
         }
         assert!(apart <= 2_000_000, "the two ended {apart} µm apart");
+        assert!(
+            apart >= i128::from(Size::Medium.apart_mm(Size::Medium)) * 1000,
+            "sharing an activity gives no permission to touch: {apart} µm"
+        );
     }
 
     /// #7044: a co-member at rest on a walker's very place, with no place of its own to take, keeps it. The walker is
@@ -5218,7 +5284,7 @@ mod taken_tests {
             if taken != Taken::default() {
                 break;
             }
-            walks.extend(b.place_moves.values().map(|(w, _, _)| *w));
+            walks.extend(b.place_moves.values().map(|(w, ..)| *w));
             now += 50_000;
             b.step(now);
             farthest = farthest.max(flat(pos(&b, walker), place));
@@ -5478,7 +5544,7 @@ mod taken_tests {
                 let live: BTreeMap<Id, (Id, Vec3)> = b
                     .place_moves
                     .iter()
-                    .map(|((_, who), &(id, goal, _))| (*who, (id, goal)))
+                    .map(|((_, who), &(id, goal, ..))| (*who, (id, goal)))
                     .collect();
                 walks.retain(|who, (w, goal, began)| {
                     if live.get(who).is_some_and(|(l, _)| l == w) {

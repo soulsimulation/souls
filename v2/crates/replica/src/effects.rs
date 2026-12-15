@@ -44,6 +44,15 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     })
 }
 
+/// A field of rows with `rows` in place ([`Change::Rows`]), or `rows-not-in-field` when they do not replace rows it
+/// holds.
+pub(crate) fn rows_into(now: Option<&Value>, rows: &[Value]) -> R<Value> {
+    crate::edit::replaced_rows(now, rows).map_or_else(
+        || refuse("rows-not-in-field", "rows replace rows the field holds"),
+        Ok,
+    )
+}
+
 fn not_record<T>(what: &str) -> R<T> {
     refuse("not-a-record", what)
 }
@@ -371,6 +380,14 @@ pub enum Change {
     },
     /// 6. A link ends.
     Unlink { link: Id },
+    /// 8. Rows into a node's field of rows (#8380): each row replaces the row whose first two values are its own,
+    ///    as [`crate::edit::merged_rows`] merges them, and every row it names is already there, so the field keeps its
+    ///    length and order. A land edit carries only the terrain tiles it changes, never the whole field again.
+    Rows {
+        node: Id,
+        field: u64,
+        rows: Vec<Value>,
+    },
     /// 7. A motion sample: T4's hand-off record as T4 writes it (pose.md rule 13), `{1: node, 2: at, 3: from,
     ///    4: to, 5: pose, 6: linear, 7: angular}`, read by T4's own reader (an island owner is refused), with the pose
     ///    in the node's frame, which is its parent and slot.
@@ -457,6 +474,20 @@ impl ChangeRec {
             7 => Change::Motion(
                 HandOff::from_value(&r.take(2, "a motion change")?).map_err(pose_refusal)?,
             ),
+            8 => {
+                let rows = read_array(r.take(4, "rows")?, "rows")?;
+                if rows.is_empty() {
+                    return not_record("rows carry at least one row");
+                }
+                if rows.iter().any(|v| check_ints(v, "a row").is_err()) {
+                    return refuse("int-out-of-range", "a row");
+                }
+                Change::Rows {
+                    node: id(&mut r, 2)?,
+                    field: read_uint(&r.take(3, "rows")?, "a field number")?,
+                    rows,
+                }
+            }
             n => return refuse("change-unknown", format!("change {n}")),
         };
         Ok(ChangeRec { change, rest: r.0 })
@@ -505,6 +536,12 @@ impl ChangeRec {
                 p.extend(by.map(|b| (5, int(b))));
                 p
             }
+            Change::Rows { node, field, rows } => vec![
+                (1, u(8)),
+                (2, node.to_value()),
+                (3, u(*field)),
+                (4, Value::Array(rows.clone())),
+            ],
             Change::Link {
                 link,
                 ty,
@@ -1739,6 +1776,14 @@ impl State {
                 own.audience(self.node(*node)?.audience, *node)?;
                 if let Some(n) = self.nodes.get_mut(node) {
                     n.fields.insert(*field, to.clone());
+                }
+            }
+            Change::Rows { node, field, rows } => {
+                own.check(*node)?;
+                own.audience(self.node(*node)?.audience, *node)?;
+                if let Some(n) = self.nodes.get_mut(node) {
+                    let to = rows_into(n.fields.get(field), rows)?;
+                    n.fields.insert(*field, to);
                 }
             }
             Change::Link {

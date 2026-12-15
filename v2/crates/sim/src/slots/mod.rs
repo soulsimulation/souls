@@ -1292,7 +1292,7 @@ impl Slots {
                     show(thing),
                     home_back(t, *home, now, left).map_or(String::new(), |b| format!(
                         "; back at its stop at {b} us, in {} s",
-                        (b - now + 999_999) / 1_000_000
+                        secs_until(b, now)
                     ))
                 ),
             ),
@@ -1333,9 +1333,11 @@ impl Slots {
         refuse(
             "boarding-frame-away",
             match back {
+                // #8184: and in how many seconds, as `at_home` says it: the words a Soul waits by.
                 Some(t) => format!(
-                    "{}: its cabins are away; the next is back at its stop at {t} us",
-                    show(thing)
+                    "{}: its cabins are away; the next is back at its stop at {t} us, in {} s",
+                    show(thing),
+                    secs_until(t, now)
                 ),
                 None => format!("{}: no cabin of it stops where it is boarded", show(thing)),
             },
@@ -1548,8 +1550,9 @@ impl Slots {
 
     /// Whether a body of `build` held in place `spot` of seat `at`, sitting or standing (`stance`), has somewhere to
     /// rise to on `floor` (#1960), as [`Slots::stand`] will look: a rise point on the seat's exit; or one off it (#6607)
-    /// with a way out to it from the body's own place in the seat, else a climb out from there ([`climb_point`]). So no
-    /// body is seated where its rise would be refused. The rise point is the one [`Slots::stand`] takes: from the
+    /// with a way out to it from the body's own place in the seat, else a climb out from there ([`climb_point`]); for a
+    /// body standing there, [`find_rise`] itself, as a body that stood (#8451). So no body is seated or stands where its
+    /// rise would be refused. The rise point is the one [`Slots::stand`] takes: from the
     /// place's own stand point for a body standing in a seat of several places (#5883), else the seat's.
     #[allow(clippy::too_many_arguments)]
     fn can_rise(
@@ -1570,6 +1573,33 @@ impl Slots {
         if stance == Stance::Stand && at.most() > 1 {
             from.point.x += place.x;
             from.point.z += place.z;
+        }
+        // A body that would stand there is let out by the rise's own rule for a body that stood (#8451): a way out
+        // along its step, or a climb out, never a rise point on the exit alone. Admitted on the seated rule, a body
+        // handed into a standing place in a cut's clearance had every rise refused `off-surface`, its place held.
+        if stance == Stance::Stand {
+            let mut here = at.clone();
+            if !at.more.is_empty() {
+                here.point.x += place.x;
+                here.point.z += place.z;
+            }
+            let rise = Rise {
+                from,
+                here,
+                stood: true,
+                holds: !self.holds_of(at.thing, at.place.slot).is_empty(),
+                build,
+                around: std::sync::Arc::new(self.around(at.thing)),
+            };
+            let ground = OnFloor {
+                floor,
+                floors,
+                body,
+                node: at.floor,
+                facing: at.facing,
+                build,
+            };
+            return Ok(find_rise(&ground, &rise, &|_| false, None)?.is_some());
         }
         let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &|_| false)? else {
             return Ok(false);
@@ -3978,9 +4008,16 @@ fn home_back(t: &crate::courses::Table, home: Vec3, now: Micros, left: Micros) -
 }
 
 /// The words a refusal adds for a run away from its own stop: when it is back there, world µs, so a client can time
-/// itself.
+/// itself, and in how many seconds, the words a Soul waits by (#8184).
 fn back(r: &Run, now: Micros) -> String {
-    next_own(r, now).map_or(String::new(), |t| format!("; back at its stop at {t} us"))
+    next_own(r, now).map_or(String::new(), |t| {
+        format!("; back at its stop at {t} us, in {} s", secs_until(t, now))
+    })
+}
+
+/// Whole seconds from `now` until `t`, rounded up: a wait of that long reaches it.
+fn secs_until(t: Micros, now: Micros) -> Micros {
+    ((t - now).max(0) + 999_999) / 1_000_000
 }
 
 fn lit(s: &'static str) -> Name {

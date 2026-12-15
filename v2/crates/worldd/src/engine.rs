@@ -62,6 +62,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod carry_room;
 mod raise;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
@@ -1674,6 +1675,11 @@ fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
 }
 
 impl Engine {
+    /// The move target of a member still taking its place, if another body.
+    pub(crate) fn place_partner(&self, activity: Id, body: Id) -> Option<Id> {
+        self.activities.place_partner(activity, body, &self.library)
+    }
+
     /// Current shared activities, including the started parent that joins working crews and waiting holders.
     pub fn activity_groups(&self) -> Vec<(Id, Vec<Id>)> {
         self.activities

@@ -64,6 +64,8 @@ pub struct Mark {
     /// body that asks for no place has here the activity it belongs to whose places others walk to now: those places
     /// keep no room from where it stands (#6950).
     pub place_of: Option<Id>,
+    /// The live touch partner of this place walk, if any.
+    pub place_partner: Option<Id>,
 }
 
 /// One leg of a walk: walk to `to` (µm, in the frame of the node the body stands on), then cross `link`, or arrive.
