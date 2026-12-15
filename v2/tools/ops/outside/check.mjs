@@ -6,9 +6,10 @@
 //   - one listed world's public stream pointer (its bootstrap names the stream) is under STREAM_BEHIND_S behind now;
 //   - the watcher's last success (#8104, `GET /ops/watch?last`) is under WATCH_LATE_MIN old.
 // Two failed looks in a row send one alert; the first good look after an alert sends one recovery. The state changes
-// only once a message is delivered, so one that fails is sent again at the next run. No imports beyond pointer.mjs:
-// the same file runs in Node (check.test.mjs) and in the worker.
-import { decodeCbor, streamBehind } from './pointer.mjs';
+// only once a message is delivered, so one that fails is sent again at the next run. No imports beyond
+// tools/ops/stream-pointer.mjs (outside v2/, so the release's look may share it, K14): the same file runs in Node
+// (check.test.mjs) and in the worker.
+import { decodeCbor, streamBehind } from '../../../../tools/ops/stream-pointer.mjs';
 
 /** #8112: how far (s) a listed world's stream pointer may be behind now. */
 export const STREAM_BEHIND_S = 60;

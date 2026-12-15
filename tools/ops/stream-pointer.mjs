@@ -1,5 +1,6 @@
 // A world's public stream pointer, read from outside (#8040, #8112): how far it is behind now. No imports, so the same
-// file runs in Node (the release's look, tools/release/look.mjs) and in the outside check's worker (worker.mjs).
+// file runs in Node (the release's look, tools/release/look.mjs) and in the outside check's worker
+// (v2/tools/ops/outside/worker.mjs). It lives outside v2/ because nothing outside v2/ may import from it (K14).
 
 /** #8040: how far (s) the world's public stream pointer is behind now: the later of the world time its newest part
  *  ends at (field 4) and the world time it says it is still until (field 7, `quiet_until`: a still world's present, an

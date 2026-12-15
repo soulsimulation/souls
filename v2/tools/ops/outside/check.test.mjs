@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { FAILS_TO_TELL, STREAM_BEHIND_S, look, message, step } from './check.mjs';
-import { decodeCbor, streamBehind } from './pointer.mjs';
+import { decodeCbor, streamBehind } from '../../../../tools/ops/stream-pointer.mjs';
 import worker from './worker.mjs';
 
 /** CBOR for a map of small unsigned keys to unsigned values (a pointer's numbered fields). */
