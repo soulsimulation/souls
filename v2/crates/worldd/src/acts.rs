@@ -1918,8 +1918,8 @@ impl Sight<'_> {
     /// #8300: an approach's aim `aim` (on floor `floor`, at the move's point `at`) moved clear of what a part of the
     /// run's thing would sweep, by the body's radius and how near a walk comes to its end ([`skills::route::AT_GOAL`]),
     /// so the body stands outside the swing when the move starts: of the places round the point within a hand's reach
-    /// ([`SWING_RINGS_MM`], every [`SWING_STEP_MDEG`]) that are so clear, the one nearest the body; with none, the
-    /// place nearest the aim that is.
+    /// ([`SWING_RINGS_MM`], every [`SWING_STEP_MDEG`]) that are so clear and that the body can stand on and walk to
+    /// (#8354), the one nearest the body; with none, the place nearest the aim that is.
     fn clear_of_swing(&self, body: Id, aim: Vec3, floor: Id, at: Vec3) -> Vec3 {
         let Some((thing, sets)) = self.swing_sets.get(&body) else {
             return aim;
@@ -1937,7 +1937,23 @@ impl Sight<'_> {
         if !held([aim.x, aim.z]) {
             return aim;
         }
-        let from = self.bodies.get(&body).map_or(aim, |b| b.pose.position);
+        let me = self.bodies.get(&body);
+        let from = me.map_or(aim, |b| b.pose.position);
+        // #8354: a place the body can stand on and walk to from where it stands (one map lookup each, no route
+        // search): by a door in a wall, half the ring is past the wall, and some of it in the wall.
+        let stands = |q: [i64; 2]| {
+            me.is_none_or(|me| {
+                self.with_view(body, |view| {
+                    view.stand_reached(
+                        floor,
+                        Vec3::new(q[0], aim.y, q[1]),
+                        (sim::walk::node_of(me), me.pose.position),
+                    )
+                    .is_some()
+                })
+                .unwrap_or(true)
+            })
+        };
         let gap =
             |q: [i64; 2]| (i128::from(q[0] - from.x)).pow(2) + (i128::from(q[1] - from.z)).pow(2);
         let round = SWING_RINGS_MM.iter().flat_map(|r| {
@@ -1950,7 +1966,7 @@ impl Sight<'_> {
             })
         });
         let q = round
-            .filter(|q| !held(*q))
+            .filter(|q| !held(*q) && stands(*q))
             .min_by_key(|q| gap(*q))
             .unwrap_or_else(|| {
                 sweeps
@@ -2017,7 +2033,7 @@ impl Reach for Sight<'_> {
     /// radius.
     fn in_swing(
         &self,
-        body: Id,
+        _body: Id,
         target: Id,
         sets: &[(u64, replica::encode::Value)],
     ) -> Vec<(Id, [i64; 2])> {
@@ -2029,10 +2045,11 @@ impl Reach for Sight<'_> {
         let mut onto: BTreeMap<Id, Vec<(replica::kinds::parts::Sweep, [i64; 2])>> = BTreeMap::new();
         let mut out = Vec::new();
         for (id, b) in self.bodies.iter() {
-            let (on, p) = self.body_on_floor(body, b);
+            // Each body seen through its own build's view: the actor may be no body (a timer's world form, #8354).
+            let (on, p) = self.body_on_floor(*id, b);
             let sweeps = onto
                 .entry(on)
-                .or_insert_with(|| self.sweeps_onto(body, target, on, (&found, high)));
+                .or_insert_with(|| self.sweeps_onto(*id, target, on, (&found, high)));
             let (r, tall) = (
                 self.radius_of(*id),
                 self.builds
@@ -2505,6 +2522,9 @@ fn aim_places(
 }
 
 pub struct Acts {
+    /// #8354: the parts the world has turned whose drawn turn is not over, handed to the bodies each tick so a walk
+    /// never ends where one is still being drawn.
+    turning: crate::swing::Turning,
     /// The world has an off-clock map checker for form effects (#7820).
     pub defer_solids: bool,
     pub forms: Forms,
@@ -3796,6 +3816,7 @@ impl Acts {
         let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
         forms.timed(Arc::clone(&timed_defaults));
         Acts {
+            turning: Default::default(),
             defer_solids: false,
             forms,
             kinds,
@@ -5224,16 +5245,29 @@ impl Acts {
         });
     }
 
+    /// #8354: the effects a tick committed at world time `now`, `tree` as they left it: the parts they turned, drawn
+    /// turning for as long as their looks say, which walks keep out of ([`crate::swing::Turning`]).
+    pub fn turned(&mut self, tree: &Tree, effects: &[Effect], now: Micros) {
+        self.turning.committed(&self.kinds, tree, effects, now);
+    }
+
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then
     /// every timer of theirs due by `now`.
     pub fn tick(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, tick: u64, now: Micros) {
         self.fired.clear();
+        self.turning.start(&self.kinds, tree);
+        self.turning.expire(now);
+        let mut bodies = bodies;
+        if let Some(b) = bodies.as_deref_mut()
+            && let Some(drawn) = self.turning.changed()
+        {
+            b.turning = drawn;
+        }
         self.judge_makes(bodies.as_deref());
         if !self.timed {
             self.timed = true;
             self.timers_from_state(tree);
         }
-        let mut bodies = bodies;
         let timers = self.timers.keys().copied().collect::<BTreeSet<Id>>();
         let mut watch = std::mem::take(&mut self.watch);
         let mut blocked = Vec::new();

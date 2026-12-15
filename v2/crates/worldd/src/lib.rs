@@ -36,6 +36,7 @@ pub mod setdown;
 pub mod shipping;
 pub mod start;
 pub mod stock;
+pub mod swing;
 mod syncs;
 pub use syncs::{SEAL_EVERY, SealClock};
 pub mod testbodies;

@@ -408,6 +408,17 @@ pub fn sets_of(effects: &[form_runner::Effect]) -> Vec<(u64, replica::encode::Va
         .collect()
 }
 
+/// #8354: the sets run `fr` makes as its current stretch lands: its effects', and for a long form its current stage's.
+fn landing_sets(fr: &FormRun) -> Vec<(u64, replica::encode::Value)> {
+    let mut sets = sets_of(&fr.effects);
+    if let Some(long) = &fr.long
+        && let Some(stage) = long.stages.list.get(long.at)
+    {
+        sets.extend(sets_of(&stage.effects));
+    }
+    sets
+}
+
 /// #8300: the refusal of a move that would turn a part of `node` through a body (`in-the-swing`), the actor's own or
 /// another's: what stands in the way and a step that works. None when no body stands where the part would sweep.
 fn swing_refusal<G, R: Reach>(
@@ -3355,7 +3366,7 @@ impl Forms {
                 // #8300: a move that turns a part of the run's own thing (a door's leaf as it opens) is not made while
                 // a body stands where the part sweeps: the world never moves a part through a body, nor the body.
                 if node == fr.node
-                    && let Some(r) = swing_refusal(w, body, node, &sets_of(&fr.effects))
+                    && let Some(r) = swing_refusal(w, body, node, &landing_sets(fr))
                 {
                     return self.refused(w, run, r, now);
                 }
@@ -3517,6 +3528,13 @@ impl Forms {
             .applied
             .get(&key.0)
             .is_some_and(|k| k.entries.contains_key(&key.1));
+        // #8354: a stage's effects land as a form's do: not while a body stands where a part they turn would sweep.
+        if !written
+            && let Some(r) =
+                swing_refusal(w, fr.body, fr.node, &sets_of(&long.stages.list[at].effects))
+        {
+            return self.end_refused(w, run, r, now);
+        }
         if !written && self.pending.insert(key) {
             let stage = &long.stages.list[at];
             let next = if last { 0 } else { at as u64 + 1 };
