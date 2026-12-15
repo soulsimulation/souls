@@ -78,10 +78,12 @@ export function wayOut(code, said, { fix = null, tried = null } = {}) {
   if (SAID_ENOUGH.has(code) || /\bnext: |ends it|try again/.test(words)) return null;
   if (code === 'boarding-frame-away') return /wait/.test(String(tried ?? '')) ? null : 'no-way-named';
   // a state the world itself brings in time names waiting as the way out (`changes.met_in_s`, #8184); one it will not
-  // bring names the field that will be lacking and what it must be (`changes.stops`), the world's rule
+  // bring names the field that will be lacking and what it must be (`changes.stops`), the world's rule: as data, or in
+  // the world's words (#8188)
   const stops = said?.changes?.stops;
   if (code === 'field_differs' && (Number.isSafeInteger(said?.changes?.met_in_s) || /"met_in_s":\d/.test(words) ||
-    (typeof stops?.field === 'string' && stops?.wanted && typeof stops.wanted === 'object') || /"stops":\{[^{}]*"field":"[^"]+"[^{}]*"wanted":\{/.test(words))) return null;
+    (typeof stops?.field === 'string' && stops?.wanted && typeof stops.wanted === 'object') || /"stops":\{[^{}]*"field":"[^"]+"[^{}]*"wanted":\{/.test(words) ||
+    /will be refused: its .+ must be /.test(words))) return null;
   if (code === 'not_held' || code === 'not_holding_kind' || code === 'thing.none-selected' || (code === 'not-permitted' && /whoever holds it/.test(words))) return IN_HAND.test(form ?? '') ? null : 'hand-try-elsewhere';
   if (code === 'out-of-reach') return /stand at/.test(words) ? null : 'reach-no-way';
   // a state the act needs: a form that sets it (`fix`, or a `try` other than a take, which sets no state), or the word

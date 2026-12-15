@@ -1038,13 +1038,15 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
     out
 }
 
-/// The words of a refusal with the world's own change after them ([`changes_said`]): one `next:`, the fix's step and
-/// then the wait, "next: hush, or wait 2 s, then ask again".
+/// The words of a refusal with the world's own change after them ([`changes_said`]): one `next:`, last, the fix's step
+/// and then the wait, "next: hush, or wait 2 s, then ask again".
 fn with_wait(words: &str, when: &str) -> String {
     match (words.split_once("; next: "), when.split_once("; next: ")) {
         (Some((said, step)), Some((change, wait))) => {
             format!("{said}{change}; next: {step}, or {wait}")
         }
+        // A change that brings no wait goes before the fix's step, so the step stays last.
+        (Some((said, step)), None) => format!("{said}{when}; next: {step}"),
         _ => format!("{words}{when}"),
     }
 }
@@ -1406,6 +1408,11 @@ mod tests {
         assert_eq!(
             with_wait("it is ringing; it must not be", when),
             format!("it is ringing; it must not be{when}")
+        );
+        let stops = "; the world's echo in 3 s will be refused: its ringing will be false then, and must be true";
+        assert_eq!(
+            with_wait("it is ringing; it must not be; next: hush", stops),
+            format!("it is ringing; it must not be{stops}; next: hush")
         );
     }
 }
