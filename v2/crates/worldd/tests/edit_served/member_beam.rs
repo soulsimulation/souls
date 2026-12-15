@@ -31,19 +31,27 @@ fn supported(tag: &str, shade: bool) -> (Yard, Id, Id, u64) {
 }
 
 fn supported_with_builder(tag: &str, shade: bool, floating: bool) -> (Yard, Id, Id, u64) {
+    supported_for(tag, shade, floating, false)
+}
+
+fn supported_for(tag: &str, shade: bool, floating: bool, right: bool) -> (Yard, Id, Id, u64) {
     let d = scratch(tag);
     let (facts, slots) = if shade {
         super::super::shade::shade_world(&d, true)
     } else {
         deck_world(&d)
     };
-    let (site, file, stock, place) = if shade {
+    let (site, file, stock, place) = if right {
+        ("shade-site", "shade_site", "timber-rail-2", "rail_r")
+    } else if shade {
         ("shade-site", "shade_site", "timber-rail-1", "rail_l")
     } else {
         ("deck-bay", "deck_bay", "deck-beam-low-l", "beam_low_l")
     };
     let entries = d.join("entries");
-    admit_build(&entries, file);
+    if !right {
+        admit_build(&entries, file);
+    }
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let mut facts = json::parse(&facts).unwrap();
     let json::Value::Obj(top) = &mut facts else {
@@ -53,19 +61,23 @@ fn supported_with_builder(tag: &str, shade: bool, floating: bool) -> (Yard, Id, 
     else {
         panic!("things")
     };
-    things.retain(|t| {
-        let id = t.get("id").and_then(json::Value::str).unwrap_or("");
-        id == stock || !(id.starts_with("deck-beam-") || id.starts_with("timber-rail-"))
-    });
-    let material = things
-        .iter_mut()
-        .find(|t| t.get("id").and_then(json::Value::str) == Some(stock))
-        .unwrap();
-    set(
-        material,
-        "pose",
-        json::parse(&format!("[{},0,{z},0]", x - 4_000)).unwrap(),
-    );
+    if right {
+        things.retain(|t| t.get("id").and_then(json::Value::str) != Some("shade-cloth"));
+    } else {
+        things.retain(|t| {
+            let id = t.get("id").and_then(json::Value::str).unwrap_or("");
+            id == stock || !(id.starts_with("deck-beam-") || id.starts_with("timber-rail-"))
+        });
+        let material = things
+            .iter_mut()
+            .find(|t| t.get("id").and_then(json::Value::str) == Some(stock))
+            .unwrap();
+        set(
+            material,
+            "pose",
+            json::parse(&format!("[{},0,{z},0]", x - 4_000)).unwrap(),
+        );
+    }
     let facts = facts.to_json();
     let nodes = served_nodes(&d, &facts);
     let w = seed_entries(
@@ -509,6 +521,48 @@ fn member_shade_rail_after_joins() {
             "one rail does not free either bent"
         );
     }
+}
+
+// Two fresh holders stay with the supports through the first connection.
+// The second rail is the only loose part when all four workers join the parent.
+#[test]
+fn joined_other_rail_with_fresh_holders() {
+    let (mut y, site, stock, slot) = supported_for("held-east", true, false, true);
+    let left = y.id("timber-rail-1");
+    let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+    both.sort();
+    y.walk(
+        &[(2, (-1_350, -1_890)), (4, (-1_350, 1_890))],
+        "beside the first rail",
+    );
+    let c = y.crew(2, &[4]);
+    y.ok(2, "part:take", c, Yard::part(left), "take the first rail");
+    y.walk(
+        &[(2, (-1_750, -1_850)), (4, (-1_750, 1_850))],
+        "carry the first rail clear",
+    );
+    let put = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(y.slots["rail_l"]))]);
+    y.ok(2, "part:put", c, put, "seat the first rail");
+    y.leave(2, c);
+    y.leave(4, c);
+    y.walk(
+        &[(2, (-2_500, -4_500)), (4, (-2_500, 4_500))],
+        "the setup workers stand clear",
+    );
+    assert_eq!(y.joined(left), both);
+    for id in both {
+        assert_eq!(crews_on(&y.w, id), (1, 0));
+    }
+    assert_eq!(
+        where_is(&y.w, stock),
+        (Some(y.w.ground), None, y.at(1_350, 0))
+    );
+    let expected = [0, 5, 1, 3].map(|i| (i, y.hands[i].sequence + 1));
+    let begin = logged(&y.w).len();
+    let parent = join(&mut y, site, &[1, 3, 0, 5], 6);
+    audit(&y, (parent, site, stock, slot), &expected, &both, 1, begin);
+    assert_eq!(where_is(&y.w, left).1, Some(y.slots["rail_l"]));
+    assert_eq!(y.joined(left), both);
 }
 
 #[test]
