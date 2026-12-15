@@ -317,6 +317,8 @@ const TOP_CELL: i64 = 4_000_000;
 
 #[derive(Clone)]
 struct Tile {
+    /// Lower bound for the raw terrain in this tile, µm.
+    low: i64,
     /// Samples a side, n + 1.
     n: usize,
     /// (n + 1)² heights, µm: a row of x for each z.
@@ -762,11 +764,17 @@ impl Terrain {
             if n == 0 || n * n != c.len() || h.len() != (n + 1) * (n + 1) * 4 {
                 return Err("a terrain tile's heights and classes do not agree".into());
             }
-            let heights = h
+            let heights: Vec<i64> = h
                 .chunks_exact(4)
                 .map(|b| i64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])) * 1000)
                 .collect();
             let tile = Tile {
+                // With truncated cell spacing the last cell may extrapolate.
+                low: if side % (n as i64) == 0 {
+                    *heights.iter().min().unwrap()
+                } else {
+                    i64::MIN
+                },
                 n,
                 heights,
                 classes: c.clone(),
@@ -983,6 +991,76 @@ impl Terrain {
         let sum = h00 * (s - u) * (s - v) + h10 * u * (s - v) + h01 * (s - u) * v + h11 * u * v;
         let d = s * s;
         i64::try_from((sum + d / 2).div_euclid(d)).ok()
+    }
+
+    /// Cheap rejection for solids that block the entire grown footprint.
+    /// No tile gives the same zero-height fallback as the contour below.
+    pub(super) fn may_fit(&self, [x, z, u, v]: [i64; 4], limit: i64) -> bool {
+        let tile = |p: i64| p.div_euclid(self.side);
+        (tile(x - 1)..=tile(u)).any(|i| {
+            (tile(z - 1)..=tile(v)).any(|j| self.tiles.get(&(i, j)).map_or(0, |t| t.low) <= limit)
+        })
+    }
+
+    /// Portions of a rectangle (µm) whose terrain can rise above a limit. A
+    /// bilinear patch is bounded by its four corners. Split only the cells
+    /// straddling the contour, conservatively enclosing it to 32 mm.
+    pub(super) fn above(&self, b: [i64; 4], limit: i64, mut high: impl FnMut([i64; 4])) {
+        fn visit(t: &Terrain, b: [i64; 4], limit: i64, high: &mut impl FnMut([i64; 4])) {
+            let [x, z, u, v] = b;
+            // Split at each tile or sample boundary before using the corner
+            // bound. Both sides of a seam retain their own interpolant.
+            let tile = t.at(x, z);
+            let outer = !t
+                .tiles
+                .contains_key(&(x.div_euclid(t.side), z.div_euclid(t.side)));
+            let edge = |p: i64| {
+                let offset = p.rem_euclid(t.side);
+                let end = p - offset + t.side;
+                // At an outer seam Terrain::at may use the preceding
+                // tile right on the edge. Keep that row or column alone.
+                if outer && offset == 0 {
+                    return p + 1;
+                }
+                let Some(tile) = tile.as_ref().map(|a| a.tile) else {
+                    return end;
+                };
+                let s = t.side / tile.n as i64;
+                let next = offset / s + 1;
+                if next >= tile.n as i64 {
+                    end
+                } else {
+                    p - offset + next * s
+                }
+            };
+            for k in 0..2 {
+                let split = edge(b[k]);
+                if split <= b[k + 2] {
+                    let (mut left, mut right) = (b, b);
+                    left[k + 2] = split - 1;
+                    right[k] = split;
+                    visit(t, left, limit, high);
+                    visit(t, right, limit, high);
+                    return;
+                }
+            }
+            let heights =
+                [(x, z), (x, v), (u, z), (u, v)].map(|(x, z)| t.terrain_at(x, z).unwrap_or(0));
+            if heights.iter().all(|h| *h <= limit) {
+                return;
+            }
+            if heights.iter().all(|h| *h > limit) || (u - x).max(v - z) <= 32_000 {
+                high(b);
+                return;
+            }
+            let k = usize::from(v - z > u - x);
+            let (mut left, mut right) = (b, b);
+            left[k + 2] = b[k] + (b[k + 2] - b[k]) / 2;
+            right[k] = left[k + 2] + 1;
+            visit(t, left, limit, high);
+            visit(t, right, limit, high);
+        }
+        visit(self, b, limit, &mut high);
     }
 
     /// The slope of the cell holding (x, z): its mean rise across x and across z, combined, in parts per million

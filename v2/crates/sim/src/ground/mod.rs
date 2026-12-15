@@ -123,6 +123,8 @@
 #![allow(clippy::disallowed_types)]
 
 pub mod exits;
+mod headroom;
+pub(crate) use headroom::Headroom;
 pub mod open;
 pub mod scene;
 pub mod sizes;
@@ -544,10 +546,12 @@ fn inside_convex(r: &[P], p: P) -> bool {
 }
 
 /// A scene on the grid, grown for one radius: what every cut of it (a floor's, or each square's) takes away.
-/// A grown box: its outline, its height span, its bounds, and whether, when low, it is walked round (#5916).
-type GrownBox = (Vec<P>, i64, i64, [i32; 4], bool);
+/// A grown box: its outline, its height span, its bounds, whether it is walked round when low (#5916),
+/// and whether its underside is cut against the terrain instead of a single height.
+type GrownBox = (Vec<P>, i64, i64, [i32; 4], bool, bool);
 
 struct Grown {
+    headroom: Headroom,
     /// By surface height: the surfaces at that height (a floor) and what is taken from them.
     levels: Vec<(i64, Vec<Vec<P>>)>,
     /// Grown boxes, each with its height span, bounds and whether, when low, it is walked round, not stood on (#5916).
@@ -647,7 +651,15 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         } else {
             (b.y1, false)
         };
-        boxes.push((gr, b.y0 - lift, top, bb, !stood));
+        // A roof can clear only part of its footprint. A change under its
+        // middle must never close a distant, unchanged square (#8387).
+        let contour = s.open
+            && top > BODY_LOW * 1000
+            && (b.y0 - lift >= BODY_HIGH * 1000
+                || s.terrain.as_ref().is_some_and(|t| {
+                    t.may_fit(bb.map(|v| i64::from(v) * 1000), b.y0 - BODY_HIGH * 1000)
+                }));
+        boxes.push((gr, b.y0 - lift, top, bb, !stood, contour));
     }
     let mut never = Vec::new();
     let mut doors = Vec::new();
@@ -777,6 +789,7 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         ));
     }
     Ok(Grown {
+        headroom: Headroom::prepare(s, &boxes)?,
         levels,
         boxes,
         never,
@@ -790,11 +803,17 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
 }
 
 /// Cuts `subj` (already the walkable area before boxes) at floor height `y`, keeping to `window` when given.
-fn cut_level(g: &Grown, subj: IntShapes<i32>, y: i64, window: Option<[i32; 4]>) -> IntShapes<i32> {
+fn cut_level(
+    g: &Grown,
+    subj: IntShapes<i32>,
+    y: i64,
+    window: Option<[i32; 4]>,
+    terrain: bool,
+) -> IntShapes<i32> {
     let hit = |b: &[i32; 4]| window.is_none_or(|w| meets_box(b, &w));
     let mut clip: Vec<Vec<P>> = Vec::new();
-    for (r, y0, y1, bb, round) in &g.boxes {
-        if blocks(*y0, *y1, *round, y) && hit(bb) {
+    for (r, y0, y1, bb, round, contour) in &g.boxes {
+        if !(terrain && *contour) && blocks(*y0, *y1, *round, y) && hit(bb) {
             clip.push(r.clone());
         }
     }
@@ -861,7 +880,7 @@ fn meets(
             continue;
         }
         let mut clip = Vec::new();
-        for (r, y0, y1, bb, _) in &g.boxes {
+        for (r, y0, y1, bb, _, _) in &g.boxes {
             if spans(*y0, *y1, door.y - door.ground) && meets_box(bb, &window) {
                 clip.push(r.clone());
             }
@@ -1001,7 +1020,7 @@ pub fn cut_floor(s: &Scene, radius: i64, t: Turn) -> Result<Patch, String> {
             .collect();
         edges_grown_but(&floor, g.d, &here, &mut shrink);
         let floor = shapes_op(&floor, &shrink, OverlayRule::Difference);
-        let shapes = cut_level(&g, floor, *y, None);
+        let shapes = cut_level(&g, floor, *y, None, false);
         let first = patch.pieces.len() as u32;
         meets(&g, &shapes, first, *y, None, &mut patch.meets);
         patch
@@ -1052,6 +1071,10 @@ impl OpenGround {
     pub fn on(mut self, t: Terrain) -> OpenGround {
         self.1 = Some(t);
         self
+    }
+
+    pub(crate) fn headroom(&self) -> &Headroom {
+        &self.0.headroom
     }
 
     /// The squares that hold anything, as (i, j) with the square from (i·[`SQUARE`], j·[`SQUARE`]).
@@ -1173,7 +1196,8 @@ impl OpenGround {
             let on: Vec<Vec<P>> = on.into_iter().flatten().collect();
             open = shapes_op(&open, &on, OverlayRule::Union);
         }
-        let shapes = cut_level(g, open, 0, Some(w));
+        let open = g.headroom.cut((i, j), self.1.as_ref(), open);
+        let shapes = cut_level(g, open, 0, Some(w), self.1.is_some());
         let mut meets_out = Vec::new();
         meets(&self.0, &shapes, 0, 0, Some(w), &mut meets_out);
         let pieces = shapes.iter().map(|sh| piece(sh, 0, Ground::Dry)).collect();
@@ -1254,7 +1278,7 @@ impl OpenGround {
                 if shapes.is_empty() {
                     continue;
                 }
-                let shapes = cut_level(g, shapes, 0, Some(w));
+                let shapes = cut_level(g, shapes, 0, Some(w), false);
                 out.extend(shapes.iter().map(|sh| (water, piece(sh, y, ground))));
             }
         }
