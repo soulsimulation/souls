@@ -691,7 +691,7 @@
    }
   },
   {
-   "name": "potted_plant_sow_while_it_grows_says_it_changes_but_never_to_bare",
+   "name": "potted_plant_sow_while_it_grows_says_when_it_wilts_bare_and_names_clear",
    "act": {
     "this": "t1",
     "form": "sow"
@@ -764,14 +764,17 @@
      "changes": {
       "form": "sprout",
       "to": "sprout",
-      "in_s": 60
+      "in_s": 60,
+      "met_in_s": 259260
      }
     },
-    "fix": null
+    "fix": {
+     "form": "clear"
+    }
    }
   },
   {
-   "name": "potted_plant_sow_while_it_dries_never_names_the_water_that_would_not_bring_bare_soil",
+   "name": "potted_plant_sow_while_it_dries_names_the_water_its_way_to_bare_soil_lacks",
    "act": {
     "this": "t1",
     "form": "sow"
@@ -845,9 +848,22 @@
      "found": "seed",
      "wanted": {
       "is": "bare"
+     },
+     "changes": {
+      "stops": {
+       "form": "sprout",
+       "in_s": 60,
+       "field": "water",
+       "found": 0,
+       "wanted": {
+        "at_least": 1360000
+       }
+      }
      }
     },
-    "fix": null
+    "fix": {
+     "form": "clear"
+    }
    }
   },
   {

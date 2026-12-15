@@ -896,6 +896,353 @@
      "kind": "eden:watering_can"
     }
    }
+  },
+  {
+   "name": "potted_clear_every_need_met",
+   "act": {
+    "this": "p1",
+    "form": "clear"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "leafy",
+       "water": {
+        "value": 4000000,
+        "per_s": -5,
+        "set_us": 0
+       }
+      }
+     }
+    },
+    "moves": {
+     "tug": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "potted_clear_when_already_bare",
+   "act": {
+    "this": "p1",
+    "form": "clear"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "bare",
+       "water": {
+        "value": 4000000,
+        "per_s": -5,
+        "set_us": 0
+       }
+      }
+     }
+    },
+    "moves": {
+     "tug": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "bare",
+     "wanted": {
+      "not": "bare"
+     }
+    }
+   }
+  },
+  {
+   "name": "potted_clear_out_of_reach",
+   "act": {
+    "this": "p1",
+    "form": "clear"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       2000
+      ]
+     },
+     "p1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "leafy",
+       "water": {
+        "value": 4000000,
+        "per_s": -5,
+        "set_us": 0
+       }
+      }
+     }
+    },
+    "moves": {
+     "tug": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "out_of_reach",
+    "need": 1,
+    "detail": {
+     "point": "soil",
+     "move": "tug"
+    },
+    "fix": {
+     "step": "walk_to",
+     "point": "soil"
+    }
+   }
+  },
+  {
+   "name": "potted_sow_while_it_grows_names_clear",
+   "act": {
+    "this": "p1",
+    "form": "sow"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     },
+     "p1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "leafy",
+       "water": {
+        "value": 4000000,
+        "per_s": -5,
+        "set_us": 0
+       }
+      }
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "leafy",
+     "wanted": {
+      "is": "bare"
+     }
+    },
+    "fix": {
+     "form": "clear"
+    }
+   }
+  },
+  {
+   "name": "potted_wilt_a_day_into_its_last_stage",
+   "act": {
+    "this": "p1",
+    "form": "wilt"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 86400000000,
+    "nodes": {
+     "b1": {
+      "hands": {}
+     },
+     "p1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "flowering",
+       "ripening": {
+        "value": 0,
+        "per_s": 1,
+        "set_us": 0
+       },
+       "water": {
+        "value": 4000000,
+        "per_s": -5,
+        "set_us": 0
+       }
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "potted_wilt_at_another_stage",
+   "act": {
+    "this": "p1",
+    "form": "wilt"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 86400000000,
+    "nodes": {
+     "b1": {
+      "hands": {}
+     },
+     "p1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "leafy",
+       "ripening": {
+        "value": 0,
+        "per_s": 1,
+        "set_us": 0
+       },
+       "water": {
+        "value": 4000000,
+        "per_s": -5,
+        "set_us": 0
+       }
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "stage",
+     "found": "leafy",
+     "wanted": {
+      "is": "flowering"
+     }
+    }
+   }
+  },
+  {
+   "name": "potted_wilt_half_a_day_into_its_last_stage",
+   "act": {
+    "this": "p1",
+    "form": "wilt"
+   },
+   "state": {
+    "actor": "b1",
+    "now_us": 43200000000,
+    "nodes": {
+     "b1": {
+      "hands": {}
+     },
+     "p1": {
+      "kind": "eden:potted_plant",
+      "fields": {
+       "stage": "flowering",
+       "ripening": {
+        "value": 0,
+        "per_s": 1,
+        "set_us": 0
+       },
+       "water": {
+        "value": 4000000,
+        "per_s": -5,
+        "set_us": 0
+       }
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": "all"
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "ripening",
+     "found": 43200,
+     "wanted": {
+      "at_least": 86400
+     }
+    }
+   }
   }
  ]
 }
