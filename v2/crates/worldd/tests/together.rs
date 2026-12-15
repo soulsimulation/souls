@@ -3096,10 +3096,14 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
         cl.act("activity:accept", Some(ring), &[])
             .expect("accepted");
     }
-    std::thread::sleep(Duration::from_millis(4_000));
-    // A ring of `who`, `radius` µm round `middle` (their middle, once known), each facing it, no two nearer than a
-    // body's clearance.
-    let check = |run: &Run, who: &[u64], radius: i64, middle: Option<Vec3>| -> Vec3 {
+    // Whether `who` stand on a ring `radius` µm round `middle` (their middle, once known), each facing it, no two nearer
+    // than a body's clearance: their middle if so, else what is not yet so. `say` prints where each stands.
+    let on_ring = |run: &Run,
+                   who: &[u64],
+                   radius: i64,
+                   middle: Option<Vec3>,
+                   say: bool|
+     -> Result<Vec3, String> {
         let ps: Vec<(Vec3, Quat)> = who.iter().map(|n| run.last(*n)).collect();
         let k = ps.len() as i64;
         let m = middle.unwrap_or_else(|| {
@@ -3111,32 +3115,39 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
             let f = ahead(*q);
             let inward =
                 i128::from(f.0) * i128::from(m.x - p.x) + i128::from(f.1) * i128::from(m.z - p.z);
-            println!(
-                "i6481: {} of {k}: Soul {n} {r} µm from the middle, facing {f:?}",
-                who.len()
-            );
-            assert!(
-                (r - radius).abs() <= 60_000,
-                "Soul {n} on the ring of {radius}: {r} µm"
-            );
-            assert!(
-                inward > i128::from(r) * 900_000,
-                "Soul {n} faces the middle: {f:?}"
-            );
+            if say {
+                println!(
+                    "i6481: {} of {k}: Soul {n} {r} µm from the middle, facing {f:?}",
+                    who.len()
+                );
+            }
+            if (r - radius).abs() > 60_000 {
+                return Err(format!("Soul {n} on the ring of {radius}: {r} µm"));
+            }
+            if inward <= i128::from(r) * 900_000 {
+                return Err(format!("Soul {n} faces the middle: {f:?}"));
+            }
         }
         for (i, (a, _)) in ps.iter().enumerate() {
             for (b, _) in &ps[i + 1..] {
-                assert!(apart(*a, *b) >= 500_000, "two {} µm apart", apart(*a, *b));
+                if apart(*a, *b) < 500_000 {
+                    return Err(format!("two {} µm apart", apart(*a, *b)));
+                }
             }
         }
-        m
+        Ok(m)
+    };
+    // The ring once each has walked to its place and turned to the middle (#6481): waited for as `until` waits, never a
+    // fixed time, which a loaded machine outruns (a fourth still walking in at 4 s, 57 mm short and facing its way).
+    let check = |run: &Run, who: &[u64], radius: i64, middle: Option<Vec3>| -> Vec3 {
+        until(run, |r| on_ring(r, who, radius, middle, false).is_ok());
+        on_ring(run, who, radius, middle, true).unwrap_or_else(|e| panic!("{e}"))
     };
     let middle = check(&run, &[1, 2, 3], 600_000, None);
     // A fourth joins: all four take their places again.
     c[3].act("activity:accept", Some(ring), &[])
         .expect("the fourth");
     let from = run.poses().len();
-    std::thread::sleep(Duration::from_millis(4_000));
     check(&run, &[1, 2, 3, 4], 600_000, Some(middle));
     let walked = |run: &Run, from: usize| {
         let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
@@ -3173,8 +3184,7 @@ fn i6481_a_ring_takes_its_places_again_on_each_join_and_leave_across_a_restart()
     // One leaves: the three left close up on the ring for three, its frame and order derived again where they stand.
     let from = run.poses().len();
     c[1].act("activity:leave", Some(ring), &[]).expect("left");
-    std::thread::sleep(Duration::from_millis(4_000));
-    assert_eq!(run.lefts(), lefts + 1, "Soul 2 left");
+    assert!(until(&run, |r| r.lefts() == lefts + 1), "Soul 2 left");
     check(&run, &[1, 3, 4], 600_000, None);
     walked(&run, from);
     run.stop();
