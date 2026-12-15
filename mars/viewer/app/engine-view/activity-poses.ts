@@ -19,7 +19,7 @@ const keyedIds = (wholeBody: boolean) => [...KEYED].filter(([, d]) => d.whole_bo
  *  this layer draws nothing of its own over it. An overlay, so the body keeps its posture (standing, or on its seat). */
 export const CLIPPED: ReadonlySet<string> = new Set(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [d.activity] : []));
 /** Overlay ids drawn on top of their base posture (sit / idle / sit-ground). */
-const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'fist-bump', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch'];
+const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'fist-bump', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch', 'reach'];
 export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...keyedIds(false), ...CLIPPED]);
 /** Whole-body ids: the body point stays put and the viewer lays the body out from it along pose.yaw. */
 export const LYING: ReadonlySet<string> = new Set(['lie', 'nap', 'situps', 'bench-press', 'hammock', 'stargaze']);
@@ -136,6 +136,8 @@ export type ActivityFrame = {
   flute?:{weight:number};
   /** #2197: 0–1, how far the right hand has brought the food up to this rig's own mouth (humans.ts places it from the head). */
   mouth?: number;
+  /** #8364: 0–1, how far the reaching hand is at the point the world names (a take's thing, a put's rest: humans.ts). */
+  reach?: number;
   hands: [HandGoal | null, HandGoal | null] | null;
   /** Feet apart (metres each side) and pelvis lift (metres, a hop) for standing cycles. */
   feetOut: number; hop: number;
@@ -390,6 +392,9 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     case 'look-around': f.hands = null; f.side = 0.07 * Math.sin(since * 1.4); f.look = -0.12 + 0.08 * Math.sin(since * 0.9); return f;
     case 'slump': { const k = env(0.8, 3.5); f.lean = 0.28 * k; f.look = 0.4 * k; f.hands = [[0.02, 0.02, -0.64], [0.02, 0.02, -0.64]]; return f; }
     case 'look': { const k = env(0.3, 1.2); f.hands = null; f.look = -0.14 * k; f.lean = -0.03 * k; return f; }
+    // #8364: a take's or a put's reach (take-gestures.ts REACH_IN, REACH_HOLD, REACH_OUT: 0.4 s out, kept 0.3 s past the
+    // world's moment, 0.5 s back); humans.ts puts the palm where the world says with `reach`
+    case 'reach': { const k = env(0.4, 0.7); f.hands = [null, [0.1 + 0.4 * k, 0.04, -0.6 + 0.3 * k]]; f.lean = 0.12 * k; f.look = 0.3 * k; f.reach = k; return f; }
     case 'touch': { const k = env(0.35, 0.9); f.hands = [null, [0.1 + 0.4 * k, 0.04, -0.6 + 0.3 * k]]; f.lean = 0.1 * k; f.look = 0.2 * k; return f; }
     case 'lie': f.lying = { face: 'back', raise: 0 }; f.hands = [[0.42, 0.1, -0.3], [0.42, 0.1, -0.3]]; return f;
     case 'nap': f.lying = { face: 'back', raise: 0 }; f.hands = [[0.3, -0.12, 0.06], [0.34, -0.08, 0.06]]; return f;

@@ -6,12 +6,13 @@ import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standin
 import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
-import { cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
+import { addGesture, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { keepPlaces, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { ringTurn, setSeatTurns, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
 import type { MoveRec } from './source/source.ts';
+import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { holdClimbFrom, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
@@ -50,7 +51,12 @@ type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; rem
   /** K4 (0.135): where each node on a course is over the part, as the reader's worker worked it out (course-samples.ts). */
   courses?: CoursePlaces;
   /** First-day round 4: when each still node on a course moves on, world µs (course-samples.ts `courseLeaves`). */
-  leaves?: Record<string, number> };
+  leaves?: Record<string, number>;
+  /** The world's dated changes of frame (its transfer records), with carry's: #8364 dates a take and a put by them. */
+  carryChanges?: CarryChange[] };
+/** #8364: a thing into (`take`) or out of a body's hand at the world's time `at`, on hand slot `slot`: where the hand meets
+ *  it (a take's, read before the part's records are in), or its pose in the hand (a put's, met where it then rests). */
+type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number] };
 type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null; asleep?: true; stillUntil?: number | null;
   /** N14: the courses' places up to the time a still world is still to (the worker's), since it writes no part. */
   courses?: CoursePlaces; leaves?: Record<string, number> };
@@ -158,6 +164,8 @@ const mul = (a: Mat['q'], b: Mat['q']): Mat['q'] => [a[0] * b[0] - a[1] * b[1] -
 
 /** A body: a node with a public Soul (its body-of link), or one of a body kind. */
 const isBody = (n: NodeRec) => !!n.soul || /:(humanoid|body)$/.test(n.kind.split('@')[0]);
+/** Adds what a hand holds from `h.at` in time order (heldAt reads it so): #8364 dates a take or a put inside its part. */
+const inTime = (held: Held[], h: Held) => { let i = held.length; while (i > 0 && held[i - 1].at > h.at) i--; held.splice(i, 0, h); };
 const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot === b.slot && a.pos.every((v, i) => v === b.pos[i]);
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
 const KEEP_CHUNKS_US = 12_000_000;
@@ -168,7 +176,7 @@ export class V2Bridge {
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
   /** #8301: a creator's kind definitions in the stream, by kind, and each kind's contact points, mm in its frame, once read. */
   private readonly kindEntryBytes = new Map<string, Uint8Array>();
-  private readonly kindContacts = new Map<string, Map<string, [number, number, number]>>();
+  private readonly kindContacts = new Map<string, Map<string, { role: string; at: [number, number, number] }>>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
   private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[] }>();
@@ -286,7 +294,9 @@ export class V2Bridge {
     // Only a live part's nodes describe its end; a history bundle's nodes precede its motion.
     const sampleTimes = p.to > p.from ? new Map<string, number>() : undefined;
     if (sampleTimes) for (const [id, , , at] of p.samples) sampleTimes.set(id, Math.max(at, sampleTimes.get(id) ?? -Infinity));
-    const moved = this.nodesChanged(p.nodes, p.removed, p.from, p.to > p.from ? 'walk' : 'frame', sampleTimes, p.to);
+    const hands = this.handChanges(p);
+    const moved = this.nodesChanged(p.nodes, p.removed, p.from, p.to > p.from ? 'walk' : 'frame', sampleTimes, p.to, hands);
+    this.reach(hands);
     for (const [id, frame, slot, at, x, y, z] of p.samples) this.sample(id, frame, slot, at, [x, y, z]);
     for (const n of moved) this.sample(n.id, n.parent!, n.slot, Math.max(n.at ?? p.from, p.from, this.tracks.get(n.id)?.samples.at(-1)?.at ?? -Infinity), n.pos);
     this.standingChanged(p.nodes, p.from);
@@ -344,7 +354,7 @@ export class V2Bridge {
 
   /** `defer`: a body's record that changes its frame or slot ('frame'), or any place ('walk'), is returned, to be
    *  sampled after the part's motion samples. */
-  private nodesChanged(nodes: NodeRec[], removed: string[], at: number, defer: 'frame' | 'walk' | null = null, sampleTimes?: ReadonlyMap<string, number>, observedAt = at): NodeRec[] {
+  private nodesChanged(nodes: NodeRec[], removed: string[], at: number, defer: 'frame' | 'walk' | null = null, sampleTimes?: ReadonlyMap<string, number>, observedAt = at, hands: readonly HandChange[] = []): NodeRec[] {
     const moved: NodeRec[] = [];
     if (nodes.length || removed.length) this.rings = null;
     // #5585: a removed body's track ends one chunk after those already made, not at the part's start: on a still world
@@ -365,10 +375,11 @@ export class V2Bridge {
     for (const n of nodes) {
       if (n.parent === null) this.view.world = n.id;
       if (!isBody(n)) {
-        // A thing whose frame is a body is in its hand (souls:hold); put down, it is not.
-        const holder = n.parent && this.tracks.has(n.parent) ? n.parent : null;
-        if (this.heldBy.get(n.id) !== (holder ?? undefined)) this.letGo(n.id, at);
-        if (holder) { this.heldBy.set(n.id, holder); this.tracks.get(holder)!.held.push({ at, prop: propOf(n.kind) }); }
+        // A thing whose frame is a body is in its hand (souls:hold); put down, it is not. #8364: from the world's own time
+        // of the take, and to that of the put (the layer draws it where it rests from that tick: its diff's handTick)
+        const holder = n.parent && this.tracks.has(n.parent) ? n.parent : null, h = hands.find((x) => x.node === n.id);
+        if (this.heldBy.get(n.id) !== (holder ?? undefined)) this.letGo(n.id, h?.at ?? at);
+        if (holder) { this.heldBy.set(n.id, holder); inTime(this.tracks.get(holder)!.held, { at: h?.at ?? at, prop: propOf(n.kind) }); }
         continue;
       }
       const t = this.tracks.get(n.id);
@@ -398,11 +409,12 @@ export class V2Bridge {
     }
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
-    if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt);
+    if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, new Map(hands.map((h) => [h.body, h.at])));
     return moved;
   }
 
-  private observeHeld(observedAt: number): void {
+  /** `dated`: #8364, a body whose hand the part's take or put changes, by the world's time of it. */
+  private observeHeld(observedAt: number, dated: ReadonlyMap<string, number> = new Map()): void {
     const sets = new Map<string, HeldEntry[]>();
     for (const n of this.nodes.values()) {
       if (isBody(n)) continue;
@@ -423,7 +435,7 @@ export class V2Bridge {
     for (const [id, t] of this.tracks) {
       const entries = (sets.get(id) ?? []).sort((a, b) => a.id.localeCompare(b.id)), last = t.heldEntries?.at(-1);
       if (last && JSON.stringify(last.entries) === JSON.stringify(entries)) continue;
-      (t.heldEntries ??= []).push(Object.freeze({ observedAt, entries: Object.freeze(entries) }));
+      (t.heldEntries ??= []).push(Object.freeze({ observedAt: Math.max(dated.get(id) ?? observedAt, last?.observedAt ?? -Infinity), entries: Object.freeze(entries) }));
     }
   }
 
@@ -436,7 +448,7 @@ export class V2Bridge {
     if (!t) return;
     endReading(t.gestures, at);
     const other = [...this.heldBy].find(([, h]) => h === holder)?.[0];
-    t.held.push({ at, prop: other ? propOf(this.nodes.get(other)?.kind ?? '') : null });
+    inTime(t.held, { at, prop: other ? propOf(this.nodes.get(other)?.kind ?? '') : null });
   }
 
   /** The world frame of a node: its parents' places and turns composed (positions µm, turns `[w, x, y, z]`); null when
@@ -454,20 +466,67 @@ export class V2Bridge {
   private touchOf(target: string, contact: string): [number, number, number] | null {
     const n = this.nodes.get(target);
     if (!n) return null;
-    let points = this.kindContacts.get(n.kind);
+    const p = this.pointsOf(n.kind).get(contact), at = p?.role === 'contact' ? p.at : null;
+    return at ? this.worldMm(target, [at[0] * 1000, at[1] * 1000, at[2] * 1000]) : null;
+  }
+
+  /** The points a kind's entry declares (a creator's definition in the stream, else the content kinds the page has), mm
+   *  in its frame, by name; none from a malformed entry. */
+  private pointsOf(kind: string): Map<string, { role: string; at: [number, number, number] }> {
+    let points = this.kindContacts.get(kind);
     if (points === undefined) {
-      const bytes = this.kindEntryBytes.get(n.kind) ?? kindEntry(n.kind.split('@')[0]);
+      const bytes = this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]);
       points = new Map();
       try {
         const e = bytes ? JSON.parse(new TextDecoder().decode(bytes)) as { points?: Record<string, { role?: string; at_mm?: unknown }> } : null;
         for (const [name, p] of Object.entries(e?.points ?? {})) {
-          if (p?.role === 'contact' && Array.isArray(p.at_mm) && p.at_mm.length === 3 && p.at_mm.every(Number.isFinite)) points.set(name, p.at_mm as [number, number, number]);
+          if (typeof p?.role === 'string' && Array.isArray(p.at_mm) && p.at_mm.length === 3 && p.at_mm.every(Number.isFinite)) points.set(name, { role: p.role, at: p.at_mm as [number, number, number] });
         }
       } catch { /* a malformed entry declares no points */ }
-      this.kindContacts.set(n.kind, points);
+      this.kindContacts.set(kind, points);
     }
-    const at = points.get(contact);
-    return at ? this.worldMm(target, [at[0] * 1000, at[1] * 1000, at[2] * 1000]) : null;
+    return points;
+  }
+
+  /** #8364: where a hand holds thing `id` so that the thing does not move as it goes into or out of the hand, world mm
+   *  `[x, z, y]` at time `t`: the grip its kind declares (its one `grip` point, else its origin) where the thing is, less
+   *  where the world has it in the hand (`inHand`, µm in the body's frame, turned as the body `holder` is). */
+  private gripAt(id: string, holder: string, inHand: [number, number, number], t: number): [number, number, number] | null {
+    const n = this.nodes.get(id), b = this.world(holder, 0, t);
+    if (!n || !b) return null;
+    const grips = [...this.pointsOf(n.kind).values()].filter((p) => p.role === 'grip'), g = grips.length === 1 ? grips[0].at : [0, 0, 0];
+    const at = this.worldMm(id, [g[0] * 1000, g[1] * 1000, g[2] * 1000], t), off = rotate(b.q, inHand);
+    return at ? [at[0] - off[0] / 1000, at[1] - off[2] / 1000, at[2] - off[1] / 1000] : null;
+  }
+
+  /** #8364: the takes and puts of a part, by the world's own time of each (its transfer records), read before its
+   *  records are in: a thing whose frame was or now is a body's hand, with where its holder's hand meets it. A take's
+   *  thing is met where it rests until then; a put's is met where it rests from then (`landed`, once the records are in). */
+  private handChanges(p: PartRec): HandChange[] {
+    const out: HandChange[] = [];
+    for (const c of p.carryChanges ?? []) {
+      const n = this.nodes.get(c.node);
+      if (!c.pose || !n || isBody(n)) continue;
+      const from = n.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
+      if (from === to) continue;
+      // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
+      if (to) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: this.gripAt(c.node, to, c.pose.pos, c.at) });
+      if (from) out.push({ node: c.node, at: c.at, body: from, slot: n.slot, take: false, touch: null, inHand: n.pos });
+    }
+    return out;
+  }
+
+  /** #8364: each take's and put's reach on its holder's track, and the chunks it falls in made again (a reach starts
+   *  before the part that names its moment is read). */
+  private reach(changes: readonly HandChange[]): void {
+    for (const h of changes) {
+      const t = this.tracks.get(h.body);
+      const touch = h.take ? h.touch : h.inHand ? this.gripAt(h.node, h.body, h.inHand, h.at) : null;
+      if (!t || !touch) continue;
+      const g = reachAt(h.at, touch, h.slot);
+      addGesture(t.gestures, g);
+      for (let from = Math.floor(g.start / TICK_US / this.chunk) * this.chunk; from * TICK_US < g.end; from += this.chunk) if (this.built.has(from)) this.stale.add(from);
+    }
   }
 
   /** #8301: point `at` (µm in node `on`'s frame) in the world at time `t`, mm `[x, z, y]` (the takes' units); null when
@@ -761,6 +820,11 @@ export class V2Bridge {
       // A body that wears no catalogue body has the hands the world's default family names (else none are guessed).
       const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own ?? seeded;
       const look = hands ? { ...(worn ?? { family: 'humanoid' }), ...hands } : worn, entity = n.body || own ? entityOf(id) : entityWithLook(entityOf(id), defaultLookOf(id));
+      // #8364: a reach is on the hand whose slot the world handed the thing into or out of, as the body's hands name it
+      for (const g of t.gestures) if (g.slot !== undefined && !g.hand) {
+        const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | null)?.nativeResources?.find((x) => x[1] === 2 && x[2] === g.slot)?.[0];
+        if (r === 'souls:hand-left' || r === 'souls:hand-right') g.hand = r === 'souls:hand-left' ? 'left' : 'right';
+      }
       out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(t.gone !== null ? { until: t.gone } : {}) });
     }
