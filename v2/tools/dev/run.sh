@@ -143,12 +143,15 @@ start() {
 # still loading on a busy machine is not a failed one); one that ended is reported with its last lines, and every
 # 30 s it says it is still waiting, with the program's last line.
 until_up() {
-  local name=$1 pid=${PIDS[${#PIDS[@]} - 1]} n=0
+  local name=$1 pid=${PIDS[${#PIDS[@]} - 1]} t0=$SECONDS next=30
   shift
   until "$@" > /dev/null 2>&1; do
     kill -0 "$pid" 2> /dev/null || die "$name ended before it was ready: $(tail -n 3 "logs/$name.log")"
-    n=$((n + 1))
-    [ $((n % 300)) -eq 0 ] && echo "run.sh: still waiting for $name ($((n / 10)) s): $(tail -n 1 "logs/$name.log")" >&2
+    # by the clock (SECONDS), not by turns of this loop: on a busy machine a turn takes far longer than its sleep
+    if [ $((SECONDS - t0)) -ge "$next" ]; then
+      echo "run.sh: still waiting for $name ($((SECONDS - t0)) s): $(tail -n 1 "logs/$name.log")" >&2
+      next=$((next + 30))
+    fi
     sleep 0.1
   done
 }
@@ -207,7 +210,7 @@ until_ready directoryd grep -q '^listening' logs/directoryd.log
 rm -f w.sock
 start worldd "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock"
 WORLDD=$((${#PIDS[@]} - 1))
-# its ready signal: the "listening <socket>" line it prints once it serves (views/world.json is written before it)
+# its ready signal: the "listening <socket>" line it prints once it serves (views/world.json can come after it, below)
 until_up worldd grep -q '^listening ' logs/worldd.log
 start gatewayd "$BIN/gatewayd" --listen "$GATEWAY" --world "$DIR/w.sock" --tokens world/tokens --build "1220$(printf '%064d' 0)" \
   --entries world/entries --view-key view.key --creator "$CREATOR" --directory "$DIRECTORY" --mailbox "$DIRECTORY" --mailbox-key mailbox.key \
@@ -220,6 +223,20 @@ mkdir -p public/w/dev slugs
 ln -sfn "$DIR/world/views" public/w/dev/views
 ln -sfn "$DIR/world/history" public/w/dev/history
 : > slugs/dev
+# The stream's pointer (views/world.json): worldd listens before its public stream's first flush writes it (#8398), and
+# a stream still recovering (its store slow or out of reach) writes it later (#8388). Waited for as long as worldd
+# runs, saying every 30 s what worldd last said; a stream that stopped, or a worldd that ended, ends the run by name.
+t0=$SECONDS next=30
+until [ -f world/views/world.json ]; do
+  kill -0 "${PIDS[$WORLDD]}" 2> /dev/null || die "worldd ended before its public stream's pointer (views/world.json): $(tail -n 3 logs/worldd.log)"
+  stopped=$(grep -m 1 'the public stream stopped' logs/worldd.log || true)
+  [ -z "$stopped" ] || die "worldd serves no public stream, so no views/world.json: $stopped"
+  if [ $((SECONDS - t0)) -ge "$next" ]; then
+    echo "run.sh: still waiting for worldd's public stream (views/world.json, $((SECONDS - t0)) s): $(tail -n 1 logs/worldd.log)" >&2
+    next=$((next + 30))
+  fi
+  sleep 0.1
+done
 STREAM=$(node -p 'JSON.parse(require("fs").readFileSync("world/views/world.json", "utf8")).stream')
 cat > routes.json << JSON
 {"schema": "souls/world-routes/1", "worlds": {"dev": {"gateway": "http://$GATEWAY", "stream": "/s/w/dev/${STREAM%/}/",
