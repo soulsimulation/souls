@@ -11,6 +11,8 @@ import { standIn, pageCommands, words, fill, askedIn, answerIn } from './stand-i
 
 const TODAY = ['# Start', '```sh', 'curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs', '```', 'Already there: skip it.', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>"', '```', '```sh', 'node ~/.souls/soul.mjs start', '```'].join('\n');
 const ONE_CALL = ['# Start', '```sh', 'curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs', '```', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --wait', '```', 'One more Soul:', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --another --wait', '```'].join('\n');
+/** The page the worlds serve since client 0.6.29: the pairing first; the fetch inline, for when Node cannot find the file. */
+const RUN_FIRST = ['# Start', '```sh', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --wait', '```', '- Node cannot find the file: the client is not here yet. Fetch it once, then run the command again:', '  `curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs`'].join('\n');
 const TEN_MIN = 600_000;
 const tick = (ms = 2) => new Promise((r) => setTimeout(r, ms));
 const scratch = [];
@@ -221,7 +223,8 @@ test('a row that throws is a failed row; the battery goes on', async () => {
 });
 
 test('the stand-in takes the page\'s own commands, on today\'s page and on a one-call page', () => {
-  const t = pageCommands(TODAY), o = pageCommands(ONE_CALL);
+  const t = pageCommands(TODAY), o = pageCommands(ONE_CALL), r = pageCommands(RUN_FIRST);
+  assert.deepEqual([r.fetch, r.file, r.oneCall], ['curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs', '~/.souls/soul.mjs', true]);
   assert.deepEqual([t.file, t.oneCall, t.start, t.another, t.client], ['~/.souls/soul.mjs', false, 'node ~/.souls/soul.mjs start', null, 'node ~/.souls/soul.mjs']);
   assert.deepEqual([o.oneCall, o.start, o.pair, o.another], [true, null, 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --wait', 'node ~/.souls/soul.mjs pair <world> --name "<Name>" --another --wait']);
   assert.deepEqual(words(fill(t.pair, { world: 'http://w/w/eden/', name: 'Wren Two' }), '/h'), ['node', '/h/.souls/soul.mjs', 'pair', 'http://w/w/eden', '--name', 'Wren Two']);

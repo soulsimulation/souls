@@ -26,13 +26,15 @@ export function words(line, home) {
   return out;
 }
 
-/** The page's commands, from its fenced blocks: the fetch (`curl`, with the file it writes), the call that asks for a
+/** The page's commands, from its fenced blocks: the fetch (`curl`, with the file it writes; fenced or inline), the call that asks for a
  *  Soul (`pair`), the call after the person's answer (`start`; none on a one-call page), the call for one more Soul
  *  (`--another`, when the page has one). `oneCall`: the page's `pair` waits for the click itself. */
 export function pageCommands(text) {
   const lines = [...String(text).matchAll(/```(?:sh|bash|shell)?\n([\s\S]*?)```/g)].flatMap((m) => m[1].split('\n').map((l) => l.trim()).filter(Boolean));
   const client = (verb, more = () => true) => lines.find((l) => new RegExp(`^node \\S+ ${verb}\\b`).test(l) && more(l)) ?? null;
-  const fetch = lines.find((l) => /^curl\b/.test(l) && /\.mjs\b/.test(l)) ?? null;
+  // A page that runs the client first names the fetch inline, for when Node cannot find the file (client 0.6.29, #8102).
+  const inline = [...String(text).matchAll(/`(curl\b[^`\n]*)`/g)].map((m) => m[1].trim());
+  const fetch = [...lines, ...inline].find((l) => /^curl\b/.test(l) && /\.mjs\b/.test(l)) ?? null;
   const pair = client('pair', (l) => !/--another\b/.test(l)) ?? client('pair');
   const oneCall = !!pair && /--wait\b/.test(pair);
   return { fetch, file: fetch ? /(?:-o|--output)\s+(\S+)/.exec(fetch)?.[1] ?? null : null, pair, start: oneCall ? null : client('start'), another: client('pair', (l) => /--another\b/.test(l)), oneCall,
