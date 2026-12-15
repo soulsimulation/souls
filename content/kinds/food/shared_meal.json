@@ -11,6 +11,14 @@
       "audience": {
         "rule": "everyone"
       }
+    },
+    "bread_to_lay": {
+      "n": 30,
+      "type": "bool",
+      "default": false,
+      "audience": {
+        "rule": "everyone"
+      }
     }
   },
   "links": {
@@ -609,6 +617,12 @@
           "event": "meal_served"
         },
         {
+          "change": "set",
+          "field": "bread_to_lay",
+          "to": true,
+          "event": "bread_baked"
+        },
+        {
           "change": "timer",
           "form": "finish",
           "after_us": 120000000,
@@ -653,6 +667,12 @@
       "starts": "act",
       "needs": [
         {
+          "need": "state",
+          "field": "bread_to_lay",
+          "is": true,
+          "says": "no_bread_to_lay"
+        },
+        {
           "need": "slot_free",
           "slot": "bread_west_a",
           "says": "bread_out_already"
@@ -666,6 +686,12 @@
         }
       ],
       "effects": [
+        {
+          "change": "set",
+          "field": "bread_to_lay",
+          "to": false,
+          "event": "bread_taken_from_the_pot_end"
+        },
         {
           "change": "create",
           "kind": "eden:bread_roll",
@@ -1356,6 +1382,7 @@
     "howto_eat": "Sit down at a free place at the table; once the cook serves, you eat from your bowl; take the bread from beside you and set it down beyond you for your neighbour; leave the table to go.",
     "already_served": "the meal is served already",
     "not_served_yet": "the cook has not served yet",
+    "no_bread_to_lay": "there is no bread to lay out until the cook serves",
     "bread_out_already": "a roll is out at the head of the table already"
   },
   "card": {

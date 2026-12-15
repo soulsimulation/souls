@@ -9,7 +9,8 @@
     "solids_mm": [[0, 0, 450, 1200, 0, 0, 775], [-720, 300, 150, 950, 0, 0, 460], [720, 300, 150, 950, 0, 0, 460]]
   },
   "state": {
-    "served": {"n": 28, "type": "bool", "default": false, "audience": {"rule": "everyone"}}
+    "served": {"n": 28, "type": "bool", "default": false, "audience": {"rule": "everyone"}},
+    "bread_to_lay": {"n": 30, "type": "bool", "default": false, "audience": {"rule": "everyone"}}
   },
   "points": {
     "pot": {"role": "contact", "at_mm": [0, 950, -1110]},
@@ -70,6 +71,7 @@
       "steps": [{"step": "move", "move": "serve", "at": "pot"}],
       "effects": [
         {"change": "set", "field": "served", "to": true, "event": "meal_served"},
+        {"change": "set", "field": "bread_to_lay", "to": true, "event": "bread_baked"},
         {"change": "timer", "form": "finish", "after_us": 120000000, "event": "meal_timed"}
       ]
     },
@@ -84,9 +86,15 @@
     "lay_bread": {
       "who": {"link": "cook"},
       "starts": "act",
-      "needs": [{"need": "slot_free", "slot": "bread_west_a", "says": "bread_out_already"}],
+      "needs": [
+        {"need": "state", "field": "bread_to_lay", "is": true, "says": "no_bread_to_lay"},
+        {"need": "slot_free", "slot": "bread_west_a", "says": "bread_out_already"}
+      ],
       "steps": [{"step": "move", "move": "serve", "at": "pot"}],
-      "effects": [{"change": "create", "kind": "eden:bread_roll", "into": "bread_west_a", "event": "bread_laid"}]
+      "effects": [
+        {"change": "set", "field": "bread_to_lay", "to": false, "event": "bread_taken_from_the_pot_end"},
+        {"change": "create", "kind": "eden:bread_roll", "into": "bread_west_a", "event": "bread_laid"}
+      ]
     },
     "take_bread": {
       "who": {"link": "diner"},
@@ -200,6 +208,7 @@
   "text": {
     "already_served": "the meal is served already",
     "not_served_yet": "the cook has not served yet",
+    "no_bread_to_lay": "there is no bread to lay out until the cook serves",
     "bread_out_already": "a roll is out at the head of the table already"
   }
 }

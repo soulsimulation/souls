@@ -29,6 +29,9 @@
       },
       "slots": {
        "bread_west_a": []
+      },
+      "fields": {
+       "bread_to_lay": true
       }
      },
      "b0": {
@@ -68,6 +71,13 @@
       "verdict": "yes",
       "changes": [
        {
+        "change": "set",
+        "node": "t1",
+        "field": "bread_to_lay",
+        "n": 30,
+        "to": 0
+       },
+       {
         "change": "create",
         "node": "bread_0.0",
         "kind": "eden:bread_roll",
@@ -79,10 +89,17 @@
       ],
       "events": [
        {
-        "event": "eden:bread_laid",
+        "event": "eden:bread_taken_from_the_pot_end",
         "node": "t1",
         "changes": [
          0
+        ]
+       },
+       {
+        "event": "eden:bread_laid",
+        "node": "t1",
+        "changes": [
+         1
         ]
        }
       ],

@@ -2,7 +2,7 @@
 //! (`content/kinds/food/shared_meal.json`, read as written) on the open ground. A cook takes the pot and four diners
 //! (and, apart, two) sit down to eat at the table's own places (#8301), each its own, nearest first; nothing is served,
 //! The cook serves (its hand to the pot): within a second each diner's part, `dine`, runs. The cook lays a roll out in a
-//! bread place of the table's own at the head of the west bench (a second is refused while it is there), and it is
+//! bread place of the table's own at the head of the west bench (one roll a serve: a second is refused), and it is
 //! passed hand to hand (#8301): a diner takes it into its hand and sets it down in
 //! the place beyond it, and its neighbour takes it from there, so it moves only in a hand. The world's timer finishes
 //! the meal two minutes after the serve, every part ends with it, and the bread stays where the last hand left it.
@@ -297,8 +297,8 @@ fn lunch_with(diners: usize) {
     ok(all(vec![serve], t + 1, t + 3 * SECOND), "served");
     t += 3 * SECOND;
     let served = meal_set_at(&store, 28, 1).expect("served");
-    // The cook lays a roll out at the head of the west bench (its hand to the pot, as it serves); a second is refused
-    // while that one is there.
+    // The cook lays the serve's roll out at the head of the west bench (its hand to the pot, as it serves); one roll a
+    // serve, so a second is refused.
     let lay = intent_bytes(
         member(0),
         3,
@@ -321,7 +321,7 @@ fn lunch_with(diners: usize) {
     let refused = all(vec![again], t + 1, t + 20);
     assert!(
         refused[0].is_err(),
-        "{label}: a second roll while one is out is refused: {refused:?}"
+        "{label}: a second roll for one serve is refused: {refused:?}"
     );
     t += 20;
     let r = replay(&initial, &store);

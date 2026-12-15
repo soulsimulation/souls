@@ -32,6 +32,9 @@
       },
       "slots": {
        "bread_west_a": []
+      },
+      "fields": {
+       "bread_to_lay": true
       }
      }
     }
@@ -43,6 +46,64 @@
    },
    "expect": {
     "verdict": "yes"
+   }
+  },
+  {
+   "name": "lay_bread_not_served",
+   "act": {
+    "this": "t1",
+    "form": "lay_bread"
+   },
+   "state": {
+    "actor": "b0",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b0",
+       "t1"
+      ]
+     },
+     "b0": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "bread_to_lay": false
+      },
+      "links": {
+       "cook": [
+        "b0"
+       ]
+      },
+      "slots": {
+       "bread_west_a": []
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "bread_to_lay",
+     "found": false,
+     "wanted": {
+      "is": true
+     }
+    },
+    "fix": {
+     "form": "serve"
+    }
    }
   },
   {
@@ -77,6 +138,9 @@
        "bread_west_a": [
         "x1"
        ]
+      },
+      "fields": {
+       "bread_to_lay": true
       }
      },
      "x1": {
@@ -92,7 +156,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 0,
+    "need": 1,
     "detail": {
      "node": "t1",
      "slot": "bread_west_a"
