@@ -12,8 +12,8 @@ test('#5381: the meal has a talk\'s shape: a required cook at a place in the thi
   const e = entryOf(CASES.meal);
   assert.deepEqual(e.roles.cook, { need: 'required', leads: ['diner'], places: { in: 'this', slots: ['at_the_pot'] } });
   assert.equal(e.slots.at_the_pot.at_mm[1], 0, 'the cook stands at floor height');
-  // #8131: diners are the open role and eat while the meal is served
-  assert.deepEqual(e.roles.diner, { need: 'optional', open: true, part: { act: 'dine', while: { field: 'served', is: true }, on_beat: true }, places: { in: 'this', slots: ['west_1', 'west_2', 'west_3', 'east_1', 'east_2', 'east_3'], posture: 'sit' } });
+  // #8131: diners are the open role and eat while the meal is served; #8357: each diner's hand goes to its own bowl
+  assert.deepEqual(e.roles.diner, { need: 'optional', open: true, part: { act: 'dine', on: 'this', hands_at: 'bowl', while: { field: 'served', is: true }, on_beat: true }, places: { in: 'this', slots: ['west_1', 'west_2', 'west_3', 'east_1', 'east_2', 'east_3'], posture: 'sit' } });
   const links = (f, change) => (f.effects ?? []).filter((x) => x.change === change && x.from === 'actor').map((x) => x.link);
   for (const [role, enter, exit] of [['cook', 'join_cook', 'leave_cook'], ['diner', 'join_diner', 'leave_diner']]) {
     assert.equal(e.forms[enter].who, 'anyone');
