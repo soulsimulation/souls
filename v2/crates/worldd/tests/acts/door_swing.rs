@@ -172,7 +172,47 @@ fn header_with_door(t: Hinged, stored: &[u8]) -> Header {
 }
 
 fn placing(t: Hinged, header: &Header, next: u64) -> Part {
-    let effect = Effect {
+    part_of(header, vec![creating(t, next)])
+}
+
+/// The part of `effects`, under `header`.
+fn part_of(header: &Header, effects: Vec<Effect>) -> Part {
+    Part::read(
+        &encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (
+                2,
+                Value::Array(effects.iter().map(Effect::to_value).collect()),
+            ),
+        ])))
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+/// The world's effect, number `sequence`, of the one change `change` at node `node`.
+fn world_effect(sequence: u64, node: Id, change: Change) -> Effect {
+    Effect {
+        envelope: Envelope {
+            sequence,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change,
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    }
+}
+
+/// The effect, number `next`, that places the thing.
+fn creating(t: Hinged, next: u64) -> Effect {
+    Effect {
         envelope: Envelope {
             sequence: next,
             at: 0,
@@ -204,15 +244,7 @@ fn placing(t: Hinged, header: &Header, next: u64) -> Part {
         }]),
         events: None,
         rest: Rest::new(),
-    };
-    Part::read(
-        &encode(&Value::Map(BTreeMap::from([
-            (1, Value::Bytes(header.hash().to_bytes())),
-            (2, Value::Array(vec![effect.to_value()])),
-        ])))
-        .unwrap(),
-    )
-    .unwrap()
+    }
 }
 
 /// The town's bodies with the thing on its ground: the first walker where `first` says, the second where `second`
@@ -626,6 +658,55 @@ fn a_walk_into_the_drawn_turn_is_refused(t: Hinged) {
         t.kind
     );
     assert!(matches!(later, Some(Ok(_))), "it goes: {later:?}");
+}
+
+/// #8354: a thing made in the same tick as another is removed is still known, and its leaf drawn turning once it opens.
+/// Found by counting the tree's nodes each tick, it was missed: the count stayed the same.
+fn made_as_another_goes_is_drawn_turning(t: Hinged) {
+    let old = world();
+    let header = header_with_door(t, old.header().stored());
+    let mut r = Replica::restored(header.clone(), old.tree().frozen(), old.version());
+    let kinds = Json::Obj(vec![(t.kind.into(), entry(t))]);
+    let mut turning = worldd::swing::Turning::default();
+    turning.start(&kinds, r.tree());
+    let next = r.version();
+    let tick = vec![
+        world_effect(next, vessel(), Change::Remove { node: vessel() }),
+        creating(t, next + 1),
+    ];
+    let count = r.tree().counts().0;
+    r.apply(&part_of(&header, tick.clone())).unwrap();
+    assert_eq!(r.tree().counts().0, count, "as many nodes as before");
+    turning.committed(&kinds, r.tree(), &tick, 50_000);
+    let open = vec![world_effect(
+        r.version(),
+        door(),
+        Change::Set {
+            node: door(),
+            field: t.open,
+            to: Value::Uint(1),
+            by: None,
+        },
+    )];
+    r.apply(&part_of(&header, open.clone())).unwrap();
+    turning.committed(&kinds, r.tree(), &open, 100_000);
+    let inside = off_hinge(600, 400);
+    assert!(in_swing(t, inside, true));
+    let held = worldd::swing::holding(&turning.drawn, r.tree(), ground(), inside, 150_000);
+    println!(
+        "#8354 {} made as another went, then opened: {held:?}",
+        t.kind
+    );
+    assert_eq!(held.map(|(id, _)| id), Some(door()), "its turn is drawn");
+    assert!(
+        worldd::swing::holding(&turning.drawn, r.tree(), ground(), inside, 2_000_000).is_none(),
+        "and over once its looks have turned it"
+    );
+}
+
+#[test]
+fn i8354_door_made_as_another_goes_is_drawn_turning() {
+    made_as_another_goes_is_drawn_turning(DOOR);
 }
 
 #[test]

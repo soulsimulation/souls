@@ -9254,6 +9254,8 @@ impl Clock {
         }
         at[5] = mark();
         remember_orders(&mut self.order_records, &self.effects);
+        // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
+        self.forms.turned(self.replica.tree(), &self.effects, now);
         // 5. The tick's input record, then its part: effects, answers, the bodies that moved, the tick, the state.
         for i in &self.inputs {
             if let Input::Intent { id, soul, .. } = i {

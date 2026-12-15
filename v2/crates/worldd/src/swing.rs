@@ -7,13 +7,14 @@
 //!   BUILDSAFE refuses an edit that would bury a Soul.
 //! - **The drawn turn.** The page turns a part over its looks table's `over_us` after the world has changed its field
 //!   (a door's leaf, 0.9 s), whatever changed it: a form, a timer's world form, an edit. For that long the world keeps
-//!   the part's sweep as turning ([`Turning`]), and a walk that would end in it is refused `in-the-swing` with when
+//!   the part's sweep as turning ([`Turning`], fed from the effects each tick commits), and a walk that would end in it is refused `in-the-swing` with when
 //!   to walk there again (`crate::bodies`), so the drawn leaf passes through nobody who walks in while it turns.
 //!
 //! A body is in a sweep as #8300 measures it (`replica::kinds::parts::Sweep::holds`, its radius), at a height the part
 //! spans: from the part's foot up its entry's `geometry.bounds_mm` height. Places are carried between frames through
 //! the tree's root ([`into_frame`]), so a body on a building's floor is measured against an outer door of it.
 
+use replica::effects::{Body, Change, Effect};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::parts::{self, Sweep};
@@ -207,17 +208,18 @@ pub fn edit_clear(
 /// #8354: an edit's refusal while a Soul stands where a part it turns would sweep.
 pub const IN_THE_SWING: &str = "edit.in-the-swing";
 
-/// #8354: the parts the world has turned whose drawn turn is not over: each thing with moving parts as last seen, and
-/// each sweep still being drawn with when its drawing ends.
+/// #8354: the parts the world has turned whose drawn turn is not over: each thing with moving parts and its part fields
+/// as last committed, and each sweep still being drawn with when its drawing ends. Fed from the effects each tick
+/// commits ([`Turning::committed`]): the tree is walked once, at start ([`Turning::start`]), never on the clock.
 #[derive(Default)]
 pub struct Turning {
-    /// Each thing with moving parts, its part fields' values as last seen, by number.
+    /// Each thing with moving parts, its part fields' values as last committed, by number.
     known: BTreeMap<Id, Vec<(u64, Option<Value>)>>,
-    /// How many nodes the tree held when the things were last looked for: a thing placed or removed since is looked
-    /// for again.
-    nodes: Option<usize>,
+    started: bool,
     /// The sweeps being drawn, with when the drawing ends.
     pub drawn: Vec<(Swung, Micros)>,
+    /// Whether `drawn` has changed since it was last taken ([`Turning::changed`]).
+    changed: bool,
 }
 
 /// How long the page draws a part of `entry` turning as its field `field` changes, µs: its looks table's rotate row
@@ -238,87 +240,128 @@ fn drawn_us(entry: &Json, field: &str) -> Option<Micros> {
 }
 
 impl Turning {
-    /// At world time `now`, on `tree`: each thing whose part field has changed since it was last seen starts its drawn
-    /// turn (from the value seen to the value now, as long as its looks draw it); a drawn turn over is let go.
-    pub fn tick(&mut self, kinds: &Json, tree: &Tree, now: Micros) {
-        self.drawn.retain(|(_, until)| *until > now);
-        let count = tree.counts().0;
-        if self.nodes != Some(count) {
-            let first = self.nodes.is_none();
-            self.nodes = Some(count);
-            self.look_for(kinds, tree, first);
+    /// The things of `tree` with moving parts, each with its part fields' values now: once, as the world starts.
+    pub fn start(&mut self, kinds: &Json, tree: &Tree) {
+        if std::mem::replace(&mut self.started, true) {
+            return;
         }
-        let mut turned = Vec::new();
-        for (thing, seen) in &mut self.known {
-            let Some(n) = tree.handle(*thing).and_then(|h| tree.node(h)) else {
-                continue;
-            };
-            let changed: Vec<(u64, Option<Value>)> = seen
-                .iter()
-                .filter(|(k, v)| n.fields().get(k) != v.as_ref())
-                .cloned()
-                .collect();
-            if changed.is_empty() {
-                continue;
-            }
-            for (k, v) in seen.iter_mut() {
-                *v = n.fields().get(k).cloned();
-            }
-            turned.push((*thing, changed));
-        }
-        for (thing, was) in turned {
-            let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
-                continue;
-            };
-            let Some(entry) = entry_of(kinds, &n) else {
-                continue;
-            };
-            let fields = part_fields(entry);
-            let over = fields
-                .iter()
-                .filter(|(_, k)| was.iter().any(|(f, _)| f == k))
-                .filter_map(|(f, _)| drawn_us(entry, f))
-                .max()
-                .unwrap_or(0);
-            if over <= 0 {
-                continue;
-            }
-            let before = |k: u64| {
-                was.iter()
-                    .find(|(f, _)| *f == k)
-                    .and_then(|(_, v)| v.clone())
-            };
-            let after = |k: u64| n.fields().get(&k).cloned();
-            if let Some(s) = swung(kinds, tree, thing, &before, &after) {
-                self.drawn.push((s, now.saturating_add(over)));
-            }
-        }
-    }
-
-    /// The things of `tree` with moving parts, each with its part fields' values now; one already known keeps what was
-    /// last seen of it (`first`: none is, all are new).
-    fn look_for(&mut self, kinds: &Json, tree: &Tree, first: bool) {
-        let mut found = BTreeMap::new();
         let mut stack = vec![tree.root()];
         while let Some(h) = stack.pop() {
             let Some(n) = tree.node(h) else { continue };
             if let Some(entry) = entry_of(kinds, &n) {
                 let fields = part_fields(entry);
                 if !fields.is_empty() {
-                    let id = n.id();
-                    let seen = match self.known.remove(&id).filter(|_| !first) {
-                        Some(seen) => seen,
-                        None => fields
-                            .iter()
-                            .map(|(_, k)| (*k, n.fields().get(k).cloned()))
-                            .collect(),
-                    };
-                    found.insert(id, seen);
+                    let seen = fields
+                        .iter()
+                        .map(|(_, k)| (*k, n.fields().get(k).cloned()))
+                        .collect();
+                    self.known.insert(n.id(), seen);
                 }
             }
             stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
         }
-        self.known = found;
+    }
+
+    /// A tick's committed `effects`, at world time `now`, `tree` as they left it: a thing with moving parts made is
+    /// known, one removed (or in a subtree removed) is let go, and a set of a part field that turns a part starts its
+    /// drawn turn, from the value last committed to the one set, as long as its looks draw it.
+    pub fn committed(&mut self, kinds: &Json, tree: &Tree, effects: &[Effect], now: Micros) {
+        self.start(kinds, tree);
+        for e in effects {
+            let Body::Changes(changes) = &e.body else {
+                continue;
+            };
+            for c in changes {
+                match &c.change {
+                    Change::Create {
+                        node, kind, fields, ..
+                    } => {
+                        let Some(entry) = kinds.get(import_eden::entry_name(kind.as_str(), fields))
+                        else {
+                            continue;
+                        };
+                        let parts = part_fields(entry);
+                        if !parts.is_empty() {
+                            let seen = parts
+                                .iter()
+                                .map(|(_, k)| (*k, fields.get(k).cloned()))
+                                .collect();
+                            self.known.insert(*node, seen);
+                        }
+                    }
+                    Change::Remove { .. } => {
+                        self.known.retain(|id, _| tree.handle(*id).is_some());
+                        let before = self.drawn.len();
+                        self.drawn.retain(|(s, _)| tree.handle(s.thing).is_some());
+                        self.changed |= self.drawn.len() != before;
+                    }
+                    Change::Set {
+                        node, field, to, ..
+                    } => self.set(kinds, tree, (*node, *field, to), now),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Field `field` of thing `thing` set to `to`: when it is a part field and its value changes, the part's drawn
+    /// turn starts.
+    fn set(
+        &mut self,
+        kinds: &Json,
+        tree: &Tree,
+        (thing, field, to): (Id, u64, &Value),
+        now: Micros,
+    ) {
+        let Some(seen) = self.known.get_mut(&thing) else {
+            return;
+        };
+        let Some(was) = seen.iter_mut().find(|(k, _)| *k == field) else {
+            return;
+        };
+        if was.1.as_ref() == Some(to) {
+            return;
+        }
+        let old = was.1.replace(to.clone());
+        let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+            return;
+        };
+        let Some(entry) = entry_of(kinds, &n) else {
+            return;
+        };
+        let over = part_fields(entry)
+            .iter()
+            .filter(|(_, k)| *k == field)
+            .filter_map(|(f, _)| drawn_us(entry, f))
+            .max()
+            .unwrap_or(0);
+        if over <= 0 {
+            return;
+        }
+        let before = |k: u64| {
+            if k == field {
+                old.clone()
+            } else {
+                n.fields().get(&k).cloned()
+            }
+        };
+        let after = |k: u64| (k == field).then(|| to.clone());
+        if let Some(s) = swung(kinds, tree, thing, &before, &after) {
+            self.drawn.push((s, now.saturating_add(over)));
+            self.changed = true;
+        }
+    }
+
+    /// At world time `now`, each drawn turn that is over let go.
+    pub fn expire(&mut self, now: Micros) {
+        let before = self.drawn.len();
+        self.drawn.retain(|(_, until)| *until > now);
+        self.changed |= self.drawn.len() != before;
+    }
+
+    /// The drawn turns, when they changed since last taken: to be shared with the bodies.
+    pub fn changed(&mut self) -> Option<std::sync::Arc<Vec<(Swung, Micros)>>> {
+        std::mem::take(&mut self.changed).then(|| std::sync::Arc::new(self.drawn.clone()))
     }
 }
 

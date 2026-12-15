@@ -5245,14 +5245,23 @@ impl Acts {
         });
     }
 
+    /// #8354: the effects a tick committed at world time `now`, `tree` as they left it: the parts they turned, drawn
+    /// turning for as long as their looks say, which walks keep out of ([`crate::swing::Turning`]).
+    pub fn turned(&mut self, tree: &Tree, effects: &[Effect], now: Micros) {
+        self.turning.committed(&self.kinds, tree, effects, now);
+    }
+
     /// The forms' part of a tick at world time `now`: their walks, each one that stalled ended [`BLOCKED`] (C21), then
     /// every timer of theirs due by `now`.
     pub fn tick(&mut self, tree: &Tree, bodies: Option<&mut Bodies>, tick: u64, now: Micros) {
         self.fired.clear();
-        self.turning.tick(&self.kinds, tree, now);
+        self.turning.start(&self.kinds, tree);
+        self.turning.expire(now);
         let mut bodies = bodies;
-        if let Some(b) = bodies.as_deref_mut() {
-            b.turning = Arc::new(self.turning.drawn.clone());
+        if let Some(b) = bodies.as_deref_mut()
+            && let Some(drawn) = self.turning.changed()
+        {
+            b.turning = drawn;
         }
         self.judge_makes(bodies.as_deref());
         if !self.timed {
