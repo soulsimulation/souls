@@ -274,6 +274,7 @@ step entry-v2 bash -c 'set -o pipefail
 step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
+step page-reuse node --test tools/dev/page-reuse.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
 step front-paths node --test tools/ops/proxy/front-paths.test.mjs
 # front-check.mjs's sign-in and domains points (#4972): soul.game is the sign-in home; the old domains redirect.
