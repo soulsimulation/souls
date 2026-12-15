@@ -458,6 +458,9 @@ step showcase-plans bash -c 'npm install --no-save --no-package-lock --no-audit 
   mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
   ln -sfn ../../generators ../packages/node_modules/@souls/generators &&
   cargo build --release -p gatewayd -p worldd --locked --quiet && node --test tools/import-eden/showcase/plans.test.mjs'
+# A thing used together keeps its ground clear on Eden (#8374): nothing solid on a see-saw's or a chess table's
+# footprint or where its members stand. Eden exported here, on the packages the step above linked.
+step together-clear node --test tools/import-eden/export/together-clear.test.mjs
 }
 driver_served() {
 # The driver on a served world (X7, #4015): N2's test world seeded with ten Souls (`worldd seed`), run by `worldd serve`
