@@ -732,7 +732,7 @@ mod tests {
                 .map(|(index, change)| {
                     let writer = match &change {
                         Change::Create { pose, .. } => pose.frame.node,
-                        Change::Set { node, .. } => *node,
+                        Change::Set { node, .. } | Change::Rows { node, .. } => *node,
                         Change::Link { ends, owner, .. } => {
                             ends[usize::from(*owner == End::Second)]
                         }

@@ -614,7 +614,8 @@ impl Structure {
             let named: Vec<Id> = match c {
                 Change::Create { node, .. }
                 | Change::Remove { node }
-                | Change::Set { node, .. } => {
+                | Change::Set { node, .. }
+                | Change::Rows { node, .. } => {
                     vec![*node]
                 }
                 Change::Reparent { node, from, pose } => vec![*node, from.node, pose.frame.node],

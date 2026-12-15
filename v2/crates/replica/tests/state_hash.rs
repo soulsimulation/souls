@@ -269,9 +269,10 @@ impl Gen {
     fn audience(&self, c: &Change) -> Audience {
         match c {
             Change::Create { audience, .. } | Change::Link { audience, .. } => *audience,
-            Change::Remove { node } | Change::Reparent { node, .. } | Change::Set { node, .. } => {
-                self.audience_of(*node)
-            }
+            Change::Remove { node }
+            | Change::Reparent { node, .. }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. } => self.audience_of(*node),
             Change::Motion(m) => self.audience_of(m.node),
             Change::Unlink { link } => self.replica.tree().link(*link).unwrap().3,
         }

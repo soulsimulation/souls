@@ -1604,7 +1604,7 @@ impl Forms {
     /// thing over, with the roles it names and the body it was told at.
     fn over_logged(&mut self, e: &Effect) {
         for c in e.changes() {
-            if let Change::Set { node, .. } = c.change {
+            if let Change::Set { node, .. } | Change::Rows { node, .. } = c.change {
                 self.over.remove(&node);
             }
         }

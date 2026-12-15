@@ -58,6 +58,7 @@ fn a1_each_generic_change_has_golden_bytes_and_one_state_hash() {
                         Change::Link { .. } => "link",
                         Change::Unlink { .. } => "unlink",
                         Change::Motion(_) => "motion",
+                        Change::Rows { .. } => "rows",
                     })
                     .collect(),
                 Body::Transfer(t) => vec![match t {

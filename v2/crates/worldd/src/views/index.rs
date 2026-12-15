@@ -51,7 +51,8 @@ impl Touched {
                     match &c.change {
                         Change::Create { node, .. }
                         | Change::Reparent { node, .. }
-                        | Change::Set { node, .. } => {
+                        | Change::Set { node, .. }
+                        | Change::Rows { node, .. } => {
                             self.nodes.insert(*node);
                         }
                         Change::Remove { node } => {

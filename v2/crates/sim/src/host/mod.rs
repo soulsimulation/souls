@@ -288,7 +288,8 @@ impl<G: Geometry> WorldHost<'_, G> {
                 }
                 Change::Remove { node }
                 | Change::Reparent { node, .. }
-                | Change::Set { node, .. } => check(&mine, *node)?,
+                | Change::Set { node, .. }
+                | Change::Rows { node, .. } => check(&mine, *node)?,
                 Change::Link { ends, owner, .. } => check(&mine, owning(*ends, *owner))?,
                 Change::Unlink { link } => match self.tree.link(*link) {
                     Some((_, ends, owner, _)) => check(&mine, owning(ends, owner))?,
