@@ -32,14 +32,20 @@ async function until(fn, ms, every = 500) {
   }
 }
 
+/** The page's own Sign in: a world page's account menu (`.account-sign-in`), the home page's header (`.lh-signin`,
+ *  apps/web/src/god-ui/LauncherHome.tsx). #8291: the home page, where New world is, has no `.account-sign-in`. */
+export const SIGN_IN = '.account-sign-in, .lh-signin';
+/** Signed in: a world page's account menu, the home page's account button. */
+export const SIGNED_IN = 'summary.account-avatar, .lh-avatar';
+
 /** #2516: a world page loads the provider's script only when a sign-in is asked for, so a visitor's page never has
- *  `window.Clerk` (the release look of 0.160 waited 30 s for it). Ask as a person does: the page's Sign in, and its own
- *  dialog's Sign in when it shows one; once the script has loaded, its sign-in form is closed again, so the ticket
- *  signs in instead. → whether the script loaded within `ms`. */
+ *  `window.Clerk` (the release look of 0.160 waited 30 s for it); since #2464 the home page does not either. Ask as a
+ *  person does: the page's Sign in, and its own dialog's Sign in when it shows one; once the script has loaded, its
+ *  sign-in form is closed again, so the ticket signs in instead. → whether the script loaded within `ms`. */
 export async function askProvider(page, ms = 30_000) {
   const loaded = (within) => until(() => page.evaluate(() => !!window.Clerk?.loaded), within);
-  if (await loaded(1000)) return true;   // a page that loads it by itself (the home page)
-  await page.locator('.account-sign-in').first().click({ force: true, timeout: 15_000 });
+  if (await loaded(1000)) return true;   // a page that loads it by itself (a browser already signed in)
+  await page.locator(SIGN_IN).first().click({ force: true, timeout: 15_000 });
   let ok = await loaded(Math.min(10_000, ms));
   if (!ok) {
     const again = page.locator('[role=dialog] button:has-text("Sign in"), dialog button:has-text("Sign in")').first();
@@ -63,7 +69,7 @@ export async function useTicket(page, ticket) {
   }, ticket);
   if (err) return `the provider refused the ticket: ${err}`;
   await page.reload({ waitUntil: 'domcontentloaded' });
-  return await page.waitForSelector('summary.account-avatar', { timeout: 30_000 }).then(() => null, () => 'still signed out after 30 s');
+  return await page.waitForSelector(SIGNED_IN, { timeout: 30_000 }).then(() => null, () => 'still signed out after 30 s');
 }
 
 /** The whole sign-in for a check: mints a ticket from `env`, opens `url` in `page` and signs it in. → null, or why not
