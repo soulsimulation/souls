@@ -45,7 +45,7 @@
 //!
 //! Not here: a body (the safety rule's bury), the ground itself, or overlaps that stood before the change.
 
-use crate::ground::scene::{F_SOLIDS, Xform, carried, slot_point, under_top, xform_to};
+use crate::ground::scene::{F_SOLIDS, F_TILES, Xform, carried, slot_point, under_top, xform_to};
 use replica::effects::{Body, Change, Header, Part, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -158,6 +158,18 @@ pub fn overlaps(
     ground: Id,
     part: &Part,
 ) -> Result<Vec<Overlap>, String> {
+    overlaps_read(before, header, ground, part, true)
+}
+
+/// [`overlaps`], with `skip` false reading every node under a ground the change names again, as before #8463: the
+/// slow path its tests compare it with.
+pub(crate) fn overlaps_read(
+    before: &Tree,
+    header: &Header,
+    ground: Id,
+    part: &Part,
+    skip: bool,
+) -> Result<Vec<Overlap>, String> {
     let changed = crate::ground::changed(before, part);
     if changed.is_empty() {
         return Ok(Vec::new());
@@ -172,6 +184,13 @@ pub fn overlaps(
     // The new boxes, each with its node, and each node of a moved subtree with the subtree's root: a changed node
     // under another changed node is of that one's subtree.
     let roots: BTreeSet<Id> = changed.iter().copied().collect();
+    // #8463: a ground the change names only for its tiles moves nothing under it. Under it, only what the change names
+    // (with its subtree after it) and their ancestors can have boxes or a top on legs other than they had: the rest is
+    // still walked, each with its subtree's root, but its boxes are not read again.
+    let read = match skip && roots.contains(&ground) {
+        true => untouched(before, &after, ground, part),
+        false => None,
+    };
     let mut moved: BTreeMap<Id, Id> = BTreeMap::new();
     let mut new: Vec<(Id, Solid)> = Vec::new();
     // Each new top on legs ([`top_of`]) with its node and height.
@@ -193,11 +212,23 @@ pub fn overlaps(
         if inner {
             continue;
         }
-        let mut stack = vec![h];
-        while let Some(at) = stack.pop() {
-            stack.extend(after.children(at).unwrap_or(&[]).iter().copied());
+        // Each node with whether a node the change names holds it (or is it).
+        let named = |n: Id| read.as_ref().is_none_or(|r| r.named.contains(&n));
+        let mut stack = vec![(h, id != ground || named(id))];
+        while let Some((at, under)) = stack.pop() {
             let Some(n) = after.node(at) else { continue };
+            let under = under || named(n.id());
+            stack.extend(
+                after
+                    .children(at)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|&c| (c, under)),
+            );
             moved.insert(n.id(), id);
+            if !under && read.as_ref().is_some_and(|r| !r.above.contains(&n.id())) {
+                continue;
+            }
             let was = before
                 .handle(n.id())
                 .map(|b| boxes(before, b, gb))
@@ -340,6 +371,99 @@ pub fn overlaps(
         }
     }
     Ok(found.into_values().collect())
+}
+
+/// Whether [`overlaps`] reads `part` on `before` in part ([`untouched`]): its tests' check that it does.
+#[cfg(test)]
+pub(crate) fn reads_in_part(before: &Tree, header: &Header, ground: Id, part: &Part) -> bool {
+    let mut after = before.frozen();
+    after.apply(header, part).is_ok() && untouched(before, &after, ground, part).is_some()
+}
+
+/// What a change names under an open ground it changes only in its tiles ([`untouched`]): the nodes it makes, moves,
+/// removes or sets a field of (`named`), read with their subtrees after it; and the frames it puts them in or takes
+/// them from, with each named node's and each frame's ancestors up to the ground in the tree before it and after it
+/// (`above`), read themselves: a top on legs is read from its node's children (a floor under it makes it a building's).
+struct Named {
+    named: BTreeSet<Id>,
+    above: BTreeSet<Id>,
+}
+
+/// The nodes under `ground` whose boxes or top on legs the change `part` could make other than they were (#8463), when
+/// it changes the ground's own node only in its tiles (a set or rows of [`F_TILES`], no other field, and it does not
+/// make, remove or move it): none of the others, nor what holds them below the ground, changes, so each reads as it
+/// did. None when it changes the ground otherwise, or holds an effect this cannot name the nodes of (a transfer that
+/// settles or returns): then every node is read again.
+fn untouched(before: &Tree, after: &Tree, ground: Id, part: &Part) -> Option<Named> {
+    let (mut named, mut frames) = (BTreeSet::new(), BTreeSet::new());
+    let mut tiles = false;
+    let mut change = |c: &Change, named: &mut BTreeSet<Id>, frames: &mut BTreeSet<Id>| -> bool {
+        let (node, frame) = match c {
+            Change::Set { node, field, .. } | Change::Rows { node, field, .. }
+                if *node == ground =>
+            {
+                tiles |= *field == F_TILES;
+                return *field == F_TILES;
+            }
+            // A link holds no box: its ends' boxes and tops are read from their own fields and places.
+            Change::Link { .. } | Change::Unlink { .. } => return true,
+            Change::Create { node, pose, .. } => (*node, [Some(pose.frame.node), None]),
+            Change::Reparent { node, from, pose } => {
+                (*node, [Some(from.node), Some(pose.frame.node)])
+            }
+            Change::Remove { node } | Change::Set { node, .. } | Change::Rows { node, .. } => {
+                (*node, [None, None])
+            }
+            Change::Motion(h) => (h.node, [Some(h.pose.frame.node), None]),
+        };
+        named.insert(node);
+        frames.extend(frame.into_iter().flatten());
+        node != ground
+    };
+    for e in &part.effects {
+        let ok = match &e.body {
+            Body::Changes(cs) => cs
+                .iter()
+                .all(|c| change(&c.change, &mut named, &mut frames)),
+            Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
+                named.insert(*node);
+                frames.insert(pose.frame.node);
+                *node != ground
+            }
+            Body::Transfer(TransferRec::Arrive { carried, .. }) => carried
+                .iter()
+                .all(|c| change(&c.change, &mut named, &mut frames)),
+            Body::Transfer(_) => false,
+            Body::Time(_) | Body::Timers(_) => true,
+        };
+        if !ok {
+            return None;
+        }
+    }
+    if !tiles {
+        return None;
+    }
+    let mut above = BTreeSet::from([ground]);
+    for tree in [before, after] {
+        let parent = |n: Id| {
+            tree.handle(n)
+                .and_then(|h| tree.node(h))
+                .and_then(|n| n.parent())
+        };
+        for &n in &named {
+            let mut at = parent(n);
+            while let Some(p) = at.filter(|&p| p != ground && above.insert(p)) {
+                at = parent(p);
+            }
+        }
+        for &f in &frames {
+            let mut at = Some(f);
+            while let Some(p) = at.filter(|&p| p != ground && above.insert(p)) {
+                at = parent(p);
+            }
+        }
+    }
+    Some(Named { named, above })
 }
 
 /// Each node whose boxes may reach the plan `bb` (`[x0, z0, x1, z1]`) in the frame of the open ground `ga`, with its
@@ -1551,5 +1675,121 @@ mod tests {
             "{}",
             o.text()
         );
+    }
+
+    /// A part of `changes` by the world, each in an effect of its own node's (the ground's for a node it makes).
+    fn part_of(copy: &Replica, ground: Id, changes: Vec<Change>) -> Part {
+        let next = copy.tree().to_state().next;
+        let effects = changes
+            .into_iter()
+            .enumerate()
+            .map(|(i, change)| {
+                let node = match &change {
+                    Change::Reparent { node, .. } => *node,
+                    _ => ground,
+                };
+                Effect {
+                    envelope: Envelope {
+                        sequence: next + i as u64,
+                        at: 0,
+                        cause: Cause::World,
+                        actor: Actor::World,
+                        audience: Audience::Everyone,
+                        node,
+                    },
+                    body: Body::Changes(vec![ChangeRec {
+                        change,
+                        rest: Rest::new(),
+                    }]),
+                    events: None,
+                    rest: Rest::new(),
+                }
+                .to_value()
+            })
+            .collect();
+        let bytes = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(copy.header().hash().to_bytes())),
+            (2, Value::Array(effects)),
+        ])))
+        .unwrap();
+        Part::read(&bytes).unwrap()
+    }
+
+    /// #8463: a change the open ground takes only in its tiles reads again under it only what the change names, and
+    /// finds what reading every thing again finds: a crate moved through the table with the tiles, a thing made
+    /// through it, a thing made far off, and the tiles alone. A ground changed in another field is read whole.
+    #[test]
+    fn a_ground_changed_only_in_its_tiles_finds_what_reading_every_thing_finds() {
+        let (copy, ground, table, crate_, kind) = world();
+        let tiles = || Change::Set {
+            node: ground,
+            field: F_TILES,
+            to: Value::Array(Vec::new()),
+            by: None,
+        };
+        let on_ground = |x: i64| Pose {
+            frame: Frame {
+                node: ground,
+                slot: None,
+            },
+            position: Vec3::new(x, 0, -30 * M),
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        };
+        let made = |n: u64, x: i64| Change::Create {
+            node: Id::new(Scope([0xd1; 16]), n).unwrap(),
+            kind: kind.clone(),
+            pose: on_ground(x),
+            audience: Audience::Everyone,
+            fields: fields(&[&[0, 0, 300, 300, 0, 0, 900]], &[]),
+        };
+        let moved = Change::Reparent {
+            node: crate_,
+            from: Frame {
+                node: ground,
+                slot: None,
+            },
+            pose: on_ground(-30 * M + 200_000),
+        };
+        let cases: Vec<(&str, Vec<Change>, usize)> = vec![
+            ("the crate moved through the table", vec![tiles(), moved], 1),
+            (
+                "a thing made through the table",
+                vec![tiles(), made(1, -30 * M)],
+                1,
+            ),
+            ("a thing made far off", vec![tiles(), made(2, 20 * M)], 0),
+            ("the tiles alone", vec![tiles()], 0),
+        ];
+        for (what, changes, n) in cases {
+            let part = part_of(&copy, ground, changes);
+            let mut after = copy.tree().frozen();
+            after.apply(copy.header(), &part).unwrap();
+            assert!(
+                untouched(copy.tree(), &after, ground, &part).is_some(),
+                "{what}: read in part"
+            );
+            let fast = overlaps(copy.tree(), copy.header(), ground, &part).unwrap();
+            let whole = overlaps_read(copy.tree(), copy.header(), ground, &part, false).unwrap();
+            assert_eq!(fast, whole, "{what}: the same overlaps");
+            assert_eq!(fast.len(), n, "{what}: {fast:?}");
+            if n > 0 {
+                assert!(
+                    fast.iter().all(|o| o.other == table || o.thing == table),
+                    "{what}: through the table"
+                );
+            }
+        }
+        // A ground changed in another field than its tiles is read whole.
+        let outline = Change::Set {
+            node: ground,
+            field: crate::ground::scene::F_OUTLINE,
+            to: Value::Array(Vec::new()),
+            by: None,
+        };
+        let part = part_of(&copy, ground, vec![tiles(), outline]);
+        let mut after = copy.tree().frozen();
+        after.apply(copy.header(), &part).unwrap();
+        assert!(untouched(copy.tree(), &after, ground, &part).is_none());
     }
 }
