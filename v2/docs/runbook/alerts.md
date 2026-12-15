@@ -72,6 +72,7 @@ fix.**
 | `stalled` | health file was rewritten between two reads 2.5 s apart and no tick was counted |
 | `lag` | oldest queued item is older than the declared bound, 5 s (`--lag-bound-ms`; a tick's budget is 50 ms) |
 | `restart-loop` | supervisor gave up serving it: five starts in five minutes |
+| `stream` | public stream (`health.json` `stream.state`) is `stopped`, or still `recovering` more than 5 minutes after its last start (#8431): the world answers but no viewer sees it. `stopped` names its fault |
 | `restarting` | started three times or more in the last 15 minutes (a world killed every few minutes never reaches `restart-loop`) |
 | `late ticks` | ticks on time under 99 % between two runs, on two runs in a row (#6527): from the world's own counters (`health.json` `ticks.count` and `over_budget`); a run whose counters fell, a restart, is skipped |
 

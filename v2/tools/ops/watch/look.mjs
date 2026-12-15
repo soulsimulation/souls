@@ -14,7 +14,12 @@
 //                  thread outlives a stuck clock, so a stale file is not a stall);
 //   `stalled`      its health file was rewritten between two reads PAUSE_MS apart and no tick was counted;
 //   `lag`          a queue's oldest item is older than the declared bound (`--lag-bound-ms`, default LAG_BOUND_MS);
-//   `restart-loop` the supervisor's own verdict: five starts in five minutes and not serving.
+//   `restart-loop` the supervisor's own verdict: five starts in five minutes and not serving;
+//   `stream`       its public stream (health `stream.state`, R12) is `stopped`, or still `recovering` more than
+//                  STREAM_RECOVERING_MS after the world's last start in the restart record (#8431). Since #8424 a world
+//                  listens before its stream's first flush, so a stream that fails then or never serves leaves a world
+//                  that answers and that no viewer can see. `recovering` is set only at a start, `degraded` (a
+//                  recovery the store refuses, tried again) is not judged here.
 // A world the supervisor holds (`held`: the launcher refused it for good, #7783, or it was killed for memory three times
 // within 30 minutes, #8105, so it is not restarted) is in trouble too, `held`, with the launcher's reason, until an
 // operator starts it again, whatever the alarm record says of it.
@@ -77,6 +82,7 @@ export const PATH = '/ops/watch';
 export const STALE_MS = 10_000;     // five missed writes of O4's 2 s health file
 export const PAUSE_MS = 2_500;      // longer than one health write, so a living writer has written again
 export const LAG_BOUND_MS = 5_000;  // a queue's oldest item; a tick's budget is 50 ms
+export const STREAM_RECOVERING_MS = 5 * 60_000;  // #8431: a stream's first flush takes seconds
 export const CGROUP = '/sys/fs/cgroup/souls.slice';
 export const ROUTES = '/var/lib/souls/routes/worlds.json';
 export const STARTS_WINDOW_MS = 15 * 60_000;
@@ -335,6 +341,12 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
     }
     const lag = Math.max(0, ...Object.values(h.queues ?? {}).map((q) => q.oldest_us ?? 0)) / 1000;
     if (lag > lagBoundMs) return { ...row, trouble: 'lag', detail: `oldest queued item ${Math.round(lag)} ms > ${lagBoundMs} ms` };
+    // #8431: a world that answers but whose public stream does not serve.
+    const stream = h.stream?.state;
+    if (stream === 'stopped') return { ...row, trouble: 'stream', detail: `its public stream stopped: ${String(h.stream.fault ?? 'no fault recorded').slice(0, 200)}` };
+    if (stream === 'recovering' && Number.isFinite(row.last_start_ms) && t - row.last_start_ms > STREAM_RECOVERING_MS) {
+      return { ...row, trouble: 'stream', detail: `its public stream has not served since the world started, ${Math.round((t - row.last_start_ms) / 60_000)} min ago` };
+    }
     return row;
   });
   const tmp = join(root, 'watcher.json.tmp');
