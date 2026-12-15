@@ -156,13 +156,17 @@ fn town() -> (Town, Id) {
 
 /// [`town`], with the test world's nodes by name (`building/floor-0`, ...).
 fn town_named() -> (Town, BTreeMap<String, Id>) {
-    let w = testworld::generate(1, 0).expect("the test world");
+    town_from(&testworld::generate(1, 0).expect("the test world").text)
+}
+
+/// [`town_named`] from the facts `text`.
+fn town_from(text: &str) -> (Town, BTreeMap<String, Id>) {
     let Import {
         tree,
         mut rules,
         nodes,
         ..
-    } = import_eden::load(&w.text).expect("the test world loads");
+    } = import_eden::load(text).expect("the test world loads");
     // The world's own kinds too, and its ground admits what the world's does (its activities): the town takes the
     // parts the world writes to it.
     let world_rules = tree_rules();
@@ -445,6 +449,16 @@ fn entries() -> Json {
             { "change": "timer", "form": "fade", "after_us": 2000000, "event": "will_fade" }] },
         "hush": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "set", "field": "ringing", "to": false, "event": "hushed" }] },
+        "ring_twice": { "who": "anyone", "starts": "act", "steps": [],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
+            { "change": "timer", "form": "echo", "after_us": 1000000, "event": "will_echo" },
+            { "change": "timer", "form": "fade", "after_us": 2000000, "event": "will_fade" }] },
+        "echo": { "who": "world", "starts": "timer", "steps": [],
+          "needs": [{ "need": "state", "field": "ringing", "is": false }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "echoed" }] },
+        "strike": { "who": "anyone", "starts": "act", "steps": [],
+          "needs": [{ "need": "state", "field": "ringing", "is": false }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
         "fade": { "who": "world", "starts": "timer", "steps": [],
           "needs": [{ "need": "state", "field": "ringing", "is": true }],
           "effects": [{ "change": "set", "field": "ringing", "to": false, "event": "faded" }] }, "put": { "who": "anyone",
@@ -1083,11 +1097,22 @@ fn serve_as(tag: &str, store: Mem, with_bodies: bool) -> (Run, Client, Client) {
             activity(CARRY, ["test:front", "test:back"]),
         ],
     ));
+    serve_world(tag, world(), entries(), cfg, store)
+}
+
+/// World `made` served by `cfg` with the entries `kinds` on the log `store` holds, and its two walkers' Souls.
+fn serve_world(
+    tag: &str,
+    made: Replica,
+    kinds: Json,
+    cfg: Config,
+    store: Mem,
+) -> (Run, Client, Client) {
     let rules = Rules {
-        kinds: entries().into(),
+        kinds: kinds.into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    let world = answers::start(made, rules, store.clone(), cfg).expect("the world starts");
     let path = std::env::temp_dir().join(format!("c2-{tag}-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
@@ -1971,6 +1996,8 @@ mod no_reach;
 mod seat_held;
 #[path = "acts/shipped_hatch.rs"]
 mod shipped_hatch;
+#[path = "acts/sloped_ground.rs"]
+mod sloped_ground;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 
@@ -3819,7 +3846,9 @@ fn lift_entry() -> Json {
           "steps": [{ "step": "walk_to", "point": { "arg": "seat" } }, { "step": "sit", "slot": { "arg": "seat" } }],
           "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "seat" }, "event": "boarded" },
             { "change": "set", "field": "under_way", "to": true, "event": "set_off" }] },
-        "get_off": { "who": "anyone", "starts": "act", "steps": [{ "step": "rise" }] } },
+        "get_off": { "who": "anyone", "starts": "act", "steps": [{ "step": "rise" }] },
+        "signal": { "who": "anyone", "starts": "act", "needs": [{ "need": "state", "field": "under_way", "is": false }],
+          "steps": [], "effects": [] } },
       "ride": { "seats": ["cabin"], "stops": ["low", "high"], "returns": true, "start": "board",
         "speed_mm_s": 1000, "ground": "level" } }"#,
     )
@@ -4046,6 +4075,51 @@ fn n14_a_soul_rides_a_cabin_gets_off_at_the_far_stop_and_boards_again_through_th
     let r = run.replay();
     assert_eq!(parent(&r, w1()), (Some(lift()), Some(1)), "aboard again");
     assert_eq!(under_way(&r), Some(Value::Uint(1)), "set off again");
+    run.stop();
+}
+
+/// #8184: an act refused while the ride is under way says when its trip ends. The lift set off from its low stop 7 s
+/// into the lap; its trip ends when the cabin next comes to a stop, at the high stop 12 s in. (Its one seat is taken, so
+/// another Soul's `signal`, which needs it not under way, is the act refused.)
+#[test]
+fn n14_an_act_refused_while_the_lift_is_under_way_says_when_its_trip_ends() {
+    let run = lockstep();
+    let (mut a, mut b) = (n14_client(&run, w1()), n14_client(&run, w2()));
+    n14_act(&run, &mut a, "test:board", 7_000).expect("boarded at its stop");
+    let other = n14_act(&run, &mut b, "test:signal", 7_500);
+    let said = b.detail().unwrap_or_default();
+    println!("#8184 signal while under way: {other:?} {said}");
+    assert_eq!(other, Err("field_differs".to_owned()));
+    // #8188: in words, R2's `changes` not passed on as JSON.
+    assert!(
+        said.starts_with("it is under way; it must not be;") && !said.contains('{'),
+        "says its trip ends in 5 s: {said}"
+    );
+    assert!(
+        said.ends_with("; its under way becomes false in 5 s, when its trip ends; next: wait 5 s, then ask again"),
+        "names the wait as its next step: {said}"
+    );
+    run.stop();
+}
+
+/// #8184: an act refused by a state the world itself changes says when. The rack rings (its fade comes due in 2 s), and
+/// a strike that needs it quiet is refused naming the fade, what it sets and when.
+#[test]
+fn a_refused_state_need_says_when_the_worlds_own_timer_changes_it() {
+    let (run, mut a, _) = serve("i8184");
+    let none = BTreeMap::new;
+    a.act("test:ring", Some(rack()), none()).expect("it rings");
+    let again = a.act("test:strike", Some(rack()), none());
+    let said = a.detail().unwrap_or_default();
+    println!("#8184 strike while it rings: {again:?} {said}");
+    assert_eq!(again, Err("field_differs".to_owned()));
+    // #8188: in words, with one next step: the fix R2 names (`hush`), or the wait for the fade.
+    assert!(
+        said.starts_with("it is ringing; it must not be; its ringing becomes false in ")
+            && said.contains(" s, by the world's fade; next: hush, or wait ")
+            && !said.contains('{'),
+        "says it in words, with the wait as its next step: {said}"
+    );
     run.stop();
 }
 

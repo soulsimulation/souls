@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { decode, encode } from 'cborg';
 // the page modules it loads read `location` when loaded
 Object.assign(globalThis, { location: { origin: 'http://localhost:5960', pathname: '/w/eden/', search: '', hash: '', href: 'http://localhost:5960/w/eden/' } });
-const { CLOSED, CreatorSession, V2Creator, creatorGrant, creatorToken, idOf, mayCreate, prayerRefusal, settledRefusal, refusalText, ticketOf, weatherSets, lightningSets, VERB } = await import('./creator-socket.ts');
+const { AGENT_NOW_MS, CLOSED, CreatorSession, V2Creator, creatorGrant, creatorToken, idOf, mayCreate, prayerRefusal, settledRefusal, refusalText, ticketOf, weatherSets, lightningSets, VERB } = await import('./creator-socket.ts');
 const { shownPrayer, soulIdOf } = await import('../god-ui/Prayers.tsx');
 const { MailBox, NothingOwned, V2OwnerMailbox, AGENT_GONE_MS } = await import('./owner-mailbox.ts');
 
@@ -199,6 +199,32 @@ test('#5006: the panel\'s inbox says the creator\'s agent is connected only whil
   assert.deepEqual(await said(), [true, 'listening'], 'gone, but maybe reconnecting: held for AGENT_GONE_MS');
   t += AGENT_GONE_MS;
   assert.deepEqual(await said(), [false, 'away'], 'gone again: the line comes back');
+});
+
+test('#8060: the exchange says whether the agent is connected, and the inbox says so before the box can; the box\'s own word then stands', async () => {
+  const place = { directory: 'http://d', gateway: 'ws://g/v2/ws', session: { testName: 'ada' } };
+  const gives = (agent: unknown) => (async () => ({ ok: true, json: async () => ({ token: 't', grant: CREATOR, expires_in: 300, agent }) })) as never;
+  assert.deepEqual(await creatorToken(place as never, gives({ grant: CREATOR, connected: true, listening: false })), { token: 't', grant: CREATOR, agent: { connected: true } });
+  assert.deepEqual(await creatorToken(place as never, gives({ grant: `soul-${SCOPE}-2`, connected: true })), { token: 't', grant: CREATOR }, 'another grant\'s word is not read');
+  // the box waits for the view token; the exchange has answered
+  const sock = { onText: null as ((t: string) => void) | null, start() {}, stop() {}, sendText() { return true; } };
+  let attach!: () => void;
+  const held = new Promise<void>((ok) => { attach = ok; });
+  const creator = new V2Creator('stream');
+  const answered = (at: number) => Object.assign(creator, { whoAsked: Promise.resolve({ creator: true, grant: CREATOR }), agentNow: { at, connected: false } });
+  Object.assign(creator, { box: new V2OwnerMailbox(async (self) => { await held; self.attach(new MailBox(), sock, CREATOR); }) });
+  answered(Date.now());
+  const before = await creator.inbox();
+  assert.deepEqual([before.connected, before.unknown, before.early !== undefined], [false, undefined, true], 'known before the box is attached');
+  attach(); await held;
+  const told = await creator.inbox();
+  assert.deepEqual([told.connected, told.unknown, told.early !== undefined], [false, undefined, true], 'attached, its socket not signed in yet');
+  answered(Date.now() - AGENT_NOW_MS);
+  assert.equal((await creator.inbox()).unknown, true, 'an old word is not shown: it is unknown again');
+  answered(Date.now());
+  sock.onText!(JSON.stringify({ agent: { grant: CREATOR, connected: true } }));
+  const box = await creator.inbox();
+  assert.deepEqual([box.connected, box.unknown, box.early], [true, undefined, undefined], 'the box\'s word stands, not the exchange\'s');
 });
 
 test('#5006 row 13: Lightning is a storm for an hour and one strike where the camera looks, as the agent\'s weather and strike set them', async () => {

@@ -84,12 +84,14 @@
           "expect": {
             "verdict": "yes",
             "changes": [
+              { "change": "set", "node": "d1", "field": "playing", "n": 28, "to": 0 },
               { "change": "unlink", "node": "d1", "link": "dj", "n": 1, "end": "b1" },
               { "change": "reparent", "node": "b1", "to": { "node": "room" } }
             ],
             "events": [
-              { "event": "eden:stopped_playing", "node": "d1", "changes": [0] },
-              { "event": "eden:left_the_deck", "node": "d1", "changes": [1] }
+              { "event": "eden:music_off", "node": "d1", "changes": [0] },
+              { "event": "eden:stopped_playing", "node": "d1", "changes": [1] },
+              { "event": "eden:left_the_deck", "node": "d1", "changes": [2] }
             ]
           }
         }

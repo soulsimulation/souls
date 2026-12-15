@@ -11,7 +11,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use gatewayd::creator::{self, Exchange};
 use gatewayd::receipts::Receipts;
-use gatewayd::token::{Grant, Tokens};
+use gatewayd::token::{Grant, Token, Tokens};
 use gatewayd::{Gateway, Log, resume, socket};
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode};
@@ -107,6 +107,11 @@ async fn next(ws: &mut Ws) -> Value {
 
 /// Signs in with `token` over the socket, as a browser does (by message after the first frame): the outcome's name.
 async fn sign_in(url: &str, token: &str) -> String {
+    signed_in(url, token).await.1
+}
+
+/// [`sign_in`], with the socket, kept open while held.
+async fn signed_in(url: &str, token: &str) -> (Ws, String) {
     let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
     let hello = Hello {
         protocol: PROTOCOL,
@@ -126,7 +131,7 @@ async fn sign_in(url: &str, token: &str) -> String {
         panic!("an outcome")
     };
     match o.get(&4) {
-        Some(Value::Text(n)) => n.as_str().to_owned(),
+        Some(Value::Text(n)) => (ws, n.as_str().to_owned()),
         other => panic!("an outcome's name, not {other:?}"),
     }
 }
@@ -164,7 +169,49 @@ async fn w5_a4_only_the_worlds_creator_gets_a_token_and_its_socket_signs_in() {
         assert_eq!(stored.len(), 1);
         assert_eq!(stored[0].0, grant);
     }
-    assert_eq!(sign_in(&url, &token).await, resume::STARTED);
+    // #8060, #8335: the answer says whether the creator's agent is connected, as its box's socket is told. The page's
+    // own sockets, signed in with the exchange's tokens, are not the agent; one with the pairing's token is.
+    let said = |c: bool| {
+        format!(
+            ",{}",
+            gatewayd::mailbox::agent(grant, c, false).trim_start_matches('{')
+        )
+    };
+    let mut exchanged = vec![token.clone()];
+    let mut told = async |c: bool, when: &str| {
+        let (_, body) = exchange(&base, Some("test:maker")).await;
+        assert!(body.ends_with(&said(c)), "{when}");
+        exchanged.push(body.split('"').nth(3).unwrap().to_owned());
+        exchanged.last().unwrap().clone()
+    };
+    assert!(body.ends_with(&said(false)), "no socket yet");
+    let (_page, outcome) = signed_in(&url, &token).await;
+    assert_eq!(outcome, resume::STARTED);
+    let second = told(false, "the page's own socket is not the agent").await;
+    let (_tab, outcome) = signed_in(&url, &second).await;
+    assert_eq!(outcome, resume::STARTED);
+    told(false, "nor is a second tab's").await;
+    let paired = Token::issue(grant).unwrap();
+    gw.tokens.write().unwrap().add(grant, paired.hash());
+    let (agent, outcome) = signed_in(&url, paired.reveal()).await;
+    assert_eq!(outcome, resume::STARTED);
+    told(true, "the agent is connected beside them").await;
+    drop(agent);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while gw.connected(grant) != Some(false) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the agent's going is seen");
+    told(false, "the agent left, the pages stay").await;
+    {
+        let mut tokens = gw.tokens.write().unwrap();
+        tokens.revoke(&paired.hash());
+        for t in &exchanged[1..] {
+            tokens.revoke(&Token::parse(t).unwrap().hash());
+        }
+    }
 
     // Another signed-in account, a session the directory refuses, and none: refused by name, nothing stored.
     for (session, want, name) in [

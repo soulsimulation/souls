@@ -1,0 +1,162 @@
+{
+ "format": "souls-entry/1",
+ "kind": "test:music_box",
+ "owner": "thing",
+ "about": "A music box on a turntable, for #8184's edges: a spring only its owner sees, two timers due at once, and a ride whose start sets a word its trip's end does not set back.",
+ "state": {
+  "lid": {
+   "n": 28,
+   "type": "enum",
+   "values": [
+    "shut",
+    "ajar",
+    "open"
+   ],
+   "default": "shut",
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "spring": {
+   "n": 29,
+   "type": "int",
+   "default": 0,
+   "min": 0,
+   "max": 9,
+   "audience": {
+    "rule": "owner"
+   }
+  },
+  "turning": {
+   "n": 30,
+   "type": "bool",
+   "default": false,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "tune": {
+   "n": 31,
+   "type": "enum",
+   "values": [
+    "none",
+    "waltz"
+   ],
+   "default": "none",
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "forms": {
+  "set_off": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [
+    {
+     "need": "state",
+     "field": "turning",
+     "is": false
+    }
+   ],
+   "steps": [],
+   "effects": [
+    {
+     "change": "set",
+     "field": "turning",
+     "to": true,
+     "event": "turning_set"
+    },
+    {
+     "change": "set",
+     "field": "tune",
+     "to": "waltz",
+     "event": "tune_set"
+    }
+   ]
+  },
+  "hum": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [
+    {
+     "need": "state",
+     "field": "tune",
+     "is": "none"
+    }
+   ],
+   "steps": [],
+   "effects": []
+  },
+  "dust": {
+   "who": "anyone",
+   "starts": "act",
+   "needs": [
+    {
+     "need": "state",
+     "field": "lid",
+     "is": "open"
+    }
+   ],
+   "steps": [],
+   "effects": []
+  },
+  "a_open": {
+   "who": "world",
+   "starts": "timer",
+   "needs": [
+    {
+     "need": "state",
+     "field": "lid",
+     "is": "ajar"
+    }
+   ],
+   "steps": [],
+   "effects": [
+    {
+     "change": "set",
+     "field": "lid",
+     "to": "open",
+     "event": "lid_set"
+    }
+   ]
+  },
+  "b_unlatch": {
+   "who": "world",
+   "starts": "timer",
+   "needs": [],
+   "steps": [],
+   "effects": [
+    {
+     "change": "set",
+     "field": "lid",
+     "to": "ajar",
+     "event": "lid_set"
+    }
+   ]
+  },
+  "c_spring": {
+   "who": "world",
+   "starts": "timer",
+   "needs": [
+    {
+     "need": "state",
+     "field": "spring",
+     "at_least": 1
+    }
+   ],
+   "steps": [],
+   "effects": [
+    {
+     "change": "set",
+     "field": "lid",
+     "to": "open",
+     "event": "lid_set"
+    }
+   ]
+  }
+ },
+ "ride": {
+  "start": "set_off"
+ }
+}

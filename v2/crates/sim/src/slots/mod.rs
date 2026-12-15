@@ -1191,6 +1191,45 @@ impl Slots {
         out
     }
 
+    /// When the trip of ride `thing` under way next ends (#8184), world µs, as [`Slots::trip_ended`] will find it: when
+    /// its seats next all stand at a stop after being away. A seat that comes to its stop first may leave it again
+    /// before another arrives, so the time moves on to the last arrival until every seat stands then. `None` for a thing
+    /// with no trip to end, no seats that move (a ride that moves itself, a balloon's loop, is not read here), or seats
+    /// not seen to stand together.
+    pub fn trip_ends_at(&self, thing: Id, now: Micros) -> Option<Micros> {
+        /// Up to how many arrivals it looks past.
+        const ARRIVALS_MOST: usize = 64;
+        let (_, was) = self.trips.get(&thing)?;
+        let runs: Vec<&Run> = self
+            .runs
+            .range((thing, 0)..=(thing, u64::MAX))
+            .map(|(_, r)| r)
+            .collect();
+        let stopped = |r: &Run, t: Micros| matches!(r.table.stopped(t), Ok(Some(_)));
+        let mut at = now;
+        if runs.iter().all(|r| stopped(r, now)) {
+            if *was && !runs.is_empty() {
+                return Some(now);
+            }
+            // Standing, with no trip under way: the next one sets off as the first seat leaves.
+            at = runs
+                .iter()
+                .filter_map(|r| Some(r.table.next(now, None, 1).first()?.leaves))
+                .min()?;
+        }
+        for _ in 0..ARRIVALS_MOST {
+            let mut last = at;
+            for r in runs.iter().filter(|r| !stopped(r, at)) {
+                last = last.max(r.table.next(at, None, 1).first()?.arrives);
+            }
+            if last == at {
+                return Some(at);
+            }
+            at = last;
+        }
+        None
+    }
+
     /// Whether the seat of `thing` in `slot` moves with its cabin (N14).
     pub fn runs(&self, thing: Id, slot: u64) -> bool {
         self.runs.contains_key(&(thing, slot))

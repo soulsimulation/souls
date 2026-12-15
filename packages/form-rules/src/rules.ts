@@ -124,7 +124,7 @@ export type Entry = {
   kind: string;
   state?: Record<string, { n: number; default: unknown; audience: Audience; type?: string; unit?: string; min?: number; max?: number }>;
   /** `most_per` with `per: "parent"`: how many things of this kind under one parent one end may be linked to. */
-  links?: Record<string, { n: number; most: number; most_per?: number; per?: string; audience: Audience }>;
+  links?: Record<string, { n: number; from?: string; most: number; most_per?: number; per?: string; audience: Audience }>;
   points?: Record<string, { at_mm: number[] }>;
   slots?: Record<string, { admits: string; most: number; at_mm?: number[]; stand?: string; posture?: string }>;
   forms?: Record<string, Form>;
@@ -133,6 +133,8 @@ export type Entry = {
   motion?: { how?: string };
   /** A vehicle (SA-F14): `drive` names the body slot whose rider steers it. */
   vehicle?: { drive?: string; steer?: string };
+  /** A ride (N14): `start` names the form that sets it going; its trip's end sets back what that form set. */
+  ride?: { start?: string };
 };
 export type Node = {
   kind?: string;
@@ -149,6 +151,8 @@ export type Node = {
   loose?: string[];
   /** Pending timers this node owns (Engine v2 T6 rule 15): each named by the form it starts. */
   timers?: { id: string; form: string; due_us?: number }[];
+  /** When its trip under way next ends, world µs, supplied by the engine for a ride under way (N14, #8184). */
+  trip_ends_us?: number;
 };
 /** A field's audience: a rule object of the entry format (SA-F8), or a bare string left in old data. */
 export type Audience = string | { rule: 'everyone' | 'owner' | 'creator' } | { rule: 'linked'; link: string };
@@ -190,6 +194,127 @@ const flag = (def: { type?: string }, v: unknown): unknown => (def.type === 'boo
 /** Who may see a state field: the container's audience when the kind is closed and names it, else the field's own. */
 const audienceOf = (entry: Entry | undefined, field: string, def = entry?.state?.[field]): Audience =>
   entry?.closed?.fields?.includes(field) ? entry.closed.audience : (def?.audience as Audience);
+
+/** Up to how many of a thing's own changes [`changesOf`] follows. */
+const CHANGES_MOST = 32;
+
+/** What ends what [`changesOf`] can follow: a need, a step or an effect the thing's own fields do not settle. */
+const UNSURE = 'unsure';
+
+/**
+ * When the world itself next changes `field` of node `self` (#8184), from the entry's data alone: its pending timers of
+ * forms the world starts (`who: world`, `starts: timer`), the timers those set in turn, and the end of a ride's trip
+ * under way (`trip_ends_us`), which sets each flag or whole number the ride's `start` form sets back to its default
+ * (sim `courses::rides::trip_ends`). Every field of the thing is carried along, and each form's needs are read at its due
+ * time (a `timed` field by its formula): one that fails then changes nothing and its timer is spent, as in the world.
+ * A need on anything else (a link, another thing, a field not everyone sees), a step, or an effect other than a set or a
+ * timer is not known, and nothing is said past it. Says what changes it (`form`, or `trip_end`), what it sets the field
+ * `to` and in how many whole seconds from `now_us` (`in_s`, rounded up), and `met_in_s` when `meets` first holds along
+ * the way. When it never does but would if every other field were as its forms want, `stops`: the first form whose turn
+ * it was (its needs on this field held) that another field refuses, with that field, what it will be then and what was
+ * wanted. Null when there is none of these.
+ */
+function changesOf(entry: Entry, self: Node, field: string, value: unknown, meets: (v: unknown) => boolean, now_us: unknown): Record<string, unknown> | null {
+  const def = entry.state?.[field];
+  if (!int(now_us) || !def || def.type === 'timed') return null;
+  const forms = entry.forms ?? {};
+  type Due = { at: bigint; form: string | null };
+  const pending: Due[] = [];
+  for (const t of Array.isArray(self.timers) ? self.timers : []) if (t && typeof t.form === 'string' && int(t.due_us)) pending.push({ at: BigInt(t.due_us), form: t.form });
+  const start = entry.ride?.start;
+  const ends = (typeof start === 'string' && has(forms, start) ? forms[start].effects ?? [] : []).flatMap((e) => {
+    const d = e.change === 'set' && typeof e.field === 'string' && has(entry.state, e.field) ? entry.state![e.field] : undefined;
+    return d && (typeof d.default === 'boolean' || whole(d.default)) ? [{ field: e.field as string, to: d.default as unknown }] : [];
+  });
+  if (ends.length && int(self.trip_ends_us)) pending.push({ at: BigInt(self.trip_ends_us), form: null });
+  const stored = (from: Map<string, unknown>, name: string): unknown => (from.has(name) ? from.get(name) : has(self.fields, name) ? self.fields![name] : entry.state![name].default);
+  // Whether need `m` holds at `at`: not known for a need that is not a plain one on a field of this thing everyone sees.
+  const holds = (held: Map<string, unknown>, m: Need, at: bigint): { ok: boolean; field: string; found: unknown } | typeof UNSURE => {
+    if (m.need !== 'state' || has(m, 'of') || has(m, 'link') || typeof m.field !== 'string' || !has(entry.state, m.field)) return UNSURE;
+    if (['is', 'not', 'at_least', 'at_most'].some((k) => m[k as 'is'] !== null && typeof m[k as 'is'] === 'object')) return UNSURE;
+    const d = entry.state![m.field];
+    if (!seesAudience([], audienceOf(entry, m.field, d))) return UNSURE;
+    let v = stored(held, m.field);
+    if (d.type === 'timed') {
+      v = valueAt(d, v, at);
+      if (typeof v === 'object') return UNSURE;
+    }
+    const ok = (!has(m, 'is') || flag(d, v) === flag(d, m.is)) && (!has(m, 'not') || flag(d, v) !== flag(d, m.not)) &&
+      (!has(m, 'at_least') || (int(v) && int(m.at_least) && v >= m.at_least)) && (!has(m, 'at_most') || (int(v) && int(m.at_most) && v <= m.at_most));
+    return { ok, field: m.field, found: v };
+  };
+  // What form `f` leaves the fields and the timers at `at`; null when an effect of it is not known.
+  const after = (held: Map<string, unknown>, queue: Due[], f: Form, at: bigint): { fields: Map<string, unknown>; queue: Due[] } | null => {
+    const fields = new Map(held);
+    let next = [...queue];
+    for (const e of f.effects ?? []) {
+      if (e.change === 'timer' && typeof e.form === 'string' && whole(e.after_us)) {
+        if (e.keep_pending && next.some((q) => q.form === e.form)) continue;
+        next = next.filter((q) => q.form !== e.form);
+        next.push({ at: at + BigInt(e.after_us), form: e.form });
+        continue;
+      }
+      if (e.change !== 'set' || typeof e.field !== 'string' || !has(entry.state, e.field)) return null;
+      const d = entry.state![e.field], v = stored(fields, e.field);
+      if (d.type === 'timed') {
+        const was = valueAt(d, v, at);
+        if (typeof was === 'object' || !whole(e.rate) || (e.to !== undefined && !whole(e.to))) return null;
+        fields.set(e.field, { value: e.to === undefined ? was : e.to, per_s: e.rate, set_us: at });
+      } else if (has(e, 'by')) {
+        const to = whole(v) && whole(e.by) ? v + e.by : null;
+        if (to === null || to < (d.min ?? 0) || (whole(d.max) && to > d.max)) return null;
+        fields.set(e.field, to);
+      } else if (e.to === undefined || (typeof e.to === 'object')) return null;
+      else fields.set(e.field, e.to);
+    }
+    return { fields, queue: next };
+  };
+  const inS = (at: bigint) => {
+    const left = at - BigInt(now_us);
+    return Number(left <= 0n ? 0n : (left + 999_999n) / 1_000_000n);
+  };
+  // Follows the changes; with `kept`, as if every need on another field held.
+  const follow = (kept: boolean): { first?: Record<string, unknown>; met?: number; stops?: Record<string, unknown> } => {
+    let held: Map<string, unknown> = new Map([[field, value]]);
+    let queue = [...pending];
+    let first: Record<string, unknown> | undefined, stops: Record<string, unknown> | undefined;
+    for (let k = 0; k < CHANGES_MOST && queue.length; k++) {
+      // As the world fires them: by due time, those due at once in the order the thing holds them.
+      queue.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+      const due = queue.shift()!;
+      const was = stored(held, field);
+      if (due.form === null) for (const e of ends) held.set(e.field, e.to);
+      else {
+        const f = has(forms, due.form) ? forms[due.form] : undefined;
+        if (!f || f.who !== 'world' || f.starts !== 'timer') break;
+        const needs = (f.needs ?? []).map((m) => ({ m, got: holds(held, m, due.at) }));
+        const unsure = needs.some((n) => n.got === UNSURE);
+        const failed = needs.flatMap(({ m, got }) => (got === UNSURE || got.ok || (kept && got.field !== field) ? [] : [{ m, got }]));
+        if (failed.length) {
+          const { m, got } = failed[0];
+          if (!unsure && failed.every((n) => n.got.field !== field) && (f.effects ?? []).some((e) => e.change === 'set' && e.field === field)) {
+            const wanted: Record<string, unknown> = {};
+            for (const c of ['is', 'not', 'at_least', 'at_most'] as const) if (has(m, c)) wanted[c] = m[c];
+            stops ??= { form: due.form, in_s: inS(due.at), field: got.field, found: got.found, wanted };
+          }
+          continue;
+        }
+        const left = unsure || f.steps?.length ? null : after(held, queue, f, due.at);
+        if (!left) break;
+        ({ fields: held, queue } = left);
+      }
+      const to = stored(held, field);
+      if (flag(def, to) === flag(def, was)) continue;
+      first ??= { ...(due.form === null ? { trip_end: true } : { form: due.form }), to, in_s: inS(due.at) };
+      if (meets(to)) return { first, met: inS(due.at) };
+    }
+    return { first, stops };
+  };
+  const { first, met, stops } = follow(false);
+  if (met !== undefined) return { ...first, met_in_s: met };
+  const named = stops && follow(true).met !== undefined ? { stops } : {};
+  return first || has(named, 'stops') ? { ...first, ...named } : null;
+}
 
 /** Decide whether `input.act` can be done now. Never throws on bad data: it answers `bad_input`. */
 export function decide(input: Input): Verdict {
@@ -304,27 +429,124 @@ export function decide(input: Input): Verdict {
   const role = form.who && typeof form.who === 'object' ? (form.who as { link?: unknown }).link : undefined;
   const losesRole = (f: Form): boolean => typeof role === 'string' && (f.effects ?? []).some((e, k) =>
     e.change === 'unlink' && e.link === role && (e.from === 'actor' || e.from === 'all') && !relinks(f, k, 'actor'));
+  // Who holds this thing's links, as far as the asker can tell (#8294): the types the entry says a Soul or body holds
+  // (`from`; never a thing's, a place's or a kind's), and each one's ends, or `null` when the copy does not state that
+  // type or the asker may not see it. The world states every type, an empty one as an empty list.
+  const soulLinks = sorted(entry.links).filter((type) => entry.links![type].from === 'soul' || entry.links![type].from === 'body');
+  const endsOf = (type: string): unknown[] | null => {
+    const list = self.links && typeof self.links === 'object' && has(self.links, type) ? self.links[type] : undefined;
+    return Array.isArray(list) && sees(entry.links![type].audience) ? list : null;
+  };
+  const other = (end: unknown): boolean => {
+    const souls = actor.links?.soul;
+    return end !== state.actor && !(Array.isArray(souls) && souls.length === 1 && end === souls[0]);
+  };
+  // Whether another Soul is on this thing; and whether none is, for certain (every type stated, and seen).
+  const company = (): boolean => soulLinks.some((type) => endsOf(type)?.some(other) === true);
+  const alone = (): boolean => soulLinks.every((type) => endsOf(type)?.some(other) === false);
+  // Whether `f` would put another Soul off this thing: an unlink not the actor's own that leaves another with no link on
+  // it, or of a type whose ends are not known. Ending two Souls' game or clearing everyone's interest is never
+  // suggested; taking a mark from a Soul that keeps its place may be (the turn, as a round ends). The act itself stays
+  // allowed.
+  const takesFromOthers = (f: Form): boolean => {
+    const ended = soulLinks.filter((type) => (f.effects ?? []).some((e) => e.change === 'unlink' && e.from !== 'actor' && e.link === type));
+    const keeps = (end: unknown) => soulLinks.some((type) => !ended.includes(type) && endsOf(type)?.includes(end) === true);
+    return ended.some((type) => endsOf(type)?.some((end) => other(end) && !keeps(end)) ?? true);
+  };
+  // Whether `f` would undo need `m` of this act (#8294): one on this thing's own fields or links that holds now and
+  // would not after `f`'s effects, taken in order (leave the seat `begin` needs taken). Only what the entry states is
+  // counted: a field set to a plain value, a link made or ended; never a `by`, a transfer or a timed field.
+  const undoesNeed = (f: Form, m: Need): boolean => {
+    const effects = f.effects ?? [];
+    if (m.need === 'state' && !has(m, 'of') && !has(m, 'link')) {
+      const field = resolve(m.field, args) ?? '';
+      const d = has(entry.state, field) ? entry.state![field] : undefined;
+      if (!d || d.type === 'timed' || !sees(audienceOf(entry, field, d))) return false;
+      if ([m.is, m.not].some((v) => isRef(v) && !has(args, v.arg))) return false;
+      const last = effects.filter((e) => e.change === 'set' && e.field === field).pop();
+      if (!last || has(last, 'by') || !has(last, 'to') || (last.to !== null && typeof last.to === 'object')) return false;
+      const holds = (v: unknown): boolean =>
+        (!has(m, 'is') || flag(d, v) === flag(d, valueOf(m.is, args))) &&
+        (!has(m, 'not') || flag(d, v) !== flag(d, valueOf(m.not, args))) &&
+        (!has(m, 'at_least') || (int(v) && v >= (m.at_least as number))) &&
+        (!has(m, 'at_most') || (int(v) && v <= (m.at_most as number)));
+      return holds(has(self.fields, field) ? self.fields![field] : d.default) && !holds(last.to);
+    }
+    if ((m.need === 'linked' || m.need === 'unlinked') && typeof m.link === 'string') {
+      const def = has(entry.links, m.link) ? entry.links![m.link] : undefined;
+      if (!def || !sees(def.audience)) return false;
+      const list = self.links?.[m.link];
+      const ends = Array.isArray(list) ? list : [];
+      const mine = m.end === 'actor';
+      const now = mine ? Number(ends.includes(state.actor)) : ends.length;
+      let left = now;
+      for (const e of effects) {
+        if (e.link !== m.link || (e.change !== 'link' && e.change !== 'unlink')) continue;
+        if (mine && e.from !== 'actor' && e.from !== 'all') continue;
+        if (e.change === 'link') left = mine ? 1 : left + 1;
+        else if (mine || e.from !== 'actor') left = 0;
+        else if (isEnd(m.link) === true && !has(e, 'to')) left = Math.max(0, left - 1);
+      }
+      const want = m.need === 'linked';
+      return now > 0 === want && left > 0 !== want;
+    }
+    return false;
+  };
+  // Whether this act needs somebody on this thing, and everyone it needs is there (both players of a game).
+  const together = (): boolean => {
+    const wanted = (form.needs ?? []).filter((m) => m.need === 'linked');
+    return wanted.length > 0 && wanted.every((m) => {
+      const list = typeof m.link === 'string' && has(entry.links, m.link) ? endsOf(m.link) : null;
+      return list !== null && (m.end === 'actor' ? list.includes(state.actor) : list.length > 0);
+    });
+  };
+  // Whether this act still needs a link that nobody holds (the other player's seat).
+  const wantsMore = (): boolean => (form.needs ?? []).some((m) => m.need === 'linked' && typeof m.link === 'string' &&
+    m.end !== 'actor' && !(Array.isArray(self.links?.[m.link]) && self.links![m.link].length > 0));
+  // How `f` stands as a fix by what it would undo of this act's needs: `clean` (nothing); `last`, named when no other fix
+  // is left (a field, which may be on the way: deal the cards, then take the pile; or the actor's own place, when no
+  // other Soul is on the thing: clear a game whose other player has gone); `never` (a place on a thing another Soul is
+  // on, or anything once this act is already done (`done`), unless the act still needs somebody who is not there). One
+  // that does all this act would (`doesAll`: leave the treble, for stop) is `last`.
+  const standing = (f: Form, done: boolean): 'clean' | 'last' | 'never' => {
+    const undone = (form.needs ?? []).filter((m) => undoesNeed(f, m));
+    if (!undone.length) return 'clean';
+    if (doesAll(f)) return 'last';
+    const links = undone.filter((m) => m.need !== 'state');
+    if (!links.length) return done ? 'never' : 'last';
+    return links.every((m) => m.need === 'linked') && alone() && (!done || wantsMore()) ? 'last' : 'never';
+  };
+  // Whether `f` does all that this act would do, whatever its events are called: after it this act is not needed.
+  const doesAll = (f: Form): boolean => (form.effects ?? []).length > 0 && (form.effects ?? []).every((a) => (f.effects ?? []).some((b) =>
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => k === 'event' ||
+      JSON.stringify((a as Record<string, unknown>)[k]) === JSON.stringify((b as Record<string, unknown>)[k]))));
   // A fix taken only from data: a form of this kind that the actor may start as an act (`startBy`), whose own needs
   // here hold (`fixReady`) and that has an effect that meets the need. A holder's form refused for want of holding names
   // its own fix (take). A form that takes the actor off the link this act's `who` names is none, unless this act does so
-  // too (stop the piano, then leave the duet). A form that needs no argument (one the world does not choose by a
-  // `select`) comes first, then name order; a fix that needs arguments names them in `takes` (#5980: switch_off, not
-  // show, which needs words).
+  // too (stop the piano, then leave the duet). Nor is one that takes another Soul off the thing (`takesFromOthers`). A
+  // form that undoes another need of this act comes after every other fix, or is none (`standing`). A form that needs no argument
+  // (one the world does not choose by a `select`) comes first, then name order; a fix that needs arguments names them in
+  // `takes` (#5980: switch_off, not show, which needs words).
   const formFix = (meets: (e: Effect, f: Form, k: number) => boolean, anyone = false): Fix | null => {
     let first: Fix | null = null;
+    let instead: Fix | null = null;
     for (const name of sorted(entry.forms)) {
       const f = entry.forms![name];
       if (name === act.form || f.starts !== 'act' || !fixReady(f) || !(f.effects ?? []).some((e, k) => meets(e, f, k))) continue;
-      if (losesRole(f) && !losesRole(form)) continue;
+      if ((losesRole(f) && !losesRole(form)) || takesFromOthers(f)) continue;
+      const stands = standing(f, anyone);
+      if (stands === 'never') continue;
       const via = startBy(name, f, anyone);
       if (via === null) continue;
       const g = entry.forms![via];
       const takes = g.takes && typeof g.takes === 'object' && !Array.isArray(g.takes) ? g.takes : {};
       const needed = sorted(takes).filter((k) => !has(takes[k], 'select'));
-      if (!needed.length) return { form: via };
-      first ??= { form: via, takes: needed };
+      const fix: Fix = needed.length ? { form: via, takes: needed } : { form: via };
+      if (stands === 'last') instead ??= fix;
+      else if (!needed.length) return fix;
+      else first ??= fix;
     }
-    return first;
+    return first ?? instead;
   };
   // An unlink that takes the actor off link `type` leaves `count - 1` ends, so it meets a need for `left` or fewer
   // only when the actor is an end and the link moves to nobody else (`to`); an unlink from all leaves none; one that a
@@ -416,8 +638,17 @@ export function decide(input: Input): Verdict {
         const now = has(self.fields, e.field) ? self.fields![e.field] : d.default;
         return flag(d, now) === flag(d, e.to);
       });
-      const fix = formFix(setMeets(false), already) ?? formFix(setMeets(true), already);
-      return { ok: false, no: { verdict: 'no', reason: 'field_differs', need: i, detail: { field, found: value, wanted, ...(already && fix === null ? { already } : {}) }, fix, read } };
+      // What this act sets the field to, it already is, everyone the act needs is there and another Soul is on the thing:
+      // they are in the middle of it (a game begun by the other player), so no act is named that ends it (resign, leave);
+      // it is already so (#8294). Only an act that does nothing but set fields: one that would still take somebody off
+      // is not done.
+      const underWay = !already && form.starts === 'act' && !sorted(form.takes).length && def.type !== 'timed' && company() && effects.every((e) => e.change === 'set') &&
+        effects.some((e) => e.change === 'set' && e.field === field && !has(e, 'by') && has(e, 'to') && scalar(e.to) && flag(def, value) === flag(def, e.to)) &&
+        together();
+      const fix = underWay ? null : formFix(setMeets(false), already) ?? formFix(setMeets(true), already);
+      // When the world itself next changes the field, and when that meets the need (#8184): waiting is a way out.
+      const changes = changesOf(entry, self, field, value, meets, state.now_us);
+      return { ok: false, no: { verdict: 'no', reason: 'field_differs', need: i, detail: { field, found: value, wanted, ...((already || (underWay && !othersTurn)) && fix === null ? { already: true } : {}), ...(changes ? { changes } : {}) }, fix, read } };
     },
 
     slot_free(n, i) {

@@ -570,3 +570,186 @@ fn queued_generic_lift_departure_cannot_commit_or_reinstall_grips() {
 fn queued_generic_lift_without_departure_commits_prepared_map() {
     queued_lift(false);
 }
+
+/// The single map checker has prepared a put. Cancel it and let a second put by
+/// the same Soul on the same crew reach its commit before releasing the first.
+#[test]
+fn a_cancelled_puts_prepared_map_cannot_seat_or_displace_the_next_put() {
+    use crate::assembly::Step;
+    use replica::effects::TransferRec;
+    use sim::activity::carry::grips;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::channel;
+    use std::time::Instant;
+
+    // The pending lift fixture's plank, with a joining role as in closed_held_admission.
+    // Only the catalog needs a post and plan. Both puts are to points on the ground.
+    let plank_kind = parse(r#"{
+      "format":"souls-entry/1","kind":"test:plank","owner":"thing",
+      "state":{"hold_crew":{"n":28,"type":"int","unit":"count","default":2,"audience":{"rule":"everyone"}}},
+      "links":{"joint":{"n":1,"from":"test:post","most":1,"most_per":1,"audience":{"rule":"everyone"}}},
+      "points":{"end":{"role":"joint","connector":"end","mates":"seat","at_mm":[1000,25,0]},
+        "end_a":{"role":"grip","at_mm":[-1000,25,0]},"end_b":{"role":"grip","at_mm":[1000,25,0]}},
+      "geometry":{"bounds_mm":[2000,50,300]},"motion":{"how":"two_hands"}
+    }"#).unwrap();
+    let post = parse(r#"{
+      "format":"souls-entry/1","kind":"test:post","owner":"thing",
+      "state":{"hold_crew":{"n":28,"type":"int","unit":"count","default":2,"audience":{"rule":"everyone"}}},
+      "points":{"seat":{"role":"joint","connector":"seat","mates":"end","at_mm":[0,25,0]}},
+      "geometry":{"bounds_mm":[2000,600,1000]},"children":{"crew":{"kind":"test:carry","most":2}}
+    }"#).unwrap();
+    let bay = parse(
+        r#"{"format":"souls-entry/1","kind":"test:bay","owner":"thing","slots":{
+      "post":{"n":1,"admits":"thing","kinds":["test:post"],"most":1,"at_mm":[0,0,0]},
+      "plank":{"n":2,"admits":"thing","kinds":["test:plank"],"most":1,"at_mm":[0,0,0]}}}"#,
+    )
+    .unwrap();
+    let rules = Rules {
+        kinds: Json::Obj(vec![
+            (PLANK.into(), plank_kind),
+            ("test:post".into(), post),
+            ("test:bay".into(), bay),
+        ])
+        .into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    let store = Mem::with(Vec::new());
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(|_: &crate::bodies::Placed| bodies()));
+    cfg.engine = Some((
+        tree_rules(),
+        vec![activity(CARRY, ["test:front", "test:back"])],
+    ));
+    let (prepared, ready) = channel();
+    let (release, resume) = channel();
+    let first = AtomicBool::new(true);
+    cfg.test_part_checked(move |r, maps| {
+        if r.step == Step::ExplicitPut && maps {
+            prepared.send((r.activity, r.by.unwrap())).unwrap();
+            if first.swap(false, Ordering::Relaxed) {
+                resume
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("release old callback");
+            }
+        }
+    });
+    let live = answers::start(world(), rules, store.clone(), cfg).unwrap();
+    let door = live.door();
+    let send = |bytes| {
+        let (reply, rx) = channel();
+        assert!(door.arrive(bytes, reply));
+        rx
+    };
+    let g = ground();
+    let run = |who, seq, verb: &str, to, args| {
+        terminal(&send(intent_bytes(who, seq, verb, Some(to), args))).unwrap()
+    };
+    let role = |n: &str| p(&[(1, Value::Text(name(n)))]);
+    run(w1(), 1, "activity:propose", g, role(&fullname(CARRY)));
+    let copy = replay(&store);
+    let t = copy.tree();
+    let crew = t
+        .children(t.handle(g).unwrap())
+        .unwrap()
+        .iter()
+        .filter_map(|h| t.node(*h))
+        .find(|n| n.kind().as_str() == fullname(CARRY))
+        .unwrap()
+        .id();
+    run(w1(), 2, "activity:join", crew, role("test:front"));
+    run(w2(), 1, "activity:join", crew, role("test:back"));
+    run(w1(), 3, "activity:start", crew, BTreeMap::new());
+    run(w1(), 4, "part:take", crew, p(&[(1, plank().to_value())]));
+    let put = |seq, at| {
+        intent_bytes(
+            w1(),
+            seq,
+            "part:put",
+            Some(crew),
+            p(&[(1, g.to_value()), (3, point(at)[&1].clone())]),
+        )
+    };
+    let target = |dz| Vec3::new(at2().x + 1_350_000, 0, at2().z + dz);
+    let original = put(5, target(150_000));
+    let old = send(original.clone());
+    let (activity, (old_id, actor)) =
+        ready
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|err| {
+                panic!(
+                    "original map {err:?}, response {:?}",
+                    old.try_iter().map(|f| decode(&f)).collect::<Vec<_>>()
+                )
+            });
+    assert_eq!((activity, actor), (crew, w1()));
+    let mut cancel = Intent::read(&original).unwrap();
+    cancel.sequence = 6;
+    cancel.verb = name("souls:cancel");
+    cancel.replaces = Some(5);
+    cancel.target = None;
+    cancel.parameters.clear();
+    terminal(&send(encode(&cancel.to_value()).unwrap())).expect("cancel acknowledged");
+    assert_eq!(terminal(&old).unwrap_err(), answers::STOPPED);
+
+    // Wait for physical evidence in the durable log. No new job can yet be checked.
+    let wait = |predicate: &dyn Fn(Vec3, &str) -> bool| {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let r = replay(&store);
+            assert_eq!(crate::assembly::in_slot(r.tree(), crew, 1), Some(plank()));
+            let t = r.tree();
+            let pose = t.node(t.handle(crew).unwrap()).unwrap().place().unwrap();
+            let holds = crate::engine::holds_on(t, crew).unwrap();
+            if predicate(pose.position, &holds.phase) {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "expected physical state while first callback held"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait(&|at, phase| phase == grips::CARRY && at.y > 0 && at.z == at2().z);
+    let next = target(-150_000);
+    let replacement = send(put(7, next));
+    // The crew stays at the exact last sample while the new check queues behind the old.
+    wait(&|at, _| at == next);
+    release.send(()).unwrap();
+    let entries = terminal(&replacement).expect("the replacement alone seats");
+    live.stop();
+    let (activity, (new_id, actor)) = ready.try_recv().expect("replacement map prepared");
+    assert_eq!((activity, actor), (crew, w1()));
+    assert_ne!(old_id, new_id);
+    assert!(
+        ready
+            .try_iter()
+            .all(|event| event == (crew, (new_id, w1())))
+    );
+    let mut leaves = vec![];
+    let mut fitted = vec![];
+    for record in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&record) {
+            continue;
+        }
+        for e in Part::read(&record).unwrap().effects {
+            if let Body::Transfer(TransferRec::Leave { node, pose, .. }) = &e.body
+                && *node == plank()
+                && pose.frame.node == g
+            {
+                assert!(entries.contains(&e.envelope.sequence));
+                leaves.push((e.envelope.cause, pose.position));
+            }
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == "souls:carry-track"
+                    && ev.fields.get(&2) == Some(&plank().to_value())
+                    && ev.fields.get(&3) == Some(&Value::Text(name("souls:fitted")))
+                {
+                    fitted.push(e.envelope.cause);
+                }
+            }
+        }
+    }
+    assert_eq!(leaves, [(Cause::Intent(new_id), next)]);
+    assert_eq!(fitted, [Cause::Intent(new_id)]);
+}

@@ -560,6 +560,15 @@ impl Tree {
         &self.timers
     }
 
+    /// The timers pending on `node`, in timer order (#8184).
+    pub fn timers_on(&self, node: Id) -> impl Iterator<Item = (Id, &TimerState)> {
+        self.timers_of
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .filter_map(|t| self.timers.get(t).map(|s| (*t, s)))
+    }
+
     /// souls#7956: drops every pending timer whose node this zone no longer holds (neither here nor in flight), and
     /// says which, `(timer, node)` in timer order. A world calls it once as it starts, for the timers a checkpoint
     /// written before the fix held on nodes since gone; then the audit finds none. Not an effect: no entry can clear

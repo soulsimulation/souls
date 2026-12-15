@@ -990,3 +990,6 @@ fn a_second_raise_releases_a_spare_for_the_next_placement() {
 fn a_third_member_still_needs_a_fourth_after_the_raise() {
     transition("spare3", true);
 }
+
+#[path = "explicit_put.rs"]
+mod explicit_put;

@@ -14,9 +14,10 @@
 //! holder and nothing moves a body but its own exit form.
 //!
 //! A start the forms refuse is told at the body's node by name ([`NOT_RELEASED`]: `{1: the thing, 2: the refusal's
-//! name, 3: its words, 4: [role], 5: the timed thing}`), once for each name, and asked again no sooner than
-//! [`AGAIN`]. Once nobody holds a role there, or [`GRACE`] after the world first acted (a member whose exit was
-//! refused, or ran without letting go, keeps its place), the world writes the end it acted on to the timed thing
+//! name, 3: its words, 4: [role], 5: the timed thing}`), and asked again no sooner than [`AGAIN`]: told once for each
+//! name, when it is refused so a second time running (one refused once and then let through is told nothing, #8306).
+//! Once nobody holds a role there, or [`GRACE`] after the world first acted (a member whose exit was refused, or ran
+//! without letting go, keeps its place), the world writes the end it acted on to the timed thing
 //! ([`F_ENDED`], event [`ENDED`]), telling each member still holding a role there ([`NOT_RELEASED`], its last
 //! refusal or [`STILL_HELD`]); a role taken there later is not ended again for the same time.
 //!
@@ -44,7 +45,7 @@ pub use replica::schedule::F_ENDED;
 /// Why a member was told its activity ended, and the event the timed thing's own end is written with.
 pub const ENDED: &str = "souls:entry-ended";
 /// The world's word, at a member's node, that it was not let out by its exit: field 2 says why.
-pub const NOT_RELEASED: &str = "souls:not-released";
+pub use replica::activity::NOT_RELEASED;
 /// Why, at the end's write: the member still holds its role, its exit having run without letting it go.
 pub const STILL_HELD: &str = "souls:still-held";
 /// Field 3 of an end written without acting: it was over before the world first read it.
@@ -547,8 +548,9 @@ pub struct Kept {
     pub told: BTreeSet<(Id, Id)>,
     /// The exit started for each holder, by the timed thing and the role link: its intent and when.
     pub started: BTreeMap<(Id, Id), (Id, Micros)>,
-    /// The last refusal of each holder's exit, by the timed thing and the role link: its name and words.
-    pub refused: BTreeMap<(Id, Id), (String, String)>,
+    /// The last refusal of each holder's exit, by the timed thing and the role link: its name and words, and whether
+    /// the holder was told of it.
+    pub refused: BTreeMap<(Id, Id), (String, String, bool)>,
 }
 
 impl Kept {
@@ -557,6 +559,16 @@ impl Kept {
     pub fn redefined(&mut self, ends: &mut Ends, more: &Json) {
         ends.extend(more);
         self.index = None;
+    }
+
+    /// Keeps a refused start of the exit `key`: its name and words. Whether its holder is told now: at the second
+    /// refusal of that name running, once (#8306: the first is asked again [`AGAIN`] later, and may go through).
+    pub fn refuse(&mut self, key: (Id, Id), why: &str, words: &str) -> bool {
+        let was = self.refused.get(&key).filter(|was| was.0 == why);
+        let (again, told) = (was.is_some(), was.is_some_and(|was| was.2));
+        self.refused
+            .insert(key, (why.to_owned(), words.to_owned(), again));
+        again && !told
     }
 
     /// Forgets all kept of `timed` but the holders in `held`: all of it once `held` is empty.
