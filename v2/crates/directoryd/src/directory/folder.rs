@@ -123,7 +123,12 @@ impl Store for Folder {
             }
         }
         let path = self.root.join(key);
-        let tmp = path.with_extension("new");
+        // `.new` after the whole name: keys that differ only past a dot (`a/b`, `a/b.x`) never share one.
+        let tmp = {
+            let mut name = path.clone().into_os_string();
+            name.push(".new");
+            PathBuf::from(name)
+        };
         let wrote = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)

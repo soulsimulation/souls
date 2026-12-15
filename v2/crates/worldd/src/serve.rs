@@ -2517,13 +2517,17 @@ struct PendingState {
     before: Option<std::collections::BTreeSet<String>>,
     /// Whether this start's copy has run: from then on the file is a complete list.
     restored: bool,
-    /// The keys whose copy is not placed in this run: their store write or copy failed, or the copy waits for its
-    /// thread ([`Copier`]).
+    /// The keys whose copy is not placed in this run: from the line written before the store write until the newest
+    /// copy is placed, and kept when the store write or copy failed.
     failed: std::collections::BTreeSet<String>,
     /// Bytes appended since the file was last written whole.
     appended: u64,
     /// An append or a whole write failed: the file is not a complete list until it is next written whole.
     lost: bool,
+    /// #8031: each pending key's newest write, numbered from `writes`; a copy takes its key off the list only when it
+    /// is that write's (a copy of older bytes placed while newer ones are being stored leaves it on).
+    newest: std::collections::BTreeMap<String, u64>,
+    writes: u64,
 }
 impl Pending {
     fn open(path: PathBuf) -> Pending {
@@ -2563,6 +2567,8 @@ impl Pending {
                 failed: std::collections::BTreeSet::new(),
                 appended: 0,
                 lost: false,
+                newest: std::collections::BTreeMap::new(),
+                writes: 0,
             }),
         }
     }
@@ -2584,7 +2590,7 @@ impl Pending {
     }
     /// Before the store write of public `key`: its line appended and synced, so no power cut leaves the store holding
     /// bytes the list does not name.
-    fn begin(&self, key: &str) {
+    fn begin(&self, key: &str) -> u64 {
         let mut s = self.lock();
         #[cfg(debug_assertions)]
         {
@@ -2595,6 +2601,12 @@ impl Pending {
                 "one archiver thread writes history.pending"
             );
         }
+        // Pending in memory too until its newest copy is placed (#8031): a whole write of the file by another key's
+        // `placed`, on the copier's thread, keeps this key's line while its store write and copy are under way.
+        s.failed.insert(key.to_owned());
+        s.writes += 1;
+        let write = s.writes;
+        s.newest.insert(key.to_owned(), write);
         let line = format!("{key}\n");
         let appended = std::fs::OpenOptions::new()
             .create(true)
@@ -2607,21 +2619,26 @@ impl Pending {
         match appended {
             Ok(()) => s.appended += line.len() as u64,
             // Kept in memory and the file written whole with it, before its store write.
-            Err(_) => {
-                s.failed.insert(key.to_owned());
-                self.rewrite(&mut s);
-            }
+            Err(_) => self.rewrite(&mut s),
         }
+        write
+    }
+    /// The number of `key`'s newest write in this run ([`Pending::begin`]), 0 if none is pending.
+    fn newest(&self, key: &str) -> u64 {
+        self.lock().newest.get(key).copied().unwrap_or(0)
     }
     /// `key`'s store write or copy failed: it stays pending.
     fn failed(&self, key: &str) {
         self.lock().failed.insert(key.to_owned());
     }
-    /// `key`'s copy is placed. Every other key between its store write and its copy is in `failed` (a copy waiting for
-    /// its thread is), so the file may be written whole here.
-    fn placed(&self, key: &str) {
+    /// `key`'s copy of its write `write` is placed: off the list unless a newer write of it has begun. Every other key
+    /// between its line and its copy is in `failed`, so the file may be written whole here.
+    fn placed(&self, key: &str, write: u64) {
         let mut s = self.lock();
-        s.failed.remove(key);
+        if s.newest.get(key).copied().unwrap_or(0) == write {
+            s.failed.remove(key);
+            s.newest.remove(key);
+        }
         if s.lost || s.appended > PENDING_MOST {
             self.rewrite(&mut s);
         }
@@ -2705,7 +2722,7 @@ impl Again {
                 w = c.ready.wait(w).unwrap_or_else(|e| e.into_inner());
                 continue;
             };
-            let Some(bytes) = w.bytes.remove(&key) else {
+            let Some((write, bytes)) = w.bytes.remove(&key) else {
                 continue;
             };
             w.held -= bytes.len() as u64;
@@ -2713,10 +2730,7 @@ impl Again {
             drop(w);
             let placed = self.place(&key, &bytes);
             w = c.lock();
-            // Bytes of `key` handed meanwhile keep it pending until they are placed too.
-            if !w.bytes.contains_key(&key) || placed.is_err() {
-                self.settled(&key, placed);
-            }
+            self.settled(&key, write, placed);
         }
     }
     /// The public copy of `key`: its bytes checked ([`Again::check`]), then placed ([`Again::place`]), either refusal
@@ -2866,7 +2880,7 @@ impl Again {
                 name: "history-export",
                 detail: "public object disappeared".into(),
             })?;
-            self.mirrored(&key, &object.bytes)?;
+            self.mirrored(&key, &object.bytes, self.pending.newest(&key))?;
         }
         self.pending.restored();
         Ok(())
@@ -2874,7 +2888,7 @@ impl Again {
     /// [`Again::mirror`], whose placing ends nothing: the store holds the key, a public copy that cannot be placed is
     /// skipped, counted in `health.json` (`history_export`) and logged once per key. A local failure never stops the
     /// world. Bytes that fail their check are refused as before: a corrupt archive stops at the start.
-    fn mirrored(&self, key: &str, bytes: &[u8]) -> Result<(), Refusal> {
+    fn mirrored(&self, key: &str, bytes: &[u8], write: u64) -> Result<(), Refusal> {
         if !history_public_key(key) {
             return Ok(());
         }
@@ -2883,17 +2897,17 @@ impl Again {
             return Err(e);
         }
         if let Some(c) = &self.copier {
-            c.hand(key, bytes, &self.pending);
+            c.hand(key, write, bytes, &self.pending);
             return Ok(());
         }
         let placed = self.place(key, bytes);
-        self.settled(key, placed);
+        self.settled(key, write, placed);
         Ok(())
     }
     /// `key`'s copy placed, or skipped: it stays pending, counted in `health.json` and logged once.
-    fn settled(&self, key: &str, placed: Result<(), Refusal>) {
+    fn settled(&self, key: &str, write: u64, placed: Result<(), Refusal>) {
         if placed.is_ok() {
-            self.pending.placed(key);
+            self.pending.placed(key, write);
         } else {
             self.pending.failed(key);
         }
@@ -2919,21 +2933,21 @@ struct Copier {
 #[derive(Default)]
 struct Copies {
     order: std::collections::VecDeque<String>,
-    bytes: std::collections::BTreeMap<String, Vec<u8>>,
+    bytes: std::collections::BTreeMap<String, (u64, Vec<u8>)>,
     held: u64,
 }
 impl Copier {
     fn lock(&self) -> std::sync::MutexGuard<'_, Copies> {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
-    /// `key`'s copy of `bytes` handed to the thread: pending until placed, under the copier's lock, so the thread's
-    /// `placed` of older bytes never takes a key off the list while newer bytes wait.
-    fn hand(&self, key: &str, bytes: &[u8], pending: &Pending) {
+    /// `key`'s copy of `bytes`, its write `write` ([`Pending::begin`]), handed to the thread; the key stays pending
+    /// until the copy of its newest write is placed ([`Pending::placed`]).
+    fn hand(&self, key: &str, write: u64, bytes: &[u8], pending: &Pending) {
         let mut w = self.lock();
         pending.failed(key);
         w.held += bytes.len() as u64;
-        match w.bytes.insert(key.to_owned(), bytes.to_vec()) {
-            Some(old) => w.held -= old.len() as u64,
+        match w.bytes.insert(key.to_owned(), (write, bytes.to_vec())) {
+            Some((_, old)) => w.held -= old.len() as u64,
             None => w.order.push_back(key.to_owned()),
         }
         measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
@@ -3013,9 +3027,11 @@ impl Store for Again {
     }
     fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
         // Listed as pending before the store holds it, until its copy is placed (#5485).
-        if history_public_key(key) {
-            self.pending.begin(key);
-        }
+        let write = if history_public_key(key) {
+            self.pending.begin(key)
+        } else {
+            0
+        };
         // A try the store did not answer may have been done: a later try refused on its condition is then read back,
         // and these bytes there are this write's.
         let mut unanswered = false;
@@ -3053,7 +3069,7 @@ impl Store for Again {
                 detail: "staged kill after the store write (test)".into(),
             });
         }
-        self.mirrored(key, bytes)?;
+        self.mirrored(key, bytes, write)?;
         Ok(result)
     }
 }
@@ -7328,6 +7344,36 @@ mod tests {
         assert_ne!(refused.name, "history-export");
         assert!(!public.join(&corrupt).exists());
         assert_eq!(adapter.restore_public().unwrap_err(), refused);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #8031: a key whose line is written stays listed until the copy of its newest write is placed: through a whole
+    /// write of the list by another key's copy (on the copier's thread) while its store write is under way, and
+    /// through the placing of its older bytes while a newer write of it is. A start after either still copies it.
+    #[test]
+    fn a_key_being_written_stays_listed_until_its_newest_copy_is_placed() {
+        let dir = std::env::temp_dir().join(format!("pending-in-flight-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.pending");
+        let listed = || Pending::open(path.clone()).before().unwrap();
+        let p = Pending::open(path.clone());
+        p.restored();
+        // `k`'s line is written and its store write is under way; `j`'s copy is placed, and writes the list whole.
+        let (j, k) = (p.begin("j"), p.begin("k"));
+        p.lock().appended = PENDING_MOST + 1;
+        p.placed("j", j);
+        assert!(listed().contains("k"), "k stays listed: {:?}", listed());
+        assert!(!listed().contains("j"));
+        // A newer write of `k` begins; the copy of its older bytes is placed, and writes the list whole.
+        let newer = p.begin("k");
+        p.lock().appended = PENDING_MOST + 1;
+        p.placed("k", k);
+        assert!(listed().contains("k"), "k stays listed: {:?}", listed());
+        // Its newest copy is placed: it is pending no more.
+        p.lock().appended = PENDING_MOST + 1;
+        p.placed("k", newer);
+        assert!(listed().is_empty(), "{:?}", listed());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
