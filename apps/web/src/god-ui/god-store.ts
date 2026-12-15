@@ -67,7 +67,7 @@ async function pollNow() {
   const me = inflight = {}, gen = generation; clearTimeout(timer);
   try { const inbox = await call('/v1/god/inbox'); if (gen === generation) set({ inbox, inboxError: false }); }
   catch { if (gen === generation) set({ inboxError: true }); }
-  finally { if (inflight === me) { inflight = null; timer = setTimeout(() => whenVisible(() => void pollNow()), state.inbox?.unknown ? 250 : state.open ? 2000 : 12000); } }   // PERF-EDEN: 12 s with the panel closed (was 6), never while hidden; #7517: a quarter second while the gateway's word on the agent is still to come (a local read)
+  finally { if (inflight === me) { inflight = null; timer = setTimeout(() => whenVisible(() => void pollNow()), state.inbox?.unknown ? (state.inboxError ? 2000 : 250) : state.open ? 2000 : 12000); } }   // PERF-EDEN: 12 s with the panel closed (was 6), never while hidden; #7517: a quarter second while the gateway's word on the agent is still to come (a local read); #8060: 2 s while the read fails
 }
 /** Start polling the owner's inbox; the returned function stops this watcher. */
 export function watchInbox() {

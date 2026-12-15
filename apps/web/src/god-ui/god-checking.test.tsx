@@ -102,6 +102,18 @@ for (const [how, view] of [['is refused', () => Response.json({ refused: 'busy' 
   });
 }
 
+test('#8060: once the word has lapsed and the box has failed, the panel reads every two seconds, not four times a second', async () => {
+  const o = await owner('acct_calm', agentIs(false), () => Response.json({}, { status: 503 })), stop = watchInbox();
+  try {
+    await settle(); await pass(AGENT_NOW_MS + 13_000);
+    assert.deepEqual(said(), [false, true, false]); assert.equal(godState().inboxError, true);
+    const inbox = o.creator.inbox.bind(o.creator); let reads = 0;
+    o.creator.inbox = (text?: string) => { reads++; return inbox(text); };
+    await pass(20_000);
+    assert.ok(reads >= 9 && reads <= 11, `${reads} reads in 20 s`);
+  } finally { stop(); o.done(); }
+});
+
 test('#8060: a box made again after a failure is the one watched: its word reaches the panel as it comes, with no poll', async () => {
   let up = false;
   const o = await owner('acct_again', agentIs(false), () => (up ? viewed() : Response.json({}, { status: 503 }))), stop = watchInbox();
