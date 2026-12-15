@@ -444,9 +444,10 @@ async fn serve(
     let signed = token.as_ref().and_then(|t| {
         let tokens = gw.tokens.read().unwrap_or_else(|e| e.into_inner());
         let grant = tokens.check(t)?;
-        Some((grant, tokens.account(grant).map(str::to_owned)))
+        let account = tokens.account(grant).map(str::to_owned);
+        Some((grant, account, tokens.of_page(t)))
     });
-    let Some((grant, account)) = signed else {
+    let Some((grant, account, page)) = signed else {
         (gw.log)("a sign-in was refused");
         let _ = send(&mut socket, control(token::REFUSED)).await;
         return;
@@ -467,9 +468,14 @@ async fn serve(
 
     // 3. The outcome, and the kept frames after the cursor. A sign-in that asked only if the Soul is free, while a live
     // socket holds it, is closed as `agent.held` and the holder left as it is.
-    let Some(mut attached) =
-        gw.attach_if(grant, cursor.as_ref(), seen.unwrap_or(1), who.clone(), free)
-    else {
+    let Some(mut attached) = gw.attach_if(
+        grant,
+        cursor.as_ref(),
+        seen.unwrap_or(1),
+        who.clone(),
+        free,
+        page,
+    ) else {
         let close = CloseFrame {
             code: crate::REPLACED,
             reason: "agent.held".into(),
@@ -955,7 +961,7 @@ fn take_intent(
     {
         Sent::Sent => {
             // W10: told to the owner while a message given to this agent is open.
-            gw.sent_intent(&grant.key(), sequence, verb.as_str());
+            gw.sent_intent(&grant.key(), session, sequence, verb.as_str());
             None
         }
         Sent::Restarting => {

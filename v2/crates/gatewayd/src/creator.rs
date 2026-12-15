@@ -9,9 +9,10 @@
 //! new token for the creator's grant, its hash alone stored, revoked after [`LIFETIME`]. Anyone else is refused
 //! `not-the-creator` (403); a session the directory refuses, `session-refused` (401). The answer also says whether the
 //! creator's agent is connected now (`"agent": {"grant", "connected", "listening"}`, the frame its box's socket is told
-//! on sign-in; left out while the gateway stops), so God Mode need not wait for that socket (#8060). The token is never logged, and
-//! the answer is never cached. A socket already signed in keeps its sign-in when its token lapses; the page exchanges
-//! again to sign in again.
+//! on sign-in; left out while the gateway stops), so God Mode need not wait for that socket (#8060). A socket signed in
+//! with this token is the page's own and is never counted as that agent (#8335); the agent signs in with the token its
+//! pairing wrote to the tokens file. The token is never logged, and the answer is never cached. A socket already signed
+//! in keeps its sign-in when its token lapses; the page exchanges again to sign in again.
 //!
 //! The creator's helpers (#3727, today's `build claim --helper`): `POST /v2/creator-helper[?minutes=n]` with
 //! `Authorization: Bearer <the creator's own token>` answers `{"token", "grant", "helper", "expires_in"}`: a token for
