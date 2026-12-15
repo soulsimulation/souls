@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { signInByTicket, retireNamed } from './test-person.mjs';
+import { signInByTicket, retireNamed, useTicket } from './test-person.mjs';
 import { namesOf, toApprove } from './approve-pairs.mjs';
 
 test('#8027: a ticket sign-in without its settings names them and opens nothing; a refused ticket never names the key', async () => {
@@ -9,6 +9,22 @@ test('#8027: a ticket sign-in without its settings names them and opens nothing;
   const refused = async () => ({ ok: false, status: 401, json: async () => ({ errors: [{ code: 'authentication_invalid' }] }) });
   const why = await signInByTicket(page, 'https://soul.game/', { env: { CLERK_SECRET_KEY: 'sk_live_secret', SIM_FIRST_DAY_USER: 'user_1' }, request: refused });
   assert.equal(why, 'the provider refused a sign-in token (401 authentication_invalid)');
+});
+
+test('#8291: a ticket signs in on the home page as on a world page: its own Sign in, then its own account button', async () => {
+  for (const [signIn, account] of [['.account-sign-in', 'summary.account-avatar'], ['.lh-signin', '.lh-avatar']]) {
+    const w = { Clerk: undefined };
+    const own = (sel, mine) => sel.split(',').map((s) => s.trim()).includes(mine);
+    const page = {
+      locator: (sel) => ({ first() { return this; }, count: async () => 0,
+        click: async () => { if (!own(sel, signIn)) throw new Error('locator.click: Timeout 15000ms exceeded');
+          w.Clerk = { loaded: true, closeSignIn() {}, setActive: async () => {}, client: { signIn: { create: async () => ({ status: 'complete', createdSessionId: 's' }) } } }; } }),
+      evaluate: async (fn, arg) => { const was = globalThis.window; globalThis.window = w; try { return await fn(arg); } finally { globalThis.window = was; } },
+      reload: async () => {},
+      waitForSelector: async (sel) => { if (!own(sel, account)) throw new Error('timeout'); },
+    };
+    assert.equal(await useTicket(page, 'ticket'), null, `signed in where ${signIn} is the page's Sign in`);
+  }
 });
 
 test('#8027: every Soul of the walk\'s name is retired, its own request declined, and the account checked after', async () => {

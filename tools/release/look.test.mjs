@@ -47,13 +47,20 @@ test('a sign-in token is asked of the provider for the test person; a refusal ne
 
 /** A page as the look drives it, whose provider's script loads only once a sign-in is asked (#2516). `dialog`: the page
  *  shows its own dialog first, and only its Sign in asks. */
-function fakePage({ dialog = false, loads = true } = {}) {
+function fakePage({ dialog = false, loads = true, button = '.account-sign-in' } = {}) {
+  // `button`: the page's own Sign in (a world page's `.account-sign-in`, the home page's `.lh-signin`); a click on a
+  // selector that names none of the page's buttons times out, as Playwright's does
   const w = { Clerk: undefined, closed: 0, clicks: [] };
   const ask = () => { if (loads) w.Clerk = { loaded: true, closeSignIn: () => { w.closed++; } }; };
   const loc = (sel) => ({
     first: () => loc(sel),
     count: async () => (sel.includes('dialog') && dialog ? 1 : 0),
-    click: async () => { w.clicks.push(sel); if (sel === '.account-sign-in' ? !dialog : dialog) ask(); },
+    click: async () => {
+      const own = sel.split(',').map((s) => s.trim()).includes(button);
+      if (!sel.includes('dialog') && !own) throw new Error(`locator.click: Timeout 15000ms exceeded (${sel})`);
+      w.clicks.push(sel);
+      if (sel.includes('dialog') ? dialog : !dialog) ask();
+    },
   });
   const page = { locator: loc, evaluate: async (fn) => { const was = globalThis.window; globalThis.window = w; try { return fn(); } finally { globalThis.window = was; } } };
   return { page, w };
@@ -64,8 +71,12 @@ test('the ticket sign-in asks for the provider\'s script as a person does, then 
   const plain = fakePage();
   assert.equal(plain.w.Clerk, undefined);
   assert.equal(await askProvider(plain.page, 2000), true);
-  assert.deepEqual(plain.w.clicks, ['.account-sign-in']);
+  assert.equal(plain.w.clicks.length, 1);
   assert.equal(plain.w.closed, 1, 'its sign-in form is closed, so the ticket signs in');
+  // #8291: the home page (where New world is) has its own Sign in, `.lh-signin`, and no `.account-sign-in`
+  const home = fakePage({ button: '.lh-signin' });
+  assert.equal(await askProvider(home.page, 2000), true, 'the home page\'s own Sign in');
+  assert.equal(home.w.closed, 1);
   const dialog = fakePage({ dialog: true });
   assert.equal(await askProvider(dialog.page, 2000), true, 'through the page\'s own dialog');
   assert.equal(dialog.w.clicks.length, 2);

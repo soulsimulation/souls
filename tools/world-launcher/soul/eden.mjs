@@ -3282,7 +3282,10 @@ const PUSHED                                   = Object.freeze({ pushed_by_one: 
                                                                                                                                         
                                                                                                                  
                                                                                                                           
-                                               
+                                                                              
+                                                              
+                                                                                                                         
+                                                                                                                                                     
                                                                                                                
                                
                                                                                                                        
@@ -3339,6 +3342,25 @@ function seesAudience(sees         , audience          )          {
                                                                                                     
 
                                                                                                
+
+/** #8300: a field value's words, as a part's `turn_mdeg` names them: a bool or a whole number as written, an enum's value
+ *  without its namespace. */
+const words = (v         )                     => typeof v === 'boolean' || (typeof v === 'number' && Number.isSafeInteger(v)) ? String(v) : typeof v === 'string' ? v.slice(v.lastIndexOf(':') + 1) : undefined;
+
+/** #8300: where point `p` of `entry` is, mm in the thing's frame: on a moving part, where the part's turn for the
+ *  thing's field (`fields`, else its default) has carried it about the part's pivot (the vertical; a turn's sign as
+ *  three.js turns `rotation.y`), rounded to the mm half away from zero as `replica::kinds::parts::posed` rounds it. */
+function posedPoint(entry       , p                                    , fields                                     )           {
+  const part = p.part !== undefined ? entry.geometry?.parts?.[p.part] : undefined;
+  if (!part || !Array.isArray(p.at_mm) || p.at_mm.length !== 3) return p.at_mm;
+  const now = fields && has(fields, part.field) ? fields[part.field] : entry.state?.[part.field]?.default;
+  const w = words(now), mdeg = w !== undefined && has(part.turn_mdeg, w) ? part.turn_mdeg[w] : 0;
+  if (!mdeg) return p.at_mm;
+  const t = mdeg / 1000 * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), [px, , pz] = part.pivot_mm;
+  const dx = p.at_mm[0] - px, dz = p.at_mm[2] - pz;
+  const round = (v        ) => Math.sign(v) * Math.round(Math.abs(v));
+  return [round(px + dx * c + dz * s), p.at_mm[1], round(pz - dx * s + dz * c)];
+}
 
 const has = (o         , k        )          => o !== null && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
 const sorted = (o                    )           => (o ? Object.keys(o).sort() : []);
@@ -3881,7 +3903,10 @@ function decide(input       )          {
         owner = otherKind;
         origin = Array.isArray(other.at_mm) && other.at_mm.length === 3 && other.at_mm.every(whole) ? other.at_mm : null;
       }
-      const place = has(owner.points, name) ? owner.points [name].at_mm : has(owner.slots, name) ? owner.slots [name].at_mm : undefined;
+      // #8300: a point on a moving part is where the part has carried it, by the owner's fields as the input gives them
+      // (a door's leaf, open): the posing the world measures by (`replica::kinds::parts::posed`).
+      const ownerFields = (ownerId !== null ? nodes[ownerId] : has(nodes, act.this) ? nodes[act.this] : undefined)?.fields;
+      const place = has(owner.points, name) ? posedPoint(owner, owner.points [name], ownerFields) : has(owner.slots, name) ? owner.slots [name].at_mm : undefined;
       if (!Array.isArray(place) || place.length !== 3 || !place.every(whole)) return { ok: false, no: bad(i, 'no_such_point', { point: name }) };
       if (ownerId !== null && !origin) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: ownerId, field: 'at_mm', read } };
       const same = (s                            ) => (ownerId === null ? resolve(s.at, args) === name : (s.toward                                )?.arg === (n.of                   ).arg);
@@ -5519,7 +5544,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.17";
+const VERSION = "2.36.18";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";
