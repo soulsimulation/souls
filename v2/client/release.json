@@ -1,13 +1,18 @@
 {
-  "version": "0.6.31",
-  "sha256": "9090fd670c4f4044bfef3b63bd551e70bf77bf80976e7d87dac887908385ef81",
-  "bytes": 12748800,
+  "version": "0.6.32",
+  "sha256": "5085bc4d1a980fa7659c7184a8cd90e2a42f906625743a8fcbb368ab84dec9c5",
+  "bytes": 12912640,
   "kit": {
-    "version": "2.43",
+    "version": "2.44",
     "protocol": 2
   },
   "minVersion": "0.6.10",
   "supported": [
+    {
+      "version": "0.6.31",
+      "sha256": "9090fd670c4f4044bfef3b63bd551e70bf77bf80976e7d87dac887908385ef81",
+      "bytes": 12748800
+    },
     {
       "version": "0.6.29",
       "sha256": "399addc1ee8cb67ffcadc0e8a8e076b1be10ae003800dd0735fd8e237ffee7e9",
