@@ -1192,6 +1192,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "standing-sweep"
+version = "0.0.0"
+dependencies = [
+ "import-eden",
+ "replica",
+ "sim",
+ "worldd",
+]
+
+[[package]]
 name = "stream-check"
 version = "0.0.0"
 dependencies = [

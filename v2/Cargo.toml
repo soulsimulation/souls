@@ -23,6 +23,7 @@ members = [
     "tools/replay-compare",
     "tools/scan-ids",
     "tools/stall-test",
+    "tools/standing-sweep",
     "tools/stream-check",
     "tools/templates",
     "tools/testworld",

@@ -1,0 +1,12 @@
+[package]
+name = "standing-sweep"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "#8468: every standing place a world's facts give, and whether a body of each class handed into it is let out again by the world's standing rule."
+
+[dependencies]
+replica = { path = "../../crates/replica" }
+sim = { path = "../../crates/sim" }
+worldd = { path = "../../crates/worldd" }
+import-eden = { path = "../import-eden" }
