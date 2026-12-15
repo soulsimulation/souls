@@ -1292,7 +1292,7 @@ impl Slots {
                     show(thing),
                     home_back(t, *home, now, left).map_or(String::new(), |b| format!(
                         "; back at its stop at {b} us, in {} s",
-                        (b - now + 999_999) / 1_000_000
+                        secs_until(b, now)
                     ))
                 ),
             ),
@@ -1333,7 +1333,7 @@ impl Slots {
         refuse(
             "boarding-frame-away",
             match back {
-                // #8184: and in how many seconds, as `at_home` says it: the words a Soul waits by
+                // #8184: and in how many seconds, as `at_home` says it: the words a Soul waits by.
                 Some(t) => format!(
                     "{}: its cabins are away; the next is back at its stop at {t} us, in {} s",
                     show(thing),
