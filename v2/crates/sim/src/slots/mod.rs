@@ -1047,6 +1047,22 @@ impl PlaceAt {
         ))
     }
 
+    /// The point a walk to take place `k` of this seat in `stance` aims at, µm, the floor's frame (#8492): for a body
+    /// standing, that place's own stand point (the seat's moved by the place's offset, where a hand-in measures it,
+    /// [`spot_stand`]; worldd's `aim_places` walks each walker there); for a body seated, the seat's
+    /// ([`PlaceAt::walk_end`]), whichever place it takes. worldd's act and its published place classes both ask it.
+    pub fn walk_end_of(&self, k: u32, stance: Stance) -> R<Vec3> {
+        let end = self.walk_end()?;
+        if stance != Stance::Stand || k == 0 {
+            return Ok(end);
+        }
+        let d = self.facing.rotate(self.spot(k)).map_err(|e| Refusal {
+            name: e.name(),
+            detail: "a slot's place".into(),
+        })?;
+        Ok(Vec3::new(end.x + d.x, end.y, end.z + d.z))
+    }
+
     /// The facing of a body that sits in this place, or stands up from it: the way the seat faces, its +z turned by
     /// [`PlaceAt::facing`] (its out, toward its stand point: [`rise_point`]), as a body faces, its +x turned on the
     /// level ([`crate::controller::facing_toward`]). Not the seat's own turn, which would face the body along the

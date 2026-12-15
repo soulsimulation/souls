@@ -4489,15 +4489,8 @@ impl Acts {
                     let aimed =
                         aim_places(&mut self.aims, (node, slot), &walkers, &free, &stood_on);
                     for ((body, step), k) in aimed {
-                        if let Ok(d) = p.facing.rotate(p.spot(k)) {
-                            sit_walks.insert(
-                                body,
-                                (
-                                    step,
-                                    p.floor,
-                                    Vec3::new(stand.x + d.x, stand.y, stand.z + d.z),
-                                ),
-                            );
+                        if let Ok(end) = p.walk_end_of(k, sim::controller::Stance::Stand) {
+                            sit_walks.insert(body, (step, p.floor, end));
                         }
                     }
                 }

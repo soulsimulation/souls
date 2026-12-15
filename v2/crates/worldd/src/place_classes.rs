@@ -3,7 +3,7 @@
 //! seats its body cannot use.
 //!
 //! - **What is judged.** Each registered place ([`sim::slots::PlaceAt`]) at the point a walk to take it aims at
-//!   ([`PlaceAt::walk_end`], the act's own), for each body class the world prepared a walk map for
+//!   ([`PlaceAt::walk_end_of`], the act's own), for each body class the world prepared a walk map for
 //!   ([`Town::prepare_classes`]), by the planner's one rule for where a walk before a `sit` or `lie` ends
 //!   ([`sim::walk::town::View::walk_end`], for any walker of the class), within that step's reach
 //!   ([`skills::form_runner::SIT_REACH`] and the class's extra reach, `Size::reach_more_mm`). A class with no end
@@ -16,6 +16,11 @@
 //!   [`skills::form_runner::standing`]; else seated), with the place's line of holds and its thing's own boxes and
 //!   places: so a standing place by a wall is listed for the classes too large to step out of it. Judged for the
 //!   class's body at the standard height with no hover, in the seat's own place.
+//! - **Every place of a seat** (#8492). A seat of several places (a bench's, a dance floor's) is unable for a class
+//!   only when no place of it both walks and lets the class out: each place `k` judged by the walk to it
+//!   ([`PlaceAt::walk_end_of`], the act's own: a standing place's own stand point, else the seat's) and by the entry
+//!   rule for that place, in order, the first that takes the class ending the search. So a seat whose first place is
+//!   in a wall's clearance and whose next is open is listed for no class: a body handed into the next is let out.
 //! - **Unusable is certain; usable is not proved.** No route is searched (it needs a walker, and Eden has thousands of
 //!   places), so a class not named as unable may still find no way there from where it stands (a place sealed off, a
 //!   doorway shut). The fact says so itself: `"proves": "cannot"`.
@@ -29,7 +34,8 @@
 //! - **After a god's edit or its undo** (#7688): when it commits, the clock hands the world's places and the things it
 //!   touched to the edit checker's thread (`crate::answers`), which judges again, on its own copy of the town with the
 //!   edit installed, the places of those things (made, moved, removed: `crate::edit_places`) and every place whose walk
-//!   map changed near its walk end (ground within [`AGAIN_WITHIN`] of it cut again, by each class's map's stamp,
+//!   map changed near it (ground cut again within [`AGAIN_WITHIN`] of a walk end of any of its places, or within
+//!   [`RISE_WITHIN`] of any of its places, where its rise searches, by each class's map's stamp,
 //!   `sim::routes::Map::stamp`), and writes the file again when the fact changed ([`Served::edited`]); the gateway
 //!   serves the new one at its next read. Never on the clock: a building moved cuts its ground whole, and every place
 //!   on it is judged again. A panic or a failed write is counted as the fault [`FAULT`] and never stops the clock; a
@@ -39,8 +45,6 @@
 //!   it are judged by the stamps of the squares round them, which may not change. A Soul's set-down and an
 //!   assembly's parts change the ground without a god's edit, and do not have the fact judged again until the next
 //!   start or edit near them.
-//! - **Not judged:** the other places of a seat of several (each walker aims at its own, `aim_places`); only the seat's
-//!   own stand point.
 //!
 //! No kind is named here; what a kind's slots are, its entry says.
 
@@ -49,6 +53,7 @@ use std::sync::Arc;
 
 use replica::ids::Id;
 use replica::kinds::sizes::{Build, Size};
+use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
 use sim::controller::Stance;
 use sim::mover::Floors;
@@ -64,6 +69,14 @@ pub const FORMAT: &str = "souls-place-classes/1";
 /// sit reach and its body's radius, so ground that could hold or block its walk's end lies within it.
 pub const AGAIN_WITHIN: i64 = 3_000_000;
 
+/// How near a place's own point (each place of a seat of several) an edit's change of the walk map has it judged again,
+/// µm (#8492): a climb out searches up to [`sim::slots::CLIMB_BOUND`] from the body's place, which can lie off the walk
+/// end, and a landing there is clear by its body's radius, so the bound and twice the largest radius, as the edit
+/// checker's own reach of a rise (`sim::edit::safety`). Today a re-cut gives every square of the open ground its new
+/// version (`sim::routes::Map::replace_squares`) and a floor's stamp is its own whole, so neither radius narrows what
+/// is judged again; they keep the stamps right by `Map::stamp`'s own rule should a re-cut stamp only its squares.
+pub const RISE_WITHIN: i64 = sim::slots::CLIMB_BOUND + 2 * Size::Giant.radius_mm() * 1000;
+
 /// The classes that cannot take each place, for the places some judged class cannot take, and each place's walk map
 /// stamp when it was judged (#7688).
 #[derive(Clone, Debug, Default)]
@@ -72,7 +85,7 @@ pub struct PlaceClasses {
     classes: Vec<Size>,
     /// By place (thing, slot number): its slot's name and the judged classes that cannot take it, never empty.
     places: BTreeMap<(Id, u64), (String, Vec<Size>)>,
-    /// By place: the newest walk map version near its walk end, of every class's map, when it was judged.
+    /// By place: the newest walk map version near its walk ends and its places, of every class's map, when it was judged.
     stamps: BTreeMap<(Id, u64), u64>,
 }
 
@@ -117,11 +130,11 @@ fn hand_ins(town: &Town, kinds: &[(String, Json)], at: &[PlaceAt], all: &[PlaceA
         .collect()
 }
 
-/// Whether a body of class `size` taken into place `p` as `e` says is let out of it again, by the world's own entry
+/// Whether a body of class `size` taken into place `spot` of seat `p` as `e` says is let out of it again, by the world's own entry
 /// rule ([`sim::slots::rises_out`], the rule a hand-in is refused `place-no-stand-point` by), on `floors`: for the
 /// class's body at the standard height, standing on its floor (no hover), in the seat's own place. A place on a floor
 /// the class has no surface for is not judged here, as a hand-in there is not.
-fn rises_out(floors: &dyn Floors, p: &PlaceAt, e: &HandIn, size: Size) -> bool {
+fn rises_out(floors: &dyn Floors, p: &PlaceAt, spot: u32, e: &HandIn, size: Size) -> bool {
     let build = Build {
         size,
         ..Build::STANDARD
@@ -133,7 +146,7 @@ fn rises_out(floors: &dyn Floors, p: &PlaceAt, e: &HandIn, size: Size) -> bool {
         floors,
         floor,
         p,
-        0,
+        spot,
         e.stance,
         p.thing,
         build,
@@ -144,8 +157,9 @@ fn rises_out(floors: &dyn Floors, p: &PlaceAt, e: &HandIn, size: Size) -> bool {
 }
 
 /// Each class `town` has a walk map for, and for each place of `at` the classes of those that cannot take it, on at
-/// most `threads` threads: a class whose walk there has no end within reach, or whose body would not be let out of
-/// the place again ([`rises_out`]); `all` the world's places, `kinds` the entries that name the slots.
+/// most `threads` threads: a class for which no place of the seat has both a walk there that ends within reach and a
+/// rise that lets its body out again ([`rises_out`]), its places tried in order; `all` the world's places, `kinds` the
+/// entries that name the slots. The same answer on any number of threads: each seat is judged on its own.
 fn judge(
     town: &mut Town,
     kinds: &[(String, Json)],
@@ -181,10 +195,26 @@ fn judge(
                         part.iter()
                             .zip(hand_ins)
                             .map(|(p, e)| {
-                                p.walk_end().is_ok_and(|end| {
-                                    view.walk_end(p.floor, end, reach, None, None, None, None)
-                                        .is_ok()
-                                }) && rises_out(&shared, p, e, size)
+                                // A seated walk ends at the seat's stand point whichever place it takes: judged once.
+                                let mut walked: Option<(Vec3, bool)> = None;
+                                (0..p.most()).any(|k| {
+                                    let Ok(end) = p.walk_end_of(k, e.stance) else {
+                                        return false;
+                                    };
+                                    let walks = match walked {
+                                        Some((at, walks)) if at == end => walks,
+                                        _ => {
+                                            let walks = view
+                                                .walk_end(
+                                                    p.floor, end, reach, None, None, None, None,
+                                                )
+                                                .is_ok();
+                                            walked = Some((end, walks));
+                                            walks
+                                        }
+                                    };
+                                    walks && rises_out(&shared, p, k, e, size)
+                                })
                             })
                             .collect::<Vec<_>>()
                     })
@@ -203,16 +233,24 @@ fn judge(
     (classes, cannot)
 }
 
-/// Each place's walk map stamp: the newest version near its walk end ([`AGAIN_WITHIN`]) of every class's map.
+/// Each place's walk map stamp: the newest version of every class's map near the walk end of each of its places, in
+/// either stance ([`AGAIN_WITHIN`]: a seated walk's is place 0's standing one), and near each of its places' own point,
+/// where its rise and climb out search ([`RISE_WITHIN`]).
 fn stamps(town: &mut Town, at: &[PlaceAt]) -> Vec<u64> {
     let mut out = vec![0; at.len()];
     for size in Size::ALL {
         let Ok(view) = town.view_for_size(size) else {
             continue;
         };
-        for (k, p) in at.iter().enumerate() {
-            if let Ok(end) = p.walk_end() {
-                out[k] = out[k].max(view.map_stamp(p.floor, end, AGAIN_WITHIN));
+        for (i, p) in at.iter().enumerate() {
+            for k in 0..p.most() {
+                if let Ok(end) = p.walk_end_of(k, Stance::Stand) {
+                    out[i] = out[i].max(view.map_stamp(p.floor, end, AGAIN_WITHIN));
+                }
+                if let Ok(d) = p.facing.rotate(p.spot(k)) {
+                    let here = Vec3::new(p.point.x + d.x, p.point.y, p.point.z + d.z);
+                    out[i] = out[i].max(view.map_stamp(p.floor, here, RISE_WITHIN));
+                }
             }
         }
     }
@@ -267,7 +305,8 @@ impl PlaceClasses {
 
     /// After a god's edit committed and its places were installed (#7688): `now` the world's places, `replaced` the
     /// things whose places the edit registered again (`crate::edit_places`). A place gone is dropped; a place new, of a
-    /// replaced thing, or whose walk map stamp changed (the edit cut ground near its walk end again) is judged again,
+    /// replaced thing, or whose walk map stamp changed (the edit cut ground near its walks' ends or its places again,
+    /// [`stamps`]) is judged again,
     /// as at the start. Every other place keeps its answer: no ground near it changed. Whether the fact changed.
     pub fn edited(
         &mut self,
@@ -623,7 +662,7 @@ mod tests {
         for (p, e) in now.iter().zip(&es) {
             assert_eq!(e.stance, Stance::Stand);
             for size in [Size::Standard, Size::Small, Size::Medium, Size::Large] {
-                let out = super::rises_out(&town, p, e, size);
+                let out = super::rises_out(&town, p, 0, e, size);
                 let walked = !seated.cannot(p.thing, 1, size);
                 assert_eq!(
                     fact.cannot(p.thing, 1, size),
@@ -768,5 +807,135 @@ mod tests {
         // An edit farther off (wall b another 4 m east) leaves the fact as it was.
         edit(&mut town, b, 4_000);
         assert!(!fact.edited(&mut town, &[], &now, &none), "nothing changed");
+    }
+
+    /// #8492: a seat of several places is unable for a class only when none of its places takes it. A standing seat
+    /// of two places: place 0 by wall a, in a medium or large body's clearance of it (as in the test above), place 1
+    /// 6.5 m along it, past the wall's end, open. Every class walks to place 1 and steps out of it, so no class is
+    /// listed, though place 0 alone would list medium and large.
+    #[test]
+    fn a_seat_whose_first_place_is_boxed_in_and_next_open_lists_no_class() {
+        let im = by_a_wall();
+        let (ground, s) = (im.nodes["ground"], im.nodes["s"]);
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let doors = sim::links::Doors::new(header, im.rules, next);
+        let mut town = Town::new(im.tree, ground, doors).unwrap();
+        town.prepare_classes([Size::Small, Size::Medium, Size::Large])
+            .unwrap();
+        let place = |more: Vec<Vec3>| PlaceAt {
+            thing: s,
+            place: replica::moves::Place {
+                slot: 1,
+                height: 0,
+                stand: [300_000, 0],
+            },
+            point: Vec3::new(900_000, 0, 0),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more,
+            turns: Vec::new(),
+        };
+        let kinds = entries(None);
+        let one = [place(Vec::new())];
+        let alone = PlaceClasses::of(&mut town, &kinds, &one);
+        assert!(alone.cannot(s, 1, Size::Medium) && alone.cannot(s, 1, Size::Large));
+        let two = [place(vec![Vec3::new(0, 0, 6_500_000)])];
+        let fact = PlaceClasses::of(&mut town, &kinds, &two);
+        assert_eq!(
+            fact.counts().0,
+            0,
+            "listed for no class: place 1 takes every one"
+        );
+        // Each place by the hand-in's own rule: place 0 lets no medium body out, place 1 does.
+        let e = &super::hand_ins(&town, &kinds, &two, &two)[0];
+        assert!(!super::rises_out(&town, &two[0], 0, e, Size::Medium));
+        assert!(super::rises_out(&town, &two[0], 1, e, Size::Medium));
+        // The same on one thread as on many.
+        let on_one = PlaceClasses::of_on(&mut town, &kinds, &two, 1);
+        assert_eq!(on_one.to_json().to_json(), fact.to_json().to_json());
+    }
+
+    /// Flat ground 32 m square, the mark `s` at (8 m, 8 m) and wall `a` 400 mm west of it (as in `by_a_wall`); wall
+    /// `b`, 1 m by 4 m, at (23.1 m, 20 m).
+    fn two_walls() -> import_eden::Import {
+        let tiles: Vec<String> = [(0, 0), (1, 0), (0, 1), (1, 1)]
+            .iter()
+            .map(|(x, z)| {
+                format!(
+                    r#"{{"tx": {x}, "tz": {z}, "heights": "{}", "classes": "{}"}}"#,
+                    zeros(17 * 17 * 4),
+                    zeros(256)
+                )
+            })
+            .collect();
+        let thing = |id: &str, def: &str, x: i64, z: i64, solids: &str| {
+            format!(
+                r#"{{"id": "{id}", "def": "{def}", "ref": "{def}", "parent": null, "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "solids": [{solids}]}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"format": "souls/import-eden/1", "kinds": [{{"ref": "t@1", "hash": "aa", "name": "core:t", "form": "point"}}, {{"ref": "s@1", "hash": "bb", "name": "core:s", "form": "point"}}],
+              "things": [{}, {}, {}], "doors": [],
+              "places": [{{"id": "park", "of": "area", "kind": "park", "name": "park", "polygon": [[0, 0], [31999, 0], [31999, 31999], [0, 31999]]}}],
+              "bake": {{}}, "byRef": {{"t@1": 1, "s@1": 1}}, "ground": {{"tileM": 16, "tiles": [{}]}}}}"#,
+            thing("a", "t@1", 7_100, 8_000, "[0, 0, 500, 3000, 0, 0, 2000]"),
+            thing("s", "s@1", 8_000, 8_000, ""),
+            thing("b", "t@1", 23_100, 20_000, "[0, 0, 500, 2000, 0, 0, 2000]"),
+            tiles.join(", ")
+        );
+        import_eden::load(&text).expect("the world loads")
+    }
+
+    /// #8492: an edit far past 3 m of a seat's walk end that changes the rise of another of its places judges it again.
+    /// The standing seat of `two_walls`: place 0 at `s`, boxed in by wall a for a medium or large body, and place 1
+    /// 12 m north, open, so no class is listed. Wall b moved 16 m west boxes place 1 in as wall a boxes place 0, none
+    /// of it within 3 m of the seat's walk end (place 0's stand point): the seat is judged again and lists medium and
+    /// large, as a start would; moved back, it lists none.
+    #[test]
+    fn an_edit_far_from_the_walk_end_that_boxes_in_another_place_judges_the_seat_again() {
+        let im = two_walls();
+        let (ground, s, b) = (im.nodes["ground"], im.nodes["s"], im.nodes["b"]);
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let doors = sim::links::Doors::new(header, im.rules, next);
+        let mut town = Town::new(im.tree, ground, doors).unwrap();
+        town.prepare_classes([Size::Small, Size::Medium, Size::Large])
+            .unwrap();
+        let place = PlaceAt {
+            thing: s,
+            place: replica::moves::Place {
+                slot: 1,
+                height: 0,
+                stand: [300_000, 0],
+            },
+            point: Vec3::new(8_000_000, 0, 8_000_000),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: vec![Vec3::new(0, 0, 12_000_000)],
+            turns: Vec::new(),
+        };
+        let kinds = entries(None);
+        let now = [place];
+        let none = BTreeSet::new();
+        let mut fact = PlaceClasses::of(&mut town, &kinds, &now);
+        assert_eq!(fact.counts().0, 0, "place 1 takes every class");
+        let fresh = |town: &mut Town| PlaceClasses::of(town, &kinds, &now).to_json().to_json();
+        edit(&mut town, b, -16_000);
+        assert!(fact.edited(&mut town, &kinds, &now, &none), "judged again");
+        let unable: Vec<&str> = Size::ALL
+            .into_iter()
+            .filter(|&z| fact.cannot(s, 1, z))
+            .map(Size::name)
+            .collect();
+        assert_eq!(unable, ["medium", "large"], "both places boxed in");
+        assert_eq!(
+            fact.to_json().to_json(),
+            fresh(&mut town),
+            "as a start would judge it"
+        );
+        edit(&mut town, b, 16_000);
+        assert!(fact.edited(&mut town, &kinds, &now, &none), "judged again");
+        assert_eq!(fact.counts().0, 0, "place 1 open again");
     }
 }
