@@ -126,3 +126,51 @@ fn i8311_an_act_stopped_before_its_effect_runs_again_once_and_a_later_resend_has
     assert_eq!(effects(&store), all, "and nothing more done");
     run.stop();
 }
+
+/// A different request under the open act's key and sequence after the restart (a client that restarted with the
+/// world and numbered its next act from its last answered one) never takes the old act's id: it is refused
+/// `intent-key-reused`, as a form's is, and nothing more is done. The other request is a walk, which has no digest
+/// check of its own.
+#[test]
+fn i8311_another_request_under_the_same_sequence_after_a_restart_is_refused_and_takes_no_id() {
+    let bytes = intent_bytes(
+        w1(),
+        1,
+        "test:ring_by_hand",
+        Some(east_rack()),
+        BTreeMap::new(),
+    );
+    let store = Mem::with(Vec::new());
+    let run = lockstep_from(racks(), hemmed_in, store.clone());
+    let _open = arrive(&run, 1, bytes);
+    let mut tick = 1;
+    while effects(&store).is_empty() {
+        tick += 1;
+        assert!(tick < 1_500, "the effect lands");
+        run_to(&run, tick);
+    }
+    let before = effects(&store);
+    run.world.stop();
+    let run = lockstep_from(racks(), hemmed_in, store.clone());
+    // A walk: no form's digest check stands behind it.
+    let v =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    let point = Value::Array(vec![v(at1().x + 2_000_000), v(0), v(at1().z)]);
+    let other = intent_bytes(
+        w1(),
+        1,
+        "eden:walk",
+        Some(ground()),
+        BTreeMap::from([(1, point)]),
+    );
+    let rx = arrive(&run, tick + 5, other);
+    run_to(&run, tick + 100);
+    let (_, answer, _) = ended(&rx);
+    println!("#8311 another request: {answer:?}");
+    assert!(
+        matches!(&answer, Err(r) if r.contains("intent-key-reused")),
+        "refused by name: {answer:?}"
+    );
+    assert_eq!(effects(&store), before, "nothing more done");
+    run.stop();
+}

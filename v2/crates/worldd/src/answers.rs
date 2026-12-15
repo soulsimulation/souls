@@ -379,7 +379,7 @@ pub const STATE: u64 = 6;
 /// sequence], ...]`. A terminal row in [`ANSWERED`] retires one; a restart answers those left `act.interrupted`.
 const PENDING_SETDOWNS: u64 = 7;
 /// The field of a tick's part listing the acts taken since the last part and still open (#8311): `[[intent id, actor
-/// key, sequence, expiry], ...]`. Written only in a part written for its own sake, so it adds no record; anything an act
+/// key, sequence, expiry, digest], ...]`. Written only in a part written for its own sake, so it adds no record; anything an act
 /// does is logged in a part, which lists the act first. A row in [`ANSWERED`] with its key and sequence retires one.
 /// An act a restart finds still open was never answered: sent again, it is taken under the id it had ([`Reopened`]).
 const OPENED: u64 = 8;
@@ -573,17 +573,19 @@ fn read_each_setdown(restart: &mut Restart, value: &Value) -> Vec<SetDownAnswer>
 /// One actor's kept answers in a carry: its bytes, its last sequence, and its kept (sequence, answer frame) pairs.
 type Kept = (Vec<u8>, u64, Vec<(u64, Vec<u8>)>);
 
-/// #8311: an act taken and not yet answered, by its identity: its intent id, its actor's key and sequence, and its
-/// expiry. A world stopped while it is open forgets the act, never its id: the log's entries name that id as their
+/// #8311: an act taken and not yet answered, by its identity: its intent id, its actor's key and sequence, its
+/// expiry and the digest of its bytes as they arrived (as [`acts::intent`]'s). A world stopped while it is open forgets the act, never its id: the log's entries name that id as their
 /// cause, and what the act did is known by it (a form's effects are kept by intent, `sim::forms`). Sent again after the
 /// restart, the act is taken under the same id, so what it did is not done again and it is answered as it would have
-/// been. Never a payload to replay: the act is the one sent again.
+/// been. Never a payload to replay: the act is the one sent again, its bytes the same; another request under the same
+/// key and sequence is refused `intent-key-reused`, as a form's is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Reopened {
     id: Id,
     key: Vec<u8>,
     sequence: u64,
     expiry: Micros,
+    digest: [u8; 32],
 }
 
 impl Reopened {
@@ -593,13 +595,14 @@ impl Reopened {
             Value::Bytes(self.key.clone()),
             Value::Uint(self.sequence),
             Value::Uint(u64::try_from(self.expiry).unwrap_or(0)),
+            Value::Bytes(self.digest.to_vec()),
         ])
     }
 
     fn read(value: &Value) -> R<Self> {
         let bad = || Refusal {
             name: "opened-act",
-            detail: "expected [intent id, actor key, sequence, expiry]".into(),
+            detail: "expected [intent id, actor key, sequence, expiry, digest]".into(),
         };
         let Value::Array(row) = value else {
             return Err(bad());
@@ -609,6 +612,7 @@ impl Reopened {
             Value::Bytes(key),
             Value::Uint(sequence),
             Value::Uint(expiry),
+            Value::Bytes(digest),
         ] = row.as_slice()
         else {
             return Err(bad());
@@ -618,6 +622,7 @@ impl Reopened {
             key: key.clone(),
             sequence: *sequence,
             expiry: Micros::try_from(*expiry).map_err(|_| bad())?,
+            digest: digest.as_slice().try_into().map_err(|_| bad())?,
         })
     }
 }
@@ -2005,6 +2010,8 @@ struct Clock {
     opened: BTreeMap<Id, Reopened>,
     new_opened: Vec<Id>,
     reopened: BTreeMap<(Vec<u8>, u64), Reopened>,
+    /// The reopened act being taken (its key, sequence and id), until it opens or is answered ([`Clock::answered`]).
+    reopening: Option<(Vec<u8>, u64, Id)>,
     order_records: Vec<Effect>,
     /// Each body's row of the state hash as last encoded, with the pose it encodes ([`state_hash_kept`]).
     pose_rows: PoseRows,
@@ -3112,6 +3119,14 @@ impl Clock {
     ) {
         let frame = self.frame(answer);
         self.sequences.answered(&key, sequence, frame.clone());
+        // #8311: a reopened act refused before it opened is answered under its id.
+        let id = match self.reopening.take() {
+            Some((k, s, reopened)) if k == key && s == sequence => id.or(Some(reopened)),
+            other => {
+                self.reopening = other;
+                id
+            }
+        };
         if let Some(id) = id {
             self.receipts.ended(id);
             self.pending_setdowns.remove(&id);
@@ -3465,12 +3480,28 @@ impl Clock {
                 (vec![reply], stamps),
             );
         }
-        // #8311: an act a restart found open, never answered, is taken again under the id it had.
+        // #8311: an act a restart found open, never answered, is taken again under the id it had: the same bytes only.
+        // Another request under its key and sequence is refused `intent-key-reused`, as a form's is, and never takes
+        // that id. One refused after taking it is answered under it ([`Clock::reopening`]), so its receipt ends.
         let reopened = match check {
             true => None,
             false => self.reopened.remove(&(key.clone(), sequence)),
+        };
+        if let Some(r) = &reopened
+            && r.digest != replica::ids::sha256(bytes)
+        {
+            let a = self.refused(
+                actor,
+                sequence,
+                &Refusal {
+                    name: "intent-key-reused",
+                    detail: replica::world_model::show(r.id),
+                },
+            );
+            return self.answered(key, sequence, None, Some(value), &a, (vec![reply], stamps));
         }
-        .map(|r| r.id);
+        let reopened = reopened.map(|r| r.id);
+        self.reopening = reopened.map(|id| (key.clone(), sequence, id));
         let Some(id) = reopened.or_else(|| Id::new(self.lineage, self.next_intent)) else {
             let a = self.refusal(actor, sequence, "intent.ids-exhausted");
             return self.answered_as(
@@ -3971,10 +4002,12 @@ impl Clock {
                     key: key.clone(),
                     sequence,
                     expiry: intent.expiry,
+                    digest: replica::ids::sha256(bytes),
                 },
             );
             self.new_opened.push(id);
         }
+        self.reopening = None;
         self.open.insert(
             id,
             Open {
@@ -10520,7 +10553,7 @@ pub fn start<S: Storage + 'static>(
     }
     // #8311: one answered already, or whose request a kept leave or a set-down holds open, is not taken again.
     reopened.retain(|(key, sequence), r| {
-        !matches!(sequences.seen(key, *sequence), Seen::Kept(_))
+        !matches!(sequences.seen(key, *sequence), Seen::Kept(_) | Seen::Stale)
             && !resumed_in_flight.contains_key(&(key.clone(), *sequence))
             && !pending_setdowns.contains_key(&r.id)
             && r.id.scope() == cfg.lineage
@@ -11095,6 +11128,7 @@ pub fn start<S: Storage + 'static>(
         opened: BTreeMap::new(),
         new_opened: Vec::new(),
         reopened,
+        reopening: None,
         order_records,
         pose_rows: PoseRows::new(),
         pending: Vec::new(),
@@ -15978,6 +16012,7 @@ mod standing_order_carry_tests {
                 key: b"actor".to_vec(),
                 sequence: 5,
                 expiry: 90,
+                digest: [3; 32],
             }],
         };
         let bytes = carry.to_bytes();
