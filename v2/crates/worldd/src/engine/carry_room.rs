@@ -1,0 +1,315 @@
+//! #8406: judge the crew's actual proposed steps and the load between its samples, before either is committed.
+use super::turning::near_chord;
+use replica::ids::Id;
+use replica::kinds::sizes::Size;
+use replica::pose::{NORM_TOLERANCE, Quat, UNIT, Vec3};
+use replica::tree::Tree;
+use sim::activity::carry::{Carry, Load};
+use sim::controller::Controller;
+use sim::mover::Body;
+
+type Sample = (Vec3, Quat);
+
+#[derive(Clone, Copy)]
+struct Path {
+    feet: [Vec3; 2],
+    size: Size,
+    height: i64,
+    // A lying or slotted body's root need not be its middle. As in assembly::others,
+    // reserve its full length in every horizontal direction from that root.
+    length: i64,
+}
+
+/// A body's root already includes its support offset. Use the actual slot and frame, including
+/// for a seated worker or one on an adjoining floor whose local coordinates are unrelated.
+fn point(tree: &Tree, ground: Id, m: Body) -> Option<Vec3> {
+    let frame = m.pose.frame;
+    let mut p = m.pose.position;
+    if let Some(slot) = frame.slot {
+        p = p
+            .plus(sim::ground::scene::slot_point(
+                tree,
+                tree.handle(frame.node)?,
+                slot,
+            )?)
+            .ok()?;
+    }
+    if frame.node == ground {
+        Some(p)
+    } else {
+        crate::swing::into_frame(tree, frame.node, p, ground)
+    }
+}
+
+fn dot(a: Vec3, b: Vec3) -> i128 {
+    i128::from(a.x) * i128::from(b.x)
+        + i128::from(a.y) * i128::from(b.y)
+        + i128::from(a.z) * i128::from(b.z)
+}
+
+fn apart(a: Path, b: Path) -> bool {
+    let relative = |i: usize| b.feet[i].minus(a.feet[i]).ok();
+    let (Some(p), Some(q)) = (relative(0), relative(1)) else {
+        return false;
+    };
+    if p.y.min(q.y) >= a.height || p.y.max(q.y) <= -b.height {
+        return true;
+    }
+    let Some(room) = (a.size.apart_mm(b.size) * 1000)
+        .checked_add(a.length)
+        .and_then(|n| n.checked_add(b.length))
+    else {
+        return false;
+    };
+    // A legacy overlap can open up or stand still, never close further along the chord.
+    if p.y < a.height
+        && p.y > -b.height
+        && p.x.unsigned_abs() < room as u64
+        && p.z.unsigned_abs() < room as u64
+        && near_chord(p, p, Vec3::ZERO, room)
+    {
+        let u = Vec3::new(p.x, 0, p.z);
+        return dot(u, q) >= dot(u, u);
+    }
+    !near_chord(p, q, Vec3::ZERO, room)
+}
+
+struct Sweep {
+    centres: [Vec3; 2],
+    axes: Vec<(Vec3, i128)>,
+}
+
+impl Sweep {
+    fn held(tree: &Tree, carry: &Carry, samples: [Sample; 2]) -> Option<Self> {
+        let node = tree.node(tree.handle(carry.board)?)?;
+        if node.parent() != Some(carry.activity) {
+            return None;
+        }
+        let slot = node.place()?;
+        Self::new(&carry.load, (slot.position, slot.orientation), samples)
+    }
+
+    /// Bound the rotating material over the whole tick. A corner at radius R moving through angle t
+    /// leaves the chord by at most R*(1-cos(t/2)). The absolute dot of the two unit quaternions gives
+    /// that cosine on the short arc. Round out for the admitted norm band and integer projections.
+    fn new(load: &Load, (position, turn): Sample, [(p, a), (q, b)]: [Sample; 2]) -> Option<Self> {
+        // A tilted part can be held by its foot. Its centre swings about
+        // the crew origin along with every corner of the material.
+        let offset = position.plus(turn.rotate(load.middle).ok()?).ok()?;
+        if [offset.x, offset.y, offset.z]
+            .into_iter()
+            .any(|n| n.unsigned_abs() > 1 << 50)
+        {
+            return None;
+        }
+        let centre = |p: Vec3, q: Quat| p.plus(q.rotate(offset).ok()?).ok();
+        let centres = [centre(p, a)?, centre(q, b)?];
+        let h = load.half;
+        // Keep the corner radius, norm products and even full-range translations in i128.
+        if [h.x, h.y, h.z]
+            .into_iter()
+            .any(|n| !(0..=1 << 50).contains(&n))
+        {
+            return None;
+        }
+        let radius = dot(h, h).isqrt() + dot(offset, offset).isqrt() + 2;
+        let cos: i128 = a
+            .parts()
+            .into_iter()
+            .zip(b.parts())
+            .map(|(u, v)| i128::from(u) * i128::from(v))
+            .sum();
+        let norm = i128::from(UNIT).pow(2) + NORM_TOLERANCE;
+        let swing = if a == b {
+            0
+        } else {
+            (radius * (norm - cos.abs() + 16 * i128::from(UNIT)) + norm - 1) / norm
+        };
+        let sides = |frame: Quat| {
+            let o = frame.then(turn).ok()?;
+            Some([
+                o.rotate(Vec3::new(h.x, 0, 0)).ok()?,
+                o.rotate(Vec3::new(0, h.y, 0)).ok()?,
+                o.rotate(Vec3::new(0, 0, h.z)).ok()?,
+            ])
+        };
+        let (first, last) = (sides(a)?, sides(b)?);
+        let basis = [
+            Vec3::new(UNIT, 0, 0),
+            Vec3::new(0, UNIT, 0),
+            Vec3::new(0, 0, UNIT),
+        ];
+        let mut axes = Vec::new();
+        for u in basis.into_iter().chain(first).chain(last) {
+            if u == Vec3::ZERO {
+                continue;
+            }
+            let extent = |s: [Vec3; 3]| s.into_iter().map(|v| dot(u, v).abs()).sum::<i128>();
+            let pad = (dot(u, u).isqrt() + 1) * (swing + 4);
+            axes.push((u, extent(first).max(extent(last)) + pad));
+        }
+        Some(Self { centres, axes })
+    }
+
+    /// Project the outsider's full upright cylinder, relative to the moving centre. Separating on
+    /// one fixed axis throughout the tick is sufficient. An uncertain sweep is held.
+    fn clear(&self, outsider: Path) -> bool {
+        let relative = |i: usize| outsider.feet[i].minus(self.centres[i]).ok();
+        let (Some(p), Some(q)) = (relative(0), relative(1)) else {
+            return false;
+        };
+        self.axes.iter().any(|&(u, extent)| {
+            let (a, b) = (dot(p, u), dot(q, u));
+            let span = i128::from(u.y) * i128::from(outsider.height);
+            let flat = Vec3::new(u.x, 0, u.z);
+            let breadth = (dot(flat, flat).isqrt() + 1)
+                * (i128::from(outsider.size.radius_mm() * 1000) + i128::from(outsider.length));
+            a.min(b) + span.min(0) >= extent + breadth
+                || a.max(b) + span.max(0) <= -extent - breadth
+        })
+    }
+}
+
+pub(super) fn clear(
+    tree: &Tree,
+    controller: &Controller,
+    path: &dyn Fn(Id) -> Option<[Body; 2]>,
+    carry: &Carry,
+    ends: [Id; 2],
+    sample: Option<&[Sample; 2]>,
+) -> bool {
+    let body = |id| {
+        let [from, to] = path(id)?;
+        let build = controller.build(id)?;
+        let height = build.height_mm.checked_mul(1000)?;
+        let long = from.pose.frame.slot.is_some()
+            || to.pose.frame.slot.is_some()
+            || controller.input(id)?.stance == sim::controller::Stance::Lie;
+        Some(Path {
+            feet: [
+                point(tree, carry.ground, from)?,
+                point(tree, carry.ground, to)?,
+            ],
+            size: build.size,
+            height,
+            length: if long { height } else { 0 },
+        })
+    };
+    let mut crew = Vec::new();
+    for id in ends.into_iter().chain(carry.sides.iter().map(|s| s.0)) {
+        let Some(p) = body(id) else { return false };
+        crew.push((id, p));
+    }
+    let load = match sample {
+        Some(s) => {
+            let Some(sweep) = Sweep::held(tree, carry, *s) else {
+                return false;
+            };
+            Some(sweep)
+        }
+        None => None,
+    };
+    for id in controller.ids() {
+        if crew.iter().any(|(who, _)| *who == id) {
+            continue;
+        }
+        let Some(other) = body(id) else { return false };
+        if crew.iter().any(|(_, p)| !apart(*p, other))
+            || load.as_ref().is_some_and(|s| !s.clear(other))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(p: Vec3, q: Vec3) -> Path {
+        Path {
+            feet: [p, q],
+            size: Size::Standard,
+            height: 1_750_000,
+            length: 0,
+        }
+    }
+
+    #[test]
+    fn body_chords_keep_contact_allow_escape_and_respect_different_elevations() {
+        let along = path(Vec3::ZERO, Vec3::new(1_000_000, 0, 0));
+        let point = |x, y, z| path(Vec3::new(x, y, z), Vec3::new(x, y, z));
+        assert!(apart(along, point(500_000, 0, 560_000)));
+        assert!(!apart(along, point(500_000, 0, 559_999)));
+        assert!(apart(along, point(500_000, 1_750_000, 0)));
+        assert!(!apart(along, point(500_000, 1_749_999, 0)));
+        assert!(apart(along, point(-300_000, 0, 0)));
+        assert!(!apart(along, point(300_000, 0, 0)));
+    }
+
+    #[test]
+    fn a_turn_sweeps_the_corner_but_can_pass_above_a_shorter_body() {
+        let p = Vec3::new(0, 1_000_000, 0);
+        let a = (p, Quat::IDENTITY);
+        let b = (p, Quat::from_yaw_mdeg(90_000).unwrap());
+        let q = Vec3::new(660_000, 0, -660_000);
+        let mut other = path(q, q);
+        let sweep =
+            |samples| Sweep::new(&Load::board(), (Vec3::ZERO, Quat::IDENTITY), samples).unwrap();
+        assert!(sweep([a, a]).clear(other));
+        assert!(sweep([b, b]).clear(other));
+        assert!(!sweep([a, b]).clear(other));
+        other.height = 600_000;
+        assert!(sweep([a, b]).clear(other));
+    }
+
+    #[test]
+    fn an_upright_load_can_turn_about_its_foot_instead_of_its_middle() {
+        // A 1.4 m part tilted 24 degrees, with its foot in the crew slot.
+        let tilt = Quat::new(1_050_277_989, 223_243_478, 0, 0).unwrap();
+        let half = Vec3::new(50_000, 700_000, 50_000);
+        let middle = Vec3::new(0, half.y, 0);
+        let load = Load {
+            half,
+            middle,
+            turn: tilt,
+            above: tilt.rotate(middle).unwrap().y,
+            ..Load::board()
+        };
+        let a = (Vec3::new(0, 150_000, 0), Quat::IDENTITY);
+        let b = (a.0, Quat::from_yaw_mdeg(30_000).unwrap());
+        let sweep = Sweep::new(&load, (Vec3::ZERO, tilt), [a, b]).unwrap();
+        let bystander = Vec3::new(400_000, 0, 693_000);
+        assert!(!sweep.clear(path(bystander, bystander)));
+        let away = Vec3::new(1_200_000, 0, 693_000);
+        assert!(sweep.clear(path(away, away)));
+    }
+
+    #[test]
+    fn a_body_at_full_length_needs_room_for_both_carrier_and_load() {
+        let upright = path(Vec3::ZERO, Vec3::ZERO);
+        let long = Path {
+            length: upright.height,
+            ..upright
+        };
+        let at = |z| Vec3::new(0, 0, z);
+        let across = |z| path(at(3_000_000), at(z));
+        assert!(apart(upright, across(1_500_000)));
+        assert!(!apart(long, across(2_309_999)));
+        assert!(apart(long, across(2_310_000)));
+        let sample = (Vec3::new(0, 1_000_000, 1_500_000), Quat::IDENTITY);
+        let load = Load::board();
+        let sweep = Sweep::new(&load, load.held().unwrap(), [sample; 2]).unwrap();
+        assert!(sweep.clear(upright));
+        assert!(!sweep.clear(long));
+        let height = i64::MAX / 1000 * 1000;
+        let tall = Path {
+            height,
+            length: height,
+            ..upright
+        };
+        assert!(!apart(tall, across(3_000_000)));
+        assert!(!sweep.clear(tall));
+    }
+}
