@@ -1550,8 +1550,9 @@ impl Slots {
 
     /// Whether a body of `build` held in place `spot` of seat `at`, sitting or standing (`stance`), has somewhere to
     /// rise to on `floor` (#1960), as [`Slots::stand`] will look: a rise point on the seat's exit; or one off it (#6607)
-    /// with a way out to it from the body's own place in the seat, else a climb out from there ([`climb_point`]). So no
-    /// body is seated where its rise would be refused. The rise point is the one [`Slots::stand`] takes: from the
+    /// with a way out to it from the body's own place in the seat, else a climb out from there ([`climb_point`]); for a
+    /// body standing there, [`find_rise`] itself, as a body that stood (#8451). So no body is seated or stands where its
+    /// rise would be refused. The rise point is the one [`Slots::stand`] takes: from the
     /// place's own stand point for a body standing in a seat of several places (#5883), else the seat's.
     #[allow(clippy::too_many_arguments)]
     fn can_rise(
@@ -1572,6 +1573,33 @@ impl Slots {
         if stance == Stance::Stand && at.most() > 1 {
             from.point.x += place.x;
             from.point.z += place.z;
+        }
+        // A body that would stand there is let out by the rise's own rule for a body that stood (#8451): a way out
+        // along its step, or a climb out, never a rise point on the exit alone. Admitted on the seated rule, a body
+        // handed into a standing place in a cut's clearance had every rise refused `off-surface`, its place held.
+        if stance == Stance::Stand {
+            let mut here = at.clone();
+            if !at.more.is_empty() {
+                here.point.x += place.x;
+                here.point.z += place.z;
+            }
+            let rise = Rise {
+                from,
+                here,
+                stood: true,
+                holds: !self.holds_of(at.thing, at.place.slot).is_empty(),
+                build,
+                around: std::sync::Arc::new(self.around(at.thing)),
+            };
+            let ground = OnFloor {
+                floor,
+                floors,
+                body,
+                node: at.floor,
+                facing: at.facing,
+                build,
+            };
+            return Ok(find_rise(&ground, &rise, &|_| false, None)?.is_some());
         }
         let Some((p, on_exit)) = rise_point_by(floor, &from, body, build, &|_| false)? else {
             return Ok(false);

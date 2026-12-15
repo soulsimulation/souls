@@ -3002,9 +3002,12 @@ fn a_body_that_stood_over_its_things_box_comes_down_only_off_it() {
     assert!(matches!(p.support, Support::Surface { .. }));
 }
 
-/// #5669: a body that stood in a raised slot whose step to its stand point is no way out (no footprint for the
-/// thing, the floor cut back under its slot) is never put at the stand point at once, as a seat's sitter is: with no
-/// climb out either, its rise is refused `off-surface` and it stays in its slot, the slot held.
+/// #5669, #8451: a raised standing slot whose step to its stand point is no way out (no footprint for the thing, the
+/// floor cut back under its slot) and that has no climb out. A body is never handed in there: its hand-in is refused
+/// `place-no-stand-point` before anything moves, the slot free, as a seat with nowhere to rise is (#1960). Before, it
+/// was handed in on the seated rule (a rise point on the exit) and its rise then refused `off-surface` for good. A
+/// body a restart hands back there is never put at the stand point at once, as a seat's sitter is: its rise is
+/// refused `off-surface` and it stays in its slot, the slot held.
 #[test]
 fn a_body_that_stood_with_no_way_down_is_refused_never_put_down() {
     let place = Place {
@@ -3013,11 +3016,70 @@ fn a_body_that_stood_with_no_way_down_is_refused_never_put_down() {
         ..chair()
     };
     let mut w = world_with(place, Vec3::new(0, 470_000, 20_000), 528, 700_000);
-    let (b, _) = stood_then_rise(&mut w);
+    let b = w.bodies[0];
+    let before = w.c.body(b).expect("a body").pose;
+    let r = stand_in(&mut w, b);
+    assert_eq!(r.expect_err("never handed in").name, "place-no-stand-point");
+    assert_eq!(w.c.body(b).expect("a body").pose, before, "never moved");
+    assert!(w.due.is_empty() && w.moves.is_empty(), "nothing started");
+    assert_eq!(w.slots.holder(w.chair), None, "the slot free");
+    restored_standing(&mut w, b);
+    let (_, handed) = rise_to_contact(&mut w, b, 2_000_000);
+    assert_eq!(
+        handed.map(|h| h.map(|_| ()).map_err(|e| e.name)),
+        Some(Err("off-surface"))
+    );
     let p = w.c.body(b).expect("a body").pose;
     assert_eq!(p.support, Support::Slot, "still in its slot: {p:?}");
     assert!(!w.c.carried(b));
     assert_eq!(w.slots.holder(w.chair), Some(b), "its slot still held");
+}
+
+/// `b`'s hand-in standing into the chair's slot at 0 µs (the sit move in the standing stance, as a form's standing
+/// hand-off asks it), on the world's floors as [`run_near`] reads them: its answer.
+fn stand_in(w: &mut World, b: Id) -> Result<crate::moves::Instance, replica::effects::Refusal> {
+    let req = Request {
+        body: b,
+        thing: w.chair,
+        slot: None,
+        mv: &mv("souls:sit"),
+        stance: Stance::Stand,
+    };
+    w.slots
+        .commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &Wet {
+                floors: &w.floors,
+                water: &w.water,
+                sealed: &w.sealed,
+                every_class: w.every_class,
+            },
+            &[req],
+            0,
+        )
+        .remove(0)
+        .1
+}
+
+/// `b` handed back standing into the chair's slot as a restart does from the log ([`Slots::restore`]): never judged
+/// as a hand-in is, so a place no hand-in admits can still hold a body that stood there before.
+fn restored_standing(w: &mut World, b: Id) {
+    w.slots
+        .restore(
+            &mut w.c,
+            b,
+            (w.chair, None),
+            None,
+            None,
+            Stance::Stand,
+            1_000_000,
+        )
+        .expect("restored standing in its slot");
+    assert_eq!(w.c.body(b).expect("a body").pose.support, Support::Slot);
 }
 
 /// Fires every timer due before `until`, every point within reach ([`Near`]): the names of the refusals the places
@@ -3044,7 +3106,8 @@ fn refused_until(w: &mut World, until: i64) -> Vec<&'static str> {
     out
 }
 
-/// #5695: a body boxed in a raised standing slot (no way to its stand point, no climb out) whose rise a walk cuts
+/// #5695: a body boxed in a raised standing slot (no way to its stand point, no climb out; handed back there by a
+/// restart, since no hand-in admits it, #8451) whose rise a walk cuts
 /// short by taking its legs (`give_way`) is never left waiting: it is answered by name (`off-surface`), nothing is left
 /// running, and it stays in its slot, the slot held. While the walk holds its legs a new rise is refused at once, by
 /// name; once the walk ends a new rise is taken and answered by name again.
@@ -3056,31 +3119,11 @@ fn a_boxed_in_body_that_stood_answers_by_name_and_takes_a_new_order() {
         ..chair()
     };
     let mut w = world_with(place, Vec3::new(0, 470_000, 20_000), 528, 700_000);
-    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
+    let rise = mv("souls:rise");
     let b = w.bodies[0];
-    let req = Request {
-        body: b,
-        thing: w.chair,
-        slot: None,
-        mv: &sit,
-        stance: Stance::Stand,
-    };
-    let r = w
-        .slots
-        .commit(
-            &mut w.c,
-            &mut w.due,
-            &mut w.mint,
-            &mut w.moves,
-            &Near,
-            &w.floors,
-            &[req],
-            0,
-        )
-        .remove(0)
-        .1;
-    r.expect("into the standing slot");
-    assert!(refused_until(&mut w, i64::MAX).is_empty());
+    // Never handed in there (#8451): only a restart hands a body back into such a place.
+    assert!(stand_in(&mut w, b).is_err(), "no hand-in");
+    restored_standing(&mut w, b);
     let rise_now = |w: &mut World, now: i64| {
         w.slots.rise(
             &mut w.c,
@@ -3113,6 +3156,116 @@ fn a_boxed_in_body_that_stood_answers_by_name_and_takes_a_new_order() {
     rise_now(&mut w, 20_000_000).expect("a new order is taken");
     assert_eq!(refused_until(&mut w, i64::MAX), vec!["off-surface"]);
     in_slot(&w);
+}
+
+/// #8451: a standing place admits only a body its rise lets out, for every class. Two places, each for a standard and
+/// a medium body: one on the floor in a cut's clearance (a place to stand by a wall: its slot 60 mm off the floor's
+/// edge, its stand point 100 mm out on the floor, no box of its own), and one raised over its thing's own box (a
+/// platform's top: the slot 470 mm up, the floor cut back round the box, its stand point past it). A
+/// hand-in either is refused `place-no-stand-point` before anything moves, or the body stands there and its rise then
+/// lets it out: on the floor, its place free, its legs a walk's. Before, a body was handed in on the seated rule
+/// (a rise point on the exit), its rise refused `off-surface` every time, the place held for good.
+#[test]
+fn i8451_a_standing_place_admits_only_a_body_its_rise_lets_out() {
+    let by_a_cut = (
+        Place {
+            height: 0,
+            stand: [0, 100_000],
+            ..chair()
+        },
+        Vec3::new(0, 0, 0),
+        60,
+        false,
+    );
+    let raised = (
+        Place {
+            height: 470_000,
+            stand: [0, 489_000],
+            ..chair()
+        },
+        Vec3::new(0, 470_000, 20_000),
+        528,
+        true,
+    );
+    let mut seen = Vec::new();
+    for (name, (place, point, front, own)) in [("by a cut", by_a_cut), ("raised", raised)] {
+        for size in [Size::Standard, Size::Medium] {
+            let mut w = world_with(place.clone(), point, front, 700_000);
+            if own {
+                w.slots.footprint(
+                    w.chair,
+                    vec![[
+                        [-250_000, -250_000],
+                        [250_000, -250_000],
+                        [250_000, 228_000],
+                        [-250_000, 228_000],
+                    ]],
+                );
+            }
+            let build = replica::kinds::sizes::Build {
+                size,
+                ..replica::kinds::sizes::Build::STANDARD
+            };
+            let b = w.mint.mint().expect("id");
+            let frame = Frame {
+                node: fixture(1),
+                slot: None,
+            };
+            let placed = w.floors[&fixture(1)]
+                .place(b, frame, Vec3::new(-1_500_000, 0, 600_000), Quat::IDENTITY)
+                .expect("placed");
+            // west of the place, clear of the world's own two bodies and of the line from them to it
+            w.c.add_built(family(), placed, build).expect("added");
+            w.slots.admit(b, build);
+            w.every_class = true;
+            let before = w.c.body(b).expect("a body").pose;
+            let case = format!("{name}, {}", size.name());
+            match stand_in(&mut w, b) {
+                Err(r) => {
+                    assert_eq!(r.name, "place-no-stand-point", "{case}: {r:?}");
+                    assert_eq!(w.c.body(b).unwrap().pose, before, "{case}: never moved");
+                    assert_eq!(w.slots.holder(w.chair), None, "{case}: the place free");
+                    seen.push((case, false));
+                }
+                Ok(_) => {
+                    run_near(&mut w, i64::MAX);
+                    assert_eq!(w.c.body(b).unwrap().pose.support, Support::Slot, "{case}");
+                    let (contact, handed) = rise_to_contact(&mut w, b, 2_000_000);
+                    assert!(
+                        matches!(handed, Some(Ok(_))),
+                        "{case}: it rises: {handed:?}"
+                    );
+                    step_until_landed(&mut w, b, contact);
+                    let me = w.c.body(b).unwrap().pose;
+                    assert!(
+                        matches!(me.support, Support::Surface { .. }),
+                        "{case}: {me:?}"
+                    );
+                    assert!(
+                        me.position.z >= i64::from(front) * 1000,
+                        "{case}: on the floor {me:?}"
+                    );
+                    assert_eq!(w.slots.holder(w.chair), None, "{case}: let go");
+                    assert!(
+                        w.c.claim(b, &walk_shape()).is_ok(),
+                        "{case}: a walk takes its legs"
+                    );
+                    seen.push((case, true));
+                }
+            }
+        }
+    }
+    let seen: Vec<(&str, bool)> = seen.iter().map(|(c, a)| (c.as_str(), *a)).collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("by a cut, standard", false),
+            ("by a cut, medium", false),
+            ("raised, standard", true),
+            ("raised, medium", true),
+        ],
+        "which hand-ins are admitted"
+    );
 }
 
 /// #5883: a body handed standing into a slot of several places (E16: a dance floor's one slot for its dancers) takes
