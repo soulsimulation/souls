@@ -135,6 +135,12 @@ fn a_crew_admitted_at_one_tick_of_the_controller_and_held_at_the_next_stops_wher
     );
 }
 
+// Keep the standard radius but give the visitor room beneath the raised panel.
+const VISITOR_MM: i64 = 700;
+fn visitor() -> Id {
+    id(94)
+}
+
 /// The bodies on `world`'s ground where `placed` has them, else where `at` says.
 fn bodies_of(
     world: &Replica,
@@ -158,7 +164,11 @@ fn bodies_of(
             (pose.position, pose.orientation)
         });
         let placed = b.town.surfaces[&g].place(body, frame, p, q).unwrap();
-        b.add_body(humanoid(), placed)?;
+        let mut build = replica::kinds::sizes::Build::STANDARD;
+        if body == visitor() {
+            build.height_mm = VISITOR_MM;
+        }
+        b.add_body_built(humanoid(), placed, build)?;
     }
     Ok(b)
 }
@@ -280,7 +290,7 @@ fn a_crew_held_by_a_refused_load_is_held_the_same_after_a_restart() {
 fn two_leaves_in_one_tick_wait_for_a_clear_landing_and_are_each_answered_once() {
     use worldd::engine::steps::pending_member_leave_answers;
     fn other() -> (Id, Vec3) {
-        (id(94), Vec3::new(origin().x, 0, origin().z - 3_000_000))
+        (visitor(), Vec3::new(origin().x, 0, origin().z - 3_000_000))
     }
     fn scene() -> Replica {
         built_with(false, true, Some(other()))
@@ -301,6 +311,9 @@ fn two_leaves_in_one_tick_wait_for_a_clear_landing_and_are_each_answered_once() 
         let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
         assert!(center.z < origin().z - 1_000_000);
         let (third, away) = other();
+        let underside = material_xform(clock.run.replay_on(scene()).tree()).pos.y;
+        assert!(VISITOR_MM * 1000 < underside);
+        assert!(underside < replica::kinds::sizes::Build::STANDARD.height_mm * 1000);
         // The walker's radius overlaps the landing even with its centre outside the panel.
         let edge = Vec3::new(center.x, 0, center.z - 650_000);
         let enter = clock.ask(101, third, "eden:walk", ground(), point(edge));
