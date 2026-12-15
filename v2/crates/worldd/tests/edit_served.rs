@@ -3576,6 +3576,8 @@ mod put_holders;
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
 mod carry_round;
+#[path = "edit_served/defined_assembly.rs"]
+mod defined_assembly;
 #[path = "edit_served/edge_walk.rs"]
 mod edge_walk;
 #[path = "edit_served/edit_order.rs"]
