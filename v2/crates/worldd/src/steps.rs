@@ -762,7 +762,68 @@ impl Engine {
                         return None;
                     }
                     let solids = sim::ground::scene::solids_under(tree, ph, ph).ok()?;
-                    open_side(center, axis, load.half_length, across, ends, &solids)
+                    let preferred =
+                        open_side(center, axis, load.half_length, across, ends, &solids);
+                    let classes = [bodies[0].1, bodies[1].1];
+                    if classes.iter().all(|s| s.reach_more_mm() == 0) {
+                        return preferred;
+                    }
+                    let Some(contacts) = end_contacts(load) else {
+                        return preferred;
+                    };
+                    let Ok(world) = sim::ground::scene::xform_to(tree, ph, gh) else {
+                        return preferred;
+                    };
+                    let to = replica::pose::Frame {
+                        node: plan,
+                        slot: Some(slot),
+                    };
+                    let clear = |i: usize, side: i64| {
+                        let [dx, dz] = Load::stand_at([0, 0], axis, [ends[1 - i], side]);
+                        let Ok(p) = Vec3::new(center.x, 0, center.z).plus(Vec3::new(dx, 0, dz))
+                        else {
+                            return false;
+                        };
+                        if check_delta(center, p).is_err() {
+                            return false;
+                        }
+                        let radius = classes[i].radius_mm();
+                        if sim::ground::scene::cut_at(
+                            tree,
+                            plan,
+                            part,
+                            to,
+                            Vec3::ZERO,
+                            turn,
+                            radius,
+                            p,
+                        )
+                        .unwrap_or(true)
+                            || solids.iter().any(|s| {
+                                s.y1 > sim::ground::BODY_LOW * 1000
+                                    && s.y0 < sim::ground::BODY_HIGH * 1000
+                                    && sim::ground::cut_round(&s.ring, [p.x, p.z], radius)
+                            })
+                        {
+                            return false;
+                        }
+                        let Ok(at) = world.point(p) else {
+                            return false;
+                        };
+                        members
+                            .iter()
+                            .filter(|m| self.activities.holder(m.body).is_some())
+                            .all(|m| {
+                                stands(c, m.body).is_ok_and(|(g, feet)| {
+                                    g != ground
+                                        || (check_delta(feet, at).is_ok()
+                                            && apart(feet, at)
+                                                >= classes[i].apart_mm(body_class(c, m.body))
+                                                    * 1000)
+                                })
+                            })
+                    };
+                    working_side(contacts, ends, classes, across, preferred, clear)
                 },
             )?;
             let stations = match self.raise_here(tree, ground, (plan, slot), part, origin)? {
@@ -1012,6 +1073,55 @@ fn open_side(
     None
 }
 
+/// The auxiliary reach estimate must not evaluate a hand beyond representable
+/// bounds. Within half the integer range both offsets and their sum fit.
+fn end_contacts(load: &Load) -> Option<[i64; 2]> {
+    if !(0..=i64::MAX / 2).contains(&load.half_length)
+        || load
+            .grips
+            .iter()
+            .any(|g| g.unsigned_abs() > load.half_length as u64)
+    {
+        return None;
+    }
+    Some(load.grips.map(|g| load.hold_along(g)))
+}
+
+/// Keep the authored pair when both workers fit beside the seated part.
+/// A larger pair can stand together on a free side, leaving the extra room
+/// their classes need up to the limiting grip's reach. This
+/// only chooses the pickup. Every carry and fit still checks the actual poses.
+fn working_side(
+    grips: [i64; 2],
+    ends: [i64; 2],
+    classes: [replica::kinds::sizes::Size; 2],
+    across: i64,
+    preferred: Option<i64>,
+    clear: impl Fn(usize, i64) -> bool,
+) -> Option<i64> {
+    let extra = classes.into_iter().map(|s| s.reach_more_mm()).max()? * 1000;
+    let along = ends[0].abs_diff(grips[0]).max(ends[1].abs_diff(grips[1]));
+    let reach = sim::activity::carry::GRIP_REACH as u64;
+    if extra == 0
+        || along >= reach
+        || across.unsigned_abs() > reach
+        || ends[1].abs_diff(ends[0]) < classes[0].room_mm(classes[1]) as u64 * 1000
+        || (clear(0, preferred.unwrap_or(across)) && clear(1, preferred.unwrap_or(-across)))
+    {
+        return preferred;
+    }
+    let limit = (reach * reach - along * along).isqrt() as i64;
+    let width = limit.min(across.abs().saturating_add(extra));
+    if width < across.abs() {
+        return preferred;
+    }
+    let side = width * preferred.unwrap_or(across).signum();
+    [side, -side]
+        .into_iter()
+        .find(|&s| clear(0, s) && clear(1, s))
+        .or(preferred)
+}
+
 /// End stations follow the lying load's own axis. Standing carriers approach the existing grips.
 fn stations(
     load: &Load,
@@ -1152,6 +1262,74 @@ mod station_tests {
         assert_eq!(
             positions(Vec3::new(0, 0, i64::MAX)).unwrap_err().name,
             "member.stance-invalid"
+        );
+    }
+
+    #[test]
+    fn extreme_stations_do_not_reach_clearance_geometry() {
+        use replica::kinds::sizes::Size::Medium;
+        let far = i64::MAX / 1000 * 1000;
+        for (ends, across) in [([-far, far], 450_000), ([-850_000, 850_000], far)] {
+            assert_eq!(
+                working_side(
+                    [-1_197_000, 1_197_000],
+                    ends,
+                    [Medium; 2],
+                    across,
+                    None,
+                    |_, _| panic!("unbounded clearance probe")
+                ),
+                None
+            );
+        }
+        let mut load = Load::board();
+        assert!(end_contacts(&load).is_some());
+        load.grips = [-far, far];
+        assert_eq!(end_contacts(&load), None);
+        load.half_length = i64::MAX;
+        assert_eq!(end_contacts(&load), None);
+    }
+
+    #[test]
+    fn side_by_side_places_need_room_for_both_workers() {
+        use replica::kinds::sizes::Size::{Large, Medium, Standard};
+        let grips = [-1_197_000, 1_197_000];
+        let ends = [-850_000, 850_000];
+        let choose = |classes, preferred, clear: fn(usize, i64) -> bool| {
+            working_side(grips, ends, classes, 450_000, preferred, clear)
+        };
+        // A wide pair fits together inside the end posts but not beside
+        // the holders on the opposite side. Keep both end grips in reach.
+        let inner = |_: usize, s: i64| s <= -478_000;
+        assert_eq!(choose([Medium; 2], None, inner), Some(-560_000));
+        assert_eq!(choose([Medium; 2], Some(450_000), inner), Some(-560_000));
+        assert_eq!(
+            choose([Medium; 2], None, |_, s| s >= 478_000),
+            Some(560_000)
+        );
+        assert_eq!(choose([Medium; 2], None, |_, _| true), None);
+        assert_eq!(choose([Medium; 2], None, |_, _| false), None);
+        // A space clear at just one end is not a working side.
+        assert_eq!(choose([Medium; 2], None, |i, _| i == 0), None);
+        assert_eq!(
+            choose([Medium; 2], Some(-450_000), |_, _| false),
+            Some(-450_000)
+        );
+        assert_eq!(choose([Standard; 2], None, inner), None);
+        assert_eq!(choose([Standard; 2], Some(450_000), inner), Some(450_000));
+        let width = choose([Medium, Large], None, |_, s| s > 588_000).unwrap();
+        let reach = sim::activity::carry::GRIP_REACH;
+        assert!(width.pow(2) + (grips[0] - ends[0]).pow(2) <= reach.pow(2));
+        assert_eq!(
+            working_side(
+                [-550_000, 550_000],
+                [-350_000, 350_000],
+                [Medium; 2],
+                450_000,
+                None,
+                inner
+            ),
+            None
         );
     }
 
