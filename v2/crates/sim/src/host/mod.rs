@@ -163,7 +163,7 @@ pub trait Links {
         None
     }
     /// Whether `body` may stand at `at` (x and z) on `node`'s ground as a crossing lands it there (#6263).
-    fn stands(&self, _body: Id, _node: Id, _at: Vec3) -> bool {
+    fn stands(&self, _body: &Moved, _node: Id, _at: Vec3) -> bool {
         false
     }
     /// The ground the track last given for `body` lands it on, when not dry (#3225: across a shore), taken once.
@@ -768,7 +768,7 @@ fn along_end(links: &impl Links, body: &Moved, link: Id, track: &Track) -> Vec<E
         .take_while(|&off| off <= half)
         .flat_map(|off| [off, -off])
         .map(|off| Vec3::new(last.x + dx * off / len, last.y, last.z + dz * off / len))
-        .filter(|&q| links.stands(body.id, track.to, q))
+        .filter(|&q| links.stands(body, track.to, q))
         .filter_map(|q| match track.arrive {
             None => Some(EndSpot { stand: q, line: q }),
             Some(_) => links

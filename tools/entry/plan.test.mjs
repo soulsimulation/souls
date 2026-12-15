@@ -2,9 +2,12 @@
 // acceptance item of the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import * as P from './plan.mjs';
+import {joinErrors, validateEntry} from './format.mjs';
+import {layoutStock} from '../playtest/rack-bay/layout-stock.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const kinds = P.libraryKinds();
@@ -116,4 +119,68 @@ test('E301.5: each plan draws a flat mark where each standing part\'s foot goes,
     assert.equal(lines.length, 4, k);
     for (const s of shape.shapes) assert.ok(s.kind === 'box' && s.at[1] * 2 === s.size[1] && s.size[1] <= 10, `${k}: flat on the ground`);
   }
+});
+
+test('joined rows use the published build child and preserve every legacy place and stock pose', () => {
+  const build = entry('mars:deck_single').children.build;
+  assert.deepEqual(build, {kind: 'mars:carry_activity', most: 1});
+  assert.deepEqual(entry('mars:shade_site').children.build, build);
+  for (const [bays, stair] of [
+    [2, {bay: 1, side: 'l'}],
+    [2, null],
+    [3, {bay: 1, side: 'l'}],
+    [3, {bay: 3, side: 'r'}],
+  ]) {
+    const options = {bays, stair, kinds};
+    const legacy = P.deckRow(options);
+    const joinedKind = `test:deck_row_${bays}`;
+    const joined = P.deckRow({...options, joined: true, kind: joinedKind});
+    const {kind, children, ...layout} = joined;
+    assert.equal(kind, joinedKind);
+    assert.deepEqual(children, {build});
+    // Serialized equality also covers slot and join ordering.
+    assert.equal(P.write(layout), P.write({...legacy, kind: undefined}));
+    assert.deepEqual(validateEntry(joined), []);
+    assert.deepEqual(joinErrors(joined, kinds), []);
+    const origin = [65000, 0, -24000];
+    const stock = layoutStock(joined, origin, {kindEntries: kinds});
+    assert.equal(stock.ok, true, JSON.stringify(stock));
+    assert.deepEqual(stock, layoutStock(legacy, origin, {kindEntries: kinds}));
+  }
+});
+
+test('joined generation requires a creator namespace and refuses incompatible geometry', () => {
+  const options = {bays: 2, joined: true, kinds};
+  assert.throws(() => P.deckRow(options), /require an explicit kind/);
+  for (const kind of ['mars:unpublished_row', 'souls:unpublished_row', 'eden:unpublished_row']) {
+    assert.throws(() => P.deckRow({...options, kind}), /reserved or in the library/);
+  }
+  assert.throws(() => P.deckRow({...options, kind: 'invalid'}), /namespace:name/);
+  assert.throws(() => P.deckRow({...options, kind: 'test:row', deckMm: 1500}), /seats beams at 500, 1800 mm/);
+});
+
+test('joined generation requires the published assembly activity source', () => {
+  const library = new Map(kinds);
+  const options = {bays: 2, joined: true, kind: 'test:row', kinds: library};
+  library.delete('mars:carry');
+  assert.throws(() => P.deckRow(options), /no entry for mars:carry/);
+
+  const source = structuredClone(entry('mars:carry'));
+  library.set('mars:carry', source);
+  source.kind = 'mars:other';
+  assert.throws(() => P.deckRow(options), /must publish mars:carry_activity/);
+  source.kind = 'mars:carry';
+  const {front} = source.roles;
+  source.roles = {front, lasts_s: 10, now: {floor: 'front'}};
+  assert.throws(() => P.deckRow(options), /at least two activity roles/);
+  source.roles = entry('mars:carry').roles;
+  source.state.member_steps.default = 'moves';
+  assert.throws(() => P.deckRow(options), /member_steps.default assembly/);
+});
+
+test('the command prints legacy bytes by default and accepts a custom kind for a joined row', () => {
+  const run = (...args) => execFileSync(process.execPath, [fileURLToPath(new URL('./plan.mjs', import.meta.url)), ...args], {encoding: 'utf8'});
+  assert.equal(run('--bays', '2'), readFileSync(root + P.ROWS[0].file, 'utf8'));
+  assert.equal(run('--bays', '2', '--joined', '--kind', 'test:joined_row'),
+    P.write(P.deckRow({bays: 2, joined: true, kind: 'test:joined_row', kinds})));
 });

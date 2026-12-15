@@ -30,6 +30,61 @@ fn refused(op: Option<usize>, name: &'static str, detail: String) -> Refused {
     Refused { op, name, detail }
 }
 
+/// Additional name counters for generated links involving a creator's
+/// placement. The boot table cannot predict new assemblies or part kinds.
+/// Each defaulted place can link once to each distinct earlier peer, even
+/// when only that peer names the joint. A Move can slot an earlier child
+/// but cannot change its parent. Read child counts without walking subtrees.
+pub(crate) fn live_joint_ids(edit: &Edit, copy: &Replica) -> u64 {
+    let tree = copy.tree();
+    let mut kinds = BTreeMap::new();
+    let mut earlier = BTreeMap::<Ref, (usize, bool)>::new();
+    let mut extra = 0usize;
+    let limit = edit::OPS_MOST.saturating_sub(edit.ops.len());
+    for op in &edit.ops {
+        let Op::Place {
+            name,
+            kind,
+            parent,
+            at,
+            ..
+        } = op
+        else {
+            continue;
+        };
+        kinds.insert(*name, kind);
+        let (count, custom) = earlier.entry(*parent).or_default();
+        let live = !copy.header().kinds.contains(kind);
+        if at.slot.is_some() {
+            let (custom_owner, existing) = match parent {
+                Ref::New(n) => (
+                    kinds
+                        .get(n)
+                        .is_some_and(|k| !copy.header().kinds.contains(k)),
+                    0,
+                ),
+                Ref::Node(id) => {
+                    let Some(h) = tree.handle(*id) else { continue };
+                    (
+                        tree.node(h)
+                            .is_some_and(|n| !copy.header().kinds.contains(n.kind())),
+                        tree.children(h).map_or(0, |c| c.len()),
+                    )
+                }
+            };
+            if live || *custom || custom_owner {
+                extra = extra.saturating_add(existing).saturating_add(*count);
+                if extra >= limit {
+                    return limit as u64;
+                }
+            }
+        }
+        *count += 1;
+        *custom |= live;
+    }
+    extra as u64
+}
+
 /// The batch with each place of a part into a bay's slot joined as a Soul's put joins it (see the module's notes).
 /// A batch with no such place is left as it is; one the world's check would refuse is left for that check to refuse.
 pub fn with_joins(

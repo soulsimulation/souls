@@ -1334,6 +1334,7 @@ fn measure(
     let stand = |town: &sim::walk::town::Town, node: Id, at: Vec3| {
         let body = sim::mover::Body {
             id: measuring_body(),
+            height_mm: replica::kinds::sizes::Build::STANDARD.height_mm,
             pose: Pose {
                 frame: Frame { node, slot: None },
                 position: at,

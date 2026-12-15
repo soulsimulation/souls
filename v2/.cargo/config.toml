@@ -1,0 +1,7 @@
+# Each checkout builds in its own ignored target folder (#8399). Cargo judges a crate of this workspace fresh by file
+# time, not by which checkout's files it was built from, so a `build-dir` shared by checkouts (one set in a cargo config
+# above the repository) let one worktree's check use crates another built from other source. This overrides such a
+# setting. It is cargo's default when no target folder is named. An explicit CARGO_BUILD_BUILD_DIR still wins. Only
+# caches keyed by source are shared: cargo's registry and git checkouts, and sccache.
+[build]
+build-dir = "{workspace-root}/target"

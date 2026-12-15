@@ -296,6 +296,7 @@ struct SurfaceLayout {
 }
 #[derive(Clone)]
 struct OpenCut {
+    headroom: Arc<crate::ground::Headroom>,
     squares: BTreeMap<(i32, i32), Arc<Vec<Piece>>>,
     meets: Vec<SquareMeet>,
     doors: BTreeMap<Id, Id>,
@@ -376,6 +377,7 @@ impl Basis {
         if let Some(t) = &basis.open.tops {
             surface = surface.on_terrain_shared(Arc::clone(t), flags);
         }
+        surface.set_headroom(&basis.open.headroom);
         Ok(surface)
     }
     /// The height a body on the open ground stands at, its covers' tops included: none on flat ground.
@@ -707,6 +709,7 @@ impl Rebuilt {
                                     .collect(),
                             );
                         }
+                        surface.set_headroom(&basis.open.headroom);
                         (surface, self.before_layout.count)
                     } else {
                         (self.after.surface(key.0, key.1, ground)?, 0)
@@ -946,6 +949,11 @@ impl Installing<'_> {
                     on.extend(flags.iter().cloned());
                 }
                 if let Some(s) = self.surfaces.get_mut(&ground) {
+                    // The tops it stands on, new where the terrain or the covers changed (#8366).
+                    if let Some(t) = &after.open.tops {
+                        s.retop(Arc::clone(t));
+                    }
+                    s.set_headroom(&after.open.headroom);
                     let mut next = s.replace(&drop, add, on);
                     for (sq, pieces, ..) in &squares {
                         let n = pieces.len() as u32;
@@ -1409,11 +1417,15 @@ impl Town {
         // The open ground's squares are cut again alone unless the part changes the ground's own node: a link that
         // only ends on it (a building's front door) changes its doorways, which the cut reads again with the squares
         // about them (`Index::recut`'s gates), not the ground itself (#8150).
-        let cut_ids: Vec<Id> = if crate::ground::changed_itself(base, part).contains(&ground) {
-            ids.clone()
-        } else {
-            ids.iter().copied().filter(|&n| n != ground).collect()
-        };
+        // #8366: nor when it changes only the ground's terrain (its tiles): the squares are cut again where the tiles
+        // differ, on the new tiles.
+        let terrain = crate::ground::terrain_only(part, ground);
+        let cut_ids: Vec<Id> =
+            if crate::ground::changed_itself(base, part).contains(&ground) && !terrain {
+                ids.clone()
+            } else {
+                ids.iter().copied().filter(|&n| n != ground).collect()
+            };
         // A part that holds a floor, a stair or a ladder of its own, or a frame whose standing place a joint makes or
         // unmakes (racks T9, T6), changes what is ground where it is: the ground is built again from the tree, as a
         // start builds it, never left as it was. A part is in a thing (a bay, a crew) before or after the change; a
@@ -1475,7 +1487,9 @@ impl Town {
                     .map(|&f| parent(base, f).or_else(|| parents.get(&f).copied()))
                     .collect();
                 let r = match things {
-                    Some(things) => Town::recut(&kids, base, &cut_ids, basis, &things, &edge_scene),
+                    Some(things) => {
+                        Town::recut(&kids, base, &cut_ids, terrain, basis, &things, &edge_scene)
+                    }
                     None => Err("a floor of no building"),
                 };
                 match r {
@@ -1617,6 +1631,7 @@ impl Town {
         before: &BTreeSet<Id>,
         after: &Tree,
         ids: &[Id],
+        terrain: bool,
         basis: &Basis,
         things: &BTreeSet<Id>,
         edge_scene: &EdgeScene,
@@ -1636,7 +1651,7 @@ impl Town {
         };
         let r = basis
             .index
-            .recut(before, after, ids, basis.size.radius_mm(), &cut)?;
+            .recut(before, after, ids, basis.size.radius_mm(), terrain, &cut)?;
         // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
         // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
         // standing there would have no ground (#6290). A change that moves it out already builds whole (a square not
@@ -1690,7 +1705,14 @@ impl Town {
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
         // open ground new ones; otherwise the terrain stays the one shared. Where they differ is kept (#6815).
         let mut tops_at = Vec::new();
-        if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
+        // #8366: new tiles give the open ground a new terrain, its tops over it, and every body or link's end standing
+        // where they differ stands at another height: as tops that moved.
+        if !r.terrain_at.is_empty() {
+            let raw = r.index.terrain().ok_or("the terrain")?;
+            cut_open.tops = Some(Arc::new(raw.with_tops(&r.index.tops())));
+            cut_open.terrain = Some(raw);
+            tops_at.extend(r.terrain_at.iter().copied());
+        } else if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
             let now = raw.with_tops(&r.index.tops());
             if !now.same_tops(t) {
                 tops_at = t.tops_moved(&now);
@@ -1716,6 +1738,7 @@ impl Town {
         // The squares whose pieces the change changed, as boxes (µm).
         let mut reshaped = Vec::new();
         for (sq, pieces, meets, on, wet) in r.squares {
+            Arc::make_mut(&mut cut_open.headroom).update(sq, &r.headroom);
             let same = open.squares.get(&sq).is_some_and(|old| **old == pieces);
             if !same {
                 let s = crate::ground::SQUARE * 1000;
@@ -2296,6 +2319,29 @@ impl Town {
         nodes.into_iter().map(|(_, effect)| effect).collect()
     }
 
+    /// Keep an active landing on the prepared dry cut, including a point
+    /// on a square edge. The controller owns the endpoint until it lands.
+    pub fn check_landings(&self, r: &Rebuilt, c: &Controller) -> Result<(), Refusal> {
+        let square = |v: i64| v.div_euclid(crate::ground::SQUARE * 1000) as i32;
+        let cells = |v: i64| square(v.saturating_sub(1))..=square(v);
+        for (size, p, height) in c.dry_landings(self.ground) {
+            let b = r.after.classes.get(&size).unwrap_or(&r.after);
+            let xz = [p.x, p.z];
+            let held = b.size == size
+                && cells(p.x).any(|x| {
+                    cells(p.z).any(|z| {
+                        b.square((x, z))
+                            .is_some_and(|s| exits::piece_of(s, p).is_some())
+                    })
+                });
+            let cut = &b.open;
+            if !held || !cut.headroom.permits(cut.tops.as_deref(), height, xz, xz) {
+                return Err(refusal("edit.body-support-changed", "landing blocked"));
+            }
+        }
+        Ok(())
+    }
+
     /// Lookup-only preflight before the caller commits the same prepared map and part.
     pub fn check_install(&self, r: &Rebuilt) -> Result<(), Refusal> {
         if !r.classes.keys().eq(self.classes.keys()) {
@@ -2568,6 +2614,7 @@ impl Town {
             .as_ref()
             .map(|t| Arc::new(t.with_tops(&index.tops())));
         // The map and the open ground's own surface, from the same cut: on two threads when it may fan out.
+        let headroom = Arc::new(open.headroom().clone());
         let ground_of = || {
             let (mut pieces, mut meets, mut squares) = (Vec::new(), Vec::new(), BTreeMap::new());
             let mut square_pieces = BTreeMap::new();
@@ -2586,6 +2633,7 @@ impl Town {
             if let Some(t) = &tops {
                 surface = surface.on_terrain_shared(Arc::clone(t), on);
             }
+            surface.set_headroom(&headroom);
             (surface, meets, squares, square_pieces, square_flags)
         };
         let map_of = || {
@@ -2669,6 +2717,7 @@ impl Town {
             classes: BTreeMap::new(),
             index,
             open: Arc::new(OpenCut {
+                headroom,
                 squares,
                 meets,
                 doors: gdoors,
@@ -2810,6 +2859,7 @@ impl Town {
                             0
                         }
                     },
+                    height_mm: body.height_mm,
                     ..replica::kinds::sizes::Build::STANDARD
                 },
             )?;
@@ -4226,6 +4276,12 @@ impl Town {
         goal: Vec3,
     ) -> Result<(Vec<Leg>, RouteMetrics), Refusal> {
         let size = self.size_of(body.id);
+        if node == self.ground
+            && node_of(body) == node
+            && let Some(surface) = self.surfaces_for(size).and_then(|s| s.get(&node))
+        {
+            surface.check_headroom(body, goal)?;
+        }
         let (has, wet) = if size == Size::Standard {
             (self.water.has(body.id), self.water.here(&self.map, body))
         } else {
@@ -4944,6 +5000,12 @@ impl<'a> View<'a> {
     /// way (C17, #3453): [`Town::plan`]'s route, the ground it crosses not recorded (a form's walk is not planned again
     /// by the ladder).
     pub fn plan(&self, body: &Body, node: Id, goal: Vec3) -> Result<Vec<Leg>, Refusal> {
+        if node == self.ground
+            && node_of(body) == node
+            && let Some(surface) = self.surface_of(body)
+        {
+            surface.check_headroom(body, goal)?;
+        }
         let mut scratch = self.scratch.borrow_mut();
         plan_on(
             &mut MapRef::Shared(self.map, &mut scratch),
@@ -5199,6 +5261,19 @@ impl Town {
                 .get(&node)
                 .ok_or_else(|| refusal("no-surface", show(node)))?
                 .place(body.id, Frame { node, slot: None }, p, Quat::IDENTITY)?;
+            at.height_mm = body.height_mm;
+            if let Support::Surface { height, .. } = body.pose.support {
+                at.pose.support = Support::Surface {
+                    surface: node,
+                    height,
+                };
+                at.pose.position.y = at
+                    .pose
+                    .position
+                    .y
+                    .checked_add(height)
+                    .ok_or_else(|| refusal("out-of-range", "support height"))?;
+            }
         }
         self.planned.insert(body.id, ground);
         self.planned_squares.insert(body.id, squares);
@@ -5265,7 +5340,7 @@ impl Town {
                     Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
                 });
                 let mut stand = self
-                    .landing(size, to, stand)
+                    .landing(body, to, stand)
                     .ok_or_else(|| refusal("link-end-off-ground", show(link)))?;
                 // The open ground's pieces are a plan at 0; a body there stands on its terrain (#3227).
                 if to == self.ground {
@@ -5333,7 +5408,7 @@ impl Town {
                         Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000)
                     });
                 let stand = self
-                    .landing(size, to, stand)
+                    .landing(body, to, stand)
                     .ok_or_else(|| refusal("link-end-off-ground", show(link)))?;
                 if let Some(p) = line.last_mut() {
                     *p = to_here(stand, &pt).map_err(out)?;
@@ -5342,7 +5417,7 @@ impl Town {
             }
         } else if let Some(last) = line.last_mut() {
             *last = self
-                .landing(size, to, *last)
+                .landing(body, to, *last)
                 .ok_or_else(|| refusal("link-end-off-ground", show(link)))?;
         }
         // The same admitted support offset follows the original mover-owned crossing line.
@@ -5412,14 +5487,16 @@ impl Town {
     /// Where a crossing stands a body on `node` for the point `at` (µm, its frame): `at` when the mover's surface
     /// holds it, else the surface's nearest legal point within [`LAND`] (N5's map and N6's mover cut the ground
     /// apart, so a link's end on a map piece's edge can lie just off the mover's), else none (#3168).
-    fn landing(&self, size: Size, node: Id, at: Vec3) -> Option<Vec3> {
+    fn landing(&self, body: &Body, node: Id, at: Vec3) -> Option<Vec3> {
+        let size = self.size_of(body.id);
         let s = self.surfaces_for(size)?.get(&node)?;
-        let frame = Frame { node, slot: None };
-        if s.place(node, frame, at, Quat::IDENTITY).is_ok() {
+        if s.land(body, at).is_ok() {
             return Some(at);
         }
         let (_, q) = exits::nearest(s.pieces(), at)?;
-        (flat2(q, at) <= i128::from(LAND.min(size.radius_mm() * 1000)).pow(2)).then_some(q)
+        (flat2(q, at) <= i128::from(LAND.min(size.radius_mm() * 1000)).pow(2)
+            && s.land(body, q).is_ok())
+        .then_some(q)
     }
 }
 
@@ -5503,8 +5580,8 @@ impl Links for Town {
         }
     }
 
-    fn stands(&self, body: Id, node: Id, at: Vec3) -> bool {
-        let q = self.landing(self.size_of(body), node, at);
+    fn stands(&self, body: &Body, node: Id, at: Vec3) -> bool {
+        let q = self.landing(body, node, at);
         q.is_some_and(|q| (q.x, q.z) == (at.x, at.z))
     }
 
@@ -5544,11 +5621,7 @@ impl Town {
             crate::gaits::Ground::Dry => Some(dry),
             g => self.water.surfaces(g).and_then(|s| s.get(&ground)),
         };
-        let frame = Frame {
-            node: ground,
-            slot: None,
-        };
-        let stand = match on.map(|s| s.place(body.id, frame, land, body.pose.orientation)) {
+        let stand = match on.map(|s| s.land(body, land)) {
             Some(Ok(b)) => b.pose.position,
             Some(Err(r)) => return Some(Err(r)),
             None => return Some(Err(refusal("no-surface", show(ground)))),
