@@ -62,6 +62,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod carry_room;
 mod raise;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
