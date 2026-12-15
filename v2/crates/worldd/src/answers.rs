@@ -2205,7 +2205,7 @@ impl EditQueue {
 }
 
 enum CheckJob {
-    Edit(Id, Edit, Minter),
+    Edit(Id, Edit, Minter, u64),
     /// A creator's undo or redo (#3694): the asker, whether a redo, and the effects the clock's history previewed.
     Undo(Box<(Id, Actor, bool, Vec<Effect>)>),
     /// A Soul's set-down (#3604).
@@ -2380,6 +2380,39 @@ fn sets_weather(part: &Part) -> bool {
 /// gives (its own count from 1, one per intent and new thing).
 pub const CHECK_IDS: u64 = replica::ids::COUNTER_LIMIT / 2;
 
+fn edit_names(edit: &Edit) -> u64 {
+    edit.ops
+        .iter()
+        .filter(|op| {
+            matches!(
+                op,
+                edit::Op::Place { .. } | edit::Op::Doorway { .. } | edit::Op::Link { .. }
+            )
+        })
+        .count() as u64
+}
+
+/// A newer worker copy can have more peers than intake saw. Never plan a
+/// generated link with a counter the clock could already have given away.
+fn check_reservation(edit: &Edit, start: &Minter, end: u64) -> Result<(), Refused> {
+    let needed = start
+        .next()
+        .checked_add(edit_names(edit))
+        .ok_or_else(|| Refused {
+            op: None,
+            name: "edit.ids-exhausted",
+            detail: "the generated names exceed the counter range".into(),
+        })?;
+    if needed > end {
+        return Err(Refused {
+            op: None,
+            name: "edit.stale",
+            detail: "the expanded edit needs more names than reserved, send it again".into(),
+        });
+    }
+    Ok(())
+}
+
 /// Reserves only existing creator name counters at recorded intake; the live counter never rewinds. `parts` more are
 /// reserved for the parts placed buildings bring, which the edit checker adds to the edit (#5006,
 /// `buildsafe::with_buildings`, at most `buildsafe::parts_ids`), so no later intent or edit is given one of them.
@@ -2391,17 +2424,7 @@ fn reserve_edit(
 ) -> Result<Minter, Refused> {
     let reserved = Minter::at(lineage, *next);
     let mut end = reserved.clone();
-    // Every operation the edit lowering names a new id for (`sim::edit`'s `names`): a link too (#3934).
-    let own = edit
-        .ops
-        .iter()
-        .filter(|op| {
-            matches!(
-                op,
-                edit::Op::Place { .. } | edit::Op::Doorway { .. } | edit::Op::Link { .. }
-            )
-        })
-        .count() as u64;
+    let own = edit_names(edit);
     for _ in 0..own.saturating_add(parts) {
         end.mint().map_err(|e| Refused {
             op: None,
@@ -4073,11 +4096,14 @@ impl Clock {
                 &mut self.next_intent,
                 self.edits.as_ref().map_or(0, |q| {
                     buildsafe::parts_ids(&e, &q.parts, self.replica.tree())
+                        .saturating_add(crate::edit_joins::live_joint_ids(&e, &self.replica))
                 }),
             ) {
                 Ok(reserved) => {
                     if let Some(tx) = &self.edits
-                        && tx.send(CheckJob::Edit(id, e, reserved)).is_ok()
+                        && tx
+                            .send(CheckJob::Edit(id, e, reserved, self.next_intent))
+                            .is_ok()
                     {
                         self.outstanding += 1;
                     } else {
@@ -11810,8 +11836,8 @@ fn edit_checker(
                 while world.as_ref().is_some_and(|w| tests::held(w.creator)) {
                     thread::sleep(Duration::from_millis(1));
                 }
-                let (id, e, reserved) = match job {
-                    CheckJob::Edit(id, e, reserved) => (id, e, reserved),
+                let (id, e, reserved, reserved_end) = match job {
+                    CheckJob::Edit(id, e, reserved, end) => (id, e, reserved, end),
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
                     CheckJob::Undo(job) => {
                         let (id, actor, redo, effects) = *job;
@@ -12248,7 +12274,9 @@ fn edit_checker(
                                     creator_resting_solids(
                                         &mut e, &copy, world, &entries, &structure, &parts,
                                     )?;
-                                    edit::check(e, &copy, world)
+                                    let checked = edit::check(e, &copy, world)?;
+                                    check_reservation(&checked.edit, &reserved, reserved_end)?;
+                                    Ok(checked)
                                 })
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
                         }
@@ -12784,6 +12812,98 @@ mod tests {
         pass_progress(&progress, &rx, &mut next, Some(1_250_000));
         assert_eq!(said(), 1_250_000);
         assert_eq!(next.as_ref().and_then(|t| t.to), Some(1_300_000));
+    }
+
+    #[test]
+    fn live_joint_ids_allow_either_order_but_never_the_next_intent() {
+        use replica::edit::{Op, Ref, Spot};
+        use replica::pose::{Quat, Support, Vec3};
+        let w = toggles::World::build(1, 0, 0);
+        let boot = w.replica.header().kinds[0].clone();
+        let root = w.replica.tree().node(w.replica.tree().root()).unwrap().id();
+        let live = Name::new("atelier:span").unwrap();
+        let place = |name, kind, parent, slot| Op::Place {
+            name,
+            kind,
+            parent,
+            at: Spot {
+                slot,
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let batch = |parent: Name, a: Name, b: Name| Edit {
+            intent: Id::new(LINEAGE, 8).unwrap(),
+            actor: Actor::Creator(root),
+            planned: 0,
+            ops: vec![
+                place(1, parent, Ref::Node(root), None),
+                place(2, a, Ref::New(1), Some(1)),
+                place(3, b, Ref::New(1), Some(2)),
+            ],
+            claim: None,
+        };
+        let extra = |e: &Edit| crate::edit_joins::live_joint_ids(e, &w.replica);
+        assert_eq!(extra(&batch(boot.clone(), boot.clone(), boot.clone())), 0);
+        // A persisted parent already has one child. Even many more potential
+        // peers cannot grow the checked batch beyond its operation limit.
+        let mut persisted = batch(boot.clone(), boot.clone(), boot.clone());
+        persisted.ops = vec![place(1, live.clone(), Ref::Node(root), Some(1))];
+        assert_eq!(extra(&persisted), 1);
+        for n in 2..edit::OPS_MOST as u64 {
+            persisted
+                .ops
+                .push(place(n, live.clone(), Ref::Node(root), Some(n)));
+        }
+        assert_eq!(extra(&persisted), 1);
+        persisted.ops.push(place(
+            edit::OPS_MOST as u64,
+            live.clone(),
+            Ref::Node(root),
+            Some(1),
+        ));
+        assert_eq!(extra(&persisted), 0);
+        for mut e in [
+            batch(live.clone(), boot.clone(), boot.clone()),
+            batch(boot.clone(), live.clone(), boot.clone()),
+            batch(boot.clone(), boot.clone(), live.clone()),
+        ] {
+            assert_eq!(extra(&e), 1);
+            // A reopened intent keeps its original number. Its names start at today's cursor.
+            let mut next = 80;
+            let start = reserve_edit(&e, LINEAGE, &mut next, extra(&e)).unwrap();
+            assert_eq!((start.next(), next), (80, 84));
+            let link = Op::Link {
+                name: 4,
+                ty: Name::new("atelier:joint").unwrap(),
+                ends: [Ref::New(3), Ref::New(2)],
+                owner: replica::world_model::End::First,
+                field: 0,
+                row: Vec::new(),
+                door: None,
+                bare: true,
+            };
+            e.ops.push(link);
+            check_reservation(&e, &start, next).unwrap();
+            // A changed copy could require one more peer than intake saw.
+            e.ops.push(Op::Link {
+                name: 5,
+                ty: Name::new("atelier:joint").unwrap(),
+                ends: [Ref::New(3), Ref::Node(root)],
+                owner: replica::world_model::End::First,
+                field: 0,
+                row: Vec::new(),
+                door: None,
+                bare: true,
+            });
+            assert_eq!(
+                check_reservation(&e, &start, next).unwrap_err().name,
+                "edit.stale"
+            );
+        }
     }
 
     #[test]
