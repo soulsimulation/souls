@@ -131,6 +131,13 @@ pub const PLACES_AGAIN: u8 = 4;
 /// ([`skills::route::AT_SPOT`]). A member farther off has not taken its place.
 pub const ON_PLACE: i64 = sim::spots::NUDGE + skills::route::AT_SPOT;
 
+/// Horizontal distance in µm for both taking and vacating a place.
+fn place_gap(p: Vec3, q: Vec3) -> i128 {
+    let x = u128::from(p.x.abs_diff(q.x));
+    let z = u128::from(p.z.abs_diff(q.z));
+    (x * x).saturating_add(z * z).isqrt() as i128
+}
+
 /// What [`Bodies::take_places`] found, by (activity, body): the members that have taken their places, and those
 /// left off theirs where they stand, which no further walk would move.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -3530,8 +3537,23 @@ impl Bodies {
         self.place_moves.keys().copied().collect()
     }
 
-    /// A follower is about to move under its join with a lifted part. Only its
-    /// finished walk to the parent pickup can go, never a child or a new order.
+    /// A holder who moved with a part no longer occupies its pickup. The
+    /// original target and the granted place can differ on crowded ground.
+    pub(crate) fn release_vacated_pickup(&mut self, parent: Id, body: Id, join: Id) {
+        if let Some((target, _)) = self.runner.asks.get(&body)
+            && let Some(grant) = self.runner.granted.get(&body)
+            && let Some(m) = self.runner.controller.body(body)
+            && m.pose.frame.slot.is_none()
+            && sim::index::place_of(m).0 == target.node
+            && [target.point(), *grant]
+                .into_iter()
+                .all(|p| place_gap(m.pose.position, p) > i128::from(ON_PLACE))
+        {
+            self.release_pickup(parent, body, join);
+        }
+    }
+
+    /// Only a finished walk to the parent pickup can go, never a child or a new order.
     pub(crate) fn release_pickup(&mut self, parent: Id, body: Id, join: Id) {
         if self.moving(body).is_none()
             && !self.asking(body)
@@ -3598,9 +3620,6 @@ impl Bodies {
             .retain(|k, _| todo.iter().any(|t| (t.0, t.1) == *k));
         self.places_again
             .retain(|a, _| todo.iter().any(|t| t.0 == *a));
-        let flat = |p: Vec3, q: Vec3| {
-            (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt()
-        };
         // A resend of the same order keeps its granted spot. Give the planner one pass without
         // the displaced ask before the activity retries under that same join (#8308).
         let mut released = BTreeSet::new();
@@ -3615,7 +3634,7 @@ impl Bodies {
                 out.placed.push(key);
                 continue;
             }
-            let gap = flat(m.pose.position, to);
+            let gap = place_gap(m.pose.position, to);
             // On it (`ON_SPOT`, where a walk to it ends): a member farther walks, so two members end at most twice that
             // off the distance their places keep (0.134 item 5, #7475), whatever order they came in.
             let mut on = gap <= i128::from(skills::route::ON_SPOT);
@@ -3625,12 +3644,12 @@ impl Bodies {
                     .runner
                     .granted
                     .get(&body)
-                    .map(|g| flat(*g, goal))
+                    .map(|g| place_gap(*g, goal))
                     .filter(|&distance| distance > i128::from(ON_PLACE));
                 if live || self.waiting.iter().any(|w| w.id == id) {
                     // Granted a spot off its place and no nearer it than the member stands: the walk ends here. One
                     // granted a nearer spot (its place kept by a wider body's room) walks to it, and ends off its place.
-                    let stands = flat(m.pose.position, goal);
+                    let stands = place_gap(m.pose.position, goal);
                     let astray = self.runner.overflow.contains(&body)
                         || displaced.is_some_and(|distance| distance >= stands);
                     if !(live && astray) {
@@ -4553,6 +4572,29 @@ mod taken_tests {
             bodies.add_body(humanoid(), m).expect("added");
         }
         (bodies, ground)
+    }
+
+    #[test]
+    fn a_seated_holder_keeps_a_nearby_target_or_grant_and_any_successor() {
+        let (parent, body, join) = (id(100), id(2), id(102));
+        let at = Vec3::new(0, 0, 30 * M);
+        let (mut b, ground) = world(&[(body, at)]);
+        let near = Vec3::new(ON_PLACE, 0, at.z);
+        let far = Vec3::new(3 * M, 0, at.z);
+        for (to, grant) in [(near, far), (far, near), (far, far)] {
+            let goal = b.goal(body, ground, Some(to)).unwrap();
+            b.runner.asks.insert(body, (goal, join));
+            b.runner.granted.insert(body, grant);
+            b.runner.places_of([(join, parent)]);
+            b.release_vacated_pickup(parent, body, id(103));
+            b.release_vacated_pickup(id(101), body, join);
+            assert_eq!(b.runner.granted.get(&body), Some(&grant));
+            b.release_vacated_pickup(parent, body, join);
+            let keep = to == near || grant == near;
+            assert_eq!(b.runner.asks.contains_key(&body), keep);
+            assert_eq!(b.runner.granted.contains_key(&body), keep);
+            assert_eq!(b.runner.controller.body(body).unwrap().pose.position, at);
+        }
     }
 
     #[test]
