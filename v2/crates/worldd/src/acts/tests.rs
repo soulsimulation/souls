@@ -3022,9 +3022,35 @@ fn i8187_a_place_to_stand_is_named_on_raised_and_on_low_ground() {
     i8187_on_ground_at(-3_000);
 }
 
+/// #8187: on ground as steep as a body walks, rising to the east, the place named is within reach from wherever a walk
+/// to it ends: up to 0.3 m off it ([`skills::route::AT_GOAL`]), so up to 17 cm lower or higher. Walls with one
+/// side free, down the slope, up it and across it both ways, with points near the highest and the lowest a body
+/// reaches. On the level ground beside it, bodies of other sizes are named the farthest place tried too.
+#[test]
+fn i8187_a_place_to_stand_on_a_steep_slope_is_within_reach_wherever_the_walk_ends() {
+    i8187_on_ground_at(STEEP_EAST);
+}
+
+/// For [`i8187_on_ground_at`]: ground flat at 0 west of x 64 m and rising 0.577 m a metre east of it.
+const STEEP_EAST: i64 = i64::MAX;
+
 /// [`i8187_out_of_reach_names_a_place_to_stand_and_a_drawn_things_points_lie_on_its_outline`] on ground flat at
-/// `raise_mm` everywhere.
+/// `raise_mm` everywhere, or [`STEEP_EAST`].
 fn i8187_on_ground_at(raise_mm: i64) {
+    // Four walls, the side of each that is free: its name, the wall's z, its points' x and z, and its box (middle and
+    // half sizes), mm. A body stands only on its free side.
+    const SLOPED: [(&str, i64, [i64; 2], [i64; 4]); 4] = [
+        ("west", 10_000, [-30, 0], [385, 0, 515, 1_000]),
+        ("east", 20_000, [30, 0], [-385, 0, 515, 1_000]),
+        ("north", 30_000, [0, -30], [0, 385, 1_000, 515]),
+        ("south", 40_000, [0, 30], [0, -385, 1_000, 515]),
+    ];
+    // One on the level ground at (30, -30) m, its free face 170 mm in front of its point.
+    const LEVEL: (&str, i64, [i64; 2], [i64; 4]) =
+        ("level", -30_000, [-30, 0], [215, 0, 415, 1_000]);
+    let steep = raise_mm == STEEP_EAST;
+    let raise_mm = if steep { 0 } else { raise_mm };
+    use replica::kinds::sizes::Size;
     use replica::rules::json::{Value as Json, parse};
     let generated = testworld::generate(1, 0).expect("the synthetic world");
     // 12 m by 10 m in the square, its middle at (11, 10) m; the crate at (-10, -10) m.
@@ -3045,12 +3071,19 @@ fn i8187_on_ground_at(raise_mm: i64) {
     let heights = match raise_mm {
         9_000 => Some("KCMAACgjAAAoIwAAKCMAAA=="),
         -3_000 => Some("SPT//0j0//9I9P//SPT//w=="),
+        _ if steep => Some("AAAAAAAAAAAAAAAAAAAAAA=="),
         _ => None,
     };
     if let Some(heights) = heights {
         let tiles = (-2..=1)
             .flat_map(|x| (-2..=1).map(move |z| (x, z)))
             .map(|(x, z)| {
+                // The slope's tiles: 0 at the west side, 36,928 mm at the east.
+                let heights = if steep && x == 1 {
+                    "AAAAAECQAAAAAAAAQJAAAA=="
+                } else {
+                    heights
+                };
                 format!(r#"{{"tx": {x}, "tz": {z}, "heights": "{heights}", "classes": "AA=="}}"#)
             })
             .collect::<Vec<_>>()
@@ -3066,6 +3099,13 @@ fn i8187_on_ground_at(raise_mm: i64) {
                 a.push(kind("core-bed-area@1", "core:bed_area", "area"));
                 a.push(kind("core-crate@1", "core:crate", "point"));
                 a.push(kind("core-river@1", "core:river", "line"));
+                for (side, ..) in SLOPED.into_iter().chain([LEVEL]) {
+                    a.push(kind(
+                        &format!("core-wall-{side}@1"),
+                        &format!("core:wall_{side}"),
+                        "point",
+                    ));
+                }
             }
             ("things", Json::Arr(a)) => {
                 a.push(
@@ -3096,6 +3136,25 @@ fn i8187_on_ground_at(raise_mm: i64) {
                     )
                     .unwrap(),
                 );
+                // The walls on the slope at x 90 m, where the ground is 15,002 mm up.
+                if steep {
+                    for (side, z, _, [cx, cz, hx, hz]) in SLOPED.into_iter().chain([LEVEL]) {
+                        let (x, y) = if side == LEVEL.0 {
+                            (30_000, 0)
+                        } else {
+                            (90_000, 15_002)
+                        };
+                        let at = format!("[{x}, {y}, {z}, 0]");
+                        a.push(
+                            parse(&format!(
+                                r#"{{"id": "{side}", "def": "core-wall-{side}@1", "ref": "core-wall-{side}@1",
+                                "parent": null, "pose": {at}, "world": {at}, "scale_ppm": 1000000, "name": "{side}",
+                                "solids": [[{cx}, {cz}, {hx}, {hz}, 0, -1500, 1600, 1, 0]]}}"#
+                            ))
+                            .unwrap(),
+                        );
+                    }
+                }
                 // A crate on the building's upper floor, in its east room.
                 a.push(
                     parse(
@@ -3134,8 +3193,26 @@ fn i8187_on_ground_at(raise_mm: i64) {
         Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
     let entry_key =
         |id: Id| entry_of(&town.tree.node(town.tree.handle(id).unwrap()).unwrap()).to_owned();
+    // The walls' points, 30 mm off the middle to the free side, from under a body's lowest reach to over its highest.
+    let heights: Vec<(String, i64)> = (-1_900..=-600)
+        .chain(1_400..=2_700)
+        .step_by(20)
+        .map(|y| (format!("p{y}"), y))
+        .collect();
+    let walls = SLOPED
+        .iter()
+        .chain([&LEVEL])
+        .filter(|_| steep)
+        .map(|(side, _, [x, z], _)| {
+            let points: Vec<String> = heights
+                .iter()
+                .map(|(p, y)| format!(r#""{p}": {{"at_mm": [{x}, {y}, {z}]}}"#))
+                .collect();
+            let entry = parse(&format!(r#"{{"points": {{{}}}}}"#, points.join(", "))).unwrap();
+            (entry_key(imported.nodes[*side]), entry)
+        });
     // A planter's entry, as Eden's garden beds borrow it; a crate whose lid is 0.9 m up.
-    let kinds = Json::Obj(vec![
+    let kinds = vec![
         (
             entry_key(bed),
             parse(r#"{"geometry": {"bounds_mm": [900, 900, 500]}, "points": {"soil": {"at_mm": [0, 372, 0]}}}"#)
@@ -3151,7 +3228,8 @@ fn i8187_on_ground_at(raise_mm: i64) {
             parse(r#"{"geometry": {"bounds_mm": [20000, 500, 2000]}, "points": {"bank": {"at_mm": [0, 0, 0]}}}"#)
                 .unwrap(),
         ),
-    ]);
+    ];
+    let kinds = Json::Obj(kinds.into_iter().chain(walls).collect());
     let on_node = |town: &Town, node: Id, n: u64, x: i64, z: i64| {
         let id = Id::new(Scope([0xcb; 16]), n).unwrap();
         let frame = Frame { node, slot: None };
@@ -3174,41 +3252,52 @@ fn i8187_on_ground_at(raise_mm: i64) {
     let point = |p: &str| Name::new(p).unwrap();
     // Measures `asks` (each a body, a thing and its point) with `bodies` where they stand: each distance, and each
     // place to stand within reach.
+    let sighted = |town: &mut Town,
+                   build: Build,
+                   bodies: Vec<(Id, sim::mover::Body)>,
+                   see: &mut dyn FnMut(&Sight<'_>)| {
+        let split = town.split(1);
+        let sight = Sight {
+            builds: Arc::new(bodies.iter().map(|(b, _)| (*b, build)).collect()),
+            bodies: Arc::new(bodies.into_iter().collect()),
+            carrying: Arc::new(BTreeSet::new()),
+            tree: split.shared.tree,
+            split: Some(RefCell::new(split)),
+            kind: Name::new("souls:body").unwrap(),
+            kinds: &kinds,
+            toward: &toward,
+            asked: RefCell::new(BTreeMap::new()),
+            context: BTreeMap::new(),
+            walks: BTreeMap::new(),
+            sit_walks: BTreeMap::new(),
+            approaches: Default::default(),
+            goals: BTreeSet::new(),
+            walk_moves: BTreeMap::new(),
+            planning: &planning,
+            makes: &makes,
+            near: BTreeMap::new(),
+            marks: BTreeMap::new(),
+            map: Arc::new(Versions::default()),
+        };
+        see(&sight);
+    };
+    let gap = |sight: &Sight<'_>, (body, thing, p): (Id, Id, &str)| {
+        sight
+            .distance(body, &Effector::Held, None, thing, &point(p))
+            .expect("measured")
+    };
     let measure =
         |town: &mut Town, bodies: Vec<(Id, sim::mover::Body)>, asks: &[(Id, Id, &str)]| {
-            let split = town.split(1);
-            let sight = Sight {
-                builds: Arc::new(bodies.iter().map(|(b, _)| (*b, Build::STANDARD)).collect()),
-                bodies: Arc::new(bodies.into_iter().collect()),
-                carrying: Arc::new(BTreeSet::new()),
-                tree: split.shared.tree,
-                split: Some(RefCell::new(split)),
-                kind: Name::new("souls:body").unwrap(),
-                kinds: &kinds,
-                toward: &toward,
-                asked: RefCell::new(BTreeMap::new()),
-                context: BTreeMap::new(),
-                walks: BTreeMap::new(),
-                sit_walks: BTreeMap::new(),
-                approaches: Default::default(),
-                goals: BTreeSet::new(),
-                walk_moves: BTreeMap::new(),
-                planning: &planning,
-                makes: &makes,
-                near: BTreeMap::new(),
-                marks: BTreeMap::new(),
-                map: Arc::new(Versions::default()),
-            };
-            asks.iter()
-                .map(|&(body, thing, p)| {
-                    (
-                        sight
-                            .distance(body, &Effector::Held, None, thing, &point(p))
-                            .expect("measured"),
+            let mut out = Vec::new();
+            sighted(town, Build::STANDARD, bodies, &mut |sight| {
+                for &(body, thing, p) in asks {
+                    out.push((
+                        gap(sight, (body, thing, p)),
                         sight.stand_within(body, thing, &point(p), reach),
-                    )
-                })
-                .collect::<Vec<_>>()
+                    ));
+                }
+            });
+            out
         };
     let first = measure(
         &mut town,
@@ -3231,6 +3320,111 @@ fn i8187_on_ground_at(raise_mm: i64) {
         let there = on_ground(&town, 9, x, z);
         let (near, _) = measure(&mut town, vec![there], &[(there.0, thing, p)])[0];
         assert!(near <= reach, "{p}: {near} µm from ({x}, {z})");
+    }
+    let mut out_of_reach = Vec::new();
+    for (side, z, ..) in SLOPED.iter().filter(|_| steep) {
+        let wall = imported.nodes[*side];
+        // 3 m off on the wall's free side.
+        let (dx, dz) = match *side {
+            "west" => (-3, 0),
+            "east" => (3, 0),
+            "north" => (0, -3),
+            _ => (0, 3),
+        };
+        let by = on_ground(
+            &town,
+            20,
+            90_000_000 + dx * 1_000_000,
+            z * 1000 + dz * 1_000_000,
+        );
+        let asks: Vec<(Id, Id, &str)> = heights
+            .iter()
+            .map(|(p, _)| (by.0, wall, p.as_str()))
+            .collect();
+        let told = measure(&mut town, vec![by], &asks);
+        let (mut named, mut worst) = (0, 0);
+        for ((p, _), (_, stand)) in heights.iter().zip(&told) {
+            let Some([x, z]) = *stand else { continue };
+            named += 1;
+            // Where a walk may end: as far off the place as it comes to its end, all round it.
+            let part = |k: i64| skills::route::AT_GOAL * k / 1000;
+            for (u, v) in [
+                (1000, 0),
+                (980, 195),
+                (923, 382),
+                (831, 555),
+                (707, 707),
+                (555, 831),
+                (382, 923),
+                (195, 980),
+                (0, 1000),
+            ] {
+                for (u, v) in [(u, v), (-u, v), (u, -v), (-u, -v)] {
+                    let at = Vec3::new(x + part(u), 0, z + part(v));
+                    let frame = Frame {
+                        node: ground,
+                        slot: None,
+                    };
+                    let id = Id::new(Scope([0xcb; 16]), 21).unwrap();
+                    // Not ground a body stands on (the wall's own): no walk ends there.
+                    let Ok(end) = town.surfaces[&ground].place(id, frame, at, Quat::IDENTITY)
+                    else {
+                        continue;
+                    };
+                    let mut far = 0;
+                    sighted(&mut town, Build::STANDARD, vec![(id, end)], &mut |sight| {
+                        far = gap(sight, (id, wall, p));
+                    });
+                    worst = worst.max(far);
+                    if far > reach {
+                        out_of_reach.push((far, *side, p.clone(), [u, v]));
+                    }
+                }
+            }
+        }
+        println!(
+            "#8187 a slope, the wall's {side} side free: {named} of {} points name a place; the farthest end \
+            {worst} µm",
+            heights.len()
+        );
+        assert!(named > 0, "{side}: places named");
+    }
+    assert!(
+        out_of_reach.is_empty(),
+        "{} ends out of reach: {:?}",
+        out_of_reach.len(),
+        out_of_reach.iter().max()
+    );
+    if steep {
+        town.prepare_classes([Size::Small, Size::Large, Size::Giant])
+            .expect("the classes");
+    }
+    // On level ground nothing is lost to the slope's check: a small, a large and a giant body, whose farthest places
+    // tried lie just where the walk's end is still within reach, are named one there.
+    for size in [Size::Small, Size::Large, Size::Giant]
+        .iter()
+        .filter(|_| steep)
+    {
+        let wall = imported.nodes[LEVEL.0];
+        let build = Build {
+            size: *size,
+            ..Build::STANDARD
+        };
+        let by = on_ground(&town, 22, 25_000_000, -30_000_000);
+        // A point a hand reaches whatever the height.
+        let (low, _) = heights.iter().find(|(_, y)| *y > 0).expect("a point");
+        let mut stand = None;
+        sighted(&mut town, build, vec![by], &mut |sight| {
+            stand = sight.stand_within(by.0, wall, &point(low), reach);
+        });
+        let [x, z] = stand.unwrap_or_else(|| panic!("{size:?}: a place on level ground"));
+        let off = sim::reach::flat([x, z], [29_970_000, -30_000_000]);
+        let last = reach + size.radius_mm() * 1000 - skills::route::AT_GOAL;
+        println!("#8187 level ground, {size:?}: {off} µm from the point, of {last} at the most");
+        assert!(
+            (last - 5_000..=last).contains(&off),
+            "{size:?}: {off} µm of {last}"
+        );
     }
     // The reader's case: inside a drawn thing's bounding box, off its shape, the thing is not touched. In the L's box,
     // 12 m from its arms (and 8.5 m from its soil, laid in the box's middle); inside the river's box, 10 m below its
