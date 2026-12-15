@@ -34,9 +34,11 @@
 //! the tick); the log is opened at the checkpoint's durable place (K4b) and only the records after it are replayed.
 //! Without one it replays the whole log onto the world as built. Either way each record's entries are applied, the
 //! receipts index and the kept answers are rebuilt from it, and new intent ids follow the last one minted. A repeat
-//! after a restart gets the answer it had; an intent that was open at the kill was never logged nor answered, and is
-//! taken again when the gateway sends it again. A body the log last had in a seat is seated in it again, the seat held
-//! in the slots table (`crate::bodies`).
+//! after a restart gets the answer it had. An intent that was open at the kill was never answered: each tick's part
+//! lists the acts it took that are still open ([`OPENED`]), and a restart keeps those its log never answered. Sent
+//! again by the gateway, such an act is taken under the id it had (#8311), so what it did under that id (a form's
+//! effect, kept by intent) is not done twice and it gets the answer it would have had. A body the log last had in a
+//! seat is seated in it again, the seat held in the slots table (`crate::bodies`).
 //!
 //! **Free text** goes to K16's text store first and the log holds its reference only (`{21: id}`, T8 rule 6). Words
 //! come in an intent as T8's `{23: words}` (CBOR text is names only, so words are bytes). Each is kept in K16's store
@@ -376,6 +378,10 @@ pub const STATE: u64 = 6;
 /// The field of a tick's part listing accepted set-downs and explicit placements (#5911, #8290): `[[intent id, actor key, actor,
 /// sequence], ...]`. A terminal row in [`ANSWERED`] retires one; a restart answers those left `act.interrupted`.
 const PENDING_SETDOWNS: u64 = 7;
+/// The field of a tick's part listing the acts taken in the tick and still open at its end (#8311): `[[intent id, actor
+/// key, sequence, expiry], ...]`. A row in [`ANSWERED`] with its key and sequence retires one. An act a restart finds
+/// still open was never answered: sent again, it is taken under the id it had ([`Reopened`]).
+const OPENED: u64 = 8;
 
 pub enum Event {
     /// An intent's bytes as they came off the gateway's socket: taken at the start of the next tick.
@@ -565,6 +571,78 @@ fn read_each_setdown(restart: &mut Restart, value: &Value) -> Vec<SetDownAnswer>
 
 /// One actor's kept answers in a carry: its bytes, its last sequence, and its kept (sequence, answer frame) pairs.
 type Kept = (Vec<u8>, u64, Vec<(u64, Vec<u8>)>);
+
+/// #8311: an act taken and not yet answered, by its identity: its intent id, its actor's key and sequence, and its
+/// expiry. A world stopped while it is open forgets the act, never its id: the log's entries name that id as their
+/// cause, and what the act did is known by it (a form's effects are kept by intent, `sim::forms`). Sent again after the
+/// restart, the act is taken under the same id, so what it did is not done again and it is answered as it would have
+/// been. Never a payload to replay: the act is the one sent again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Reopened {
+    id: Id,
+    key: Vec<u8>,
+    sequence: u64,
+    expiry: Micros,
+}
+
+impl Reopened {
+    fn to_value(&self) -> Value {
+        Value::Array(vec![
+            self.id.to_value(),
+            Value::Bytes(self.key.clone()),
+            Value::Uint(self.sequence),
+            Value::Uint(u64::try_from(self.expiry).unwrap_or(0)),
+        ])
+    }
+
+    fn read(value: &Value) -> R<Self> {
+        let bad = || Refusal {
+            name: "opened-act",
+            detail: "expected [intent id, actor key, sequence, expiry]".into(),
+        };
+        let Value::Array(row) = value else {
+            return Err(bad());
+        };
+        let [
+            id,
+            Value::Bytes(key),
+            Value::Uint(sequence),
+            Value::Uint(expiry),
+        ] = row.as_slice()
+        else {
+            return Err(bad());
+        };
+        Ok(Reopened {
+            id: replica::effects::read_id(id).map_err(|_| bad())?,
+            key: key.clone(),
+            sequence: *sequence,
+            expiry: Micros::try_from(*expiry).map_err(|_| bad())?,
+        })
+    }
+}
+
+/// Each row of a list of open acts, read alone: a bad row is set aside, the others kept.
+fn read_each_opened(restart: &mut Restart, value: &Value) -> Vec<Reopened> {
+    let Value::Array(rows) = value else {
+        set_aside(
+            restart,
+            Err(Refusal {
+                name: "opened-act",
+                detail: "open acts are not a list".into(),
+            }),
+        );
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| match Reopened::read(row) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                set_aside(restart, Err(e));
+                None
+            }
+        })
+        .collect()
+}
 
 /// Only the identity of an accepted request, never a payload to replay or a physical outcome.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -757,6 +835,8 @@ struct Carry {
     pending_setdowns: Vec<SetDownAnswer>,
     /// Field 9's rows that did not read, set aside by name at the restart ([`set_aside`]).
     pending_unread: Vec<Refusal>,
+    /// #8311: the acts taken and not answered, field 10: each taken under its id again when sent again after a restart.
+    opened: Vec<Reopened>,
 }
 
 impl Carry {
@@ -783,6 +863,7 @@ impl Carry {
             away: None,
             pending_setdowns: Vec::new(),
             pending_unread: Vec::new(),
+            opened: Vec::new(),
         }
     }
 
@@ -845,6 +926,12 @@ impl Carry {
                 ),
             );
         }
+        if !self.opened.is_empty() {
+            m.insert(
+                10,
+                Value::Array(self.opened.iter().map(Reopened::to_value).collect()),
+            );
+        }
         encode(&Value::Map(m)).unwrap_or_default()
     }
 
@@ -853,7 +940,7 @@ impl Carry {
     /// (`checkpoint-carry`): a key this build does not read, a field of another type, or a row in a shape it does not
     /// read is never dropped. A build put back after a newer one would otherwise restart the world from part of what
     /// the newer one kept, and checkpoint it again without the rest (#5211: Eden's terrain went that way). Fields 4
-    /// to 8 may be absent, as in a carry from before each was added. A body's row in a known shape whose id or pose
+    /// to 10 may be absent, as in a carry from before each was added. A body's row in a known shape whose id or pose
     /// its own reader refuses is passed over, as before: the body is still in the tree.
     fn read(seed: &[u8]) -> R<Option<Carry>> {
         fn bad(what: String) -> Refusal {
@@ -881,7 +968,7 @@ impl Carry {
         let Ok(Value::Map(m)) = decode(seed).map(|d| d.value) else {
             return Ok(None);
         };
-        if let Some(k) = m.keys().find(|k| !(1..=9).contains(*k)) {
+        if let Some(k) = m.keys().find(|k| !(1..=10).contains(*k)) {
             return Err(bad(format!(
                 "the carry holds key {k}, which this build does not read"
             )));
@@ -951,6 +1038,12 @@ impl Carry {
         for row in rows(&m, 9)? {
             match SetDownAnswer::read(row) {
                 Ok(context) => c.pending_setdowns.push(context),
+                Err(e) => c.pending_unread.push(e),
+            }
+        }
+        for row in rows(&m, 10)? {
+            match Reopened::read(row) {
+                Ok(r) => c.opened.push(r),
                 Err(e) => c.pending_unread.push(e),
             }
         }
@@ -1906,6 +1999,11 @@ struct Clock {
     pending_setdowns: BTreeMap<Id, SetDownAnswer>,
     new_setdown_answers: Vec<SetDownAnswer>,
     interrupted_setdowns: Vec<SetDownAnswer>,
+    /// #8311: the acts taken and not yet answered, by id ([`Reopened`]); those taken this tick, for its record ([`OPENED`]);
+    /// and those a restart found open, by key and sequence, each taken under its id again when it is sent again.
+    opened: BTreeMap<Id, Reopened>,
+    new_opened: Vec<Id>,
+    reopened: BTreeMap<(Vec<u8>, u64), Reopened>,
     order_records: Vec<Effect>,
     /// Each body's row of the state hash as last encoded, with the pose it encodes ([`state_hash_kept`]).
     pose_rows: PoseRows,
@@ -3016,6 +3114,7 @@ impl Clock {
         if let Some(id) = id {
             self.receipts.ended(id);
             self.pending_setdowns.remove(&id);
+            self.opened.remove(&id);
         }
         let mut row = BTreeMap::from([
             (1, Value::Bytes(key)),
@@ -3365,7 +3464,13 @@ impl Clock {
                 (vec![reply], stamps),
             );
         }
-        let Some(id) = Id::new(self.lineage, self.next_intent) else {
+        // #8311: an act a restart found open, never answered, is taken again under the id it had.
+        let reopened = match check {
+            true => None,
+            false => self.reopened.remove(&(key.clone(), sequence)),
+        }
+        .map(|r| r.id);
+        let Some(id) = reopened.or_else(|| Id::new(self.lineage, self.next_intent)) else {
             let a = self.refusal(actor, sequence, "intent.ids-exhausted");
             return self.answered_as(
                 check,
@@ -3628,7 +3733,7 @@ impl Clock {
             Some(_) => spot_of(
                 &intent,
                 self.body_of(&intent),
-                self.next_intent,
+                id.counter(),
                 Cause::Intent(id),
             ),
             None => None,
@@ -3639,7 +3744,7 @@ impl Clock {
                 Some(Err(r)) => Err(*r),
                 _ => self.body_of(&intent).map(|body| {
                     Taken::Form(Act {
-                        id: self.next_intent,
+                        id: id.counter(),
                         cause: Cause::Intent(id),
                         actor,
                         body,
@@ -3700,7 +3805,7 @@ impl Clock {
                 }
             }
             (None, None, None, _) => self.body_of(&intent).and_then(|body| {
-                act_of(&intent, body, self.next_intent, Cause::Intent(id)).map(Taken::Form)
+                act_of(&intent, body, id.counter(), Cause::Intent(id)).map(Taken::Form)
             }),
         };
         let taken = match taken {
@@ -3824,7 +3929,9 @@ impl Clock {
             let a = self.refusal(actor, sequence, "object.private");
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
-        self.next_intent += 1;
+        if reopened.is_none() {
+            self.next_intent += 1;
+        }
         // #8271: a check-only edit leaves no input record either.
         // The recorder's input (K12): the intent by id and verb; its words, were there any, by reference only.
         if !check {
@@ -3854,6 +3961,18 @@ impl Clock {
             };
             self.pending_setdowns.insert(id, context.clone());
             self.new_setdown_answers.push(context);
+        } else if !check {
+            // #8311: kept until it is answered, so a restart before then knows its id.
+            self.opened.insert(
+                id,
+                Reopened {
+                    id,
+                    key: key.clone(),
+                    sequence,
+                    expiry: intent.expiry,
+                },
+            );
+            self.new_opened.push(id);
         }
         self.open.insert(
             id,
@@ -8913,6 +9032,10 @@ impl Clock {
         self.take_presence(now);
         self.take_withdrawn(now);
         at[2] = mark();
+        // #8311: an act a restart found open and that was not sent again before its expiry is never taken again.
+        if !self.reopened.is_empty() {
+            self.reopened.retain(|_, r| !expired(r.expiry, now));
+        }
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
         // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it.
         while let Some(id) = self.deadlines.due(now) {
@@ -9117,10 +9240,16 @@ impl Clock {
             .as_mut()
             .map(Bodies::moved_and_poses)
             .unwrap_or_default();
+        // #8311: the acts taken this tick and still open at its end.
+        let opened: Vec<Value> = std::mem::take(&mut self.new_opened)
+            .iter()
+            .filter_map(|id| self.opened.get(id).map(Reopened::to_value))
+            .collect();
         let record = (!self.rows.is_empty()
             || !self.effects.is_empty()
             || !moved.is_empty()
-            || !self.new_setdown_answers.is_empty())
+            || !self.new_setdown_answers.is_empty()
+            || !opened.is_empty())
         .then(|| {
             let state = self.state_of(&poses);
             let mut fields = BTreeMap::from([
@@ -9155,6 +9284,9 @@ impl Clock {
                             .collect(),
                     ),
                 );
+            }
+            if !opened.is_empty() {
+                fields.insert(OPENED, Value::Array(opened));
             }
             encode(&Value::Map(fields)).unwrap_or_default()
         });
@@ -9464,6 +9596,12 @@ impl Clock {
         );
         carry.away = Some(self.away.to_value());
         carry.pending_setdowns = self.pending_setdowns.values().cloned().collect();
+        carry.opened = self
+            .opened
+            .values()
+            .chain(self.reopened.values())
+            .cloned()
+            .collect();
         carry.held = self
             .bodies
             .as_ref()
@@ -10098,6 +10236,8 @@ pub fn start<S: Storage + 'static>(
     let mut receipts = Receipts::default();
     let mut next_intent = 1;
     let mut pending_setdowns = BTreeMap::new();
+    // #8311: the acts taken and not answered as the log stands, by key and sequence ([`Reopened`]).
+    let mut reopened: BTreeMap<(Vec<u8>, u64), Reopened> = BTreeMap::new();
     let mut answered_ids = BTreeSet::new();
     let mut placed = Placed::new();
     let mut held = HeldFrom::new();
@@ -10145,6 +10285,9 @@ pub fn start<S: Storage + 'static>(
                 next_intent = c.next_intent.max(1);
                 for e in c.pending_unread {
                     set_aside(&mut restart, Err(e));
+                }
+                for r in c.opened {
+                    reopened.insert((r.key.clone(), r.sequence), r);
                 }
                 for context in c.pending_setdowns {
                     let added = add_setdown_answer(
@@ -10224,6 +10367,11 @@ pub fn start<S: Storage + 'static>(
                 set_aside(&mut restart, added);
             }
         }
+        if let Some(value) = part.rest.get(&OPENED) {
+            for r in read_each_opened(&mut restart, value) {
+                reopened.insert((r.key.clone(), r.sequence), r);
+            }
+        }
         receipts.index(&part.effects);
         remember_orders(&mut order_records, &part.effects);
         wind_records.extend(
@@ -10280,6 +10428,9 @@ pub fn start<S: Storage + 'static>(
             let Value::Map(m) = row else { continue };
             let retired = retire_setdown_answer(&mut pending_setdowns, m);
             set_aside(&mut restart, retired);
+            if let (Some(Value::Bytes(key)), Some(Value::Uint(seq))) = (m.get(&1), m.get(&2)) {
+                reopened.remove(&(key.clone(), *seq));
+            }
             if let Some(id) = m.get(&3).and_then(|v| replica::effects::read_id(v).ok()) {
                 answered_ids.insert(id);
             }
@@ -10366,6 +10517,13 @@ pub fn start<S: Storage + 'static>(
             },
         );
     }
+    // #8311: one answered already, or whose request a kept leave or a set-down holds open, is not taken again.
+    reopened.retain(|(key, sequence), r| {
+        !matches!(sequences.seen(key, *sequence), Seen::Kept(_))
+            && !resumed_in_flight.contains_key(&(key.clone(), *sequence))
+            && !pending_setdowns.contains_key(&r.id)
+            && r.id.scope() == cfg.lineage
+    });
     // Active starts are carried by the checkpoint; later starts/ends have just replayed above.
     let order_parts = if order_records.is_empty() {
         Vec::new()
@@ -10502,6 +10660,7 @@ pub fn start<S: Storage + 'static>(
             carry.wind_since = Some(wind_since);
             carry.away = Some(away_state.to_value());
             carry.pending_setdowns = pending_setdowns.values().cloned().collect();
+            carry.opened = reopened.values().cloned().collect();
             carry.held = held.clone();
             let version = Version {
                 lineage: cfg.lineage,
@@ -10932,6 +11091,9 @@ pub fn start<S: Storage + 'static>(
         interrupted_setdowns: pending_setdowns.values().cloned().collect(),
         pending_setdowns,
         new_setdown_answers: Vec::new(),
+        opened: BTreeMap::new(),
+        new_opened: Vec::new(),
+        reopened,
         order_records,
         pose_rows: PoseRows::new(),
         pending: Vec::new(),
@@ -15810,6 +15972,12 @@ mod standing_order_carry_tests {
             away: Some(crate::away::Away::default().to_value()),
             pending_setdowns: Vec::new(),
             pending_unread: Vec::new(),
+            opened: vec![Reopened {
+                id: Id::new(Scope([7; 16]), 8).unwrap(),
+                key: b"actor".to_vec(),
+                sequence: 5,
+                expiry: 90,
+            }],
         };
         let bytes = carry.to_bytes();
         assert_eq!(
@@ -15821,6 +15989,11 @@ mod standing_order_carry_tests {
             read_carry(&bytes).held,
             HeldFrom::from([(over, 2)]),
             "the place a body moving over moves from (#7265)"
+        );
+        assert_eq!(
+            read_carry(&bytes).opened,
+            carry.opened,
+            "the acts open at the checkpoint (#8311)"
         );
         let with = |change: &dyn Fn(&mut BTreeMap<u64, Value>)| {
             let Value::Map(mut m) = decode(&bytes).unwrap().value else {
@@ -15844,10 +16017,10 @@ mod standing_order_carry_tests {
             r.push(more);
         };
         let later_key = with(&|m| {
-            // Field 9 is the pending set-down identities (#5911); 10 is the first key no build reads.
-            m.insert(10, Value::Uint(1));
+            // Field 10 is the open acts (#8311); 11 is the first key no build reads.
+            m.insert(11, Value::Uint(1));
         });
-        assert!(refused(later_key, "a later build's key").contains("key 10"));
+        assert!(refused(later_key, "a later build's key").contains("key 11"));
         refused(
             with(&|m| {
                 m.insert(2, Value::Bytes(vec![1]));
