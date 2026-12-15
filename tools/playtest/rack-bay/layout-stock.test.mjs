@@ -56,7 +56,7 @@ test('shipped frame lays while the timber bent remains upright', () => {
   const bent = parts.get('mars:timber_bent').entry;
   assert.deepEqual(frame.points.foot.at_mm, [0, 0, 0]);
   assert.deepEqual(frame.geometry.bounds_mm, [1219, 3658, 76]);
-  assert.deepEqual(frame.geometry.solids_mm.map(([x, , hx]) => Math.abs(x) + hx), [610, 610]);
+  assert.deepEqual(frame.geometry.solids_mm.map(([x, , hx]) => Math.abs(x) + hx), [610, 610, 534]);
   assert.equal(bent.points.foot, undefined);
   assert.deepEqual(bent.geometry.bounds_mm, [1800, 1900, 100]);
   assert.deepEqual(bent.geometry.solids_mm.map(s => s.slice(5)), [[0, 1800], [0, 1800]]);

@@ -169,7 +169,7 @@
       "expect": {"verdict":"yes"}
     },
     {
-      "name": "piano_stop_when_silent_names_play",
+      "name": "piano_stop_when_silent_names_play_on",
       "act": {"this":"p1","form":"stop"},
       "state": {
         "actor": "b1",
@@ -181,7 +181,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field":"music","found":"silent","wanted":{"not":"silent"}},
-        "fix": {"form":"play"}
+        "fix": {"form":"play_on"}
       }
     },
     {
@@ -309,7 +309,7 @@
       "expect": {"verdict":"yes"}
     },
     {
-      "name": "keyboard_stop_when_silent_names_play",
+      "name": "keyboard_stop_when_silent_names_no_fix",
       "act": {"this":"k1","form":"stop"},
       "state": {
         "actor": "b1",
@@ -321,7 +321,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field":"music","found":"silent","wanted":{"not":"silent"}},
-        "fix": {"form":"play"}
+        "fix": null
       }
     },
     {
@@ -449,7 +449,7 @@
       "expect": {"verdict":"yes"}
     },
     {
-      "name": "violin_stop_when_silent_names_play",
+      "name": "violin_stop_when_silent_names_no_fix",
       "act": {"this":"v1","form":"stop"},
       "state": {
         "actor": "b1",
@@ -461,7 +461,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field":"music","found":"silent","wanted":{"not":"silent"}},
-        "fix": {"form":"play"}
+        "fix": null
       }
     },
     {
@@ -589,7 +589,7 @@
       "expect": {"verdict":"yes"}
     },
     {
-      "name": "cello_stop_when_silent_names_play",
+      "name": "cello_stop_when_silent_names_no_fix",
       "act": {"this":"c1","form":"stop"},
       "state": {
         "actor": "b1",
@@ -601,7 +601,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field":"music","found":"silent","wanted":{"not":"silent"}},
-        "fix": {"form":"play"}
+        "fix": null
       }
     },
     {
@@ -729,7 +729,7 @@
       "expect": {"verdict":"yes"}
     },
     {
-      "name": "viola_stop_when_silent_names_play",
+      "name": "viola_stop_when_silent_names_no_fix",
       "act": {"this":"a1","form":"stop"},
       "state": {
         "actor": "b1",
@@ -741,7 +741,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field":"music","found":"silent","wanted":{"not":"silent"}},
-        "fix": {"form":"play"}
+        "fix": null
       }
     },
     {
@@ -911,7 +911,7 @@
       "expect": {"verdict":"yes"}
     },
     {
-      "name": "drums_stop_when_silent_names_play",
+      "name": "drums_stop_when_silent_names_no_fix",
       "act": {"this":"d1","form":"stop"},
       "state": {
         "actor": "b1",
@@ -923,7 +923,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field":"music","found":"silent","wanted":{"not":"silent"}},
-        "fix": {"form":"play"}
+        "fix": null
       }
     },
     {
@@ -1093,7 +1093,7 @@
       "expect": {"verdict":"yes"}
     },
     {
-      "name": "stool_stop_when_silent_names_play",
+      "name": "stool_stop_when_silent_names_no_fix",
       "act": {"this":"s1","form":"stop"},
       "state": {
         "actor": "b1",
@@ -1105,7 +1105,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field":"music","found":"silent","wanted":{"not":"silent"}},
-        "fix": {"form":"play"}
+        "fix": null
       }
     },
     {
@@ -1233,7 +1233,7 @@
       "expect": {"verdict":"yes"}
     },
     {
-      "name": "mic_stop_singing_when_silent_names_sing",
+      "name": "mic_stop_singing_when_silent_names_no_fix",
       "act": {"this":"m1","form":"stop_singing"},
       "state": {
         "actor": "b1",
@@ -1245,7 +1245,7 @@
         "reason": "field_differs",
         "need": 0,
         "detail": {"field":"voice","found":"silent","wanted":{"not":"silent"}},
-        "fix": {"form":"sing"}
+        "fix": null
       }
     },
     {

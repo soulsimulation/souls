@@ -418,6 +418,43 @@ pub fn commit_guarded_classes(
     classes: &BTreeMap<Id, Size>,
     timed: &Defaults,
 ) -> Result<Committed, Refused> {
+    let (names, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
+    let part = write_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))?;
+    Ok(Committed { part, names })
+}
+
+/// #8271: a check-only edit, judged as [`commit_guarded_classes`] would judge it, with `live` left as it was: the
+/// same guards in the same order (the stamps, the terrain, each body's guard, the overlaps, the structure rule on the
+/// part it would write, its room). Never a second copy of a rule: both run [`guarded`] and then the write path's own
+/// check (`commit::check_guarded`). Not run: the replica's own apply, which takes what those guards admitted.
+#[allow(clippy::too_many_arguments)]
+pub fn check_guarded_classes(
+    live: &Replica,
+    minter: &mut Minter,
+    planned: &Planned,
+    bodies: &[Who],
+    at: Micros,
+    structure: &Structure,
+    classes: &BTreeMap<Id, Size>,
+    timed: &Defaults,
+) -> Result<(), Refused> {
+    let (_, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
+    crate::commit::check_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))
+}
+
+/// The guards [`commit_guarded_classes`] runs before it writes, and the effects it would write under the ids it
+/// mints.
+#[allow(clippy::too_many_arguments)]
+fn guarded(
+    live: &Replica,
+    minter: &mut Minter,
+    planned: &Planned,
+    bodies: &[Who],
+    at: Micros,
+    structure: &Structure,
+    classes: &BTreeMap<Id, Size>,
+    timed: &Defaults,
+) -> Result<(BTreeMap<u64, Id>, Vec<Effect>), Refused> {
     let checked = &planned.checked;
     confirm(live, checked)?;
     if let Some(t) = &planned.terrain {
@@ -477,8 +514,7 @@ pub fn commit_guarded_classes(
     }
     let names = names(checked, minter)?;
     let effects = effects(live.tree(), live.version(), checked, &names, at, timed);
-    let part = write_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))?;
-    Ok(Committed { part, names })
+    Ok((names, effects))
 }
 
 /// The effects of a checked edit on `tree` at version `first`, its placed nodes under `names`, each placed thing with
