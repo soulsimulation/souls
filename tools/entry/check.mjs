@@ -14,7 +14,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as F from './format.mjs';
-import {reachFindings} from './reach.mjs';
+import {reachFindings, seatFindings} from './reach.mjs';
 import {KIT_ROLES} from '../../packages/generators/src/kit.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -121,8 +121,8 @@ function rules(entry) {
   (entry.looks?.shape?.shapes ?? []).forEach((s, i) => {
     if (isObj(s) && s.role !== undefined && !ROLES.has(s.role)) add('drawn', `looks.shape.shapes.${i}.role`, `"${s.role}" is not a role of the page's kit, which refuses the shape`, 'use a role of KIT_ROLES (packages/generators/src/kit.ts) that fits the part, or add one there');
   });
-  // reach (#8405): the world's own rule for a put or a take (sim slots/hand_places.rs), before the kind lands
-  for (const r of reachFindings(entry)) add('reach', r.path, r.reason, r.fix);
+  // reach (#8405): the world's own rules for a put or a take (sim slots/hand_places.rs) and for a seat (SEATDEF), before the kind lands
+  for (const r of [...reachFindings(entry), ...seatFindings(entry)]) add('reach', r.path, r.reason, r.fix);
   for (const fname of Object.keys(state)) for (const t of tokens(fname)) if (TIME_WORDS.has(t)) add('no-waiting', `state.${fname}`, `"${fname}" names a time of day ("${t}")`, 'a schedule is SA-F16\'s; name the field for what it holds');
 
   // bounded: every link type says how many edges it holds, and state at its maximum is within the budget.
