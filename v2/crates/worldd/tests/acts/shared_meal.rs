@@ -7,6 +7,43 @@
 //! `cargo test -p worldd --test acts shared_meal -- --nocapture`.
 use super::*;
 
+/// Every move the parts of `links` were given, in log order: the body, the node it aims at and the contact it names
+/// (the `souls:form-move` record a viewer draws it from).
+fn part_moves(store: &Mem, links: &[Id]) -> Vec<(Id, Id, String)> {
+    let scopes: Vec<_> = links.iter().map(|l| worldd::parts::scope_of(*l)).collect();
+    let mut out = Vec::new();
+    for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            let Cause::Intent(intent) = e.envelope.cause else {
+                continue;
+            };
+            if !scopes.contains(&intent.scope()) {
+                continue;
+            }
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() != "souls:form-move" {
+                    continue;
+                }
+                let body = replica::effects::read_id(ev.fields.get(&2).unwrap()).unwrap();
+                let Some(Value::Map(r)) = ev.fields.get(&3) else {
+                    continue;
+                };
+                let target = replica::effects::read_id(r.get(&5).unwrap()).unwrap();
+                let contact = match r.get(&6) {
+                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                    Some(Value::Text(t)) => t.as_str().to_owned(),
+                    _ => String::new(),
+                };
+                out.push((body, target, contact));
+            }
+        }
+    }
+    out
+}
+
 /// The table's own places, by slot number (the entry's order: the cook's place first), each as a served world registers
 /// it: its point at the table at `at`, its facing, and its stand point in its own frame. Read from the entry.
 fn table_places(meal: &Json, thing: Id, at: Vec3, ground: Id) -> Vec<sim::slots::PlaceAt> {
@@ -225,6 +262,7 @@ fn lunch_with(diners: usize) {
         .collect();
     // #8301: each diner sits in a place of the table's own, never the cook's, and no two in one.
     let mut taken = BTreeSet::new();
+    let mut seat = BTreeMap::new();
     for k in 1..n {
         let (on, slot) = parent(&r, member(k));
         assert_eq!(on, Some(circle()), "{label}: diner {k} sits at the table");
@@ -234,6 +272,7 @@ fn lunch_with(diners: usize) {
             taken.insert(slot),
             "{label}: diner {k} has a place of its own: {slot}"
         );
+        seat.insert(member(k), slot);
     }
     // Nothing is served yet: a pass is refused (its need's `says`, `not_served_yet`, is the line a Soul reads).
     let early = intent_bytes(member(1), 2, "test:pass", Some(circle()), BTreeMap::new());
@@ -280,9 +319,11 @@ fn lunch_with(diners: usize) {
                 r.started < finished,
                 "{label}: diner {k} starts nothing after the meal"
             );
+            // A move ends at its next phase boundary (its contact or its end), at most one of `dine`'s 400 ms
+            // phases and a tick after the meal ends.
             let end = r.ended.as_ref().map(|e| e.0);
             assert!(
-                end.is_some_and(|e| e <= finished + 100_000),
+                end.is_some_and(|e| e <= finished + 450_000),
                 "{label}: diner {k}'s eating ends with the meal: {end:?} (finished {finished})"
             );
         }
@@ -291,6 +332,31 @@ fn lunch_with(diners: usize) {
         !runs.iter().any(|r| r.body == member(0)),
         "{label}: the cook has no part"
     );
+    // #8301: each diner's eating hand goes to the bowl of its own place: every dine move it is given names the table
+    // and the contact its slot's `hands_at` names, as the page draws it.
+    let names: Vec<&str> = meal
+        .get("slots")
+        .and_then(Json::obj)
+        .unwrap()
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let moves = part_moves(&store, &links);
+    for k in 1..n {
+        let slot = seat[&member(k)];
+        let own = meal
+            .get("slots")
+            .and_then(|s| s.get(names[usize::try_from(slot - 1).unwrap()]))
+            .and_then(|s| s.get("hands_at"))
+            .and_then(Json::str)
+            .unwrap();
+        let mine: Vec<_> = moves.iter().filter(|m| m.0 == member(k)).collect();
+        assert!(!mine.is_empty(), "{label}: diner {k}'s hand moves");
+        for (_, target, contact) in &mine {
+            assert_eq!(*target, circle(), "{label}: diner {k} eats at the table");
+            assert_eq!(contact, own, "{label}: diner {k}'s hand at its own bowl");
+        }
+    }
     assert_eq!(other, 0, "{label}: nothing but the acts' own records");
     println!(
         "#8131 {label}: served at {served}, bread passed at {passed}, finished at {finished}; {} part runs",

@@ -230,8 +230,10 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang', 'hands_at'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
+    // #8301: the point a body in a sitting place works at with its hands (a diner's bowl), a contact of this kind
+    if (s.hands_at !== undefined && !(s.admits === 'body' && s.posture === 'sit' && typeof s.hands_at === 'string' && points[s.hands_at]?.role === 'contact')) err(`${p}.hands_at`, "a sitting place's only: names a point whose role is contact, the one a body in it works at with its hands");
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
     if (s.approach_mdeg !== undefined && ![0, 180000].includes(s.approach_mdeg)) err(`${p}.approach_mdeg`, '0 or 180000 millidegrees');
@@ -927,7 +929,7 @@ function roles(entry, err) {
     if (r.turns !== undefined && r.turns !== false) err(`${p}.turns`, 'false, or left out');
     // #6592: a plain join may take this role (left out: only when the role is optional).
     if (r.open !== undefined && typeof r.open !== 'boolean') err(`${p}.open`, 'true or false, or left out');
-    rolePart(entry, r.part, `${p}.part`, err);
+    rolePart(entry, r.part, `${p}.part`, err, r.places);
     // souls#7921: when it is this role's turn, a state field and its value (a part's `while` shape), or an enum field
     // one of whose values is the role's name; a member's client reads it from the copy and wakes the role's holder.
     if (r.turn !== undefined) fieldIs(entry, r.turn, `${p}.turn`, err, name);
@@ -984,11 +986,22 @@ function roleShape(pl, pp, err) {
 
 /** #6592: a role's part, what a member does while it holds the role: an act of the body's own kind (check.mjs looks it
  *  up), while a state field of this entry has a value, on the world's beat. */
-function rolePart(entry, part, p, err) {
+function rolePart(entry, part, p, err, places) {
   if (part === undefined) return;
-  if (!isObj(part)) { err(p, 'an object: {"act", "while", "on_beat"}'); return; }
-  only(part, ['act', 'while', 'on_beat'], p, err);
-  if (!(typeof part.act === 'string' && /^[a-z][a-z0-9_]*$/.test(part.act))) err(`${p}.act`, 'a form of the body\'s own kind, by name');
+  if (!isObj(part)) { err(p, 'an object: {"act", "while", "on_beat", "on", "hands_at"}'); return; }
+  only(part, ['act', 'while', 'on_beat', 'on', 'hands_at'], p, err);
+  // #8301: `on: "this"`, the act is a form of this kind, done at the member's own place: `hands_at` names its argument
+  // given the point that place's hands work at (the slot's `hands_at`), so a diner eats from its own bowl
+  const own = part.on === 'this';
+  if (part.on !== undefined && !own) err(`${p}.on`, '"this" (a form of this kind), or left out (a form of the body\'s own kind)');
+  if (!(typeof part.act === 'string' && /^[a-z][a-z0-9_]*$/.test(part.act))) err(`${p}.act`, own ? 'a form of this kind, by name' : 'a form of the body\'s own kind, by name');
+  else if (own && !isObj(entry.forms?.[part.act])) err(`${p}.act`, 'a form of this kind, by name');
+  if (part.hands_at !== undefined) {
+    const slots = isObj(entry.slots) ? entry.slots : {}, own_places = places?.in === 'this' && Array.isArray(places.slots) ? places.slots : [];
+    const takes = own ? entry.forms?.[part.act]?.takes?.[part.hands_at] : undefined;
+    if (!own || takes?.type !== 'part') err(`${p}.hands_at`, 'with "on": "this" only: the act\'s argument of type part given the point its member\'s place works at');
+    else if (!own_places.length || own_places.some((sl) => typeof slots[sl]?.hands_at !== 'string')) err(`${p}.hands_at`, 'every place of the role is a slot of this kind that names its "hands_at"');
+  }
   if (part.on_beat !== undefined && part.on_beat !== true) err(`${p}.on_beat`, 'true, or left out');
   if (part.while !== undefined) fieldIs(entry, part.while, `${p}.while`, err);
 }

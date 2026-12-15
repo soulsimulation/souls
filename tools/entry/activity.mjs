@@ -80,9 +80,10 @@ export function shortErrors(s) {
         const sp = `${p}.places.slots.${slot}`;
         if (!NAME.test(slot)) err(sp, 'a slot\'s name is lower-case letters, digits and "_"');
         if (!isObj(d)) { err(sp, 'an object: {"at_mm", "stand", "yaw_mdeg"}'); continue; }
-        only(d, ['at_mm', 'stand', 'yaw_mdeg', ...(sits ? ['stand_mm'] : [])], sp, err);
+        only(d, ['at_mm', 'stand', 'yaw_mdeg', ...(sits ? ['stand_mm', 'hands_at'] : [])], sp, err);
         if (!(Array.isArray(d.at_mm) && d.at_mm.length === 3 && d.at_mm.every(isInt))) err(`${sp}.at_mm`, 'where the slot is, [x, y, z] whole millimetres');
-        // #8301: a seat of the activity's own is got onto from its stand point, which stands apart from it on the floor.
+        // #8301: a seat of the activity's own is got onto from its stand point, which stands apart from it on the floor;
+        // `hands_at` names the contact its member's hands work at (a diner's bowl), checked by the entry format
         if (sits && !(Array.isArray(d.stand_mm) && d.stand_mm.length === 3 && d.stand_mm.every(isInt) && d.stand_mm[1] === 0)) err(`${sp}.stand_mm`, 'where a body stands to sit on the seat, [x, 0, z] whole millimetres on the floor');
         if (d.stand !== undefined && !(typeof d.stand === 'string' && NAME.test(d.stand))) err(`${sp}.stand`, 'the stand point\'s name, or left out for "by_<slot>"');
       }
@@ -166,7 +167,7 @@ export function expand(s, {from} = {}) {
         const stand = d.stand ?? `by_${slot}`;
         const yaw = d.yaw_mdeg !== undefined && {yaw_mdeg: d.yaw_mdeg};
         points[stand] = {role: 'stand', at_mm: d.stand_mm ?? d.at_mm, ...yaw};
-        slots[slot] = own ? {admits: 'body', posture: 'sit', most: 1, at_mm: d.at_mm, ...yaw, stand} : {admits: 'body', most: 1, at_mm: d.at_mm, stand};
+        slots[slot] = own ? {admits: 'body', posture: 'sit', most: 1, at_mm: d.at_mm, ...yaw, stand, ...(d.hands_at !== undefined && {hands_at: d.hands_at})} : {admits: 'body', most: 1, at_mm: d.at_mm, stand};
       }
       role.places = standing ? {in: 'here', slots: Object.keys(r.places.slots), within_mm: r.places.within_mm} : {in: 'this', slots: Object.keys(r.places.slots), ...(own && {posture: 'sit'})};
     }

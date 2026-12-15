@@ -14,6 +14,7 @@ import type { Heard } from './member-turns.ts';
 import type { MoveRec } from './source/source.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { holdClimbFrom, recordHoldClimb, type HoldClimb } from './take-holds.ts';
+import { kindEntry } from './kind-entries.ts';
 import { KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
@@ -165,6 +166,9 @@ export class V2Bridge {
   readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, speech: [], conversations: [], ticker: [], world: null };
   private readonly nodes = new Map<string, NodeRec>();
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
+  /** #8301: a creator's kind definitions in the stream, by kind, and each kind's contact points, mm in its frame, once read. */
+  private readonly kindEntryBytes = new Map<string, Uint8Array>();
+  private readonly kindContacts = new Map<string, Map<string, [number, number, number]>>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
   private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[] }>();
@@ -301,6 +305,11 @@ export class V2Bridge {
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
       const heldProp = m.target && this.heldBy.get(m.target) === m.body ? propOf(this.nodes.get(m.target)?.kind ?? '') : null;
       const g = readingFrom(m, heldProp) ?? gestureFrom(m, m.target === m.body ? null : this.toward(m.target));
+      // #8301: a move whose record names a contact is drawn with its hand on that point: where its touch (#8300) says, or
+      // else where its target's kind declares the contact (a point that no part carries is where its kind puts it)
+      const touch = !g || !m.target || m.target === m.body || !m.contact ? null
+        : m.touch ? this.worldMm(m.touch.on, m.touch.at, m.start) : this.touchOf(m.target, m.contact);
+      if (g && touch) g.touch = touch;
       // A later target/ancestor pose in this part cannot supply a point's earlier arm bearing.
       if (g?.point) for (let n = this.nodes.get(m.target!), depth = 0; n && depth <= 32; n = this.nodes.get(n.parent ?? ''), depth++) {
         if (n.at !== null && n.at > m.start) { delete g.point; break; }
@@ -349,6 +358,7 @@ export class V2Bridge {
       this.nodes.set(n.id, n);
       if (n.defines && n.entry) {
         try { this.kindSlots.set(n.defines, bodySlotsOf(JSON.parse(new TextDecoder().decode(n.entry)))); } catch { /* malformed entry supplies no metadata */ }
+        this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines);
       }
     }
     if (this.onCourse && nodes.some((n) => n.course || n.seats)) { const f = this.onCourse; this.onCourse = null; f(); }
@@ -436,6 +446,37 @@ export class V2Bridge {
   private toward(target: string | null | undefined): [number, number, number] | null {
     const n = target ? this.nodes.get(target) : undefined, w = target ? this.world(target) : null;
     return w ? [w.p[0] / 1000, w.p[2] / 1000, w.p[1] / 1000 + (n && isBody(n) ? 1400 : 1000)] : null;
+  }
+
+  /** #8301: contact point `contact` of thing `target` where it stands now, world mm `[x, z, y]` (the takes' units), from
+   *  the point its kind's entry declares (`points`, role contact: a creator's definition in the stream, else the content
+   *  kinds the page has); null when the page has no such point or cannot place the thing. */
+  private touchOf(target: string, contact: string): [number, number, number] | null {
+    const n = this.nodes.get(target);
+    if (!n) return null;
+    let points = this.kindContacts.get(n.kind);
+    if (points === undefined) {
+      const bytes = this.kindEntryBytes.get(n.kind) ?? kindEntry(n.kind.split('@')[0]);
+      points = new Map();
+      try {
+        const e = bytes ? JSON.parse(new TextDecoder().decode(bytes)) as { points?: Record<string, { role?: string; at_mm?: unknown }> } : null;
+        for (const [name, p] of Object.entries(e?.points ?? {})) {
+          if (p?.role === 'contact' && Array.isArray(p.at_mm) && p.at_mm.length === 3 && p.at_mm.every(Number.isFinite)) points.set(name, p.at_mm as [number, number, number]);
+        }
+      } catch { /* a malformed entry declares no points */ }
+      this.kindContacts.set(n.kind, points);
+    }
+    const at = points.get(contact);
+    return at ? this.worldMm(target, [at[0] * 1000, at[1] * 1000, at[2] * 1000]) : null;
+  }
+
+  /** #8301: point `at` (µm in node `on`'s frame) in the world at time `t`, mm `[x, z, y]` (the takes' units); null when
+   *  the copy cannot place the node. */
+  private worldMm(on: string, at: [number, number, number], t?: number): [number, number, number] | null {
+    const w = this.world(on, 0, t);
+    if (!w) return null;
+    const r = rotate(w.q, at);
+    return [(w.p[0] + r[0]) / 1000, (w.p[2] + r[2]) / 1000, (w.p[1] + r[1]) / 1000];
   }
 
   /** #8127: whether the world started this move on its own beat because the body is a member of something: its run is an

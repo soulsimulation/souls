@@ -35,7 +35,9 @@ export const LOOP_HOLD = 700_000;
  *  the hand stays on the thing and reaches the second point at that phase's end, then lowers over the last phase. */
 /** #8300: `at`, where the world says the hand touches (its record's touch as contact begins), world metres [x, y, z]. */
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number] };
-export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle };
+export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
+  /** #8301: where the world says the hand touches (its record's contact, a point of the target's kind), world mm `[x, z, y]`. */
+  touch?: [number, number, number] };
 
 export const isConsume = (name: string): boolean => name.slice(name.indexOf(':') + 1).split('@')[0] === 'consume';
 
@@ -128,6 +130,15 @@ export function gestureFrom(move: { name: string; start: number; ends: readonly 
 
 /** The end of the phase before a move's last, when it has one after its contact (its ends are [contact, …, second, end]). */
 const secondOf = (ends: readonly number[]): number | undefined => ends.length >= 3 && ends.at(-2)! > ends[0] && ends.at(-1)! > ends.at(-2)! ? ends.at(-2) : undefined;
+
+/** #8301: the point the hand of the move drawn at `t` touches, world metres `[x, y, z]`, while its gesture runs (a looped
+ *  one held on until the next begins); null with none. The page puts the hand there: drawing follows the world's contacts. */
+export function touchAt(gestures: readonly Gesture[] | undefined, t: number): [number, number, number] | null {
+  let g: Gesture | undefined;
+  for (const candidate of gestures ?? []) if (candidate.start <= t) g = candidate;
+  if (!g?.touch || t >= g.end) return null;
+  return [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000];
+}
 
 /** Cosmetic named-target bearing only, metres/world µs. Retain the existing half-second point return. */
 export function pointAimAt(gestures: readonly Gesture[] | undefined, t: number) {

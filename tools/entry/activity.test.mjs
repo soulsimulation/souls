@@ -172,7 +172,10 @@ test('#8301: the activity\'s own seats: a sitting slot facing its way, got onto 
   const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'shared_meal.json'), 'utf8'));
   const e = expand(s);
   assert.deepEqual(e.roles.diner.places, {in: 'this', slots: ['west_1', 'west_2', 'west_3', 'east_1', 'east_2', 'east_3'], posture: 'sit'});
-  assert.deepEqual(e.slots.west_1, {admits: 'body', posture: 'sit', most: 1, at_mm: [-720, 460, -400], yaw_mdeg: 90000, stand: 'by_west_1'});
+  assert.deepEqual(e.slots.west_1, {admits: 'body', posture: 'sit', most: 1, at_mm: [-720, 460, -400], yaw_mdeg: 90000, stand: 'by_west_1', hands_at: 'bowl_west_1'});
+  // a diner's part is the table's own form, done at its own bowl
+  assert.deepEqual(e.roles.diner.part, {act: 'dine', on: 'this', hands_at: 'bowl', while: {field: 'served', is: true}, on_beat: true});
+  assert.deepEqual(e.forms.dine.steps, [{step: 'move', move: 'dine', at: {arg: 'bowl'}, for_s: 3600}]);
   assert.deepEqual(e.points.by_west_1, {role: 'stand', at_mm: [-1300, 0, -400], yaw_mdeg: 90000});
   assert.deepEqual(e.forms.join_diner.takes.place.select, {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1});
   assert.deepEqual(e.forms.join_diner.steps.map((x) => x.step), ['walk_to', 'sit']);
@@ -180,6 +183,16 @@ test('#8301: the activity\'s own seats: a sitting slot facing its way, got onto 
   assert.deepEqual(e.forms.leave_diner.steps.map((x) => x.step), ['rise']);
   assert.deepEqual(e.forms.leave_diner.effects.map((x) => x.event), ['left_the_table', 'stood_up']);
   assert.deepEqual(validateEntry(e), []);
+  // what a place's hands work at is a contact of the kind; a part on this kind gives it to an argument of type part
+  const paths = (x) => validateEntry(x).map((f) => f.path);
+  const notContact = structuredClone(e); notContact.slots.west_1.hands_at = 'by_west_1';
+  assert.ok(paths(notContact).includes('slots.west_1.hands_at'));
+  const notPart = structuredClone(e); notPart.forms.dine.takes.bowl.type = 'thing';
+  assert.ok(paths(notPart).includes('roles.diner.part.hands_at'));
+  const unnamed = structuredClone(e); delete unnamed.slots.east_3.hands_at;
+  assert.ok(paths(unnamed).includes('roles.diner.part.hands_at'));
+  const bodyForm = structuredClone(e); delete bodyForm.roles.diner.part.on;
+  assert.ok(paths(bodyForm).includes('roles.diner.part.hands_at'));
   // A seat needs its stand point on the floor; a standing place has none, and no posture but sit is a seat.
   const bad = structuredClone(s);
   delete bad.roles.diner.places.slots.west_1.stand_mm;

@@ -38,12 +38,12 @@
         "in": "this",
         "posture": "sit",
         "slots": {
-          "west_1": {"at_mm": [-720, 460, -400], "yaw_mdeg": 90000, "stand_mm": [-1300, 0, -400]},
-          "west_2": {"at_mm": [-720, 460, 300], "yaw_mdeg": 90000, "stand_mm": [-1300, 0, 300]},
-          "west_3": {"at_mm": [-720, 460, 1000], "yaw_mdeg": 90000, "stand_mm": [-1300, 0, 1000]},
-          "east_1": {"at_mm": [720, 460, -400], "yaw_mdeg": 270000, "stand_mm": [1300, 0, -400]},
-          "east_2": {"at_mm": [720, 460, 300], "yaw_mdeg": 270000, "stand_mm": [1300, 0, 300]},
-          "east_3": {"at_mm": [720, 460, 1000], "yaw_mdeg": 270000, "stand_mm": [1300, 0, 1000]}
+          "west_1": {"at_mm": [-720, 460, -400], "yaw_mdeg": 90000, "stand_mm": [-1300, 0, -400], "hands_at": "bowl_west_1"},
+          "west_2": {"at_mm": [-720, 460, 300], "yaw_mdeg": 90000, "stand_mm": [-1300, 0, 300], "hands_at": "bowl_west_2"},
+          "west_3": {"at_mm": [-720, 460, 1000], "yaw_mdeg": 90000, "stand_mm": [-1300, 0, 1000], "hands_at": "bowl_west_3"},
+          "east_1": {"at_mm": [720, 460, -400], "yaw_mdeg": 270000, "stand_mm": [1300, 0, -400], "hands_at": "bowl_east_1"},
+          "east_2": {"at_mm": [720, 460, 300], "yaw_mdeg": 270000, "stand_mm": [1300, 0, 300], "hands_at": "bowl_east_2"},
+          "east_3": {"at_mm": [720, 460, 1000], "yaw_mdeg": 270000, "stand_mm": [1300, 0, 1000], "hands_at": "bowl_east_3"}
         }
       },
       "join": {"events": {"link": "sat_down_to_eat"}},
@@ -52,7 +52,7 @@
         "eat": "Sit down at a free place at the table; once the cook serves, you eat from your bowl, and you may pass the bread; leave the table to go."
       },
       "open": true,
-      "part": {"act": "dine", "while": {"field": "served", "is": true}, "on_beat": true}
+      "part": {"act": "dine", "on": "this", "hands_at": "bowl", "while": {"field": "served", "is": true}, "on_beat": true}
     }
   },
   "forms": {
@@ -65,6 +65,14 @@
         {"change": "set", "field": "served", "to": true, "event": "meal_served"},
         {"change": "timer", "form": "finish", "after_us": 120000000, "event": "meal_timed"}
       ]
+    },
+    "dine": {
+      "who": {"link": "diner"},
+      "starts": "act",
+      "takes": {"bowl": {"type": "part"}},
+      "needs": [{"need": "state", "field": "served", "is": true, "says": "not_served_yet"}],
+      "steps": [{"step": "move", "move": "dine", "at": {"arg": "bowl"}, "for_s": 3600}],
+      "effects": []
     },
     "pass": {
       "who": {"link": "diner"},

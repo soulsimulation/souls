@@ -59,7 +59,11 @@ function recordedHandFields(state: Readonly<Record<string, unknown>>, time: numb
   return out;
 }
 /** #6028: the hand the take's record names for the one-hand gesture drawn now, if any. */
-const gestureHandOf=(state:Record<string,unknown>):Pick<SampledHuman,'gestureHand'>=>state.gestureHand==='left'||state.gestureHand==='right'?{gestureHand:state.gestureHand}:{};
+const gestureHandOf=(state:Record<string,unknown>):Pick<SampledHuman,'gestureHand'|'handAt'>=>{
+  // #8301: and where the world says that hand touches (v2 takes.ts `handAt`, world metres), verbatim
+  const at=state.handAt,handAt=Array.isArray(at)&&at.length===3&&at.every(Number.isFinite)?{handAt:[at[0],at[1],at[2]] as [number,number,number]}:{};
+  return state.gestureHand==='left'||state.gestureHand==='right'?{gestureHand:state.gestureHand,...handAt}:handAt;
+};
 /** #8127: the activity the take records this body doing on the world's beat as a member of one (v2 takes.ts `onBeat`), verbatim. */
 const onBeatOf=(state:Record<string,unknown>):Pick<SampledHuman,'onBeat'>=>typeof state.onBeat==='string'?{onBeat:state.onBeat}:{};
 /** #5624: the take's newest one-off gesture (v2 takes.ts `gestureSpan`) and the world µs it is drawn at, verbatim. */

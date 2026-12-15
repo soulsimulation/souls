@@ -279,7 +279,8 @@ export const BODY_KIND = 'eden:humanoid';
 export function roleParts(entry, loaded) {
   const out = [], body = loaded.get(BODY_KIND);
   for (const [name, r] of Object.entries(entry.roles ?? {})) {
-    if (name === 'now' || !r?.part) continue;
+    // #8301: a part on this kind's own form is checked with the entry's forms (format.mjs)
+    if (name === 'now' || !r?.part || r.part.on === 'this') continue;
     const path = `roles.${name}.part.act`, act = r.part.act;
     const add = reason => out.push({rule: 'refs', form: null, field: name, path, reason, fix: `name a form of ${BODY_KIND} that takes no argument or only counts (dance, clap, cheer, wave, ...)`});
     if (!body) { add(`refers to ${BODY_KIND}, which is not loaded`); continue; }
