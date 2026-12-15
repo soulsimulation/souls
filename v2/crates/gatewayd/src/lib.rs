@@ -61,7 +61,7 @@
 //!   "read"}}` when the agent's client says the agent read it (`{"read": {"id"}}`), `{"doing": {"seq", "verb",
 //!   "phase", "outcome"}}` for each intent the agent sends while it is open (the phase is the answer's own: `sent`,
 //!   `accepted`, `receipt`, `refused`, `resolved`), and the agent's own `{"close": …}` once the directory took it.
-//!   Whether each grant's agent is connected (a socket signed in for it) and listening (its client said a reader of
+//!   Whether each grant's agent is connected (a socket signed in for it, a page's own apart, #8335) and listening (its client said a reader of
 //!   its messages is open, `{"listening": true|false}`), first when the view socket starts watching and then on each
 //!   change: `{"agent": {"grant", "connected", "listening"}}`.
 
@@ -296,6 +296,8 @@ struct Held {
     /// Whether the view sockets were last told the grant's agent listens ([`Held::listening`]): a socket let go for a
     /// full queue leaves without a word, so a change is found against what was said, not what was.
     said_listening: bool,
+    /// Whether the view sockets were last told the grant's agent is connected ([`Held::agent`]), for the same reason.
+    said_agent: bool,
     /// W10: the grant's intents sent while a message given to it is open, by sequence, and their verbs. Only acts
     /// begun after the pickup are told to the owner, so an older act never reads as the answer.
     doing: BTreeMap<u64, String>,
@@ -341,6 +343,9 @@ struct Live {
     /// a client being connected does not say that anyone reads what it is given. Per socket, so one of a creator's
     /// sockets closing its reader does not hide another's.
     listening: bool,
+    /// Whether it is a page's own socket, signed in with the session exchange's token ([`token::Tokens::of_page`]):
+    /// it edits and is answered as any other, and is never taken for the owner's agent (#8335).
+    page: bool,
 }
 
 /// Which intent a frame of a grant's stream answers, and whether the answer ends it (a progress answer does not, C20).
@@ -358,11 +363,21 @@ pub fn shared(grant: Grant) -> bool {
 }
 
 impl Held {
-    /// Whether any live socket of the grant said a reader of its messages is open.
-    fn listening(&self) -> bool {
+    /// The grant's live sockets that are its agent's: not a page's own (#8335).
+    fn agents(&self) -> impl Iterator<Item = &Live> {
         self.sessions
             .values()
-            .any(|l| l.listening && !l.frames.is_closed())
+            .filter(|l| !l.page && !l.frames.is_closed())
+    }
+
+    /// Whether the grant's agent is connected.
+    fn agent(&self) -> bool {
+        self.agents().next().is_some()
+    }
+
+    /// Whether any live socket of the grant's agent said a reader of its messages is open.
+    fn listening(&self) -> bool {
+        self.agents().any(|l| l.listening)
     }
 
     /// The sessions a frame answering `a` goes to. On a shared grant, for an intent a socket of it sent: that socket,
@@ -410,17 +425,14 @@ pub struct Attached {
 }
 
 impl Gateway {
-    /// Live socket state at this lookup, never inferred from a stored token. A stopping gateway is unknown.
+    /// Whether the grant's agent holds a live socket at this lookup, never inferred from a stored token; a page's own
+    /// is not its agent's. A stopping gateway is unknown.
     pub fn connected(&self, grant: Grant) -> Option<bool> {
         if *self.closing.borrow() {
             return None;
         }
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        Some(
-            hub.grants
-                .get(&grant.key())
-                .is_some_and(|h| h.sessions.values().any(|l| !l.frames.is_closed())),
-        )
+        Some(hub.grants.get(&grant.key()).is_some_and(Held::agent))
     }
 
     pub fn new(tokens: Tokens, build: Vec<u8>, log: Log) -> Arc<Gateway> {
@@ -470,12 +482,13 @@ impl Gateway {
         seen: usize,
         who: Arc<Who>,
     ) -> Attached {
-        self.attach_if(grant, cursor, seen, who, false)
+        self.attach_if(grant, cursor, seen, who, false, false)
             .unwrap_or_else(|| unreachable!("a sign-in that may take the grant is always attached"))
     }
 
     /// As [`Gateway::attach`], but with `free` only while no live socket holds `grant`: `None` when one does, and it
-    /// is left as it is. Checked and signed in under one lock, so two at once never both take it.
+    /// is left as it is. Checked and signed in under one lock, so two at once never both take it. `page`: it is a page's
+    /// own socket ([`token::Tokens::of_page`]), which says nothing of the grant's agent.
     pub fn attach_if(
         &self,
         grant: Grant,
@@ -483,6 +496,7 @@ impl Gateway {
         seen: usize,
         who: Arc<Who>,
         free: bool,
+        page: bool,
     ) -> Option<Attached> {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let held = hub
@@ -512,14 +526,18 @@ impl Gateway {
                 mailed: BTreeSet::new(),
                 behind: behind.clone(),
                 listening: false,
+                page,
             },
         );
         held.who = Some(who);
-        held.said_listening = held.listening();
-        self.tell_watchers(
-            &grant.key(),
-            mailbox::agent(grant, true, held.said_listening),
-        );
+        if !page {
+            held.said_agent = true;
+            held.said_listening = held.listening();
+            self.tell_watchers(
+                &grant.key(),
+                mailbox::agent(grant, true, held.said_listening),
+            );
+        }
         // #5378: the world is told a Soul's client is here, when none was.
         if !was && !shared(grant) {
             self.link
@@ -578,27 +596,22 @@ impl Gateway {
             .collect()
     }
 
-    /// Lets a socket go (if it was not let go already). With none signed in for the grant after, the view sockets
-    /// that watch the grant are told its agent is gone (also after a slow socket was let go).
+    /// Lets a socket go (if it was not let go already). With none of its agent's left after, the view sockets that
+    /// watch the grant are told its agent is gone (also after a slow socket was let go), a page's own still open or not.
     pub fn detach(&self, grant: Grant, session: u64) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = hub.grants.get_mut(&grant.key()) {
             held.sessions.remove(&session);
             held.last = times::stamp();
-            if held.sessions.is_empty() {
-                held.said_listening = false;
-                self.tell_watchers(&grant.key(), mailbox::agent(grant, false, false));
-                // #5378: the world is told a Soul's client is away.
-                if !shared(grant) {
-                    self.link
-                        .tell(world_link::presence_frame(&[(grant, false)], false));
-                }
-            } else if held.said_listening != held.listening() {
-                held.said_listening = !held.said_listening;
-                self.tell_watchers(
-                    &grant.key(),
-                    mailbox::agent(grant, true, held.said_listening),
-                );
+            let (agent, listening) = (held.agent(), held.listening());
+            if (agent, listening) != (held.said_agent, held.said_listening) {
+                (held.said_agent, held.said_listening) = (agent, listening);
+                self.tell_watchers(&grant.key(), mailbox::agent(grant, agent, listening));
+            }
+            // #5378: the world is told a Soul's client is away.
+            if held.sessions.is_empty() && !shared(grant) {
+                self.link
+                    .tell(world_link::presence_frame(&[(grant, false)], false));
             }
         }
         self.agents_changed(&mut hub);
@@ -799,8 +812,7 @@ impl Gateway {
     /// connected (as [`Gateway::connected`]), and listening.
     fn presence(&self, hub: &Hub, grant: Grant) -> String {
         let held = hub.grants.get(&grant.key());
-        let connected = !*self.closing.borrow()
-            && held.is_some_and(|h| h.sessions.values().any(|l| !l.frames.is_closed()));
+        let connected = !*self.closing.borrow() && held.is_some_and(Held::agent);
         mailbox::agent(
             grant,
             connected,
@@ -824,7 +836,7 @@ impl Gateway {
     pub fn set_listening(&self, grant: Grant, session: u64, on: bool) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = hub.grants.get_mut(&grant.key()) {
-            let Some(live) = held.sessions.get_mut(&session) else {
+            let Some(live) = held.sessions.get_mut(&session).filter(|l| !l.page) else {
                 return;
             };
             live.listening = on;
@@ -1442,6 +1454,75 @@ mod tests {
             gw.holding(soul, 9, second.session, digest(b"b9")).is_err(),
             "the second, replaced in turn"
         );
+    }
+
+    /// A page's own socket, signed in with the session exchange's token.
+    fn page_in(gw: &Gateway, g: Grant) -> Attached {
+        gw.attach_if(g, None, 1, Arc::new(Who::default()), false, true)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_pages_own_sockets_are_never_told_as_the_creators_agent() {
+        let gw = gateway();
+        let creator = grant("creator");
+        let said = |connected, listening| mailbox::agent(creator, connected, listening);
+        let (_, _, mut watching) = gw.watch(&[creator]);
+        // what the exchange answers, what a box opened now is told first, and the lookup: always one answer
+        let now = |connected: bool, listening: bool| {
+            assert_eq!(gw.agent_now(creator), Some(said(connected, listening)));
+            let (n, _, mut late) = gw.watch(&[creator]);
+            assert_eq!(late.try_recv().unwrap(), said(connected, listening));
+            gw.unwatch(n);
+            assert_eq!(gw.connected(creator), Some(connected));
+        };
+        assert_eq!(watching.try_recv().unwrap(), said(false, false));
+
+        // The page only, after an edit, and a second tab: not connected, and nothing said. Its edit is answered.
+        let mut page = page_in(&gw, creator);
+        assert!(gw.sending(creator, 1, page.session));
+        gw.deliver(creator.key(), ends(1), at(1), b"page-1".to_vec());
+        assert_eq!(got(&mut page), [b"page-1".to_vec()]);
+        let tab = page_in(&gw, creator);
+        gw.set_listening(creator, tab.session, true);
+        now(false, false);
+        assert!(
+            watching.try_recv().is_err(),
+            "nothing changed for the agent"
+        );
+
+        // Both: the agent signs in, and listens.
+        let agent = sign_in(&gw, creator);
+        assert_eq!(watching.try_recv().unwrap(), said(true, false));
+        gw.set_listening(creator, agent.session, true);
+        assert_eq!(watching.try_recv().unwrap(), said(true, true));
+        now(true, true);
+
+        // The page signs in again while the agent is there, old socket gone first or after: nothing said.
+        gw.detach(creator, tab.session);
+        let tab = page_in(&gw, creator);
+        let again = page_in(&gw, creator);
+        gw.detach(creator, page.session);
+        now(true, true);
+        assert!(watching.try_recv().is_err(), "the agent is as it was");
+
+        // The agent leaves while the pages stay: told once, and not again as they go.
+        gw.detach(creator, agent.session);
+        assert_eq!(watching.try_recv().unwrap(), said(false, false));
+        now(false, false);
+        gw.detach(creator, tab.session);
+
+        // The agent only: it comes back, the last page leaves, and it goes.
+        let agent = sign_in(&gw, creator);
+        assert_eq!(watching.try_recv().unwrap(), said(true, false));
+        gw.detach(creator, again.session);
+        now(true, false);
+        assert!(watching.try_recv().is_err());
+        gw.detach(creator, agent.session);
+        assert_eq!(watching.try_recv().unwrap(), said(false, false));
+        gw.detach(creator, agent.session);
+        assert!(watching.try_recv().is_err(), "let go twice, told once");
+        now(false, false);
     }
 
     #[test]

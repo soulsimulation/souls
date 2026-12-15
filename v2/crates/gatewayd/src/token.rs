@@ -140,7 +140,15 @@ pub struct Tokens {
     by_grant: BTreeMap<String, (Grant, Vec<[u8; 32]>)>,
     accounts: BTreeMap<String, String>,
     creator: Option<CreatorMark>,
-    browser: BTreeMap<[u8; 32], Grant>,
+    browser: BTreeMap<[u8; 32], Short>,
+}
+
+/// A short token held in memory alone: its grant, and whether a page was given it by the session exchange (a helper's
+/// is not).
+#[derive(Clone, Copy)]
+struct Short {
+    grant: Grant,
+    page: bool,
 }
 
 impl Tokens {
@@ -165,14 +173,14 @@ impl Tokens {
             return false;
         }
         self.add(grant, hash);
-        self.browser.insert(hash, grant);
+        self.browser.insert(hash, Short { grant, page: true });
         true
     }
 
     /// A helper's token (#3727): kept, as a browser token is, while the tokens file names the same authority.
     pub fn add_helper(&mut self, grant: Grant, hash: [u8; 32]) {
         self.add(grant, hash);
-        self.browser.insert(hash, grant);
+        self.browser.insert(hash, Short { grant, page: false });
     }
 
     /// Names the account that owns `grant`.
@@ -208,6 +216,12 @@ impl Tokens {
             ok |= h.ct_eq(&hash);
         }
         bool::from(ok).then_some(presented.grant)
+    }
+
+    /// Whether a page holds this token, from the session exchange ([`Tokens::add_browser`]): a socket signed in with it
+    /// is the page's own, never its owner's agent (#8335). The agent's own token is the pairing's, in the tokens file.
+    pub fn of_page(&self, presented: &Token) -> bool {
+        self.browser.get(&presented.hash()).is_some_and(|s| s.page)
     }
 
     /// The hashes stored, as `(grant, hash)`: what a test reads to see that nothing else is kept.
@@ -427,8 +441,8 @@ impl Source {
         };
         let mut current = tokens.write().unwrap_or_else(|e| e.into_inner());
         if current.creator == read.creator {
-            for (hash, grant) in &current.browser {
-                read.add(*grant, *hash);
+            for (hash, short) in &current.browser {
+                read.add(short.grant, *hash);
             }
             read.browser = std::mem::take(&mut current.browser);
         }
@@ -526,6 +540,48 @@ mod tests {
             Id::new(Scope([0x3c; 16]), counter).unwrap_or_else(|| unreachable!("a small counter"));
         let grant = Grant::Actor(Actor::Soul(id));
         (grant, format!("{}.{}", grant.to_text(), "ab".repeat(32)))
+    }
+
+    /// #8335: a page's token is told from its owner's agent's and a helper's, also after the file is read again (any
+    /// pairing rewrites it), and no longer once it lapsed.
+    #[test]
+    fn a_pages_token_is_told_from_the_agents_after_the_file_is_read_again() {
+        let id = Id::new(Scope([0x4d; 16]), 1).unwrap();
+        let grant = Grant::Actor(Actor::Creator(id));
+        let (page, agent, helper) = (
+            Token::issue(grant).unwrap(),
+            Token::issue(grant).unwrap(),
+            Token::issue(grant).unwrap(),
+        );
+        let path = std::env::temp_dir().join(format!("gw-page-tokens-{}", std::process::id()));
+        let text = format!(
+            "# souls-creator/1 1 {}:1\n{}",
+            to_hex(&id.scope().0),
+            Tokens::line(grant, &agent.hash())
+        );
+        std::fs::write(&path, &text).unwrap();
+        let (file, read) = Source::open(&path).unwrap();
+        let tokens = RwLock::new(read);
+        let mark = tokens.read().unwrap().creator.unwrap();
+        {
+            let mut t = tokens.write().unwrap();
+            assert!(t.add_browser(grant, page.hash(), mark, None));
+            t.add_helper(grant, helper.hash());
+        }
+        let told = || {
+            let t = tokens.read().unwrap();
+            [&page, &agent, &helper].map(|k| (t.check(k).is_some(), t.of_page(k)))
+        };
+        let all = [(true, true), (true, false), (true, false)];
+        assert_eq!(told(), all);
+        let (soul, soul_token) = token(9);
+        let soul_hash = Token::parse(&soul_token).unwrap().hash();
+        std::fs::write(&path, format!("{text}{}", Tokens::line(soul, &soul_hash))).unwrap();
+        assert!(file.refresh(&tokens), "another's pairing rewrote the file");
+        assert_eq!(told(), all);
+        assert!(tokens.write().unwrap().revoke(&page.hash()));
+        assert_eq!(told()[0], (false, false));
+        let _ = std::fs::remove_file(&path);
     }
 
     /// C3 A3: a token added to the file while the gateway runs is taken at the next check, with no restart.
