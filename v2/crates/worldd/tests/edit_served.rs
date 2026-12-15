@@ -6527,7 +6527,9 @@ fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or
     let got = hands[2].act("carry:goal", crew_b, goal("upright_b"));
     assert_eq!(got.kind, 1, "crew B's goal: {got:?}");
     let ua = slot_at("upright_a");
-    let (p, q) = ends(ua, 0);
+    // Keep the crews on opposite sides of the slot. Both can still reach it,
+    // with enough space between them for the full width of their bodies.
+    let (p, q) = ends(ua, 300_000);
     both(&mut hands, (0, 1), p, q, "frame A to the bay");
     // 0.4 m short: from there each of crew B's carriers still reaches its hold where the frame would go (#5067).
     let (p, q) = ends(ua, -400_000);
@@ -6538,6 +6540,10 @@ fn t3_a_crews_goal_is_its_openers_checked_by_its_slot_and_cleared_once_seated_or
         q,
         "frame B to the bay, 0.4 m short of upright_a",
     );
+    let (a, b) = crew_now(&w, hands[0].soul, hands[1].soul).unwrap();
+    let (c, d) = crew_now(&w, hands[2].soul, hands[3].soul).unwrap();
+    let gap = a.z.min(b.z) - c.z.max(d.z);
+    assert!(gap >= sim::ground::HUMAN_RADIUS * 2_000, "gap {gap} µm");
     // Both crews ask for upright_a; crew A's track is the shorter, so frame A is in when crew B's ends.
     hands[0].send("part:put", crew_a, into("upright_a"));
     hands[2].send("part:put", crew_b, into("upright_a"));
@@ -11937,6 +11943,10 @@ async fn a4_a_carrier_leaves_mid_carry_and_nobody_is_stuck() {
         "Souls 1 and 2 walk on",
     )
     .await;
+    // The former back leaves the return path clear for the next pair.
+    let clear = v3(q.x - 1_500_000, 0, q.z - 2 * M);
+    let got = s2.act("eden:walk", g, to_point(clear)).await;
+    assert_eq!(got.kind, 1, "Soul 2 clears the return: {got:?}");
     // Soul 3 takes Soul 2's place: a new crew of Souls 1 and 3 takes beam 1 where it lies and lays it back in the
     // yard, while team 2 lays beam 5 back in its own.
     tokio::join!(

@@ -423,6 +423,12 @@ impl Bay {
             self.leave(2, c);
             self.leave(3, c);
         }
+        // The last two workers stand inside the path of the next lift.
+        // They are free after leaving their crew and walk out on their own.
+        self.walk(
+            &[(2, Bay::at(-2_900, 850)), (3, Bay::at(2_900, 850))],
+            "the previous pair walks clear of the sheets",
+        );
         let [j2, j3, j4] = self.joists;
         for (k, (slot, on)) in [("s1", [j2, j3]), ("s2", [j3, j4])].into_iter().enumerate() {
             let sz = SHEETS_Z[k];
