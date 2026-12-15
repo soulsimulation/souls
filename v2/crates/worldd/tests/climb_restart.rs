@@ -474,7 +474,7 @@ fn a_restart_reseats_a_body_in_the_place_it_was_climbing_out_of() {
             thing: bench,
             place: Place {
                 slot: 1,
-                height: 450_000,
+                height: 100_000,
                 stand: [0, 300_000],
             },
             point: Vec3::new(off.x, 450_000, off.z),
@@ -1809,11 +1809,13 @@ fn a_walk_out_never_ends_on_a_body_that_walked_out_before() {
 }
 
 /// #8470: a restart whose log has a body standing in a place it cannot rise from (an older build's hand-in, which none
-/// admits now, #8451: a lectern on a long platform over a hole in the ground, its stand point and everything within a
-/// climb out's bound off the ground) is never handed back there to be held for good. Handed back, it is let out at once
-/// along the straight way out over the platform's own box to the ground's nearest point (`resume-let-out`), carried
-/// there, its place let go, and its next walk is done. The same place with no box of its own has no straight way out:
-/// it stays held there, named `resume-boxed-in`, its entry carrying the refusal (`place-no-way-out`) in words.
+/// admits now, #8451: a lectern on a platform over a hole in the ground, its place's height saying 100 mm where it
+/// stands 450 mm up, its ground cut down since, so no climb out lands within a step of it, and no ground within a
+/// rise's bound of its stand point) is never handed back there to be held for good. Handed back, it is let out at once
+/// along the straight way out over the platform's own box to the ground's nearest point, within a climb out's bound
+/// (`resume-let-out`), carried there, its place let go, and its next walk is done. The same place with no box of its
+/// own has no straight way out: it stays held there, named `resume-boxed-in`, its entry carrying the refusal
+/// (`place-no-way-out`) in words.
 #[test]
 fn i8470_a_restart_lets_a_body_out_of_a_place_it_cannot_rise_from_and_it_walks() {
     let town_again = town;
@@ -1822,11 +1824,11 @@ fn i8470_a_restart_lets_a_body_out_of_a_place_it_cannot_rise_from_and_it_walks()
         node: ground,
         slot: None,
     };
-    // A hole with no ground within 3.4 m of its middle, on a grid of 0.2 m.
+    // A hole with no ground within 1 m of its middle, on a grid of 0.2 m, and ground within 2.8 m of it.
     let clear = |p: Vec3| {
-        (-17..=17).all(|i: i64| {
-            (-17..=17).all(|j: i64| {
-                i * i + j * j > 17 * 17
+        (-5..=5).all(|i: i64| {
+            (-5..=5).all(|j: i64| {
+                i * i + j * j > 25
                     || !on(
                         &town,
                         ground,
@@ -1835,12 +1837,16 @@ fn i8470_a_restart_lets_a_body_out_of_a_place_it_cannot_rise_from_and_it_walks()
             })
         })
     };
-    let off = (0..200)
+    let pieces = town.surfaces[&ground].pieces();
+    let (off, near) = (0..200)
         .flat_map(|i| (0..200).map(move |j| Vec3::new(-40_000_000 + i * 400_000, 0, j * 400_000)))
-        .find(|&p| clear(p))
-        .expect("a hole 6.8 m across");
-    let (_, near) =
-        sim::ground::exits::nearest(town.surfaces[&ground].pieces(), off).expect("ground");
+        .filter(|&p| clear(p))
+        .find_map(|p| {
+            let (_, q) = sim::ground::exits::nearest(pieces, p)?;
+            let (dx, dz) = (q.x - p.x, q.z - p.z);
+            (dx * dx + dz * dz < 2_800_000i64 * 2_800_000 && q.y.abs() < 50_000).then_some((p, q))
+        })
+        .expect("a hole 2 m across with ground within 2.8 m");
     let start = (0..400)
         .flat_map(|i| (0..400).map(move |j| Vec3::new(-40_000_000 + i * 200_000, 0, j * 200_000)))
         .find(|&p| on(&town, ground, p))
@@ -1879,7 +1885,7 @@ fn i8470_a_restart_lets_a_body_out_of_a_place_it_cannot_rise_from_and_it_walks()
             thing,
             place: Place {
                 slot: 1,
-                height: 450_000,
+                height: 100_000,
                 stand: [0, 300_000],
             },
             point: Vec3::new(off.x, 450_000, off.z),

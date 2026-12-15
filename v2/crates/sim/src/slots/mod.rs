@@ -2243,17 +2243,21 @@ impl Slots {
         Ok(blocked.map(|w| way_refusal(thing, w)))
     }
 
-    /// A restart's way out for `body`, just handed back into its place ([`Slots::restore`]) where its rise cannot let
-    /// it out ([`Slots::can_rise`]: no rise point by a way out, no climb out): a place an older build handed it into,
-    /// which no hand-in admits now (#8451). Left there, the restart would hand it back the same way on every start,
-    /// held for good. Its rise already takes every climb out the world has, so what is left is the restart's own last
-    /// resort for a body it finds where it may not stand ([`Slots::resume`]'s [`Resumed::Nearest`]): the floor's
-    /// nearest point, off any sealed pocket and where no body stands (`taken`), whose straight line from the body's
-    /// place is a way out (over water, wading ground or its thing's own boxes, never through another cut). There it is
-    /// handed onto its floor at its place, its height kept, let go of its place, and carried by the world down to that
-    /// point at a walk's pace ([`step_down_track`]), never set down at once, never through geometry. With no such point
-    /// it stays held and is refused by name, `place-no-way-out`, for its restart to say. `Rises` for a body whose rise
-    /// lets it out, or one held in no place, or still moving into or out of one.
+    /// A restart's way out for `body`, sitting or standing, just handed back into its place ([`Slots::restore`]) where
+    /// its rise cannot let it out ([`Slots::can_rise`]: no rise point by a way out, no climb out): a place an older
+    /// build handed it into, which no hand-in admits now (#8451), or one whose floor was cut since. Left there, the
+    /// restart would hand it back the same way on every start, held for good. Its rise already takes every climb out
+    /// the world has, so what is left is the restart's own last resort for a body it finds where it may not stand
+    /// ([`Slots::resume`]'s [`Resumed::Nearest`]): the floor's nearest point within [`CLIMB_BOUND`] of its place (a
+    /// climb out's own bound, so it is never carried far over water or its thing), off any sealed pocket and where no
+    /// body stands (`taken`), whose straight line from the body's place is a way out (over water, wading ground or its
+    /// thing's own boxes, never through another cut), its height off by more than a step where a climb out would refuse
+    /// it. There it is handed onto its floor at its place, its height kept, let go of its place, and carried by the
+    /// world down to that point at a walk's pace ([`step_down_track`]), never set down at once, never through geometry.
+    /// Nothing is changed unless all of that is: a carry refused part way hands it back into its place as the restore
+    /// left it. With no such point, or a carry refused, it stays held and is refused by name, `place-no-way-out`, for
+    /// its restart to say. `Rises` for a body whose rise lets it out, or one held in no place, or still moving into or
+    /// out of one.
     pub fn let_out_restored(
         &mut self,
         c: &mut Controller,
@@ -2310,34 +2314,65 @@ impl Slots {
         };
         let base = Vec3::new(here.point.x, at.point.y - at.place.height, here.point.z);
         let placed = |p: Vec3| floor.place_built(body, frame, p, at.facing, build).ok();
+        // Within a climb out's bound of its place, as a climb out lands: never carried far over water or its thing.
+        let within = |p: Vec3| {
+            let (dx, dz) = (i128::from(p.x - base.x), i128::from(p.z - base.z));
+            dx * dx + dz * dz <= i128::from(CLIMB_BOUND) * i128::from(CLIMB_BOUND)
+        };
         let out = crate::ground::exits::nearest_where(floor.pieces(), base, &|p| {
-            !floors.sealed(at.floor, p, build)
+            within(p)
+                && !floors.sealed(at.floor, p, build)
                 && placed(p).is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
         })
         .and_then(|(_, p)| placed(p));
-        let (Some(to), Some(d)) = (out, driver) else {
-            return Ok(LetOut::Held(Refusal {
+        let held = |why: String| {
+            Ok(LetOut::Held(Refusal {
                 name: NO_WAY_OUT,
-                detail: format!(
-                    "{}: no rise, no climb out and no straight way out to its floor from {}'s place; held there",
-                    show(at.thing),
-                    show(body)
-                ),
-            }));
+                detail: format!("{}: {why}; held there", show(at.thing)),
+            }))
+        };
+        let (Some(to), Some(d)) = (out, driver) else {
+            return held(format!(
+                "no rise, no climb out and no straight way out to its floor within {CLIMB_BOUND} µm of {}'s place",
+                show(body)
+            ));
         };
         let mut from = to;
         from.pose.position = here.point;
+        let track = step_down_track(
+            at.floor,
+            here.point,
+            cl.first_on(to.pose.position),
+            to.pose.position,
+        );
+        // Nothing is changed unless all of it is: handed out, its seated driver ended and its carry begun, or, should
+        // the driver's end or the carry be refused, handed back into its place as the restore left it, still held.
         c.stand(body, d, from, now)?;
-        c.release(body, d)?;
-        c.carry(
-            body,
-            step_down_track(
-                at.floor,
-                here.point,
-                cl.first_on(to.pose.position),
-                to.pose.position,
-            ),
-        )?;
+        let released = c.release(body, d);
+        let carried = match &released {
+            Ok(()) => c.carry(body, track),
+            Err(e) => Err(e.clone()),
+        };
+        if let Err(e) = carried {
+            let back = match released {
+                Ok(()) => c.claim(body, &seated_shape())?,
+                Err(_) => d,
+            };
+            hand_in(c, &at, key, body, back, now)?;
+            c.set(body, back, Part::Stance(stance))?;
+            self.held.insert(
+                key,
+                Hold {
+                    body,
+                    stance,
+                    state: State::Seated(Some(back)),
+                },
+            );
+            return held(format!(
+                "its way out to its floor could not be taken ({}: {})",
+                e.name, e.detail
+            ));
+        }
         self.release_body(body);
         Ok(LetOut::SetDown(to.pose.position))
     }
