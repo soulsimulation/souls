@@ -1548,6 +1548,28 @@ impl Slots {
         self.places.get(&(thing, slot))
     }
 
+    /// Whether a body of `build` handed into place `spot` of `at`, sitting or standing (`stance`), is let out again:
+    /// the check a hand-in makes before anything moves ([`Slots::can_rise`]; for a standing place the rise's own rule
+    /// for a body that stood, [`find_rise`], #8451), refused `place-no-stand-point` where false. `None` where `floors`
+    /// holds no surface of `at`'s floor for `build`, which the hand-in passes over. The standing sweep (#8468) asks it
+    /// of every placed place, for each body class.
+    #[allow(clippy::too_many_arguments)]
+    pub fn lets_out(
+        &self,
+        floors: &dyn Floors,
+        at: &PlaceAt,
+        spot: u32,
+        stance: Stance,
+        body: Id,
+        build: Build,
+    ) -> R<Option<bool>> {
+        let Some(floor) = floors.for_build(build).and_then(|f| f.get(&at.floor)) else {
+            return Ok(None);
+        };
+        self.can_rise(floors, floor, at, spot, stance, body, build)
+            .map(Some)
+    }
+
     /// Whether a body of `build` held in place `spot` of seat `at`, sitting or standing (`stance`), has somewhere to
     /// rise to on `floor` (#1960), as [`Slots::stand`] will look: a rise point on the seat's exit; or one off it (#6607)
     /// with a way out to it from the body's own place in the seat, else a climb out from there ([`climb_point`]); for a

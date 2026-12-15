@@ -463,6 +463,8 @@ step showcase-plans bash -c 'npm install --no-save --no-package-lock --no-audit 
 # A thing used together keeps its ground clear on Eden (#8374): nothing solid on a see-saw's or a chess table's
 # footprint or where its members stand. Eden exported here, on the packages the step above linked.
 step together-clear node --test tools/import-eden/export/together-clear.test.mjs
+# The standing sweep's plan step (#8468): a showcase plan's place, move and remove applied to a template's facts.
+step standing-sweep-plans node --test tools/standing-sweep/plans.test.mjs
 }
 driver_served() {
 # The driver on a served world (X7, #4015): N2's test world seeded with ten Souls (`worldd seed`), run by `worldd serve`
