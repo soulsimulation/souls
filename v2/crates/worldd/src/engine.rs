@@ -1191,9 +1191,12 @@ fn walks_beside(fx: &sim::activity::carry::Fixed, a: Vec3, b: Vec3, radius: i64)
 /// The radius of `body`'s size class, mm, as the controller has its build (#7584): what a seating's check, a step aside
 /// and a walk beside a part judge it by, as the walkers' map cuts round its class; standard for one with no build.
 fn class_radius(c: &Controller, body: Id) -> i64 {
+    body_class(c, body).radius_mm()
+}
+
+fn body_class(c: &Controller, body: Id) -> replica::kinds::sizes::Size {
     c.build(body)
         .map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
-        .radius_mm()
 }
 
 /// Whether every step of the straight way from `a` to `b` on `ground` (µm), [`WALK_STEP`] apart, is ground a body of
@@ -1287,6 +1290,16 @@ fn bay_fixed(
 fn apart(f: Vec3, k: Vec3) -> i64 {
     let (dx, dz) = (i128::from(f.x - k.x), i128::from(f.z - k.z));
     i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX)
+}
+
+/// A straight segment stays inside each fixed hand's reach disc if both
+/// ends do. A detour round the end must also pass at its bend.
+fn stance_reaches(feet: Vec3, line: &[Vec3], hands: [Vec3; 2]) -> bool {
+    std::iter::once(&feet).chain(line).all(|&p| {
+        hands
+            .iter()
+            .all(|&h| apart(p, h) <= sim::activity::carry::GRIP_REACH)
+    })
 }
 
 /// Turns each body of `turn` that stands to face the middle of `members` (#423): `middle` when the world set it (an
@@ -7167,7 +7180,9 @@ impl Engine {
                 else {
                     continue;
                 };
-                let (at, face) = grips::stance(hold);
+                let Some((at, face)) = grips::stance_for(hold, body_class(c, hold.body)) else {
+                    continue;
+                };
                 // Round its end, not through the part: first along its face out to beyond its end, then into its plane.
                 let local = {
                     let [w, qx, qy, qz] = x.rot.parts();
@@ -7202,6 +7217,12 @@ impl Engine {
                         );
                         continue;
                     };
+                    let [Ok(a), Ok(b)] = hold.hands.map(|h| x.point(h)) else {
+                        continue;
+                    };
+                    if !stance_reaches(feet, &line, [a, b]) {
+                        continue;
+                    }
                     let line = line
                         .into_iter()
                         .map(|p| root_at(c, hold.body, p))
@@ -9753,6 +9774,21 @@ mod kind_tests {
 mod feet_tests {
     use super::*;
     use replica::pose::{Frame, Pose, Quat, Support};
+
+    #[test]
+    fn a_holder_keeps_its_stance_when_the_bend_loses_contact() {
+        let hands = grips::HOLD_HANDS.map(|y| Vec3::new(0, y, 0));
+        let start = Vec3::new(280_000, 0, 615_000);
+        let end = Vec3::new(570_000, 0, 0);
+        let bend = Vec3::new(end.x, 0, start.z);
+        assert!(stance_reaches(start, &[end], hands));
+        assert!(!stance_reaches(start, &[bend, end], hands));
+        assert!(stance_reaches(
+            start,
+            &[Vec3::new(300_000, 0, 610_000), end],
+            hands
+        ));
+    }
 
     /// 0.135 E21 follow-up: a touch's reach to a seated Soul (an accept, a role's move) is from its seat. The testworld
     /// building (60 m west, turned 33°) read as a bench whose end seat is 9.5 m from its origin: a Soul standing 0.4 m

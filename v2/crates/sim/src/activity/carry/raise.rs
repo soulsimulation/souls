@@ -14,6 +14,7 @@
 //!
 //! Lengths are µm; directions are vectors of length [`M`].
 
+use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value as Json;
 
@@ -359,12 +360,41 @@ impl Raise {
 
     /// Where the lifter stands with the part raised to `r`: beside its post, `r` from the base line.
     pub fn lifter_at(&self, r: i64) -> Vec3 {
-        self.at(self.spec.beside(), r.clamp(0, self.spec.height))
+        self.lifter_for(r, Size::Standard)
+    }
+
+    /// Keep the usual stance if it clears the class's cut. Otherwise leave
+    /// one walking step outside the ground margin. A crew must be able to
+    /// reach from this far out before it can be sent to either place.
+    pub fn side_for(size: Size) -> i64 {
+        SIDE.max((size.radius_mm() + crate::ground::MARGIN) * 1000 + PACE * super::HOIST_TICK / M)
+    }
+
+    /// The line of the walk beside the post for this body class.
+    pub fn lifter_for(&self, r: i64, size: Size) -> Vec3 {
+        self.at(
+            self.spec.half_width + Self::side_for(size),
+            r.clamp(0, self.spec.height),
+        )
     }
 
     /// Where the footer stands: beside the other post, on the base line.
     pub fn footer_at(&self) -> Vec3 {
-        self.at(-self.spec.beside(), 0)
+        self.footer_for(Size::Standard)
+    }
+
+    /// The footer's own class determines how far out on the opposite side to stand.
+    pub fn footer_for(&self, size: Size) -> Vec3 {
+        let side = Self::side_for(size);
+        // The outer hand travels from this far along the ground to the base line.
+        // If the original stance cannot reach both ends, stand midway along that span.
+        let far = (FOOT_HOLD + super::grips::HAND_HALF).min(self.spec.height);
+        let along = if side * side + far * far > super::GRIP_REACH * super::GRIP_REACH {
+            far / 2
+        } else {
+            0
+        };
+        self.at(-self.spec.half_width - side, along)
     }
 
     /// How far a body at `p` is from the base line along the part, µm, within the part's length.

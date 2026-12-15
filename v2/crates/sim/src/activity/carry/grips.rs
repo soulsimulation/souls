@@ -38,6 +38,7 @@ use std::collections::BTreeMap;
 
 use replica::encode::{Name, Value};
 use replica::ids::Id;
+use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
@@ -94,9 +95,20 @@ pub fn standing(holds: &[Hold], half: Vec3) -> Vec<Hold> {
 /// Where the holder of `hold` (a [`standing`] hold) stands in the part's own frame, and the point it faces (#5067,
 /// E209): [`HOLD_STAND`] beyond the end its hands are on, in the part's plane, on the floor, facing that end.
 pub fn stance(hold: &Hold) -> (Vec3, Vec3) {
+    stance_at(hold, HOLD_STAND)
+}
+
+/// Keep the same space between a standing part and a wider holder's edge.
+/// The contact stays on the part, including when it is turned in the world.
+pub fn stance_for(hold: &Hold, size: Size) -> Option<(Vec3, Vec3)> {
+    let distance = HOLD_STAND + size.reach_more_mm() * 1000;
+    (distance <= super::GRIP_REACH).then(|| stance_at(hold, distance))
+}
+
+fn stance_at(hold: &Hold, distance: i64) -> (Vec3, Vec3) {
     let x = hold.hands[0].x;
     let out = if x < 0 { -1 } else { 1 };
-    (Vec3::new(x + out * HOLD_STAND, 0, 0), Vec3::new(x, 0, 0))
+    (Vec3::new(x + out * distance, 0, 0), Vec3::new(x, 0, 0))
 }
 
 /// The phases a carry's holds are in: on a take's track into their hands, carried, on a seating's set-in track, on
@@ -793,6 +805,33 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn wider_holders_keep_their_clearance_without_moving_either_contact() {
+        let e = entry("construction", "rack_upright");
+        let load = Load::of(&e).unwrap();
+        let assigned = assign(
+            &grips_of(&e).unwrap(),
+            &load,
+            (Vec3::ZERO, Quat::IDENTITY),
+            id(1),
+            id(2),
+            &[],
+        )
+        .unwrap();
+        for hold in standing(&assigned, load.half) {
+            assert_eq!(stance_for(&hold, Size::Standard), Some(stance(&hold)));
+            for size in [Size::Medium, Size::Large] {
+                let (at, face) = stance_for(&hold, size).unwrap();
+                for h in hold.hands {
+                    assert_eq!((face.x, face.z), (h.x, h.z));
+                    assert_eq!(at.x.abs() - h.x.abs(), size.radius_mm() * 1000 + 70_000);
+                    assert!((at.x - h.x).abs() <= super::super::GRIP_REACH);
+                }
+            }
+            assert!(stance_for(&hold, Size::Giant).is_none());
         }
     }
 

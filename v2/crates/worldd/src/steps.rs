@@ -2,6 +2,19 @@
 //! a member's join remains the cause of each world-authored move until that member leaves.
 use super::*;
 
+fn off_place(body: Id, node: Id, at: Vec3) -> Refusal {
+    refusal(
+        "member.place-unreachable",
+        format!(
+            "{} could not reach the working place at ({}, {}) mm on {}. Next, leave and rejoin once the place is clear, or let another worker join.",
+            show(body),
+            at.x / 1000,
+            at.z / 1000,
+            show(node)
+        ),
+    )
+}
+
 impl Engine {
     /// Read this tick's already written effects as well as the committed world, without a second world state.
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
@@ -173,7 +186,12 @@ type Place = (Id, Id, Id, Id, Vec3, Quat);
 pub(super) enum BuildWait {
     Refused(Refusal),
     Held(Id, Vec3, Refusal),
-    Off { join: Id, node: Id, at: Vec3 },
+    Off {
+        join: Id,
+        body: Id,
+        node: Id,
+        at: Vec3,
+    },
 }
 
 impl Engine {
@@ -316,7 +334,7 @@ impl Engine {
             };
             // A member at its station is still working for this scope, even without a pending walk.
             assigned.extend(free.iter().take(places.len()).map(|m| m.body));
-            if let Some(BuildWait::Off { join, node, at }) = self.build_waits.get(&activity)
+            if let Some(BuildWait::Off { join, node, at, .. }) = self.build_waits.get(&activity)
                 && free
                     .iter()
                     .zip(&places)
@@ -546,6 +564,7 @@ impl Engine {
                     key.0,
                     Some(BuildWait::Off {
                         join: joins[key],
+                        body: key.1,
                         node,
                         at,
                     }),
@@ -562,10 +581,7 @@ impl Engine {
         }
         let reason = match &next {
             Some(BuildWait::Refused(r) | BuildWait::Held(_, _, r)) => r.clone(),
-            Some(BuildWait::Off { .. }) => refusal(
-                "member.place-unreachable",
-                "a member could not reach the working place",
-            ),
+            Some(BuildWait::Off { body, node, at, .. }) => off_place(*body, *node, *at),
             None => refusal("", ""),
         };
         self.activities.next = tree.next();
@@ -710,7 +726,10 @@ impl Engine {
                 .ok_or_else(|| refusal("part-nowhere", show(part)))?;
             let k = plain(n.kind().as_str());
             let grips = self.grips.get(k).map_or(&[][..], Vec::as_slice);
-            let bodies: Vec<_> = hands.iter().map(|m| m.body).collect();
+            let bodies: Vec<_> = hands
+                .iter()
+                .map(|m| (m.body, body_class(c, m.body)))
+                .collect();
             let center = pose
                 .orientation
                 .rotate(load.middle)
@@ -747,7 +766,13 @@ impl Engine {
                 },
             )?;
             let stations = match self.raise_here(tree, ground, (plan, slot), part, origin)? {
-                Some(geo) => vec![geo.lifter_at(geo.spec.height), geo.footer_at()],
+                Some(geo) => {
+                    raise::check_sides(&bodies)?;
+                    vec![
+                        geo.lifter_for(geo.spec.height, bodies[0].1),
+                        geo.footer_for(bodies[1].1),
+                    ]
+                }
                 None => stations,
             };
             let places = hands
@@ -994,7 +1019,7 @@ fn stations(
     (origin, turn): (Vec3, Quat),
     entries: &Json,
     kind: &Name,
-    bodies: &[Id],
+    bodies: &[(Id, replica::kinds::sizes::Size)],
     same_side: impl FnOnce(i64, [i64; 2]) -> Option<i64>,
 ) -> R<Vec<Vec3>> {
     if bodies.len() < 2 || bodies.len() > load.most() {
@@ -1011,7 +1036,7 @@ fn stations(
     };
     let sides: Vec<_> = bodies[2..]
         .iter()
-        .copied()
+        .map(|&(id, _)| id)
         .zip(load.side_places())
         .collect();
     if let Some(axis) = load.lies_along(turn)? {
@@ -1044,8 +1069,8 @@ fn stations(
         grips,
         load,
         (Vec3::ZERO, Quat::IDENTITY),
-        bodies[0],
-        bodies[1],
+        bodies[0].0,
+        bodies[1].0,
         &sides,
     )?;
     let missing = || refusal("member.grip-missing", "the part has no hold for a carrier");
@@ -1053,13 +1078,22 @@ fn stations(
     bodies
         .iter()
         .enumerate()
-        .map(|(i, body)| {
+        .map(|(i, &(body, size))| {
             if i < 2 {
-                return world(grips::stance(&ends[i]).0);
+                let (point, _) = grips::stance_for(&ends[i], size).ok_or_else(|| {
+                    refusal(
+                        "part.grip-out-of-reach",
+                        format!(
+                            "{} cannot stand clear and reach this end. Next, take another place.",
+                            show(body)
+                        ),
+                    )
+                })?;
+                return world(point);
             }
             let p = holds
                 .iter()
-                .find(|h| h.body == *body)
+                .find(|h| h.body == body)
                 .ok_or_else(missing)?
                 .middle();
             let off = sides[i - 2].1[1].signum() * sim::activity::carry::SIDE_REACH;
@@ -1072,6 +1106,17 @@ fn stations(
 mod station_tests {
     use super::*;
     use replica::rules::json::parse;
+
+    #[test]
+    fn blocked_place_names_the_worker_and_the_need_for_a_new_join() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let r = off_place(id(6), id(1), Vec3::new(67_000_000, 0, -26_081_000));
+        assert_eq!(r.name, "member.place-unreachable");
+        assert_eq!(
+            r.detail,
+            "07:6 could not reach the working place at (67000, -26081) mm on 07:1. Next, leave and rejoin once the place is clear, or let another worker join."
+        );
+    }
 
     #[test]
     fn lying_end_stations_use_the_part_fields_from_the_served_catalogue() {
@@ -1092,7 +1137,7 @@ mod station_tests {
                 (origin, Quat::IDENTITY),
                 &entries,
                 full,
-                &bodies,
+                &bodies.map(|id| (id, replica::kinds::sizes::Size::Standard)),
                 |_, _| None,
             )
         };
@@ -2369,6 +2414,12 @@ impl Engine {
         {
             let (_, axis) = led.turn.ok_or_else(stale)?;
             let face = sim::activity::carry::yaw_toward(axis)?;
+            // The child actually started this lead under the current join.
+            // Its followers move with the part, leaving the pickup behind.
+            // A failed start or a holder of another support keeps its spot.
+            for h in hands.iter().skip(1) {
+                b.release_pickup(parent, h.body, h.intent);
+            }
             return Ok(Some((m, ground, goal, face)));
         }
         if hands.iter().any(|h| {
@@ -2477,7 +2528,7 @@ impl Engine {
             (at, face)
         };
         match self.build_waits.get(&crew) {
-            Some(BuildWait::Off { join, node, at })
+            Some(BuildWait::Off { join, node, at, .. })
                 if (*join, *node, *at) == (m.intent, ground, point) =>
             {
                 return Ok(None);
