@@ -183,10 +183,18 @@ pub enum Step {
     Together,
     Taken,
     Seated,
+    /// A seating owned by one explicit request, even across checker retries.
+    ExplicitPut,
     /// A lone holder's frame laid down beside its bay (0.135 A2's third review).
     Laid,
     /// A retiring last holder's structure set down, its kept hold's node removed (0.135 A2, after review nine).
     Retired,
+}
+
+impl Step {
+    pub(crate) fn seating(self) -> bool {
+        matches!(self, Self::Seated | Self::ExplicitPut)
+    }
 }
 
 /// A take or a seating, to be committed through the walkers' maps: its intent and Soul, its crew, its entries.
@@ -234,6 +242,7 @@ impl Ready {
 #[derive(Clone, Debug)]
 pub struct Setting {
     pub part: Id,
+    explicit: bool,
     target: Target,
     due: Micros,
     pub by: (Id, Id),
@@ -3646,6 +3655,7 @@ impl Assembly {
             activity,
             Setting {
                 part,
+                explicit: false,
                 target,
                 due: now + span,
                 by,
@@ -3789,6 +3799,36 @@ impl Assembly {
         out
     }
 
+    /// Claim only the track this request actually started. An already-satisfied put owns no track.
+    pub(crate) fn explicit_put(&mut self, activity: Id, intent: Id) -> Option<Micros> {
+        let s = self
+            .setting
+            .get_mut(&activity)
+            .filter(|s| s.by.0 == intent)?;
+        s.explicit = true;
+        Some(s.due)
+    }
+
+    pub(crate) fn current_put(&self, r: &Ready) -> bool {
+        self.committing
+            .get(&r.activity)
+            .is_some_and(|s| s.explicit && Some(s.by) == r.by)
+    }
+
+    /// A stopped request keeps the part held, just as a refusal at the end of the track does.
+    pub(crate) fn stop_put(&mut self, intent: Id) -> Option<Id> {
+        for active in [&mut self.setting, &mut self.committing] {
+            if let Some((&activity, _)) =
+                active.iter().find(|(_, s)| s.explicit && s.by.0 == intent)
+            {
+                let s = active.remove(&activity)?;
+                self.stopped.push((activity, s));
+                return Some(activity);
+            }
+        }
+        None
+    }
+
     /// When crew `activity`'s set-in track began and ended, while its seating waits for its commit (#5067).
     pub fn set_in_times(&self, activity: Id) -> Option<(Id, Micros, Micros)> {
         self.committing
@@ -3888,7 +3928,11 @@ impl Assembly {
                         s.due,
                         s.by,
                         activity,
-                        Step::Seated,
+                        if s.explicit {
+                            Step::ExplicitPut
+                        } else {
+                            Step::Seated
+                        },
                         Some(s.target.to.node),
                     );
                     self.committing.insert(activity, s);
@@ -3910,12 +3954,12 @@ impl Assembly {
                 self.approaches.remove(&activity);
                 self.held.remove(&activity);
             }
-            (Step::Seated, true) => {
+            (Step::Seated | Step::ExplicitPut, true) => {
                 self.committing.remove(&activity);
                 self.approaches.remove(&activity);
                 self.held.remove(&activity);
             }
-            (Step::Seated, false) => {
+            (Step::Seated | Step::ExplicitPut, false) => {
                 if let Some(s) = self.committing.remove(&activity) {
                     self.stopped.push((activity, s));
                 }
