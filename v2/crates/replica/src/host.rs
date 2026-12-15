@@ -187,8 +187,14 @@ pub trait Host {
     }
     /// How far apart this body's centre and `other`'s keep at rest, µm: the two classes' distance apart
     /// (`Size::apart_mm`, as rest spacing keeps it, #7359). `None` when the world does not say, and for a body held in
-    /// a place (a seat, a bed), whose spacing its place keeps (#7557).
+    /// a place (a seat, a bed), whose spacing its place keeps (#7557), or a place walk's
+    /// current touch partner, whose spacing their roles set (#8383).
     fn apart(&self, _other: Id) -> Option<i64> {
+        None
+    }
+    /// Position after one step on the body's current surface, without moving it or planning a path.
+    /// None if the world cannot preview that step.
+    fn step_position(&self, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
     }
     /// Whether the body stands within a hand's reach of `node` now, as the world measures a form's reach (#4086): a

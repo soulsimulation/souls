@@ -2311,7 +2311,7 @@ impl Controller {
 
 /// `v` cut to the gait of `ground` across the ground (x and z, #3225): as asked on dry ground, else no faster than
 /// wading's or swimming's speed.
-fn gait_cut(v: Vec3, ground: Ground) -> Vec3 {
+pub(crate) fn gait_cut(v: Vec3, ground: Ground) -> Vec3 {
     let most = match ground {
         Ground::Dry => return v,
         Ground::Wading => crate::gaits::WADE.speed,

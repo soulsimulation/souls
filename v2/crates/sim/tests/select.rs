@@ -221,6 +221,7 @@ fn the_thirty_resolve_alike_in_client_and_server_and_bind_to_legal_spots() {
                     crew: false,
                     holds: false,
                     place_of: None,
+                    place_partner: None,
                 };
                 town.spots(&[mark], tick).expect("the tables write");
                 if let Some(Ok(_)) = town.spot(who, &target) {
