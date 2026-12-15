@@ -96,7 +96,7 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
 use replica::kinds::sizes::Size;
-use replica::moves::Move;
+use replica::moves::{Effector, Move};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::{Micros, Timeline};
 use replica::tree::{Rules, Tree};
@@ -345,6 +345,23 @@ struct Live {
     bound: bool,
     /// The node it was made under: its place, or its thing when bound.
     under: Id,
+}
+
+impl Live {
+    /// A touch aims at the other member. On the beat only partners aim at one another.
+    fn move_target(&self, kind: &ActivityKind, body: Id) -> Option<Id> {
+        if !kind.beat {
+            self.node
+                .members
+                .iter()
+                .find(|o| o.body != body)
+                .map(|o| o.body)
+        } else if kind.paired().is_some() {
+            self.node.partner(body)
+        } else {
+            Some(body)
+        }
+    }
 }
 
 /// The members of `l` (of `kind`) who are turned to face the others (#423): those whose role turns (#6373).
@@ -609,6 +626,27 @@ impl Activities {
     /// The members of `activity`, in the order they joined.
     pub fn members(&self, activity: Id) -> Option<&[Member]> {
         self.live.get(&activity).map(|l| l.node.members.as_slice())
+    }
+
+    /// The other body this member is walking into position to touch. A shared activity
+    /// alone gives no such permission. Read the current pair even on a walk already under way.
+    pub fn place_partner(&self, activity: Id, body: Id, library: &[Move]) -> Option<Id> {
+        if !self.started(activity) || !self.placing.get(&activity)?.contains(&body) {
+            return None;
+        }
+        let l = self.live.get(&activity)?;
+        let kind = self.kinds.get(&l.kind)?;
+        let contact = |who| {
+            let member = l.node.members.iter().find(|m| m.body == who)?;
+            let name = kind.role(&member.role)?.mv.as_ref()?;
+            let mv = library.iter().find(|m| &m.name == name)?;
+            if mv.effector == Effector::Aim {
+                return None;
+            }
+            l.move_target(kind, who)
+        };
+        let partner = contact(body)?;
+        (partner != body && contact(partner) == Some(body)).then_some(partner)
     }
 
     /// Live memberships, in activity id order. The world may read these to perform an entry's listed member steps.
@@ -2161,8 +2199,7 @@ impl Activities {
                 .iter()
                 .filter_map(|m| {
                     let mv = kind.role(&m.role)?.mv.clone()?;
-                    let other = l.node.members.iter().find(|o| o.body != m.body);
-                    Some((m.clone(), other.map(|o| o.body), mv))
+                    Some((m.clone(), l.move_target(kind, m.body), mv))
                 })
                 .collect();
             // A touch whose moves all end by themselves ends with them ([`Activities::finish`]); one that holds (T2's
@@ -2245,7 +2282,6 @@ impl Activities {
             let (kind, audience) = (&self.kinds[&l.kind], l.audience);
             // #6491: in pairs, a member's move is aimed at its partner once both have taken their places; one with no
             // partner waits for the next to join. Otherwise it is aimed at its own body.
-            let paired = kind.paired().is_some();
             let due_now: Vec<(Member, Name, Id)> = l
                 .node
                 .members
@@ -2259,11 +2295,9 @@ impl Activities {
                 })
                 .filter_map(|m| {
                     let mv = kind.role(&m.role)?.mv.clone()?;
-                    let target = if paired {
-                        l.node.partner(m.body).filter(|p| !placing.contains(p))?
-                    } else {
-                        m.body
-                    };
+                    let target = l
+                        .move_target(kind, m.body)
+                        .filter(|p| !placing.contains(p))?;
                     Some((m.clone(), mv, target))
                 })
                 .collect();

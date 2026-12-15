@@ -126,6 +126,10 @@ pub trait Geometry {
     fn within_reach(&self, _body: Id, _node: Id) -> Option<bool> {
         None
     }
+    /// Where one surface step would put `body` ([`Host::step_position`]).
+    fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
+        None
+    }
     /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
     fn apart(&self, _body: Id, _other: Id) -> Option<i64> {
         None
@@ -393,6 +397,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn reach_more(&self) -> i64 {
         self.count();
         self.geometry.reach_more(self.body)
+    }
+
+    fn step_position(&self, input: ControllerInput, dt: Micros) -> Option<Vec3> {
+        self.count();
+        self.geometry.step_position(self.body, input, dt)
     }
 
     fn apart(&self, other: Id) -> Option<i64> {
@@ -850,6 +859,8 @@ pub struct Runner {
     /// The pairs of bodies that hold each other now (two walking hand in hand), lower id first, as the world last
     /// read them. Set by the world each tick ([`Runner::holding_each_other`]).
     held_pairs: BTreeSet<(Id, Id)>,
+    /// Current move targets of place walks, by walker. Refreshed before each tick.
+    place_partners: BTreeMap<Id, Id>,
     /// Per walk's order, the thing whose place it walks to, as the world read it at the walk's start (#5605): its mark
     /// says so to the spot tables. Set by the world ([`Runner::places_of`]); an order whose ask has ended is dropped.
     places_of: BTreeMap<Id, Id>,
@@ -1115,6 +1126,7 @@ struct Here<'a> {
     controller: &'a Controller,
     fields: &'a BTreeMap<Id, BTreeMap<u64, Value>>,
     settled: &'a BTreeSet<Id>,
+    place_partner: Option<Id>,
     /// The loads being carried ([`Carried`]).
     carried: &'a [Carried],
     /// A body's kind, named once a tick, not at each read (#3213).
@@ -1163,7 +1175,27 @@ impl Geometry for Here<'_> {
         }
     }
 
+    fn step_position(&self, body: Id, input: ControllerInput, dt: Micros) -> Option<Vec3> {
+        let me = self.controller.body(body)?;
+        let surface = self.town.surface_of(me)?;
+        let input = ControllerInput {
+            velocity: crate::controller::gait_cut(input.velocity, self.controller.ground(body)),
+            mode: input.mode,
+        };
+        Some(
+            Controller::probe(surface, me, input, dt, 0)
+                .ok()?
+                .pose
+                .position,
+        )
+    }
+
     fn apart(&self, body: Id, other: Id) -> Option<i64> {
+        // A pair taking its places for a touch keeps the ordinary passing guard;
+        // its roles set the distance between them, as in the spot tables (#5605).
+        if self.place_partner == Some(other) {
+            return None;
+        }
         // A body held in a place (a seat, a bed) keeps its place's spacing, which the place's kind sets, not its
         // class's: a walk to the stand point beside it is not kept off (#7557).
         if self
@@ -1474,6 +1506,7 @@ impl Runner {
             holders: BTreeSet::new(),
             activity_memberships: BTreeMap::new(),
             held_pairs: BTreeSet::new(),
+            place_partners: BTreeMap::new(),
             places_of: BTreeMap::new(),
         }
     }
@@ -1629,6 +1662,7 @@ impl Runner {
             .filter_map(|(_, order)| places_of.get(order))
             .copied()
             .collect();
+        let partners = &self.place_partners;
         let bodies: Vec<&Moved> = controller.bodies().collect();
         let running = self.running_bodies();
         crate::par::map(&bodies, self.threads, CHUNK * 4, |b| {
@@ -1672,6 +1706,7 @@ impl Runner {
                         .claims(b.id)
                         .is_some_and(|k| !k.running().is_empty()),
                 place_of,
+                place_partner: partners.get(&b.id).copied(),
             }
         })
     }
@@ -1896,6 +1931,15 @@ impl Runner {
     /// join or leave; only a shared current activity exempts a pair from follower clearance.
     pub fn activity_memberships(&mut self, memberships: BTreeMap<Id, BTreeSet<Id>>) {
         self.activity_memberships = memberships;
+    }
+
+    /// Keep the activity's own spacing only for its current place walk and move target.
+    pub fn place_partners(&mut self, partners: impl IntoIterator<Item = (Id, Id, Id)>) {
+        self.place_partners = partners
+            .into_iter()
+            .filter(|&(activity, body, _)| self.thing_of(body) == Some(activity))
+            .map(|(_, body, partner)| (body, partner))
+            .collect();
     }
 
     /// The pairs of bodies that hold each other now, in either order.
@@ -2198,6 +2242,7 @@ impl Runner {
                 controller: &self.controller,
                 fields: &self.fields,
                 settled: &settled,
+                place_partners: &self.place_partners,
                 now: self.now,
                 seed: self.seed,
                 planned,

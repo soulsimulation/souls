@@ -356,7 +356,13 @@ fn i6491_two_left_alone_pair_up_and_the_later_walks_to_the_earlier() {
         .map(|x| (*x, w.c.body(*x).expect("a body").pose.position))
         .collect();
     let act = w.group_of(6, 1_000);
+    assert_eq!(w.acts.place_partner(act, b[5], &[]), None);
+    let mut aimed = hold.clone();
+    aimed[0].effector = replica::moves::Effector::Aim;
+    assert_eq!(w.acts.place_partner(act, b[5], &aimed), None);
+    assert_eq!(w.acts.place_partner(act, b[5], &hold), Some(b[4]));
     assert_eq!(w.take_pairs(&mut at).len(), 6);
+    assert_eq!(w.acts.place_partner(act, b[5], &hold), None);
     w.on_beat(&hold, 2_000);
     assert_eq!(w.aimed(act).len(), 6);
     let place_of_1 = at[&b[1]];
@@ -367,6 +373,8 @@ fn i6491_two_left_alone_pair_up_and_the_later_walks_to_the_earlier() {
         vec![[Some(b[0]), Some(b[5])], [Some(b[2]), Some(b[3])]],
         "the third's member takes the first's free place"
     );
+    assert_eq!(w.acts.place_partner(act, b[4], &hold), None);
+    assert_eq!(w.acts.place_partner(act, b[5], &hold), Some(b[0]));
     // The clock runs on: the released holds end, and on the beat nobody begins while body 5 walks.
     let _ = w.run(3_600_000);
     w.on_beat(&hold, 3_600_000);

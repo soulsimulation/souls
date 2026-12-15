@@ -648,6 +648,8 @@ pub struct Spots {
     /// keep no room from each other, as the thing's def spaced them. Per body that asks for no place, the activity it
     /// belongs to whose places others ask for (#6950): those places keep no room from where it stands.
     pub places_of: BTreeMap<Id, Id>,
+    /// Each current place walk's touch partner. Membership alone gives no such permission.
+    pub place_partners: BTreeMap<Id, Id>,
     /// The world time the tables no one holds a place in were last dropped ([`SWEEP_EVERY`]).
     swept: Micros,
     /// Each holder on its way to its place (#6040): where it stood and since when, while it has moved less than
@@ -1889,6 +1891,17 @@ impl Spots {
                             .get(who)
                             .is_some_and(|w| self.places_of.get(&a.who) == Some(w));
                         let spaced = (h.target == t || one_thing) && !stepped && !h.stepped;
+                        // #8383: only the two authored points of a touch use the pair's
+                        // spacing. Detours, displaced grants and other members keep their room.
+                        if one_thing
+                            && spaced
+                            && (p.ring, p.k) == (0, 0)
+                            && h.place == (0, 0)
+                            && self.place_partners.get(&a.who) == Some(who)
+                            && self.place_partners.get(who) == Some(&a.who)
+                        {
+                            return false;
+                        }
                         let free = spaced || self.crews.contains(who);
                         let Some(clearance) = room(h.size, fine((p.ring, p.k)) || fine(h.place), free)
                         else {
