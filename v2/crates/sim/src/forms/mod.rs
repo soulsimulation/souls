@@ -2531,6 +2531,39 @@ impl Forms {
         self.timed = timed;
     }
 
+    /// #8297: every thing a run has in use, for what the world itself writes (no run is its own).
+    pub fn in_use(&self) -> Vec<Id> {
+        self.in_use_but(None)
+    }
+
+    /// Every thing a run but `run` has in use. A thing another run holds a seat of, or holds shared as its seat run's
+    /// own (#4575), is in use as one it holds whole is.
+    fn in_use_but(&self, run: Option<RunId>) -> Vec<Id> {
+        self.reserved
+            .iter()
+            .filter(|(_, r)| Some(**r) != run)
+            .map(|(t, _)| *t)
+            .chain(
+                self.slot_runs
+                    .iter()
+                    .filter(|(_, rs)| rs.iter().any(|r| Some(*r) != run))
+                    .map(|((t, _), _)| *t),
+            )
+            .chain(
+                self.sharing
+                    .iter()
+                    .filter(|(_, rs)| rs.iter().any(|r| Some(*r) != run))
+                    .map(|(t, _)| *t),
+            )
+            .chain(
+                self.committing
+                    .iter()
+                    .filter(|(r, _)| Some(**r) != run)
+                    .flat_map(|(_, held)| held.moved.iter().copied()),
+            )
+            .collect()
+    }
+
     /// Writes run `run`'s effects at `at`, but no key already written or waiting to be. Each effect's entries, worked
     /// out against the tree and what is already in [`Forms::out`], go in order, the first carrying its key; they are
     /// one part. All of the run's effects or none: a refusal takes back what this call wrote and is returned.
@@ -2554,32 +2587,7 @@ impl Forms {
             .claims(fr.body)
             .map(|b| hands(b.family()).iter().map(|h| h.slot).collect())
             .unwrap_or_default();
-        // A thing another run holds a seat of, or holds shared as its seat run's own (#4575), is in use as one it
-        // holds whole is.
-        let reserved: Vec<Id> = self
-            .reserved
-            .iter()
-            .filter(|(_, r)| **r != run)
-            .map(|(t, _)| *t)
-            .chain(
-                self.slot_runs
-                    .iter()
-                    .filter(|(_, rs)| rs.iter().any(|r| *r != run))
-                    .map(|((t, _), _)| *t),
-            )
-            .chain(
-                self.sharing
-                    .iter()
-                    .filter(|(_, rs)| rs.iter().any(|r| *r != run))
-                    .map(|(t, _)| *t),
-            )
-            .chain(
-                self.committing
-                    .iter()
-                    .filter(|(r, _)| **r != run)
-                    .flat_map(|(_, held)| held.moved.iter().copied()),
-            )
-            .collect();
+        let reserved = self.in_use_but(Some(run));
         let (len, mut keys) = (self.out.len(), Vec::new());
         // The places the world planned for the things made where the body stands (#6520), in the effects' order.
         let mut places = self
