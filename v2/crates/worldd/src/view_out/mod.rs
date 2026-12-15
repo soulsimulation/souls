@@ -4141,7 +4141,8 @@ impl<S: ObjectStore> PublicWriter<S> {
                 && part.effects.iter().all(|e| match &e.body {
                     Body::Changes(cs) => cs.iter().all(|c| match &c.change {
                         replica::effects::Change::Motion(_)
-                        | replica::effects::Change::Set { .. } => true,
+                        | replica::effects::Change::Set { .. }
+                        | replica::effects::Change::Rows { .. } => true,
                         // A body set still where it is: its frame unchanged.
                         replica::effects::Change::Reparent { from, pose, .. } => {
                             *from == pose.frame
@@ -4317,6 +4318,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                                 // takes, a Soul arriving), and so does the source's Create of a private node, which the
                                 // rows leave out.
                                 replica::effects::Change::Set { node, .. }
+                                | replica::effects::Change::Rows { node, .. }
                                 | replica::effects::Change::Reparent { node, .. } => {
                                     self.touched.insert(*node);
                                 }
@@ -4940,6 +4942,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         // The digests are already worked out: the player's state's, and the cut's above (#4192). Hashing either
         // state again was a sixth of the writer's core at 500 agents.
         let (baseline_hash, baseline_format) = self.baseline_id();
+        // #8380: a node row changed only in some rows of one field (a land edit's terrain tiles) goes as those rows.
+        let cut_delta = replica::stream::public::compacted(self.player.state(), cut_delta)?;
         let context = replica::stream::public::context_of(
             &baseline_hash,
             baseline_format,

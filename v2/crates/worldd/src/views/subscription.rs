@@ -1164,7 +1164,8 @@ impl Hub {
                 Change::Create { node, .. }
                 | Change::Remove { node }
                 | Change::Reparent { node, .. }
-                | Change::Set { node, .. } => (*node, true),
+                | Change::Set { node, .. }
+                | Change::Rows { node, .. } => (*node, true),
                 _ => continue,
             };
             if !self.places.is_body(node) {

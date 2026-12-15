@@ -121,7 +121,10 @@ impl Ends {
                 out.insert(*node);
             }
             Change::Link { ends, .. } => out.extend(ends),
-            Change::Set { .. } | Change::Unlink { .. } | Change::Motion(_) => {}
+            Change::Set { .. }
+            | Change::Rows { .. }
+            | Change::Unlink { .. }
+            | Change::Motion(_) => {}
         };
         for e in effects {
             match &e.body {

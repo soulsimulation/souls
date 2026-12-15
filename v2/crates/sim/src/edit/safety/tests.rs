@@ -145,7 +145,8 @@ impl W {
                     Change::Create { pose, .. } => pose.frame.node,
                     Change::Remove { node }
                     | Change::Reparent { node, .. }
-                    | Change::Set { node, .. } => *node,
+                    | Change::Set { node, .. }
+                    | Change::Rows { node, .. } => *node,
                     _ => self.ground,
                 };
                 let rec = ChangeRec {
@@ -510,6 +511,36 @@ fn a2_what_a_body_uses_is_refused_by_name() {
     print("A2 an activity's members set", &v);
     let got: Vec<_> = v.iter().map(|u| (u.name, u.soul, u.thing)).collect();
     assert_eq!(got, vec![(IN_USE, rider.soul, Some((ride, Use::In)))]);
+}
+
+#[test]
+/// #8380: a rows write (`Change::Rows`) on what a body uses is judged as a set of that field is: a seat's shape
+/// reshaped row by row under its sitter is refused in use, naming the Soul.
+fn a_rows_edit_on_a_seat_in_use_is_refused_in_use() {
+    let mut w = world();
+    let g = w.ground;
+    let (chair, c1) = w.new_box(
+        on(g, Vec3::new(10 * M, 0, -10 * M), surface(g)),
+        &[solid(0, 0, 250, 250, 450)],
+    );
+    w.setup(vec![c1]);
+    let sitter = Who {
+        pose: in_slot(chair, 1),
+        ..standing(1, g, Vec3::ZERO)
+    };
+    let row = Value::Array(solid(0, 0, 200, 200, 400).iter().map(|&v| int(v)).collect());
+    let (_, v) = w.check(
+        creator(),
+        vec![Change::Rows {
+            node: chair,
+            field: F_SOLIDS,
+            rows: vec![row],
+        }],
+        std::slice::from_ref(&sitter),
+    );
+    print("the shape of a thing sat in, written as rows", &v);
+    let got: Vec<_> = v.iter().map(|u| (u.name, u.soul, u.thing)).collect();
+    assert_eq!(got, vec![(IN_USE, sitter.soul, Some((chair, Use::In)))]);
 }
 
 #[test]

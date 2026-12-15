@@ -666,7 +666,9 @@ pub fn touched(e: &crate::effects::Effect) -> Option<Touched> {
                         t.nodes.insert(*node);
                         t.made.insert(*node);
                     }
-                    Change::Reparent { node, .. } | Change::Set { node, .. } => {
+                    Change::Reparent { node, .. }
+                    | Change::Set { node, .. }
+                    | Change::Rows { node, .. } => {
                         t.nodes.insert(*node);
                     }
                     Change::Motion(m) => {
@@ -1204,6 +1206,134 @@ fn plain_context(
             ),
         ),
     ])))
+}
+
+/// A delta's key for node rows changed only in some rows of one field (#8380): `[[id, field, [row, ...]], ...]`, each
+/// the node's row as it was with those rows in place in that field ([`crate::edit::replaced_rows`]). A land edit then
+/// carries the terrain tiles it changes, never the ground's whole row again. A reader puts each back as a key-2 row of
+/// the node's whole row ([`expanded`]) before anything else reads the delta, so every path plays what it always did.
+pub const FIELD_ROWS: u64 = 10;
+
+/// The node's fields in a projection row's value (`NodeState::to_value`, key 5).
+const NODE_FIELDS: u64 = 5;
+
+/// `delta` with each key-2 row whose node's row in `before` differs from it only in some rows of one field moved to
+/// [`FIELD_ROWS`] as those rows (#8380), where they come to less than half the field's bytes. Any other row stays.
+pub fn compacted(before: &Value, delta: Value) -> R<Value> {
+    let Value::Map(mut d) = delta else {
+        return bad("expected a map");
+    };
+    let Some(Value::Array(rows)) = d.remove(&2) else {
+        return Ok(Value::Map(d));
+    };
+    let old = arr(field(map(before)?, 2)?)?;
+    let mut kept = Vec::with_capacity(rows.len());
+    let mut moved = Vec::new();
+    for row in rows {
+        match field_rows(old, &row)? {
+            Some(f) => moved.push(f),
+            None => kept.push(row),
+        }
+    }
+    d.insert(2, Value::Array(kept));
+    if !moved.is_empty() {
+        d.insert(FIELD_ROWS, Value::Array(moved));
+    }
+    Ok(Value::Map(d))
+}
+
+/// `[id, field, rows]` for `row`, a delta's `[id, value]`, when the node's row in `old` differs from `value` only in
+/// some rows of one field, and those rows are under half the field's bytes.
+fn field_rows(old: &[Value], row: &Value) -> R<Option<Value>> {
+    let [id, new] = arr(row)? else {
+        return Ok(None);
+    };
+    let Some(i) = row_index(old, read_id(id)?)? else {
+        return Ok(None);
+    };
+    let (_, was) = id_value(&old[i])?;
+    let (Value::Map(a), Value::Map(b)) = (was, new) else {
+        return Ok(None);
+    };
+    if a.len() != b.len()
+        || a.iter()
+            .any(|(k, v)| *k != NODE_FIELDS && b.get(k) != Some(v))
+    {
+        return Ok(None);
+    }
+    let (Some(Value::Map(fa)), Some(Value::Map(fb))) = (a.get(&NODE_FIELDS), b.get(&NODE_FIELDS))
+    else {
+        return Ok(None);
+    };
+    if fa.len() != fb.len() || fa.keys().ne(fb.keys()) {
+        return Ok(None);
+    }
+    let mut differ = fa.iter().filter(|(k, v)| fb.get(k) != Some(v));
+    let (Some((f, va)), None) = (differ.next(), differ.next()) else {
+        return Ok(None);
+    };
+    let vb = &fb[f];
+    let Some(rows) = crate::edit::changed_rows(va, vb) else {
+        return Ok(None);
+    };
+    let rows = Value::Array(rows);
+    if encoded(&rows)?.len() * 2 >= encoded(vb)?.len() {
+        return Ok(None);
+    }
+    Ok(Some(Value::Array(vec![id.clone(), Value::Uint(*f), rows])))
+}
+
+/// `delta` with its [`FIELD_ROWS`] put back as key-2 rows, each the node's row in `state` with its rows in place, in
+/// id order with the rest; a delta without them as it is.
+pub fn expanded(state: &Value, delta: &Value) -> R<Value> {
+    let d = map(delta)?;
+    let Some(moved) = d.get(&FIELD_ROWS) else {
+        return Ok(delta.clone());
+    };
+    let old = arr(field(map(state)?, 2)?)?;
+    let mut rows: BTreeMap<Id, Value> = BTreeMap::new();
+    let mut order = Vec::new();
+    if let Some(v) = d.get(&2) {
+        for row in arr(v)? {
+            let id = read_id(arr(row)?.first().ok_or_else(|| Refusal {
+                name: "public-stream-record",
+                detail: "delta row shape".into(),
+            })?)?;
+            if rows.insert(id, row.clone()).is_some() {
+                return bad("duplicate delta id");
+            }
+            order.push(id);
+        }
+    }
+    for m in arr(moved)? {
+        let [id, f, these] = arr(m)? else {
+            return bad("field rows shape");
+        };
+        let id = read_id(id)?;
+        let f = uint(f)?;
+        let Some(i) = row_index(old, id)? else {
+            return bad("field rows of a node not in the state");
+        };
+        let (_, was) = id_value(&old[i])?;
+        let mut node = map(was)?.clone();
+        let Some(Value::Map(fields)) = node.get_mut(&NODE_FIELDS) else {
+            return bad("a node row without fields");
+        };
+        let Some(to) = crate::edit::replaced_rows(fields.get(&f), arr(these)?) else {
+            return bad("field rows that replace no rows");
+        };
+        fields.insert(f, to);
+        if rows
+            .insert(id, Value::Array(vec![id.to_value(), Value::Map(node)]))
+            .is_some()
+        {
+            return bad("duplicate delta id");
+        }
+    }
+    let mut out = d.clone();
+    out.remove(&FIELD_ROWS);
+    out.insert(2, Value::Array(rows.into_values().collect()));
+    Ok(Value::Map(out))
 }
 
 /// The index of `id`'s row in `rows`, a projection key's `[[id, value], ...]` in id order (#3799).
@@ -1835,6 +1965,13 @@ impl<'a> ProjectionReader<'a> {
         {
             return bad("history observation prior digest or sequence");
         }
+        let expanded_delta;
+        let delta = if map(delta)?.contains_key(&FIELD_ROWS) {
+            expanded_delta = expanded(&self.state, delta)?;
+            &expanded_delta
+        } else {
+            delta
+        };
         let plan = if self.ordered {
             in_place(self.header, &self.state, map(delta)?, &self.frames)?
         } else {
@@ -2189,7 +2326,13 @@ impl PublicPlayer {
             return refuse("stream-gap", "public part number");
         }
         let wire = read_map(bytes_, "public part")?;
-        let c = read_context(bytes(field(&wire, 10)?)?)?;
+        let mut c = read_context(bytes(field(&wire, 10)?)?)?;
+        if let Some(d) = c.get(&5)
+            && map(d)?.contains_key(&FIELD_ROWS)
+        {
+            let d = expanded(&self.state, d)?;
+            c.insert(5, d);
+        }
         if c.len() != 8
             || uint(field(&c, 1)?)? != CONTEXT
             || bytes(field(&c, 2)?)? != self.baseline
@@ -4077,5 +4220,133 @@ mod m22_projection_tests {
         let r = Id::new(crate::ids::Scope([0x5a; 16]), 1).unwrap();
         let (alone, _) = kept_rows_match(&Redactions::new([r]), Some(r));
         assert!(alone > 0, "some effects are told row by row");
+    }
+}
+
+#[cfg(test)]
+mod field_rows_tests {
+    use super::*;
+
+    fn id(n: u64) -> Id {
+        Id::new(crate::ids::Scope([0x5b; 16]), n).unwrap()
+    }
+    fn row(k: u64, b: u8) -> Value {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Bytes(vec![b; 1024]),
+        ])
+    }
+    fn tiles(b: &[u8]) -> Value {
+        Value::Array((0..b.len() as u64).map(|k| row(k, b[k as usize])).collect())
+    }
+    /// A projection's nodes: each `[id, {1: kind, 5: fields}]`, in id order; the rest of its keys as a reader has them.
+    fn projection(nodes: Vec<(u64, BTreeMap<u64, Value>)>) -> Value {
+        let mut m: BTreeMap<u64, Value> = [3, 4, 6, 8, 9]
+            .into_iter()
+            .map(|k| (k, Value::Array(Vec::new())))
+            .collect();
+        m.insert(1, Value::Uint(9));
+        m.insert(7, Value::Array(Vec::new()));
+        m.insert(
+            2,
+            Value::Array(
+                nodes
+                    .into_iter()
+                    .map(|(n, f)| {
+                        Value::Array(vec![
+                            id(n).to_value(),
+                            Value::Map(BTreeMap::from([
+                                (1, Value::Text(Name::new("t:ground").unwrap())),
+                                (NODE_FIELDS, Value::Map(f)),
+                            ])),
+                        ])
+                    })
+                    .collect(),
+            ),
+        );
+        Value::Map(m)
+    }
+
+    /// #8380: a node row changed only in some rows of one field goes in a delta as those rows, and a reader puts the
+    /// whole row back from its state: the delta it plays is the one worked out whole. A row changed in more than that,
+    /// or whose rows are not under half its field, stays whole.
+    #[test]
+    fn a_node_changed_in_some_rows_of_a_field_goes_as_those_rows_and_reads_back_whole() {
+        let ground = |b: &[u8], n: u64| BTreeMap::from([(25, tiles(b)), (7, Value::Uint(n))]);
+        let mut changed = [1u8; 32];
+        changed[4] = 2;
+        changed[20] = 3;
+        let before = projection(vec![
+            (1, ground(&[1; 32], 0)),
+            (2, ground(&[1; 32], 0)),
+            (3, ground(&[1; 2], 0)),
+        ]);
+        let after = projection(vec![
+            (1, ground(&changed, 0)),
+            (2, ground(&changed, 1)),
+            (3, ground(&[1, 2], 0)),
+        ]);
+        let delta = context_delta(&before, &after).unwrap();
+        let small = compacted(&before, delta.clone()).unwrap();
+        let m = map(&small).unwrap();
+        assert_eq!(
+            m[&FIELD_ROWS],
+            Value::Array(vec![Value::Array(vec![
+                id(1).to_value(),
+                Value::Uint(25),
+                Value::Array(vec![row(4, 2), row(20, 3)]),
+            ])]),
+            "node 1 as its two rows"
+        );
+        let whole: Vec<Id> = arr(&m[&2])
+            .unwrap()
+            .iter()
+            .map(|r| read_id(&arr(r).unwrap()[0]).unwrap())
+            .collect();
+        assert_eq!(
+            whole,
+            vec![id(2), id(3)],
+            "node 2 changed in another field too, node 3's one row is half its field: both whole"
+        );
+        assert!(encoded(&small).unwrap().len() + (28 << 10) < encoded(&delta).unwrap().len());
+        assert_eq!(expanded(&before, &small).unwrap(), delta, "read back whole");
+        assert_eq!(
+            apply_observation_unchecked(&before, &expanded(&before, &small).unwrap()),
+            after
+        );
+        // Rows of a node the state does not hold, or that replace no row, are refused, never guessed at.
+        let stray = Value::Map(BTreeMap::from([(
+            FIELD_ROWS,
+            Value::Array(vec![Value::Array(vec![
+                id(9).to_value(),
+                Value::Uint(25),
+                Value::Array(vec![row(4, 2)]),
+            ])]),
+        )]));
+        assert!(expanded(&before, &stray).is_err());
+        let none = Value::Map(BTreeMap::from([(
+            FIELD_ROWS,
+            Value::Array(vec![Value::Array(vec![
+                id(1).to_value(),
+                Value::Uint(25),
+                Value::Array(vec![row(99, 2)]),
+            ])]),
+        )]));
+        assert!(expanded(&before, &none).is_err());
+    }
+
+    /// The keyed rows of `delta` merged into `before`, as a whole cut's reader merges them, unvalidated.
+    fn apply_observation_unchecked(before: &Value, delta: &Value) -> Value {
+        let mut next = map(before).unwrap().clone();
+        for (k, v) in map(delta).unwrap() {
+            let value = if KEYED.contains(k) {
+                merged(&next[k], v).unwrap()
+            } else {
+                v.clone()
+            };
+            next.insert(*k, value);
+        }
+        Value::Map(next)
     }
 }

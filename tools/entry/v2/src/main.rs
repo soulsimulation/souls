@@ -790,9 +790,10 @@ impl Stage {
     fn write(&mut self, cs: Vec<Change>) -> Result<(), Refusal> {
         let at = |c: &Change| match c {
             Change::Create { pose, .. } => pose.frame.node,
-            Change::Remove { node } | Change::Set { node, .. } | Change::Reparent { node, .. } => {
-                *node
-            }
+            Change::Remove { node }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. }
+            | Change::Reparent { node, .. } => *node,
             Change::Link { ends, owner, .. } => match owner {
                 End::First => ends[0],
                 End::Second => ends[1],
@@ -848,6 +849,17 @@ impl Stage {
                 Change::Set {
                     node, field, to, ..
                 } => self.read_set(*node, *field, to),
+                // #8380: a rows write is read as a set of the field the tree now holds.
+                Change::Rows { node, field, .. } => {
+                    let to = self
+                        .tree
+                        .handle(*node)
+                        .and_then(|h| self.tree.node(h))
+                        .and_then(|n| n.fields().get(field).cloned());
+                    if let Some(to) = to {
+                        self.read_set(*node, *field, &to);
+                    }
+                }
                 // A thing a form made, and the tree took, is kept by a name of its own, so the case's state can name
                 // it and its fields are read back from the tree. A create the tree refused is only in the log.
                 Change::Create { node, kind, .. }

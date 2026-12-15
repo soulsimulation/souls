@@ -58,6 +58,7 @@ fn a1_each_generic_change_has_golden_bytes_and_one_state_hash() {
                         Change::Link { .. } => "link",
                         Change::Unlink { .. } => "unlink",
                         Change::Motion(_) => "motion",
+                        Change::Rows { .. } => "rows",
                     })
                     .collect(),
                 Body::Transfer(t) => vec![match t {
@@ -163,10 +164,10 @@ fn a3_a_fixture_from_the_future_is_applied_kept_whole_and_hashes_the_same() {
         && let Some(Value::Array(cs)) = e.get_mut(&7)
         && let Some(Value::Map(c)) = cs.get_mut(0)
     {
-        c.insert(1, Value::Uint(8));
+        c.insert(1, Value::Uint(9));
     }
     let refused = Part::read(&encode(&v).expect("encodes")).expect_err("refused");
-    println!("A3: a change of kind 8 is refused: {refused}");
+    println!("A3: a change of kind 9 is refused: {refused}");
     assert_eq!(refused.name, "change-unknown");
 }
 

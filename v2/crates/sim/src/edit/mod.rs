@@ -828,14 +828,27 @@ fn effects(
             } => {
                 // #3728: the field with the rows merged in, as one set (`replica::edit::merged_rows`); the check has
                 // refused rows that do not merge, so the field as it is stands in for none.
+                // #8380: rows that only replace rows the field holds are written as those rows alone, so a land
+                // edit's part carries the tiles it changes and never the whole terrain again.
                 let n = id(*node);
                 let now = field(tree, &fields, n, *on);
-                let to = replica::edit::merged_rows(Some(&now), rows).unwrap_or(now);
-                let change = Change::Set {
-                    node: n,
-                    field: *on,
-                    to,
-                    by: None,
+                let to =
+                    replica::edit::merged_rows(Some(&now), rows).unwrap_or_else(|| now.clone());
+                let change = match replica::edit::changed_rows(&now, &to) {
+                    Some(rows) => {
+                        fields.insert((n, *on), to);
+                        Change::Rows {
+                            node: n,
+                            field: *on,
+                            rows,
+                        }
+                    }
+                    None => Change::Set {
+                        node: n,
+                        field: *on,
+                        to,
+                        by: None,
+                    },
                 };
                 (n, audience(*node), change)
             }

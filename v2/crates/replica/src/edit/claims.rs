@@ -479,6 +479,17 @@ pub fn judge_effects(copy: &Replica, effects: &[crate::effects::Effect]) -> Resu
                         points.extend(node_points(tree, *node, &f, None));
                     }
                 }
+                // #8380: a rows write is judged as a set of its field: at the node, and at its new shape too.
+                Change::Rows { node, field, rows } if Some(*node) != root => {
+                    let mut f = fields_of(tree, *node);
+                    points.extend(node_points(tree, *node, &f, None));
+                    if reshapes(*field)
+                        && let Some(to) = super::replaced_rows(f.get(field), rows)
+                    {
+                        f.insert(*field, to);
+                        points.extend(node_points(tree, *node, &f, None));
+                    }
+                }
                 Change::Remove { node } => points.extend(below(*node).into_iter().flat_map(at)),
                 // A link is judged at both its ends, since the walkers' map changes at each (#3728, #3934 review); an
                 // unlink is written with its owning end's rows, a set judged above.

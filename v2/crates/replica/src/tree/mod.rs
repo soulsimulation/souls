@@ -1409,6 +1409,14 @@ impl Tree {
                 own.audience(self.nodes[slot as usize].audience, *node)?;
                 self.set_field(slot, *field, to.clone());
             }
+            Change::Rows { node, field, rows } => {
+                own.check(*node)?;
+                let slot = self.live(*node)?;
+                own.audience(self.nodes[slot as usize].audience, *node)?;
+                let to =
+                    crate::effects::rows_into(self.nodes[slot as usize].fields.get(field), rows)?;
+                self.set_field(slot, *field, to);
+            }
             Change::Link {
                 link,
                 ty,

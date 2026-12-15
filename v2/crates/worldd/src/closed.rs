@@ -730,7 +730,9 @@ impl Inside {
                 self.forget(*node);
                 hit
             }
-            Change::Reparent { node, .. } | Change::Set { node, .. } => self.under(*node, about),
+            Change::Reparent { node, .. }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. } => self.under(*node, about),
             Change::Motion(m) => self.under(m.node, about),
             _ => false,
         }
