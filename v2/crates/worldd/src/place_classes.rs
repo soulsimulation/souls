@@ -414,6 +414,25 @@ fn id_text(id: Id) -> String {
     )
 }
 
+/// What judging the fact again after an edit is handed (#7688): the world's places after it, and the things it touched
+/// (`crate::edit_places`'s replaced). Two waiting together are judged once ([`Again::merge`], #8496).
+#[derive(Clone, Debug, Default)]
+pub struct Again {
+    pub now: Vec<PlaceAt>,
+    pub touched: BTreeSet<Id>,
+}
+
+impl Again {
+    /// `newer`, handed after this one, folded into it: the newer places (what the world holds now) and both touched
+    /// sets. Judged once, it gives the fact judging each in turn gives: [`PlaceClasses::edited`] judges again every
+    /// place new, of a touched thing, or whose stamp changed since it was judged, and drops every place gone, all
+    /// against the town as it stands when it runs.
+    pub fn merge(&mut self, newer: Again) {
+        self.now = newer.now;
+        self.touched.extend(newer.touched);
+    }
+}
+
 /// The fault counted when judging the fact again after an edit fails (a panic, or its file not written).
 pub const FAULT: &str = "place-classes.failed";
 
@@ -634,6 +653,69 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// #8496: two re-judges waiting on the edit checker's thread, merged ([`Again::merge`]) and judged once, give the
+    /// fact judging each in turn gives. Edit 1 moves wall b beside the place (listing it for a large body); edit 2
+    /// moves it back and a second place appears. In turn: judged after edit 1, then after edit 2. Merged: both edits
+    /// installed, then judged once with the newer places and both touched sets.
+    #[test]
+    fn merged_re_judges_give_the_fact_each_in_turn_gives() {
+        let town_and = || {
+            let im = world();
+            let (ground, b) = (im.nodes["ground"], im.nodes["b"]);
+            let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+            let next = im.tree.to_state().next;
+            let doors = sim::links::Doors::new(header, im.rules, next);
+            let mut town = Town::new(im.tree, ground, doors).unwrap();
+            town.prepare_classes([Size::Large]).unwrap();
+            (town, ground, b)
+        };
+        let at = |n: u64, x: i64, ground: Id| PlaceAt {
+            thing: Id::new(Scope([0x7b; 16]), n).unwrap(),
+            place: replica::moves::Place {
+                slot: 1,
+                height: 0,
+                stand: [0, 0],
+            },
+            point: Vec3::new(x, 0, 0),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+        };
+        let (mut town, ground, b) = town_and();
+        let one = vec![at(1, 1_100_000, ground)];
+        let two = vec![at(1, 1_100_000, ground), at(2, 5_000_000, ground)];
+        let first = Again {
+            now: one.clone(),
+            touched: BTreeSet::from([b]),
+        };
+        let second = Again {
+            now: two.clone(),
+            touched: BTreeSet::from([one[0].thing]),
+        };
+        let mut in_turn = PlaceClasses::of(&mut town, &[], &one);
+        edit(&mut town, b, -8_000);
+        assert!(in_turn.edited(&mut town, &[], &first.now, &first.touched));
+        let listed = in_turn.to_json().to_json();
+        edit(&mut town, b, 8_000);
+        in_turn.edited(&mut town, &[], &second.now, &second.touched);
+        let (mut town, _, b) = town_and();
+        let mut merged = PlaceClasses::of(&mut town, &[], &one);
+        edit(&mut town, b, -8_000);
+        edit(&mut town, b, 8_000);
+        let mut job = first.clone();
+        job.merge(second.clone());
+        assert_eq!(job.now, two, "the newer places");
+        assert_eq!(job.touched.len(), 2, "both touched sets");
+        merged.edited(&mut town, &[], &job.now, &job.touched);
+        assert_eq!(merged.to_json().to_json(), in_turn.to_json().to_json());
+        assert_ne!(
+            merged.to_json().to_json(),
+            listed,
+            "the second edit's fact, not the first's"
+        );
     }
 
     /// The part a creator's move of `thing` by `dx` mm east commits.

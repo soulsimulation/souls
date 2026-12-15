@@ -2227,7 +2227,107 @@ enum CheckJob {
     /// B12b: kept surfaces the clock is done with, dropped here rather than on the clock.
     Release(Vec<sim::walk::town::RebindSurfaces>),
     /// #7688: the world's places after an edit or its undo, and the things it touched: the place classes judged again.
-    PlaceClasses(Box<(Vec<sim::slots::PlaceAt>, BTreeSet<Id>)>),
+    PlaceClasses(Box<crate::place_classes::Again>),
+}
+
+/// The edit checker's jobs as its thread takes them (#8496): in the order they came, but a re-judge of the place
+/// classes only once no other job waits, and the re-judges that wait together merged into one
+/// ([`crate::place_classes::Again::merge`]). A re-judge takes 80 ms on Eden after a land edit (#8491); an edit sent next
+/// is checked first, never queued behind it.
+#[derive(Default)]
+struct CheckJobs {
+    waiting: std::collections::VecDeque<(u64, CheckJob)>,
+    places: Option<crate::place_classes::Again>,
+}
+
+impl CheckJobs {
+    /// A job come in, with the tick whose bodies it is checked against.
+    fn put(&mut self, need: u64, job: CheckJob) {
+        match job {
+            CheckJob::PlaceClasses(again) => match &mut self.places {
+                Some(waits) => waits.merge(*again),
+                None => self.places = Some(*again),
+            },
+            job => self.waiting.push_back((need, job)),
+        }
+    }
+
+    /// Every job waiting on `rx` taken in; whether its sender is gone.
+    fn take_in(&mut self, rx: &std::sync::mpsc::Receiver<(u64, CheckJob)>) -> bool {
+        loop {
+            match rx.try_recv() {
+                Ok((need, job)) => self.put(need, job),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return true,
+            }
+        }
+    }
+
+    /// The next job to check: the oldest that is not a re-judge, else the merged re-judge.
+    fn next(&mut self) -> Option<(u64, CheckJob)> {
+        self.waiting.pop_front().or_else(|| {
+            self.places
+                .take()
+                .map(|again| (0, CheckJob::PlaceClasses(Box::new(again))))
+        })
+    }
+}
+
+#[cfg(test)]
+mod check_jobs_tests {
+    use super::*;
+
+    fn edit(n: u64) -> CheckJob {
+        let id = Id::new(Scope([0x96; 16]), n).unwrap();
+        let e = Edit {
+            intent: id,
+            actor: Actor::Creator(id),
+            planned: 0,
+            ops: Vec::new(),
+            claim: None,
+        };
+        CheckJob::Edit(id, e, Minter::new(Scope([0x97; 16])), n)
+    }
+
+    fn again(things: &[u64]) -> CheckJob {
+        CheckJob::PlaceClasses(Box::new(crate::place_classes::Again {
+            now: Vec::new(),
+            touched: things
+                .iter()
+                .map(|&n| Id::new(Scope([0x98; 16]), n).unwrap())
+                .collect(),
+        }))
+    }
+
+    /// #8496: an edit sent while a re-judge of the place classes waits is checked first, and edits keep their order;
+    /// the re-judges waiting together come out as one, with every thing they touched, after the last edit.
+    #[test]
+    fn an_edit_queued_behind_a_re_judge_is_checked_first() {
+        let (tx, rx) = channel::<(u64, CheckJob)>();
+        let mut jobs = CheckJobs::default();
+        for (need, job) in [
+            (1, again(&[1])),
+            (2, edit(1)),
+            (3, again(&[2])),
+            (4, edit(2)),
+        ] {
+            tx.send((need, job)).unwrap();
+        }
+        assert!(!jobs.take_in(&rx), "the sender is still there");
+        let order: Vec<String> = std::iter::from_fn(|| jobs.next())
+            .map(|(need, job)| match job {
+                CheckJob::Edit(_, e, ..) => format!("edit {} at {need}", e.intent.counter()),
+                CheckJob::PlaceClasses(a) => format!("re-judge of {} things", a.touched.len()),
+                _ => "other".into(),
+            })
+            .collect();
+        assert_eq!(
+            order,
+            ["edit 1 at 2", "edit 2 at 4", "re-judge of 2 things"]
+        );
+        drop(tx);
+        assert!(jobs.take_in(&rx), "the sender is gone");
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -4761,7 +4861,9 @@ impl Clock {
             return;
         };
         let now: Vec<sim::slots::PlaceAt> = b.slots.every_place().cloned().collect();
-        let _ = q.send(CheckJob::PlaceClasses(Box::new((now, touched))));
+        let _ = q.send(CheckJob::PlaceClasses(Box::new(
+            crate::place_classes::Again { now, touched },
+        )));
     }
 
     fn undos(&mut self, now: Micros) {
@@ -11842,11 +11944,22 @@ fn edit_checker(
             let seat_reach = crate::moves::library()
                 .map(|l| crate::edit_places::seat_reach(&l))
                 .unwrap_or(replica::moves::REACH_MOST);
+            // #8496: the jobs taken in, a re-judge of the place classes after every other.
+            let mut jobs = CheckJobs::default();
             loop {
+                let gone = jobs.take_in(&rx);
                 // The tick whose bodies the job is checked against (S10).
-                let (need, next) = match rx.recv_timeout(EDIT_IDLE) {
-                    Ok((need, job)) => (need, Ok(job)),
-                    Err(e) => (0, Err(e)),
+                let (need, next) = match jobs.next() {
+                    Some((need, job)) => (need, Ok(job)),
+                    None if gone => (0, Err(RecvTimeoutError::Disconnected)),
+                    None => match rx.recv_timeout(EDIT_IDLE) {
+                        Ok((need, job)) => {
+                            // Through the queue: a re-judge come in waits while another job does.
+                            jobs.put(need, job);
+                            continue;
+                        }
+                        Err(e) => (0, Err(e)),
+                    },
                 };
                 let next = match next {
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -11857,7 +11970,7 @@ fn edit_checker(
                     // #7688: the place classes judged again on this thread's town, with every committed edit
                     // installed; a panic or a failed write is the clock's fault by name, never the clock's stop.
                     Ok(CheckJob::PlaceClasses(job)) => {
-                        let (now, touched) = *job;
+                        let crate::place_classes::Again { now, touched } = *job;
                         town.add(walkers.take());
                         let copy = publisher.wait_for(walkers.edited(), Duration::from_secs(1));
                         let ground = buildsafe::open_ground(&copy);
