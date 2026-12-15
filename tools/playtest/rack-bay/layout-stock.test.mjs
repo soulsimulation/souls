@@ -299,3 +299,41 @@ test('a reversed approach uses the opposite open end and honours a blocked appro
   assert.ok(clear(envelope, barrier, 100));
   assert.notEqual(x, 0);
 });
+
+test('interchangeable spans start parallel between raised supports, on either axis', () => {
+  const origin = [17223, 0, -41116];
+  for (const turn of [0, 90000]) {
+    const plan = structuredClone(deck);
+    if (turn) {
+      const [w, h, d] = plan.geometry.bounds_mm;
+      plan.geometry.bounds_mm = [d, h, w];
+      for (const slot of Object.values(plan.slots)) {
+        const [x, y, z] = slot.at_mm;
+        slot.at_mm = [z, y, -x];
+        slot.turn_mdeg = (slot.turn_mdeg ?? slot.yaw_mdeg ?? 0) + turn;
+      }
+    }
+    const result = layoutStock(plan, origin, options({ startingPeopleMm: [] }));
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const spans = result.rows.filter(row => row.kind === 'mars:deck_beam');
+    assert.equal(spans.length, 4);
+    for (const row of spans) {
+      const { atMm, yawMdeg } = local(row, origin);
+      assert.equal(yawMdeg, turn);
+      assert.equal(atMm[turn ? 0 : 2], 0);
+    }
+  }
+});
+
+test('a reserved side approach keeps the ordinary stock search available', () => {
+  const plan = structuredClone(deck);
+  plan.slots = Object.fromEntries(Object.entries(plan.slots).slice(0, 3));
+  const barriers = [[2000, -100, 9000, 100], [-9000, -100, -2000, 100]];
+  const blocked = layoutStock(plan, [0, 0, 0], options({ reservedMm: barriers }));
+  assert.equal(blocked.ok, true, JSON.stringify(blocked));
+  const { atMm: [x, , z], yawMdeg, kind } = blocked.rows[2];
+  const { size } = parts.get(kind);
+  const stock = box(x, z, yawMdeg % 180000 ? [...size].reverse() : size);
+  for (const obstacle of barriers) assert.ok(clear(stock, obstacle, 100));
+  assert.ok(z !== 0 || yawMdeg !== 0);
+});

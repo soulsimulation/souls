@@ -158,7 +158,23 @@ function stationsHaveRoom(stations) {
     (x - a) ** 2 + (z - b) ** 2 >= diameterSquared));
 }
 
-function findStock(job, outline, window, gap, fixed, delivery, placed, axial) {
+// A span between two raised supports can start parallel to its seat and approach
+// sideways without turning between them. Either side may supply any matching slot.
+function spanApproachAxis(job, byPlace) {
+  const { joins, at_mm: at } = job.slot;
+  if (job.raiseArea || !Array.isArray(joins) || joins.length !== 2) return null;
+  const [a, b] = joins.map(join => byPlace.get(join?.to));
+  if (!a?.raiseArea || !b?.raiseArea) return null;
+  const [l, near, r, far] = yawBox(job.profile.rest, job.slot.turn_mdeg ?? job.slot.yaw_mdeg ?? 0);
+  const width = r - l, depth = far - near;
+  if (width === depth) return null;
+  const along = width > depth ? 0 : 2;
+  const u = a.slot.at_mm[along], v = b.slot.at_mm[along];
+  if (at[along] <= Math.min(u, v) || at[along] >= Math.max(u, v)) return null;
+  return width > depth ? 1 : 0;
+}
+
+function findStock(job, outline, window, gap, fixed, delivery, placed, axial, sideAxis = null) {
   const [sx, , sz] = job.slot.at_mm;
   // A raise starts with the middle of the loose part half a length beyond
   // the foot, along the slot's approach. The creator takes whole millimetres.
@@ -169,7 +185,8 @@ function findStock(job, outline, window, gap, fixed, delivery, placed, axial) {
   const aligned = direction(raise ? turn + 90000
     : job.slot.turn_mdeg ?? job.slot.yaw_mdeg ?? 0);
   const outward = axial && yawPoint(0, -1, turn);
-  const headings = axial ? [aligned] : CARDINAL.map(offset => direction(aligned + offset));
+  const straight = axial || sideAxis !== null;
+  const headings = straight ? [aligned] : CARDINAL.map(offset => direction(aligned + offset));
   const obstacles = [outline, ...fixed, ...placed.map(p => p.stock)];
   const previousAccess = placed.flatMap(p => p.access);
   // Only a part aligned with its own lay may start inside that lay. Keep
@@ -187,6 +204,7 @@ function findStock(job, outline, window, gap, fixed, delivery, placed, axial) {
     // the projected slot; clamp to the edge so a narrow legal first row is sampled.
     for (const axis of [0, 1]) for (const sign of [-1, 1]) {
       if (axial && outward[axis] !== sign) continue;
+      if (sideAxis !== null && sideAxis !== axis) continue;
       const side = sign > 0 ? 2 : 0;
       const other = 1 - axis;
       const edge = sign > 0
@@ -196,7 +214,7 @@ function findStock(job, outline, window, gap, fixed, delivery, placed, axial) {
       const upper = Math.floor(window[other + 2] - stock[other + 2]);
       if (upper < lower) continue;
       const anchor = Math.max(lower, Math.min(upper, target[other]));
-      if (axial && anchor !== target[other]) continue;
+      if (straight && anchor !== target[other]) continue;
       const dx = axis === 0 ? sign * EXIT : 0;
       const dz = axis === 1 ? sign * EXIT : 0;
       const egress = [cover(stock, dx, dz), ...feet.map(({ body }) => cover(body, dx, dz))];
@@ -213,8 +231,8 @@ function findStock(job, outline, window, gap, fixed, delivery, placed, axial) {
         const beyond = sign * (normal - target[axis]);
         if (axial && beyond < 0) continue;
         if (axial && beyond >= raise.height) break;
-        const first = axial ? anchor : anchor - Math.floor((anchor - lower) / STEP) * STEP;
-        for (let tangent = first; tangent <= (axial ? anchor : upper); tangent += STEP) {
+        const first = straight ? anchor : anchor - Math.floor((anchor - lower) / STEP) * STEP;
+        for (let tangent = first; tangent <= (straight ? anchor : upper); tangent += STEP) {
           const score = normalCost + (tangent - target[other]) ** 2;
           if (score >= bestScore) continue;
           const [x, z] = axis === 0 ? [normal, tangent] : [tangent, normal];
@@ -242,6 +260,7 @@ function findStock(job, outline, window, gap, fixed, delivery, placed, axial) {
  * seating require native verification.
  * For parts raised from a floor lay, prefer an aligned extension at its open
  * end. Otherwise search about the centre of the lay with all raises reserved.
+ * For a span between raised supports, try an aligned side approach before the wider search.
  * Row labels follow authored order and never assign stock to a crew or change native selection.
  */
 export function layoutStock(plan, originMm, options = {}) {
@@ -290,9 +309,11 @@ export function layoutStock(plan, originMm, options = {}) {
   }
   const rows = [];
   const placed = [];
+  const byPlace = new Map(jobs.map(job => [job.place, job]));
   for (const job of jobs) {
-    const find = axial => findStock(job, outline, windowMm, clearanceMm, fixed, delivery, placed, axial);
-    const next = (job.raiseArea && find(true)) || find(false);
+    const find = (axial, axis) => findStock(job, outline, windowMm, clearanceMm, fixed, delivery, placed, axial, axis);
+    const side = spanApproachAxis(job, byPlace);
+    const next = (job.raiseArea && find(true)) || (side !== null && find(false, side)) || find(false);
     if (!next) return refusal(job.place, 'no-fit', 'bounded search exhausted with stock and pickup clearances');
     placed.push(next);
     rows.push({
