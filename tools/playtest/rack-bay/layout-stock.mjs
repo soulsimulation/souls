@@ -158,15 +158,24 @@ function stationsHaveRoom(stations) {
     (x - a) ** 2 + (z - b) ** 2 >= diameterSquared));
 }
 
-function findStock(job, outline, window, gap, fixed, delivery, placed) {
+function findStock(job, outline, window, gap, fixed, delivery, placed, axial) {
   const [sx, , sz] = job.slot.at_mm;
-  const target = [sx, sz];
-  const aligned = direction(job.profile.raise ? (job.slot.turn_mdeg ?? 0) + 90000
+  // A raise starts with the middle of the loose part half a length beyond
+  // the foot, along the slot's approach. The creator takes whole millimetres.
+  const raise = job.profile.raise;
+  const turn = direction((job.slot.turn_mdeg ?? 0) + (job.slot.approach_mdeg ?? 0));
+  const [ox, oz] = raise ? yawPoint(0, -raise.foot - Math.floor(raise.height / 2), turn) : [0, 0];
+  const target = [sx + ox, sz + oz];
+  const aligned = direction(raise ? turn + 90000
     : job.slot.turn_mdeg ?? job.slot.yaw_mdeg ?? 0);
-  const headings = CARDINAL.map(offset => direction(aligned + offset));
+  const outward = axial && yawPoint(0, -1, turn);
+  const headings = axial ? [aligned] : CARDINAL.map(offset => direction(aligned + offset));
   const obstacles = [outline, ...fixed, ...placed.map(p => p.stock)];
   const previousAccess = placed.flatMap(p => p.access);
-  const stockObstacles = [...obstacles, ...delivery];
+  // Only a part aligned with its own lay may start inside that lay. Keep
+  // the space for every other raise, even for another part of the same kind.
+  const reserved = axial ? delivery.filter(box => box !== job.raiseArea) : delivery;
+  const stockObstacles = [...obstacles, ...reserved];
   let best;
   let bestScore = Infinity;
 
@@ -177,6 +186,7 @@ function findStock(job, outline, window, gap, fixed, delivery, placed) {
     // Use each edge as the start of a bounded grid. Anchor the tangent grid at
     // the projected slot; clamp to the edge so a narrow legal first row is sampled.
     for (const axis of [0, 1]) for (const sign of [-1, 1]) {
+      if (axial && outward[axis] !== sign) continue;
       const side = sign > 0 ? 2 : 0;
       const other = 1 - axis;
       const edge = sign > 0
@@ -186,6 +196,7 @@ function findStock(job, outline, window, gap, fixed, delivery, placed) {
       const upper = Math.floor(window[other + 2] - stock[other + 2]);
       if (upper < lower) continue;
       const anchor = Math.max(lower, Math.min(upper, target[other]));
+      if (axial && anchor !== target[other]) continue;
       const dx = axis === 0 ? sign * EXIT : 0;
       const dz = axis === 1 ? sign * EXIT : 0;
       const egress = [cover(stock, dx, dz), ...feet.map(({ body }) => cover(body, dx, dz))];
@@ -197,8 +208,13 @@ function findStock(job, outline, window, gap, fixed, delivery, placed) {
           if (sign * (normal - target[axis]) >= 0) break;
           continue;
         }
-        const first = anchor - Math.floor((anchor - lower) / STEP) * STEP;
-        for (let tangent = first; tangent <= upper; tangent += STEP) {
+        // Prefer a short slide from the open end. The stock and its own
+        // intended lay must overlap along their length.
+        const beyond = sign * (normal - target[axis]);
+        if (axial && beyond < 0) continue;
+        if (axial && beyond >= raise.height) break;
+        const first = axial ? anchor : anchor - Math.floor((anchor - lower) / STEP) * STEP;
+        for (let tangent = first; tangent <= (axial ? anchor : upper); tangent += STEP) {
           const score = normalCost + (tangent - target[other]) ** 2;
           if (score >= bestScore) continue;
           const [x, z] = axis === 0 ? [normal, tangent] : [tangent, normal];
@@ -224,6 +240,8 @@ function findStock(job, outline, window, gap, fixed, delivery, placed) {
  * The footprint covers the plan and stock, symmetrically about originMm. Station and departure
  * reservations check the initial staging and pickup neighbourhood only. Subsequent routing and
  * seating require native verification.
+ * For parts raised from a floor lay, prefer an aligned extension at its open
+ * end. Otherwise search about the centre of the lay with all raises reserved.
  * Row labels follow authored order and never assign stock to a crew or change native selection.
  */
 export function layoutStock(plan, originMm, options = {}) {
@@ -266,13 +284,15 @@ export function layoutStock(plan, originMm, options = {}) {
     if (!stationsHaveRoom(profile.stations)) {
       return refusal(place, 'unsupported', 'pickup stations are too close for standard bodies');
     }
-    if (profile.raise) delivery.push(raiseSpace(slot, profile));
-    jobs.push({ place, kind, slot, profile });
+    const raiseArea = profile.raise && raiseSpace(slot, profile);
+    if (raiseArea) delivery.push(raiseArea);
+    jobs.push({ place, kind, slot, profile, raiseArea });
   }
   const rows = [];
   const placed = [];
   for (const job of jobs) {
-    const next = findStock(job, outline, windowMm, clearanceMm, fixed, delivery, placed);
+    const find = axial => findStock(job, outline, windowMm, clearanceMm, fixed, delivery, placed, axial);
+    const next = (job.raiseArea && find(true)) || find(false);
     if (!next) return refusal(job.place, 'no-fit', 'bounded search exhausted with stock and pickup clearances');
     placed.push(next);
     rows.push({

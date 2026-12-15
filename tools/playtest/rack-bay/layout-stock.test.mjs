@@ -217,3 +217,85 @@ test('all pickup stations keep the standard body diameter in two dimensions', ()
   // End centres differ by 448 mm along and 336 mm across, exactly 560 mm apart.
   assert.equal(layout(224, 168, 2).ok, true);
 });
+
+test('a second support can approach on its own lay axis clear of the earlier raise', () => {
+  const kind = 'mars:rack_upright_12ft';
+  const fixture = parts.get(kind);
+  const [length, width] = fixture.size;
+  const foot = fixture.entry.state.member_raise_foot_mm.default;
+  const clearance = 100;
+  const walkRoom = 341;
+  const [firstX, firstZ] = [-1600, 1100];
+  const [secondX, secondZ] = [1600, -1100];
+  const holderSide = width / 2 + 420;
+  const holders = [firstX - holderSide, firstX + holderSide].map(x =>
+    box(x, firstZ, [2 * walkRoom, 2 * walkRoom]));
+  const earlierRaise = [
+    firstX - holderSide - walkRoom,
+    firstZ - foot - length - walkRoom,
+    firstX + holderSide + walkRoom,
+    firstZ + walkRoom,
+  ];
+  const outline = box(0, 0, [5000, 3000]);
+
+  for (const turn of [0, 90000]) {
+    const rotate = ([x, z]) => turn === 0 ? [x, z] : [z, -x];
+    const unrotate = ([x, z]) => turn === 0 ? [x, z] : [-z, x];
+    const rotateBox = ([left, near, right, far]) => {
+      const [a, b] = rotate([left, near]);
+      const [c, d] = rotate([right, far]);
+      return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
+    };
+    const slot = (x, z) => {
+      const [a, b] = rotate([x, z]);
+      return { admits: 'thing', kinds: [kind], most: 1, at_mm: [a, 0, b], turn_mdeg: turn };
+    };
+    const names = turn === 0 ? ['support_first', 'support_second'] : ['earlier', 'later'];
+    const plan = {
+      kind: 'mars:axis_fixture',
+      geometry: { bounds_mm: turn === 0 ? [5000, 4000, 3000] : [3000, 4000, 5000] },
+      slots: { [names[0]]: slot(firstX, firstZ), [names[1]]: slot(secondX, secondZ) },
+    };
+    const origin = turn === 0 ? [0, 0, 0] : [-31001, 0, 27003];
+    const result = layoutStock(plan, origin, {
+      kindEntries: new Map([[kind, fixture.entry]]),
+      clearanceMm: clearance,
+      reservedMm: holders.map(rotateBox),
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(result.rows.map(row => row.place), names);
+    const [x, y, z] = local(result.rows[1], origin).atMm;
+    const [across, along] = unrotate([x, z]);
+    assert.equal(y, 0);
+    assert.equal(result.rows[1].yawMdeg, turn + 90000);
+    assert.equal(across, secondX, 'the stock centre stays on the lay axis');
+    const stock = box(across, along, [width, length]);
+    const lay = box(secondX, secondZ - foot - length / 2, [width, length]);
+    assert.ok(stock[1] < lay[1] && stock[3] > lay[1], 'the stock extends its own lay at the open end');
+    assert.ok(clear(stock, outline, clearance));
+    const swept = [lay[0], stock[1], lay[2], lay[3]];
+    assert.ok(clear(swept, earlierRaise, clearance));
+    for (const holder of holders) assert.ok(clear(swept, holder, clearance));
+  }
+});
+
+test('a reversed approach uses the opposite open end and honours a blocked approach', () => {
+  const slot = { ...deck.slots.frame_1, at_mm: [0, 0, 1448], approach_mdeg: 180000 };
+  const plan = { ...deck, slots: { support: slot } };
+  const start = [0, 0, 0];
+  const open = layoutStock(plan, start, options());
+  assert.equal(open.ok, true);
+  const [row] = open.rows;
+  assert.equal(row.yawMdeg, 270000);
+  assert.equal(row.atMm[0], 0);
+  assert.ok(row.atMm[2] > slot.at_mm[2]);
+
+  const barrier = [-400, 2000, 400, 9000];
+  const fallback = layoutStock(plan, start, options({ reservedMm: [barrier] }));
+  assert.equal(fallback.ok, true);
+  const [{ atMm: [x, , z], yawMdeg }] = fallback.rows;
+  const { size } = parts.get(slot.kinds[0]);
+  const envelope = box(x, z, yawMdeg % 180000 === 0 ? size : [...size].reverse());
+  assert.ok(clear(envelope, barrier, 100));
+  assert.notEqual(x, 0);
+});
