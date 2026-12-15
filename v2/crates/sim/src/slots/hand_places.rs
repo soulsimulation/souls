@@ -224,7 +224,7 @@ pub fn check_hand_places(
 /// The thing's stand points a body walks to (`points.<name>` with `role: stand`, and each slot's `stand`), as
 /// [`work_points`] lists them, without its seats.
 fn stand_points(entry: &Json) -> Vec<(String, Vec3)> {
-    let seats: Vec<&str> = entry
+    let body_places: Vec<&str> = entry
         .get("slots")
         .and_then(Json::obj)
         .unwrap_or(&[])
@@ -234,7 +234,7 @@ fn stand_points(entry: &Json) -> Vec<(String, Vec3)> {
         .collect();
     work_points(entry)
         .into_iter()
-        .filter(|(n, _)| !seats.contains(&n.as_str()))
+        .filter(|(n, _)| !body_places.contains(&n.as_str()))
         .collect()
 }
 
