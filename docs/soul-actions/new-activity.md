@@ -35,11 +35,23 @@ pnpm build:viewer                      # the people's character set
 npm --prefix v2/web ci                 # the body catalogue's tools (the local Eden of step 6)
 ```
 
+When worktrees share a cargo build folder (a `build-dir` in a cargo config above them), set `CARGO_BUILD_BUILD_DIR`
+to a folder in your own worktree now, and keep it for every step that builds, step 6's showcase too: without it #8131
+once ran a `worldd` without its new moves, and the form was refused `move-unknown`.
+
+On a cold checkout, expect the first engine build to take about 3.5 min and the first local world to start in about
+2 min (#8130's trial); a warm one takes seconds.
+
+**Look for it first.** Search `content/activities/` and `content/kinds/` for the activity's name and its synonyms
+(`grep -ril toast content/activities content/kinds`). Eden already has some activities twice (a toast as `eden:toast`
+and as `eden:raise_a_toast`). If one exists, change it, or give yours a name and a card that say how it differs;
+never add a third copy of the same thing.
+
 **Choose the shape.** Two shapes exist; copy the nearer example.
 
 | Shape | When | Example short file | Members join by |
 |---|---|---|---|
-| A thing with roles | The activity is at a thing someone can find (a bell, a table, a tray) | [`toast.json`](../../content/activities/toast.json) | `join <thing> <role>`; a form of the thing changes its state |
+| A thing with roles | The activity is at a thing someone can find (a bell, a table, a tray) | the cheer bell in step 1; [`shared_meal.json`](../../content/activities/shared_meal.json) for places of the thing's own | `join <thing> <role>`; a form of the thing changes its state |
 | Open ground, offered | Nothing to find: Souls stand together in a shape (a toast in a circle, jumping jacks) | [`raise_a_toast.json`](../../content/activities/raise_a_toast.json), [`group_jumping_jacks.json`](../../content/activities/group_jumping_jacks.json) | One offers the activity, the others accept |
 
 The rest of this page follows the first shape, the commoner. The second differs only in step 1 (a role names its
@@ -51,7 +63,9 @@ The rest of this page follows the first shape, the commoner. The second differs 
 
 ## 1. The short file
 
-Write `content/activities/<name>.json`. Start from the toast and change it:
+Write `content/activities/<name>.json`. Start from the cheer bell below (the recipe's own trial) and change it. Copy
+its shape, not the toast's: `toast.json` is older than these rules and breaks them (no `leads`, no `on_beat`,
+`within_mm` 15000), so do not copy those three from it.
 
 ```json
 {
@@ -91,7 +105,16 @@ What each part does, in one line each (the entry format has the rest):
   from farther off to it first, so `within_mm` is also how close members gather (3 m: round the thing; 12 m: anywhere
   in a room). Members walked there may end up close together; give the role places of its own when they must stand
   apart; `{"in": "here", "posture": "sit", "within_mm"}` seats it on a free seat near the thing;
-  `{"in": "this", "slots": {...}}` gives the thing its own places.
+  `{"in": "this", "slots": {...}}` gives the thing its own places. Members walked in from a few metres off end
+  shoulder to shoulder at the thing; when each must have a spot (a seat at a table, a side of a game), give the role
+  slots of the thing's own. The shared meal (#8343) is the example: each diner sits at one of six places of the
+  table's own, each with where to sit, which way to face and where to stand up:
+
+  ```json
+  "places": { "in": "this", "posture": "sit", "slots": {
+    "west_1": { "at_mm": [-720, 460, -400], "yaw_mdeg": 90000, "stand_mm": [-1300, 0, -400] },
+    "east_1": { "at_mm": [720, 460, -400], "yaw_mdeg": 270000, "stand_mm": [1300, 0, -400] } } }
+  ```
 - A role's `part`: the body's form the world runs for each member while `while` holds, and starts again after any
   act of the member's own. `on_beat: true` puts it on the world's beat.
 - `need`: `required` (no start without it), `replaceable` (another may take it while it runs) or `optional`;
@@ -152,17 +175,18 @@ Four files and one generated table. No page code, no engine code beyond one list
 
 5. **The page's table:** `node tools/entry/draws.mjs` rewrites `apps/web/src/v2-engine/draws.generated.ts`. Never
    edit that file by hand; after a merge with main, run it again. Then build the page again
-   (`pnpm --filter @souls/web build`): step 6 draws from the page step 0 built. When worktrees share a cargo build folder
-   (a `build-dir` in a cargo config above them), set `CARGO_BUILD_BUILD_DIR` to a folder in your own worktree for every
-   step that builds, step 6's showcase too: without it #8131 once ran a `worldd` without its new moves, and the form was
-   refused `move-unknown`.
+   (`pnpm --filter @souls/web build`): step 6 draws from the page step 0 built. The build folder of step 0 holds here
+   too.
 
 ## 3. Expand and prove
 
 ```sh
 node tools/entry/activity.mjs content/activities/<name>.json --out content/kinds/<family>
-pnpm entry prove <family>
+node tools/entry/prove.mjs <family>
 ```
+
+(`pnpm entry prove <family>` runs the same, but prints pnpm's banner before the JSON; call the script to read the
+verdict as JSON.)
 
 The first writes the entry (`content/kinds/<family>/<name>.json`, first key `"from"`) and its cases
 (`packages/form-rules/cases/<name>.json` and `effects/<name>.json`): each role joined, refused when full, and left;
@@ -177,10 +201,13 @@ forms become `join_<role>` and `leave_<role>`, so grep for the old form names fi
 `tools/playtest/join-once`, and `tools/entry/activity.test.mjs`'s list of hand-written entries). #8131 did this for the
 shared meal.
 
-`prove` answers one JSON verdict: `"ok": true` and `"failed": []` is a pass. Then open the sheet it names
+`prove.mjs` answers one JSON verdict: `"ok": true` and `"failed": []` is a pass. Then open the sheet it names
 (`gates.look.kinds[].sheet`, under `.local/look/`) and look at it: the thing reads as itself in each state. The sheet
 is the authoring model, not the page; the real look is step 6. A kind in the family with no `looks.shape` shows a
 `waits` line; that is not a failure of yours.
+
+**Build the page again** (`pnpm --filter @souls/web build`) after any new kind, not only a new move: the page step 0
+built does not know the kind, and draws it as a plain box.
 
 A new humanoid form joins the body family: `pnpm entry prove body` passes on main (its cases are
 `packages/form-rules/cases/body.json` and `effects/body.json`), so add your form's cases there and prove it.
@@ -223,8 +250,11 @@ read back. Your activity gets its own file beside it:
    the join is refused `arg-missing`. A seated role gets one seat per member (the shared meal's test,
    `acts/shared_meal.rs`, has two sofas for four diners), and its `most` may be under 20.
 4. Assert what the activity promises: every member's part starts within a second of the state turning on, and ends
-   when it turns off; nothing but the acts' own records (`other == 0`); and, with 2 and with 20 members, the same.
-   A form refused by a `state` need answers `field_differs`; its `says` is the line a Soul reads, not the reason.
+   when it turns off; every member's part starts on the same beat (the same tick for all, as `on_beat` promises);
+   nothing but the acts' own records (`other == 0`); and, with 2 and with 20 members, the same.
+   A form refused by a `state` need answers `field_differs`; its `says` is the world's line for it, not the reason.
+   A Soul does not always read it: when its client stops the act itself, from its copy, before sending it, the Soul
+   reads the client's words for the unmet need instead. Check what a seat reads in step 7, not only `says`.
 
 Run it (a first build of worldd's tests takes minutes; a lane may run it on the farm instead, see the lane rules):
 
@@ -232,7 +262,8 @@ Run it (a first build of worldd's tests takes minutes; a lane may run it on the 
 cd v2 && cargo test -p worldd --test acts <name> -- --nocapture
 ```
 
-Before pushing a `v2/` change: `v2/tools/ci.sh quick`.
+Before pushing a `v2/` change: `cd v2 && cargo fmt` (rustfmt; the quick gate fails on formatting first), then
+`v2/tools/ci.sh quick`.
 
 ## 6. A still on a local Eden
 
@@ -275,7 +306,8 @@ The real page, on a local Eden with the activity placed by the world's creator, 
    `--plain` keeps the default body, the person the page draws with the humanoid rig: a clip or a pose plays only on
    it (`--presets` dresses bodies from the catalogue, most of which have no arms to move). With a `shot` step the page
    is opened on the plan's first view before the acts; each `shot` is `shots/<area>-<view>-act<n>.png` in the run
-   folder it prints. Look at them: the thing stands where the plan put it, both Souls are at it, and after the form
+   folder it prints. Look at them: the thing stands where the plan put it, drawn as its shape, not a plain box (a box is a page built before
+the kind: build it again, step 3), both Souls are at it, and after the form
    both are mid-move, in step. A part starts on the next beat after its start-up, so take one picture a second or
    two after the form. Only the plan's first view is held: put the view you want first. `act ... --wait` answers
    after a one-shot move has ended; to see one mid-move, send it without `--wait` and take a `shot` every
@@ -324,7 +356,7 @@ Followed end to end for a trial activity (the cheer bell above, with a new move 
 
 | Step | Clock time | What it took |
 |---|---|---|
-| 0. Set up | 1 min | a warm checkout: installs, media and builds were cached; a cold one takes longer |
+| 0. Set up | 1 min | a warm checkout: installs, media and builds were cached; cold, the first engine build is about 3.5 min and the first world start about 2 min (#8130's trial) |
 | 1. The short file | 2 min | written from the toast |
 | 2. A move and its drawing | 1 min | four files and the table; a clip the rig carries |
 | 3. Expand and prove | 1 min | `prove` itself 4 s; one look at the sheet |
@@ -353,6 +385,8 @@ Each fault is now said above.
   on joining, and twenty joining at once from beyond it were refused so (13 Dec). Place the test's members within it.
 - The still shows the Souls standing still: the picture was taken before the part's first beat or after the timer
   turned the field off; take one a second or two after the form. Check the part's act is a humanoid form.
+- The thing is a plain box on the page: the page was built before its kind. Build it again
+  (`pnpm --filter @souls/web build`) and run again.
 - The bodies are round shapes with no arms: they wear catalogue bodies. Run with `--plain`.
 - The Souls stay where they were: they were within `within_mm` already, so the join only linked them.
 - A plain `join` put both seats in the crowd and the form is refused "who may: its ringer, and it has none now": add
