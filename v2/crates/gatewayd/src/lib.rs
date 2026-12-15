@@ -808,6 +808,16 @@ impl Gateway {
         )
     }
 
+    /// #8060: the same frame, as it is now, for the session exchange's answer (creator.rs): a page told it there does
+    /// not wait for its box's socket to sign in. None while the gateway stops (unknown, as [`Gateway::connected`]).
+    pub fn agent_now(&self, grant: Grant) -> Option<String> {
+        if *self.closing.borrow() {
+            return None;
+        }
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        Some(self.presence(&hub, grant))
+    }
+
     /// The socket signed in for `grant` as `session` says whether a reader of its messages is open now; the grant
     /// listens while any of its live sockets does, and a change of that is told to the view sockets that watch the
     /// grant. Nothing from a socket no longer signed in.

@@ -44,7 +44,19 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
   `who`) brings back, as the other side's move gives the turn: the actor waits. Only such an act that could run
   now counts. The limit, kept on purpose: a toggle split across two roles (one role sets a value, another sets it back)
   would lose `already`; no kind has that shape, and losing it only withholds a hint. A form that takes the actor off the link
-  the refused act's own `who` names is no fix, unless the refused act does so too.
+  the refused act's own `who` names is no fix, unless the refused act does so too. Nor is one that would put
+  another Soul off the thing (#8294): an unlink not the actor's own that leaves another Soul with no link on it, or of a
+  link type the copy does not state (the world states every type, an empty one as `[]`). A bystander at a game is not told
+  to pack it up; the act stays allowed. Taking a mark from a Soul that keeps its place is no bar (`take_the_pile` ends
+  the round, and the turn with it). A fix that would undo another need of the refused act, one on this thing that holds
+  now, comes after every other fix, and only where undoing it can be the way forward: a field (`deal`, then
+  `take_the_pile`), or the actor's own place on a thing no other Soul is on (a checkers player whose opponent has gone is
+  told `pack_up`). Nor is it a fix when the act is already done, unless the act still needs a link nobody holds. A fix
+  that does all the refused act would is kept, last (the piano's `leave_primo` for `stop`). Only a field set to a plain
+  value and a link made or ended are counted, never a `by`, a transfer or a timed field. When an act only sets fields, the
+  field is already what it sets, every link it needs is held (one at least) and another Soul is on the thing, the act is
+  under way: there is no fix and the detail says `already` (chess `begin` by the second player of a game the first
+  began names neither `resign_white` nor `leave_white`).
   A `state` need on this thing's own field that the world itself changes in time adds `detail.changes` (#8184): what
   next changes it (`form`, a pending timer of a form the world starts on the node's `timers`, following the timers
   that form sets; or `trip_end: true`, the end of a ride's trip under way at the node's `trip_ends_us`, which sets back

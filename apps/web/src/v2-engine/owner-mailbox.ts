@@ -327,12 +327,15 @@ type SharedView = { at: number; got: ViewAnswer | null; asked: Promise<ViewAnswe
  *  (directoryd gives 120 s); a failure is never kept, and the account changing (an approval here or in another tab)
  *  drops them all, so a new Soul's grant is asked for. Shared per `post`, so a test's stand-in has its own. */
 const VIEW_SHARED_MS = 10_000, VIEW_LEFT_MS = 60_000;
+/** #8060: the longest an ask for the view token waits: one that hangs then fails and can be asked again, where every reader
+ *  of the page waited on it for good. */
+const VIEW_MOST_MS = 20_000;
 let sharedViews = new WeakMap<typeof fetch, Map<string, SharedView>>(), watchingViews = false;
 
 async function askView(place: MailboxPlace, post: typeof fetch, name: string | null, bearer: string | null): Promise<ViewAnswer> {
   const res = await post(`${place.directory}/v1/account/view-token`, { method: 'POST',
     headers: bearer ? { authorization: `Bearer ${bearer}` } : { 'content-type': 'application/json' },
-    ...(bearer ? {} : { body: JSON.stringify({ name }) }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    ...(bearer ? {} : { body: JSON.stringify({ name }) }), cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(VIEW_MOST_MS) });
   const body = await res.json() as { token?: unknown; expires?: unknown; owned?: { grant: string }[]; refused?: string };
   if (body.refused === 'nothing-owned' || (res.ok && typeof body.token !== 'string' && Array.isArray(body.owned) && !body.owned.length)) throw new NothingOwned();
   if (!res.ok || typeof body.token !== 'string') throw new Error(`no view: the directory said ${body.refused ?? res.status}`);
@@ -363,8 +366,35 @@ const PROTOCOL = 2;
 /** A box-only view socket, as v2/web/src/owner/mail-socket.ts `MailSocket` (that file's cborg resolves from v2/web,
  *  which this app does not install): hello, sign in with the view token, then only the box's text frames; the token
  *  is renewed on the open socket before it expires, and the socket comes back after a drop. */
+/** #8060: the most text frames a box socket keeps before anything reads them, the agents' words apart. */
+const HELD_MOST = 64;
+/** The grant a gateway's word on an agent (`{"agent": {"grant", …}}`) is about; null for any other frame. */
+function agentGrantOf(frame: string): string | null {
+  try { const g = (JSON.parse(frame) as { agent?: { grant?: unknown } } | null)?.agent?.grant; return typeof g === 'string' ? g : null; } catch { return null; }
+}
+
 export class BoxSocket implements Sock {
-  onText: ((t: string) => void) | null = null;
+  /** #8060: the gateway's text frames that came before anything read them: an early socket signs in once its view
+   *  token comes, and the gateway says once whether the agent is connected, which can be before the box is attached
+   *  (`V2OwnerMailbox.attach`, after the creator exchange too). Kept, and given to the reader set first. */
+  private held: string[] = [];
+  /** Of those, the last word on each grant's agent: kept for every grant, outside `HELD_MOST`, since a sign-in says one
+   *  for each grant the person owns (an owner of many Souls has more than that). */
+  private readonly heldAgents = new Map<string, string>();
+  private reader: ((t: string) => void) | null = null;
+  get onText(): ((t: string) => void) | null { return this.reader; }
+  set onText(f: ((t: string) => void) | null) {
+    this.reader = f;
+    if (!f) return;
+    const agents = [...this.heldAgents.values()];
+    this.heldAgents.clear();
+    for (const t of [...agents, ...this.held.splice(0)]) f(t);
+  }
+  private hold(t: string): void {
+    const grant = agentGrantOf(t);
+    if (grant !== null) this.heldAgents.set(grant, t);
+    else if (this.held.length < HELD_MOST) this.held.push(t);
+  }
   onOpen: ((open: boolean) => void) | null = null;
   private ws: WebSocket | null = null;
   /** A socket is open or being opened (#8060: `early` begins one before `start`). */
@@ -410,7 +440,10 @@ export class BoxSocket implements Sock {
     let step = 0; // 0 hello sent, 1 sign-in sent, 2 open
     ws.onopen = () => ws.send(encode(new Map<number, unknown>([[1, PROTOCOL], [2, new Uint8Array(0)]])));
     ws.onmessage = (ev) => {
-      if (typeof ev.data === 'string') return void this.onText?.(ev.data);
+      if (typeof ev.data === 'string') {
+        if (this.reader) return void this.reader(ev.data);
+        return this.hold(ev.data);
+      }
       if (step === 0) {
         step = 1;
         // #8060: an early socket signs in once its token has come

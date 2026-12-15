@@ -807,7 +807,7 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   the bench, each a value or a value argument: a candle's shape and colour; T6's create carries its fields, and the check
   gate checks them against the made kind; `here` is loose on the ground by where the body stands when the form's steps
   are done, not where the source thing lay: the world finds a clear place for every piece the form makes at once, or
-  refuses the form `setdown.no-room` and nothing changes, and a kind walkers go round is not made `here` yet, #6520), `remove` (the actor, this thing or a `thing` argument; or `{"held": <kind>}`, every thing of that kind the actor holds in its hands, as the hand a card table dealt a Soul, given back when it leaves: holding none, it changes nothing and is never refused, as `unlink` from the actor already is, #8219), `timer`, `transfer`,
+  refuses the form `setdown.no-room` and nothing changes, and a kind walkers go round is not made `here` yet, #6520), `remove` (the actor, this thing or a `thing` argument; or `{"held": <kind>}`, every thing of that kind the actor holds in its hands, as the hand a card table dealt a Soul, given back when it leaves: holding none, it changes nothing and is never refused, as `unlink` from the actor already is, #8219; a Soul that leaves the thing another way, by walking off, rising by another act, going away or being retired, is left as the thing's own leave would leave it, its removes and passes included, #8297), `timer`, `transfer`,
   `draw`. The body's `pick_up` and `push` reparent a thing argument into a free hand (a push holds the thing while it
   moves), and its `put` sets a held one down `here` by a placement word and an anchor described by a selector; another
   body has no `motion`, so it is never picked up or pushed. `packages/form-rules/README.md` ("What a form does")
@@ -936,8 +936,8 @@ not prove visible contact.
   {"next": "player"}`, so a round of any size plays in joining order; a player who left is not in it, and `leave`
   passes the leaver's turn on (`unlink` with `to: {"next": "player"}`), if it holds it, before its role, so the table
   never waits for one who has gone; the last player leaving with the turn ends the round. A member whose Soul's client
-  is away two minutes is taken out the same way by the world where its thing's own leave passes a link on (only its
-  unlinks, as `souls:member-gone` with field 5 saying whether the round ended and field 6, #7028, naming why when the
+  is away two minutes is taken out the same way by the world where its thing's own leave passes a link on or takes back
+  what the thing gave (#8297; its unlinks and those removes only, as `souls:member-gone` with field 5 saying whether the round ended and field 6, #7028, naming why when the
   world could not pass the link on and only took it down: `id-counter-exhausted`, or `away-leave-unwritten` once its
   write of the leave was refused six times; the body is not moved, `worldd` `Acts::away_leaves`).
 - **Unattended**, an activity is removed at that time by its own world form (`who: "world"`, `starts: "timer"`; the

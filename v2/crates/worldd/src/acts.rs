@@ -1205,6 +1205,27 @@ fn on_surface(view: &View<'_>, node: Id, who: Id, at: Vec3) -> Option<Vec3> {
     Some(placed.pose.position)
 }
 
+/// Where a walk to `feet` (on surface `node`) may leave `who`, at its farthest (#8187): sixteen points of the circle it
+/// ends in ([`skills::route::AT_GOAL`]), each at the surface's height there. A point off the surface, where no walk
+/// ends, is left out.
+fn ends_round<'a>(
+    view: &'a View<'_>,
+    node: Id,
+    who: Id,
+    feet: Vec3,
+) -> impl Iterator<Item = Vec3> + 'a {
+    // A quarter of them, in thousandths of the circle's radius, rounded so that none lies outside it.
+    const QUARTER: [(i64, i64); 4] = [(1_000, 0), (923, 382), (707, 707), (382, 923)];
+    let part = |k: i64| skills::route::AT_GOAL * k / 1000;
+    QUARTER
+        .into_iter()
+        .flat_map(|(u, v)| [(u, v), (-v, u), (-u, -v), (v, -u)])
+        .filter_map(move |(u, v)| {
+            let at = Vec3::new(feet.x + part(u), feet.y, feet.z + part(v));
+            on_surface(view, node, who, at)
+        })
+}
+
 /// Whether thing `n` is drawn in its parent's frame: placed at its origin, with a line or an outline field, as Eden's
 /// land features are ([`laid_on_drawn_shape`], [`nearest_on_drawn_shape`]).
 fn drawn_in_parent(n: &replica::tree::NodeRef<'_>) -> bool {
@@ -1660,46 +1681,60 @@ impl Sight<'_> {
     /// below is out of reach however near across x and z. `None` when its entry gives neither, or the thing is not
     /// over that floor or its building.
     fn to_thing(&self, body: Id, floor: Id, from: Vec3, target: Id, point: &Name) -> Option<i64> {
-        let build = *self.builds.get(&body)?;
         self.with_view(body, |view| {
             let n = self.tree.node(self.tree.handle(target)?)?;
             let entry = entry_in(self.kinds, self.tree, &n)?;
-            // A body on one of the thing's own floors (inside a greenhouse, C34 #3599) is in the thing's frame: a floor
-            // is placed at its building's origin. Carried up the tree, the point would land on the ground cut out under it.
-            let own_floor = self
-                .tree
-                .handle(floor)
-                .and_then(|h| self.tree.node(h))
-                .is_some_and(|f| {
-                    f.parent() == Some(target) && f.place().is_none_or(|p| p.position == Vec3::ZERO)
-                });
-            let on = |p: Vec3| {
-                if own_floor {
-                    return Some(p);
-                }
-                self.carry(view, target, p, &|f| self.same_frame(f, floor))
-                    .map(|(_, p)| p)
-            };
-            if !drawn_in_parent(&n) {
-                return sim::reach::to_thing(&entry, build, from, point.as_str(), on);
-            }
-            // A thing drawn over its own shape (a garden bed's area, a river's line, #8187): its named point laid on
-            // that shape, as its walks are, its height above the ground under it, as the shape's are; its surface the
-            // shape itself ([`drawn_surface`]), not the box its points are laid in, which is the whole of a winding
-            // line's or an irregular outline's bounding box.
-            let named = um(entry
-                .get("points")
-                .and_then(|ps| ps.get(point.as_str()))
-                .and_then(|p| p.get("at_mm")))
-            .and_then(|p| laid_on_drawn_shape(&n, &entry, p))
-            .map(|q| over_ground(view, &n, q).unwrap_or(q))
-            .and_then(&on);
-            let surface = n
-                .parent()
-                .filter(|&p| !own_floor && self.same_frame(p, floor))
-                .and_then(|_| drawn_surface(view, &n, &entry, from));
-            sim::reach::to_named_or_surface(build, from, named, surface)
+            self.to_thing_in(view, body, floor, from, (&n, &entry), point)
         })?
+    }
+
+    /// [`Sight::to_thing`] in `view`, the thing and its entry found.
+    fn to_thing_in(
+        &self,
+        view: &View<'_>,
+        body: Id,
+        floor: Id,
+        from: Vec3,
+        (n, entry): (&replica::tree::NodeRef<'_>, &Json),
+        point: &Name,
+    ) -> Option<i64> {
+        let build = *self.builds.get(&body)?;
+        let target = n.id();
+        // A body on one of the thing's own floors (inside a greenhouse, C34 #3599) is in the thing's frame: a floor
+        // is placed at its building's origin. Carried up the tree, the point would land on the ground cut out under it.
+        let own_floor = self
+            .tree
+            .handle(floor)
+            .and_then(|h| self.tree.node(h))
+            .is_some_and(|f| {
+                f.parent() == Some(target) && f.place().is_none_or(|p| p.position == Vec3::ZERO)
+            });
+        let on = |p: Vec3| {
+            if own_floor {
+                return Some(p);
+            }
+            self.carry(view, target, p, &|f| self.same_frame(f, floor))
+                .map(|(_, p)| p)
+        };
+        if !drawn_in_parent(n) {
+            return sim::reach::to_thing(entry, build, from, point.as_str(), on);
+        }
+        // A thing drawn over its own shape (a garden bed's area, a river's line, #8187): its named point laid on
+        // that shape, as its walks are, its height above the ground under it, as the shape's are; its surface the
+        // shape itself ([`drawn_surface`]), not the box its points are laid in, which is the whole of a winding
+        // line's or an irregular outline's bounding box.
+        let named = um(entry
+            .get("points")
+            .and_then(|ps| ps.get(point.as_str()))
+            .and_then(|p| p.get("at_mm")))
+        .and_then(|p| laid_on_drawn_shape(n, entry, p))
+        .map(|q| over_ground(view, n, q).unwrap_or(q))
+        .and_then(&on);
+        let surface = n
+            .parent()
+            .filter(|&p| !own_floor && self.same_frame(p, floor))
+            .and_then(|_| drawn_surface(view, n, entry, from));
+        sim::reach::to_named_or_surface(build, from, named, surface)
     }
 
     /// Point `p` of node `target`'s frame on a floor `keep` keeps, with that floor: the view's floor under it, else,
@@ -1914,10 +1949,12 @@ impl Reach for Sight<'_> {
     /// the place nearest it ([`View::stand_near`]) within the reach and the body's edge, less how near a walk comes to
     /// its end ([`skills::route::AT_GOAL`]), and at most [`STAND_WITHIN_MOST`], of it; joined on foot to where the
     /// body stands ([`View::stand_reached`]); where a walk to that point of the plan ends on the body's own floor
-    /// ([`View::level_under`]), its feet at the terrain's height on the open ground; and kept only when the move's own measure from there ([`Sight::to_thing`], height and
-    /// all) is within its reach less [`skills::route::AT_GOAL`], so wherever the walk ends it is within. Lookups only:
-    /// it runs on the clock, so no walk is searched for. None for a body in a slot (it rises first), a move at a body
-    /// or at a point the entry does not declare (a seat's contact), or no such place.
+    /// ([`View::level_under`]), its feet at the terrain's height on the open ground; and kept only when the move's own
+    /// measure from there ([`Sight::to_thing`], height and all) is within its reach less
+    /// [`skills::route::AT_GOAL`], and within its reach from places all round it the walk may end at, at the ground's
+    /// height there ([`ends_round`]). Lookups only: it runs on the clock, so no
+    /// walk is searched for. None for a body in a slot (it rises first), a move at a body or at a point the entry does
+    /// not declare (a seat's contact), or no such place.
     fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
         let me = self.bodies.get(&body)?;
         if me.pose.support == replica::pose::Support::Slot {
@@ -1951,41 +1988,43 @@ impl Reach for Sight<'_> {
         if within <= 0 {
             return None;
         }
-        let (on, spot, plan) = self
-            .with_view(body, |view| {
-                let (on, p) = self.carry(view, target, at, &|f| self.same_frame(f, floor))?;
-                // The place nearest the point, and joined on foot to where the body stands (lookups only: no walk is
-                // searched for on the clock).
-                let near = view.stand_near(on, p, within, None)?;
-                let spot =
-                    view.stand_reached(on, near, (sim::walk::node_of(me), me.pose.position))?;
-                let to_plan = sim::ground::scene::xform_to(
-                    self.tree,
-                    self.tree.handle(on)?,
-                    self.tree.handle(view.ground())?,
-                )
-                .ok()?;
-                let plan = to_plan.point(spot).ok()?;
-                // Where a walk to that point of the plan ends (`walk x,z`: the level nearest the body's own,
-                // [`View::level_under`]): kept only on the body's own floor, so a place on the storey above is not
-                // named to a body below it.
-                let (level, landed) = view.level_under(me, plan)?;
-                if level != on || on != floor || (landed.y - spot.y).abs() > skills::route::AT_GOAL
-                {
-                    return None;
-                }
-                // The open ground's places are a plan at 0; a body there stands on its terrain (#3227).
-                let feet = if on == view.ground() {
-                    on_surface(view, on, body, landed)?
-                } else {
-                    landed
-                };
-                Some((on, feet, plan))
-            })
-            .flatten()?;
-        // Within reach from anywhere the walk may end, as near as it comes to its end.
-        (self.to_thing(body, on, spot, target, point)? <= reach - skills::route::AT_GOAL)
+        self.with_view(body, |view| {
+            let (on, p) = self.carry(view, target, at, &|f| self.same_frame(f, floor))?;
+            // The place nearest the point, and joined on foot to where the body stands (lookups only: no walk is
+            // searched for on the clock).
+            let near = view.stand_near(on, p, within, None)?;
+            let spot = view.stand_reached(on, near, (sim::walk::node_of(me), me.pose.position))?;
+            let to_plan = sim::ground::scene::xform_to(
+                self.tree,
+                self.tree.handle(on)?,
+                self.tree.handle(view.ground())?,
+            )
+            .ok()?;
+            let plan = to_plan.point(spot).ok()?;
+            // Where a walk to that point of the plan ends (`walk x,z`: the level nearest the body's own,
+            // [`View::level_under`]): kept only on the body's own floor, so a place on the storey above is not
+            // named to a body below it.
+            let (level, landed) = view.level_under(me, plan)?;
+            if level != on || on != floor || (landed.y - spot.y).abs() > skills::route::AT_GOAL {
+                return None;
+            }
+            // The open ground's places are a plan at 0; a body there stands on its terrain (#3227).
+            let feet = if on == view.ground() {
+                on_surface(view, on, body, landed)?
+            } else {
+                landed
+            };
+            // Within reach from anywhere the walk may end, as near as it comes to its end: across the ground, and on
+            // a slope as much lower or higher as that leaves it.
+            let within = |from: Vec3, most: i64| {
+                self.to_thing_in(view, body, on, from, (&n, &entry), point)
+                    .is_some_and(|gap| gap <= most)
+            };
+            (within(feet, reach - skills::route::AT_GOAL)
+                && ends_round(view, on, body, feet).all(|end| within(end, reach)))
             .then_some([plan.x, plan.z])
+        })
+        .flatten()
     }
 
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else
@@ -2339,13 +2378,17 @@ struct Tie {
 /// What [`Acts::untie`] ends this tick (E14b, #6608).
 #[derive(Default)]
 pub struct Untied {
-    /// Each link to take down, `(node, link)`.
+    /// Each link to take down, `(node, link)`, those [`Untied::written`] takes down among them.
     pub links: Vec<(Id, Id)>,
     /// Each thing whose holder left by another act than its own leave by rising, with what that leave sets.
     pub leaves: Vec<Leave>,
     /// #7943: those of [`Untied::links`] ended because a member of a near role went beyond its reach: each is told
     /// why at the thing (`souls:activity-ended`, why [`OUT_OF_REACH`]).
     pub out_of_reach: BTreeSet<Id>,
+    /// #8297: the world's entries for each thing whose own leave does more than take links down ([`more_than_unlinks`]),
+    /// left as that leave would leave it ([`sim::forms::leave_links`]): its links passed on to the next holder and what
+    /// it removes from the actor's hands removed. Refused, [`Untied::links`] alone still ends every link.
+    pub written: Vec<Effect>,
 }
 
 /// #7943: why a near role's link ended when its member went beyond the role's reach of the thing.
@@ -2409,6 +2452,59 @@ fn near(tree: &Tree, body: Id, t: &Tie) -> bool {
                     .is_some_and(|(ty, ..)| t.links.iter().any(|n| n == ty.as_str()))
         }) && crate::parts::placed_near(tree, body, t.node, r)
     })
+}
+
+/// Each thing that owns a link `soul` or its body `body` holds, once, in id order.
+fn linked_things(tree: &Tree, soul: Id, body: Id) -> Vec<Id> {
+    let mut nodes: Vec<Id> = tree
+        .links_at(soul)
+        .iter()
+        .chain(tree.links_at(body).iter())
+        .filter(|l| {
+            tree.link(l.link)
+                .is_some_and(|(_, ends, owner, _)| owning(ends, owner) == l.other)
+        })
+        .map(|l| l.other)
+        .collect();
+    nodes.sort();
+    nodes.dedup();
+    nodes
+}
+
+/// The end that owns a link between `ends`.
+fn owning(ends: [Id; 2], owner: replica::world_model::End) -> Id {
+    match owner {
+        replica::world_model::End::First => ends[0],
+        replica::world_model::End::Second => ends[1],
+    }
+}
+
+/// The links of `tree` that `written` takes down, `(node, link)`: the plain unlinks that end them should it be refused.
+pub(crate) fn ends_taken(tree: &Tree, written: &[Effect]) -> Vec<(Id, Id)> {
+    unlinked(written)
+        .into_iter()
+        .filter_map(|link| {
+            let (_, ends, owner, _) = tree.link(link)?;
+            Some((owning(ends, owner), link))
+        })
+        .collect()
+}
+
+/// The links `written` takes down.
+pub(crate) fn unlinked(written: &[Effect]) -> BTreeSet<Id> {
+    written
+        .iter()
+        .flat_map(|e| match &e.body {
+            Body::Changes(c) => c
+                .iter()
+                .filter_map(|r| match r.change {
+                    replica::effects::Change::Unlink { link } => Some(link),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect()
 }
 
 /// #7417: `body`'s Soul by its `souls:body-of` link; a body with none (a world without joins) is its own.
@@ -2558,11 +2654,14 @@ fn tie_of(
 /// passes nothing on and only takes the member's links down: a turn never stays with one who has gone.
 pub const AWAY_TRIES: u32 = 6;
 
-/// #6485: the bound effects of `entry`'s own leave for one of the links `held` (their full types) that passes a link on:
-/// a form whose `who` is one of them, which only takes the actor out (every step a rise, every effect an unlink of
-/// the actor's own, its stand `here` or a removal of what it holds of a kind, #8219) and passes a link on (`unlink`
-/// with `to: {next: <role>}`). `None` when it has none ([`Acts::away_leaves`]).
-fn passing_leave(
+/// The bound effects of `entry`'s own leave for one of the links `held` (their full types) when it does more than take
+/// links down: a form whose `who` is one of them, which only takes the actor out (every step a rise, every effect an
+/// unlink of the actor's own, its stand `here` or a removal of what it holds of a kind, #8219), and passes a link on
+/// (`unlink` with `to: {next: <role>}`, a turn, #6485) or makes such a removal (a table's hand, #8297). A Soul that
+/// leaves the thing by another way (a walk off, a rise, going away, a retire) leaves it as that leave would
+/// ([`Acts::untie`], [`Acts::away_leaves`], [`Acts::retire_leaves`]). `None` when it has none: a leave that only takes
+/// links down is left to each way's own unlinks.
+fn more_than_unlinks(
     entry: &Json,
     kind: &str,
     held: &[String],
@@ -2594,10 +2693,10 @@ fn passing_leave(
                     E::Unlink { all: false, .. } | E::Here | E::RemoveHeld { .. }
                 )
             });
-            let passes = effects
+            let more = effects
                 .iter()
-                .any(|e| matches!(e, E::Unlink { to: Some(_), .. }));
-            (rises && only_out && passes).then_some(effects)
+                .any(|e| matches!(e, E::Unlink { to: Some(_), .. } | E::RemoveHeld { .. }));
+            (rises && only_out && more).then_some(effects)
         })
 }
 
@@ -3619,7 +3718,7 @@ impl Acts {
     ///
     /// #6608: with them, each tie ended so whose thing's own leave by rising sets fields ([`Untied::leaves`]): written
     /// when none of its links is left at the thing.
-    pub fn untie(&mut self, tree: &Tree, bodies: Option<&Bodies>) -> Untied {
+    pub fn untie(&mut self, tree: &Tree, bodies: Option<&Bodies>, now: Micros) -> Untied {
         let Some(b) = bodies else {
             self.ties.clear();
             self.displaced.clear();
@@ -3630,6 +3729,7 @@ impl Acts {
             self.tie_from_state(tree, b);
         }
         let mut out = Untied::default();
+        let mut left: Vec<(Id, Id, Id)> = Vec::new();
         let forms = &self.forms;
         let away = &mut self.away_stood;
         let mut end = |body: Id, t: &Tie| {
@@ -3642,6 +3742,9 @@ impl Acts {
                     out.links.push((t.node, l.link));
                     ended = true;
                 }
+            }
+            if ended {
+                left.push((body, t.node, t.soul));
             }
             if ended && !t.sets.is_empty() {
                 out.leaves.push(Leave {
@@ -3687,8 +3790,89 @@ impl Acts {
                     .filter(|l| out.links.contains(&(node, *l))),
             );
         }
+        // #8297: a thing whose own leave does more than take links down is left as that leave leaves it, each leaver
+        // after the ones before it.
+        if !left.is_empty() {
+            let in_use = self.forms.in_use();
+            for (body, node, soul) in left {
+                self.leave_as_its_own(tree, node, soul, body, &in_use, &mut out.written, now);
+            }
+            // One its leave takes down that the tie did not name ends with the rest should the entries be refused.
+            out.links.extend(ends_taken(tree, &out.written));
+        }
         out.links.sort();
         out.links.dedup();
+        out
+    }
+
+    /// #8297: leaves `node` as its own leave would for `soul` (its body `body`), by the links it holds there, when that
+    /// leave does more than take links down ([`more_than_unlinks`]): the world's entries are put on the end of `written`,
+    /// each seeing those before it ([`sim::forms::leave_links`]). Nothing is written when the thing has no such leave.
+    #[allow(clippy::too_many_arguments)]
+    fn leave_as_its_own(
+        &mut self,
+        tree: &Tree,
+        node: Id,
+        soul: Id,
+        body: Id,
+        in_use: &[Id],
+        written: &mut Vec<Effect>,
+        now: Micros,
+    ) {
+        let Some(effects) = self.own_leave(tree, node, soul, body) else {
+            return;
+        };
+        let left = sim::forms::leave_links(
+            tree,
+            node,
+            soul,
+            body,
+            &effects,
+            in_use,
+            written,
+            &mut self.mint,
+            now,
+            None,
+        );
+        if let Some(r) = &left.unpassed {
+            eprintln!(
+                "worldd: {} left {}: link taken down, not passed on: {r}",
+                replica::world_model::show(soul),
+                replica::world_model::show(node)
+            );
+        }
+    }
+
+    /// The effects of `node`'s own leave for the links `soul` or its body `body` holds there ([`more_than_unlinks`]).
+    fn own_leave(
+        &self,
+        tree: &Tree,
+        node: Id,
+        soul: Id,
+        body: Id,
+    ) -> Option<Vec<skills::form_runner::Effect>> {
+        let n = tree.handle(node).and_then(|h| tree.node(h))?;
+        let entry = entry_in(&self.kinds, tree, &n)?;
+        let kind = entry.get("kind").and_then(Json::str)?;
+        let held: Vec<String> = tree
+            .links_at(soul)
+            .iter()
+            .chain(tree.links_at(body).iter())
+            .filter(|l| l.other == node)
+            .map(|l| tree.ty(l).as_str().to_owned())
+            .collect();
+        more_than_unlinks(&entry, kind, &held)
+    }
+
+    /// #8297: the world's entries that leave each thing `soul` (its body `body`) is linked to as the thing's own leave
+    /// would, when that leave does more than take links down ([`Acts::leave_as_its_own`]), for a Soul retired at `now`:
+    /// its turn passed on and the hand a table gave it taken back, never set down with what else it held.
+    pub fn retire_leaves(&mut self, tree: &Tree, soul: Id, body: Id, now: Micros) -> Vec<Effect> {
+        let in_use = self.forms.in_use();
+        let mut out = Vec::new();
+        for node in linked_things(tree, soul, body) {
+            self.leave_as_its_own(tree, node, soul, body, &in_use, &mut out, now);
+        }
         out
     }
 
@@ -3740,11 +3924,9 @@ impl Acts {
     }
 
     /// #6485: the world's entries that take `soul` (its body `body`), away since `since`, out of each thing whose own
-    /// leave passes a link on: a form for a link the Soul (or its body) holds there, which only takes the actor out
-    /// (its steps rises, its effects unlinks of the actor's own and its stand `here`) and passes one of them on
-    /// (`unlink` with `to: {next: <role>}`, a turn). Its unlinks are written as the world, in order
-    /// ([`sim::forms::leave_links`]): the turn it held goes to the next member, or, when it was the last, is only taken
-    /// down. A membership change only: the body is not moved and the form is not run for it. The first entry at each
+    /// leave does more than take links down ([`more_than_unlinks`]): it passes a link on (a turn) or takes back what the
+    /// thing gave (#8297). It is written as the world, in order ([`sim::forms::leave_links`]): the turn it held goes to
+    /// the next member, or, when it was the last, is only taken down. A membership change only: the body is not moved and the form is not run for it. The first entry at each
     /// thing carries `souls:member-gone` (1 the thing, 2 the body, 3 the Soul, 4 since when it has been away, 5 `1` when a
     /// link it passed on found nobody left to take it: the round is over; 6, #7028, the refusal's name when a link could
     /// not be passed on and was only taken down, the round over), so the rest are told why. A member away
@@ -3757,25 +3939,9 @@ impl Acts {
         since: Micros,
         now: Micros,
     ) -> Vec<Effect> {
-        use replica::effects::{Cause, Envelope, Event, Rest};
+        use replica::effects::{Event, Rest};
         use replica::encode::Value;
-        let mut nodes: Vec<Id> = tree
-            .links_at(soul)
-            .iter()
-            .chain(tree.links_at(body).iter())
-            .filter(|l| {
-                tree.link(l.link).is_some_and(|(_, ends, owner, _)| {
-                    let owning = match owner {
-                        replica::world_model::End::First => ends[0],
-                        replica::world_model::End::Second => ends[1],
-                    };
-                    owning == l.other
-                })
-            })
-            .map(|l| l.other)
-            .collect();
-        nodes.sort();
-        nodes.dedup();
+        let nodes = linked_things(tree, soul, body);
         // #7028: its write refused [`AWAY_TRIES`] times since it went away, nothing is passed on: its links are only
         // taken down, so a turn never stays with it while the world is awake.
         let no_pass = self
@@ -3786,38 +3952,21 @@ impl Acts {
                 name: "away-leave-unwritten",
                 detail: format!("the world's write of this leave was refused {n} times"),
             });
+        let in_use = self.forms.in_use();
         let mut out = Vec::new();
         for node in nodes {
-            let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+            let Some(effects) = self.own_leave(tree, node, soul, body) else {
                 continue;
             };
-            let Some(entry) = entry_in(&self.kinds, tree, &n) else {
-                continue;
-            };
-            let Some(kind) = entry.get("kind").and_then(Json::str).map(str::to_owned) else {
-                continue;
-            };
-            let held: Vec<String> = tree
-                .links_at(soul)
-                .iter()
-                .chain(tree.links_at(body).iter())
-                .filter(|l| l.other == node)
-                .map(|l| tree.ty(l).as_str().to_owned())
-                .collect();
-            let leave = passing_leave(&entry, &kind, &held);
-            let Some(effects) = leave else {
-                continue;
-            };
-            let sim::forms::LeftLinks {
-                entries,
-                ended,
-                unpassed,
-            } = sim::forms::leave_links(
+            let first = out.len();
+            let sim::forms::LeftLinks { ended, unpassed } = sim::forms::leave_links(
                 tree,
                 node,
                 soul,
                 body,
                 &effects,
+                &in_use,
+                &mut out,
                 &mut self.mint,
                 now,
                 no_pass.clone(),
@@ -3841,33 +3990,17 @@ impl Acts {
                     fields.insert(6, Value::Text(why));
                 }
             }
-            let said = Event {
-                name: Name::new(replica::activity::MEMBER_GONE).expect("a name"),
-                fields,
-                changes: Vec::new(),
-                rest: Rest::new(),
-            };
-            for (i, (at, audience, body)) in entries.into_iter().enumerate() {
-                let events = (i == 0).then(|| {
-                    let mut e = said.clone();
-                    if let Body::Changes(c) = &body {
-                        e.changes = (0..c.len() as u64).collect();
-                    }
-                    vec![e]
-                });
-                out.push(Effect {
-                    envelope: Envelope {
-                        sequence: 0,
-                        at: now,
-                        cause: Cause::World,
-                        actor: Actor::World,
-                        audience,
-                        node: at,
-                    },
-                    body,
-                    events,
+            if let Some(e) = out.get_mut(first) {
+                let changes = match &e.body {
+                    Body::Changes(c) => (0..c.len() as u64).collect(),
+                    _ => Vec::new(),
+                };
+                e.events = Some(vec![Event {
+                    name: Name::new(replica::activity::MEMBER_GONE).expect("a name"),
+                    fields,
+                    changes,
                     rest: Rest::new(),
-                });
+                }]);
             }
         }
         out

@@ -2893,6 +2893,27 @@ fn kind_sit(intent: &Intent) -> Option<Result<Vec<Rank>, &'static str>> {
     )
 }
 
+/// The world's entry at `now` that takes `link` down at `node`, in the link's own audience; none when it is gone.
+fn taken_down(tree: &replica::tree::Tree, node: Id, link: Id, now: Micros) -> Option<Effect> {
+    let (_, _, _, audience) = tree.link(link)?;
+    Some(Effect {
+        envelope: Envelope {
+            sequence: 0,
+            at: now,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience,
+            node,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Unlink { link },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    })
+}
+
 /// Binds a resolved spot once, at commit (`sim::commit::spot`): a slot is sat in (or walked to), a thing or a point
 /// is walked to, as N9's target in the frame of the node it stands in. Refused by the checker's name.
 fn bind_spot(s: Box<SpotAct>, body: Id, actor: Actor) -> Result<Asked, String> {
@@ -5643,6 +5664,28 @@ impl Clock {
                     now,
                 );
             }
+            // #8297: and every thing whose own leave passes a link on or takes back what it gave, as that leave: a
+            // table's turn goes to the next player and the hand it dealt is taken back, never set down with the rest.
+            // Written by itself: refused, the Soul still leaves and those links are only taken down. Removing the body
+            // takes only the links that end at it, so one from its Soul would stay with a Soul that has gone.
+            let left = self
+                .forms
+                .retire_leaves(self.replica.tree(), soul, body, now);
+            if !left.is_empty() {
+                let tree = self.replica.tree();
+                let unlinks: Vec<Effect> = acts::ends_taken(tree, &left)
+                    .into_iter()
+                    .filter_map(|(node, link)| taken_down(tree, node, link, now))
+                    .collect();
+                if let Err(r) = self.try_own(left) {
+                    eprintln!(
+                        "worldd: leave-unwritten: things left by a retire keep what they gave, their links only taken down: {r}"
+                    );
+                    self.write_own(unlinks, "links left by a retire");
+                }
+                let tree = self.replica.tree();
+                held.retain(|(thing, _)| tree.handle(*thing).is_some());
+            }
         }
         let retired = match (self.life.as_mut(), self.bodies.as_mut()) {
             (Some(l), Some(b)) => b.retire(&mut l.life, soul, now),
@@ -6475,7 +6518,10 @@ impl Clock {
             links: ends,
             leaves,
             out_of_reach,
-        } = self.forms.untie(self.replica.tree(), self.bodies.as_ref());
+            written,
+        } = self
+            .forms
+            .untie(self.replica.tree(), self.bodies.as_ref(), now);
         if ends.is_empty() {
             return;
         }
@@ -6522,43 +6568,55 @@ impl Clock {
                 rest: Rest::new(),
             })
             .collect();
-        let effects = ends
-            .into_iter()
-            .filter_map(|(node, link)| {
-                let (_, _, _, audience) = tree.link(link)?;
-                Some(Effect {
-                    envelope: Envelope {
-                        sequence: 0,
-                        at: now,
-                        cause: Cause::World,
-                        actor: Actor::World,
-                        audience,
-                        node,
-                    },
-                    body: Body::Changes(vec![ChangeRec {
-                        change: Change::Unlink { link },
-                        rest: Rest::new(),
-                    }]),
-                    // #7943: a near role's member gone beyond its reach is told why, at the thing
-                    events: out_of_reach.contains(&link).then(|| {
-                        vec![replica::effects::Event {
-                            name: Name::new(sim::activity::ENDED).expect("a name"),
-                            fields: BTreeMap::from([
-                                (1, node.to_value()),
-                                (
-                                    2,
-                                    Value::Text(Name::new(acts::OUT_OF_REACH).expect("a name")),
-                                ),
-                            ]),
-                            changes: vec![0],
-                            rest: Rest::new(),
-                        }]
-                    }),
-                    rest: Rest::new(),
-                })
-            })
-            .collect();
-        self.write_own(effects, "links left with their place");
+        // #7943: a near role's member gone beyond its reach is told why, at the thing
+        let told = |node: Id, at: u64| {
+            vec![replica::effects::Event {
+                name: Name::new(sim::activity::ENDED).expect("a name"),
+                fields: BTreeMap::from([
+                    (1, node.to_value()),
+                    (
+                        2,
+                        Value::Text(Name::new(acts::OUT_OF_REACH).expect("a name")),
+                    ),
+                ]),
+                changes: vec![at],
+                rest: Rest::new(),
+            }]
+        };
+        let plain = |(node, link): &(Id, Id)| {
+            let mut e = taken_down(tree, *node, *link, now)?;
+            e.events = out_of_reach.contains(link).then(|| told(*node, 0));
+            Some(e)
+        };
+        let unlinks: Vec<Effect> = ends.iter().filter_map(plain).collect();
+        if written.is_empty() {
+            self.write_own(unlinks, "links left with their place");
+        } else {
+            // #8297: a thing whose own leave passes a link on or takes back what it gave is left as that leave leaves
+            // it, the other links only taken down. Refused, every link is still taken down: none stays with one gone.
+            let taken = acts::unlinked(&written);
+            let mut effects = written;
+            for e in &mut effects {
+                let Body::Changes(c) = &e.body else { continue };
+                let far = c.iter().position(
+                    |r| matches!(r.change, Change::Unlink { link } if out_of_reach.contains(&link)),
+                );
+                if let Some(i) = far {
+                    e.events = Some(told(e.envelope.node, i as u64));
+                }
+            }
+            effects.extend(
+                ends.iter()
+                    .filter(|(_, l)| !taken.contains(l))
+                    .filter_map(plain),
+            );
+            if let Err(r) = self.try_own(effects) {
+                eprintln!(
+                    "worldd: leave-unwritten: things left by another act keep what they gave, their links only taken down: {r}"
+                );
+                self.write_own(unlinks, "links left with their place");
+            }
+        }
         // Their own part, after the unlinks: a set refused never keeps a link alive.
         if !left.is_empty() {
             self.write_own(left, "things left as their own leave leaves them");
@@ -7830,8 +7888,9 @@ impl Clock {
     /// an end over by more than [`crate::entry_ends::GRACE`] then is written without acting. Each tick only the ends
     /// due are read: each holder of a role at the thing the end is tied to is told at its own node, once, and its
     /// role's exit form is started as the body's own Soul under an intent minted from the timed thing and its role
-    /// link, through the forms' one start. A start refused is told at the body's node by its name, and asked again,
-    /// as a run that ended with the role still held is, no sooner than [`crate::entry_ends::AGAIN`]. Once nobody holds
+    /// link, through the forms' one start. A start refused twice running is told at the body's node by its name; a
+    /// refused start is asked again, as a run that ended with the role still held is, no sooner than
+    /// [`crate::entry_ends::AGAIN`]. Once nobody holds
     /// a role there, or [`crate::entry_ends::GRACE`] after the world first acted on it, the end is written on the timed
     /// thing, and each member still holding is told why.
     fn end_entries(&mut self, now: Micros) {
@@ -7872,9 +7931,8 @@ impl Clock {
                     let (why, words) = kept
                         .refused
                         .get(&(timed, h.link))
-                        .cloned()
-                        .unwrap_or_else(|| (ee::STILL_HELD.to_owned(), String::new()));
-                    out.extend(ee::not_released(tree, timed, h, &why, &words, now));
+                        .map_or((ee::STILL_HELD, ""), |(why, words, _)| (why, words));
+                    out.extend(ee::not_released(tree, timed, h, why, words, now));
                 }
                 out.extend(ee::ended(tree, timed, end, Some(place), false, now));
                 kept.first.remove(&(timed, end));
@@ -7961,12 +8019,10 @@ impl Clock {
             kept.started.insert(key, (id, now));
             busy.insert(h.body);
             if let Err(r) = started {
-                let said = (r.name.to_owned(), r.detail);
-                // Told once for each reason: a refusal asked again for the same reason says nothing more.
-                if kept.refused.get(&key).is_none_or(|was| was.0 != said.0) {
-                    refusals.push((timed, h, said.clone()));
+                // Told once for each reason, at its second refusal running.
+                if kept.refuse(key, r.name, &r.detail) {
+                    refusals.push((timed, h, (r.name, r.detail)));
                 }
-                kept.refused.insert(key, said);
             }
         }
         self.forms.release_sight();
