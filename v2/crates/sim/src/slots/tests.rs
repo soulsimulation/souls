@@ -2041,6 +2041,12 @@ fn n14_a_trip_ends_at_the_next_stop_and_a_board_waits_for_the_cabin() {
         let r = w.slots.boardable_seat(w.chair, t).expect_err("away");
         assert_eq!(r.name, "boarding-frame-away");
         assert!(r.detail.contains("26000000"), "{r}");
+        // #8184: and in whole seconds, rounded up, the words a Soul waits by
+        let in_s = (26_000_000 - t + 999_999) / 1_000_000;
+        assert!(
+            r.detail.ends_with(&format!("at 26000000 us, in {in_s} s")),
+            "{r}"
+        );
     }
     assert!(w.slots.boardable_seat(w.chair, 26_000_000).is_ok());
 }
