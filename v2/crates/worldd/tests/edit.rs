@@ -2368,3 +2368,66 @@ fn a_rows_edit_is_logged_and_streamed_as_the_rows_it_changes() {
     let reread = w.close();
     assert_eq!(field(&reread), Some(whole(&want)), "kept across a restart");
 }
+
+#[test]
+/// #8380: an undo or a redo of a rows edit (`Change::Rows`, as the undo of one writes too) is judged at its node's
+/// place, as a set is: once a later claim holds the thing, writing its rows again is refused `edit.claimed`.
+fn an_undo_of_a_rows_edit_inside_a_later_claim_is_refused_claimed() {
+    use replica::edit::claims::{F_CLAIMS, judge_effects};
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let row = |k: u64, b: u8| {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Uint(u64::from(b)),
+        ])
+    };
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Array((0..4).map(|k| row(k, 1)).collect()),
+        }],
+    )
+    .expect("a field of four rows");
+    let v = w.live.version();
+    let c = w
+        .edit(
+            w.creator(),
+            v,
+            vec![Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![row(2, 7)],
+            }],
+        )
+        .expect("one row replaced");
+    assert!(
+        c.part.effects.iter().any(|e| matches!(&e.body, replica::effects::Body::Changes(cs) if cs.iter().any(|c| matches!(c.change, replica::effects::Change::Rows { .. })))),
+        "written as rows"
+    );
+    assert_eq!(
+        judge_effects(&w.live, &c.part.effects),
+        Ok(()),
+        "no claim yet"
+    );
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![set_root(
+            w.root,
+            F_CLAIMS,
+            Value::Array(vec![claim_row("c:crate", "part:crate", [-10, -10, 10, 10])]),
+        )],
+    )
+    .expect("claimed since");
+    let r = judge_effects(&w.live, &c.part.effects).expect_err("inside a claim");
+    assert_eq!(r.name, "edit.claimed", "{r:?}");
+    w.close();
+}

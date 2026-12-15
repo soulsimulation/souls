@@ -672,7 +672,8 @@ impl Guard {
                     }
                     // How a thing looks or is named is not what a body uses: a naming pass or a tint on a seat in use
                     // is safe (#6905, #7607). An activity's node is no thing: its field 4 is its members.
-                    Change::Set { node, field, .. }
+                    // #8380: a rows write is a set of its field, row by row, and is judged as one.
+                    Change::Set { node, field, .. } | Change::Rows { node, field, .. }
                         if before
                             .handle(*node)
                             .and_then(|h| before.node(h))
@@ -687,6 +688,15 @@ impl Guard {
                             && matches!(*field, 12 | replica::kinds::solid::F_HELD_BOX)
                             && let Some(n) = before.handle(*node).and_then(|h| before.node(h))
                             && n.fields().get(field) != Some(to)
+                        {
+                            creator_changed.insert(*node);
+                        }
+                    }
+                    // Only rows that differ are written, so a rows write always changes its field.
+                    Change::Rows { node, field, .. } => {
+                        touched.insert(*node);
+                        if matches!(e.envelope.actor, Actor::Creator(_))
+                            && matches!(*field, 12 | replica::kinds::solid::F_HELD_BOX)
                         {
                             creator_changed.insert(*node);
                         }
