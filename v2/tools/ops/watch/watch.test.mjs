@@ -14,7 +14,7 @@ import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, publicName
 
 const W = (n) => `00aa${n}-01-0`;
 
-/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs})` writes its files as O1 and O4 would. */
+/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream})` writes its files as O1 and O4 would. */
 function machine() {
   const root = mkdtempSync(join(tmpdir(), 'o15-'));
   for (const d of ['health', 'worlds', 'cache', 'directory/alarms', 'cgroup']) mkdirSync(join(root, d), { recursive: true });
@@ -28,6 +28,7 @@ function machine() {
       at_unix_ms: Date.now() - (s.ageMs ?? 0), written: s.written, budget_us: 50_000, ticks: { count: s.ticks }, over_budget: s.over ?? 0,
       queues: { arrivals: { items: s.oldestUs ? 1 : 0, oldest_us: s.oldestUs ?? 0 } },
       ...(s.memory ? { memory: s.memory } : {}),
+      ...(s.stream ? { stream: s.stream } : {}),
     }));
   };
   return {
@@ -166,6 +167,74 @@ test('one message when a world is killed, its clock stalls or a machine is gone,
   for (const c of ['world 00aa1-01-0 on a', 'world 00aa2-01-0 on a', 'instance b']) assert.ok(sent[1].includes(`- ${c} (down since`), c);
   assert.deepEqual(state.checks, {});
   A.server.close(); B2.close();
+});
+
+test('#8431 a public stream that stopped, or still recovers 5 min after the start, is one alert; serving again is one recovery', async () => {
+  const a = machine(), t = Date.now();
+  for (const w of [W(1), W(2), W(3), W(4)]) a.set(w, { state: 'running', stream: { state: 'serving' } });
+  write(a, W(1), t - 60 * MIN, ['start', 'ready']);
+  write(a, W(2), t - 6 * MIN, ['start', 'ready']);      // recovering for 6 min: trouble
+  write(a, W(3), t - 4 * MIN, ['start', 'ready']);      // recovering for 4 min: not yet
+  write(a, W(4), t - 60 * MIN, ['start', 'ready']);     // degraded (the store refuses, it tries again): not judged here
+  const A = await instance('a', a);
+  const sent = [], send = async (text) => (sent.push(text), true);
+  const io = { sleep: async () => {}, env };
+  let state = await run([A.inst], {}, send, io);
+  assert.deepEqual(sent, [], 'every stream serving');
+  a.set(W(1), { stream: { state: 'stopped', fault: 'disk full' } });
+  a.set(W(2), { stream: { state: 'recovering' } });
+  a.set(W(3), { stream: { state: 'recovering' } });
+  a.set(W(4), { stream: { state: 'degraded', fault: 'store refused', tries: 3, next_try_ms: 4000 } });
+  state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /^Souls alert: a world or machine is in trouble\n/);
+  assert.match(sent[0], /- world 00aa1-01-0 on a: stream: its public stream stopped: disk full/);
+  assert.match(sent[0], /- world 00aa2-01-0 on a: stream: its public stream has not served since the world started, 6 min ago/);
+  assert.doesNotMatch(sent[0], /00aa3-01-0|00aa4-01-0/);
+  state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 1, 'nothing while it stays so');
+  for (const w of [W(1), W(2), W(3)]) a.set(w, { stream: { state: 'serving' } });
+  state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /^Souls recovered:/);
+  for (const w of [W(1), W(2)]) assert.ok(sent[1].includes(`- world ${w} on a (down since`), w);
+  assert.deepEqual(state.checks, {});
+  A.server.close();
+});
+
+test('#8431 a stream degraded for over 15 min is one alert, timed from the run that first saw it; serving is one recovery', async () => {
+  const a = machine();
+  a.set(W(1), { state: 'running', stream: { state: 'serving' } });
+  a.set(W(2), { state: 'running', stream: { state: 'serving' } });
+  const A = await instance('a', a);
+  const sent = [], send = async (text) => (sent.push(text), true);
+  let clock = Date.now();
+  const io = { sleep: async () => {}, env, now: () => clock };
+  let state = await run([A.inst], {}, send, io);
+  a.set(W(1), { stream: { state: 'degraded', fault: 'store refused', tries: 3, next_try_ms: 4000 } });
+  const first = clock += 5 * MIN;
+  state = await run([A.inst], state, send, io);
+  assert.equal(state.degraded['stream of world 00aa1-01-0 on a'], first, 'first seen degraded');
+  for (const step of [5, 5]) { clock += step * MIN; state = await run([A.inst], state, send, io); }
+  assert.deepEqual(sent, [], '10 min degraded: not yet');
+  clock += 6 * MIN;                                       // 16 min since first seen
+  state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /- stream of world 00aa1-01-0 on a: stream: its public stream has been degraded for 16 min, 3 tries refused: store refused/);
+  assert.doesNotMatch(sent[0], /00aa2-01-0/);
+  clock += 5 * MIN; state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 1, 'nothing while it stays degraded');
+  a.set(W(1), { stream: { state: 'serving' } });
+  clock += 5 * MIN; state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /^Souls recovered:\n- stream of world 00aa1-01-0 on a \(down since/);
+  assert.deepEqual(state.checks, {}); assert.equal(state.degraded, undefined, 'forgotten once serving');
+  // Degraded again later is timed afresh.
+  a.set(W(1), { stream: { state: 'degraded', fault: 'store refused', tries: 1, next_try_ms: 1000 } });
+  clock += 5 * MIN; state = await run([A.inst], state, send, io);
+  clock += 10 * MIN; state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 2, 'a new spell of 10 min is not yet trouble');
+  A.server.close();
 });
 
 test('a deploy\'s restart, a planned stop and a sleeping world send nothing (A2)', async () => {
