@@ -241,25 +241,32 @@ impl Approach<'_> {
                 return None;
             }
             let bend = flat(Vec3::new(at.x, 0, z))?;
-            let end = flat(Vec3::new(inner, 0, z))?;
-            let inside = self.side.inset(contact, inner, build).and_then(flat);
-            if inside.unwrap_or(end) == feet {
-                return None;
-            }
-            let follow = |target: Option<Vec3>| {
-                let line = |mut via: Vec<Vec3>| {
-                    via.extend(target);
-                    preview(via)
-                };
-                if feet == end {
-                    return target.and_then(|p| preview(vec![p]));
+            if self.side.outside {
+                if feet == bend {
+                    return None;
                 }
-                // A switch to the other face must go back around the end.
-                line(vec![bend, end]).or_else(|| line(vec![round, bend, end]))
-            };
-            inside
-                .and_then(|v| follow(Some(v)))
-                .or_else(|| follow(None))?
+                preview(vec![bend]).or_else(|| preview(vec![round, bend]))?
+            } else {
+                let end = flat(Vec3::new(inner, 0, z))?;
+                let inside = self.side.inset(contact, inner, build).and_then(flat);
+                if inside.unwrap_or(end) == feet {
+                    return None;
+                }
+                let follow = |target: Option<Vec3>| {
+                    let line = |mut via: Vec<Vec3>| {
+                        via.extend(target);
+                        preview(via)
+                    };
+                    if feet == end {
+                        return target.and_then(|p| preview(vec![p]));
+                    }
+                    // A switch to the other face must go back around the end.
+                    line(vec![bend, end]).or_else(|| line(vec![round, bend, end]))
+                };
+                inside
+                    .and_then(|v| follow(Some(v)))
+                    .or_else(|| follow(None))?
+            }
         } else {
             preview(vec![to]).or_else(|| preview(vec![round, to]))?
         };
@@ -282,6 +289,7 @@ impl Approach<'_> {
 
 #[derive(Clone, Copy)]
 struct Side {
+    outside: bool,
     x: i64,
     carrier: Option<replica::kinds::sizes::Size>,
     middle: i64,
@@ -341,6 +349,7 @@ impl Engine {
         let load = self.loads.for_kind(node.kind().as_str())?;
         let (middle, half) = (load.middle.z, load.half.z);
         let mut side = Side {
+            outside: false,
             x: 0,
             carrier: None,
             middle,
@@ -453,8 +462,10 @@ impl Engine {
                         continue;
                     }
                     if sign != 0 && sign != delta.signum() {
-                        side.out = 0;
-                        return Some((side, None));
+                        // Leave the opposite connection free as well. A carrier
+                        // can pass when we stay beyond the end of the support.
+                        side.outside = true;
+                        return Some((side, best));
                     }
                     sign = delta.signum();
                 }
@@ -476,8 +487,28 @@ impl Engine {
         if !self.carries.is_empty() {
             pending.extend(self.activities.ids());
         }
-        self.approaching
-            .retain(|_, p| self.carries.values().any(|c| c.board == *p));
+        let mut released = std::collections::BTreeSet::new();
+        // Keep the stance until the transfer or its return has finished.
+        // A shared support needs its end free again for the next approach.
+        self.approaching.retain(|activity, (p, outside)| {
+            if self.carries.values().any(|c| c.board == *p)
+                || live
+                    .handle(*p)
+                    .and_then(|h| live.node(h)?.parent())
+                    .is_some_and(|crew| self.asm.as_ref().is_some_and(|a| a.busy(crew)))
+            {
+                return true;
+            }
+            if *outside
+                && live
+                    .handle(*p)
+                    .is_some_and(|h| live.node(h).is_some_and(|n| n.slot().is_some()))
+            {
+                pending.insert(*activity);
+                released.insert(*activity);
+            }
+            false
+        });
         let Some(dt) = self.controller_tick else {
             return;
         };
@@ -513,7 +544,7 @@ impl Engine {
                 continue;
             };
             if let Some(p) = best {
-                self.approaching.insert(activity, p);
+                self.approaching.insert(activity, (p, side.outside));
                 side.carrier = self
                     .carries
                     .iter()
@@ -523,7 +554,7 @@ impl Engine {
                     .flatten()
                     .filter_map(|m| c.build(m.body).map(|b| b.size))
                     .max_by_key(|s| s.radius_mm());
-            } else if !fresh {
+            } else if !fresh && !released.contains(&activity) {
                 continue;
             }
             let approach = Approach {
@@ -575,6 +606,7 @@ mod tests {
             let inner = sign * 620_000;
             for out in [-1, 1] {
                 let mut side = Side {
+                    outside: false,
                     x,
                     carrier: Some(Size::Standard),
                     middle: 0,
