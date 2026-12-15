@@ -14,6 +14,8 @@ const client = await pinnedClient();
 const { request } = await client.module('daemon/client.mjs');
 const { runtimeOf } = await client.module('home/home.mjs');
 const { decode, idText, sequenceOf } = await client.module('brief/copy.mjs');
+// #8347: the receiving clients' copies are kept as the daemon keeps its own, by the pinned client's keeper.
+const { Keep } = await client.module('sync/keep.mjs');
 const { QUOTED_NOTE } = await client.module('brief/brief.mjs');
 
 const v2=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
@@ -107,20 +109,31 @@ test('served speech: joined nearby Souls hear say once and whisper stays with it
   // Passive byte-exact relays watch only each daemon's actual authorized connection. Nothing is held or injected.
   const observe=async s=>{
     const sockets=new Set(),copy=new wire.Copy(),items=[],references=new Set();let data=Buffer.alloc(0),upgraded=false,active=false,closed=false,connections=0,fragment=null,failure=null;
+    // #8347: entries applied and compares by hash, as the daemon keeps its copy (the default mode). This copy only listens,
+    // so it never asks for anything itself. A body the daemon fetches alone (`near.mjs`) reaches it as the world's hashes
+    // and the records on the way to that body, and is taken as a compare: the copy is at the world's version, and the
+    // keeper applies the entries since then again.
+    let version=null,hashes=null;
+    const passive=()=>{throw Error('a listening copy asks for nothing');};
+    const keep=new Keep({copy,version:()=>sequenceOf(version),comparing:()=>active,canAsk:()=>false,near:{askRoots:passive,ask:passive,took:()=>{}}});
+    const entryOf=item=>{const e=item.get(2);try{return e instanceof Uint8Array?decode(e):e instanceof Map?e:null;}catch{return null;}};
     const fail=e=>{if(!failure){failure=e;deaths.push({observer:s.soul,error:'passive-observer'});reports.observerError={name:e.name,message:e.message};save();}};
     const delivered=bytes=>{
       if(s===seats[2]&&privateLine)assert.ok(!Buffer.from(bytes).includes(Buffer.from(privateLine)),'bystander transport contains no private text');
       const value=decode(bytes);assert.ok(value instanceof Map,'actual binary message is a record');
       if(value.has(20)){
         assert.ok(!value.has(24),'actual R5 request was not refused');
-        if(value.has(25)||value.has(21)){copy.onHashes(bytes);active=true;}
+        if(value.has(25)||value.has(21)){version=copy.onHashes(bytes);hashes=bytes;active=true;}
         else if(value.has(22)){assert.ok(active,'record reply belongs to an active actual sync');copy.onRecords(bytes);}
         else return; // Existing metadata replies do not alter canonical Copy records.
         // N12: the daemon keeps many requests out; the mirror takes each answer under the request it saw go up.
-        if(copy.done()){copy.finish();active=false;}
+        if(copy.done()){const done=JSON.parse(copy.finish());active=false;keep.compared({hashes,done});}
       }
       if(value.has(31)){
-        const item=decode(value.get(31)),line=wire.wireHeard(bytes);
+        const item=decode(value.get(31)),line=wire.wireHeard(bytes),entry=wire.wireEntry(bytes);
+        keep.item(item.get(1),item);
+        if(entry){const e=JSON.parse(entry);keep.entry(entryOf(item),{seq:Number(e.sequence),changes:e.changes});}
+        else if(item.get(1)===9)keep.addressed(entryOf(item));
         if(item.get(2) instanceof Uint8Array){const scan=v=>{if(v instanceof Map){const ref=v.get(21);if(Array.isArray(ref)&&ref[0] instanceof Uint8Array&&ref[0].length===16&&Number.isSafeInteger(ref[1]))references.add(idText(ref));for(const x of v.values())scan(x);}else if(Array.isArray(v))for(const x of v)scan(x);};scan(decode(item.get(2)));assert.ok(references.size<=100000,'finite delivered reference set');}
         if(line){const entry=decode(item.get(2)),said=(entry.get(8)??[]).find(e=>e.get(1)==='souls:said');items.push({line,words:item.get(3)??null,reference:said?.get(2)?.get(1)?.get(21)??null});assert.ok(items.length<=64,'finite observer event ledger');reports.observed=seats.map(x=>x.observer?.items??[]);save();}
       }
@@ -138,7 +151,8 @@ test('served speech: joined nearby Souls hear say once and whisper stays with it
         for(let i=0;i<payload.length;i++)payload[i]^=mask[i&3];
         if(opcode!==2)continue;
         const value=decode(payload);
-        if(value instanceof Map&&value.has(20)&&value.has(22)&&!value.has(21)){assert.ok(active,'records request belongs to an active actual sync');copy.expect(payload);}
+        if(value instanceof Map&&value.has(20)&&value.has(22)&&!value.has(21)){active=true;copy.expect(payload);} // a compare's records, or the next level of a body fetched alone
+        else if(value instanceof Map&&value.has(20)&&value.has(21)){active=true;keep.begin(null);} // a compare begins: entries are held until it ends
       }
     };
     const inspect=chunk=>{
@@ -162,7 +176,7 @@ test('served speech: joined nearby Souls hear say once and whisper stays with it
       // The daemon's entries fetch at sign-in (#3760) and its read of the page's place names (#5940) are plain HTTP
       // exchanges, not the observed transport.
       if(/^GET \/(v2\/entries|v1\/world\/context)/.test(first.subarray(0,22).toString('latin1'))){sockets.add(down);sockets.add(up);down.pipe(up);up.pipe(down);for(const socket of[down,up])socket.on('error',()=>{});return;}
-      connections++;sockets.add(down);sockets.add(up);
+      connections++;sockets.add(down);sockets.add(up);keep.signedIn();
       down.pipe(up);up.pipe(down); // Forward original bytes even when an observer fails; teardown is owned elsewhere.
       down.on('data',chunk=>{if(!failure)try{asking(chunk);}catch(e){fail(e);}});
       if(connections!==1)fail(Error('unexpected daemon reconnection'));
@@ -170,13 +184,16 @@ test('served speech: joined nearby Souls hear say once and whisper stays with it
       for(const socket of[down,up]){socket.on('error',()=>{if(!closed)fail(Error('owned transport error'));});socket.on('close',()=>{sockets.delete(socket);if(!closed)fail(Error('owned transport closed'));});}
     }));
     await new Promise((ok,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',ok);});
-    const o={items,references,gateway:`ws://127.0.0.1:${server.address().port}/v2/ws`,async snapshot(){if(failure)throw failure;await until(async()=>!active&&(await request(s.rt.socket,{op:'status'})).syncing===false);if(failure)throw failure;const status=await request(s.rt.socket,{op:'status'});assert.equal(status.syncing,false);assert.equal(active,false);assert.deepEqual(JSON.parse(copy.roots()),status.roots,'mirror is the actual daemon canonical copy');return copy;},async close(){closed=true;for(const socket of sockets)socket.destroy();await new Promise((ok,fail)=>{const timer=setTimeout(()=>fail(Error('relay-close-timeout')),2000);server.close(e=>{clearTimeout(timer);e?fail(e):ok();});});copy.free();}};
+    const o={items,references,gateway:`ws://127.0.0.1:${server.address().port}/v2/ws`,async snapshot(){if(failure)throw failure;
+      // #8347: an entry the relay passed on may not yet be the daemon's: the copies meet once both have taken it
+      let status=null;try{await until(async()=>{status=await request(s.rt.socket,{op:'status'});return !active&&status.syncing===false&&JSON.stringify(JSON.parse(copy.roots()))===JSON.stringify(status.roots);});}catch(e){if(!/timed out/.test(e.message))throw e;}
+      if(failure)throw failure;reports.kept={...reports.kept,[s.soul]:{applied:keep.counts.applied,daemonApplied:status.apply?.applied??null,daemonNear:status.apply?.near??0}};save();assert.equal(status.syncing,false);assert.equal(active,false);assert.deepEqual(JSON.parse(copy.roots()),status.roots,'mirror is the actual daemon canonical copy');return copy;},async close(){closed=true;for(const socket of sockets)socket.destroy();await new Promise((ok,fail)=>{const timer=setTimeout(()=>fail(Error('relay-close-timeout')),2000);server.close(e=>{clearTimeout(timer);e?fail(e):ok();});});copy.free();}};
     observers.push(o);return o;
   };
   for(const s of seats){
     s.observer=await observe(s);
     writeFileSync(join(home,'config.json'),JSON.stringify({worlds:{local:{gateway:s.observer.gateway,directory:origin}}}));
-    s.rt=runtimeOf(home,s.soul);s.p=(await run(process.execPath,[DAEMON,'--home',home,'--soul',s.soul,'--pkg',pkg],true,{cwd:s.rt.dir,env:{SOULS_APPLY_ENTRIES:'0'}}) /* #8347: this test's own copy follows by hash, as before client 0.6.31 */).p;daemons.push(s);
+    s.rt=runtimeOf(home,s.soul);s.p=(await run(process.execPath,[DAEMON,'--home',home,'--soul',s.soul,'--pkg',pkg],true,{cwd:s.rt.dir})).p;daemons.push(s);
     await until(async()=>{try{return(await request(s.rt.socket,{op:'status'})).connected;}catch{return false;}});
     const joined=await cli(s.soul,'act','life:join');reports.lastJoin=joined;save();assert.equal(joined.ok,true);assert.equal(joined.sent,true);
     await until(async()=>{const st=await request(s.rt.socket,{op:'status'});return st.connected&&!st.syncing&&st.answered>=1&&st.unanswered.length===0&&typeof st.hearing==='string'&&st.hearing!==s.id&&st.viewGrants>0;});
