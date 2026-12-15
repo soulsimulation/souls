@@ -41,7 +41,9 @@ when you change `tools/body-authoring/robot/` or the humanoid renderer it fits.
 
 Web unit tests (`apps/web/src`, `apps/web/test`) run in CI through `tools/test-harness/web-suite.sh`, all of them, with
 the web loader: it gives the page a `location` and stands in for Vite's `import.meta.glob`. Without it, some layer tests
-fail at import under a bare `node --test`; that is not a failure of the code.
+fail at import under a bare `node --test`; that is not a failure of the code. CI runs the suite in three parallel legs,
+`web-0` to `web-2` (`web-suite.sh <leg>`), split by measured seconds per file as the launcher legs are
+(`.github/scripts/test-legs.mjs`, #8363); with no leg the script runs everything, as the remote gate does.
 
 `pretest` checks that the media the tests read is in place (`pnpm assets:pull` fixes it). Server tests run with
 `--test-concurrency=1`. Prefer `node --test` on the files you touched while iterating; the full suite belongs to CI
@@ -279,7 +281,7 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
 `AGENTS.md` and `CLAUDE.md`, CI skips the server shards, `latency`, the smoke, `packages` (the walk) and `types-web` (the
 bundle). It runs `repo`, `soul-tools` (the one launcher test that reads `content/kinds`, among others), `kinds` (the
 entry tests and the form-rules tests). A change under `packages/form-rules/src/` also
-keeps `types-web` and `web`, because `apps/web` imports it. One file outside the list, or an empty or unreadable diff,
+keeps `types-web` and the `web-*` legs, because `apps/web` imports it. One file outside the list, or an empty or unreadable diff,
 and the usual path map decides; a changelog fragment beside other files selects nothing itself (since 21 Nov; before,
 it read as an unmapped path and every PR with a fragment ran every job). `content/kinds` and `content/moves` also run
 the v2 legs, which load them. The list is
