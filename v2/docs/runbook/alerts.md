@@ -275,10 +275,12 @@ worker's secret `GITHUB_TOKEN`), or the watcher's Discord channel when it is giv
 failed looks so far and whether they were told, is one key in the KV namespace `souls-outside-check-state`.
 
 **Deploy, stop, remove.** With `CLOUDFLARE_API_TOKEN` (an API token on the account with "Workers Scripts: Edit" and
-"Workers KV Storage: Edit") and `CLOUDFLARE_ACCOUNT_ID` in the environment:
+"Workers KV Storage: Edit") and `CLOUDFLARE_ACCOUNT_ID` in the environment, and for `deploy` and `start`
+`OUTSIDE_GITHUB_TOKEN_FILE` naming the file with the issue token (or `OUTSIDE_DISCORD_WEBHOOK_FILE` the webhook's):
 
 ```text
-OUTSIDE_GITHUB_TOKEN_FILE=<file> bash v2/tools/ops/outside/deploy.sh deploy   # makes the KV namespace once, deploys, sets the secret
+bash v2/tools/ops/outside/deploy.sh check    # bundles the worker without deploying it; needs no credentials
+bash v2/tools/ops/outside/deploy.sh deploy   # makes the KV namespace once, deploys, sets the secret
 bash v2/tools/ops/outside/deploy.sh stop     # keeps the worker but takes away its schedule: no looks, no messages
 bash v2/tools/ops/outside/deploy.sh start    # gives the schedule back
 bash v2/tools/ops/outside/deploy.sh remove   # deletes the worker and its KV namespace
