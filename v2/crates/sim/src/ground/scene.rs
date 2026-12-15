@@ -821,6 +821,66 @@ impl Terrain {
         }
     }
 
+    /// The terrain `after` with this one's tiles where they are the same (shared, never copied), its tops none, and the
+    /// boxes (`[x0, z0, x1, z1]` µm, one a tile) round the samples and cells that differ, each grown by one cell: the
+    /// ground a terrain edit changes (#8366). `None` when the two cannot be compared tile by tile: another tile size,
+    /// a tile that came or went, or a tile of other samples a side.
+    pub fn changed(&self, after: &Terrain) -> Option<(Terrain, Vec<[i64; 4]>)> {
+        if self.side != after.side || self.tiles.len() != after.tiles.len() {
+            return None;
+        }
+        let (mut tiles, mut boxes) = (std::collections::HashMap::new(), Vec::new());
+        let mut keys: Vec<&(i64, i64)> = after.tiles.keys().collect();
+        keys.sort();
+        for k in keys {
+            let (old, new) = (self.tiles.get(k)?, &after.tiles[k]);
+            if old.n != new.n {
+                return None;
+            }
+            if old.heights == new.heights && old.classes == new.classes {
+                tiles.insert(*k, std::sync::Arc::clone(old));
+                continue;
+            }
+            // The samples (n + 1 a side) and cells (n a side) that differ, as the least and most column and row.
+            let (n, w) = (new.n, new.n + 1);
+            let mut b = [usize::MAX, usize::MAX, 0, 0];
+            let mut mark =
+                |i: usize, j: usize| b = [b[0].min(i), b[1].min(j), b[2].max(i), b[3].max(j)];
+            for j in 0..w {
+                for i in 0..w {
+                    if old.heights[j * w + i] != new.heights[j * w + i] {
+                        mark(i, j);
+                    }
+                }
+            }
+            for j in 0..n {
+                for i in 0..n {
+                    if old.classes.get(j * n + i) != new.classes.get(j * n + i) {
+                        mark(i, j);
+                        mark(i + 1, j + 1);
+                    }
+                }
+            }
+            let step = self.side / n.max(1) as i64;
+            let (ox, oz) = (k.0 * self.side, k.1 * self.side);
+            boxes.push([
+                ox + (b[0] as i64 - 1) * step,
+                oz + (b[1] as i64 - 1) * step,
+                ox + (b[2] as i64 + 1) * step,
+                oz + (b[3] as i64 + 1) * step,
+            ]);
+            tiles.insert(*k, std::sync::Arc::clone(new));
+        }
+        Some((
+            Terrain {
+                side: self.side,
+                tiles,
+                tops: Default::default(),
+            },
+            boxes,
+        ))
+    }
+
     /// Whether `other` carries the same tops (its tiles aside).
     pub fn same_tops(&self, other: &Terrain) -> bool {
         self.tops == other.tops
