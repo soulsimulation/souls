@@ -32,6 +32,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
+#[cfg(feature = "vectors")]
+mod resyncs;
+
 fn js(r: impl std::fmt::Display) -> JsError {
     JsError::new(&r.to_string())
 }

@@ -402,6 +402,15 @@ step intents-goldens node --input-type=module -e '
   const got = r.intents_goldens(), want = readFileSync("crates/replica/fixtures/intents/goldens.txt", "utf8");
   console.log(`${got}intents-goldens: WASM in Node ${process.version}, ${got === want ? "equal to" : "DIFFERENT from"} the file`);
   if (got !== want) process.exit(1);'
+# #8471: editCheck on a copy synced again between checks (a record replaced, a definition's entry arriving late, a node
+# removed, the kinds text changed) gives what a fresh copy gives, and the verdict each change should give.
+step edit-check-resyncs node --input-type=module -e '
+  import { readFileSync } from "node:fs"; import { pathToFileURL } from "node:url";
+  const r = await import(pathToFileURL("target/wasm-load/pkg/replica.js").href);
+  r.initSync({ module: readFileSync("target/wasm-load/pkg/replica_bg.wasm") });
+  const rows = r.editCheckResyncs().trim().split("\n"), wrong = rows.filter((l) => !/ same ok$/.test(l));
+  console.log(`edit-check-resyncs: WASM in Node ${process.version}, ${rows.length} checks, ${wrong.length} wrong`, wrong);
+  if (wrong.length || rows.length !== 80) process.exit(1);'
 # The malformed intents (I2, #2689): the WASM build refuses each by the registry name beside it, as the native build
 # does in `cargo test` (crates/replica/tests/intent_decode.rs).
 step intent-decode node --input-type=module -e '
