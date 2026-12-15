@@ -13,6 +13,7 @@ import { LateWords, readWords } from './late-words.ts';
 import { skyFields } from '../sky/record.ts';
 import { BEHIND_US, CUT_US } from '../clock/clock.ts';
 import { fieldsOf } from '../kinds/state.ts';
+import { firstPointer } from './first-pointer.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. */
 const AHEAD = 16;
@@ -124,7 +125,8 @@ type StreamPointer = Pointer & { header: string; baseline?: string; generation?:
 
 async function run(stream: URL) {
   await init();
-  let ptr = readPtr((await get(new URL('pointer', stream)))!) as StreamPointer;
+  // #8398: a fresh world's stream has no pointer until its first flush; wait for it, showing no error.
+  let ptr = readPtr(await firstPointer(() => get(new URL('pointer', stream)))) as StreamPointer;
   let player: StreamPlayer;
   let active: string | undefined;
   let version = 0;
