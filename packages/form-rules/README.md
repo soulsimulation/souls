@@ -48,9 +48,14 @@ and the who-may tests). A case in `cases/` the Rust rules do not answer yet is l
   A `state` need on this thing's own field that the world itself changes in time adds `detail.changes` (#8184): what
   next changes it (`form`, a pending timer of a form the world starts on the node's `timers`, following the timers
   that form sets; or `trip_end: true`, the end of a ride's trip under way at the node's `trip_ends_us`, which sets back
-  what the ride's `start` form set), the value it sets `to`, in how many whole seconds from `now_us` (`in_s`, rounded
-  up), and `met_in_s` when the need is first met along the way (absent when it never is). A form's own needs on the
-  field must hold when it comes due; its needs on other fields are taken to hold.
+  each flag or whole number the ride's `start` form sets), the value it sets `to`, in how many whole seconds from
+  `now_us` (`in_s`, rounded up), and `met_in_s` when the need is first met along the way (absent when it never is).
+  Every field of the thing is carried along, and a form's needs are read when it comes due (a `timed` field by its
+  formula): one that fails then changes nothing and its timer is spent, as in the world. When that alone keeps the need
+  from being met, `stops` names it: `{form, in_s, field, found, wanted}`, the field that will refuse the form and what it
+  will be then (a planter sown dry: its water will be 0 when `sprout` wants 1360000). A need on anything else (a link,
+  another thing, a field not everyone sees), a step, or an effect other than a set or a timer is not known here, and
+  nothing is said past it.
 - `{verdict: "unknown", need, node, field | link, read}`: a need read a field or link outside the asker's audience
   and no need was definitely unmet. A definite "no" from another need wins over "unknown".
 - Malformed input never throws: it is `no` with reason `bad_input` and `detail.what`.
