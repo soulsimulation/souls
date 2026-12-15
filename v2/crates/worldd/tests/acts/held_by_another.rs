@@ -64,6 +64,25 @@ fn i5275_a_take_of_a_thing_in_another_souls_hand_is_refused_by_name_until_it_is_
         ended,
         "a take refused at its start writes no run's end: it never ran"
     );
+    // #8188: an act of b's that needs the vessel in its hand names who holds it, and no pick up, refused in turn.
+    let item = p(&[(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"item".to_vec()),
+            vessel().to_value(),
+        ])]),
+    )]);
+    let stowed = b.act("test:stow", Some(rack()), item);
+    assert_eq!(stowed, Err("not_held".to_owned()));
+    let show = replica::world_model::show;
+    assert_eq!(
+        b.detail(),
+        Some(format!(
+            "{} is not in your hand: {} holds it",
+            show(vessel()),
+            show(w1())
+        ))
+    );
     // b comes beside a, within a give's reach.
     b.act(
         "test:walk",

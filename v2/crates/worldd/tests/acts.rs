@@ -2027,6 +2027,11 @@ fn i3888_a_forms_needs_are_the_worlds_at_commit() {
         Err("not_linked".to_owned()),
         "refused by the need's name"
     );
+    // #8188: in words from the need, never its index and R2's JSON.
+    assert_eq!(
+        a.detail().as_deref(),
+        Some("it has no end_b yet; next: play_at_end_b")
+    );
     assert_eq!(
         disc(&run),
         None,
@@ -2035,6 +2040,17 @@ fn i3888_a_forms_needs_are_the_worlds_at_commit() {
     let taken = b.act("test:play_at_end_a", Some(court()), none());
     println!("#3888 end a again: {taken:?}");
     assert_eq!(taken, Err("already_linked".to_owned()));
+    let said = b.detail().unwrap_or_default();
+    assert!(
+        said.starts_with("its end_a place is taken by ")
+            && !said.contains("need 0 (")
+            && !said.contains('{'),
+        "who holds the place, by its short id: {said}"
+    );
+    // Asked again by the one who holds it: its own place, not one taken by someone.
+    let own = a.act("test:play_at_end_a", Some(court()), none());
+    assert_eq!(own, Err("already_linked".to_owned()));
+    assert_eq!(a.detail().as_deref(), Some("you are already its end_a"));
     b.act("test:play_at_end_b", Some(court()), none())
         .expect("b takes end b");
     let thrown = a.act("test:throw_from_end_a_to_end_b", Some(court()), none());
@@ -2042,8 +2058,13 @@ fn i3888_a_forms_needs_are_the_worlds_at_commit() {
     assert!(!thrown.expect("the throw lands").is_empty());
     assert_eq!(disc(&run), Some(Value::Text(name("test:end_b"))));
     // The disc is at end b now: a's throw from end a is refused by the state need (need 0).
+    // What the throw would make so already is (#8183), and the detail says it.
     let again = a.act("test:throw_from_end_a_to_end_b", Some(court()), none());
     assert_eq!(again, Err("field_differs".to_owned()));
+    assert_eq!(
+        a.detail().as_deref(),
+        Some("its disc is already end_b; nothing needs doing")
+    );
     run.stop();
 }
 
@@ -4069,8 +4090,9 @@ fn n14_an_act_refused_while_the_lift_is_under_way_says_when_its_trip_ends() {
     let said = b.detail().unwrap_or_default();
     println!("#8184 signal while under way: {other:?} {said}");
     assert_eq!(other, Err("field_differs".to_owned()));
+    // #8188: in words, R2's `changes` not passed on as JSON.
     assert!(
-        said.contains(r#""changes":{"trip_end":true,"to":false,"in_s":5,"met_in_s":5}"#),
+        said.starts_with("it is under way; it must not be;") && !said.contains('{'),
         "says its trip ends in 5 s: {said}"
     );
     assert!(
@@ -4091,14 +4113,11 @@ fn a_refused_state_need_says_when_the_worlds_own_timer_changes_it() {
     let said = a.detail().unwrap_or_default();
     println!("#8184 strike while it rings: {again:?} {said}");
     assert_eq!(again, Err("field_differs".to_owned()));
+    // #8188: in words, with one next step: the fix R2 names (`hush`), or the wait for the fade.
     assert!(
-        said.contains(r#""changes":{"form":"fade","to":false,"in_s":"#)
-            && said.contains(r#""met_in_s":"#),
-        "names the fade and when it is quiet: {said}"
-    );
-    assert!(
-        said.contains("; its ringing becomes false in ")
-            && said.contains(" s, by the world's fade; next: wait "),
+        said.starts_with("it is ringing; it must not be; its ringing becomes false in ")
+            && said.contains(" s, by the world's fade; next: hush, or wait ")
+            && !said.contains('{'),
         "says it in words, with the wait as its next step: {said}"
     );
     run.stop();
