@@ -5055,3 +5055,127 @@ fn i8000_a_held_body_s_rise_is_the_seat_s_own() {
         );
     }
 }
+
+/// #8492: a seat of several places whose place 0 would not let a body out and whose place 1 would is taken at place 1,
+/// and the body is let out of it: the hand-in picks among the places that take it ([`Slots::takes`], the rule the
+/// published place classes judge by), never place 0, where it was refused `place-no-stand-point` though the fact
+/// offered the seat. `floor` is the floor, `spot` place 1's offset, `at` where the body stands.
+fn takes_the_next_place_and_lets_it_out(stance: Stance, floor: Surface, spot: Vec3, at: Vec3) {
+    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
+    let mut w = world(Place {
+        height: 0,
+        stand: [0, 300_000],
+        ..chair()
+    });
+    for b in std::mem::take(&mut w.bodies) {
+        assert!(w.c.remove(b), "the fixture's bodies leave");
+    }
+    let id = fixture(1);
+    w.floors.insert(id, floor);
+    let mut two = w.slots.place(w.chair).expect("the chair").clone();
+    two.more = vec![spot];
+    w.slots
+        .replace(w.chair, vec![two.clone()])
+        .expect("unoccupied");
+    let frame = Frame {
+        node: id,
+        slot: None,
+    };
+    let body = w.mint.mint().expect("id");
+    let placed = w.floors[&id]
+        .place(body, frame, at, Quat::IDENTITY)
+        .expect("placed");
+    w.c.add(family(), placed).expect("added");
+    let build = w.c.build(body).expect("a build");
+    let (first, next) = (
+        w.slots.takes(&w.floors, &two, 0, stance, body, build),
+        w.slots.takes(&w.floors, &two, 1, stance, body, build),
+    );
+    assert_eq!(
+        (first, next),
+        (false, true),
+        "{stance:?}: place 0 lets no body out, place 1 does"
+    );
+    let req = Request {
+        body,
+        thing: w.chair,
+        slot: None,
+        mv: &sit,
+        stance,
+    };
+    w.slots
+        .commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &w.floors,
+            &[req],
+            0,
+        )
+        .remove(0)
+        .1
+        .unwrap_or_else(|r| {
+            panic!(
+                "{stance:?}: handed in, not refused {}: {}",
+                r.name, r.detail
+            )
+        });
+    run_near_until(&mut w, i64::MAX);
+    assert_eq!(
+        w.slots.spot_of(body),
+        Some((w.chair, 1, 1)),
+        "{stance:?}: place 1"
+    );
+    let n = w
+        .slots
+        .rise(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            body,
+            &rise,
+            2_000_000,
+        )
+        .unwrap_or_else(|r| panic!("{stance:?}: rising, not refused {}: {}", r.name, r.detail));
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    run_near_until(&mut w, contact + 1);
+    let mut t = contact;
+    while w.c.carried(body) {
+        assert!(t < contact + 10_000_000, "landed within 10 s");
+        t += 50_000;
+        assert!(w.c.step(&w.floors, 50_000, t).refused.is_empty());
+    }
+    assert_eq!(w.slots.spot_of(body), None, "{stance:?}: let out");
+    let p = w.c.body(body).expect("a body").pose;
+    assert_eq!(p.frame.node, id, "{stance:?}: on its floor");
+}
+
+/// #8492, standing (a dance floor's places): the floor only east of x 1 m, so place 0 at the slot's point and its
+/// stand point 300 mm out lie off it, no step out and no climb out; place 1, 3 m east, on it. The body stands 1.1 m
+/// east of place 0's stand point, nearer it than place 1's: before, it was handed into place 0 and refused.
+#[test]
+fn i8492_a_standing_seat_is_taken_at_the_next_place_that_lets_the_body_out() {
+    takes_the_next_place_and_lets_it_out(
+        Stance::Stand,
+        floor_rects(&[[1_000, -5_000, 5_000, 5_000]]),
+        Vec3::new(3_000_000, 0, 0),
+        Vec3::new(1_100_000, 0, 300_000),
+    );
+}
+
+/// #8492, seated (a bench's places): the floor only east of x 200 mm ([`EAST`], #6607), so the seat's stand point is
+/// off it and its rise point lies 200 mm east of it, off the exit: place 0, at the slot's point off the floor, has no
+/// way out to it, place 1, 1 m east on the floor, has. The lowest free place was place 0, refused.
+#[test]
+fn i8492_a_seated_seat_is_taken_at_the_next_place_that_lets_the_body_out() {
+    takes_the_next_place_and_lets_it_out(
+        Stance::Sit,
+        floor_rects(&[EAST]),
+        Vec3::new(1_000_000, 0, 0),
+        Vec3::new(500_000, 0, 600_000),
+    );
+}

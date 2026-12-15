@@ -3152,7 +3152,9 @@ impl Forms {
                 // middle, so each dancer is handed in at its own place.
                 if stand
                     && let (Some(to), Some(p)) = (
-                        places.slots.place_stand(w.controller, body, node, slot),
+                        places
+                            .slots
+                            .place_stand(w.controller, places.floors, body, node, slot),
                         geo.place.as_mut(),
                     )
                 {

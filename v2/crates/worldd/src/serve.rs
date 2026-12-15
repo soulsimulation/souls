@@ -2878,7 +2878,8 @@ impl Again {
     /// The store's public keys copied into the export directory at the start (#5485): the keys the last run left
     /// pending ([`Pending`]) and those the directory lacks, each read and checked; every key when the last run's list
     /// is not complete. A key already in the directory and not pending is not read: the start reads and writes what
-    /// the last run left undone, not the whole public history.
+    /// the last run left undone, not the whole public history. Called on the archiver's thread only: its read of the
+    /// pending list, then its hand of each key on, is safe only where no other thread writes that list.
     fn restore_public(&self) -> Result<(), Refusal> {
         let before = self.pending.before();
         for key in self.store.list("")? {

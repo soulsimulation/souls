@@ -2485,14 +2485,14 @@ impl HeldOf for Held {
 /// step, by body id) walks to, as `(walker, place)`. A walker keeps the place `aims` gave it while that place is
 /// `free`: its walk's route is fixed when the walk begins, so a later join or a leave never moves its aim, and no two
 /// walkers are sent to one place. A new walker is given the lowest free place no other walker is given and no other
-/// body stands on (`stood_on(place, walker)`); none when there is no such place (its walk then aims as before at the
-/// seat). The same for the same inputs.
-fn aim_places(
+/// body stands on and that would take it by the hand-in's rule (`skip(place, walker)` says no to the rest, #8492); none
+/// when there is no such place (its walk then aims as before at the seat). The same for the same inputs.
+pub(crate) fn aim_places(
     aims: &mut BTreeMap<(Id, usize), (Id, u64, u32)>,
     to: (Id, u64),
     walkers: &[(Id, usize)],
     free: &[u32],
-    stood_on: &dyn Fn(u32, Id) -> bool,
+    skip: &dyn Fn(u32, Id) -> bool,
 ) -> Vec<((Id, usize), u32)> {
     let kept = |w: &(Id, usize), aims: &BTreeMap<(Id, usize), (Id, u64, u32)>| {
         aims.get(w)
@@ -2505,10 +2505,7 @@ fn aim_places(
         let k = match kept(w, aims) {
             Some(k) => k,
             None => {
-                let Some(&k) = free
-                    .iter()
-                    .find(|&&k| !given.contains(&k) && !stood_on(k, w.0))
-                else {
+                let Some(&k) = free.iter().find(|&&k| !given.contains(&k) && !skip(k, w.0)) else {
                     continue;
                 };
                 given.insert(k);
@@ -4473,9 +4470,14 @@ impl Acts {
                     let Ok(stand) = p.walk_end() else {
                         continue;
                     };
-                    // a place another body stands on (not held: one stepping off, a passer-by) is given to no new walker
+                    // a place another body stands on (not held: one stepping off, a passer-by) is given to no new walker,
+                    // nor one that would not take it by the hand-in's rule (#8492, `Slots::takes`): its hand-in there is
+                    // refused `place-no-stand-point`, so it is sent to the next, as the published place classes judge
                     let near = b.runner.controller.near();
-                    let stood_on = |k: u32, walker: Id| {
+                    let (controller, floors): (_, &dyn sim::mover::Floors) =
+                        (&b.runner.controller, &b.town);
+                    // the cheap look at who stands there first, then the entry rule
+                    let skip = |k: u32, walker: Id| {
                         p.facing.rotate(p.spot(k)).is_ok_and(|d| {
                             near.bodies_within(
                                 p.floor,
@@ -4484,20 +4486,21 @@ impl Acts {
                             )
                             .iter()
                             .any(|(o, _)| *o != walker)
+                        }) || !controller.build(walker).is_some_and(|build| {
+                            b.slots.takes(
+                                floors,
+                                p,
+                                k,
+                                sim::controller::Stance::Stand,
+                                walker,
+                                build,
+                            )
                         })
                     };
-                    let aimed =
-                        aim_places(&mut self.aims, (node, slot), &walkers, &free, &stood_on);
+                    let aimed = aim_places(&mut self.aims, (node, slot), &walkers, &free, &skip);
                     for ((body, step), k) in aimed {
-                        if let Ok(d) = p.facing.rotate(p.spot(k)) {
-                            sit_walks.insert(
-                                body,
-                                (
-                                    step,
-                                    p.floor,
-                                    Vec3::new(stand.x + d.x, stand.y, stand.z + d.z),
-                                ),
-                            );
+                        if let Ok(end) = p.walk_end_of(k, sim::controller::Stance::Stand) {
+                            sit_walks.insert(body, (step, p.floor, end));
                         }
                     }
                 }
