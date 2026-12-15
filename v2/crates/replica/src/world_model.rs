@@ -45,8 +45,12 @@ pub struct Cover {
     pub palettes: Vec<String>,
 }
 
-/// A kind's section 25, checked: none, or `{1: "plants" | "ground", 2: [palette, ...]}`, each palette a lower-case
-/// word, at most [`COVER_PALETTES_MOST`] and none twice. Anything else refuses the kind.
+/// A kind's section 25, checked as the entry check (`tools/entry/format.mjs`) checks an entry's `ground`: none, or
+/// `{1: "plants" | "ground", 2: [palette, ...]}` on a thing or a place, its palettes (when given) 1 to
+/// [`COVER_PALETTES_MOST`] lower-case words, none twice. The fact is additive: a kinds text whose section 25 this
+/// refuses still loads that kind ([`parse_kinds`] never reads it; [`parse_kinds_and_covers`] gives it no cover), so a
+/// kept line of an older form never stops a world; a creator's definition with a bad one is refused
+/// (`kinds::defined`), and so is an entry ([`check_cover`]).
 pub fn cover_of(kind: &BTreeMap<u64, Value>, name: &str) -> Result<Option<Cover>, Refusal> {
     let Some(v) = kind.get(&SECTION_GROUND) else {
         return Ok(None);
@@ -58,6 +62,9 @@ pub fn cover_of(kind: &BTreeMap<u64, Value>, name: &str) -> Result<Option<Cover>
         return source(format!(
             "{name}: section 25 holds only 1 (cover) and 2 (palettes)"
         ));
+    }
+    if matches!(kind.get(&SECTION_OWNER), Some(Value::Text(t)) if t.as_str() == "family") {
+        return source(format!("{name}: a body's family is no ground cover"));
     }
     let cover = text(m.get(&1), "section 25's cover")?;
     if cover != "plants" && cover != "ground" {
@@ -78,7 +85,8 @@ pub fn cover_of(kind: &BTreeMap<u64, Value>, name: &str) -> Result<Option<Cover>
             && p.bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
     };
-    if palettes.len() > COVER_PALETTES_MOST
+    if (m.contains_key(&2) && palettes.is_empty())
+        || palettes.len() > COVER_PALETTES_MOST
         || !palettes.iter().all(word)
         || palettes.iter().collect::<BTreeSet<_>>().len() != palettes.len()
     {
@@ -627,11 +635,21 @@ pub fn parse_kinds(text_: &str) -> Result<BTreeMap<String, Kind>, Refusal> {
     parse_kinds_and_covers(text_).map(|(kinds, _)| kinds)
 }
 
+/// One kind line's section 25, checked by [`cover_of`]: what a creator's definition and the import hold an entry's
+/// `ground` to.
+pub fn check_cover(line: &str) -> Result<Option<Cover>, Refusal> {
+    let Value::Map(k) = read(line)? else {
+        return source("a kind is a map");
+    };
+    let name = text(k.get(&1), "a kind's section 1")?;
+    cover_of(&k, &name)
+}
+
 /// A kinds text's kinds by full name, and what each that says is as ground cover.
 pub type KindsAndCovers = (BTreeMap<String, Kind>, BTreeMap<String, Cover>);
 
 /// [`parse_kinds`], with what each kind is as ground cover (section 25, [`cover_of`]) by full name, for the kinds
-/// that say.
+/// that say it in a form that reads.
 pub fn parse_kinds_and_covers(text_: &str) -> Result<KindsAndCovers, Refusal> {
     let lines: Vec<&str> = text_
         .lines()
@@ -649,7 +667,8 @@ pub fn parse_kinds_and_covers(text_: &str) -> Result<KindsAndCovers, Refusal> {
             return source("a kind is a map");
         };
         let name = text(k.get(&1), "a kind's section 1")?;
-        let cover = cover_of(&k, &name)?;
+        // Additive: a section 25 that does not read gives the kind no cover, and never refuses it.
+        let cover = cover_of(&k, &name).ok().flatten();
         let mut slots = BTreeMap::new();
         if let Some(s) = k.get(&SECTION_SLOTS) {
             let Value::Map(s) = s else {

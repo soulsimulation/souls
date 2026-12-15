@@ -76,9 +76,9 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 18] = [
+const SECTIONS: [&str; 19] = [
     "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
-    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos",
+    "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
@@ -107,6 +107,9 @@ pub struct Defined {
     pub bytes: Vec<u8>,
     pub kind: Kind,
     pub entry: Json,
+    /// What the kind is as ground cover, when its record says (`ground`, section 25, #8371), checked as a boot kind's
+    /// is ([`crate::world_model::cover_of`]).
+    pub cover: Option<crate::world_model::Cover>,
 }
 
 type Why = (&'static str, String);
@@ -684,7 +687,9 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
             .obj()
             .unwrap_or(&[])
             .iter()
-            .filter(|(k, _)| !["forms", "roles", "looks", "text", "card"].contains(&k.as_str()))
+            .filter(|(k, _)| {
+                !["forms", "roles", "looks", "text", "card", "ground"].contains(&k.as_str())
+            })
             .map(|(k, v)| {
                 // The parts a page draws sit beside the bounds the loader reads.
                 let v = match (k.as_str(), v) {
@@ -735,12 +740,36 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     // Each place a body takes (a slot that admits a body: a seat, a bed's side) lies within its bounds, and every
     // length the world reads for it is bounded ([`places_within`]), so a god's chair gets its seat as a boot chair does.
     places_within(&entry)?;
+    let cover = cover_in(&entry, name)?;
     Ok(Defined {
         full: full_name(name, &bytes),
         bytes,
         kind,
         entry,
+        cover,
     })
+}
+
+/// A record's `ground` (#8371), read as the world reads a boot kind's section 25: none, or what the kind is as ground
+/// cover; one the world would refuse is `kind.invalid`.
+fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover>, Why> {
+    let Some(ground) = entry.get("ground") else {
+        return Ok(None);
+    };
+    let only = Json::Obj(vec![
+        ("format".into(), Json::Str("souls-entry/1".into())),
+        ("kind".into(), Json::Str(name.into())),
+        (
+            "owner".into(),
+            entry
+                .get("owner")
+                .cloned()
+                .unwrap_or(Json::Str("thing".into())),
+        ),
+        ("ground".into(), ground.clone()),
+    ]);
+    let line = entry_to_kind(&only.to_json()).or_else(invalid)?;
+    crate::world_model::check_cover(&line).or_else(|e| invalid(format!("ground: {e:?}")))
 }
 
 /// A new definition as a creator sends it (an edit's define, a form's make of one): [`read`], then the rules that came
@@ -1686,6 +1715,39 @@ mod tests {
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(solids_of(&entry), Some(Value::Array(expected)));
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
+    }
+
+    /// #8371: a creator's kind says what it is as ground cover as a boot kind's entry does, checked the same way;
+    /// saying it is part of the record, so a new revision.
+    #[test]
+    fn a_creators_kind_says_it_is_ground_cover() {
+        let with = |ground: &str| {
+            let text = format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:prairie", "owner": "thing",
+                    "geometry": {{"bounds_mm": [10000, 600, 10000]}}{ground}}}"#
+            );
+            read(text.as_bytes(), &|_| false)
+        };
+        let plain = with("").unwrap();
+        assert_eq!(plain.cover, None);
+        let cover = with(r#", "ground": {"cover": "plants", "palettes": ["meadow"]}"#).unwrap();
+        assert_eq!(
+            cover.cover,
+            Some(crate::world_model::Cover {
+                cover: "plants".into(),
+                palettes: vec!["meadow".into()]
+            })
+        );
+        assert_ne!(cover.full, plain.full, "a new revision");
+        assert_eq!(cover.kind, plain.kind, "its rules are the same");
+        for bad in [
+            r#", "ground": {"cover": "water"}"#,
+            r#", "ground": {"cover": "ground", "palettes": ["Sand"]}"#,
+            r#", "ground": {"cover": "ground", "palettes": []}"#,
+            r#", "ground": "plants""#,
+        ] {
+            assert_eq!(with(bad).unwrap_err().0, "kind.invalid", "{bad}");
+        }
     }
 
     /// #7748 (review): the engine's definition check refuses what the entry check does: a thing slot of several at one

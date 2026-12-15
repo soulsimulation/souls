@@ -72,17 +72,36 @@ fn a_cover_kind_carries_its_entry_s_fact_beside_it() {
 }
 
 #[test]
-fn a_bad_cover_refuses_the_kind() {
+fn a_bad_cover_is_refused_by_the_check_and_never_stops_a_kind_loading() {
+    use replica::world_model::{check_cover, parse_kinds};
     for bad in [
         r#"{1: "w:a", 2: "thing", 25: {1: "water"}}"#,
         r#"{1: "w:a", 2: "thing", 25: {2: ["grass"]}}"#,
         r#"{1: "w:a", 2: "thing", 25: {1: "ground", 2: ["Grass"]}}"#,
         r#"{1: "w:a", 2: "thing", 25: {1: "ground", 2: ["sand", "sand"]}}"#,
+        r#"{1: "w:a", 2: "thing", 25: {1: "ground", 2: []}}"#,
+        r#"{1: "w:a", 2: "family", 25: {1: "plants"}}"#,
         r#"{1: "w:a", 2: "thing", 25: {1: "ground", 3: 1}}"#,
         r#"{1: "w:a", 2: "thing", 25: "plants"}"#,
     ] {
-        assert!(parse_kinds_and_covers(bad).is_err(), "{bad}");
+        assert!(check_cover(bad).is_err(), "{bad}");
+        // Additive (a kept line of an older form): the kind loads, with no cover, under the name it has without it.
+        let bare = parse_kinds(&format!("{}}}", &bad[..bad.find(", 25:").unwrap()])).unwrap();
+        assert_eq!(
+            parse_kinds(bad).unwrap().keys().collect::<Vec<_>>(),
+            bare.keys().collect::<Vec<_>>(),
+            "{bad}"
+        );
+        assert!(covers(bad).is_empty(), "{bad}");
     }
     let ok = covers(r#"{1: "w:prairie", 2: "thing", 25: {1: "plants"}}"#);
     assert_eq!(ok[0].1.palettes, Vec::<String>::new(), "no palette lays it");
+}
+
+#[test]
+fn an_entry_with_a_bad_cover_gives_its_line_none() {
+    let bad = r#"{"format": "souls-entry/1", "kind": "eden:wildflowers", "owner": "place", "ground": {"cover": "ground", "palettes": []}}"#;
+    let with = load_with(FACTS, &[("bad.json".into(), bad.into())]).expect("loads");
+    assert!(covers(&with.kind_lines.join("\n")).is_empty());
+    assert!(!with.kind_lines.iter().any(|l| l.contains("25: ")));
 }

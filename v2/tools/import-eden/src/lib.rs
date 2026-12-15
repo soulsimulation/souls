@@ -901,7 +901,8 @@ pub fn load(text: &str) -> R<Import> {
 /// same numbers. A slot that admits a body is not the kinds table's (a seat is admitted by its form).
 /// Each entry's section 25 (#8371: what its kind is as ground cover) by the entry's kind, as a kind line writes it
 /// (`replica::kinds::entry`), for the import's line of that kind: the line's hash is unchanged (it sits beside the
-/// kind), and `parse_kinds` checks it as the world reads it. An entry that does not read, or says nothing, gives none.
+/// kind). An entry that does not read, says nothing, or says it in a form the world refuses (`check_cover`, as the entry
+/// check refuses it) gives none.
 fn ground_covers(entries: &[(String, String)]) -> BTreeMap<String, String> {
     use replica::rules::json::Value as J;
     let mut out = BTreeMap::new();
@@ -915,11 +916,18 @@ fn ground_covers(entries: &[(String, String)]) -> BTreeMap<String, String> {
         let only = J::Obj(vec![
             ("format".into(), J::Str("souls-entry/1".into())),
             ("kind".into(), J::Str(kind.into())),
+            (
+                "owner".into(),
+                e.get("owner").cloned().unwrap_or(J::Str("thing".into())),
+            ),
             ("ground".into(), ground.clone()),
         ]);
         let Ok(line) = replica::kinds::entry::entry_to_kind(&only.to_json()) else {
             continue;
         };
+        if !matches!(replica::world_model::check_cover(&line), Ok(Some(_))) {
+            continue;
+        }
         let at = format!("{}: ", replica::world_model::SECTION_GROUND);
         if let Some(i) = line.find(&at) {
             let section = line[i..line.len() - 1].to_owned();
