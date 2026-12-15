@@ -2230,12 +2230,33 @@ impl Engine {
             let Some(m) = self.activities.members(a).and_then(|ms| ms.last()).cloned() else {
                 continue;
             };
+            let holds = holds_on(tree, a);
             if self.follower_join(tree, m.body, m.soul) != Some((a, m.intent))
                 || self.kept.contains_key(&a)
-                || holds_on(tree, a)
+                || holds
+                    .as_ref()
                     .is_some_and(|h| !matches!(h.phase.as_str(), grips::HELD | grips::RELEASED))
             {
                 continue;
+            }
+            if let Some(h) = holds.filter(|h| h.phase == grips::HELD)
+                && let Some(load) = tree.handle(h.load).and_then(|n| tree.node(n))
+                && load.slot().is_some()
+                && load.parent() == self.build_parent(tree, parent)
+            {
+                // A seated part may still need its holder. Leave the hold and
+                // its physical footprint alone, even if departure below fails.
+                for hand in h.holds {
+                    if let Some(worker) = self
+                        .activities
+                        .members(a)
+                        .and_then(|ms| ms.iter().find(|w| w.body == hand.body))
+                        && self.follower_join(tree, worker.body, worker.soul)
+                            == Some((a, worker.intent))
+                    {
+                        b.release_vacated_pickup(parent, worker.body, worker.intent);
+                    }
+                }
             }
             let mut tr = tree.frozen();
             let from = self.activities.stream.len();

@@ -5,6 +5,7 @@ use replica::effects::{Body, Cause, Change, Effect, Part, read_id};
 use replica::rules::json::Value as J;
 use replica::world_model::plain;
 use sim::activity::carry::{F_GOAL, F_LOAD, Load, grips};
+use skills::wear::{BODY, Catalogue};
 use std::collections::BTreeSet;
 use worldd::assembly::in_slot;
 
@@ -17,6 +18,49 @@ fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
         13,
         24,
     );
+}
+
+/// The first lifter keeps the seated frame steady while two other workers
+/// take their next assignment close to the lifter's old pickup.
+#[test]
+fn a_retained_holder_does_not_keep_its_old_pickup() {
+    run_build(
+        "held-pickup",
+        "construction/deck_single",
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        13,
+        24,
+        true,
+    );
+}
+
+fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
+    let text = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[
+          {{"preset":"medium","hash":"{}","size":"medium","height":2000,"hover":0}},
+          {{"preset":"large","hash":"{}","size":"large","height":2500,"hover":0}},
+          {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}}
+        ]}}"#,
+        "61".repeat(32),
+        "62".repeat(32),
+        "63".repeat(32)
+    );
+    let catalogue = Catalogue::read(&text).unwrap();
+    std::fs::write(w.dir.join("bodies.json"), text).unwrap();
+    let path = w.dir.join("world.json");
+    let mut world = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut rows = world.get("souls").unwrap().arr().unwrap().to_vec();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[4].arr().unwrap().len(), 3);
+    for (i, (row, preset)) in rows[..4].iter_mut().zip(roster).enumerate() {
+        let J::Arr(row) = row else { panic!("Soul row") };
+        assert_eq!(row.len(), 3);
+        assert_eq!(num(&row[0]) as u64, w.souls[i].counter());
+        row.push(J::s(preset));
+    }
+    super::member_steps::set(&mut world, "souls", J::Arr(rows));
+    std::fs::write(path, world.to_json()).unwrap();
+    catalogue
 }
 
 fn pinned(file: &Path, expected: &str) -> J {
@@ -148,6 +192,10 @@ pub(super) fn proposal(
 }
 
 pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) {
+    run_build(tag, file, hash, n, joints, false);
+}
+
+fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff: bool) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -185,6 +233,8 @@ pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) 
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
+    let roster = ["floater", "medium", "large", "medium"];
+    let presets = handoff.then(|| install_presets(&w, roster));
     let content = seeded_entries(&w);
     let activity = worldd::activity_kinds::activity_kinds(&content)
         .unwrap()
@@ -339,6 +389,18 @@ pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) 
         ms.iter().map(|m| m.intent).collect::<BTreeSet<_>>().len(),
         4
     );
+    if let Some(catalogue) = presets {
+        for ((m, h), preset) in ms.iter().zip(&hands).zip(roster) {
+            assert_eq!(m.soul, h.soul);
+            let n = t.node(t.handle(m.body).unwrap()).unwrap();
+            let actual = n.fields().get(&BODY);
+            let expected = catalogue.find(preset).unwrap();
+            assert_eq!(actual, Some(&Value::Bytes(expected.hash.to_vec())));
+            assert_eq!(catalogue.build_of(actual).unwrap(), expected.build);
+            assert_eq!(n.place().unwrap().support, expected.build.support(w.ground));
+        }
+        return check_handoff(&w, &mut log, &base, cursor, &mut copy, (parent, site), &ms);
+    }
     let mut proposals = BTreeMap::new();
     let mut leads = BTreeMap::new();
     let mut feet = vec![foreman];
@@ -688,4 +750,113 @@ pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) 
         t.state_hashes_whole().unwrap(),
         replay.tree().state_hashes_whole().unwrap()
     );
+}
+
+fn check_handoff(
+    w: &Seeded,
+    log: &mut std::fs::File,
+    base: &[u8],
+    mut cursor: sim::log::At,
+    copy: &mut replica::apply::Replica,
+    (parent, site): (Id, Id),
+    members: &[replica::activity::Member],
+) {
+    let mut holder = None;
+    let mut poses = BTreeMap::new();
+    let mut first = None;
+    let start = world_tick(w);
+    loop {
+        let mut tail = Vec::new();
+        log.read_to_end(&mut tail).unwrap();
+        let chunk = sim::log::recover_from(base, &tail, cursor)
+            .unwrap()
+            .unwrap();
+        assert!(chunk.torn.is_none());
+        cursor = sim::log::At {
+            record: chunk.first + chunk.records.len() as u64,
+            offset: chunk.end as u64,
+            crc: chunk.last_crc,
+        };
+        for bytes in chunk.records {
+            if sim::recorder::is_input(&bytes) {
+                continue;
+            }
+            let part = Part::read(&bytes).unwrap();
+            if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    poses.insert(id, pose.position);
+                }
+            }
+            if part.effects.is_empty() {
+                continue;
+            }
+            copy.apply(&part).unwrap();
+            let t = copy.tree();
+            let node = |id| t.node(t.handle(id).unwrap()).unwrap();
+            assert!(in_slot(t, site, 2).is_none());
+            for e in &part.effects {
+                let env = e.envelope;
+                assert!(!matches!(env.actor, Actor::Creator(_)));
+                for v in e.events.iter().flatten() {
+                    let f = &v.fields;
+                    if v.name.as_str() == "souls:member-waiting"
+                        && let Some(Value::Bytes(reason)) = f.get(&2)
+                    {
+                        assert!(reason.is_empty(), "{}", String::from_utf8_lossy(reason));
+                    }
+                    if v.name.as_str() != "souls:activity-started" || env.node == parent {
+                        continue;
+                    }
+                    let fields = node(env.node).fields();
+                    assert_eq!(
+                        fields[&worldd::engine::steps::F_MEMBER_ACTIVITY],
+                        parent.to_value()
+                    );
+                    let Value::Array(load) = &fields[&F_LOAD] else {
+                        panic!()
+                    };
+                    let stock = read_id(&load[0]).unwrap();
+                    let crew = replica::activity::Node::from_fields(fields).unwrap();
+                    let who = |m: &replica::activity::Member| (m.soul, m.body, m.intent);
+                    let Some(seated) = in_slot(t, site, 1) else {
+                        assert_eq!(
+                            fields[&F_GOAL],
+                            Value::Array(vec![site.to_value(), Value::Uint(1)])
+                        );
+                        assert_eq!(*first.get_or_insert(stock), stock);
+                        holder = Some(env.node);
+                        continue;
+                    };
+                    assert_eq!(first, Some(seated));
+                    assert_ne!(stock, seated);
+                    assert_eq!(
+                        fields[&F_GOAL],
+                        Value::Array(vec![site.to_value(), Value::Uint(2)])
+                    );
+                    let h = worldd::engine::holds_on(t, holder.unwrap()).unwrap();
+                    assert_eq!((h.load, h.phase.as_str()), (seated, grips::HELD));
+                    assert_eq!(h.holds.len(), 1);
+                    assert_eq!(h.holds[0].body, members[0].body);
+                    assert!(
+                        crew.members
+                            .iter()
+                            .map(who)
+                            .eq(members[1..3].iter().map(who))
+                    );
+                    let joined =
+                        replica::activity::Node::from_fields(node(parent).fields()).unwrap();
+                    assert!(joined.members.iter().map(who).eq(members.iter().map(who)));
+                    let pickup = v3(67_000_000, 0, -26_081_000);
+                    assert!(flat(poses[&members[2].body], pickup) <= worldd::bodies::ON_PLACE);
+                    assert!(flat(poses[&members[0].body], pickup) > 3 * M);
+                    return;
+                }
+            }
+        }
+        assert!(
+            world_since(w, start) < Duration::from_secs(60),
+            "second pickup stalled"
+        );
+        pass(w, Duration::from_millis(250));
+    }
 }
