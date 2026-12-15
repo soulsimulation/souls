@@ -33,7 +33,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{plain, show};
 use sim::activity::carry::Carry;
-use sim::activity::carry::grips::{self, Hold, Holds};
+use sim::activity::carry::grips::{self, HAND_HALF, Hold, Holds};
 #[cfg(test)]
 use sim::activity::carry::raise::Spec;
 use sim::activity::carry::raise::{PACE, Raise};
@@ -46,6 +46,22 @@ use super::{
     stands, way_is_ground,
 };
 use crate::assembly::{Carrier, Ready, Step, out_of_reach};
+
+/// Check both sides before asking either worker to walk or taking the part.
+pub(super) fn check_sides(crew: &[(Id, replica::kinds::sizes::Size)]) -> R<()> {
+    for &(body, size) in crew {
+        if Raise::side_for(size) > sim::activity::carry::GRIP_REACH {
+            return Err(refusal(
+                "part.grip-out-of-reach",
+                format!(
+                    "{} cannot reach from beside the post. Next, have another worker take this place.",
+                    show(body)
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// The grips' phase while a part is raised, and while it is lowered.
 pub const RAISE: &str = "souls:raise";
@@ -69,8 +85,6 @@ const INTO_NEAR: i64 = 150_000;
 const INTO_COS: i128 = 966;
 /// µm in a metre.
 const M: i64 = 1_000_000;
-/// Half the distance between a carrier's two hands along the part, µm.
-const HAND_HALF: i64 = 100_000;
 
 /// A hand contact pair along a part being raised, either side of `p`, clamped to its ends; all distances in µm.
 pub fn contact_pair(p: Vec3, height: i64) -> [Vec3; 2] {
@@ -198,6 +212,33 @@ fn settled_contacts(from: &Holds, half: Vec3, elapsed: Micros) -> Holds {
         }
     }
     next
+}
+
+/// Check the whole approach before installing either track. A carrier with
+/// no ground to step onto must reach the moving grips from where it stands.
+/// The slot can also turn, even when its foot does not move.
+fn slide_reaches<const N: usize>(
+    carriers: &[Carrier; N],
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    steps: &[bool; N],
+) -> R<bool> {
+    let ticks = crate::assembly::SET_IN_LEAST / sim::activity::carry::HOIST_TICK;
+    for k in 0..=ticks {
+        let pose = sim::activity::carry::between(from, to, (0, ticks), k)?;
+        for (&carrier, &walk) in carriers.iter().zip(steps) {
+            // In the walker's frame the horizontal translation cancels.
+            let at = if walk {
+                Vec3::new(from.0.x, pose.0.y, from.0.z)
+            } else {
+                pose.0
+            };
+            if out_of_reach(&[carrier], (at, pose.1)).is_err() {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// A part on its way up or down.
@@ -481,8 +522,11 @@ impl Engine {
         };
         // Each reaches its hold from where it stands, or is named.
         out_of_reach(&ra.carriers(lf, ff)?, ra.geo.node(ra.r)?)?;
+        check_sides(&[lifter, footer].map(|b| (b, super::body_class(c, b))))?;
         // The lifter's walk beside the part, over ground its body stands on, all the way.
-        let end = ra.geo.lifter_at(ra.goal());
+        let end = ra
+            .geo
+            .lifter_for(ra.goal(), super::body_class(c, ra.lifter));
         if c.carried(lifter) || !way_is_ground(c, town, ground, lifter, lf, end) {
             return Err(refusal(
                 "raise.way-blocked",
@@ -850,6 +894,7 @@ impl Engine {
         if a.params.contains_key(&1) && param_id(&a.params, 1, "raise-needs-a-part")? != ra.part {
             return Err(refusal("part.held", show(activity)));
         }
+        check_sides(&[ra.lifter, ra.footer].map(|b| (b, super::body_class(c, b))))?;
         // Where the part stands now: slid into its slot's place, or at its foot.
         let node = match (ra.into, ra.slide) {
             (Some(_), Some((_, to, _, _))) => to,
@@ -1307,7 +1352,9 @@ impl Engine {
             ra.still = 0;
             self.turned_back(tree, activity, ra, "souls:carrier-out-of-reach", now);
         }
-        let end = ra.geo.lifter_at(ra.goal());
+        let end = ra
+            .geo
+            .lifter_for(ra.goal(), super::body_class(c, ra.lifter));
         // The world walks the lifter beside the part, from where it is, over ground it stands on.
         if !ra.walking
             && let Some(l) = lf
@@ -1330,7 +1377,7 @@ impl Engine {
             }
             // And the footer the step to its own place beside the base, so that both stand clear of the ground the
             // part takes when it stands; one with no ground straight there stays where it is.
-            let place = ra.geo.footer_at();
+            let place = ra.geo.footer_for(super::body_class(c, ra.footer));
             if let Some(f) = ff
                 && apart(f, place) > 0
                 && way_is_ground(c, town, ra.ground, ra.footer, f, place)
@@ -1446,7 +1493,7 @@ impl Engine {
         // Standing, raised into a slot: it slides there first, a sample a tick, at a set-in's pace (#5067).
         if let Some((bay, k, slot)) = ra.into {
             let starts = ra.slide.is_none();
-            let (from, to, t0, t1) = *ra.slide.get_or_insert_with(|| {
+            let (from, to, t0, t1) = ra.slide.unwrap_or_else(|| {
                 let d = |a: i64, b: i64| i128::from(a - b).pow(2);
                 let far = (d(p.x, slot.0.x) + d(p.y, slot.0.y) + d(p.z, slot.0.z)).isqrt();
                 let span = crate::assembly::set_in_time(i64::try_from(far).unwrap_or(i64::MAX));
@@ -1460,39 +1507,78 @@ impl Engine {
                 let speed = i64::try_from(far * 1_000_000 / i128::from((t1 - t0).max(1)))
                     .unwrap_or(PACE)
                     .max(1);
-                for (b, at) in [(ra.lifter, lf), (ra.footer, ff)] {
-                    let Some(at) = at else { continue };
-                    let goal = Vec3::new(at.x + dx, at.y, at.z + dz);
-                    if far > 0 && way_is_ground(c, town, ra.ground, b, at, goal) {
+                let (Some(l), Some(f)) = (lf, ff) else {
+                    ra.up = false;
+                    ra.walking = false;
+                    self.turned_back(tree, activity, ra, "souls:carrier-out-of-reach", now);
+                    return Ok(false);
+                };
+                let carriers = ra.carriers(l, f)?;
+                let goal = |at: Vec3| Vec3::new(at.x + dx, at.y, at.z + dz);
+                let steps = carriers.map(|h| {
+                    far > 0 && way_is_ground(c, town, ra.ground, h.body, h.feet, goal(h.feet))
+                });
+                if !slide_reaches(&carriers, from, to, &steps)?
+                    || carriers
+                        .iter()
+                        .any(|h| c.carrying(h.body).is_some() || c.gliding_to(h.body).is_some())
+                {
+                    ra.up = false;
+                    ra.walking = false;
+                    self.turned_back(tree, activity, ra, "souls:carrier-out-of-reach", now);
+                    return Ok(false);
+                }
+                let mut tracks = Vec::new();
+                for (h, walk) in carriers.into_iter().zip(steps) {
+                    if walk {
                         let track = Track {
                             link: None,
-                            line: vec![super::root_at(c, b, goal)?],
+                            line: vec![super::root_at(c, h.body, goal(h.feet))?],
                             speed,
                             to: ra.ground,
                             arrive: None,
                             hold: false,
                         };
-                        if let Err(e) = c.carry_on(b, track) {
-                            eprintln!("worldd: {} did not step with its part: {e}", show(b));
-                        }
+                        tracks.push((h.body, track));
                     }
                 }
-            }
-            if now < t1 {
-                let (sp, sq) = sim::activity::carry::between(from, to, (t0, t1), now)?;
-                if let Some(carry) = ra.carry.as_mut() {
-                    carry.turn_to(tree, now, sp, sq)?;
-                    self.activities
-                        .stream
-                        .extend(carry.log.parts.drain(..).flatten());
+                for (body, track) in tracks {
+                    c.carry_on(body, track)?;
                 }
+                ra.slide = Some((from, to, t0, t1));
+            }
+            // A slot can turn as well as translate. A carrier may also have
+            // been unable to step with it. Judge both contacts at the real feet
+            // before writing any sample, including the seating itself.
+            let pose = if now < t1 {
+                sim::activity::carry::between(from, to, (t0, t1), now)?
+            } else {
+                to
+            };
+            let reached = match (lf, ff) {
+                (Some(l), Some(f)) => out_of_reach(&ra.carriers(l, f)?, pose).is_ok(),
+                _ => false,
+            };
+            if !reached {
+                let last = ra
+                    .carry
+                    .as_ref()
+                    .and_then(|c| c.track.last())
+                    .map_or(t0, |t| t.0.max(t0));
+                ra.up = false;
+                ra.walking = false;
+                unslide(ra, last);
+                self.turned_back(tree, activity, ra, "souls:carrier-out-of-reach", now);
                 return Ok(false);
             }
             if let Some(carry) = ra.carry.as_mut() {
-                carry.turn_to(tree, now, to.0, to.1)?;
+                carry.turn_to(tree, now, pose.0, pose.1)?;
                 self.activities
                     .stream
                     .extend(carry.log.parts.drain(..).flatten());
+            }
+            if now < t1 {
+                return Ok(false);
             }
             let asm = self
                 .asm
@@ -1775,6 +1861,128 @@ pub(super) mod contact_tests {
         assert_eq!(held.phase, grips::HELD);
         assert_eq!(held.until, None);
         assert_eq!(held.holds, last.holds, "held where its contacts last were");
+    }
+
+    #[test]
+    fn neither_worker_is_sent_beyond_reach_to_clear_the_post() {
+        use replica::kinds::sizes::Size::{Giant, Large};
+        let pair = [(id(1), Large), (id(2), Large)];
+        check_sides(&pair).unwrap();
+        for i in [0, 1] {
+            let mut crew = pair;
+            crew[i].1 = Giant;
+            let r = check_sides(&crew).unwrap_err();
+            assert_eq!(r.name, "part.grip-out-of-reach");
+            assert!(r.detail.starts_with(&show(pair[i].0)));
+            assert!(r.detail.contains("another worker"));
+        }
+    }
+
+    #[test]
+    fn both_ends_of_a_raise_keep_their_body_clear_and_both_hands_in_reach() {
+        use replica::kinds::sizes::Size::{Large, Medium, Standard};
+        for height in [2_438_000, 3_658_000] {
+            let spec = Spec {
+                height,
+                half_width: 609_500,
+                half_thick: 38_000,
+                crew: 2,
+                symmetric: true,
+            };
+            let lie = Quat::new(759_250_125, 759_250_125, 0, 0).unwrap();
+            for side in [1, -1] {
+                let geo = Raise::up(
+                    spec,
+                    Vec3::new(0, spec.half_thick, 0),
+                    lie,
+                    Vec3::new(side * M, 0, height),
+                )
+                .unwrap();
+                for (lifter, footer) in [
+                    (Standard, Standard),
+                    (Medium, Medium),
+                    (Large, Medium),
+                    (Medium, Large),
+                ] {
+                    for (mut r, end) in [(height, 0), (0, height)] {
+                        let mut walk = r;
+                        for _ in 0..400 {
+                            let feet = [geo.lifter_for(walk, lifter), geo.footer_for(footer)];
+                            let want = if (end - walk).abs() <= NEAR {
+                                end
+                            } else {
+                                walk
+                            };
+                            let next = spec.toward(r, want);
+                            for sample in [r, next] {
+                                let grips = geo.holds(sample).unwrap();
+                                for (j, size) in [lifter, footer].into_iter().enumerate() {
+                                    let distance = feet[j].x.abs() - spec.half_width;
+                                    assert!(
+                                        distance
+                                            > (size.radius_mm() + sim::ground::CUT_ROOM + 1) * 1000
+                                    );
+                                    assert_eq!(
+                                        feet[j].x.signum(),
+                                        if j == 0 { side } else { -side }
+                                    );
+                                    let carrier = Carrier {
+                                        body: id(j as u64 + 2),
+                                        feet: feet[j],
+                                        reach: 1_950_000,
+                                        grip: grips[j],
+                                        hands: Some(contact_pair(grips[j], height)),
+                                    };
+                                    out_of_reach(&[carrier], geo.node(sample).unwrap()).unwrap();
+                                }
+                            }
+                            if next == end {
+                                r = next;
+                                break;
+                            }
+                            r = next;
+                            let step = PACE * sim::activity::carry::HOIST_TICK / M;
+                            walk += (end - walk).clamp(-step, step);
+                        }
+                        assert_eq!(r, end);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_slot_turn_can_put_the_footer_out_of_reach_even_without_translation() {
+        let grip = Vec3::new(-609_500, 400_000, 0);
+        let foot = |x| Carrier {
+            body: id(3),
+            feet: Vec3::new(x, 0, 250_000),
+            grip,
+            reach: 1_950_000,
+            hands: Some(contact_pair(grip, 3_658_000)),
+        };
+        let origin = (Vec3::ZERO, Quat::IDENTITY);
+        let reaches = |x, angle| {
+            slide_reaches(
+                &[foot(x)],
+                origin,
+                (Vec3::ZERO, Quat::from_yaw_mdeg(angle).unwrap()),
+                &[false],
+            )
+            .unwrap()
+        };
+        let shifted = (Vec3::new(150_000, 0, 0), Quat::IDENTITY);
+        assert!(slide_reaches(&[foot(-1_189_500)], origin, shifted, &[true]).unwrap());
+        assert!(!slide_reaches(&[foot(-1_189_500)], origin, shifted, &[false]).unwrap());
+        assert!(reaches(-1_249_500, 0));
+        for side in [-1, 1] {
+            assert!(reaches(-1_189_500, side * 5000));
+        }
+        // The old wider stance fails already at five degrees. Even a closer
+        // stance must refuse the larger turn before anyone takes a step.
+        for (x, angle) in [(-1_249_500, 5000), (-1_189_500, 14_000)] {
+            assert_ne!(reaches(x, angle), reaches(x, -angle));
+        }
     }
 
     #[test]

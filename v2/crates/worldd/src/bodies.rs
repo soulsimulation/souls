@@ -3510,7 +3510,6 @@ impl Bodies {
     /// lost (that is [`Bodies::start`]'s, with its answers). Its place is one of `activity`'s: the spot tables keep no
     /// room between two places of one activity, as its def spaced them (#5605: holding hands, 0.5 m apart).
     fn walk_own(&mut self, body: Id, node: Id, to: Vec3, id: Id, activity: Id) -> R<()> {
-        self.runner.places_of([(id, activity)]);
         let goal = self.goal(body, node, Some(Vec3::new(to.x, 0, to.z)));
         self.replace(body);
         let mut walk = Box::new(Route::sent(WALK, self.runner.tick));
@@ -3518,6 +3517,8 @@ impl Bodies {
         walk.spot_within = skills::route::ON_SPOT;
         let r = goal.and_then(|g| self.runner.send(body, walk, g, id));
         if r.is_ok() {
+            // A failed walk must not relabel an earlier grant under the same join.
+            self.runner.places_of([(id, activity)]);
             self.live.insert(body, (id, Live::Walk));
         }
         r
@@ -3527,6 +3528,24 @@ impl Bodies {
     /// it stands at the next [`Bodies::take_places`].
     pub fn place_walks(&self) -> BTreeSet<(Id, Id)> {
         self.place_moves.keys().copied().collect()
+    }
+
+    /// A follower is about to move under its join with a lifted part. Only its
+    /// finished walk to the parent pickup can go, never a child or a new order.
+    pub(crate) fn release_pickup(&mut self, parent: Id, body: Id, join: Id) {
+        if self.moving(body).is_none()
+            && !self.asking(body)
+            && !self.runner.running(body)
+            && self.runner.thing_of(body) == Some(parent)
+            && self
+                .runner
+                .asks
+                .get(&body)
+                .is_some_and(|(_, by)| *by == join)
+            && self.runner.granted.contains_key(&body)
+        {
+            self.runner.end_order(body);
+        }
     }
 
     /// End a withdrawn place walk only while it still owns the body. Another order may have replaced it.
@@ -4534,6 +4553,61 @@ mod taken_tests {
             bodies.add_body(humanoid(), m).expect("added");
         }
         (bodies, ground)
+    }
+
+    #[test]
+    fn only_the_followers_finished_pickup_on_this_join_and_parent_is_released() {
+        let (parent, follower, other) = (id(100), id(4), id(6));
+        let join = id(204);
+        let goal = Vec3::new(0, 0, 30 * M);
+        let second = Vec3::new(3 * M, 0, 30 * M);
+        let (mut b, ground) = world(&[
+            (follower, Vec3::new(-M, 0, 30 * M)),
+            (other, Vec3::new(2 * M, 0, 30 * M)),
+        ]);
+        let joins = BTreeMap::from([((parent, follower), join), ((parent, other), id(206))]);
+        let todo = [
+            (parent, follower, id(104), ground, goal, Quat::IDENTITY),
+            (parent, other, id(106), ground, second, Quat::IDENTITY),
+        ];
+        let mut running = false;
+        for _ in 0..100 {
+            let (taken, _) = b.take_places_by(&todo, &joins);
+            assert!(taken.off.is_empty());
+            if taken.placed.len() == 2 {
+                break;
+            }
+            if b.moving(follower) == Some(join) && b.runner.granted.contains_key(&follower) {
+                b.release_pickup(parent, follower, join);
+                assert_eq!(b.runner.asks[&follower].1, join);
+                assert!(b.runner.running(follower));
+                running = true;
+            }
+            b.step(b.runner.now + b.runner.tick);
+        }
+        assert!(running);
+        assert!(!b.runner.running(follower));
+        let child = id(101);
+        let front_join = joins[&(parent, other)];
+        let route = |to| [(child, other, id(106), ground, to, Quat::IDENTITY)];
+        let lead = BTreeMap::from([((child, other), front_join)]);
+        let outside = Vec3::new(100_000 * M, 0, 0);
+        let (_, failed) = b.take_places_by(&route(outside), &lead);
+        assert!(failed.is_empty());
+        assert_eq!(b.runner.thing_of(other), Some(parent));
+        assert_eq!(b.runner.thing_of(follower), Some(parent));
+        assert_eq!(b.runner.granted[&other], second);
+        b.release_pickup(child, follower, join);
+        b.release_pickup(parent, follower, id(205));
+        assert_eq!(b.runner.granted[&follower], goal);
+        let (_, started) = b.take_places_by(&route(Vec3::new(4 * M, 0, 30 * M)), &lead);
+        assert_eq!(started, [(child, other)]);
+        assert_eq!(b.runner.thing_of(other), Some(child));
+        b.release_pickup(parent, follower, join);
+        assert!(!b.runner.asks.contains_key(&follower));
+        assert!(!b.runner.granted.contains_key(&follower));
+        assert_eq!(b.runner.asks[&other].1, front_join);
+        assert!(b.runner.running(other));
     }
 
     /// #8308: an earlier member took the target, so another was granted a ring.
