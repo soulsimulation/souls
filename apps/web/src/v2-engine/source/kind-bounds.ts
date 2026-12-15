@@ -20,3 +20,6 @@ export const KIND_SLOTS: Record<string, BodySlot[]> = {};
 // name, for the kinds more than one may join: Explore lists a place holding one that many join as a gathering
 // (named-locations.ts). The build fills it, as it does the sizes.
 export const KIND_JOINS: Record<string, number> = {};
+// #8371: what each content kind says it is as ground cover (its entry's `ground`: `{cover, palettes}`), by kind name, for
+// the page's ground cover (ground-cover-recipe.ts), as the world publishes it with the kind. The build fills it.
+export const KIND_COVER: Record<string, { cover: 'plants' | 'ground'; palettes?: string[] }> = {};

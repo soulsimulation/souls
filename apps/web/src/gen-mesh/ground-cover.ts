@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import type { WorldModel } from '@souls/world-compiler';
 import { blockCellsOf, BLOCK_CELL } from './ecology.mesh.ts';
 import { browserQuality } from '../quality-tier.ts';
-import { COVER_CELL, KINDS, REC, cellKind, cellSites, coverIndex, coverPalette, prefix, type CellSites, type CoverIndex } from './ground-cover-recipe.ts';
+import { COVER_CELL, KINDS, REC, cellKind, cellSites, areaKind, coverIndex, coverOf, coverOutline, coverPalette, prefix, type CellSites, type CoverIndex } from './ground-cover-recipe.ts';
 
 /** Per kind: full density within d0 (m), thinning as (d0/d)^exp, gone by dmax; survivors grow by up to maxScale. */
 const LOD: Record<(typeof KINDS)[number], { d0: number; dmax: number; exp: number; maxScale: number; cap: number }> = {
@@ -204,7 +204,12 @@ export class GroundCover {
   }
   private sigKey: object | null = null; private sigSize = -1;
   private hasCoverAreas(model: WorldModel) {
-    for (const e of model.entities.values()) { if (!e.shape || !('area' in e.shape)) continue; const d = model.resolvedDef(e.def); if (d && (d.tags ?? []).includes('meadow')) return true; }
+    for (const e of model.entities.values()) {
+      if (!coverOutline(e)) continue;
+      // #8371: a meadow by its kind's own fact, else by its library def's tags
+      const d = model.resolvedDef(e.def), fact = coverOf(e);
+      if (d && (fact ? areaKind(e, d, fact) === 'meadow' : (d.tags ?? []).includes('meadow'))) return true;
+    }
     return false;
   }
 
@@ -300,7 +305,9 @@ function signatureOf(model: WorldModel): string {
   for (const e of model.entities.values()) {
     if (e.in.parent !== 'world') continue;
     const d = model.resolvedDef(e.def); if (!d || d.components.body) continue;
-    if (e.shape) { mix(e.id); mix(JSON.stringify(e.shape)); mix(JSON.stringify(e.params ?? null)); continue; }
+    const fact = coverOf(e);
+    if (fact) mix(JSON.stringify(fact));
+    if (e.shape || fact) { mix(e.id); mix(JSON.stringify(e.shape ?? null)); mix(JSON.stringify(e.params ?? null)); mix(JSON.stringify([e.p ?? null, e.r ?? null])); continue; }
     if (d.layer !== 'solid' && d.layer !== 'surface') continue;
     mix(e.id); mix(e.def); mix(JSON.stringify([e.p ?? null, e.r ?? null, e.s ?? null, e.in.parent]));
   }

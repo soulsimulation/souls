@@ -24,6 +24,8 @@ import { kindDef } from '../creator-kinds.ts';
 import type { PlanPlaces } from '../plan-entry.ts';
 import type { NodeRec } from './source.ts';
 import { offerScene } from './scene-offer.ts';
+import { KIND_COVER } from './kind-bounds.ts';
+import type { CoverFact, CoverThing } from '../../gen-mesh/ground-cover-recipe.ts';
 
 type Lib = { get(key: string): StoredDef | undefined; all(): readonly StoredDef[] };
 /** The snapshot the entity layer draws (WorldEntityLayer's EntitySnapshot), and the terrain's heights by tile. */
@@ -151,7 +153,7 @@ export function tileHeights(ground: NodeRec | undefined): Map<string, Float32Arr
 }
 
 /** The snapshot of the world the stream's nodes hold. */
-export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary()): StreamSnapshot {
+export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER): StreamSnapshot {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const ground = nodes.find((n) => plainKind(n.kind).endsWith(':ground') && n.tiles);
   const heights = tileHeights(ground);
@@ -181,6 +183,9 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     // a world's own def is kept as stored (import-eden's ground.defs): the defs it extends come with it, for resolvedDef
     for (let d: StoredDef | undefined = def, i = 0; d?.extends && i < 9; i++) { d = own.get(d.extends) ?? lib.get(d.extends); if (d) defs.set(d.ref, d); }
     const e: Entity = { id: o, def: def.ref, in: { parent: 'world' }, by: 'v2', born: 0, v: 1 };
+    // #8371: what its kind says it is as ground cover, as the world publishes it with the kind (ground-cover-recipe.ts)
+    const fact = covers[plainKind(n.kind)];
+    if (fact) (e as CoverThing).cover = fact;
     const shape = shapeOf(def, n);
     if (shape) e.shape = shape;
     else {

@@ -74,10 +74,10 @@ export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCel
   const areas = new Map<string, Area[]>();
   const put = (a: Area) => { for (let gz = Math.floor(a.bb[1] / AREA_CELL); gz <= Math.floor(a.bb[3] / AREA_CELL); gz++) for (let gx = Math.floor(a.bb[0] / AREA_CELL); gx <= Math.floor(a.bb[2] / AREA_CELL); gx++) { const k = `${gx},${gz}`; const l = areas.get(k); if (l) l.push(a); else areas.set(k, [a]); } };
   for (const e of model.entities.values()) {
-    if (!e.shape || !('area' in e.shape)) continue;
+    const poly = coverOutline(e); if (!poly) continue;
     const def = model.resolvedDef(e.def); if (!def) continue;
-    const kind = areaKind(e, def); if (!kind) continue;
-    const poly = e.shape.area as [number, number][]; let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    const kind = areaKind(e, def, coverOf(e)); if (!kind) continue;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const [x, z] of poly) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
     put({ kind, use: String(e.params?.use ?? ''), poly, bb: [x0, z0, x1, z1], edge: num(e.params?.edge, 1), size: (x1 - x0) * (z1 - z0), ...(typeof e.params?.color === 'string' ? { color: e.params.color } : {}) });
   }
@@ -92,18 +92,58 @@ function narrowBlock(cells: BlockCells, C: number, x0: number, z0: number, x1: n
   const list = [...hit];
   return list.length ? (x: number, z: number) => { for (const s of list) if (shapeHits(s, x, z)) return true; return false; } : () => false;
 }
-function areaKind(e: Entity, def: NonNullable<ReturnType<WorldModel['resolvedDef']>>): Area['kind'] | null {
+/** What a kind says it is as ground cover (#8371, its entry's `ground`): plants grown over an outline or ground laid on one,
+ *  and the ground palettes whose ground it lays. The page keeps it on each thing of the kind (`cover`): stream-scene.ts
+ *  for the world's imported things, creator-kinds.ts for the things a creator places. */
+export type CoverFact = { cover: 'plants' | 'ground'; palettes?: string[] };
+export type CoverThing = Entity & { cover?: CoverFact };
+export const coverOf = (e: Entity): CoverFact | undefined => (e as CoverThing).cover;
+/** The outline a thing covers, world frame, metres: an area's, or, for a thing whose kind says it is cover and that is
+ *  placed on an outline (its own frame, creator-kinds.ts), that outline at its pose; else null. */
+export function coverOutline(e: Entity): [number, number][] | null {
+  if (e.shape && 'area' in e.shape) return e.shape.area as [number, number][];
+  const o = e.params?.outline;
+  if (!coverOf(e) || !Array.isArray(o) || o.length < 3) return null;
+  const p = e.p ?? [0, 0], x = p[0], z = p[p.length - 1], yaw = typeof e.r === 'number' ? e.r : Array.isArray(e.r) ? e.r[0] : 0, c = Math.cos(yaw), sn = Math.sin(yaw);
+  const out: [number, number][] = [];
+  for (const q of o) {
+    if (!Array.isArray(q) || !Number.isFinite(q[0]) || !Number.isFinite(q[1])) return null;
+    const [lx, lz] = q as [number, number];
+    out.push([x + lx * c + lz * sn, z - lx * sn + lz * c]);
+  }
+  return out;
+}
+type Def = NonNullable<ReturnType<WorldModel['resolvedDef']>>;
+
+/** What an area is, for what grows in it. The kind's own fact decides whether it is cover, and what: ground laid on an
+ *  outline is a lawn where its material (the lawn maker's) or a palette it lays grows grass, else bare; strewn over the
+ *  floor (a rock field) it leaves the floor's grass. Plants are a meadow where they lay the meadow palette, a wood where
+ *  their look is one. A kind that says nothing (an import from before the fact) is read from its library def's tags, as
+ *  before. Beds, water, shores and zones are the page's own. */
+export function areaKind(e: Entity, def: Def, fact?: CoverFact): Area['kind'] | null {
   const gen = def.make.kind === 'gen' ? def.make.gen : '', tags = def.tags ?? [];
-  if (gen === 'lawn/1') { const mat = String(e.params?.material ?? 'grass'); return mat === 'grass' || mat === 'moss' ? (e.params?.stripes === true ? 'mown' : 'lawn') : 'bare'; }
+  if (fact) return coverKind(e, def, gen, tags, fact);
+  if (gen === 'lawn/1') return lawnKind(e);
   if (gen === 'garden-bed/1' || gen === 'lake/1' || gen === 'shore/1' || tags.includes('garden') && gen.startsWith('scatter')) return 'bare';
   if (tags.includes('meadow') || /meadow|wildflower/.test(def.name)) return 'meadow';
-  if (tags.includes('forest') || tags.includes('orchard')) {
-    // a "woodland" planted only with grass, flowers and stones is ground cover, not a wood
-    const pal = e.params?.palette;
-    if (Array.isArray(pal) && pal.length && !pal.some((k) => !/^(grass|flower|rock|stone|boulder|tuft)/.test(String((k as { kind?: unknown })?.kind ?? '')))) return null;
-    return 'forest';
-  }
+  if (tags.includes('forest') || tags.includes('orchard')) return woodKind(e);
   if (gen === 'zone/1' || def.name === 'core-zone' || tags.includes('zone')) return 'zone';
+  return null;
+}
+/** The lawn maker's area: grass or moss grows (mown when striped), any other material is bare. */
+const lawnKind = (e: Entity): Area['kind'] => { const mat = String(e.params?.material ?? 'grass'); return mat === 'grass' || mat === 'moss' ? (e.params?.stripes === true ? 'mown' : 'lawn') : 'bare'; };
+/** A wood, unless it is planted only with grass, flowers and stones: then it is ground cover, not a wood. */
+const woodKind = (e: Entity): Area['kind'] | null => {
+  const pal = e.params?.palette;
+  if (Array.isArray(pal) && pal.length && !pal.some((k) => !/^(grass|flower|rock|stone|boulder|tuft)/.test(String((k as { kind?: unknown })?.kind ?? '')))) return null;
+  return 'forest';
+};
+function coverKind(e: Entity, def: Def, gen: string, tags: readonly string[], fact: CoverFact): Area['kind'] | null {
+  const palettes = fact.palettes ?? [];
+  // ground strewn over the floor (a rock field's scatter) leaves the floor's own grass growing between
+  if (fact.cover === 'ground') return gen === 'lawn/1' ? lawnKind(e) : gen.startsWith('scatter') ? null : palettes.some((p) => PALETTE[p]) ? 'lawn' : 'bare';
+  if (palettes.includes('meadow') || tags.includes('meadow') || /meadow|wildflower/.test(def.name)) return 'meadow';
+  if (tags.includes('forest') || tags.includes('orchard')) return woodKind(e);
   return null;
 }
 
