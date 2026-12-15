@@ -34,11 +34,11 @@
 //! the tick); the log is opened at the checkpoint's durable place (K4b) and only the records after it are replayed.
 //! Without one it replays the whole log onto the world as built. Either way each record's entries are applied, the
 //! receipts index and the kept answers are rebuilt from it, and new intent ids follow the last one minted. A repeat
-//! after a restart gets the answer it had. An intent that was open at the kill was never answered: each tick's part
-//! lists the acts it took that are still open ([`OPENED`]), and a restart keeps those its log never answered. Sent
-//! again by the gateway, such an act is taken under the id it had (#8311), so what it did under that id (a form's
-//! effect, kept by intent) is not done twice and it gets the answer it would have had. A body the log last had in a
-//! seat is seated in it again, the seat held in the slots table (`crate::bodies`).
+//! after a restart gets the answer it had. An intent that was open at the kill was never answered: a tick's part lists
+//! the acts taken since the last part that are still open ([`OPENED`]), and a restart keeps those its log never
+//! answered. Sent again by the gateway, such an act is taken under the id it had (#8311), so what it did under that id
+//! (a form's effect, kept by intent) is not done twice and it gets the answer it would have had. A body the log last
+//! had in a seat is seated in it again, the seat held in the slots table (`crate::bodies`).
 //!
 //! **Free text** goes to K16's text store first and the log holds its reference only (`{21: id}`, T8 rule 6). Words
 //! come in an intent as T8's `{23: words}` (CBOR text is names only, so words are bytes). Each is kept in K16's store
@@ -378,9 +378,10 @@ pub const STATE: u64 = 6;
 /// The field of a tick's part listing accepted set-downs and explicit placements (#5911, #8290): `[[intent id, actor key, actor,
 /// sequence], ...]`. A terminal row in [`ANSWERED`] retires one; a restart answers those left `act.interrupted`.
 const PENDING_SETDOWNS: u64 = 7;
-/// The field of a tick's part listing the acts taken in the tick and still open at its end (#8311): `[[intent id, actor
-/// key, sequence, expiry], ...]`. A row in [`ANSWERED`] with its key and sequence retires one. An act a restart finds
-/// still open was never answered: sent again, it is taken under the id it had ([`Reopened`]).
+/// The field of a tick's part listing the acts taken since the last part and still open (#8311): `[[intent id, actor
+/// key, sequence, expiry], ...]`. Written only in a part written for its own sake, so it adds no record; anything an act
+/// does is logged in a part, which lists the act first. A row in [`ANSWERED`] with its key and sequence retires one.
+/// An act a restart finds still open was never answered: sent again, it is taken under the id it had ([`Reopened`]).
 const OPENED: u64 = 8;
 
 pub enum Event {
@@ -1999,8 +2000,8 @@ struct Clock {
     pending_setdowns: BTreeMap<Id, SetDownAnswer>,
     new_setdown_answers: Vec<SetDownAnswer>,
     interrupted_setdowns: Vec<SetDownAnswer>,
-    /// #8311: the acts taken and not yet answered, by id ([`Reopened`]); those taken this tick, for its record ([`OPENED`]);
-    /// and those a restart found open, by key and sequence, each taken under its id again when it is sent again.
+    /// #8311: the acts taken and not yet answered, by id ([`Reopened`]); those taken since the last part, for the next
+    /// ([`OPENED`]); and those a restart found open, by key and sequence, each taken under its id again when sent again.
     opened: BTreeMap<Id, Reopened>,
     new_opened: Vec<Id>,
     reopened: BTreeMap<(Vec<u8>, u64), Reopened>,
@@ -9240,17 +9241,17 @@ impl Clock {
             .as_mut()
             .map(Bodies::moved_and_poses)
             .unwrap_or_default();
-        // #8311: the acts taken this tick and still open at its end.
-        let opened: Vec<Value> = std::mem::take(&mut self.new_opened)
-            .iter()
-            .filter_map(|id| self.opened.get(id).map(Reopened::to_value))
-            .collect();
         let record = (!self.rows.is_empty()
             || !self.effects.is_empty()
             || !moved.is_empty()
-            || !self.new_setdown_answers.is_empty()
-            || !opened.is_empty())
+            || !self.new_setdown_answers.is_empty())
         .then(|| {
+            // #8311: the acts taken since the last part and still open. They wait for a part written for its own
+            // sake, so they cost no record: what an act does is logged in a part, which then carries the act first.
+            let opened: Vec<Value> = std::mem::take(&mut self.new_opened)
+                .iter()
+                .filter_map(|id| self.opened.get(id).map(Reopened::to_value))
+                .collect();
             let state = self.state_of(&poses);
             let mut fields = BTreeMap::from([
                 (1, Value::Bytes(self.replica.header().hash().to_bytes())),
