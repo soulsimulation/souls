@@ -353,13 +353,29 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
             if let Some(part) = v.get("part") {
                 let pp = format!("{p}.part");
                 let Some(o) = part.obj() else {
-                    return at(pp, "an object: {\"act\", \"while\", \"on_beat\"}");
+                    return at(
+                        pp,
+                        "an object: {\"act\", \"while\", \"on_beat\", \"on\", \"hands_at\"}",
+                    );
                 };
-                only(o, &["act", "while", "on_beat"], &pp)?;
+                only(o, &["act", "while", "on_beat", "on", "hands_at"], &pp)?;
                 if !name(part.get("act")) {
                     return at(
                         format!("{pp}.act"),
-                        "a form of the body's own kind, by name",
+                        "a form of the body's own kind, or with `on: this` of this kind, by name",
+                    );
+                }
+                // #8301: a part may be a form of this thing (`on: this`), whose argument `hands_at` names is the contact
+                // each of the role's places names (the format's check holds the two to one another).
+                if part.get("on").is_some_and(|o| o.str() != Some("this")) {
+                    return at(format!("{pp}.on"), "\"this\", or left out");
+                }
+                if part.get("hands_at").is_some()
+                    && (part.get("on").is_none() || !name(part.get("hands_at")))
+                {
+                    return at(
+                        format!("{pp}.hands_at"),
+                        "an argument of the form, by name, on a part with `on: this`",
                     );
                 }
                 if part.get("on_beat").is_some_and(|b| *b != Json::Bool(true)) {
