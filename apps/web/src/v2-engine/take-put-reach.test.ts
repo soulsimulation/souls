@@ -37,7 +37,7 @@ function play() {
     const tick = Math.round(us / 50_000), t = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks)!;
     assert.ok(t, `a chunk holds ${(us - T0) / 1e6} s`);
     const e = sampleTake(t, (tick - t.startTick) * 0.05).entities[E]!;
-    return { activity: e.activity, ...e.state };
+    return { activity: e.activity, ...(e.state as Record<string, unknown>) } as Record<string, unknown> & { activity?: string };
   };
 }
 const near = (p: unknown, want: number[], what: string) => {
