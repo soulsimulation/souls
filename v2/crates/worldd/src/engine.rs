@@ -63,6 +63,7 @@ use sim::slots::Slots;
 use sim::timers::DueList;
 
 mod carry_room;
+mod holding_stance;
 mod raise;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
@@ -442,6 +443,14 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 bodies.extend(carry.sides.iter().map(|s| s.0));
                 (*a, bodies)
             })
+            // Each standing holder has a separate, short world track. Use its body as
+            // key so another holder finishing or leaving cannot stop this one.
+            .chain(
+                e.stance_face
+                    .iter()
+                    .filter(|(_, s)| !s.arrived())
+                    .map(|(&body, _)| (body, vec![body])),
+            )
             .collect()
     }
 
@@ -453,6 +462,10 @@ impl sim::controller::Joint for CarryJoint<'_> {
         path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
     ) -> bool {
         let e = &mut *self.e;
+        if let Some(stance) = e.stance_face.get_mut(&key) {
+            let walls = e.fixed.get(&stance.ground).map(|(_, _, fixed, _)| fixed);
+            return stance.admit(self.live, controller, walls, &self.loads, path);
+        }
         e.joint_asked.insert(key);
         // Held at an earlier tick of this step: it stands until the engine's tick stops its carry.
         if e.joint_held.contains_key(&key) {
@@ -633,13 +646,13 @@ pub struct Engine {
     /// Why and when each crew's carry last broke off, its part set down (#5067): a put by a crew that holds nothing
     /// says so, never a bare `part.not-held`.
     set_down_why: BTreeMap<Id, (&'static str, Micros)>,
-    /// Crews holding a standing part whose holders are to go to their stance beside its ends (#5067, E209), and each
-    /// holder on its way there: where it stands then and the point it faces.
+    /// Crews newly holding a standing part (#5067, E209).
     stances: BTreeSet<Id>,
     /// #7757: each raise's crew whose hands go from where the raise ended to where a standing part is held, its
     /// contacts sampled until they are there (`raise::Finishing`): held only then.
     finishing_holds: BTreeMap<Id, raise::Finishing>,
-    stance_face: BTreeMap<Id, (Id, Vec3, Vec3)>,
+    /// Each holder on the way to its stance, watched until arrival or interruption.
+    stance_face: BTreeMap<Id, holding_stance::Stance>,
     /// Acts held while a carry's node is on a lift's or a set-down's track (#5067), by the carry: a set-down or a put
     /// asked during its lift, the last member's leave during its set-down (its node holds the load until it rests).
     /// Each runs again when the track ends ([`Engine::reruns`]), answered then.
@@ -1526,9 +1539,11 @@ fn apart(f: Vec3, k: Vec3) -> i64 {
 /// ends do. A detour round the end must also pass at its bend.
 fn stance_reaches(feet: Vec3, line: &[Vec3], hands: [Vec3; 2]) -> bool {
     std::iter::once(&feet).chain(line).all(|&p| {
-        hands
-            .iter()
-            .all(|&h| apart(p, h) <= sim::activity::carry::GRIP_REACH)
+        hands.iter().all(|h| {
+            let dx = i128::from(p.x) - i128::from(h.x);
+            let dz = i128::from(p.z) - i128::from(h.z);
+            dx * dx + dz * dz <= i128::from(sim::activity::carry::GRIP_REACH).pow(2)
+        })
     })
 }
 
@@ -4615,6 +4630,10 @@ impl Engine {
             let began = c.track.first().map_or(0, |s| s.0);
             on.entry(c.ground).or_default().push((*a, began));
         }
+        // Set-downs can change fixed material even when the walking map stays current.
+        for s in self.stance_face.values() {
+            on.entry(s.ground).or_default();
+        }
         let mut unread = BTreeMap::new();
         for (ground, carries) in on {
             let fresh = self
@@ -4648,9 +4667,12 @@ impl Engine {
         live: &'a Tree,
         versions: &sim::ground::Versions,
     ) -> CarryJoint<'a> {
+        for step in self.stance_face.values_mut() {
+            step.check_ground(versions);
+        }
         self.joint_held.clear();
         self.joint_asked.clear();
-        if !self.carries.is_empty() {
+        if !self.carries.is_empty() || !self.stance_face.is_empty() {
             self.read_fixed(live, versions);
         }
         CarryJoint {
@@ -5614,10 +5636,10 @@ impl Engine {
         if let Some(asm) = self.asm.as_mut() {
             guard_wide_passes(asm, c, town, true, now);
         }
-        // #5067, E209: the holders of a part just held standing walk to their stances beside its ends, in its plane, and
+        // #5067, E209: the holders of a part just held standing walk to their stances beside its ends and
         // face it once there.
         if !self.stances.is_empty() || !self.stance_face.is_empty() {
-            self.stance_walks(live, c, town);
+            self.stance_walks(live, c, town, now);
         }
         // #5067: each part on its way up or down turns as far as its lifter has walked.
         if !self.raising.is_empty() {
@@ -7503,122 +7525,6 @@ impl Engine {
         }
     }
 
-    /// The holders of each crew in `stances` sent to their stances (#5067, [`grips::stance`]): each one on the crew's
-    /// ground walked there at a set-in's pace when the way is ground its body stands on, else left where it is; each
-    /// faces its end once it is there.
-    fn stance_walks(&mut self, live: &Tree, c: &mut Controller, town: &sim::walk::town::Town) {
-        for activity in std::mem::take(&mut self.stances) {
-            let Some(h) = holds_on(live, activity) else {
-                continue;
-            };
-            if self.half_width(live, h.load).is_none() {
-                continue;
-            }
-            for hold in &h.holds {
-                let Ok((ground, feet)) = stands(c, hold.body) else {
-                    continue;
-                };
-                let Some(x) = live
-                    .handle(h.load)
-                    .zip(live.handle(ground))
-                    .and_then(|(p, g)| sim::ground::scene::xform_to(live, p, g).ok())
-                else {
-                    continue;
-                };
-                let Some((at, face)) = grips::stance_for(hold, body_class(c, hold.body)) else {
-                    continue;
-                };
-                // Round its end, not through the part: first along its face out to beyond its end, then into its plane.
-                let local = {
-                    let [w, qx, qy, qz] = x.rot.parts();
-                    let inv = replica::pose::Quat::new(w, -qx, -qy, -qz)
-                        .or_else(|_| replica::pose::Quat::new(-w, qx, qy, qz));
-                    inv.ok().and_then(|q| {
-                        q.rotate(Vec3::new(feet.x - x.pos.x, 0, feet.z - x.pos.z))
-                            .ok()
-                    })
-                };
-                let Some(local) = local else { continue };
-                let (Ok(at), Ok(face), Ok(round)) = (
-                    x.point(at),
-                    x.point(face),
-                    x.point(Vec3::new(at.x, 0, local.z)),
-                ) else {
-                    continue;
-                };
-                let g = |p: Vec3| Vec3::new(p.x, feet.y, p.z);
-                let (to, face, round) = (g(at), g(face), g(round));
-                if apart(feet, to) > 20_000 {
-                    let line = if way_is_ground(c, town, ground, hold.body, feet, to) {
-                        vec![to]
-                    } else if way_is_ground(c, town, ground, hold.body, feet, round)
-                        && way_is_ground(c, town, ground, hold.body, round, to)
-                    {
-                        vec![round, to]
-                    } else {
-                        eprintln!(
-                            "worldd: {} holds from where it stands: no ground to its stance",
-                            show(hold.body)
-                        );
-                        continue;
-                    };
-                    let [Ok(a), Ok(b)] = hold.hands.map(|h| x.point(h)) else {
-                        continue;
-                    };
-                    if !stance_reaches(feet, &line, [a, b]) {
-                        continue;
-                    }
-                    let line = line
-                        .into_iter()
-                        .map(|p| root_at(c, hold.body, p))
-                        .collect::<R<Vec<_>>>();
-                    let Ok(line) = line else {
-                        eprintln!(
-                            "worldd: {} holds from where it stands: invalid stance height",
-                            show(hold.body)
-                        );
-                        continue;
-                    };
-                    let track = sim::controller::Track {
-                        link: None,
-                        line,
-                        speed: crate::assembly::SET_IN_PACE,
-                        to: ground,
-                        arrive: None,
-                        hold: false,
-                    };
-                    if let Err(e) = c.carry_on(hold.body, track) {
-                        eprintln!(
-                            "worldd: {} was not walked to its stance: {e}",
-                            show(hold.body)
-                        );
-                        continue;
-                    }
-                }
-                self.stance_face.insert(hold.body, (activity, to, face));
-            }
-        }
-        let arrived: Vec<Id> = self
-            .stance_face
-            .iter()
-            .filter(|(b, (_, to, _))| stands(c, **b).is_ok_and(|(_, f)| apart(f, *to) <= 30_000))
-            .map(|(b, _)| *b)
-            .collect();
-        for b in arrived {
-            if let (Some((_, _, face)), Ok((_, feet))) = (self.stance_face.remove(&b), stands(c, b))
-                && let Some(f) = sim::controller::facing_toward(feet, face)
-            {
-                let _ = c.face(b, f);
-            }
-        }
-        // One that never gets there is forgotten once it no longer stands, or no longer holds the part (review of #5268).
-        self.stance_face.retain(|b, (a, _, _)| {
-            stands(c, *b).is_ok()
-                && holds_on(live, *a)
-                    .is_some_and(|h| h.phase == grips::HELD && h.holds.iter().any(|x| x.body == *b))
-        });
-    }
-
     /// Half of `part` in its own frame, µm (its entry's bounds): where its ends and faces are.
     fn half_width(&self, tree: &Tree, part: Id) -> Option<Vec3> {
         let n = tree.handle(part).and_then(|h| tree.node(h))?;
@@ -9015,9 +8921,9 @@ impl Engine {
             .map(|(_, id)| id)
     }
 
-    /// Only the hands on actual loads, including a transfer still awaiting commit.
+    /// Include standing holders and loads awaiting transfer.
     fn carriers(&self) -> BTreeSet<Id> {
-        let mut ids = BTreeSet::new();
+        let mut ids: BTreeSet<_> = self.stance_face.keys().copied().collect();
         for (key, carry) in self.carries.iter().chain(&self.carry_landings) {
             if let Some(members) = self.activities.members(*key) {
                 ids.extend(members.iter().take(2).map(|m| m.body));
