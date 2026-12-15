@@ -16,8 +16,8 @@
 //   with the shipping release's section compiled in (tools/changelog/compile.mjs --out), so the page shows it.
 // - Kinds (#3871): each content kind's state fields and looks, as `assets/kinds/<namespace>/<name>.json`, for the things the
 //   page draws from their kind's entry (kind-entries.ts).
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
-import { normalize, resolve } from 'node:path';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Connect, type Plugin } from 'vite';
 import { bodyAssets } from './body-assets.ts';
@@ -63,6 +63,26 @@ function changelogPage(): Plugin {
   };
 }
 
+// #8388: with V2_PAGE_INPUTS=<file>, the files the page's and its workers' bundles were made from, repository-relative,
+// written there once the build ends (v2/tools/dev/page-reuse.mjs reuses a built page while they keep their bytes).
+// Never written into dist/, which ships.
+const seen = new Set<string>();
+const repoRoot = resolve(here, '../..');
+function seenModules(): Plugin {
+  return { name: 'page-inputs-seen', apply: 'build', moduleParsed(info) {
+    const file = info.id.split('?')[0];
+    if (!file.startsWith('\0') && !file.includes('/node_modules/') && existsSync(file)) seen.add(relative(repoRoot, file).split(sep).join('/'));
+  } };
+}
+function pageInputs(): Plugin[] {
+  const out = process.env.V2_PAGE_INPUTS;
+  if (!out) return [];
+  return [seenModules(), { name: 'page-inputs', apply: 'build', closeBundle() {
+    mkdirSync(dirname(resolve(out)), { recursive: true });
+    writeFileSync(resolve(out), JSON.stringify([...seen].sort()) + '\n');
+  } }];
+}
+
 const proxy = {
   ...(process.env.V2_DIRECTORY ? { '/v1/': process.env.V2_DIRECTORY } : {}),
   ...(process.env.V2_GATEWAY ? { '/v2/': { target: process.env.V2_GATEWAY, ws: true } } : {}),
@@ -73,10 +93,10 @@ export default defineConfig({
   resolve: { alias: { replica: resolve(pkg, 'replica.js') } },
   server: { fs: { allow: [here, pkg] }, proxy },
   preview: { proxy },
-  worker: { format: 'es' },
+  worker: { format: 'es', plugins: () => (process.env.V2_PAGE_INPUTS ? [seenModules()] : []) },
   build: {
     target: 'es2022', outDir: 'dist', assetsInlineLimit: 0, chunkSizeWarningLimit: 1024,
     rollupOptions: { input: { main: resolve(here, 'index.html'), pairing: resolve(here, 'src/pairing/card.html'), worlds: resolve(here, 'src/worlds/index.html'), home: resolve(here, 'src/home/index.html'), account: resolve(here, 'src/account/index.html'), changelog: resolve(here, 'changelog.html'), panel: resolve(here, 'src/panel/index.html') } },
   },
-  plugins: [streamFiles(), changelogPage(), bodyAssets(process.env.V2_BODY_ASSETS), kindEntries()],
+  plugins: [streamFiles(), changelogPage(), bodyAssets(process.env.V2_BODY_ASSETS), kindEntries(), ...pageInputs()],
 });
