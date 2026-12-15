@@ -777,7 +777,7 @@ const here = p => readFileSync(new URL(p, import.meta.url), 'utf8');
 const tapLog = (names = ['works'], skipped = []) => [...names.map((n, i) => `2026-11-09T02:37:10.7160585Z ok ${i + 1} - ${n}`),
   ...skipped.map((n, i) => `2026-11-09T02:37:10.7160585Z ok ${names.length + i + 1} - ${n} # SKIP fixture`),
   `2026-11-09T02:37:10.7Z # tests ${names.length + skipped.length}`, '2026-11-09T02:37:10.7Z # pass 1', `2026-11-09T02:37:10.7Z # skipped ${skipped.length}`, '2026-11-09T02:37:10.7Z # todo 0'].join('\n');
-const allJobs = { 'types-web': 'success', 'client-cli': 'success', 'launcher-0': 'success', 'launcher-1': 'success', 'launcher-2': 'success', web: 'success', packages: 'success' };
+const allJobs = { 'types-web': 'success', 'client-cli': 'success', 'launcher-0': 'success', 'launcher-1': 'success', 'launcher-2': 'success', 'web-0': 'success', 'web-1': 'success', 'web-2': 'success', packages: 'success' };
 function fakeGithub({ sha, runs, jobs, logs = {} }) {
   const calls = [];
   const ids = {};
@@ -821,8 +821,15 @@ test('CI evidence: only a successful push-to-main or merge_group ci.yml run at t
   assert.deepEqual(l1.covered, CI_STEPS.filter(s => s !== 'V3-launcher-unit')); assert.match(l1.notCovered['V3-launcher-unit'], /launcher-1=failure/);
   const { 'launcher-2': _gone, ...twoLegs } = allJobs;
   assert.match(ciEvidence(sha, fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: twoLegs } }).args()).notCovered['V3-launcher-unit'], /launcher-2=absent/);
+  // every web leg counts too (#8363): one failed or missing leg keeps V4-web on Modal
+  const webLegs = Number(/web: \{ legs: (\d+)/.exec(here('../../.github/scripts/test-legs.mjs'))[1]);
+  assert.deepEqual(Object.keys(allJobs).filter(j => j.startsWith('web-')), Array.from({ length: webLegs }, (_, i) => `web-${i}`));
+  const w1 = ciEvidence(sha, fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: { ...allJobs, 'web-1': 'failure' } } }).args());
+  assert.deepEqual(w1.covered, CI_STEPS.filter(s => s !== 'V4-web')); assert.match(w1.notCovered['V4-web'], /web-1=failure/);
+  const { 'web-0': _web0, ...webTwo } = allJobs;
+  assert.match(ciEvidence(sha, fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: webTwo } }).args()).notCovered['V4-web'], /web-0=absent/);
   // a path-scoped merge-group run covers what it ran
-  const mg = fakeGithub({ sha, runs: [ciRun(sha, { id: 8, event: 'merge_group', head_branch: 'gh-readonly-queue/main/pr-1' })], jobs: { 8: { 'types-web': 'success', web: 'success' } } });
+  const mg = fakeGithub({ sha, runs: [ciRun(sha, { id: 8, event: 'merge_group', head_branch: 'gh-readonly-queue/main/pr-1' })], jobs: { 8: { 'types-web': 'success', 'web-0': 'success', 'web-1': 'success', 'web-2': 'success' } } });
   assert.deepEqual(ciEvidence(sha, mg.args()).covered, ['V1-types', 'V2-build-root', 'V4-web']);
   // a push run is preferred over a newer merge-group run
   const both = fakeGithub({ sha, runs: [ciRun(sha), ciRun(sha, { id: 9, event: 'merge_group', head_branch: 'gh-readonly-queue/main/pr-1' })], jobs: { 7: allJobs, 9: {} } });
@@ -866,7 +873,10 @@ test('CI evidence is bound to the baseline\'s CI definitions: each weakening pro
   const one = (edit, step, why) => { const r = probe(edit); assert.deepEqual(r.covered, CI_STEPS.filter(s => s !== step), step); assert.match(r.notCovered[step], why); };
   one(f => { f['tools/test-harness/web-suite.sh'] += 'exit 0\n'; }, 'V4-web', /web-suite\.sh/);
   one(f => { f['tools/test-harness/web-loader.mjs'] += '// changed\n'; }, 'V4-web', /web-loader\.mjs/);
-  one(f => { f['.github/scripts/test-legs.mjs'] += '// changed\n'; }, 'V3-launcher-unit', /test-legs\.mjs/);
+  // the leg splitter: both split steps (#8363: the web legs too)
+  const legs = probe(f => { f['.github/scripts/test-legs.mjs'] += '// changed\n'; });
+  assert.deepEqual(legs.covered, CI_STEPS.filter(s => s !== 'V3-launcher-unit' && s !== 'V4-web'));
+  for (const step of ['V3-launcher-unit', 'V4-web']) assert.match(legs.notCovered[step], /test-legs\.mjs/, step);
   one(f => { f['package.json'] = JSON.stringify({ scripts: { ...JSON.parse(f['package.json']).scripts, typecheck: 'true' } }); }, 'V1-types', /package\.json#typecheck/);
   one(f => { f['package.json'] = JSON.stringify({ scripts: { ...JSON.parse(f['package.json']).scripts, 'test:client': 'true' } }); }, 'V3-client-cli', /package\.json#test:client/);
   // the job picker and a missing baseline definition drop everything; comments and the repo job do not count
@@ -881,17 +891,17 @@ test('CI evidence refuses a covered job whose log shows an unquarantined skip or
   const real = here('../world-launcher/backup-restic.test.mjs').includes("'backup, version history, restore by night, retention, off-box copy'");
   assert.ok(real, 'the launcher test the CI job used to skip');
   const skip = 'backup, version history, restore by night, retention, off-box copy';
-  const g = fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: allJobs }, logs: { 'launcher-1': tapLog(['works'], [skip]), web: '2026-11-09T02:37:10.7Z no tests ran\n' } });
+  const g = fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: allJobs }, logs: { 'launcher-1': tapLog(['works'], [skip]), 'web-1': '2026-11-09T02:37:10.7Z no tests ran\n' } });
   const r = ciEvidence(sha, g.args());
   assert.match(r.notCovered['V3-launcher-unit'], /unquarantined skip "backup, version history/);
-  assert.match(r.notCovered['V4-web'], /web: incomplete node test summaries/);
+  assert.match(r.notCovered['V4-web'], /web-1: incomplete node test summaries/);
   assert.deepEqual(r.covered, ['V1-types', 'V2-build-root', 'V3-client-cli']);
   // a quarantined skip is evidence, and is listed
   const q = { entries: [{ step: 'V3-launcher-unit', id: skip, status: 'skip', reason: 'fixture', owner: 'fixture' }] };
   const ok = ciEvidence(sha, g.args({ quarantine: q }));
   assert.ok(ok.covered.includes('V3-launcher-unit')); assert.equal(ok.quarantinedSkips['V3-launcher-unit'][0].id, skip);
   // a summary that does not add up, or an unreadable log, is not evidence
-  const odd = fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: allJobs }, logs: { web: tapLog(['a']).replace('# skipped 0', '# skipped 2'), 'client-cli': new Error('HTTP 410 gone') } });
+  const odd = fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: allJobs }, logs: { 'web-2': tapLog(['a']).replace('# skipped 0', '# skipped 2'), 'client-cli': new Error('HTTP 410 gone') } });
   const o = ciEvidence(sha, odd.args());
   assert.match(o.notCovered['V4-web'], /incomplete/); assert.match(o.notCovered['V3-client-cli'], /log unreadable \(HTTP 410 gone\)/);
   // the real CI log shapes (TAP behind timestamps, nested and escaped titles) parse

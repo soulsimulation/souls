@@ -352,7 +352,8 @@ jobs:
               # V4-web: every apps/web unit test, TSX included. The root build first, as V2-build-root does before V4 in
               # the gate: docs-site.test.ts checks its files and skips without it (#1463: a skip is not proof)
               pnpm --filter @souls/web build
-              bash tools/test-harness/web-suite.sh
+              # this leg's share of the suite's files and CPU checks (test-legs.mjs web, #8363); the legs together run it all
+              bash tools/test-harness/web-suite.sh "$TEST_LEG"
               ;;
             launcher)
               # V3-launcher-unit; each test file takes a free block of ports (tools/lib/test-port.ts).

@@ -733,7 +733,8 @@ export const CI_COVERED = {
   // every launcher leg (TEST_LEGS.launcher.legs at the candidate, .github/scripts/test-legs.mjs), each running its share
   'V3-launcher-unit': { jobs: ['launcher-*'], command: ['node .github/scripts/test-legs.mjs launcher "$TEST_LEG"', 'node --test --test-concurrency=1 "${files[@]}"'],
     defs: ['.github/scripts/test-legs.mjs'], tests: true },
-  'V4-web': { jobs: ['web'], command: 'bash tools/test-harness/web-suite.sh', defs: ['tools/test-harness/web-suite.sh', 'tools/test-harness/web-loader.mjs'], tests: true },
+  // every web leg (TEST_LEGS.web.legs at the candidate, #8363), each running its share through the same script
+  'V4-web': { jobs: ['web-*'], command: 'bash tools/test-harness/web-suite.sh "$TEST_LEG"', defs: ['tools/test-harness/web-suite.sh', 'tools/test-harness/web-loader.mjs', '.github/scripts/test-legs.mjs'], tests: true },
 };
 /** Definitions every covered step depends on: the workflow (without its comments and the `repo` and `smoke` jobs, which
  * run no contract step) and the job picker. */
@@ -808,8 +809,8 @@ export function ciEvidence(sha, { repo, api = ghApi, log = id => ghLog(repo, id)
   }
   const conclusion = Object.fromEntries(jobs.map(j => [j.name, j.conclusion])), jobId = Object.fromEntries(jobs.map(j => [j.name, j.id]));
   const ciYml = ciDefinition('ci.yml', file) || '';
-  const launcherLegs = Number(/launcher: \{ legs: (\d+)/.exec(file('.github/scripts/test-legs.mjs') || '')?.[1]);
-  const count = { 'launcher-*': launcherLegs };
+  const legsOf = kind => Number(new RegExp(`${kind}: \\{ legs: (\\d+)`).exec(file('.github/scripts/test-legs.mjs') || '')?.[1]);
+  const count = { 'launcher-*': legsOf('launcher'), 'web-*': legsOf('web') };
   const drifted = name => { const now = ciDefinition(name, file), then = ciDefinition(name, baselineFile); return now === null || then === null || now !== then; };
   const logs = new Map(), readLog = name => {
     if (!logs.has(name)) { try { logs.set(name, ciLogSkips(log(jobId[name]))); } catch (e) { logs.set(name, { error: String(e.message).split('\n')[0] }); } }
@@ -825,7 +826,7 @@ export function ciEvidence(sha, { repo, api = ghApi, log = id => ghLog(repo, id)
     const changed = [...CI_COMMON_DEFINITIONS, ...c.defs].filter(drifted);
     if (changed.length) { notCovered[step] = `CI definitions differ from the baseline's: ${changed.join(', ')}`; continue; }
     const names = c.jobs.flatMap(j => !(j in count) ? [j] : Number.isInteger(count[j]) && count[j] > 0 ? Array.from({ length: count[j] }, (_, i) => j.replace('*', i)) : [null]);
-    if (names.includes(null)) { notCovered[step] = 'the launcher leg count (test-legs.mjs) unreadable at the commit'; continue; }
+    if (names.includes(null)) { notCovered[step] = 'the leg count (test-legs.mjs) unreadable at the commit'; continue; }
     const bad = names.filter(n => conclusion[n] !== 'success');
     if (bad.length) { notCovered[step] = `job(s) not successful in run ${run.id}: ${bad.map(n => `${n}=${conclusion[n] ?? 'absent'}`).join(', ')}`; continue; }
     if (c.tests) {

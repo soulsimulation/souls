@@ -83,7 +83,8 @@ export const JOBS = [
   // paths: a baseline or budget change is tools-only, so no step selects it, and this job is what compares it (#1117).
   { name: 'types-web', kind: 'types-web', light: true, assets: true, steps: ['V1-types', 'V2-build-root', 'V2-build-worlds', 'V3-bundle'], paths: /^tools\/test-harness\/bundle-budget\// },
   { name: 'packages', kind: 'packages', assets: true, heavy: true, steps: ['V3-packages', 'V3-walk'] },
-  { name: 'web', kind: 'web', light: true, assets: true, steps: ['V4-web'] },
+  // V4-web in TEST_LEGS.web.legs duration-balanced legs (test-legs.mjs, #8363): one job ran 14 to 18 minutes of its 20.
+  ...Array.from({ length: TEST_LEGS.web.legs }, (_, shard) => ({ name: `web-${shard}`, kind: 'web', shard, light: true, assets: true, steps: ['V4-web'] })),
   // V3-launcher-unit in TEST_LEGS.launcher.legs duration-balanced legs (test-legs.mjs), each file one at a time as before.
   ...Array.from({ length: TEST_LEGS.launcher.legs }, (_, shard) => ({ name: `launcher-${shard}`, kind: 'launcher', shard, assets: true, heavy: true, steps: ['V3-launcher-unit'] })),
   // #6362: the launcher's light leg, on every change under tools/world-launcher (and every full-scope diff), so a pull
@@ -195,7 +196,7 @@ export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empt
   const files = all.some(f => !FRAGMENT.test(f)) ? all.filter(f => !FRAGMENT.test(f)) : all;
   if (lowRisk(files)) {
     const web = files.some(f => LOW_RISK_WEB.test(f)) ? ['types-web', 'web'] : [];
-    const include = JOBS.filter(job => web.includes(job.name) || files.some(f => job.paths?.test(f))).map(strip).map(withTests(files));
+    const include = JOBS.filter(job => web.includes(job.kind) || files.some(f => job.paths?.test(f))).map(strip).map(withTests(files));
     return { scope: include.length ? 'low-risk' : 'none', steps: [], include, diff: { files: files.length, lowRisk: true } };
   }
   const scope = scopeFor(files);
