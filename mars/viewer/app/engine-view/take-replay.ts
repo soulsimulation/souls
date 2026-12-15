@@ -518,6 +518,8 @@ export class TakePeople {
     const pointAim=pointAimOf(st.pointAim),consumeMove=recordedConsumeMove(st.consumeMove);
     const sample:SampledHuman={id,p:current.p,yaw:current.yaw,walk:0,walkDist:0,activity,nativeHands,heldEntries,
       ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+tick)*this.take.dt*1e6}:{}),...(consumeMove?{consumeMove}:{}),
+      // #8439: a reach's own hand and the point the world says it touches, as the live frame has them (line 897)
+      ...gestureHandOf(st),
       ...(bodyModel?{bodyModel}:{}),...(heldEntries?.entries.length!==0&&typeof st.prop==='string'?{prop:st.prop}:{}),
       ...(typeof st.baseActivity==='string'?{baseActivity:st.baseActivity}:{}),...(typeof st.seatHeight==='number'?{seatHeight:st.seatHeight}:{}),
       ...this.activityHistory(id,tick,activity,0)};
