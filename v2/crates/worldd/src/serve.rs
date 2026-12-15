@@ -2645,10 +2645,12 @@ impl Pending {
         self.lock().failed.insert(key.to_owned());
     }
     /// `key`'s copy of its write `write` is placed: off the list unless a newer write of it has begun. Every other key
-    /// between its line and its copy is in `failed`, so the file may be written whole here.
+    /// between its line and its copy is in `failed`, so the file may be written whole here. A key with no write in
+    /// flight is taken off whatever `write` its copy names (#8488): a start's copy hands the write number it read, and
+    /// the copier may have placed that write meanwhile and forgotten it; the store's bytes are then the ones placed.
     fn placed(&self, key: &str, write: u64) {
         let mut s = self.lock();
-        if s.newest.get(key).copied().unwrap_or(0) == write {
+        if s.newest.get(key).is_none_or(|&newest| newest == write) {
             s.failed.remove(key);
             s.newest.remove(key);
         }
@@ -7360,6 +7362,13 @@ mod tests {
         p.lock().appended = PENDING_MOST + 1;
         p.placed("k", newer);
         assert!(listed().is_empty(), "{:?}", listed());
+        // #8488: a start's copy of `k` handed with the write number it read, after the copier placed that write: it
+        // is taken off the list too.
+        p.failed("k");
+        p.lock().appended = PENDING_MOST + 1;
+        p.placed("k", newer);
+        assert!(listed().is_empty(), "{:?}", listed());
+        assert_eq!(p.before(), Some(Default::default()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
