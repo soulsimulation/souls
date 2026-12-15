@@ -1170,6 +1170,149 @@ fn walk_track(c: &Controller, ground: Id, w: &crate::assembly::Walk) -> R<sim::c
     })
 }
 
+/// A track can be interrupted on any tick. Its root stays at the same
+/// height, so require the entire chord on the current class surface.
+fn level_pass(
+    c: &Controller,
+    town: &sim::walk::town::Town,
+    ground: Id,
+    w: &crate::assembly::Walk,
+) -> bool {
+    let Some(body) = c.body(w.body) else {
+        return false;
+    };
+    let Some(build) = c.build(w.body) else {
+        return false;
+    };
+    let Some(on) = town.surfaces_for(build.size).and_then(|m| m.get(&ground)) else {
+        return false;
+    };
+    let pose = body.pose;
+    let Ok(here) = on.place_built(w.body, pose.frame, pose.position, pose.orientation, build)
+    else {
+        return false;
+    };
+    here.pose == pose
+        && root_at(c, w.body, w.to).is_ok_and(|to| on.check_level_chord(&here, to).is_ok())
+}
+
+/// Both legs of a wider return are guarded before the controller steps.
+/// Remember even a walk that cannot start on the current ground. Replace
+/// an outgoing track immediately so it cannot continue during the pause.
+pub(crate) fn start_wide_return(
+    asm: &mut crate::assembly::Assembly,
+    c: &mut Controller,
+    town: &sim::walk::town::Town,
+    activity: Id,
+    ground: Id,
+    w: crate::assembly::Walk,
+    now: Micros,
+) -> bool {
+    if !asm.wide_return(activity, &w) {
+        return false;
+    }
+    if (!c.carried(w.body) && !level_pass(c, town, ground, &w))
+        || walk_track(c, ground, &w)
+            .and_then(|t| c.carry_on(w.body, t))
+            .is_err()
+    {
+        asm.pause_return(activity, now, vec![w]);
+    }
+    true
+}
+
+/// The rise, slide and release are separate ticks. A body may have entered
+/// either carrier's way since admission. Check the remaining straight paths
+/// from the controller, including the tick each track is installed.
+pub(crate) fn guard_wide_passes(
+    asm: &mut crate::assembly::Assembly,
+    c: &mut Controller,
+    town: &sim::walk::town::Town,
+    back: bool,
+    now: Micros,
+) {
+    for (activity, ground, pair) in asm.wide_passes(back) {
+        let mut blocked = None;
+        for w in &pair {
+            // Retirement removes the body and its grip. Do not keep the
+            // remaining worker on a paused return waiting for it to reappear.
+            if back && c.body(w.body).is_none() {
+                continue;
+            }
+            let size = body_class(c, w.body);
+            let clear = level_pass(c, town, ground, w)
+                && c.body(w.body)
+                    .filter(|m| sim::index::place_of(m).0 == ground)
+                    .and_then(feet)
+                    .is_some_and(|from| {
+                        c.bodies().all(|other| {
+                            pair.iter().any(|p| p.body == other.id)
+                                || sim::index::place_of(other).0 != ground
+                                || crate::assembly::pass_clear(
+                                    from,
+                                    w.to,
+                                    other.pose.position,
+                                    size.apart_mm(body_class(c, other.id)),
+                                )
+                        })
+                    });
+            if clear {
+                continue;
+            }
+            blocked = Some(w.body);
+        }
+        if blocked.is_none() && back {
+            let mut pending = asm.resume_return(activity);
+            pending.retain(|w| c.body(w.body).is_some());
+            if pending.is_empty() {
+                continue;
+            }
+            // A replacement order owns its track. Wait until there is room
+            // for the pair. Never resume one worker without the other.
+            if pending
+                .iter()
+                .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
+            {
+                for w in pending {
+                    if let Ok(track) = walk_track(c, ground, &w) {
+                        let _ = c.carry(w.body, track);
+                    }
+                }
+            } else {
+                asm.pause_return(activity, now, pending);
+            }
+            continue;
+        }
+        let Some(body) = blocked else { continue };
+        let mut stopped = Vec::new();
+        for w in pair {
+            let size = body_class(c, w.body);
+            if let Ok(track) = walk_track(c, ground, &w)
+                && let Some(on) = town.surfaces_for(size).and_then(|m| m.get(&ground))
+            {
+                match c.cancel_owned_track(w.body, &track, on) {
+                    Ok(true) => stopped.push(w),
+                    Ok(false) => (),
+                    Err(r) => {
+                        eprintln!("worldd: could not stop {} on its ground: {r}", show(w.body))
+                    }
+                }
+            }
+        }
+        if back {
+            asm.pause_return(activity, now, stopped);
+        } else {
+            asm.refuse_set_in(
+                activity,
+                refusal(
+                    "part.way-blocked",
+                    format!("{} needs room to pass", show(body)),
+                ),
+            );
+        }
+    }
+}
+
 /// Whether a body of `radius` (mm) walks straight from `a` to `b` through none of `fx`'s boxes: a square of its radius
 /// about its feet at every [`WALK_STEP`], both ends included (a carrier beside a fed part).
 fn walks_beside(fx: &sim::activity::carry::Fixed, a: Vec3, b: Vec3, radius: i64) -> bool {
@@ -3022,6 +3165,7 @@ impl Engine {
                     // when one is tried: how another body is, and the fixed geometry with every part seated on it.
                     let seated = std::cell::OnceCell::new();
                     let around = crate::assembly::Around {
+                        level: &|w| level_pass(bodies, town, ground, w),
                         body: &|b| {
                             let lies = bodies.input(b)?.stance == sim::controller::Stance::Lie;
                             Some((lies, bodies.build(b)?))
@@ -3272,6 +3416,7 @@ impl Engine {
                                             let loads = &self.loads;
                                             let bodies = &*c;
                                             let around = crate::assembly::Around {
+                                                level: &|w| level_pass(bodies, town, ground, w),
                                                 body: &|b| {
                                                     let lies = bodies.input(b)?.stance
                                                         == sim::controller::Stance::Lie;
@@ -5124,6 +5269,14 @@ impl Engine {
             for (activity, ground, w, back) in
                 self.asm.as_mut().map(|s| s.asides(now)).unwrap_or_default()
             {
+                if back
+                    && self
+                        .asm
+                        .as_mut()
+                        .is_some_and(|s| start_wide_return(s, c, town, activity, ground, w, now))
+                {
+                    continue;
+                }
                 let at = c
                     .body(w.body)
                     .filter(|m| m.pose.frame.slot.is_none() && sim::index::place_of(m).0 == ground)
@@ -5134,7 +5287,7 @@ impl Engine {
                         format!(
                             "{} could not step {} mm off its part's line: no ground there now",
                             show(w.body),
-                            crate::assembly::STEP_ASIDE / 1000
+                            apart(w.from, w.to) / 1000
                         ),
                     );
                     eprintln!("worldd: {}", why.detail);
@@ -5152,6 +5305,9 @@ impl Engine {
                     );
                 }
             }
+            if let Some(asm) = self.asm.as_mut() {
+                guard_wide_passes(asm, c, town, false, now);
+            }
             let tracks: Vec<_> = self
                 .asm
                 .as_ref()
@@ -5164,6 +5320,7 @@ impl Engine {
                                 t.node,
                                 t.holding.to_vec(),
                                 t.let_go,
+                                t.until,
                                 t.back,
                                 t.by,
                             )
@@ -5171,7 +5328,7 @@ impl Engine {
                         .collect()
                 })
                 .unwrap_or_default();
-            for (activity, node, holding, let_go, back, by) in tracks {
+            for (activity, node, holding, let_go, until, back, by) in tracks {
                 // FOR-FABLE 6: a fed part's holds are said without a carrier who has let go, and with it again when
                 // the part is back within its reach.
                 // Review of #5386: one who let go is said again only where it reaches its hold from where it stands
@@ -5192,9 +5349,16 @@ impl Engine {
                     };
                     let holds = fed_said(full, &said, &let_go, &members, &reaches);
                     let bodies = |h: &[grips::Hold]| h.iter().map(|x| x.body).collect::<Vec<_>>();
-                    if bodies(&holds) != bodies(&said.holds) {
-                        said.holds = holds;
-                        said.since = now;
+                    let changed = bodies(&holds) != bodies(&said.holds);
+                    let delayed = back && said.phase == grips::RETURN && said.until != Some(until);
+                    if changed || delayed {
+                        if changed {
+                            said.holds = holds;
+                            said.since = now;
+                        }
+                        if delayed {
+                            said.until = Some(until);
+                        }
                         self.activities.next = tr.next();
                         let word = (now, Actor::Soul(by.1), Cause::Intent(by.0));
                         if let Err(r) = self.activities.carry_grips(tr, activity, &said, word) {
@@ -5246,13 +5410,6 @@ impl Engine {
                 .body(w.body)
                 .filter(|m| m.pose.frame.slot.is_none() && sim::index::place_of(m).0 == ground)
                 .and_then(feet);
-            if !here.is_some_and(|at| way_is_ground(c, town, ground, w.body, at, w.to)) {
-                eprintln!(
-                    "worldd: {} stays where it stands: no ground straight back beside its part",
-                    show(w.body)
-                );
-                continue;
-            }
             // One still walking on (a set-in stopped mid-track) turns back from where it is. Beside a fed part it goes
             // back at the part's pace, from where it is, over what is left of the slide (review of #5386).
             let mut w = w;
@@ -5262,12 +5419,29 @@ impl Engine {
             ) {
                 w.speed = crate::assembly::pace(at, w.to, span);
             }
+            if self
+                .asm
+                .as_mut()
+                .is_some_and(|s| start_wide_return(s, c, town, activity, ground, w, now))
+            {
+                continue;
+            }
+            if !here.is_some_and(|at| way_is_ground(c, town, ground, w.body, at, w.to)) {
+                eprintln!(
+                    "worldd: {} stays where it stands: no ground straight back beside its part",
+                    show(w.body)
+                );
+                continue;
+            }
             if let Err(r) = walk_track(c, ground, &w).and_then(|track| c.carry_on(w.body, track)) {
                 eprintln!(
                     "worldd: {} did not walk back beside its part: {r}",
                     show(w.body)
                 );
             }
+        }
+        if let Some(asm) = self.asm.as_mut() {
+            guard_wide_passes(asm, c, town, true, now);
         }
         // #5067, E209: the holders of a part just held standing walk to their stances beside its ends, in its plane, and
         // face it once there.

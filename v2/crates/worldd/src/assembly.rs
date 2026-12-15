@@ -265,6 +265,8 @@ pub struct Setting {
     walked: bool,
     /// The steps off the part's line of those who let go ([`STEP_ASIDE`], [`Assembly::asides`]).
     asides: Vec<Aside>,
+    /// A blocked return preserves the slide time and both interrupted walks.
+    paused: Option<(Micros, Vec<Walk>)>,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
     /// Not those walked to their places (#5528): the world carries each there, into reach, along its walk.
     pub holding: Vec<Id>,
@@ -979,6 +981,8 @@ fn retake_words(
 
 /// What is round a crew whose put tries a point of [`clear_out`] (#5612), read only then.
 pub struct Around<'a> {
+    /// A newly admitted wider pass needs exact footing everywhere it could stop.
+    pub level: &'a dyn Fn(&Walk) -> bool,
     /// A body as the world's controller has it: whether it lies, and its build; none when it has no such body.
     pub body: &'a dyn Fn(Id) -> Option<(bool, replica::kinds::sizes::Build)>,
     /// Whether a body of the given radius (mm, its size class's) may go straight from one point to the other, on the
@@ -1661,7 +1665,7 @@ pub struct Fed {
     pub asides: Vec<(Walk, Micros)>,
 }
 
-/// How far off a fed part's line a carrier who let go steps, µm, before a carrier walked in beside the part comes
+/// The usual distance off a fed part's line a carrier who let go steps, µm, before a carrier walked in beside the part comes
 /// that near the place it let go from (E102, found on #5386: else the two end in one place). More than a standard
 /// body's width (two of `replica::kinds::sizes::Size::Standard`'s 280 mm radius).
 pub const STEP_ASIDE: i64 = 600_000;
@@ -1861,8 +1865,48 @@ fn walked_to(w: &Walk, slide: Micros, at: Micros) -> Vec3 {
     Vec3::new(k(w.from.x, w.to.x), w.from.y, k(w.from.z, w.to.z))
 }
 
+fn passing_room(a: i64, b: i64) -> i64 {
+    a.max(sim::ground::HUMAN_RADIUS) + b.max(sim::ground::HUMAN_RADIUS)
+}
+
+fn wide_step(w: &Walk) -> bool {
+    // Direction normalization rounds at micrometre resolution. Compare whole mm.
+    on_plan(w.from, w.to) / 1000 > i128::from(STEP_ASIDE / 1000)
+}
+
+pub(crate) fn pass_clear(from: Vec3, to: Vec3, at: Vec3, room_mm: i64) -> bool {
+    off_segment(at, from, to) >= i128::from(room_mm) * 1000
+}
+
+fn passing_pair_clear(w: &Walk, step: &Walk, start: Micros, slide: Micros, room: i128) -> R<bool> {
+    let track = |walk: &Walk| sim::controller::Track {
+        link: None,
+        line: vec![walk.to],
+        speed: walk.speed,
+        to: walk.body,
+        arrive: None,
+        hold: false,
+    };
+    let (mut along, mut aside) = (track(w), track(step));
+    let (mut a, mut b) = (w.from, step.from);
+    let tick = sim::activity::carry::HOIST_TICK;
+    for k in 0..slide / tick {
+        let next = along.step_position(a, tick)?;
+        let side = if k * tick >= start {
+            aside.step_position(b, tick)?
+        } else {
+            b
+        };
+        if on_plan(a, b) < room || !keep_apart((a, next), (b, side), room) {
+            return Ok(false);
+        }
+        (a, b) = (next, side);
+    }
+    Ok((a, b) == (w.to, step.to))
+}
+
 /// For each carrier of `lets` (who lets go when, µs into a slide of `slide` µs along `(dx, dz)` on the plan), its
-/// step [`STEP_ASIDE`] off the part's line, to whichever side it may walk (`feed.walk`), from when it lets go: at a
+/// step at least [`STEP_ASIDE`] off the part's line, to whichever side it may walk (`feed.walk`), from when it lets go: at a
 /// set-in's pace, or faster where a walker of `walks` would otherwise come within [`STEP_ASIDE`] of it first. Refused
 /// `part.way-blocked`, naming it, when it can step to neither side, or a walker would be that near before it lets go.
 fn step_asides<T>(
@@ -1877,7 +1921,6 @@ fn step_asides<T>(
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2))
         .isqrt()
         .max(1);
-    let off = |v: i64| i64::try_from(i128::from(v) * i128::from(STEP_ASIDE) / far).unwrap_or(0);
     let tick = sim::activity::carry::HOIST_TICK;
     let mut out = Vec::new();
     for (body, at) in lets {
@@ -1885,15 +1928,6 @@ fn step_asides<T>(
             continue;
         };
         let blocked = |why: String| refusal("part.way-blocked", format!("{} {why}", show(c.body)));
-        // The first tick a walker comes within STEP_ASIDE of where it lets go from.
-        let near = |w: &Walk, k: i64| {
-            let p = walked_to(w, slide, k * tick);
-            let (x, z) = (i128::from(p.x - c.feet.x), i128::from(p.z - c.feet.z));
-            (x * x + z * z).isqrt() < i128::from(STEP_ASIDE)
-        };
-        let comes = (0..=slide / tick)
-            .find(|k| walks.iter().any(|w| near(w, *k)))
-            .map(|k| k * tick);
         // Review of the step (#5386, 2): each side's end is judged by how near it comes to the lines of the walkers,
         // the feet of the crew who stand, and the ends of steps already taken; the side farther from them first, and
         // only one clear of all of them by more than the two bodies' radii (#7584: each of its own size class).
@@ -1916,22 +1950,48 @@ fn step_asides<T>(
                 .min()
                 .unwrap_or(i128::MAX)
         };
-        let mut sides: Vec<(i128, Vec3)> = [(-dz, dx), (dz, -dx)]
-            .into_iter()
-            .map(|(x, z)| Vec3::new(c.feet.x + off(x), c.feet.y, c.feet.z + off(z)))
-            .map(|to| (clearance(to), to))
-            .collect();
-        sides.sort_by_key(|(d, _)| std::cmp::Reverse(*d));
-        let side = sides
-            .into_iter()
-            .find(|(d, to)| *d > 0 && (feed.walk)(t, c.body, c.feet, *to))
-            .map(|(_, to)| to)
-            .ok_or_else(|| {
-                blocked(format!(
-                    "could not step {} mm off the part's line where it lets go, clear of the crew",
-                    STEP_ASIDE / 1000
-                ))
-            })?;
+        let choose = |distance: i64| {
+            let off =
+                |v: i64| i64::try_from(i128::from(v) * i128::from(distance) / far).unwrap_or(0);
+            let mut sides = [(-dz, dx), (dz, -dx)].map(|(x, z)| {
+                let to = Vec3::new(c.feet.x + off(x), c.feet.y, c.feet.z + off(z));
+                (clearance(to), to)
+            });
+            sides.sort_by_key(|(d, _)| std::cmp::Reverse(*d));
+            sides
+                .into_iter()
+                .find(|(d, to)| *d > 0 && (feed.walk)(t, c.body, c.feet, *to))
+                .map(|(_, to)| (to, distance))
+        };
+        // Keep a working step. With one walker passing one released carrier, try
+        // the same margin beyond their combined radii as for two standard bodies.
+        let side = choose(STEP_ASIDE).or_else(|| {
+            let [walker] = walks else { return None };
+            if carriers.len() != 2 || lets.len() != 1 || walker.body == c.body {
+                return None;
+            }
+            // Size::apart_mm counts each body as at least standard at rest.
+            let extra =
+                passing_room(mine, (feed.radius)(walker.body)) - 2 * sim::ground::HUMAN_RADIUS;
+            if extra <= 0 {
+                return None;
+            }
+            choose(STEP_ASIDE + extra * 1000)
+        });
+        let (side, distance) = side.ok_or_else(|| {
+            blocked(
+                "could not step off the part's line where it lets go, clear of the crew".to_owned(),
+            )
+        })?;
+        // The first tick a walker comes within the chosen distance of where it lets go from.
+        let near = |w: &Walk, k: i64| {
+            let p = walked_to(w, slide, k * tick);
+            let (x, z) = (i128::from(p.x - c.feet.x), i128::from(p.z - c.feet.z));
+            (x * x + z * z).isqrt() < i128::from(distance)
+        };
+        let comes = (0..=slide / tick)
+            .find(|k| walks.iter().any(|w| near(w, *k)))
+            .map(|k| k * tick);
         let speed = match comes {
             Some(k) if k <= *at => {
                 return Err(blocked(
@@ -1947,8 +2007,25 @@ fn step_asides<T>(
             return Err(blocked(format!(
                 "would have to step {} mm off the part's line faster than a walk before a carrier walked in beside it \
                  comes near",
-                STEP_ASIDE / 1000
+                distance / 1000
             )));
+        }
+        if distance > STEP_ASIDE {
+            let w = &walks[0];
+            // A wider step is new ground. Check both actual tracks, including
+            // the interval before release and the final partial step.
+            let room = i128::from(passing_room(mine, (feed.radius)(w.body)) * 1000);
+            let step = Walk {
+                body: c.body,
+                from: c.feet,
+                to: side,
+                speed,
+            };
+            if !passing_pair_clear(w, &step, *at, slide, room)? {
+                return Err(blocked(
+                    "would pass too close to the other carrier".to_owned(),
+                ));
+            }
         }
         out.push((
             Walk {
@@ -3477,7 +3554,42 @@ impl Assembly {
         };
         // A fed part's walks are its feed's own: a carrier who would end where it goes (where it walks to, steps aside
         // to, else where it stands) is refused by name before anyone moves, never walked elsewhere.
+        let is_body = |k: &str| {
+            let kinds = &self.seating.rules.kinds;
+            kinds.get(k).is_some_and(|d| d.owner == "family")
+        };
         if let Some(f) = &feeding {
+            // Neither path of a newly admitted wider pass may cross a
+            // bystander or another seated part outside the target assembly.
+            if f.asides.iter().any(|(w, _)| wide_step(w)) {
+                let open =
+                    |k: Name| replica::world_model::plain(k.as_str()) == sim::ground::scene::GROUND;
+                let seen = kind_of(tree, ground)
+                    .is_ok_and(open)
+                    .then(|| others(tree, ground, &walking, now, &is_body, around))
+                    .flatten();
+                for w in f.asides.iter().map(|(w, _)| w).chain(&f.walks) {
+                    let radius = radius_of(around, w.body);
+                    if !(around.level)(w)
+                        || !seen.as_ref().is_some_and(|bodies| {
+                            bodies.iter().all(|o| {
+                                pass_clear(
+                                    w.from,
+                                    w.to,
+                                    o.at,
+                                    passing_room(radius, o.reaches / 1000),
+                                )
+                            })
+                        })
+                        || !(around.clear)(tree, w.from, w.to, radius)
+                    {
+                        return Err(refusal(
+                            "part.way-blocked",
+                            format!("{} needs room to pass", show(w.body)),
+                        ));
+                    }
+                }
+            }
             for c in carriers {
                 let ends = f
                     .asides
@@ -3541,10 +3653,6 @@ impl Assembly {
                 span = span.max(set_in_time(far.saturating_add(STEP_OUT)));
             }
         }
-        let is_body = |k: &str| {
-            let kinds = &self.seating.rules.kinds;
-            kinds.get(k).is_some_and(|d| d.owner == "family")
-        };
         let rule = StepRule {
             carriers,
             holds: &|b| rest.iter().any(|r| r.body == b),
@@ -3671,9 +3779,91 @@ impl Assembly {
                 fed: lets,
                 walked,
                 asides,
+                paused: None,
             },
         );
         Ok((effects, now_walks))
+    }
+
+    pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
+        if let Some((s, ..)) = self.returning.get_mut(&activity) {
+            s.paused.get_or_insert((now, Vec::new())).1.extend(stopped);
+        }
+    }
+
+    pub(crate) fn resume_return(&mut self, activity: Id) -> Vec<Walk> {
+        self.returning
+            .get_mut(&activity)
+            .and_then(|(s, ..)| s.paused.take())
+            .map(|(_, v)| v)
+            .unwrap_or_default()
+    }
+
+    /// Keep the load, hold transitions and scheduled return of the second
+    /// carrier on one sample until the controller can move both again.
+    fn keep_returns(&mut self, now: Micros) {
+        for (s, end, ..) in self.returning.values_mut() {
+            if let Some((last, _)) = &mut s.paused {
+                *end = end.saturating_add(now.saturating_sub(*last).max(0));
+                *last = now;
+            }
+        }
+    }
+
+    /// The two paths of each wider pass. Until the aside has started back, it
+    /// can still be walking out. Include that destination until it turns.
+    pub(crate) fn wide_passes(&self, back: bool) -> Vec<(Id, Id, [Walk; 2])> {
+        let pair = |id: Id, s: &Setting| {
+            let [aside] = s.asides.as_slice() else {
+                return None;
+            };
+            let [along] = s.walks.as_slice() else {
+                return None;
+            };
+            if !wide_step(&aside.walk) {
+                return None;
+            }
+            let towards = |mut w: Walk, reverse| {
+                if reverse {
+                    std::mem::swap(&mut w.from, &mut w.to);
+                }
+                w
+            };
+            Some((
+                id,
+                s.ground,
+                [
+                    towards(*along, back),
+                    towards(aside.walk, aside.back || (back && !aside.out)),
+                ],
+            ))
+        };
+        if back {
+            self.returning
+                .iter()
+                .filter_map(|(&id, (s, ..))| pair(id, s))
+                .collect()
+        } else {
+            self.setting
+                .iter()
+                .filter_map(|(&id, s)| pair(id, s))
+                .collect()
+        }
+    }
+
+    /// A mid-slide reversal can change the speed. Keep the exact track for
+    /// cancellation if a body walks into its path on the way back.
+    pub(crate) fn wide_return(&mut self, activity: Id, w: &Walk) -> bool {
+        let Some((s, ..)) = self.returning.get_mut(&activity) else {
+            return false;
+        };
+        if !matches!(s.asides.as_slice(), [a] if wide_step(&a.walk)) || s.walks.len() != 1 {
+            return false;
+        }
+        if s.walks[0].body == w.body {
+            s.walks[0].speed = w.speed;
+        }
+        true
     }
 
     /// The walks beside fed parts whose slide starts by `now`, each once: the caller's to start, on the ground given.
@@ -3768,6 +3958,7 @@ impl Assembly {
     /// where its track has it, written on `tree`, by the put's intent and Soul. A track's last sample is written at its
     /// end ([`Assembly::due`], [`Assembly::returned`]).
     pub fn step(&mut self, tree: &mut Tree, now: Micros) -> Vec<((Id, Id), Vec<Effect>)> {
+        self.keep_returns(now);
         #[allow(clippy::type_complexity)]
         let on: Vec<(Id, (Id, Id), Id, (Vec3, Quat))> = self
             .tracks(now)
@@ -4316,6 +4507,244 @@ mod tests {
             fed_from(&(), to, HEIGHT, &west),
             Some((Vec3::new(-2_196_000, HEIGHT, 0), true))
         );
+    }
+
+    #[test]
+    fn a_wider_pair_stops_an_installed_step_when_another_body_enters() {
+        use crate::engine::{guard_wide_passes, start_wide_return};
+        use replica::kinds::sizes::{Build, Size};
+        let mut world = PutWorld::new();
+        world.put(1_960_000, [980_000, 980_000]).unwrap();
+        let [front, back] = world.bodies;
+        let (mut town, ground) = crate::testbodies::town().unwrap();
+        let cut = town.duplicate();
+        town.prepare_classes([Size::Medium]).unwrap();
+        let mut c = sim::controller::Controller::new();
+        let add = |c: &mut sim::controller::Controller, id, size, p| {
+            let build = Build {
+                size,
+                ..Build::STANDARD
+            };
+            let at = town.surfaces_for(size).unwrap()[&ground]
+                .place_built(
+                    id,
+                    Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    p,
+                    Quat::IDENTITY,
+                    build,
+                )
+                .unwrap();
+            let family = replica::bodies::Family {
+                name: Name::new("souls:humanoid").unwrap(),
+                resources: vec![],
+            };
+            c.add_built(family, at, build).unwrap();
+        };
+        let p = |x, z: i64| Vec3::new(x, 0, 30_000_000 + z);
+        add(&mut c, front, Size::Medium, p(2_200_000, 0));
+        add(&mut c, back, Size::Medium, p(0, 0));
+        let visitor = Id::new(replica::ids::Scope([8; 16]), 91).unwrap();
+        add(&mut c, visitor, Size::Standard, p(0, 2_000_000));
+        let along = Walk {
+            body: front,
+            from: p(2_200_000, 0),
+            to: p(0, 0),
+            speed: 420_000,
+        };
+        let step = Walk {
+            body: back,
+            from: p(0, 0),
+            to: p(0, 820_000),
+            speed: 600_000,
+        };
+        // A live setting at its release tick. The visitor was clear at admission.
+        let s = world.asm.setting.get_mut(&world.crew).unwrap();
+        s.ground = ground;
+        s.walks = vec![along];
+        s.asides = vec![Aside {
+            walk: step,
+            at: 1_000_000,
+            there: 2_400_000,
+            out: false,
+            back: false,
+        }];
+        guard_wide_passes(&mut world.asm, &mut c, &town, false, 1_000_000);
+        assert!(world.asm.refused.is_empty());
+        let due = world.asm.asides(1_000_000);
+        assert_eq!(due, [(world.crew, ground, step, false)]);
+        c.carry_on(
+            back,
+            sim::controller::Track {
+                link: None,
+                line: vec![step.to],
+                speed: step.speed,
+                to: ground,
+                arrive: None,
+                hold: false,
+            },
+        )
+        .unwrap();
+        assert!(c.carried(back));
+        // Same body reobserved 1.2 m from the worker and 380 mm from its landing.
+        assert!(c.remove(visitor));
+        add(&mut c, visitor, Size::Standard, p(0, 1_200_000));
+        guard_wide_passes(&mut world.asm, &mut c, &town, false, 1_000_000);
+        assert!(!c.carried(back));
+        assert_eq!(c.body(back).unwrap().pose.position, step.from);
+        assert_eq!(world.asm.refused.len(), 1);
+        assert_eq!(world.asm.refused[0].2.name, "part.way-blocked");
+        assert_eq!(world.asm.stopped.len(), 1);
+        assert!(!world.asm.setting.contains_key(&world.crew));
+
+        // Now reverse from the far end of a full slide. The visitor only
+        // obstructs the walker. The other worker must stay off that line.
+        let (_, mut s) = world.asm.stopped.pop().unwrap();
+        let t0 = 10_000_000;
+        s.t0 = 0;
+        s.due = 6_000_000;
+        s.via = Some((s.start, 500_000));
+        s.asides[0].there = 5_950_000;
+        let here = s.end;
+        world
+            .asm
+            .returning
+            .insert(world.crew, (s, t0 + 6_000_000, here, t0));
+        for id in [front, back, visitor] {
+            assert!(c.remove(id));
+        }
+        add(&mut c, front, Size::Medium, along.to);
+        add(&mut c, back, Size::Medium, step.to);
+        let crew = world.crew;
+        let walk = along.back(5_500_000);
+        let asm = &mut world.asm;
+        // Without the class surface at reversal there is no installed
+        // track to cancel. The first clear tick still needs the walk.
+        assert!(start_wide_return(asm, &mut c, &cut, crew, ground, walk, t0));
+        guard_wide_passes(asm, &mut c, &cut, true, t0);
+        assert!(!c.carried(front));
+        guard_wide_passes(asm, &mut c, &town, true, t0);
+        assert_eq!(c.track_line(front).unwrap(), [along.from]);
+        assert_eq!(asm.returning[&crew].0.walks[0].speed, walk.speed);
+        assert!(c.remove(front));
+        add(&mut c, front, Size::Medium, along.to);
+        add(&mut c, visitor, Size::Standard, p(1_200_000, 0));
+        assert!(start_wide_return(
+            asm, &mut c, &town, crew, ground, walk, t0
+        ));
+        assert!(c.carried(front));
+        guard_wide_passes(&mut world.asm, &mut c, &town, true, t0);
+        assert!(!c.carried(front) && !c.carried(back));
+        let before = world.asm.tracks(t0)[0].node;
+        for t in [t0 + 50_000, t0 + 100_000] {
+            world.asm.keep_returns(t);
+            assert_eq!(world.asm.tracks(t)[0].node, before);
+            assert!(world.asm.asides(t).is_empty());
+            guard_wide_passes(&mut world.asm, &mut c, &town, true, t);
+            assert!(!c.carried(front) && !c.carried(back));
+        }
+        // A retired carrier cannot keep extending a paused return. Retain
+        // the other path and let normal return/leave recovery finish it.
+        let paused = world.asm.returning[&world.crew].clone();
+        assert!(c.remove(front));
+        guard_wide_passes(&mut world.asm, &mut c, &town, true, t0 + 100_000);
+        world.asm.keep_returns(t0 + 150_000);
+        assert_eq!(world.asm.returning[&world.crew].1, paused.1);
+        assert!(world.asm.returning[&world.crew].0.paused.is_none());
+        world.asm.returning.insert(world.crew, paused);
+        add(&mut c, front, Size::Medium, along.to);
+        assert!(c.remove(visitor));
+        guard_wide_passes(&mut world.asm, &mut c, &town, true, t0 + 100_000);
+        assert!(c.carried(front));
+        assert_eq!(c.track_line(front).unwrap(), [along.from]);
+        assert!(!c.carried(back));
+        world.asm.keep_returns(t0 + 150_000);
+        assert_eq!(world.asm.asides(t0 + 150_000).len(), 1);
+    }
+
+    #[test]
+    fn a_wider_pair_rechecks_the_remaining_path_after_the_rise() {
+        use replica::kinds::sizes::Size;
+        let room = Size::Medium.apart_mm(Size::Standard);
+        let p = |z| Vec3::new(0, 0, z);
+        let end = p(820_000);
+        assert!(pass_clear(p(0), end, p(2_000_000), room));
+        // A newcomer is clear of both workers at rest but in range of the step.
+        assert!(!pass_clear(p(0), end, p(1_200_000), room));
+        assert!(!pass_clear(p(180_000), end, p(1_200_000), room));
+        assert!(pass_clear(p(180_000), p(0), p(1_200_000), room));
+        assert!(!pass_clear(end, p(0), p(-500_000), room));
+    }
+
+    #[test]
+    fn a_wider_pair_steps_clear_only_with_room_and_time_after_release() {
+        use replica::kinds::sizes::Size;
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).unwrap();
+        let carrier = |n, x| Carrier {
+            hands: None,
+            body: id(n),
+            feet: Vec3::new(x, 0, 0),
+            reach: 2_060_000,
+            grip: Vec3::ZERO,
+        };
+        let crew = [carrier(1, 3_200_000), carrier(2, 1_000_000)];
+        let slide = 5_500_000;
+        let walker = Walk {
+            body: id(1),
+            from: crew[0].feet,
+            to: crew[1].feet,
+            speed: pace(crew[0].feet, crew[1].feet, slide),
+        };
+        for (one, two) in [
+            (Size::Medium, Size::Medium),
+            (Size::Standard, Size::Large),
+            (Size::Small, Size::Large),
+            (Size::Large, Size::Small),
+        ] {
+            let room = one.apart_mm(two) * 1000;
+            let radius = |body| {
+                if body == id(1) {
+                    one.radius_mm()
+                } else {
+                    two.radius_mm()
+                }
+            };
+            let check = |width: i64, at| {
+                let feed = Feed {
+                    most: 2_829_000,
+                    half_length: 914_000,
+                    place: 1_082_000,
+                    clear: &|_, _, _| Ok(()),
+                    bears: &|_, _| true,
+                    walk: &|_: &(), _, _, p| p.z > 0 && p.z <= width,
+                    radius: &radius,
+                };
+                step_asides(
+                    &(),
+                    &crew,
+                    (-2_200_000, 0),
+                    slide,
+                    &[walker],
+                    &[(id(2), at)],
+                    &feed,
+                )
+            };
+            let at = 1_000_000;
+            let steps = check(room + 40_000, at).expect("clear side");
+            let [(step, start)] = steps[..] else {
+                panic!("one release")
+            };
+            assert_eq!((step.body, start, step.from), (id(2), at, crew[1].feet));
+            assert_eq!(step.to, Vec3::new(1_000_000, 0, room + 40_000));
+            assert!(step.speed <= STEP_MOST_PACE);
+            assert_eq!(check(room, at).unwrap_err().name, "part.way-blocked");
+            assert_eq!(
+                check(room + 40_000, 3_700_000).unwrap_err().name,
+                "part.way-blocked"
+            );
+        }
     }
 
     /// Review of the step aside (#5386): on the way in a step sets off once, at its let-go; on a way back it is taken
@@ -5602,6 +6031,7 @@ mod tests {
                     &|_, _, _| true,
                     None,
                     &Around {
+                        level: &|_| true,
                         body: &|b| {
                             let build = replica::kinds::sizes::Build {
                                 height_mm: self.height_mm,
@@ -5759,14 +6189,17 @@ mod tests {
         };
         let (large, standard) = (of(Size::Large), of(Size::Standard));
         let as_large = Around {
+            level: &|_| true,
             body: &|_| Some((false, large)),
             clear: &|_, _, _, _| true,
         };
         let as_standard = Around {
+            level: &|_| true,
             body: &|_| Some((false, standard)),
             clear: &|_, _, _, _| true,
         };
         let unknown = Around {
+            level: &|_| true,
             body: &|_| None,
             clear: &|_, _, _, _| true,
         };
