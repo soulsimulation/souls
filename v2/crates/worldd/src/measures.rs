@@ -406,6 +406,7 @@ impl Measures {
         SHIPPING.json("shipping", &mut o);
         ARCHIVE.json_with("archive", &ARCHIVE_QUEUE.fields(), &mut o);
         HISTORY_EXPORT.json(&mut o);
+        HISTORY_COPIES.json(&mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
         ACTIVITIES.json("activities", &mut o);
@@ -1101,6 +1102,32 @@ impl ExportFaults {
                 ",\"history_export\":{{\"faults\":{},\"last\":\"{}\"}}",
                 f.0,
                 quoted(&f.1)
+            );
+        }
+    }
+}
+
+/// The public history's copies waiting for their own thread (`history_copies` in `health.json`, #8031): the keys the
+/// archive store holds whose copy into the world's public history directory is not placed yet, and their bytes. A key
+/// written again before its copy is placed waits once, with its newest bytes, so they are at most the public keys
+/// written since, never the writes. No field until the first copy waits.
+pub struct Copies(Mutex<Option<(u64, u64)>>);
+
+/// This process's public history copies.
+pub static HISTORY_COPIES: Copies = Copies(Mutex::new(None));
+
+impl Copies {
+    /// `keys` copies wait now, `bytes` long in all.
+    pub fn waiting(&self, keys: u64, bytes: u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((keys, bytes));
+    }
+
+    /// `,"history_copies":{"waiting":n,"waiting_bytes":b}`, or nothing before the first copy waits.
+    fn json(&self, o: &mut String) {
+        if let Some((keys, bytes)) = *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+            let _ = write!(
+                o,
+                ",\"history_copies\":{{\"waiting\":{keys},\"waiting_bytes\":{bytes}}}"
             );
         }
     }

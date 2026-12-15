@@ -69,6 +69,12 @@ place is skipped: the store holds it, `health.json` counts it (`history_export`:
 logged once. Bytes that fail their check (header, index, bundle, event or count) are still refused, so a corrupt
 archive stops the start.
 
+A served world places its copies on a thread of its own (#8031), so the archiver's next store write never waits for
+the last one's copy: a key written again before its copy is placed waits once, with its newest bytes, and stays in
+`history.pending` until they are placed. `health.json` says what waits (`history_copies`: `waiting`, `waiting_bytes`).
+The folder store (one machine, no object store) locks each key on its own, so a slow write of one key never holds
+up another's, as in an object store.
+
 ## The objects
 
 All keys are under the world's prefix. Every value is T0's deterministic CBOR ([encoding.md](encoding.md)); a key or
