@@ -2908,25 +2908,31 @@ impl Forms {
             |h| fr.runner.wake(h, why),
         );
         let effect = match fr.runner.take_effect() {
-            true => {
-                let (geometry, body) = (w.geometry, fr.body);
-                let within = move |thing: Id| geometry.within_reach(body, thing);
-                // #7898: the seats the world holds, which no thing is put or made into
-                let slots = w.places.as_ref().map(|p| &*p.slots);
-                let body_place = move |thing: Id, slot: u64| {
-                    slots.is_some_and(|s| s.place_in(thing, slot).is_some())
-                };
-                self.emit(
-                    w.tree,
-                    w.controller,
-                    w.mint,
-                    &within,
-                    &body_place,
-                    &|_| true,
-                    run,
-                    now,
-                )
-            }
+            // #8300: checked again as the effects commit, a part turning as they land (a door's leaf, once its open's
+            // swing is played): a body that came into its sweep while the move played stops it as one there at the
+            // move's start does, and the thing stays as it was.
+            true => match swing_refusal(w, fr.body, fr.node, &sets_of(&fr.effects)) {
+                Some(r) => Err(r),
+                None => {
+                    let (geometry, body) = (w.geometry, fr.body);
+                    let within = move |thing: Id| geometry.within_reach(body, thing);
+                    // #7898: the seats the world holds, which no thing is put or made into
+                    let slots = w.places.as_ref().map(|p| &*p.slots);
+                    let body_place = move |thing: Id, slot: u64| {
+                        slots.is_some_and(|s| s.place_in(thing, slot).is_some())
+                    };
+                    self.emit(
+                        w.tree,
+                        w.controller,
+                        w.mint,
+                        &within,
+                        &body_place,
+                        &|_| true,
+                        run,
+                        now,
+                    )
+                }
+            },
             false => Ok(()),
         };
         for t in &staged.timers {

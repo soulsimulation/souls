@@ -97,9 +97,6 @@ pub trait Reach {
         None
     }
 
-    /// #8300: each body standing where a moving part of `target` would sweep if its fields `sets` (by number) took
-    /// those values (a door's leaf as it opens), with the place nearest it, across x and z of the floor `body` stands
-    /// on, that is clear of the sweep. Empty when nothing would sweep, or the world does not say.
     /// #8300: where on `target` its point `point` is, in its frame, µm, now and once its fields `sets` (by number) take
     /// those values: None unless the point rides a moving part of it.
     fn touch(
@@ -111,6 +108,8 @@ pub trait Reach {
         None
     }
 
+    /// #8300: each body standing where a moving part of `target` would sweep if its fields `sets` (by number) took
+    /// those values (a door's leaf as it opens), with the place nearest it, across x and z of the floor it stands on, that is clear of the sweep. Empty when nothing would sweep, or the world does not say.
     fn in_swing(
         &self,
         _body: Id,

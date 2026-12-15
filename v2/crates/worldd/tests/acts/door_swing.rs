@@ -240,6 +240,17 @@ fn door_bodies(t: Hinged, first: Vec3, second: Vec3) -> Result<Bodies, replica::
 }
 
 fn door_world(t: Hinged, tag: &str, first: Vec3, second: Vec3) -> (DoorRun, Client) {
+    door_world_as(t, tag, first, second, false)
+}
+
+/// [`door_world`], in lockstep when `lockstep` says: its ticks run as a test sends them.
+fn door_world_as(
+    t: Hinged,
+    tag: &str,
+    first: Vec3,
+    second: Vec3,
+    lockstep: bool,
+) -> (DoorRun, Client) {
     let old = world();
     let header = header_with_door(t, old.header().stored());
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
@@ -259,6 +270,7 @@ fn door_world(t: Hinged, tag: &str, first: Vec3, second: Vec3) -> (DoorRun, Clie
     );
     let store = Mem::default();
     let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = lockstep;
     cfg.bodies = Some(Box::new(move |_| door_bodies(t, first, second)));
     cfg.engine = Some((rules, Vec::new()));
     cfg.text = Some(Arc::new(worldd::words::in_memory(LINEAGE).unwrap()));
@@ -394,6 +406,93 @@ fn clear_opens_where_it_stands(t: Hinged) {
         !in_swing(t, after, true),
         "it stayed clear of the swing: {after:?}"
     );
+}
+
+/// A Soul that walks into the swing while the open's swing plays, after the move started with the swing clear: the
+/// open is refused `in-the-swing` as its effects would land, naming it, and the thing stays shut; the walker stands
+/// where it walked, the leaf never through it.
+fn walked_in_while_it_swings_is_refused(t: Hinged) {
+    // The second Soul 0.1 m out from where the leaf would hold it, before the door on the diagonal from the hinge; it
+    // walks in 0.3 m.
+    let edge = (0..2_000)
+        .rev()
+        .step_by(10)
+        .find(|k| in_swing(t, off_hinge(*k, *k), true))
+        .unwrap();
+    let (first, second, into) = (
+        off_hinge(900, -700),
+        off_hinge(edge + 80, edge + 80),
+        off_hinge(edge - 150, edge - 150),
+    );
+    assert!(!in_swing(t, first, true) && !in_swing(t, second, true));
+    assert!(in_swing(t, into, true), "it walks into the swing");
+    let (run, _) = door_world_as(t, "midway", first, second, true);
+    let world = run.world.as_ref().unwrap();
+    let (open, walk) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    let arrive = |tick, soul, verb: &str, target, parameters, reply| {
+        let bytes = intent_bytes(soul, 1, verb, target, parameters);
+        world
+            .events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+    };
+    arrive(1, w1(), "eden:open", Some(door()), BTreeMap::new(), open.0);
+    // Once the open's move is under way: it started with the second Soul clear.
+    arrive(
+        WALK_IN_AT,
+        w2(),
+        "test:walk",
+        Some(ground()),
+        point(into),
+        walk.0,
+    );
+    let (done, ran) = std::sync::mpsc::channel();
+    world
+        .events
+        .send(answers::Event::RunTo { tick: 200, done })
+        .unwrap();
+    ran.recv().unwrap();
+    let final_of = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
+        let ends: Vec<_> = rx
+            .try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .collect();
+        assert_eq!(ends.len(), 1, "one final answer");
+        answer_in(&ends[0]).1
+    };
+    let (opened, walked) = (final_of(&open.1), final_of(&walk.1));
+    let there = run.at(w2());
+    let moves = run.touches();
+    println!(
+        "#8300 {} walked in mid-swing: open {opened:?}, walk {walked:?}, walker at {there:?}, moves {moves:?}",
+        t.kind
+    );
+    walked.expect("the walk ends where it was sent");
+    assert!(
+        !moves.is_empty(),
+        "the open's swing played before it landed"
+    );
+    assert_eq!(opened, Err("in-the-swing".into()));
+    assert!(in_swing(t, there, true), "the walker stands in the swing");
+    assert!(
+        !run.open(),
+        "it stays shut, the leaf not through the walker"
+    );
+}
+
+/// The tick the second Soul's walk into the swing arrives at, 50 ms each: after the open's move starts, with the leaf
+/// still to turn as its effects land (without the check as they land, the leaf turns through the walker for a walk
+/// arriving at any tick from 1 to 5).
+const WALK_IN_AT: i64 = 3;
+
+#[test]
+fn i8300_door_a_soul_walking_into_the_swing_while_it_plays_has_the_open_refused() {
+    walked_in_while_it_swings_is_refused(DOOR);
+}
+
+#[test]
+fn i8300_garden_gate_a_soul_walking_into_the_swing_while_it_plays_has_the_open_refused() {
+    walked_in_while_it_swings_is_refused(GATE);
 }
 
 #[test]

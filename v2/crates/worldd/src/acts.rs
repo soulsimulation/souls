@@ -1824,14 +1824,16 @@ impl Sight<'_> {
 
 impl Sight<'_> {
     /// #8300: the space the moving parts of `target` would sweep if its fields `sets` (by number) took those values,
-    /// each part's wedge carried onto the floor `body` stands on ([`Sight::carry`]), with that floor. None when no
-    /// part would turn.
-    fn sweeps_on_floor(
+    /// in the thing's frame: each part with its wedge, and how high the parts stand (its entry's `geometry.bounds_mm`;
+    /// with none, as high as any body). None when no part would turn.
+    fn sweeps_of(
         &self,
-        body: Id,
         target: Id,
         sets: &[(u64, replica::encode::Value)],
-    ) -> Option<(Id, Vec<replica::kinds::parts::Sweep>)> {
+    ) -> Option<(
+        Vec<(replica::kinds::parts::Part, replica::kinds::parts::Sweep)>,
+        i64,
+    )> {
         use replica::kinds::parts;
         let n = self.tree.node(self.tree.handle(target)?)?;
         let entry = entry_in(self.kinds, self.tree, &n)?;
@@ -1844,38 +1846,72 @@ impl Sight<'_> {
             let (_, v) = sets.iter().find(|(f, _)| *f == k)?;
             parts::held_words(&entry, field, v)
         };
-        let fields = n.fields();
-        let found = parts::sweeps(&entry, &parts::held(&entry, fields), &after);
+        let found = parts::sweeps(&entry, &parts::held(&entry, n.fields()), &after);
         if found.is_empty() {
             return None;
         }
-        let me = self.bodies.get(&body)?;
-        let (floor, _) = self.body_on_floor(body, me);
-        let on = |x: i64, z: i64| {
+        let high = match entry
+            .get("geometry")
+            .and_then(|g| g.get("bounds_mm"))
+            .and_then(Json::arr)
+            .and_then(|b| b.get(1))
+        {
+            Some(Json::Int(h)) => i64::try_from(*h).ok().and_then(|h| h.checked_mul(1000)),
+            _ => None,
+        };
+        Some((found, high.unwrap_or(i64::MAX / 4)))
+    }
+
+    /// #8300: the sweeps `found` of `target`'s parts ([`Sight::sweeps_of`]) carried onto floor `floor`, seen for
+    /// `body`'s build: each wedge on that floor, with the heights it spans there, from the part's foot up `high` µm. A
+    /// floor of the thing's own (a building's) is its frame; any other is reached as a reach is ([`Sight::carry`]): the
+    /// ground under the thing, or a floor of the building it stands in, from a body on either side of an outer door.
+    /// Empty when the thing stands over no part of that floor (another building's).
+    fn sweeps_onto(
+        &self,
+        body: Id,
+        target: Id,
+        floor: Id,
+        (found, high): (
+            &[(replica::kinds::parts::Part, replica::kinds::parts::Sweep)],
+            i64,
+        ),
+    ) -> Vec<(replica::kinds::parts::Sweep, [i64; 2])> {
+        let own_floor = self
+            .tree
+            .handle(floor)
+            .and_then(|h| self.tree.node(h))
+            .is_some_and(|f| {
+                f.parent() == Some(target) && f.place().is_none_or(|p| p.position == Vec3::ZERO)
+            });
+        let on = |p: Vec3| {
+            if own_floor {
+                return Some(p);
+            }
             self.with_view(body, |view| {
-                self.carry(view, target, Vec3::new(x, 0, z), &|f| {
-                    self.same_frame(f, floor)
-                })
+                self.carry(view, target, p, &|f| self.same_frame(f, floor))
             })
             .flatten()
-            .map(|(_, q)| [q.x, q.z])
+            .map(|(_, q)| q)
         };
-        let carried = found
+        found
             .iter()
-            .filter_map(|(_, s)| {
-                let pivot = on(s.pivot[0], s.pivot[1])?;
+            .filter_map(|(part, s)| {
+                let foot = part.pivot.y;
+                let pivot = on(Vec3::new(s.pivot[0], foot, s.pivot[1]))?;
                 let end = |d: [i64; 2]| {
-                    on(s.pivot[0] + d[0], s.pivot[1] + d[1])
-                        .map(|q| [q[0] - pivot[0], q[1] - pivot[1]])
+                    on(Vec3::new(s.pivot[0] + d[0], foot, s.pivot[1] + d[1]))
+                        .map(|q| [q.x - pivot.x, q.z - pivot.z])
                 };
-                Some(parts::Sweep {
-                    pivot,
+                let carried = replica::kinds::parts::Sweep {
+                    pivot: [pivot.x, pivot.z],
                     from: end(s.from)?,
                     to: end(s.to)?,
-                })
+                    turn_mdeg: s.turn_mdeg,
+                };
+                Some((carried, [pivot.y, pivot.y.saturating_add(high)]))
             })
-            .collect();
-        Some((floor, carried))
+            .collect()
     }
 
     /// #8300: an approach's aim `aim` (on floor `floor`, at the move's point `at`) moved clear of what a part of the
@@ -1887,12 +1923,14 @@ impl Sight<'_> {
         let Some((thing, sets)) = self.swing_sets.get(&body) else {
             return aim;
         };
-        let Some((on, sweeps)) = self.sweeps_on_floor(body, *thing, sets) else {
+        let Some(found) = self.sweeps_of(*thing, sets) else {
             return aim;
         };
-        if on != floor {
-            return aim;
-        }
+        let sweeps: Vec<_> = self
+            .sweeps_onto(body, *thing, floor, (&found.0, found.1))
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect();
         let clear = self.radius_of(body) + skills::route::AT_GOAL;
         let held = |q: [i64; 2]| sweeps.iter().any(|s| s.holds(q, clear));
         if !held([aim.x, aim.z]) {
@@ -1933,8 +1971,7 @@ impl Sight<'_> {
 }
 
 impl Reach for Sight<'_> {
-    /// #8300: each body on `body`'s floor whose edge is within the sweep ([`Sight::sweeps_on_floor`]), with the place
-    /// nearest it clear of every part's sweep by its radius.
+    /// #8300: the point on the part where it is now and once moved, the entry as written posed each way.
     fn touch(
         &self,
         target: Id,
@@ -1974,23 +2011,45 @@ impl Reach for Sight<'_> {
         ))
     }
 
+    /// #8300: each body, on whichever floor it stands, whose edge is within the sweep carried onto that floor
+    /// ([`Sight::sweeps_onto`]) at a height the parts span, with the place nearest it clear of every part's sweep by its
+    /// radius.
     fn in_swing(
         &self,
         body: Id,
         target: Id,
         sets: &[(u64, replica::encode::Value)],
     ) -> Vec<(Id, [i64; 2])> {
-        let Some((floor, sweeps)) = self.sweeps_on_floor(body, target, sets) else {
+        let Some((found, high)) = self.sweeps_of(target, sets) else {
             return Vec::new();
         };
+        // Each body on its own floor, whichever it is: the swing carried onto it, and held there only at the heights
+        // the parts span, so a Soul inside an outer door counts as one outside it does, and one a storey up does not.
+        let mut onto: BTreeMap<Id, Vec<(replica::kinds::parts::Sweep, [i64; 2])>> = BTreeMap::new();
         let mut out = Vec::new();
         for (id, b) in self.bodies.iter() {
             let (on, p) = self.body_on_floor(body, b);
-            let r = self.radius_of(*id);
-            if on != floor || !sweeps.iter().any(|s| s.holds([p.x, p.z], r)) {
+            let sweeps = onto
+                .entry(on)
+                .or_insert_with(|| self.sweeps_onto(body, target, on, (&found, high)));
+            let (r, tall) = (
+                self.radius_of(*id),
+                self.builds
+                    .get(id)
+                    .map_or(sim::slots::STANDARD_BUILD.height_mm, |b| b.height_mm)
+                    .saturating_mul(1000),
+            );
+            let held: Vec<_> = sweeps
+                .iter()
+                .filter(|(s, [low, top])| {
+                    p.y < *top && *low < p.y.saturating_add(tall) && s.holds([p.x, p.z], r)
+                })
+                .map(|(s, _)| *s)
+                .collect();
+            if held.is_empty() {
                 continue;
             }
-            let clear = sweeps.iter().fold([p.x, p.z], |q, s| s.clear_of(q, r));
+            let clear = held.iter().fold([p.x, p.z], |q, s| s.clear_of(q, r));
             out.push((*id, clear));
         }
         out

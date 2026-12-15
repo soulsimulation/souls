@@ -165,6 +165,10 @@ pub fn posed(entry: &Value, now: &dyn Fn(&str) -> Option<String>) -> Option<Valu
                 .as_deref(),
         )
     };
+    // At rest, nothing to carry: the entry as it is, uncopied.
+    if parts.iter().all(|p| turn(p) == 0) {
+        return None;
+    }
     let mut moved = false;
     let mut out = entry.clone();
     let Value::Obj(sections) = &mut out else {
@@ -202,13 +206,16 @@ pub fn posed(entry: &Value, now: &dyn Fn(&str) -> Option<String>) -> Option<Valu
 }
 
 /// The plan (x and z, µm, the thing's frame) of the space a part sweeps as it turns from one turn to another: the
-/// wedge about `pivot` out to `reach`, from the edge's way at `from` round to its way at `to`.
+/// wedge about `pivot` out to `reach`, from the edge's way at `from` round to its way at `to`, the way the part turns
+/// and as far (`turn_mdeg`): a half turn sweeps a half disc, three quarters three quarters of one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sweep {
     pub pivot: [i64; 2],
     /// The part's edge at the turn it starts from and at the turn it ends at, from the pivot.
     pub from: [i64; 2],
     pub to: [i64; 2],
+    /// How far it turns from `from` to `to`, signed, millidegrees about +y.
+    pub turn_mdeg: i64,
 }
 
 /// Each part of `entry` whose field a change moves: its words before (`now`, none: the default) and after (`after`,
@@ -235,6 +242,7 @@ pub fn sweeps(
                 pivot: [p.pivot.x, p.pivot.z],
                 from: way(a)?,
                 to: way(b)?,
+                turn_mdeg: b.checked_sub(a)?,
             };
             Some((p, s))
         })
@@ -264,16 +272,35 @@ impl Sweep {
         (f[0] * f[0] + f[1] * f[1]).isqrt()
     }
 
-    /// Whether a point `q` (x and z, the thing's frame) lies within the wedge, the turn taken the short way round.
-    fn within_wedge(&self, d: [i128; 2]) -> bool {
-        let (a, b) = (wide(self.from), wide(self.to));
-        let turn = cross(a, b);
-        if turn == 0 {
+    /// Which way the part turns, as the sign of a cross product: 1 when it turns +x onto +z (a turn of -90000 about
+    /// +y, as the page draws it).
+    fn side(&self) -> i128 {
+        -i128::from(self.turn_mdeg.signum())
+    }
+
+    /// Whether the way `d` from the pivot lies within the angle the part turns through, from `from` the way it turns:
+    /// for a turn under a half turn the short way, at a half turn the half plane, past one all but the angle it does
+    /// not reach, and a whole turn or more all round.
+    fn within_angle(&self, d: [i128; 2]) -> bool {
+        let t = self.turn_mdeg.unsigned_abs();
+        if t == 0 {
             return false;
         }
-        let (s1, s2) = (cross(a, d), cross(d, b));
-        let same = |s: i128| s == 0 || s.signum() == turn.signum();
-        same(s1) && same(s2) && (d[0] * d[0] + d[1] * d[1]).isqrt() <= self.reach()
+        if t >= 360_000 {
+            return true;
+        }
+        let (a, b, s) = (wide(self.from), wide(self.to), self.side());
+        let (past_from, before_to) = (s * cross(a, d) >= 0, s * cross(d, b) >= 0);
+        match t.cmp(&180_000) {
+            std::cmp::Ordering::Less => past_from && before_to,
+            std::cmp::Ordering::Equal => past_from,
+            std::cmp::Ordering::Greater => past_from || before_to,
+        }
+    }
+
+    /// Whether a point `d` (x and z, from the pivot) lies within the wedge.
+    fn within_wedge(&self, d: [i128; 2]) -> bool {
+        self.within_angle(d) && (d[0] * d[0] + d[1] * d[1]).isqrt() <= self.reach()
     }
 
     /// How far point `q` (x and z, µm, the thing's frame) is from the wedge: 0 within.
@@ -288,10 +315,7 @@ impl Sweep {
         // Outside: the nearer of the two straight sides, and of the arc when the point is within the turn's angle.
         let (a, b) = (wide(self.from), wide(self.to));
         let mut near = to_segment(d, a).min(to_segment(d, b));
-        let turn = cross(a, b);
-        let between = (cross(a, d).signum() == turn.signum() || cross(a, d) == 0)
-            && (cross(d, b).signum() == turn.signum() || cross(d, b) == 0);
-        if between {
+        if self.within_angle(d) {
             let r = (d[0] * d[0] + d[1] * d[1]).isqrt();
             near = near.min((r - self.reach()).abs());
         }
@@ -323,6 +347,10 @@ impl Sweep {
         };
         let mut best: Option<(i128, [i128; 2])> = None;
         let mut offer = |p: [i128; 2]| {
+            // A place across a side of a wedge past a half turn may lie in its other part: only a clear one is offered.
+            if self.holds(back(p), clear) {
+                return;
+            }
             let gap = (p[0] - d[0]).pow(2) + (p[1] - d[1]).pow(2);
             if best.is_none_or(|(g, _)| gap < g) {
                 best = Some((gap, p));
@@ -335,11 +363,8 @@ impl Sweep {
             offer([d[0] * out / r, d[1] * out / r]);
         }
         // Out across each straight side, to its outer side (away from the other side).
-        let turn = cross(wide(self.from), wide(self.to));
-        for (side, sign) in [
-            (wide(self.from), -turn.signum()),
-            (wide(self.to), turn.signum()),
-        ] {
+        let s = self.side();
+        for (side, sign) in [(wide(self.from), -s), (wide(self.to), s)] {
             let len = (side[0] * side[0] + side[1] * side[1]).isqrt().max(1);
             // The normal to the side that points away from the wedge.
             let n = [-side[1] * sign, side[0] * sign];
@@ -462,5 +487,59 @@ mod tests {
         }
         let out = [-500_000 + 1_400_000, 300_000];
         assert_eq!(w.clear_of(out, r), out, "already clear");
+    }
+
+    /// The wedge a turn sweeps is taken the way the part turns and as far: a half turn its half disc (none held
+    /// before), three quarters all but the quarter it never reaches (not the short quarter between its two ends), a
+    /// whole turn all round; and each place clear of it is clear.
+    #[test]
+    fn a_half_turn_or_more_sweeps_as_far_as_it_turns() {
+        let leaf = |turn: i64| Sweep {
+            pivot: [0, 0],
+            from: [1_000_000, 0],
+            to: {
+                let v = Quat::from_yaw_mdeg(turn)
+                    .unwrap()
+                    .rotate(Vec3::new(1_000_000, 0, 0))
+                    .unwrap();
+                [v.x, v.z]
+            },
+            turn_mdeg: turn,
+        };
+        let r = 100_000;
+        let (q_pp, q_mp, q_mm, q_pm) = (
+            [500_000, 500_000],
+            [-500_000, 500_000],
+            [-500_000, -500_000],
+            [500_000, -500_000],
+        );
+        let quarter = leaf(-90_000);
+        assert!(quarter.holds(q_pp, r) && !quarter.holds(q_mp, r) && !quarter.holds(q_pm, r));
+        let half = leaf(-180_000);
+        assert!(
+            half.holds(q_pp, r) && half.holds(q_mp, r),
+            "the half it sweeps"
+        );
+        assert!(
+            !half.holds(q_mm, r) && !half.holds(q_pm, r),
+            "not the other half"
+        );
+        let back = leaf(180_000);
+        assert!(
+            back.holds(q_pm, r) && back.holds(q_mm, r),
+            "the other way round"
+        );
+        assert!(!back.holds(q_pp, r), "not the half it does not sweep");
+        let three = leaf(-270_000);
+        assert!(three.holds(q_pp, r) && three.holds(q_mp, r) && three.holds(q_mm, r));
+        assert!(!three.holds(q_pm, r), "the quarter it never reaches");
+        let whole = leaf(-360_000);
+        assert!([q_pp, q_mp, q_mm, q_pm].iter().all(|q| whole.holds(*q, r)));
+        for w in [half, back, three, whole] {
+            for q in [q_pp, q_mp, q_mm, q_pm] {
+                let c = w.clear_of(q, r);
+                assert!(!w.holds(c, r), "{:?}: {q:?} -> {c:?}", w.turn_mdeg);
+            }
+        }
     }
 }
