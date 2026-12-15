@@ -26,7 +26,7 @@ use crate::kinds::defined;
 use crate::pose::{Quat, Support, Vec3};
 use crate::rules::json;
 use crate::sync::{Copy, Descent, read_hashes, read_records, wire};
-use crate::world_model::{Audience, Kind, parse_kinds, plain, takes};
+use crate::world_model::{Audience, Kind, plain, takes};
 use std::collections::{BTreeMap, BTreeSet};
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
@@ -1016,13 +1016,25 @@ fn json_str(s: &str) -> String {
 /// Ordinary kinds text names its references together. An imported world's lines are independently named instead
 /// (`import_eden::name_kind`), and may hold several revisions of one plain name. Keep each under its full hash.
 fn creator_kinds(text: &str) -> Result<BTreeMap<String, Kind>, crate::world_model::Refusal> {
-    let mut kinds = parse_kinds(text).or_else(|_| -> Result<_, crate::world_model::Refusal> {
-        let mut kinds = BTreeMap::new();
-        for line in text.lines() {
-            kinds.extend(parse_kinds(line)?);
-        }
-        Ok(kinds)
-    })?;
+    creator_kinds_and_covers(text).map(|(kinds, _)| kinds)
+}
+
+/// [`creator_kinds`], with what each kind is as ground cover (section 25, #8371) by full name, from the same one read
+/// of the text; a kind the world takes at its own revision has its taken line's.
+fn creator_kinds_and_covers(
+    text: &str,
+) -> Result<crate::world_model::KindsAndCovers, crate::world_model::Refusal> {
+    use crate::world_model::parse_kinds_and_covers;
+    let (mut kinds, mut covers) =
+        parse_kinds_and_covers(text).or_else(|_| -> Result<_, crate::world_model::Refusal> {
+            let (mut kinds, mut covers) = (BTreeMap::new(), BTreeMap::new());
+            for line in text.lines() {
+                let (k, c) = parse_kinds_and_covers(line)?;
+                kinds.extend(k);
+                covers.extend(c);
+            }
+            Ok((kinds, covers))
+        })?;
     // C3 extends body admission at boot without revising imported kind definitions. The world's export names
     // those exact full place kinds; both description and local checks apply the same in-memory extension.
     for line in text
@@ -1101,18 +1113,34 @@ fn creator_kinds(text: &str) -> Result<BTreeMap<String, Kind>, crate::world_mode
     // #7412: a kind the world takes at its own revision is checked under the pin its things hold, with the boot
     // admissions above.
     crate::world_model::take_revisions(text, &mut kinds)?;
-    Ok(kinds)
+    for line in text.lines().map(str::trim) {
+        if let Some([world, pin]) = line
+            .strip_prefix("# souls-kind-taken ")
+            .map(|l| l.split_whitespace().collect::<Vec<_>>())
+            .as_deref()
+            && let Some(c) = covers.get(*pin).cloned()
+        {
+            covers.entry((*world).to_owned()).or_insert(c);
+        }
+    }
+    Ok((kinds, covers))
 }
 
 /// The kinds a world pins, from its kinds text, as JSON `{"<full name>": {"owner": .., "admits": [..], "slots":
 /// {"<n>": [..]}}}`: what a creator may place, and in what.
 #[wasm_bindgen(js_name = editKinds)]
 pub fn edit_kinds(kinds: &str) -> Result<String, JsError> {
-    let kinds = creator_kinds(kinds).map_err(|e| JsError::new(&format!("kinds-text: {e:?}")))?;
-    Ok(kinds_json(&kinds))
+    let (kinds, covers) =
+        creator_kinds_and_covers(kinds).map_err(|e| JsError::new(&format!("kinds-text: {e:?}")))?;
+    Ok(kinds_json(&kinds, &covers))
 }
 
-fn kinds_json(kinds: &BTreeMap<String, Kind>) -> String {
+/// `{"<full name>": {"owner", "admits", "slots", "ground"?}}`: `ground` is what the kind is as ground cover,
+/// `{"cover": "plants" | "ground", "palettes": [...]}`, for a kind that says (#8371).
+fn kinds_json(
+    kinds: &BTreeMap<String, Kind>,
+    covers: &BTreeMap<String, crate::world_model::Cover>,
+) -> String {
     let list = |l: &BTreeSet<String>| l.iter().map(|n| json_str(n)).collect::<Vec<_>>().join(",");
     let out: Vec<String> = kinds
         .iter()
@@ -1122,8 +1150,16 @@ fn kinds_json(kinds: &BTreeMap<String, Kind>) -> String {
                 .iter()
                 .map(|(n, l)| format!(r#""{n}":[{}]"#, list(l)))
                 .collect();
+            let ground = covers.get(name).map_or(String::new(), |c| {
+                let p: Vec<String> = c.palettes.iter().map(|p| json_str(p)).collect();
+                format!(
+                    r#","ground":{{"cover":{},"palettes":[{}]}}"#,
+                    json_str(&c.cover),
+                    p.join(",")
+                )
+            });
             format!(
-                r#"{}:{{"owner":{},"admits":[{}],"slots":{{{}}}}}"#,
+                r#"{}:{{"owner":{},"admits":[{}],"slots":{{{}}}{ground}}}"#,
                 json_str(name),
                 json_str(&k.owner),
                 list(&k.children),
@@ -1249,6 +1285,20 @@ fn copy_defined(nodes: &BTreeMap<Id, Held>) -> BTreeMap<String, Kind> {
     out
 }
 
+/// What each of the creator's kinds `own` (by full name) is as ground cover, from its record on the copy (#8371).
+fn defined_covers(
+    nodes: &BTreeMap<Id, Held>,
+    own: &BTreeMap<String, Kind>,
+) -> BTreeMap<String, crate::world_model::Cover> {
+    nodes
+        .values()
+        .filter_map(|h| h.definition.as_ref())
+        .filter(|(full, _)| own.contains_key(full))
+        .filter_map(|(_, b)| defined::read(b, &|_| false).ok())
+        .filter_map(|d| Some((d.full, d.cover?)))
+        .collect()
+}
+
 /// The kinds a creator defined in the world (#3697), from the copy (not `souls:kind` itself), in [`edit_kinds`]'s JSON: what `describe` lists
 /// beside the boot kinds, and what a place may name.
 #[wasm_bindgen(js_name = definedKinds)]
@@ -1256,7 +1306,9 @@ pub fn defined_kinds(copy: &WasmCopy) -> Result<String, JsError> {
     let nodes = held(&copy.copy, &BTreeSet::new()).map_err(|e| JsError::new(&e))?;
     let mut own = copy_defined(&nodes);
     own.remove(&defined::kind().0);
-    Ok(kinds_json(&own))
+    // #8371: what each is as ground cover, from its record, as a boot kind's is from its line.
+    let covers = defined_covers(&nodes, &own);
+    Ok(kinds_json(&own, &covers))
 }
 
 /// The engine's generic kind a definition is a node of (#3697): what a `define` places, never listed as a creator's.
