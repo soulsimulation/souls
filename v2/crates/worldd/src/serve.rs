@@ -59,11 +59,10 @@
 //! started at tick <n> state <hash>`: after a SIGKILL that hash is the last logged tick's (K18's A3), bodies included.
 //! Each record the loop syncs comes back on [`answers::Config::synced`] and goes to the public observer, off the clock
 //! thread. No body stands on a first start; after it, each body the log has stands where the log last had it.
-//! `world.json`'s Souls are their tokens' grants (`souls.tokens`), born as any Soul is. A start with no
-//! `views/world.json` waits at most 10 s for its public stream's first flush; a stream still rebuilding a long history
-//! then (a rehearsal's scratch copy) or held by a stalled store finishes after the world listens, its health
-//! `stream` `recovering` until it serves: with no pointer while a stalled store holds it, and while a long history is
-//! rebuilt with a pointer that names the stream still being written.
+//! `world.json`'s Souls are their tokens' grants (`souls.tokens`), born as any Soul is. No start waits for its public
+//! stream (#8398): its first flush finishes after the world listens, its health `stream` `recovering` until it
+//! serves: with no pointer yet on a fresh world or while a stalled store holds it, and while a long history is rebuilt
+//! with a pointer that names the stream still being written.
 //!
 //! **Joins and leaves** (C3, #3367): no Soul stands in the world until it acts. A Soul's first intent, sent with
 //! its token through the gateway, births its body by K10 (`answers::Join`): a `souls:body` node on the open ground by
@@ -352,10 +351,6 @@ fn watch_disk(dir: PathBuf, sheds: bool) {
 
 /// K5's checkpoint interval: one each 8 MiB of log (the bench constant, as `worldd fork`).
 const EVERY: u64 = 8 << 20;
-/// How long a world with no public pointer waits for its stream's first flush before it listens with the stream still
-/// recovering. A new world's first flush takes well under a second; a long history rebuilt from record 0 (Eden's
-/// rehearsal copy, 77k records: over 600 s) or a stalled store never holds the world's start.
-const STREAM_FIRST_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 /// R12: the waits after each refused recovery of the public stream, ms; the last repeats until it serves.
 const STREAM_RETRY_MS: [u64; 7] = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000];
 
@@ -5149,13 +5144,11 @@ fn serve(args: &[String]) -> R<()> {
         crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
     }
     let views_dir = views.clone();
-    // "Listening" means servable: the public pointer (views/world.json) and the stream it names are there (#3746). A
-    // restart already has them from its last run (the same header and key, so the same pointer); a fresh world waits
-    // for the stream's first flush, which on a fresh world has no history to replay, at most STREAM_FIRST_WITHIN.
-    let pointer_path = views.join("world.json");
-    let fresh = !pointer_path.exists();
-    // `true` once the stream serves, `false` for each refused try while it is degraded (R12).
-    let (ready_tx, ready_rx) = channel::<bool>();
+    // "Listening" means the world takes connections: its engine has started and its clock runs. A connection needs
+    // nothing of the public stream, so no start waits for it (#8398): its first flush, synced files on a disk that
+    // may stall for seconds each, finishes on its own thread. Until then `health.json`'s `stream` says `recovering`,
+    // and a fresh world has no pointer yet (views/world.json), as a restart rebuilding a long history already did.
+    measures::STREAM.recovering();
     let stream_header = built.header.clone();
     let stream_history = disk.clone();
     // What a closed container holds stays out of the public stream too (#3948).
@@ -5285,7 +5278,6 @@ fn serve(args: &[String]) -> R<()> {
                             eprintln!(
                                 "worldd: the public stream is degraded, no viewers: {fault}; try {tries} refused, the next in {wait} ms"
                             );
-                            let _ = ready_tx.send(false);
                             // The wait, answering each ask to sleep meanwhile: a degraded stream writes no sleeping
                             // pointer, so the world stays awake.
                             for _ in 0..wait / 100 {
@@ -5354,7 +5346,6 @@ fn serve(args: &[String]) -> R<()> {
                 };
                 published(&writer);
                 stamp("public stream");
-                let _ = ready_tx.send(true);
                 // Whether the last batch read from the log left more there: the next is read at once.
                 let mut reading = false;
                 loop {
@@ -5466,34 +5457,10 @@ fn serve(args: &[String]) -> R<()> {
             }
         })
         .map_err(|e| e.to_string())?;
-    // A fresh world waits for its stream's first flush, or for its first refused try (R12): then it listens degraded,
-    // with no pointer, and the stream thread tries again until it serves. The wait is bounded ([`STREAM_FIRST_WITHIN`]):
-    // a world with a history and no pointer (a rehearsal's scratch copy, a folder whose views were lost) rebuilds its
-    // stream from record 0, which takes Eden minutes, and a stalled store holds the recovery's reads. Such a world
-    // listens with its stream still `recovering`: no pointer while the store holds it, or a pointer naming the stream
-    // still being rebuilt.
-    if fresh
-        && let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) =
-            ready_rx.recv_timeout(STREAM_FIRST_WITHIN)
-    {
-        return Err(
-            "public-stream: stopped before its first flush; the world is not servable".into(),
-        );
-    }
-    // ... and the clock runs: its first tick is done, after it reports the state this start resumes from (`worldd:
-    // started at tick`). The public stream no longer holds the start-up path, so without this a restart could say
-    // listening before the clock had started.
+    // The clock runs: its first tick is done, after it reports the state this start resumes from (`worldd: started at
+    // tick`). Without this a start could say listening before the clock had started.
     while world.beat.read().0 < 0 {
         std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    if !pointer_path.is_file()
-        && !measures::STREAM.is_degraded()
-        && !measures::STREAM.is_recovering()
-    {
-        return Err(format!(
-            "public-pointer-missing: {}",
-            pointer_path.display()
-        ));
     }
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).map_err(io(&socket))?;
