@@ -181,7 +181,7 @@ fn i7417_an_own_seat_a_sit_takes_by_name_is_a_tie_with_its_links() {
     let t = tie_of(&entry, "sit_in", &all, node, soul).expect("a tie");
     assert!(!t.stand, "a sitting place, not a standing one");
     assert_eq!((t.on, t.slot), (node, 3), "its own third slot");
-    assert_eq!(t.links, vec!["eden:player", "eden:turn"]);
+    assert_eq!(t.links, vec!["eden:player", "eden:turn", "eden:top"]);
     assert_eq!(t.soul, soul);
 }
 
