@@ -2220,7 +2220,9 @@ impl Town {
                             }
                             Change::Set { node, field, .. } if Self::words(tree, *node, *field) => {
                             }
-                            Change::Remove { node } | Change::Set { node, .. } => {
+                            Change::Remove { node }
+                            | Change::Set { node, .. }
+                            | Change::Rows { node, .. } => {
                                 refs.insert(*node);
                             }
                             Change::Reparent { node, from, pose } => {

@@ -2304,3 +2304,130 @@ fn a5006_a_building_placed_live_brings_its_rooms_and_doorways_in_one_edit() {
     assert!(none.is_empty());
     assert_eq!(copy_edit.ops.len(), 1, "a copy's place gains nothing");
 }
+
+/// #8380: rows into a field of rows (a land edit's terrain tiles) go into the log and the stream as the rows they
+/// change, never the whole field again; the client's copy, the stream's frame and the archive read back after a
+/// restart all hold the field as a set of it would leave it.
+#[test]
+fn a_rows_edit_is_logged_and_streamed_as_the_rows_it_changes() {
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let row = |k: u64, b: u8| {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Bytes(vec![b; 4096]),
+        ])
+    };
+    let whole = |b: &[u8]| Value::Array((0..64).map(|k| row(k, b[k as usize])).collect());
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: whole(&[1; 64]),
+        }],
+    )
+    .expect("a field of 64 rows, 256 KB");
+    let was = w.disk.0.lock().expect("the disk").bytes.len();
+    let v = w.live.version();
+    let c = w
+        .edit(
+            w.creator(),
+            v,
+            vec![Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![row(3, 2)],
+            }],
+        )
+        .expect("one row replaced");
+    let logged = w.disk.0.lock().expect("the disk").bytes.len() - was;
+    println!(
+        "a 256 KB field, one row of 4 KB replaced: part {} bytes, log {logged} bytes",
+        c.part.stored().len()
+    );
+    assert!(
+        c.part.stored().len() < 16 << 10 && logged < 16 << 10,
+        "the part carries the row, not the field: part {}, log {logged}",
+        c.part.stored().len()
+    );
+    let mut want = [1; 64];
+    want[3] = 2;
+    let field = |live: &Replica| {
+        node(live, cr).and_then(|_| {
+            let t = live.tree();
+            t.node(t.handle(cr)?)?.fields().get(&ROWS).cloned()
+        })
+    };
+    assert_eq!(field(&w.live), Some(whole(&want)));
+    assert_eq!(field(&w.client), Some(whole(&want)), "the client's copy");
+    let reread = w.close();
+    assert_eq!(field(&reread), Some(whole(&want)), "kept across a restart");
+}
+
+#[test]
+/// #8380: an undo or a redo of a rows edit (`Change::Rows`, as the undo of one writes too) is judged at its node's
+/// place, as a set is: once a later claim holds the thing, writing its rows again is refused `edit.claimed`.
+fn an_undo_of_a_rows_edit_inside_a_later_claim_is_refused_claimed() {
+    use replica::edit::claims::{F_CLAIMS, judge_effects};
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let row = |k: u64, b: u8| {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Uint(u64::from(b)),
+        ])
+    };
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Array((0..4).map(|k| row(k, 1)).collect()),
+        }],
+    )
+    .expect("a field of four rows");
+    let v = w.live.version();
+    let c = w
+        .edit(
+            w.creator(),
+            v,
+            vec![Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![row(2, 7)],
+            }],
+        )
+        .expect("one row replaced");
+    assert!(
+        c.part.effects.iter().any(|e| matches!(&e.body, replica::effects::Body::Changes(cs) if cs.iter().any(|c| matches!(c.change, replica::effects::Change::Rows { .. })))),
+        "written as rows"
+    );
+    assert_eq!(
+        judge_effects(&w.live, &c.part.effects),
+        Ok(()),
+        "no claim yet"
+    );
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![set_root(
+            w.root,
+            F_CLAIMS,
+            Value::Array(vec![claim_row("c:crate", "part:crate", [-10, -10, 10, 10])]),
+        )],
+    )
+    .expect("claimed since");
+    let r = judge_effects(&w.live, &c.part.effects).expect_err("inside a claim");
+    assert_eq!(r.name, "edit.claimed", "{r:?}");
+    w.close();
+}

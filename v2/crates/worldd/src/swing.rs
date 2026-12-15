@@ -301,6 +301,16 @@ impl Turning {
                     Change::Set {
                         node, field, to, ..
                     } => self.set(kinds, tree, (*node, *field, to), now),
+                    // #8380: a rows write sets its field to what the tree now holds, row by row.
+                    Change::Rows { node, field, .. } => {
+                        if let Some(to) = tree
+                            .handle(*node)
+                            .and_then(|h| tree.node(h))
+                            .and_then(|n| n.fields().get(field).cloned())
+                        {
+                            self.set(kinds, tree, (*node, *field, &to), now);
+                        }
+                    }
                     _ => {}
                 }
             }

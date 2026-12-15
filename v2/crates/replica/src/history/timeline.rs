@@ -111,7 +111,8 @@ impl Index {
         let mut change = |c: &Change| match c {
             Change::Create { node, .. }
             | Change::Reparent { node, .. }
-            | Change::Set { node, .. } => {
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. } => {
                 ids.insert(*node);
             }
             Change::Motion(m) => {

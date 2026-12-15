@@ -126,6 +126,8 @@
 // worldd's real clock (`Real`): the one place the process reads time.
 #![allow(clippy::disallowed_methods)]
 
+mod support_facts;
+
 use crate::acts::{self, Acts};
 use crate::bodies::{self, Ask, Asked, Bodies, Cut, HeldFrom, Placed};
 use crate::buildsafe;
@@ -2389,7 +2391,7 @@ impl Heavens {
 fn sets_weather(part: &Part) -> bool {
     part.effects.iter().any(|e| match &e.body {
         Body::Changes(cs) => cs.iter().any(|c| {
-            matches!(&c.change, Change::Set { field, .. }
+            matches!(&c.change, Change::Set { field, .. } | Change::Rows { field, .. }
                 if *field == sky::F_WEATHER_NEXT || sim::edit::weather::FIELDS.contains(field))
         }),
         _ => false,
@@ -7964,6 +7966,7 @@ impl Clock {
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = self.replica.version() + k as u64;
         }
+        support_facts::refresh(&self.replica, &self.structure, &mut effects)?;
         let part = sim::commit::write_guarded(&mut self.replica, &effects, &self.structure)?;
         self.unsealed = true;
         for e in &part.effects {

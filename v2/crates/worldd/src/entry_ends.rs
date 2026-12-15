@@ -285,7 +285,9 @@ impl Ends {
                     {
                         again.insert(*node);
                     }
-                    Change::Set { node, .. } if index.ends.contains_key(node) => {
+                    Change::Set { node, .. } | Change::Rows { node, .. }
+                        if index.ends.contains_key(node) =>
+                    {
                         again.insert(*node);
                     }
                     Change::Remove { node } => {

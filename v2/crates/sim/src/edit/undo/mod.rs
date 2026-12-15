@@ -278,6 +278,8 @@ fn inverse(before: &Before, tree: &Tree, part: &Part) -> Result<Vec<Write>, Refu
     let mut created = Vec::new();
     let mut linked = Vec::new();
     let mut changed = BTreeSet::new();
+    // The fields the batch wrote as rows: they go back as rows too (#8380).
+    let mut rowed = BTreeSet::new();
     for e in &part.effects {
         let Body::Changes(cs) = &e.body else {
             return no_inverse("a body that is not changes");
@@ -287,6 +289,10 @@ fn inverse(before: &Before, tree: &Tree, part: &Part) -> Result<Vec<Write>, Refu
                 Change::Create { node, .. } => created.push(*node),
                 Change::Link { link, .. } => linked.push(*link),
                 Change::Remove { .. } => {}
+                Change::Rows { node, field, .. } => {
+                    changed.insert(*node);
+                    rowed.insert((*node, *field));
+                }
                 Change::Reparent { node, .. } | Change::Set { node, .. } => {
                     changed.insert(*node);
                 }
@@ -431,18 +437,32 @@ fn inverse(before: &Before, tree: &Tree, part: &Part) -> Result<Vec<Write>, Refu
             });
         }
         for (field, to) in &w.fields {
-            if n.fields().get(field) != Some(to) {
-                out.push(Write {
-                    node: *id,
-                    audience: n.audience(),
-                    change: Change::Set {
-                        node: *id,
-                        field: *field,
-                        to: to.clone(),
-                        by: None,
-                    },
-                });
+            let here = n.fields().get(field);
+            if here == Some(to) {
+                continue;
             }
+            // #8380: a field the batch wrote as rows goes back as the rows it changed.
+            let rows = here
+                .filter(|_| rowed.contains(&(*id, *field)))
+                .and_then(|h| replica::edit::changed_rows(h, to));
+            let change = match rows {
+                Some(rows) => Change::Rows {
+                    node: *id,
+                    field: *field,
+                    rows,
+                },
+                None => Change::Set {
+                    node: *id,
+                    field: *field,
+                    to: to.clone(),
+                    by: None,
+                },
+            };
+            out.push(Write {
+                node: *id,
+                audience: n.audience(),
+                change,
+            });
         }
     }
     Ok(out)
@@ -501,7 +521,9 @@ fn reads(tree: &Tree, writes: &[Write]) -> Vec<Id> {
     for w in writes {
         match &w.change {
             Change::Remove { node } => ids.extend(subtree(tree, *node)),
-            Change::Reparent { node, .. } | Change::Set { node, .. } => ids.push(*node),
+            Change::Reparent { node, .. }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. } => ids.push(*node),
             _ => {}
         }
     }
@@ -811,7 +833,8 @@ impl History {
                     match &c.change {
                         Change::Create { node, .. }
                         | Change::Reparent { node, .. }
-                        | Change::Set { node, .. } => {
+                        | Change::Set { node, .. }
+                        | Change::Rows { node, .. } => {
                             touched.insert(*node);
                         }
                         _ => {}

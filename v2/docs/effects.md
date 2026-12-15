@@ -21,7 +21,7 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
    `timer-missing`, `header-mismatch`, `schema-unknown`, `sequence-gap`, `change-unknown`, `record-unknown`,
    `int-out-of-range`, `not-canonical`, `name-not-pinned`, `text-not-a-name`, `not-a-record`, `encoding`, and T4's
    pose refusals such as `island-reserved` and `orientation-not-canonical`).
-3. **The generic changes are a closed list of seven** (`Change`), each `{1: number, ...}`:
+3. **The generic changes are a closed list of eight** (`Change`), each `{1: number, ...}`:
    1. create `{2: node, 3: kind (pinned), 4: pose, 5: audience, 6: fields}`; the pose's frame is the new parent and
       slot, and the audience is fixed for the node's life.
    2. remove `{2: node}`: the node, its subtree and every link with an end in them
@@ -41,8 +41,15 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
       [pose.md](pose.md) rule 13): an island owner is refused, and so is any byte form T4 would not write. Its pose
       is in the node's own frame; a sample in another frame is `frame-mismatch`.
 
+   8. rows `{2: node, 3: field number, 4: [row, ...]}` (#8380): each row in place of the field's row whose first two
+      values are its own; every row it names is already in the field, so the field keeps its length and order, and a
+      row that names none is `rows-not-in-field`. A land edit writes the terrain tiles it changes this way, never the
+      whole field again; a row added is a set of the whole field.
+
    A change number this build does not know is refused (`change-unknown`), never skipped: skipping would leave a
-   different state. Adding an eighth is a new schema.
+   different state. Rows came after the schema was fixed and left it as it was, so every world's header still reads:
+   a build without them refuses a part that holds them by name, as it would any change it does not know, and a
+   world's log from before them applies as it always did. Adding a ninth is a new schema.
 4. **A named event is a name and numbered fields:** `{1: name, 2: fields, 3: [index of a change it explains, ...]}`.
    It adds no state. Stripping every named event from a part leaves the same state hash. A state change reachable
    only through a named event would break every future viewer.
