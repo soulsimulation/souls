@@ -242,11 +242,24 @@ impl Approach<'_> {
             }
             let bend = flat(Vec3::new(at.x, 0, z))?;
             let end = flat(Vec3::new(inner, 0, z))?;
-            if feet == end {
+            let inside = self.side.inset(contact, inner, build).and_then(flat);
+            if inside.unwrap_or(end) == feet {
                 return None;
             }
-            // A switch to the other face must go back around the end.
-            preview(vec![bend, end]).or_else(|| preview(vec![round, bend, end]))?
+            let follow = |target: Option<Vec3>| {
+                let line = |mut via: Vec<Vec3>| {
+                    via.extend(target);
+                    preview(via)
+                };
+                if feet == end {
+                    return target.and_then(|p| preview(vec![p]));
+                }
+                // A switch to the other face must go back around the end.
+                line(vec![bend, end]).or_else(|| line(vec![round, bend, end]))
+            };
+            inside
+                .and_then(|v| follow(Some(v)))
+                .or_else(|| follow(None))?
         } else {
             preview(vec![to]).or_else(|| preview(vec![round, to]))?
         };
@@ -269,9 +282,50 @@ impl Approach<'_> {
 
 #[derive(Clone, Copy)]
 struct Side {
+    x: i64,
+    carrier: Option<replica::kinds::sizes::Size>,
     middle: i64,
     half: i64,
     out: i64,
+}
+
+impl Side {
+    /// Leave room for the incoming end carrier between the holder and
+    /// the connection. For loose stock, plan for a peer of the same size.
+    /// Admission still checks every real body and both hands on each step.
+    fn inset(self, contact: i64, inner: i64, build: Build) -> Option<Vec3> {
+        let radius = build.size.radius_mm() * 1000;
+        let gap = build.size.apart_mm(self.carrier.unwrap_or(build.size)) * 1000;
+        let limit = self.x * contact.signum() - gap;
+        if limit >= inner.abs() || limit <= radius {
+            return None;
+        }
+        // On this face, intersect the strip clear of the part with the
+        // reach circle around the contact. Keep space for a second holder
+        // at the opposite end. Aim inside both intervals, away from tangency.
+        let near = self.half + radius;
+        let reach = i128::from(sim::activity::carry::GRIP_REACH).pow(2);
+        let span = |d: i64| {
+            (reach - i128::from(d).pow(2))
+                .checked_isqrt()
+                .and_then(|s| i64::try_from(s).ok())
+        };
+        let pair = build.size.apart_mm(build.size) * 500;
+        let min = pair.max(contact.abs() - span(self.middle + self.out * near)?);
+        if min >= limit {
+            return None;
+        }
+        let x = (min + limit) / 2;
+        let far = span(contact.abs() - x)? - self.out * self.middle;
+        if far <= near {
+            return None;
+        }
+        Some(Vec3::new(
+            contact.signum() * x,
+            0,
+            self.middle + self.out * ((near + far) / 2),
+        ))
+    }
 }
 
 impl Engine {
@@ -281,13 +335,14 @@ impl Engine {
         part: Id,
         ground: Id,
         initial: bool,
-        head: i64,
     ) -> Option<(Side, Option<Id>)> {
         let id = t.handle(part)?;
         let node = t.node(id)?;
         let load = self.loads.for_kind(node.kind().as_str())?;
         let (middle, half) = (load.middle.z, load.half.z);
         let mut side = Side {
+            x: 0,
+            carrier: None,
             middle,
             half,
             out: 0,
@@ -304,6 +359,7 @@ impl Engine {
         let kind = plan.kind().as_str();
         let connections = |n| asm.structure().plan_joins(kind, n);
         let joins = connections(slot);
+        // An overhead connection still needs room for the workers beneath it.
         // A support on the far end can itself carry a continuation.
         // Keep the end stances when either support needs both faces.
         let depth = |n| inverse(x, slot_point(t, parent, n)?).map(|p| p.z);
@@ -313,14 +369,12 @@ impl Engine {
         let mut dist = i128::MAX;
         for n in joins {
             let point = slot_point(t, parent, n)?;
-            let dz = inverse(x, point)?.z - middle;
+            let local = inverse(x, point)?;
+            let dz = local.z - middle;
             if dz.abs() <= half {
                 continue;
             }
             let aim = frame.point(point).ok()?;
-            if aim.y > head {
-                continue;
-            }
             let mut check = |thing: Id, p: Vec3, range: i64| {
                 let d = (i128::from(p.x) - i128::from(aim.x)).pow(2)
                     + (i128::from(p.z) - i128::from(aim.z)).pow(2);
@@ -341,6 +395,7 @@ impl Engine {
                     dist = d;
                     best = Some(thing);
                     side.out = -dz.signum();
+                    side.x = local.x;
                 }
             };
             for c in self.carries.values().filter(|c| c.ground == ground) {
@@ -454,22 +509,20 @@ impl Engine {
             {
                 continue;
             }
-            let Some(head) = h
-                .holds
-                .iter()
-                .filter_map(|g| {
-                    let shape = c.build(g.body)?;
-                    Some(c.body(g.body)?.pose.position.y + shape.height_mm * 1000)
-                })
-                .max()
-            else {
-                continue;
-            };
-            let Some((side, best)) = self.incoming(live, h.load, ground, fresh, head) else {
+            let Some((mut side, best)) = self.incoming(live, h.load, ground, fresh) else {
                 continue;
             };
             if let Some(p) = best {
                 self.approaching.insert(activity, p);
+                side.carrier = self
+                    .carries
+                    .iter()
+                    .find(|(_, load)| load.board == p)
+                    .and_then(|(id, _)| self.activities.members(*id))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| c.build(m.body).map(|b| b.size))
+                    .max_by_key(|s| s.radius_mm());
             } else if !fresh {
                 continue;
             }
@@ -512,6 +565,43 @@ impl Engine {
 mod tests {
     use super::super::turning::support_tests::{fixture, town};
     use super::*;
+
+    #[test]
+    fn inset_needs_space_for_both_workers_on_either_face() {
+        use replica::kinds::sizes::Size;
+        for sign in [-1, 1] {
+            let x = sign * 850_000;
+            let hand = sign * 900_000;
+            let inner = sign * 620_000;
+            for out in [-1, 1] {
+                let mut side = Side {
+                    x,
+                    carrier: Some(Size::Standard),
+                    middle: 0,
+                    half: 50_000,
+                    out,
+                };
+                for size in [Size::Small, Size::Standard] {
+                    let build = Build {
+                        size,
+                        ..Build::STANDARD
+                    };
+                    let p = side.inset(hand, inner, build).unwrap();
+                    assert!(out * p.z > side.half + size.radius_mm() * 1000);
+                    assert!(sign * (x - p.x) > size.apart_mm(Size::Standard) * 1000);
+                    assert!(2 * p.x.abs() >= size.apart_mm(size) * 1000);
+                    assert!(
+                        (hand - p.x).pow(2) + p.z.pow(2) <= sim::activity::carry::GRIP_REACH.pow(2)
+                    );
+                }
+                side.carrier = Some(Size::Medium);
+                assert!(side.inset(hand, inner, Build::STANDARD).is_none());
+                side.carrier = Some(Size::Standard);
+                side.half = 300_000;
+                assert!(side.inset(hand, inner, Build::STANDARD).is_none());
+            }
+        }
+    }
 
     #[test]
     fn material_across_the_middle_blocks_an_otherwise_clear_stance() {

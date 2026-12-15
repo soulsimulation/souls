@@ -794,7 +794,7 @@ fn rail_in_then_out(name: &str, block: bool) {
     let w = seed_entries(
         &d,
         &facts,
-        4,
+        if block { 5 } else { 4 },
         ((x - 4_000) / 1000, (z - 5_000) / 1000),
         Some(&d.join("entries")),
     );
@@ -820,7 +820,8 @@ fn rail_in_then_out(name: &str, block: bool) {
         walk_all(
             &mut hands,
             g,
-            &[(0, faces[0]), (holder, faces[1])],
+            // Hold the east posts, clear of the west rail and its carriers on both trips.
+            &[(0, faces[1]), (holder, faces[0])],
             "beside a bent's edges",
         );
         let hold = crew_of_all(&w, &mut hands, 0, &[holder]);
@@ -896,12 +897,19 @@ fn rail_in_then_out(name: &str, block: bool) {
         walk_all(
             &mut hands,
             g,
-            &[(1, v3(line - 500_000, 0, stood.z))],
-            "Soul 2 by where the back end would be squared to",
+            // A separate walker blocks the new place. Both holders stay at their posts.
+            &[(4, v3(line - 500_000, 0, stood.z))],
+            "Soul 5 by where the back end would be squared to",
         );
-        println!(
-            "Soul 2 stands at {:?}",
-            body_at(&w, body_of(&w, w.souls[1]))
+        let other = body_at(&w, body_of(&w, w.souls[4]));
+        let room = 2 * sim::ground::HUMAN_RADIUS;
+        assert!(
+            apart_mm(other, stood) >= room,
+            "clear of the carrier at rest"
+        );
+        assert!(
+            apart_mm(other, v3(line, stood.y, stood.z)) < room,
+            "the squared place is obstructed"
         );
     }
     let c = crew_of_all(&w, &mut hands, 0, &[3]);
@@ -1176,6 +1184,7 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
     let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
     let part = |p: Id| BTreeMap::from([(1, p.to_value())]);
     let into = |slot: &str| BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slots[slot]))]);
+    let mut starts = Vec::new();
     let mut holds = Vec::new();
     for (k, (faces, holder, slot)) in [
         ([at(1_350, -1_500), at(-1_350, -1_500)], 1, "bent_a"),
@@ -1196,6 +1205,7 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
             "a bent taken",
         );
         done(hands[0].act("part:put", hold, into(slot)), slot);
+        starts.push(logged_all(&w).len());
         done(
             hands[0].act("activity:leave", hold, BTreeMap::new()),
             "Soul 1 lets go",
@@ -1230,6 +1240,44 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
             ],
             "a rail carried 0.9 m outside its posts' line",
         );
+        if k == 0 {
+            // No walk was requested of either holder. Both must still
+            // be holding, in reach and clear of the incoming crew.
+            let rows = logged_all(&w);
+            let (copy, _) = served_copy(&w);
+            let tree = copy.tree();
+            for (idx, &(who, activity)) in holds.iter().enumerate() {
+                let begin = starts[idx];
+                let body = body_of(&w, w.souls[who]);
+                let held = worldd::engine::holds_on(tree, activity).unwrap();
+                assert_eq!(held.phase, sim::activity::carry::grips::HELD);
+                assert_eq!(held.load, bents[idx]);
+                let frame = sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(held.load).unwrap(),
+                    tree.handle(g).unwrap(),
+                )
+                .unwrap();
+                let hand = held.holds.iter().find(|h| h.body == body).unwrap();
+                let start = last_row_in(&rows[..begin], body).unwrap().0;
+                let mut end = start;
+                for row in &rows[begin..] {
+                    if let Some((feet, _)) = last_row_in(std::slice::from_ref(row), body) {
+                        end = feet;
+                        for at in hand.hands {
+                            let p = frame.point(at).unwrap();
+                            assert!(
+                                (p.x - feet.x).pow(2) + (p.z - feet.z).pow(2)
+                                    <= sim::activity::carry::GRIP_REACH.pow(2)
+                            );
+                        }
+                    }
+                }
+                assert_ne!(start, end, "the holder stepped clear");
+                let line = at(side * 850, if idx == 0 { back } else { front });
+                assert!((line.x - end.x).pow(2) + (line.z - end.z).pow(2) >= 560_000_i64.pow(2));
+            }
+        }
         done(hands[0].act("part:put", c, into(slot)), slot);
         for k in [0, 3] {
             done(
