@@ -1825,6 +1825,8 @@ export class HumanViews {
         // #2197: the eating hand ends just below and in front of this rig's lips, so the food held up in its fingers meets the mouth
         // #8301: away from the mouth it is at the point the world says it touches (its own bowl), the palm just above it
         if(act.mouth!==undefined&&!left&&v.handAt)t.set(v.handAt[0],v.handAt[1]+EAT_PALM_OVER,v.handAt[2]);
+        // #8364: a take's or a put's reach puts the palm on the thing's grip where the world has it rest
+        if(act.reach!==undefined&&v.handAt&&armSide(v,i)===(v.gestureHand??'right'))t.lerp(V().set(v.handAt[0],v.handAt[1],v.handAt[2]),act.reach);
         if(act.mouth&&!left&&v.spine?.head){const head=v.spine.head.getWorldPosition(V());t.lerp(head.addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,EAT_PALM.side),act.mouth);}
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;

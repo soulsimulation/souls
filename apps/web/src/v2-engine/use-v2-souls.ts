@@ -20,7 +20,7 @@ import { oldViews } from './source/scene-offer.ts';
 import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_PLANS, KIND_STATE_URL } from './source/kind-bounds.ts';
 import { setKindEntries } from './kind-entries.ts';
 import {setCarryPage,setNativeBodyEntities} from './carry-page.ts';
-import { bundledEntries, CarriedParts } from './take-parts.ts';
+import { bundledEntries, CarriedParts, HAND_AHEAD } from './take-parts.ts';
 import { TICK_US } from './takes.ts';
 import { setAssetSource } from '../gen-mesh/gltf-assets.ts';
 import { historyBase, setV2History, V2History } from './history.ts';
@@ -176,7 +176,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         if (paused && life.lastPartAt !== null) life.lastPartAt = performance.now();
         // K1, K5: the moving frames where the page draws now (the newest chunk's end, less the play delay, and the time
         // since): the creator's kinds and the world's own things both move with them
-        const moving = parts.frames((v.takes.serverTick - v.takes.playDelay) * TICK_US + (performance.now() - v.takes.receivedAt) * 1000);
+        const moving = parts.frames((v.takes.serverTick - v.takes.playDelay) * TICK_US + (performance.now() - v.takes.receivedAt) * 1000, HAND_AHEAD);
         world.frames(moving);
         const diff = world.next((window as unknown as { __soulsEntity?: { layer?: LayerLike } }).__soulsEntity?.layer, Date.now());
         // what the Souls said aloud (take-speech.ts; the speech layer and dialogue dock read it as public) and the world
