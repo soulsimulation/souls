@@ -288,6 +288,14 @@ type Restarted = (
 /// How a restart names a body it found on a line of holds and carries down them (#7373).
 pub const RESUME_HOLDS: &str = "resume-holds";
 
+/// How a restart names a body it handed back into a place it cannot rise from (an older build's hand-in, #8451) and let
+/// out along a straight way out to its floor, carried there (#8470, `sim::slots::Slots::let_out_restored`).
+pub const RESUME_LET_OUT: &str = "resume-let-out";
+
+/// How a restart names a body it handed back into a place it cannot rise from and holds there, with no way out at all
+/// (#8470): its entry carries the refusal (`sim::slots::NO_WAY_OUT`) in words.
+pub const RESUME_BOXED_IN: &str = "resume-boxed-in";
+
 /// The world's bodies: a town, the runner of skills over it with the one controller, and the moves and seats.
 pub struct Bodies {
     /// #8354: the parts whose drawn turn is not over, as the forms last saw them ([`crate::swing::Turning`]): a walk is
@@ -388,11 +396,15 @@ pub struct Bodies {
     /// way), `resume-seated` (back in the place it was climbing out of), `resume-seated-other` (that place taken:
     /// another free place of its thing), `resume-placed` (standing at its floor's nearest free legal point),
     /// `resume-stood` (logged seated, its seat taken or gone: standing), `resume-lifted` (logged more than 35 mm below
-    /// its floor, its ground corrected since: standing on it, #5993) or `resume-entry` (standing at the world's entry).
-    /// Each is also an entry on the body ([`crate::unstick::restarted`]).
+    /// its floor, its ground corrected since: standing on it, #5993), `resume-entry` (standing at the world's entry),
+    /// [`RESUME_LET_OUT`] or [`RESUME_BOXED_IN`] (#8470: handed back into a place it cannot rise from, let out along a
+    /// straight way out, or held there with none). Each is also an entry on the body ([`crate::unstick::restarted`]).
     pub resumed: Vec<(Id, &'static str)>,
     /// The restart's entries the next step writes: body, how, node, from and to ([`Bodies::restarted_as`]).
     restarts: Vec<Restarted>,
+    /// Why a restart left a body as it did, in words its client can show, by body: the refusal of a way out for one it
+    /// holds in a place it cannot rise from ([`RESUME_BOXED_IN`], `sim::slots::NO_WAY_OUT`). Written with its entry.
+    restart_why: BTreeMap<Id, String>,
     /// The bodies a restart holds on a line of holds while its foot is taken or blocked (#7478), each brought down as
     /// soon as the foot is clear ([`Bodies::down_when_clear`]).
     pub on_holds: BTreeSet<Id>,
@@ -700,6 +712,7 @@ impl Bodies {
             resumed: Vec::new(),
             on_holds: BTreeSet::new(),
             restarts: Vec::new(),
+            restart_why: BTreeMap::new(),
             sunk: BTreeSet::new(),
             held_off: Vec::new(),
             unstuck: crate::unstick::Unstuck::default(),
@@ -1528,6 +1541,7 @@ impl Bodies {
                             pose.position,
                         );
                     }
+                    self.let_out_restored(body, pose, at);
                 }
                 // Its seat gone or taken: it stands where it was added, its seat's stand point or the nearest legal
                 // point to it (`serve`'s `recorded_body`), named `resume-stood` on the body. Logged as the log had it
@@ -1548,6 +1562,57 @@ impl Bodies {
             }
         }
         out
+    }
+
+    /// #8470: `body`, just handed back into its place from the log (`logged`), where its rise cannot let it out (an
+    /// older build's hand-in, which none admits now, #8451): let out along a straight way out to its floor, carried
+    /// there, named [`RESUME_LET_OUT`]; with none, held there and named [`RESUME_BOXED_IN`], its refusal in words on
+    /// its entry and on the world's error output. Never left to be handed back the same way on every start unsaid.
+    /// Logged as the log had it while carried, so a restart before it lands hands it back and lets it out again.
+    fn let_out_restored(&mut self, body: Id, logged: &Pose, at: Micros) {
+        let c = &self.runner.controller;
+        let size = c.build(body).map_or(Size::Standard, |b| b.size);
+        let others: Vec<([i64; 2], i64)> = c
+            .bodies()
+            .filter(|o| o.id != body && o.pose.frame.slot.is_none())
+            .map(|o| {
+                let other = c.build(o.id).map_or(Size::Standard, |b| b.size);
+                (
+                    [o.pose.position.x, o.pose.position.z],
+                    size.apart_mm(other) * 1000,
+                )
+            })
+            .collect();
+        let taken = |p: Vec3| {
+            others.iter().any(|(q, r)| {
+                let (dx, dz) = (i128::from(q[0] - p.x), i128::from(q[1] - p.z));
+                dx * dx + dz * dz < i128::from(*r) * i128::from(*r)
+            })
+        };
+        let out =
+            self.slots
+                .let_out_restored(&mut self.runner.controller, &self.town, body, &taken, at);
+        let Some(b) = self.runner.controller.body(body).map(|b| b.pose) else {
+            return;
+        };
+        match out {
+            Ok(sim::slots::LetOut::Rises) => {}
+            Ok(sim::slots::LetOut::SetDown(to)) => {
+                self.logged.insert(body, *logged);
+                self.restarted_as(body, RESUME_LET_OUT, b.frame.node, b.position, to);
+            }
+            Ok(sim::slots::LetOut::Held(r)) | Err(r) => {
+                eprintln!(
+                    "worldd: restart: {} held in a place it cannot rise from: {}: {}",
+                    replica::world_model::show(body),
+                    r.name,
+                    r.detail
+                );
+                self.restart_why
+                    .insert(body, format!("{}: {}", r.name, r.detail));
+                self.restarted_as(body, RESUME_BOXED_IN, b.frame.node, b.position, b.position);
+            }
+        }
     }
 
     /// Every body the controller holds, in id order: those it steps and those resting in a seat's slot (which it keeps
@@ -2782,6 +2847,7 @@ impl Bodies {
         // What the restart did with each body it could not leave where the log had it: written with the first tick.
         let at = self.runner.now;
         for (body, how, node, from, to, holds) in std::mem::take(&mut self.restarts) {
+            let why = self.restart_why.remove(&body);
             self.wind_log.push(crate::unstick::restarted(
                 at,
                 body,
@@ -2790,6 +2856,7 @@ impl Bodies {
                 from,
                 to,
                 holds.as_ref(),
+                why.as_deref(),
             ));
         }
         while self.runner.now + self.runner.tick <= now {
