@@ -1333,9 +1333,11 @@ impl Slots {
         refuse(
             "boarding-frame-away",
             match back {
+                // #8184: and in how many seconds, as `at_home` says it: the words a Soul waits by
                 Some(t) => format!(
-                    "{}: its cabins are away; the next is back at its stop at {t} us",
-                    show(thing)
+                    "{}: its cabins are away; the next is back at its stop at {t} us, in {} s",
+                    show(thing),
+                    secs_until(t, now)
                 ),
                 None => format!("{}: no cabin of it stops where it is boarded", show(thing)),
             },
@@ -3978,9 +3980,16 @@ fn home_back(t: &crate::courses::Table, home: Vec3, now: Micros, left: Micros) -
 }
 
 /// The words a refusal adds for a run away from its own stop: when it is back there, world µs, so a client can time
-/// itself.
+/// itself, and in how many seconds, the words a Soul waits by (#8184).
 fn back(r: &Run, now: Micros) -> String {
-    next_own(r, now).map_or(String::new(), |t| format!("; back at its stop at {t} us"))
+    next_own(r, now).map_or(String::new(), |t| {
+        format!("; back at its stop at {t} us, in {} s", secs_until(t, now))
+    })
+}
+
+/// Whole seconds from `now` until `t`, rounded up: a wait of that long reaches it.
+fn secs_until(t: Micros, now: Micros) -> Micros {
+    ((t - now).max(0) + 999_999) / 1_000_000
 }
 
 fn lit(s: &'static str) -> Name {
