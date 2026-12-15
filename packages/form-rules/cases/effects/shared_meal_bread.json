@@ -1,0 +1,198 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:shared_meal's bread (#8301): the cook lays a roll out at the head of the table; one diner takes it into its hand and sets it down in the bread place beyond it; its neighbour takes it from there. The roll moves only from a place to a hand and from a hand to a place.",
+ "cases": [
+  {
+   "name": "bread_laid_then_passed_hand_to_hand",
+   "state": {
+    "actor": "b0",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b0",
+       "b1",
+       "b2",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "links": {
+       "cook": [
+        "b0"
+       ],
+       "diner": [
+        "b1",
+        "b2"
+       ]
+      },
+      "slots": {
+       "bread_west_a": []
+      }
+     },
+     "b0": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "holds": {}
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "holds": {}
+     },
+     "b2": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "holds": {}
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "lay_bread"
+     },
+     "receipt": "bread_0",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "create",
+        "node": "bread_0.0",
+        "kind": "eden:bread_roll",
+        "to": {
+         "node": "t1",
+         "slot": "bread_west_a"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:bread_laid",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take_bread",
+      "args": {
+       "bread": "bread_0.0"
+      }
+     },
+     "receipt": "bread_1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "bread_0.0",
+        "to": {
+         "node": "b1",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:bread_taken",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     },
+     "actor": "b1"
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "pass_bread",
+      "args": {
+       "bread": "bread_0.0",
+       "place": "bread_west_b"
+      }
+     },
+     "receipt": "bread_2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "bread_0.0",
+        "to": {
+         "node": "t1",
+         "slot": "bread_west_b"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:bread_passed",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     },
+     "actor": "b1"
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "take_bread",
+      "args": {
+       "bread": "bread_0.0"
+      }
+     },
+     "receipt": "bread_3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "bread_0.0",
+        "to": {
+         "node": "b2",
+         "hand": "left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:bread_taken",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ],
+      "timers": []
+     }
+    }
+   ]
+  }
+ ]
+}

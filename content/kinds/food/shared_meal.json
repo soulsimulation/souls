@@ -11,14 +11,6 @@
       "audience": {
         "rule": "everyone"
       }
-    },
-    "passed": {
-      "n": 29,
-      "type": "bool",
-      "default": false,
-      "audience": {
-        "rule": "everyone"
-      }
     }
   },
   "links": {
@@ -247,6 +239,108 @@
       "yaw_mdeg": 270000,
       "stand": "by_east_3",
       "hands_at": "bowl_east_3"
+    },
+    "bread_west_a": {
+      "admits": "thing",
+      "kinds": [
+        "eden:bread_roll"
+      ],
+      "most": 1,
+      "at_mm": [
+        -400,
+        755,
+        -750
+      ],
+      "fits_mm": [
+        200,
+        150,
+        300
+      ]
+    },
+    "bread_west_b": {
+      "admits": "thing",
+      "kinds": [
+        "eden:bread_roll"
+      ],
+      "most": 1,
+      "at_mm": [
+        -400,
+        755,
+        -50
+      ],
+      "fits_mm": [
+        200,
+        150,
+        300
+      ]
+    },
+    "bread_west_c": {
+      "admits": "thing",
+      "kinds": [
+        "eden:bread_roll"
+      ],
+      "most": 1,
+      "at_mm": [
+        -400,
+        755,
+        650
+      ],
+      "fits_mm": [
+        200,
+        150,
+        300
+      ]
+    },
+    "bread_east_a": {
+      "admits": "thing",
+      "kinds": [
+        "eden:bread_roll"
+      ],
+      "most": 1,
+      "at_mm": [
+        400,
+        755,
+        -750
+      ],
+      "fits_mm": [
+        200,
+        150,
+        300
+      ]
+    },
+    "bread_east_b": {
+      "admits": "thing",
+      "kinds": [
+        "eden:bread_roll"
+      ],
+      "most": 1,
+      "at_mm": [
+        400,
+        755,
+        -50
+      ],
+      "fits_mm": [
+        200,
+        150,
+        300
+      ]
+    },
+    "bread_east_c": {
+      "admits": "thing",
+      "kinds": [
+        "eden:bread_roll"
+      ],
+      "most": 1,
+      "at_mm": [
+        400,
+        755,
+        650
+      ],
+      "fits_mm": [
+        200,
+        150,
+        300
+      ]
     }
   },
   "geometry": {
@@ -552,36 +646,130 @@
       ],
       "effects": []
     },
-    "pass": {
+    "lay_bread": {
       "who": {
-        "link": "diner"
+        "link": "cook"
       },
       "starts": "act",
       "needs": [
         {
-          "need": "state",
-          "field": "served",
-          "is": true,
-          "says": "not_served_yet"
-        },
-        {
-          "need": "state",
-          "field": "passed",
-          "is": false,
-          "says": "already_passed"
+          "need": "slot_free",
+          "slot": "bread_west_a",
+          "says": "bread_out_already"
         }
       ],
       "steps": [
         {
           "step": "move",
-          "move": "pass"
+          "move": "serve",
+          "at": "pot"
         }
       ],
       "effects": [
         {
-          "change": "set",
-          "field": "passed",
-          "to": true,
+          "change": "create",
+          "kind": "eden:bread_roll",
+          "into": "bread_west_a",
+          "event": "bread_laid"
+        }
+      ]
+    },
+    "take_bread": {
+      "who": {
+        "link": "diner"
+      },
+      "starts": "act",
+      "takes": {
+        "bread": {
+          "type": "thing",
+          "select": {
+            "of": "things",
+            "kind": [
+              "eden:bread_roll"
+            ],
+            "in": "this",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "hand",
+          "free": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "take"
+        }
+      ],
+      "effects": [
+        {
+          "change": "reparent",
+          "what": {
+            "arg": "bread"
+          },
+          "into": "actor_hand",
+          "event": "bread_taken"
+        }
+      ]
+    },
+    "pass_bread": {
+      "who": {
+        "link": "diner"
+      },
+      "starts": "act",
+      "takes": {
+        "bread": {
+          "type": "thing",
+          "select": {
+            "of": "things",
+            "kind": [
+              "eden:bread_roll"
+            ],
+            "in": "held",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        },
+        "place": {
+          "type": "slot"
+        }
+      },
+      "needs": [
+        {
+          "need": "held_by_actor",
+          "thing": {
+            "arg": "bread"
+          }
+        },
+        {
+          "need": "slot_free",
+          "slot": {
+            "arg": "place"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "step": "put",
+          "slot": {
+            "arg": "place"
+          }
+        }
+      ],
+      "effects": [
+        {
+          "change": "reparent",
+          "what": {
+            "arg": "bread"
+          },
+          "into": {
+            "arg": "place"
+          },
           "event": "bread_passed"
         }
       ]
@@ -603,12 +791,6 @@
           "field": "served",
           "to": false,
           "event": "meal_finished"
-        },
-        {
-          "change": "set",
-          "field": "passed",
-          "to": false,
-          "event": "bread_returned"
         }
       ]
     }
@@ -630,17 +812,6 @@
           "false": 0
         },
         "over_us": 300000
-      },
-      {
-        "part": "drawer",
-        "field": "passed",
-        "do": "slide",
-        "axis": "z",
-        "at": {
-          "true": 700,
-          "false": 0
-        },
-        "over_us": 1500000
       }
     ],
     "shape": {
@@ -1158,30 +1329,13 @@
           "segments": 10,
           "tint": "soup",
           "role": "fill"
-        },
-        {
-          "kind": "box",
-          "at": [
-            0,
-            800,
-            0
-          ],
-          "size": [
-            140,
-            90,
-            260
-          ],
-          "round": 40,
-          "tint": "bread",
-          "role": "drawer"
         }
       ],
       "palette": {
         "wood": "#8a6440",
         "iron": "#454b50",
         "soup": "#d88b3b",
-        "shell": "#e7ddbd",
-        "bread": "#c8934f"
+        "shell": "#e7ddbd"
       },
       "tags": [
         "food",
@@ -1199,10 +1353,10 @@
     "eat": "eat",
     "serve": "serve",
     "howto_cook": "Take the pot, serve the meal, and stay as long as you cook; step away from the pot to go.",
-    "howto_eat": "Sit down at a free place at the table; once the cook serves, you eat from your bowl, and you may pass the bread; leave the table to go.",
+    "howto_eat": "Sit down at a free place at the table; once the cook serves, you eat from your bowl; take the bread from beside you and set it down beyond you for your neighbour; leave the table to go.",
     "already_served": "the meal is served already",
     "not_served_yet": "the cook has not served yet",
-    "already_passed": "the bread has been passed already"
+    "bread_out_already": "a roll is out at the head of the table already"
   },
   "card": {
     "text": "card",
