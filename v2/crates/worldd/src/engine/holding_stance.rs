@@ -1,5 +1,6 @@
 //! A standing holder keeps both hands on the part while rounding its end.
 //! Check the actual supported steps again as the world takes them.
+use super::ByRevision;
 use super::{Engine, carry_room, fixed_seated, holds_on, root_at, stance_reaches, stands, turning};
 use replica::ids::Id;
 use replica::kinds::sizes::Build;
@@ -8,7 +9,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use sim::activity::carry::{Fixed, grips};
 use sim::controller::{Controller, Track};
-use sim::ground::scene::{Xform, xform_to};
+use sim::ground::scene::{Xform, slot_point, xform_to};
 use sim::mover::Body;
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
@@ -164,6 +165,7 @@ impl Stance {
 /// a turn. Try the direct way, then rounding the end. There is no reroute
 /// once installed, and no change to the part or to any other worker.
 struct Approach<'a> {
+    side: Side,
     tree: &'a Tree,
     town: &'a Town,
     dt: Micros,
@@ -229,7 +231,25 @@ impl Approach<'_> {
                 trace.into_iter().rev().map(|m| m.pose.position).collect(),
             ))
         };
-        let (track, trace) = preview(vec![to]).or_else(|| preview(vec![round, to]))?;
+        let (track, trace) = if self.side.out != 0 {
+            let r = build.size.radius_mm() * 1000;
+            let contact = grip.hands[0].x;
+            let margin = (contact - at.x).abs().max(r);
+            let z = self.side.middle + self.side.out * (self.side.half + margin);
+            let inner = contact.signum() * (contact.abs() - r).max(margin);
+            if contact == 0 || inner.abs() >= at.x.abs() {
+                return None;
+            }
+            let bend = flat(Vec3::new(at.x, 0, z))?;
+            let end = flat(Vec3::new(inner, 0, z))?;
+            if feet == end {
+                return None;
+            }
+            // A switch to the other face must go back around the end.
+            preview(vec![bend, end]).or_else(|| preview(vec![round, bend, end]))?
+        } else {
+            preview(vec![to]).or_else(|| preview(vec![round, to]))?
+        };
         let stance = Stance {
             activity: self.activity,
             part: self.part,
@@ -247,7 +267,147 @@ impl Approach<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Side {
+    middle: i64,
+    half: i64,
+    out: i64,
+}
+
 impl Engine {
+    fn incoming(
+        &self,
+        t: &Tree,
+        part: Id,
+        ground: Id,
+        initial: bool,
+        head: i64,
+    ) -> Option<(Side, Option<Id>)> {
+        let id = t.handle(part)?;
+        let node = t.node(id)?;
+        let load = self.loads.for_kind(node.kind().as_str())?;
+        let (middle, half) = (load.middle.z, load.half.z);
+        let mut side = Side {
+            middle,
+            half,
+            out: 0,
+        };
+        let Some(slot) = node.slot() else {
+            return Some((side, None));
+        };
+        let site = node.parent()?;
+        let parent = t.handle(site)?;
+        let x = xform_to(t, id, parent).ok()?;
+        let frame = part_pose(t, site, ground)?;
+        let asm = self.asm.as_ref()?;
+        let plan = t.node(parent)?;
+        let kind = plan.kind().as_str();
+        let connections = |n| asm.structure().plan_joins(kind, n);
+        let joins = connections(slot);
+        // A support on the far end can itself carry a continuation.
+        // Keep the end stances when either support needs both faces.
+        let depth = |n| inverse(x, slot_point(t, parent, n)?).map(|p| p.z);
+        // Only the nearest compatible approach selects a side. All candidates
+        // still pass the controller preview, with their actual grips and body.
+        let mut best = None;
+        let mut dist = i128::MAX;
+        for n in joins {
+            let point = slot_point(t, parent, n)?;
+            let dz = inverse(x, point)?.z - middle;
+            if dz.abs() <= half {
+                continue;
+            }
+            let aim = frame.point(point).ok()?;
+            if aim.y > head {
+                continue;
+            }
+            let mut check = |thing: Id, p: Vec3, range: i64| {
+                let d = (i128::from(p.x) - i128::from(aim.x)).pow(2)
+                    + (i128::from(p.z) - i128::from(aim.z)).pow(2);
+                if d <= dist
+                    && d < i128::from(range).pow(2)
+                    && asm
+                        .goal_admits(t, &self.rules, site, n, Some(thing))
+                        .is_ok()
+                {
+                    // Equidistant stock at opposing connections supplies no safe side.
+                    if d == dist {
+                        if side.out != -dz.signum() {
+                            side.out = 0;
+                            best = None;
+                        }
+                        return;
+                    }
+                    dist = d;
+                    best = Some(thing);
+                    side.out = -dz.signum();
+                }
+            };
+            for c in self.carries.values().filter(|c| c.ground == ground) {
+                // Let a moving load come within its length plus two grips'
+                // reach. A crew already lowering is leaving the approach.
+                if !c.lowering()
+                    && let Some((_, at, _)) = c.track.last()
+                {
+                    check(
+                        c.board,
+                        *at,
+                        2 * (c.load.half_length + sim::activity::carry::GRIP_REACH),
+                    )
+                }
+            }
+            // Loose material within a pair of reaches can lift in place.
+            // Read it once, when the support is first held.
+            if initial {
+                for &child in t.children(t.handle(ground)?)?.iter() {
+                    let stock = t.node(child)?;
+                    if stock.slot().is_some()
+                        || self.loads.for_kind(stock.kind().as_str()).is_none()
+                    {
+                        continue;
+                    }
+                    if let Some(at) = part_pose(t, stock.id(), ground) {
+                        check(stock.id(), at.pos, 2 * sim::activity::carry::GRIP_REACH)
+                    }
+                }
+            }
+        }
+        if best.is_some() {
+            let supports = connections(slot)
+                .into_iter()
+                .flat_map(&connections)
+                .chain([slot]);
+            for support in supports {
+                if support != slot
+                    && !self
+                        .rules
+                        .kinds
+                        .get(kind)?
+                        .slots
+                        .get(&support)?
+                        .iter()
+                        .any(|k| asm.structure().stands(k))
+                {
+                    continue;
+                }
+                let centre = depth(support)?;
+                let mut sign = 0;
+                for linked in connections(support) {
+                    let delta = depth(linked)? - centre;
+                    if delta.abs() <= half {
+                        continue;
+                    }
+                    if sign != 0 && sign != delta.signum() {
+                        side.out = 0;
+                        return Some((side, None));
+                    }
+                    sign = delta.signum();
+                }
+            }
+        }
+        Some((side, best))
+    }
+
     pub(super) fn stance_walks(
         &mut self,
         live: &Tree,
@@ -256,7 +416,13 @@ impl Engine {
         now: Micros,
     ) {
         self.stance_face.retain(|_, s| s.keep(live, c, town));
-        let pending = std::mem::take(&mut self.stances);
+        let mut pending = std::mem::take(&mut self.stances);
+        let initial = pending.clone();
+        if !self.carries.is_empty() {
+            pending.extend(self.activities.ids());
+        }
+        self.approaching
+            .retain(|_, p| self.carries.values().any(|c| c.board == *p));
         let Some(dt) = self.controller_tick else {
             return;
         };
@@ -271,7 +437,44 @@ impl Engine {
             let Some(members) = self.activities.members(activity) else {
                 continue;
             };
+            let Some(ground) = h
+                .holds
+                .first()
+                .and_then(|g| stands(c, g.body).ok())
+                .map(|a| a.0)
+            else {
+                continue;
+            };
+            let fresh = initial.contains(&activity);
+            if !fresh
+                && (self.approaching.contains_key(&activity)
+                    || h.holds
+                        .iter()
+                        .any(|g| self.stance_face.contains_key(&g.body)))
+            {
+                continue;
+            }
+            let Some(head) = h
+                .holds
+                .iter()
+                .filter_map(|g| {
+                    let shape = c.build(g.body)?;
+                    Some(c.body(g.body)?.pose.position.y + shape.height_mm * 1000)
+                })
+                .max()
+            else {
+                continue;
+            };
+            let Some((side, best)) = self.incoming(live, h.load, ground, fresh, head) else {
+                continue;
+            };
+            if let Some(p) = best {
+                self.approaching.insert(activity, p);
+            } else if !fresh {
+                continue;
+            }
             let approach = Approach {
+                side,
                 tree: live,
                 town,
                 dt,
