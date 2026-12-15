@@ -272,6 +272,18 @@ function burnIn(src, dst, { width, durationSec, sprite, panel = null, plan = nul
 }
 
 /** --time-of-day as the page's `hour=HH:MM` (`12` → `12:00`, `6.5` → `06:30`, `19:45` as is), or null. */
+/** #8447: the page's stream as the take ends, run in the page: the recorded chunks it holds (how many, the first and last
+ *  tick, each body's activity changes counted), how far the stream reaches (`newestTo`, world µs) and the tick it draws.
+ *  Kept in the sidecar so a take whose page never drew an accepted move shows where the move was lost. Numbers only. */
+export function readStreamState() {
+  const v = globalThis.__soulsV2, chunks = v?.takes?.chunks ?? [], layer = globalThis.__soulsEntity?.layer;
+  let activityChanges = 0;
+  for (const c of chunks) for (const ch of c.take?.changes ?? []) if (ch[2] === 'activity' && ch[0] > 0) activityChanges++;
+  const last = chunks.at(-1)?.take;
+  return { chunks: chunks.length, firstTick: chunks[0]?.take?.startTick ?? null, lastTick: last ? last.startTick + last.ticks : null,
+    activityChanges, newestTo: typeof v?.newestTo === 'number' ? v.newestTo : null, depictedTick: typeof layer?.depictedTick === 'number' ? layer.depictedTick : null };
+}
+
 export function hourOf(timeOfDay) {
   const s = String(timeOfDay);
   if (/^([01]\d|2[0-3]):[0-5]\d$/.test(s)) return s;
@@ -378,6 +390,7 @@ async function main() {
     console.error(stepError); process.exit(1);
   }
   const durationSec = +((Date.now() - t0) / 1000).toFixed(2);
+  const stream = await page.evaluate(readStreamState).catch(() => null);   // #8447: before the page closes
   log.stop();
   const privacy = await watch.stop();                  // before the recording closes: its last read sees the last frames
   const video = screencast ? null : page.video();
@@ -413,7 +426,7 @@ async function main() {
     file: basename(file), url: a.url, viewport: clip.viewport, size: `${clip.out.width}x${clip.out.height}`, durationSec,
     preset: clip.preset, plan: { aspect: clip.aspect, out: clip.out, world: clip.world, css: clip.context.viewport, deviceScaleFactor: clip.context.deviceScaleFactor, fps: clip.fps, crf: clip.crf, panel: clip.panel ? { ...clip.panel, drawn: !!panel, entries: panelText?.entries.length ?? 0 } : null }, videoSec: +videoSec.toFixed(2), maxSeconds: cap.value,
     start: screencast ? 'arrival' : 'load', startRequested: a.fromLoad ? 'load' : 'arrival', ...(startFallback ? { startFallback } : {}), startedAt, worldTime,
-    maxSecondsFrom: cap.from, truncated, stepsFile: a.steps ?? null, stepError, marks, consoleErrors, privacy,
+    maxSecondsFrom: cap.from, truncated, stepsFile: a.steps ?? null, stepError, marks, consoleErrors, privacy, stream,
     scrubBar: !!burned?.ok, timecode: !!burned?.timecode, playwright: from, gl,
     commit: git('rev-parse', 'HEAD'), dirty: (git('status', '--porcelain') ?? '') !== '', recordedAt: new Date().toISOString(),
   };
