@@ -284,6 +284,81 @@
           "to": 0,
           "rate": 1,
           "event": "ripening_restarted"
+        },
+        {
+          "change": "timer",
+          "form": "wilt",
+          "after_us": 86400000000,
+          "event": "wilt_due"
+        }
+      ]
+    },
+    "clear": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "stage",
+          "not": "bare"
+        },
+        {
+          "need": "within_reach",
+          "point": "soil"
+        }
+      ],
+      "steps": [
+        {
+          "step": "move",
+          "move": "tug",
+          "at": "soil"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "stage",
+          "to": "bare",
+          "event": "cleared"
+        },
+        {
+          "change": "set",
+          "field": "ripening",
+          "to": 0,
+          "rate": 1,
+          "event": "ripening_restarted"
+        }
+      ]
+    },
+    "wilt": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [
+        {
+          "need": "state",
+          "field": "stage",
+          "is": "flowering"
+        },
+        {
+          "need": "state",
+          "field": "ripening",
+          "at_least": 86400
+        }
+      ],
+      "steps": [],
+      "effects": [
+        {
+          "change": "set",
+          "field": "stage",
+          "to": "bare",
+          "event": "wilted"
+        },
+        {
+          "change": "set",
+          "field": "ripening",
+          "to": 0,
+          "rate": 1,
+          "event": "ripening_restarted"
         }
       ]
     }

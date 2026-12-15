@@ -2,7 +2,7 @@
 // packages/form-rules/cases/stock/stock.json.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import * as F from './format.mjs';
 
 const doc = JSON.parse(readFileSync(new URL('../../packages/form-rules/cases/stock/stock.json', import.meta.url), 'utf8'));
@@ -69,4 +69,50 @@ test('a stock\'s take form is paid by its count: the check gate finds no "makes"
   const e = copy(doc.kinds['test:bookshelf']);
   e.forms.conjure = {...copy(e.forms.take_book), needs: [], effects: [{...e.forms.take_book.effects[0]}]};
   assert.deepEqual(makes(e), ['forms.conjure.effects.0'], 'a make outside the take form is still paid for or found');
+});
+
+test('#8421: a stock fills from empty only by something other than its own take', () => {
+  const stall = copy(doc.kinds['test:market_stall']);
+  stall.state.apples.default = 0;
+  stall.forms.take_apple.effects.push({change: 'timer', form: 'restock', after_us: 600000000, event: 'restock_due'});
+  stall.forms.restock = {who: 'world', starts: 'timer', needs: [], steps: [], effects: [{change: 'set', field: 'apples', to: 12, event: 'restocked'}]};
+  assert.equal(F.refillFromEmpty(stall, 'apples'), null, 'a restock only the take arms never starts from empty');
+  const delivered = copy(stall);
+  delivered.forms.order = {who: 'anyone', starts: 'act', needs: [], steps: [], effects: [{change: 'timer', form: 'restock', after_us: 60000000, event: 'ordered'}]};
+  assert.equal(F.refillFromEmpty(delivered, 'apples'), 'test:market_stall:restock', 'a restock another act arms fills it');
+  const stocked = copy(stall);
+  stocked.forms.stock_up = {who: 'anyone', starts: 'act', needs: [], steps: [], effects: [{change: 'set', field: 'apples', by: 1, event: 'stocked'}]};
+  assert.equal(F.refillFromEmpty(stocked, 'apples'), 'test:market_stall:stock_up', 'an act that raises the count fills it');
+  const orchard = {format: F.FORMAT, kind: 'test:orchard', owner: 'thing', forms: {harvest: {who: 'anyone', starts: 'act', needs: [], steps: [],
+    effects: [{change: 'transfer', field: 'apples', from: 'this', into: {arg: 'stall'}, amount: 1, event: 'harvested'}]}}};
+  assert.equal(F.refillFromEmpty(stall, 'apples', [orchard]), 'test:orchard:harvest', 'another kind\'s act that moves some into it fills it');
+});
+
+test('#8421: no kind and no world starts a copy empty of a stock that nothing but its take refills', () => {
+  const root = new URL('../../', import.meta.url);
+  const kinds = new Map();
+  for (const fam of readdirSync(new URL('content/kinds/', root))) {
+    const dir = new URL(`content/kinds/${fam}/`, root);
+    if (!statSync(dir).isDirectory()) continue;
+    for (const f of readdirSync(dir)) if (f.endsWith('.json')) {
+      const e = JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
+      if (typeof e.kind === 'string') kinds.set(e.kind, e);
+    }
+  }
+  const all = [...kinds.values()];
+  const empty = [];
+  for (const e of all) for (const [name, s] of Object.entries(e.stock ?? {})) {
+    if (e.state?.[s.count]?.default === 0 && F.refillFromEmpty(e, name, all) === null) empty.push(`${e.kind} ${name}: its default`);
+  }
+  for (const world of readdirSync(new URL('content/worlds/', root))) {
+    const file = new URL(`content/worlds/${world}/stock.json`, root);
+    if (!existsSync(file)) continue;
+    for (const row of JSON.parse(readFileSync(file, 'utf8')).rows ?? []) {
+      if (row.count !== 0 || !row.stock) continue;
+      const e = kinds.get(row.entry);
+      if (!e) continue;
+      if (F.refillFromEmpty(e, row.stock, all) === null) empty.push(`${world}: ${row.entry} ${row.stock} where ${JSON.stringify(row.where)}`);
+    }
+  }
+  assert.deepEqual(empty, [], 'each would hold none for good, its take refused forever');
 });
