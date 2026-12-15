@@ -436,8 +436,12 @@ fn entries() -> Json {
       "state": { "ringing": { "n": 28, "type": "bool", "default": false, "audience": { "rule": "everyone" } } },
       "points": { "edge": { "role": "rest", "at_mm": [0, 400, 0] }, "stand": { "role": "stand", "at_mm": [0, 0, -430] },
         "yonder": { "role": "stand", "at_mm": [-5500, 0, 340] } },
-      "slots": { "rest": { "admits": "thing" } },
+      "slots": { "rest": { "admits": "thing" }, "far": { "admits": "thing", "at_mm": [3000, 900, 0] } },
       "forms": {
+        "put_far": { "who": "anyone", "starts": "act", "takes": { "item": { "type": "thing", "select": { "of": "things",
+            "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }], "steps": [{ "step": "walk_to", "point": "stand" }],
+          "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "far", "event": "put_far" }] },
         "ring_by_hand": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "stand" },
             { "step": "move", "move": "press", "at": "edge" }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
@@ -1982,6 +1986,8 @@ mod form_walk_marks;
 mod held_by_another;
 #[path = "acts/held_select.rs"]
 mod held_select;
+#[path = "acts/hand_place.rs"]
+mod hand_place;
 #[path = "acts/hemmed_in_swing.rs"]
 mod hemmed_in_swing;
 #[path = "acts/kept_timers.rs"]

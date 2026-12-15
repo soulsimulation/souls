@@ -6,7 +6,7 @@
     "condition": { "n": 28, "type": "enum", "values": ["whole", "torn"], "default": "whole", "audience": { "rule": "everyone" } }
   },
   "points": {
-    "work": { "role": "stand", "at_mm": [0, 0, 1900], "yaw_mdeg": 180000 },
+    "work": { "role": "stand", "at_mm": [0, 0, 1900], "yaw_mdeg": 180000 }, "by_the_awl": {"role": "stand", "at_mm": [-700, 0, 1500], "yaw_mdeg": 180000},
     "tear": { "role": "contact", "at_mm": [0, 750, 1120] }
   },
   "geometry": { "bounds_mm": [1981, 1330, 2500] },

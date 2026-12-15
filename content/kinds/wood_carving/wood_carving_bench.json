@@ -3,7 +3,7 @@
   "kind": "eden:wood_carving_bench",
   "owner": "thing",
   "points": {
-    "worker": { "role": "stand", "at_mm": [-50, 0, 1100], "yaw_mdeg": 180000 }
+    "worker": { "role": "stand", "at_mm": [-50, 0, 1100], "yaw_mdeg": 180000 }, "at_the_bench": {"role": "stand", "at_mm": [-50, 0, 600], "yaw_mdeg": 180000}
   },
   "slots": {
     "top": { "admits": "thing", "kinds": ["eden:wooden_blank"], "most": 1, "at_mm": [-50, 990, 20], "stand": "worker" }
