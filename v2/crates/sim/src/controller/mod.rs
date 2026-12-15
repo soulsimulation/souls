@@ -606,11 +606,16 @@ pub trait Joint {
     /// The crews of the tick that ends at `at`: each by its key, with its bodies. A body named by two crews is the
     /// first's.
     fn crews(&mut self, at: Micros) -> Vec<(Id, Vec<Id>)>;
-    /// Whether crew `key` may be where this tick has it: `after` gives each body as its own step leaves it at `at`
-    /// (one the tick does not step: as it is). When it answers `true` those steps are the bodies' and what the crew
-    /// holds goes with them; `false` and every body of the crew stands this tick where it stood, nothing of its
-    /// step kept.
-    fn admit(&mut self, key: Id, at: Micros, after: &dyn Fn(Id) -> Option<Moved>) -> bool;
+    /// Admit the entire crew and its load or stand them where they were. `path` gives both ends of this
+    /// tick, including other walkers' proposed motion, prior crews' actual motion, and waiting crews at rest.
+    /// The controller supplies the admitted builds and all bodies, including those in seats.
+    fn admit(
+        &mut self,
+        key: Id,
+        at: Micros,
+        controller: &Controller,
+        path: &dyn Fn(Id) -> Option<[Moved; 2]>,
+    ) -> bool;
 }
 
 /// No crews: every body steps on its own ([`Controller::step_on_selected`]).
@@ -621,7 +626,13 @@ impl Joint for Alone {
         Vec::new()
     }
 
-    fn admit(&mut self, _: Id, _: Micros, _: &dyn Fn(Id) -> Option<Moved>) -> bool {
+    fn admit(
+        &mut self,
+        _: Id,
+        _: Micros,
+        _: &Controller,
+        _: &dyn Fn(Id) -> Option<[Moved; 2]>,
+    ) -> bool {
         true
     }
 }
@@ -2271,6 +2282,25 @@ impl Controller {
         at: Micros,
     ) -> BTreeMap<Id, Gave> {
         let mut joined: BTreeMap<Id, Gave> = BTreeMap::new();
+        // Probe only moving non-crew bodies on copies. Their real step and output order are unchanged.
+        // A later crew sees earlier crews' admitted paths, and can still stand if its own step conflicts.
+        let members: BTreeSet<_> = crews
+            .iter()
+            .flat_map(|(_, ids)| ids.iter().copied())
+            .collect();
+        let mut paths = BTreeMap::new();
+        for (&id, slot) in &self.bodies {
+            if !members.contains(&id)
+                && (slot.track.is_some()
+                    || slot.glide.is_some()
+                    || slot.input.velocity != Vec3::ZERO
+                    || slot.moved.linear != Vec3::ZERO)
+            {
+                let mut copy = slot.clone();
+                step_body(id, &mut copy, &mut Gave::default());
+                paths.insert(id, [slot.moved, copy.moved]);
+            }
+        }
         for (key, crew) in crews {
             let mut tried: Vec<(Id, Slot, Gave)> = Vec::new();
             for id in crew {
@@ -2287,16 +2317,21 @@ impl Controller {
             if tried.is_empty() {
                 continue;
             }
-            let after = |id: Id| {
-                let stepped = tried.iter().find(|t| t.0 == id).map(|t| t.1.moved);
-                stepped.or_else(|| self.body(id).copied())
+            let path = |id: Id| {
+                if let Some(pair) = paths.get(&id) {
+                    return Some(*pair);
+                }
+                let old = *self.body(id)?;
+                let next = tried.iter().find(|t| t.0 == id).map_or(old, |t| t.1.moved);
+                Some([old, next])
             };
-            let admitted = joint.admit(key, at, &after);
+            let admitted = joint.admit(key, at, self, &path);
             for (id, copy, mut o) in tried {
                 let Some(s) = self.bodies.get_mut(&id) else {
                     continue;
                 };
                 if admitted {
+                    paths.insert(id, [s.moved, copy.moved]);
                     *s = copy;
                 } else {
                     o = Gave::default();

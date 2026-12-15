@@ -74,19 +74,62 @@ fn apart(a: Path, b: Path) -> bool {
     !near_chord(p, q, Vec3::ZERO, room)
 }
 
-struct Sweep {
+pub(super) struct Sweep {
     centres: [Vec3; 2],
     axes: Vec<(Vec3, i128)>,
+    // A release aside crosses at its old height before it descends.
+    descent: Option<Box<Sweep>>,
 }
 
 impl Sweep {
-    fn held(tree: &Tree, carry: &Carry, samples: [Sample; 2]) -> Option<Self> {
+    pub(super) fn held(tree: &Tree, carry: &Carry, samples: [Sample; 2]) -> Option<Self> {
         let node = tree.node(tree.handle(carry.board)?)?;
         if node.parent() != Some(carry.activity) {
             return None;
         }
         let slot = node.place()?;
-        Self::new(&carry.load, (slot.position, slot.orientation), samples)
+        let at = |line| Self::new(&carry.load, (slot.position, slot.orientation), line);
+        let Some(h) = carry.hoist.filter(|_| carry.lowering()) else {
+            return at(samples);
+        };
+        // Lowering advances on the world's clock, outside crew admission. A
+        // walker ending under a high sample could be hit by the next sample.
+        // Reserve both remaining legs of across_then_down, separately so a
+        // short body beneath the high crossing can still walk clear.
+        let over = (Vec3::new(h.to.0.x, h.at.0.y, h.to.0.z), h.at.1);
+        let mut down = at([over, h.to])?;
+        // Reversing a tilted lift can raise intermediate samples to keep the
+        // lowest corner on or above the floor. Twice the sum of the half
+        // extents bounds the correction between any two turns.
+        let half = carry.load.half;
+        let correction = if h.from.1 == h.to.1 {
+            0
+        } else {
+            2 * (half.x + half.y + half.z)
+        };
+        down.reserve(correction)?;
+        if over == h.at {
+            return Some(down);
+        }
+        let mut across = at([h.at, over])?;
+        across.reserve(0)?;
+        across.descent = Some(Box::new(down));
+        Some(across)
+    }
+
+    /// Cover every sample of this leg for the entire pedestrian step.
+    /// A synchronous sweep alone would compare only matching times.
+    fn reserve(&mut self, rise: i64) -> Option<()> {
+        let [a, b] = self.centres;
+        let d = b.minus(a).ok()?;
+        let mid = a.plus(Vec3::new(d.x / 2, d.y / 2, d.z / 2)).ok()?;
+        let (u, v) = (a.minus(mid).ok()?, b.minus(mid).ok()?);
+        for (axis, extent) in &mut self.axes {
+            *extent += dot(*axis, u).abs().max(dot(*axis, v).abs())
+                + i128::from(axis.y).abs() * i128::from(rise);
+        }
+        self.centres = [mid; 2];
+        Some(())
     }
 
     /// Bound the rotating material over the whole tick. A corner at radius R moving through angle t
@@ -148,12 +191,19 @@ impl Sweep {
             let pad = (dot(u, u).isqrt() + 1) * (swing + 4);
             axes.push((u, extent(first).max(extent(last)) + pad));
         }
-        Some(Self { centres, axes })
+        Some(Self {
+            centres,
+            axes,
+            descent: None,
+        })
     }
 
     /// Project the outsider's full upright cylinder, relative to the moving centre. Separating on
     /// one fixed axis throughout the tick is sufficient. An uncertain sweep is held.
     fn clear(&self, outsider: Path) -> bool {
+        if self.descent.as_ref().is_some_and(|s| !s.clear(outsider)) {
+            return false;
+        }
         let relative = |i: usize| outsider.feet[i].minus(self.centres[i]).ok();
         let (Some(p), Some(q)) = (relative(0), relative(1)) else {
             return false;
@@ -170,6 +220,48 @@ impl Sweep {
     }
 }
 
+/// Other crews may move only outside the material already swept in this tick
+/// and the material still at rest. A held step leaves the original sweep intact.
+pub(super) fn avoids(
+    loads: &std::collections::BTreeMap<Id, (Id, Option<Sweep>)>,
+    key: Id,
+    tree: &Tree,
+    controller: &Controller,
+    path: &dyn Fn(Id) -> Option<[Body; 2]>,
+    mut ids: impl Iterator<Item = Id>,
+) -> bool {
+    ids.all(|id| {
+        loads.iter().all(|(&other, (ground, load))| {
+            key == other
+                || load.as_ref().is_some_and(|sweep| {
+                    body_path(tree, *ground, controller, path, id)
+                        .is_some_and(|body| sweep.clear(body))
+                })
+        })
+    })
+}
+
+fn body_path(
+    tree: &Tree,
+    ground: Id,
+    controller: &Controller,
+    path: &dyn Fn(Id) -> Option<[Body; 2]>,
+    id: Id,
+) -> Option<Path> {
+    let [from, to] = path(id)?;
+    let build = controller.build(id)?;
+    let height = build.height_mm.checked_mul(1000)?;
+    let long = from.pose.frame.slot.is_some()
+        || to.pose.frame.slot.is_some()
+        || controller.input(id)?.stance == sim::controller::Stance::Lie;
+    Some(Path {
+        feet: [point(tree, ground, from)?, point(tree, ground, to)?],
+        size: build.size,
+        height,
+        length: if long { height } else { 0 },
+    })
+}
+
 pub(super) fn clear(
     tree: &Tree,
     controller: &Controller,
@@ -178,23 +270,27 @@ pub(super) fn clear(
     ends: [Id; 2],
     sample: Option<&[Sample; 2]>,
 ) -> bool {
-    let body = |id| {
-        let [from, to] = path(id)?;
-        let build = controller.build(id)?;
-        let height = build.height_mm.checked_mul(1000)?;
-        let long = from.pose.frame.slot.is_some()
-            || to.pose.frame.slot.is_some()
-            || controller.input(id)?.stance == sim::controller::Stance::Lie;
-        Some(Path {
-            feet: [
-                point(tree, carry.ground, from)?,
-                point(tree, carry.ground, to)?,
-            ],
-            size: build.size,
-            height,
-            length: if long { height } else { 0 },
-        })
-    };
+    among(
+        controller.ids(),
+        tree,
+        controller,
+        path,
+        carry,
+        ends,
+        sample,
+    )
+}
+
+pub(super) fn among(
+    others: impl Iterator<Item = Id>,
+    tree: &Tree,
+    controller: &Controller,
+    path: &dyn Fn(Id) -> Option<[Body; 2]>,
+    carry: &Carry,
+    ends: [Id; 2],
+    sample: Option<&[Sample; 2]>,
+) -> bool {
+    let body = |id| body_path(tree, carry.ground, controller, path, id);
     let mut crew = Vec::new();
     for id in ends.into_iter().chain(carry.sides.iter().map(|s| s.0)) {
         let Some(p) = body(id) else { return false };
@@ -209,7 +305,11 @@ pub(super) fn clear(
         }
         None => None,
     };
-    for id in controller.ids() {
+    // A suspended load keeps its outline until transfer. A side listed on
+    // that load may have retired in the meantime. Only live bodies occupy
+    // room, including those now resting or seated. Keep missing paths for
+    // live bodies as refusals.
+    for id in others.filter(|id| controller.body(*id).is_some()) {
         if crew.iter().any(|(who, _)| *who == id) {
             continue;
         }

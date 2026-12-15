@@ -940,6 +940,184 @@ pub(crate) mod support_tests {
     }
 
     #[test]
+    fn a_second_crew_cannot_step_under_a_set_down_or_into_a_release_aside() {
+        use sim::controller::Joint;
+        for aside in [0, 1_200_000] {
+            let start = Vec3::new(0, 0, aside + 435_000);
+            let (mut e, mut tree, mut c, act) = fixture(Some(start), 400_000);
+            let key = act.target.unwrap();
+            let town = town(&e, &tree, &act);
+            let who = c
+                .ids()
+                .find(|&id| c.body(id).unwrap().pose.position == start)
+                .unwrap();
+            let mut short = c.build(who).unwrap();
+            short.height_mm = 700;
+            c.admit_height(who, short).unwrap();
+            let held = e.carries.get_mut(&key).unwrap();
+            held.load.half.y = 300_000;
+            held.load.rest = 300_000;
+            let t0 = 6_020_000;
+            let ground = held.ground;
+            if aside == 0 {
+                held.set_down(
+                    &tree,
+                    t0,
+                    ground,
+                    Vec3::new(1_500_000, 0, 0),
+                    Vec3::new(-1_500_000, 0, 0),
+                    None,
+                    mint_id(300),
+                )
+                .unwrap();
+            } else {
+                held.aside = Some([0, aside]);
+                held.release(&tree, t0, ground, None, "souls:carry-blocked")
+                    .unwrap()
+                    .unwrap();
+            }
+            let t = t0 + 30_000;
+            assert!(!held.lower(&mut tree, t, || unreachable!()).unwrap());
+            let h = held.hoist.unwrap();
+            assert!(held.low(h.at).unwrap() > short.height_mm * 1000);
+            assert_eq!(h.to.0.z, aside);
+            let edge = held.load.half.z + short.size.radius_mm() * 1000;
+            let mut joint = e.joint(&tree, &town.versions);
+            assert!(joint.crews(t + 50_000).is_empty());
+            let crosses = |from, z| {
+                let path = |id| {
+                    Some([from, z].map(|at| {
+                        let mut m = *c.body(id).unwrap();
+                        m.pose.position = Vec3::new(0, 0, at);
+                        m
+                    }))
+                };
+                super::super::carry_room::avoids(
+                    &joint.loads,
+                    mint_id(200),
+                    &tree,
+                    &c,
+                    &path,
+                    std::iter::once(who),
+                )
+            };
+            // The next sample alone would allow both steps underneath.
+            assert!(crosses(aside + edge + 35_000, aside + edge + 5_000));
+            if aside > 0 {
+                assert!(crosses(aside / 2, aside / 2 - 30_000));
+            }
+            assert!(!crosses(aside + edge + 5_000, aside + edge - 25_000));
+        }
+    }
+
+    #[test]
+    fn a_load_awaiting_landing_commit_only_blocks_a_nearby_crew() {
+        use sim::controller::Joint;
+        for (z, clear) in [(0, false), (5_000_000, true)] {
+            let feet = Vec3::new(0, 0, z);
+            let (mut e, mut tree, c, act) = fixture(Some(feet), 400_000);
+            let key = act.target.unwrap();
+            let town = town(&e, &tree, &act);
+            let other = c
+                .ids()
+                .find(|&id| c.body(id).unwrap().pose.position == feet)
+                .unwrap();
+            // Lower on the live tree, then prepare the last transfer on its copy.
+            let mut held = e.carries.remove(&key).unwrap();
+            let ground = held.ground;
+            let (_, end) = held
+                .release(&tree, 6_000_000, ground, None, "souls:carry-blocked")
+                .unwrap()
+                .unwrap();
+            assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+            e.activities.next = tree.next();
+            e.prepare_landing(&tree, key, held, end).unwrap();
+            assert!(e.carry_landings.contains_key(&key));
+            let mut joint = e.joint(&tree, &town.versions);
+            assert!(joint.crews(end).is_empty());
+            assert_eq!(
+                super::super::carry_room::avoids(
+                    &joint.loads,
+                    mint_id(200),
+                    &tree,
+                    &c,
+                    &|id| Some([*c.body(id)?; 2]),
+                    std::iter::once(other)
+                ),
+                clear
+            );
+        }
+    }
+
+    #[test]
+    fn a_retired_side_in_another_crews_record_no_longer_occupies_its_ground() {
+        for (z, clear) in [(0, false), (5_000_000, true)] {
+            let feet = Vec3::new(0, 0, z);
+            let (e, tree, mut c, act) = fixture(Some(feet), 400_000);
+            let key = act.target.unwrap();
+            let other = c
+                .ids()
+                .find(|&id| c.body(id).unwrap().pose.position == feet)
+                .unwrap();
+            let members = e.activities.members(key).unwrap();
+            let ends = [members[0].body, members[1].body];
+            let held = &e.carries[&key];
+            let (_, p, q) = *held.track.last().unwrap();
+            // When a required side retires, the other crew can keep its old
+            // list of sides until its load reaches a safe place to land.
+            let free = |c: &Controller| {
+                super::super::carry_room::among(
+                    std::iter::once(other),
+                    &tree,
+                    c,
+                    &|id| Some([*c.body(id)?; 2]),
+                    held,
+                    ends,
+                    Some(&[(p, q); 2]),
+                )
+            };
+            assert_eq!(free(&c), clear);
+            assert!(c.remove(other));
+            assert!(free(&c));
+        }
+    }
+
+    #[test]
+    fn a_recovered_load_held_over_an_obstruction_only_blocks_a_nearby_crew() {
+        use sim::controller::Joint;
+        for (z, clear) in [(0, false), (5_000_000, true)] {
+            let feet = Vec3::new(0, 0, z);
+            let (mut e, tree, c, act) = fixture(Some(feet), 400_000);
+            let key = act.target.unwrap();
+            let town = town(&e, &tree, &act);
+            let other = c
+                .ids()
+                .find(|&id| c.body(id).unwrap().pose.position == feet)
+                .unwrap();
+            // A restart keeps the loaded slot and a recovered pose, but no movement history.
+            let held = e.carries.get_mut(&key).unwrap();
+            let (_, p, q) = *held.track.last().unwrap();
+            held.track.clear();
+            assert!(held.hoist.is_none() && held.staged.is_none());
+            e.kept
+                .insert(key, ("souls:world-restarted", Some(((p, q), Some(0)))));
+            let mut joint = e.joint(&tree, &town.versions);
+            assert!(joint.crews(6_000_000).is_empty());
+            assert_eq!(
+                super::super::carry_room::avoids(
+                    &joint.loads,
+                    mint_id(200),
+                    &tree,
+                    &c,
+                    &|id| Some([*c.body(id)?; 2]),
+                    std::iter::once(other)
+                ),
+                clear
+            );
+        }
+    }
+
+    #[test]
     fn turn_refuses_body_and_material_passes_before_installing_tracks() {
         // Both are outside the old 315 mm arc guard. Only the load reaches the second one.
         for r in [1_360_000, 500_000] {

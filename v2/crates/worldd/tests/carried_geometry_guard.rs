@@ -28,6 +28,15 @@ const RAMP: &str = r#"{
  },
  "geometry":{"bounds_mm":[2000,600,1000]}, "motion":{"how":"two_hands"}
 }"#;
+const SHORT: &str = r#"{
+ "format":"souls-entry/1", "kind":"test:short", "owner":"thing",
+ "state":{"hold_crew":{"n":28,"type":"int","unit":"count","default":2,"audience":{"rule":"everyone"}}},
+ "points":{
+   "back":{"role":"grip","at_mm":[-400,100,0]},
+   "front":{"role":"grip","at_mm":[400,100,0]}
+ },
+ "geometry":{"bounds_mm":[800,200,200]}, "motion":{"how":"two_hands"}
+}"#;
 const POST: &str = r#"{
  "format":"souls-entry/1", "kind":"test:post", "owner":"thing",
  "state":{"hold_crew":{"n":28,"type":"int","unit":"count","default":2,"audience":{"rule":"everyone"}}},
@@ -82,6 +91,7 @@ fn fixture_at(standing: bool) -> (Tree, Header, Rules, Assembly, Activities) {
                         "eden:ground",
                         "test:crew",
                         "test:ramp",
+                        "test:short",
                         "test:walker",
                         "test:post",
                         "test:bay",
@@ -96,7 +106,7 @@ fn fixture_at(standing: bool) -> (Tree, Header, Rules, Assembly, Activities) {
     )
     .unwrap();
     let rules = Rules {
-        souls: [id(10), id(11)].into(),
+        souls: [id(10), id(11), id(12), id(13)].into(),
         kinds: BTreeMap::from([
             (
                 full("test:post").as_str().into(),
@@ -134,6 +144,13 @@ fn fixture_at(standing: bool) -> (Tree, Header, Rules, Assembly, Activities) {
                 Kind {
                     owner: "activity".into(),
                     slots: BTreeMap::from([(1, ["thing".into()].into())]),
+                    ..Kind::default()
+                },
+            ),
+            (
+                full("test:short").as_str().into(),
+                Kind {
+                    owner: "thing".into(),
                     ..Kind::default()
                 },
             ),
@@ -258,6 +275,25 @@ use sim::walk::town::Town;
 use std::sync::Arc;
 use worldd::engine::{Act, Engine, Verb};
 
+fn plain_surface() -> sim::mover::Surface {
+    let far = 10_000;
+    let corners = vec![
+        [-far, 0, -far],
+        [far, 0, -far],
+        [far, 0, far],
+        [-far, 0, far],
+    ];
+    sim::mover::Surface::new(
+        id(1),
+        vec![sim::ground::Piece {
+            outline: vec![corners.clone()],
+            vertices: corners,
+            triangles: vec![[0, 2, 1], [0, 3, 2]],
+            ground: sim::gaits::Ground::Dry,
+        }],
+    )
+}
+
 struct Commands {
     entries: Arc<Json>,
     tree: Tree,
@@ -298,6 +334,9 @@ impl Commands {
         Self::new_at(held, false)
     }
     fn new_at(held: bool, standing: bool) -> Self {
+        Self::new_with_short(held, standing, false)
+    }
+    fn new_with_short(held: bool, standing: bool, short: bool) -> Self {
         let (tree, header, rules, _, _) = fixture_at(standing);
         let role = |r: &str| {
             Value::Map(BTreeMap::from([
@@ -320,11 +359,15 @@ impl Commands {
             (5, Value::Uint(400_000)),
         ])))
         .unwrap();
-        let entries = Arc::new(Json::Obj(vec![
+        let mut entries = vec![
             ("ramp".into(), entry(held)),
             ("post".into(), json::parse(POST).unwrap()),
             ("bay".into(), json::parse(r#"{"format":"souls-entry/1","kind":"test:bay","owner":"thing","slots":{"post":{"n":1,"admits":"thing","kinds":["test:post"],"most":1,"at_mm":[0,0,0]},"ramp":{"n":2,"admits":"thing","kinds":["test:ramp"],"most":1,"at_mm":[0,0,0]}}}"#).unwrap()),
-        ]));
+        ];
+        if short {
+            entries.push(("short".into(), json::parse(SHORT).unwrap()));
+        }
+        let entries = Arc::new(Json::Obj(entries));
         assert!(
             !Structure::from_entries(&entries).kinds().0.is_empty(),
             "the synthetic bay enables assembly commands"
@@ -332,22 +375,7 @@ impl Commands {
         let engine = Engine::new(header.clone(), rules.clone(), vec![kind], Scope([0x53; 16]))
             .with_loads(&entries)
             .with_structure(&entries);
-        let far = 10_000;
-        let corners = vec![
-            [-far, 0, -far],
-            [far, 0, -far],
-            [far, 0, far],
-            [-far, 0, far],
-        ];
-        let surface = sim::mover::Surface::new(
-            id(1),
-            vec![sim::ground::Piece {
-                outline: vec![corners.clone()],
-                vertices: corners,
-                triangles: vec![[0, 2, 1], [0, 3, 2]],
-                ground: sim::gaits::Ground::Dry,
-            }],
-        );
+        let surface = plain_surface();
         let family = Family {
             name: full("test:walker"),
             resources: vec![
@@ -458,7 +486,7 @@ impl Commands {
         let act = Act {
             id: id(self.serial),
             soul: id(10 + who),
-            body: id(4 + who),
+            body: id(if who < 2 { 4 + who } else { 34 + who }),
             verb,
             target: Some(target),
             params,
@@ -803,7 +831,10 @@ fn a_part_placed_within_a_tick_is_judged_once_by_the_next_tick_of_the_controller
         let mut joint = w.engine.joint(&w.tree, &w.town.versions);
         let crews = joint.crews(at);
         assert_eq!(crews.len(), 1, "one crew");
-        joint.admit(crews[0].0, at, &|b| moved.get(&b).copied())
+        joint.admit(crews[0].0, at, &w.controller, &|b| {
+            let old = *w.controller.body(b)?;
+            Some([old, moved.get(&b).copied().unwrap_or(old)])
+        })
     };
     let crew_z = |w: &Commands| {
         w.tree
@@ -883,5 +914,284 @@ fn a_part_placed_within_a_tick_is_judged_once_by_the_next_tick_of_the_controller
     assert!(
         rest.z < 150_000,
         "where the crew last had it, short of the post: {rest:?}"
+    );
+}
+
+#[test]
+fn simultaneous_loaded_crews_preserve_material_clearance_in_either_order() {
+    use sim::activity::carry::{Load, outline_at};
+    use sim::controller::{Joint, Track};
+    use sim::mover::Body as Moved;
+
+    const STEP: i64 = 15_000;
+    let floor = id(1);
+    let surfaces = BTreeMap::from([(floor, plain_surface())]);
+    let radius = sim::ground::HUMAN_RADIUS * 1000;
+    let long = Load::of(&entry(false)).unwrap();
+    let short = Load::of(&json::parse(SHORT).unwrap()).unwrap();
+    assert!(long.half_length > short.half_length);
+    let a = [id(4), id(5)];
+    let b = [id(36), id(37)];
+    let short_part = id(8);
+    let mut conflicts = Vec::new();
+    for (reverse, move_a, move_b) in [
+        (false, true, false),
+        (false, false, true),
+        (true, true, false),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true),
+    ] {
+        let mut w = Commands::new_with_short(false, false, true);
+        let a_key = w.crew;
+        w.run(
+            0,
+            Verb::Lift,
+            a_key,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap();
+        w.tick(10_000_000);
+        let place_of = |w: &Commands, thing| {
+            w.tree
+                .node(w.tree.handle(thing).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+        };
+        let extent = |w: &Commands, carry, part, bare: &Load| {
+            let crew = place_of(w, carry);
+            let slot = place_of(w, part);
+            assert_eq!(
+                w.tree.node(w.tree.handle(part).unwrap()).unwrap().parent(),
+                Some(carry),
+                "the material is actually held"
+            );
+            let load = bare.held_at(slot.position, slot.orientation).unwrap();
+            outline_at(&load, (crew.position, crew.orientation), 0).unwrap()
+        };
+        let (outline, band) = extent(&w, a_key, id(3), &long);
+        assert!(band[0] < 1_800_000 && band[1] > 220_000);
+        let edge = |outline: [[i64; 2]; 4]| {
+            let z = outline.iter().map(|p| p[1]).max().unwrap();
+            assert_eq!(outline.iter().filter(|p| p[1] == z).count(), 2);
+            let x: Vec<_> = outline.iter().filter(|p| p[1] == z).map(|p| p[0]).collect();
+            assert!(x[0].min(x[1]) < 0 && x[0].max(x[1]) > 0);
+            z
+        };
+        let start_edge = edge(outline);
+        let [back, front] = short.places();
+        let centre = start_edge + 300_000 - back;
+        let yaw = Quat::from_yaw_mdeg(-90_000).unwrap();
+        let body_at = [centre + front, centre + back].map(|z| Vec3::new(0, 0, z));
+        let create = |node, kind, position, orientation| ChangeRec {
+            change: Change::Create {
+                node,
+                kind: full(kind),
+                pose: Pose {
+                    frame: Frame {
+                        node: floor,
+                        slot: None,
+                    },
+                    position,
+                    orientation,
+                    support: Support::Surface {
+                        surface: floor,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        };
+        w.commit(vec![Effect {
+            envelope: Envelope {
+                sequence: w.tree.next(),
+                at: 10_001_000,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: floor,
+            },
+            body: Body::Changes(vec![
+                create(short_part, "test:short", Vec3::new(0, 0, centre), yaw),
+                create(b[0], "test:walker", body_at[0], Quat::IDENTITY),
+                create(b[1], "test:walker", body_at[1], Quat::IDENTITY),
+            ]),
+            events: None,
+            rest: Rest::new(),
+        }]);
+        for (who, at) in b.into_iter().zip(body_at) {
+            let family = Family {
+                name: full("test:walker"),
+                resources: vec![
+                    Resource {
+                        name: name("test:left"),
+                        class: Class::Manipulator,
+                        slot: Some(1),
+                    },
+                    Resource {
+                        name: name("test:right"),
+                        class: Class::Manipulator,
+                        slot: Some(2),
+                    },
+                ],
+            };
+            let placed = surfaces[&floor]
+                .place(
+                    who,
+                    Frame {
+                        node: floor,
+                        slot: None,
+                    },
+                    at,
+                    Quat::IDENTITY,
+                )
+                .unwrap();
+            w.controller.add(family, placed).unwrap();
+        }
+        w.run(
+            2,
+            Verb::Propose,
+            floor,
+            BTreeMap::from([(1, Value::Text(full("test:crew")))]),
+        )
+        .unwrap();
+        let b_key = w
+            .tree
+            .to_state()
+            .nodes
+            .iter()
+            .find(|(id_, node)| **id_ != a_key && **id_ != id(2) && node.kind == full("test:crew"))
+            .map(|(id_, _)| *id_)
+            .expect("the second ordinary crew proposal");
+        for (who, role) in [(2, "test:front"), (3, "test:back")] {
+            w.run(
+                who,
+                Verb::Join,
+                b_key,
+                BTreeMap::from([(1, Value::Text(name(role))), (2, Value::Uint(1))]),
+            )
+            .unwrap();
+        }
+        w.run(2, Verb::Start, b_key, BTreeMap::new()).unwrap();
+        w.run(
+            2,
+            Verb::Lift,
+            b_key,
+            BTreeMap::from([(1, short_part.to_value())]),
+        )
+        .unwrap();
+        w.tick(20_000_000);
+        let (before_short, _) = extent(&w, b_key, short_part, &short);
+        assert_eq!(edge(extent(&w, a_key, id(3), &long).0), start_edge);
+        let feet = a
+            .into_iter()
+            .chain(b)
+            .map(|who| (who, w.controller.body(who).unwrap().pose.position))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(feet[&b[1]].z - start_edge, 300_000);
+        assert!(before_short.iter().all(|p| p[1] > feet[&b[1]].z));
+        for (pair, delta) in [
+            (a, STEP * i64::from(move_a)),
+            (b, -STEP * i64::from(move_b)),
+        ] {
+            if delta == 0 {
+                continue;
+            }
+            for who in pair {
+                let from = feet[&who];
+                w.controller
+                    .carry(
+                        who,
+                        Track {
+                            link: None,
+                            line: vec![from, Vec3::new(from.x, from.y, from.z + delta)],
+                            speed: STEP * 20,
+                            to: floor,
+                            arrive: None,
+                            hold: false,
+                        },
+                    )
+                    .unwrap();
+            }
+        }
+        struct Order<J> {
+            joint: J,
+            first: Id,
+            second: Id,
+        }
+        impl<J: Joint> Joint for Order<J> {
+            fn crews(&mut self, at: i64) -> Vec<(Id, Vec<Id>)> {
+                let mut crews = self.joint.crews(at);
+                assert_eq!(crews.len(), 2, "ordinary lifts grounded two complete crews");
+                crews.sort_by_key(|(key, _)| *key != self.first);
+                assert_eq!([crews[0].0, crews[1].0], [self.first, self.second]);
+                crews
+            }
+            fn admit(
+                &mut self,
+                key: Id,
+                at: i64,
+                controller: &Controller,
+                path: &dyn Fn(Id) -> Option<[Moved; 2]>,
+            ) -> bool {
+                self.joint.admit(key, at, controller, path)
+            }
+        }
+        let (first, second) = if reverse {
+            (b_key, a_key)
+        } else {
+            (a_key, b_key)
+        };
+        let mut joint = Order {
+            joint: w.engine.joint(&w.tree, &w.town.versions),
+            first,
+            second,
+        };
+        let step =
+            w.controller
+                .step_jointly(|_, _, _| Some(&surfaces), 50_000, 20_050_000, 1, &mut joint);
+        assert!(step.refused.is_empty(), "{:?}", step.refused);
+        w.tick(20_050_000);
+
+        let change = |who| w.controller.body(who).unwrap().pose.position.z - feet[&who].z;
+        let [da, db] = [change(a[0]), change(b[1])];
+        assert_eq!(da, change(a[1]), "long crew kept together");
+        assert_eq!(db, change(b[0]), "short crew kept together");
+        assert!(da == 0 || (move_a && da == STEP));
+        assert!(db == 0 || (move_b && db == -STEP));
+        let end_edge = edge(extent(&w, a_key, id(3), &long).0);
+        let (after_short, _) = extent(&w, b_key, short_part, &short);
+        assert_eq!(
+            end_edge - start_edge,
+            da,
+            "long material follows its admitted crew only"
+        );
+        assert_eq!(
+            after_short,
+            before_short.map(|[x, z]| [x, z + db]),
+            "short material follows its admitted crew only"
+        );
+        let gap = feet[&b[1]].z + db - end_edge;
+        println!(
+            "crew pair reverse={reverse} long={move_a} short={move_b}: steps {da}/{db}, swept edge/foot gap {gap} um"
+        );
+        if move_a && move_b {
+            if gap < radius {
+                conflicts.push((reverse, gap));
+            }
+        } else {
+            assert_eq!(
+                (da, db),
+                (STEP * i64::from(move_a), -STEP * i64::from(move_b))
+            );
+            assert_eq!(gap, 285_000, "either proposed step fits alone");
+        }
+    }
+    assert!(
+        conflicts.is_empty(),
+        "accepted a joint material conflict: {conflicts:?}"
     );
 }
