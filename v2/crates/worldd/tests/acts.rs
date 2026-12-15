@@ -1982,12 +1982,12 @@ mod effect_refused;
 mod form_walk_bodies;
 #[path = "acts/form_walk_marks.rs"]
 mod form_walk_marks;
+#[path = "acts/hand_place.rs"]
+mod hand_place;
 #[path = "acts/held_by_another.rs"]
 mod held_by_another;
 #[path = "acts/held_select.rs"]
 mod held_select;
-#[path = "acts/hand_place.rs"]
-mod hand_place;
 #[path = "acts/hemmed_in_swing.rs"]
 mod hemmed_in_swing;
 #[path = "acts/kept_timers.rs"]

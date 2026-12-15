@@ -12,7 +12,10 @@ fn i8375_a_put_at_a_place_no_stand_point_reaches_is_refused() {
     println!("#8375 put_far: {put:?} {:?}", a.detail());
     assert_eq!(put, Err("place-out-of-reach".to_owned()));
     let said = a.detail().unwrap_or_default();
-    assert!(said.contains("slot far's place at [3000, 900, 0] mm"), "{said}");
+    assert!(
+        said.contains("slot far's place at [3000, 900, 0] mm"),
+        "{said}"
+    );
     assert!(said.contains("stand point stand"), "{said}");
     assert_ne!(
         parent(&run.replay(), vessel()).0,

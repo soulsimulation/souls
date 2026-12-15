@@ -45,7 +45,8 @@ fn scaled(build: Build, v: i64) -> i64 {
         return v;
     }
     let h = i128::from(build.height_mm.max(0));
-    i64::try_from(i128::from(v) * h / i128::from(super::STANDARD_BUILD.height_mm)).unwrap_or(i64::MAX)
+    i64::try_from(i128::from(v) * h / i128::from(super::STANDARD_BUILD.height_mm))
+        .unwrap_or(i64::MAX)
 }
 
 /// The points a body works from at a thing whose entry is `entry`, µm in the thing's frame, each with its name: its
@@ -109,13 +110,7 @@ pub fn from_shoulder(at: Vec3, place: Vec3, build: Build) -> i64 {
 /// `thing`, whose entry is `entry`, from some point the body works from there ([`work_points`]): else
 /// `place-out-of-reach`, naming the place, the nearest such point and how far the place is from the shoulder there.
 /// A thing whose entry names no such point is not judged.
-pub fn check_hand_place(
-    thing: Id,
-    slot: &str,
-    place: Vec3,
-    entry: &Json,
-    build: Build,
-) -> R<()> {
+pub fn check_hand_place(thing: Id, slot: &str, place: Vec3, entry: &Json, build: Build) -> R<()> {
     let arm = scaled(build, ARM);
     let Some((name, d)) = work_points(entry)
         .into_iter()
@@ -157,7 +152,11 @@ fn place_at(tree: &Tree, node: Id, entry: &Json, n: u64, offset: Option<Vec3>) -
     let places = replica::kinds::defined::slot_places(entry, n)?;
     let k = match offset {
         Some(o) => {
-            let v = tree.node(tree.handle(node)?)?.fields().get(&F_SLOTS)?.clone();
+            let v = tree
+                .node(tree.handle(node)?)?
+                .fields()
+                .get(&F_SLOTS)?
+                .clone();
             let (spots, _) = slot_spots(&v, n)?;
             spots.iter().position(|s| same_spot(*s, o))?
         }
@@ -187,9 +186,16 @@ pub fn hand_places(tree: &Tree, node: Id, entry: &Json, effects: &[Effect]) -> V
                 (*slot, place_at(tree, node, entry, *slot, offset))
             }
             Effect::Take { what: Of::Node(t) } => {
-                let Some(n) = tree.handle(*t).and_then(|h| tree.node(h)) else { continue };
-                let (Some(slot), true) = (n.slot(), n.parent() == Some(node)) else { continue };
-                (slot, place_at(tree, node, entry, slot, n.place().map(|p| p.position)))
+                let Some(n) = tree.handle(*t).and_then(|h| tree.node(h)) else {
+                    continue;
+                };
+                let (Some(slot), true) = (n.slot(), n.parent() == Some(node)) else {
+                    continue;
+                };
+                (
+                    slot,
+                    place_at(tree, node, entry, slot, n.place().map(|p| p.position)),
+                )
             }
             _ => continue,
         };
@@ -246,7 +252,11 @@ mod tests {
         let entry = parse(SAWHORSE).unwrap();
         let build = super::super::STANDARD_BUILD;
         for p in places(&entry, "top") {
-            assert_eq!(check_hand_place(thing(), "top", p, &entry, build), Ok(()), "{p:?}");
+            assert_eq!(
+                check_hand_place(thing(), "top", p, &entry, build),
+                Ok(()),
+                "{p:?}"
+            );
         }
     }
 
@@ -264,12 +274,23 @@ mod tests {
         let [left, middle, right] = places(&entry, "top")[..] else {
             panic!("three places")
         };
-        assert_eq!(check_hand_place(thing(), "top", middle, &entry, build), Ok(()));
+        assert_eq!(
+            check_hand_place(thing(), "top", middle, &entry, build),
+            Ok(())
+        );
         for p in [left, right] {
             let e = check_hand_place(thing(), "top", p, &entry, build).unwrap_err();
             assert_eq!(e.name, "place-out-of-reach");
-            assert!(e.detail.contains(&format!("[{}, 871, 0] mm", p.x / 1000)), "{}", e.detail);
-            assert!(e.detail.contains("976"), "the distance, from the shoulder: {}", e.detail);
+            assert!(
+                e.detail.contains(&format!("[{}, 871, 0] mm", p.x / 1000)),
+                "{}",
+                e.detail
+            );
+            assert!(
+                e.detail.contains("976"),
+                "the distance, from the shoulder: {}",
+                e.detail
+            );
             assert!(e.detail.contains("stand point side"), "{}", e.detail);
         }
     }
@@ -286,18 +307,29 @@ mod tests {
         )
         .unwrap();
         let build = super::super::STANDARD_BUILD;
-        assert_eq!(check_hand_place(thing(), "box", places(&entry, "box")[0], &entry, build), Ok(()));
-        let e = check_hand_place(thing(), "shelf", places(&entry, "shelf")[0], &entry, build).unwrap_err();
+        assert_eq!(
+            check_hand_place(thing(), "box", places(&entry, "box")[0], &entry, build),
+            Ok(())
+        );
+        let e = check_hand_place(thing(), "shelf", places(&entry, "shelf")[0], &entry, build)
+            .unwrap_err();
         assert_eq!(e.name, "place-out-of-reach");
         let reach = super::super::standing_reach(build);
-        assert_eq!(super::super::check_place_reach(thing(), 871_000, &[], reach), Ok(()));
-        assert_eq!(super::super::check_place_reach(thing(), reach, &[], reach), Ok(()));
+        assert_eq!(
+            super::super::check_place_reach(thing(), 871_000, &[], reach),
+            Ok(())
+        );
+        assert_eq!(
+            super::super::check_place_reach(thing(), reach, &[], reach),
+            Ok(())
+        );
     }
 
     /// #8375: a thing whose entry names no point a body works from is not judged (it is walked to itself).
     #[test]
     fn i8375_no_stand_point_is_not_judged() {
-        let entry = parse(r#"{"slots": {"top": {"admits": "thing", "at_mm": [3000, 900, 0]}}}"#).unwrap();
+        let entry =
+            parse(r#"{"slots": {"top": {"admits": "thing", "at_mm": [3000, 900, 0]}}}"#).unwrap();
         let p = places(&entry, "top")[0];
         assert_eq!(
             check_hand_place(thing(), "top", p, &entry, super::super::STANDARD_BUILD),
