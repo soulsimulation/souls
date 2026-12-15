@@ -879,3 +879,42 @@ fn a5_raised_ground_lifts_resting_things_by_a_pose_change_in_the_batch() {
         y0 + rise
     );
 }
+
+/// #8463: the hill (with the box it lifts) and the pond, each as committed, find the same overlaps when the ground,
+/// changed only in its tiles, is read in part as when every thing under it is read again.
+#[test]
+fn a_hill_and_a_pond_find_the_same_overlaps_read_in_part_as_read_whole() {
+    let im = field();
+    let box_id = im.nodes["box"];
+    for (what, hill) in [("hill", true), ("pond", false)] {
+        let mut e = Edits::of(&im);
+        let ops = match hill {
+            true => hill_ops(&e, box_id, true),
+            false => pond_ops(&e),
+        };
+        let before = e.live.frozen();
+        let done = e
+            .run(ops, &[], 1_000)
+            .unwrap_or_else(|r| panic!("{what}: {}: {}", r.name, r.detail));
+        let read = |skip| {
+            crate::edit::safety::overlaps_read(
+                before.tree(),
+                before.header(),
+                e.ground,
+                &done.part,
+                skip,
+            )
+            .unwrap_or_else(|r| panic!("{what}: {r}"))
+        };
+        assert!(
+            crate::edit::safety::reads_in_part(
+                before.tree(),
+                before.header(),
+                e.ground,
+                &done.part
+            ),
+            "{what}: read in part"
+        );
+        assert_eq!(read(true), read(false), "{what}: the same overlaps");
+    }
+}
