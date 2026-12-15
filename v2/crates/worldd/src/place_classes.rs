@@ -10,6 +10,12 @@
 //!   there cannot take the place: whichever walker of it is sent, its walk is refused `souls:no-way`. A larger body
 //!   keeps its radius from every solid, so a stand point between a table and a wall can have places for a medium body
 //!   and none for a large one.
+//! - **And let out again** (#8476). A class whose body the place would not let out cannot take it either: the world's
+//!   own entry rule ([`sim::slots::rises_out`]) refuses its hand-in `place-no-stand-point`. It is asked as a hand-in
+//!   asks it, on the class's own surfaces, in the stance a form takes the place in (standing for a standing slot,
+//!   [`skills::form_runner::standing`]; else seated), with the place's line of holds and its thing's own boxes and
+//!   places: so a standing place by a wall is listed for the classes too large to step out of it. Judged for the
+//!   class's body at the standard height with no hover, in the seat's own place.
 //! - **Unusable is certain; usable is not proved.** No route is searched (it needs a walker, and Eden has thousands of
 //!   places), so a class not named as unable may still find no way there from where it stands (a place sealed off, a
 //!   doorway shut). The fact says so itself: `"proves": "cannot"`.
@@ -38,12 +44,15 @@
 //!
 //! No kind is named here; what a kind's slots are, its entry says.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use replica::ids::Id;
-use replica::kinds::sizes::Size;
+use replica::kinds::sizes::{Build, Size};
 use replica::rules::json::Value as Json;
-use sim::slots::PlaceAt;
+use sim::controller::Stance;
+use sim::mover::Floors;
+use sim::slots::{Around, PlaceAt};
 use sim::walk::town::Town;
 
 /// The fact's file in a world's folder, beside `activities.json`.
@@ -67,11 +76,86 @@ pub struct PlaceClasses {
     stamps: BTreeMap<(Id, u64), u64>,
 }
 
+/// How the world hands a body into a place and lets it out (#8476): the stance a form takes it in, whether it is
+/// reached by a line of holds, and what its thing gives its rise, as the running world's seats hold them.
+struct HandIn {
+    stance: Stance,
+    holds: bool,
+    around: Arc<Around>,
+}
+
+/// The [`HandIn`] of each place of `at`; `all` the world's places (a thing's other places are what its rise passes
+/// over), `kinds` the entries that name the slots.
+fn hand_ins(town: &Town, kinds: &[(String, Json)], at: &[PlaceAt], all: &[PlaceAt]) -> Vec<HandIn> {
+    let by_name: BTreeMap<&str, &Json> = kinds.iter().map(|(k, e)| (k.as_str(), e)).collect();
+    let held: BTreeSet<(Id, u64)> = crate::places::holds(town, kinds)
+        .into_iter()
+        .map(|(thing, slot, ..)| (thing, slot))
+        .collect();
+    let mut around: BTreeMap<(Id, Id), Arc<Around>> = BTreeMap::new();
+    at.iter()
+        .map(|p| {
+            let around = around
+                .entry((p.thing, p.floor))
+                .or_insert_with(|| {
+                    Arc::new(Around {
+                        own: crate::places::footprint(&town.tree, p.thing, p.floor),
+                        places: all.iter().filter(|o| o.thing == p.thing).cloned().collect(),
+                    })
+                })
+                .clone();
+            HandIn {
+                stance: if stands_in(&town.tree, &by_name, p.thing, p.place.slot) {
+                    Stance::Stand
+                } else {
+                    Stance::Sit
+                },
+                holds: held.contains(&(p.thing, p.place.slot)),
+                around,
+            }
+        })
+        .collect()
+}
+
+/// Whether a body of class `size` taken into place `p` as `e` says is let out of it again, by the world's own entry
+/// rule ([`sim::slots::rises_out`], the rule a hand-in is refused `place-no-stand-point` by), on `floors`: for the
+/// class's body at the standard height, standing on its floor (no hover), in the seat's own place. A place on a floor
+/// the class has no surface for is not judged here, as a hand-in there is not.
+fn rises_out(floors: &dyn Floors, p: &PlaceAt, e: &HandIn, size: Size) -> bool {
+    let build = Build {
+        size,
+        ..Build::STANDARD
+    };
+    let Some(floor) = floors.for_build(build).and_then(|f| f.get(&p.floor)) else {
+        return true;
+    };
+    sim::slots::rises_out(
+        floors,
+        floor,
+        p,
+        0,
+        e.stance,
+        p.thing,
+        build,
+        e.holds,
+        Arc::clone(&e.around),
+    )
+    .unwrap_or(false)
+}
+
 /// Each class `town` has a walk map for, and for each place of `at` the classes of those that cannot take it, on at
-/// most `threads` threads.
-fn judge(town: &mut Town, at: &[PlaceAt], threads: usize) -> (Vec<Size>, Vec<Vec<Size>>) {
+/// most `threads` threads: a class whose walk there has no end within reach, or whose body would not be let out of
+/// the place again ([`rises_out`]); `all` the world's places, `kinds` the entries that name the slots.
+fn judge(
+    town: &mut Town,
+    kinds: &[(String, Json)],
+    at: &[PlaceAt],
+    all: &[PlaceAt],
+    threads: usize,
+) -> (Vec<Size>, Vec<Vec<Size>>) {
     let mut classes = Vec::new();
     let mut cannot: Vec<Vec<Size>> = vec![Vec::new(); at.len()];
+    let hand_ins = hand_ins(town, kinds, at, all);
     let threads = sim::ground::fan_out(threads, at.len());
     let run = at.len().div_ceil(threads).max(1);
     for size in Size::ALL {
@@ -85,8 +169,9 @@ fn judge(town: &mut Town, at: &[PlaceAt], threads: usize) -> (Vec<Size>, Vec<Vec
         let ends: Vec<bool> = std::thread::scope(|s| {
             let jobs: Vec<_> = at
                 .chunks(run)
+                .zip(hand_ins.chunks(run))
                 .zip(split.scratches.iter_mut())
-                .map(|(part, scratch)| {
+                .map(|((part, hand_ins), scratch)| {
                     s.spawn(move || {
                         let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
                         let lines = sim::walk::town::Lines::All(&mut lines);
@@ -94,11 +179,12 @@ fn judge(town: &mut Town, at: &[PlaceAt], threads: usize) -> (Vec<Size>, Vec<Vec
                             return vec![false; part.len()];
                         };
                         part.iter()
-                            .map(|p| {
+                            .zip(hand_ins)
+                            .map(|(p, e)| {
                                 p.walk_end().is_ok_and(|end| {
                                     view.walk_end(p.floor, end, reach, None, None, None, None)
                                         .is_ok()
-                                })
+                                }) && rises_out(&shared, p, e, size)
                             })
                             .collect::<Vec<_>>()
                     })
@@ -150,7 +236,7 @@ impl PlaceClasses {
         threads: usize,
     ) -> PlaceClasses {
         let mut out = PlaceClasses::default();
-        let (classes, cannot) = judge(town, at, threads);
+        let (classes, cannot) = judge(town, kinds, at, at, threads);
         out.classes = classes;
         out.put(town, kinds, at, cannot);
         out
@@ -206,7 +292,7 @@ impl PlaceClasses {
             .map(|(p, _)| p.clone())
             .collect();
         if !again.is_empty() {
-            let (_, cannot) = judge(town, &again, sim::ground::START_THREADS);
+            let (_, cannot) = judge(town, kinds, &again, now, sim::ground::START_THREADS);
             self.put(town, kinds, &again, cannot);
         }
         self.places != before
@@ -292,6 +378,31 @@ fn slot_name(
     let slots = entry.get("slots").and_then(Json::obj)?;
     let i = usize::try_from(slot.checked_sub(1)?).ok()?;
     slots.get(i).map(|(name, _)| name.clone())
+}
+
+/// Whether a form takes `thing`'s slot number `slot` (1-based, in its entry's order) standing: a standing slot by the
+/// form runner's own rule ([`skills::form_runner::standing`]). Its entry is among `by_name`, else its creator's kind's
+/// own record (`replica::kinds::defined::entry_named`), as its places were registered (`crate::places`).
+fn stands_in(
+    tree: &replica::tree::Tree,
+    by_name: &BTreeMap<&str, &Json>,
+    thing: Id,
+    slot: u64,
+) -> bool {
+    let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+        return false;
+    };
+    let kind = n.kind().as_str();
+    let named = |entry: &Json| {
+        let i = usize::try_from(slot.checked_sub(1)?).ok()?;
+        let (name, _) = entry.get("slots").and_then(Json::obj)?.get(i)?;
+        Some(skills::form_runner::standing(entry, name))
+    };
+    match by_name.get(import_eden::entry_name(kind, n.fields())) {
+        Some(entry) => named(entry),
+        None => replica::kinds::defined::entry_named(tree, kind).and_then(|e| named(&e)),
+    }
+    .unwrap_or(false)
 }
 
 /// An id as a client names it: its scope in hex and its counter.
@@ -399,6 +510,132 @@ mod tests {
         import_eden::load(&text).expect("the world loads")
     }
 
+    /// Flat ground, a wall 1 m by 6 m and 2 m high along z at the origin (`a`), a mark with no solids 900 mm east of it
+    /// (`s`, a place's own thing, 400 mm off the wall's east face at 500 mm), and 6 m east a platform 500 mm square
+    /// and 470 mm high (`p`), whose entries are `eden:t`, `eden:s` and `eden:p`.
+    fn by_a_wall() -> import_eden::Import {
+        let tiles: Vec<String> = [(-1, -1), (0, -1), (-1, 0), (0, 0)]
+            .iter()
+            .map(|(x, z)| {
+                format!(
+                    r#"{{"tx": {x}, "tz": {z}, "heights": "{}", "classes": "{}"}}"#,
+                    zeros(17 * 17 * 4),
+                    zeros(256)
+                )
+            })
+            .collect();
+        let thing = |id: &str, def: &str, x: i64, solids: &str| {
+            format!(
+                r#"{{"id": "{id}", "def": "{def}", "ref": "{def}", "parent": null, "pose": [{x}, 0, 0, 0], "world": [{x}, 0, 0, 0], "scale_ppm": 1000000, "solids": [{solids}]}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"format": "souls/import-eden/1", "kinds": [{{"ref": "t@1", "hash": "aa", "name": "core:t", "form": "point"}}, {{"ref": "s@1", "hash": "bb", "name": "core:s", "form": "point"}}, {{"ref": "p@1", "hash": "cc", "name": "core:p", "form": "point"}}],
+              "things": [{}, {}, {}], "doors": [],
+              "places": [{{"id": "park", "of": "area", "kind": "park", "name": "park", "polygon": [[-16000, -16000], [15999, -16000], [15999, 15999], [-16000, 15999]]}}],
+              "bake": {{}}, "byRef": {{"t@1": 1, "s@1": 1, "p@1": 1}}, "ground": {{"tileM": 16, "tiles": [{}]}}}}"#,
+            thing("a", "t@1", 0, "[0, 0, 500, 3000, 0, 0, 2000]"),
+            thing("s", "s@1", 900, ""),
+            thing("p", "p@1", 6_000, "[0, 0, 250, 250, 0, 0, 470]"),
+            tiles.join(", ")
+        );
+        import_eden::load(&text).expect("the world loads")
+    }
+
+    /// The entries of `by_a_wall`'s marks and platforms: one body slot, standing (no posture) or a seat (`sit`).
+    fn entries(posture: Option<&str>) -> Vec<(String, Json)> {
+        let posture = posture.map_or(String::new(), |p| format!(r#", "posture": "{p}""#));
+        ["eden:s", "eden:p"]
+            .into_iter()
+            .map(|kind| {
+                let text = format!(
+                    r#"{{"kind": "{kind}", "points": {{"out": {{"role": "stand", "at_mm": [300, 0, 0]}}}},
+                       "slots": {{"spot": {{"admits": "body", "at_mm": [0, 0, 0], "stand": "out"{posture}}}}}}}"#
+                );
+                (
+                    kind.to_owned(),
+                    replica::rules::json::parse(&text).expect("an entry"),
+                )
+            })
+            .collect()
+    }
+
+    /// #8476: a place's classes count only those its body would be let out of again, by the hand-in's own rule. A
+    /// standing place by a wall (a band leader's), its slot 400 mm off the wall's face and its stand point 300 mm
+    /// out from it, clear of the wall for every class: every class walks to its stand point (as a seat there, the
+    /// fact lists none: a seated body's rise point on its exit is its way out), but only a class whose clearance
+    /// (its radius and the ground's margin) fits in 400 mm (small, standard) steps out of it standing; a medium or large body would stand in the
+    /// wall's clearance, with no way out along its step and no climb out, and its hand-in is refused
+    /// `place-no-stand-point`. A raised standing place, on its platform's top, lets every class out (its step passes
+    /// over its own box), so none is listed. Each class's answer is the walk's and the hand-in's rule together.
+    #[test]
+    fn a_standing_place_lists_the_classes_it_would_not_let_out() {
+        let im = by_a_wall();
+        let (ground, s, p) = (im.nodes["ground"], im.nodes["s"], im.nodes["p"]);
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let doors = sim::links::Doors::new(header, im.rules, next);
+        let mut town = Town::new(im.tree, ground, doors).unwrap();
+        town.prepare_classes([Size::Small, Size::Medium, Size::Large])
+            .unwrap();
+        let place = |thing: Id, point: Vec3, height: i64, stand: [i64; 2]| PlaceAt {
+            thing,
+            place: replica::moves::Place {
+                slot: 1,
+                height,
+                stand,
+            },
+            point,
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+        };
+        let now = [
+            place(s, Vec3::new(900_000, 0, 0), 0, [300_000, 0]),
+            place(p, Vec3::new(6_000_000, 470_000, 0), 470_000, [0, 489_000]),
+        ];
+        // As seats: every class walks there and is let out on its exit, so this is the walk's answer alone.
+        let seated = PlaceClasses::of(&mut town, &entries(Some("sit")), &now);
+        assert_eq!(seated.counts().0, 0, "listed for no class taken seated");
+        let standing = PlaceClasses::of(&mut town, &entries(None), &now);
+        let by = |fact: &PlaceClasses, thing: Id| -> Vec<&str> {
+            Size::ALL
+                .into_iter()
+                .filter(|&z| fact.cannot(thing, 1, z))
+                .map(Size::name)
+                .collect()
+        };
+        assert_eq!(
+            by(&standing, s),
+            ["medium", "large"],
+            "too large to step out"
+        );
+        assert_eq!(
+            by(&standing, p),
+            Vec::<&str>::new(),
+            "every class steps down"
+        );
+        // Each class's answer is the hand-in's own: walked to, and let out by `rises_out` in the place's stance.
+        let kinds = entries(None);
+        let fact = PlaceClasses::of(&mut town, &kinds, &now);
+        let es = super::hand_ins(&town, &kinds, &now, &now);
+        for (p, e) in now.iter().zip(&es) {
+            assert_eq!(e.stance, Stance::Stand);
+            for size in [Size::Standard, Size::Small, Size::Medium, Size::Large] {
+                let out = super::rises_out(&town, p, e, size);
+                let walked = !seated.cannot(p.thing, 1, size);
+                assert_eq!(
+                    fact.cannot(p.thing, 1, size),
+                    !(walked && out),
+                    "{} at {:?}",
+                    size.name(),
+                    p.point
+                );
+            }
+        }
+    }
+
     /// The part a creator's move of `thing` by `dx` mm east commits.
     fn moved(t: &Town, thing: Id, dx: i64) -> Part {
         let n = t.tree.node(t.tree.handle(thing).unwrap()).unwrap();
@@ -474,7 +711,9 @@ mod tests {
         let doors = sim::links::Doors::new(header, im.rules, next);
         let mut town = Town::new(im.tree, ground, doors).unwrap();
         town.prepare_classes([Size::Large]).unwrap();
-        // A place on the open ground 400 mm east of wall a's east face (x 500 mm): its stand point is its point.
+        // A place on the open ground 600 mm east of wall a's east face (x 500 mm): its stand point is its point. Clear
+        // of the wall's clearance for every class judged (#8476: a seat in a large body's clearance of the wall lets
+        // no large body out again, so it is listed whatever wall b does).
         let thing = Id::new(Scope([0x7b; 16]), 1).unwrap();
         let place = PlaceAt {
             thing,
@@ -483,7 +722,7 @@ mod tests {
                 height: 0,
                 stand: [0, 0],
             },
-            point: Vec3::new(900_000, 0, 0),
+            point: Vec3::new(1_100_000, 0, 0),
             facing: Quat::IDENTITY,
             floor: ground,
             more: Vec::new(),
@@ -497,8 +736,8 @@ mod tests {
             "wall b is 10 m away: a large body stands by the place"
         );
         let fresh = |town: &mut Town| PlaceClasses::of(town, &[], &now).to_json().to_json();
-        // Wall b moved to x 1800 mm: its west face at 1300 mm leaves a gap of 800 mm, the place in its middle.
-        edit(&mut town, b, -8_200);
+        // Wall b moved to x 2000 mm: its west face at 1500 mm leaves a gap of 1000 mm, the place 400 mm from it.
+        edit(&mut town, b, -8_000);
         assert!(fact.edited(&mut town, &[], &now, &none), "the fact changed");
         assert!(
             fact.cannot(thing, 1, Size::Large),
@@ -514,7 +753,7 @@ mod tests {
             "as a start would judge it"
         );
         // Moved back: the place is free again, and unlisted.
-        edit(&mut town, b, 8_200);
+        edit(&mut town, b, 8_000);
         assert!(fact.edited(&mut town, &[], &now, &none), "the fact changed");
         assert!(
             !fact.cannot(thing, 1, Size::Large),
