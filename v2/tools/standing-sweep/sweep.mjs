@@ -62,12 +62,16 @@ export function shortOf(world, sweep) {
   return { none: sweep.noneTake.map(row), some: sweep.someTake.map(row) };
 }
 
+/** How many place and class pairs of a sweep found no floor for the class. */
+export const noFloor = (sweep) => CLASSES.reduce((n, c) => n + (sweep.classes[c]?.noFloor ?? 0), 0);
+
 /** The report as Markdown: per world, the counts per class; then every place no class takes, then the rest, grouped. */
 export function markdown(results) {
-  const lines = ['| World | Standing places | ' + CLASSES.map((c) => `${c} refused`).join(' | ') + ' |', '|---|---:|' + CLASSES.map(() => '---:').join('|') + '|'];
+  // A class with no floor at a place is its own column, never a pass: the world judges no rise for it there.
+  const lines = ['| World | Standing places | ' + CLASSES.map((c) => `${c} refused`).join(' | ') + ' | No floor (place × class) |', '|---|---:|' + CLASSES.map(() => '---:').join('|') + '|---:|'];
   for (const r of results) {
     if (r.error) { lines.push(`| ${r.name} | not swept: ${r.error.split('\n')[0].slice(0, 120)} |`); continue; }
-    lines.push(`| ${r.name} | ${r.sweep.registered} | ` + CLASSES.map((c) => { const k = r.sweep.classes[c]; return k.none + (k.some ? ` (+${k.some} in part)` : ''); }).join(' | ') + ' |');
+    lines.push(`| ${r.name} | ${r.sweep.registered} | ` + CLASSES.map((c) => { const k = r.sweep.classes[c]; return k.none + (k.some ? ` (+${k.some} in part)` : ''); }).join(' | ') + ` | ${noFloor(r.sweep)} |`);
   }
   const none = results.flatMap((r) => r.short?.none ?? []), some = results.flatMap((r) => r.short?.some ?? []);
   lines.push('', `### No class can take (${none.length})`, '');
@@ -123,7 +127,7 @@ function main() {
       writeFileSync(join(out, `${w.name}.sweep.json`), text);
       r.sweep = JSON.parse(text);
       r.short = shortOf(w.name, r.sweep);
-      process.stderr.write(`${w.name}: ${r.sweep.registered} standing places, ${r.short.none.length} no class takes, ${r.short.some.length} only some\n`);
+      process.stderr.write(`${w.name}: ${r.sweep.registered} standing places, ${r.short.none.length} no class takes, ${r.short.some.length} only some, ${noFloor(r.sweep)} with no floor for a class\n`);
     } catch (e) {
       r.error = String(e.stderr?.toString() || e.message || e).trim();
       process.stderr.write(`${w.name}: not swept: ${r.error.split('\n')[0]}\n`);
