@@ -918,3 +918,27 @@ fn a_hill_and_a_pond_find_the_same_overlaps_read_in_part_as_read_whole() {
         assert_eq!(read(true), read(false), "{what}: the same overlaps");
     }
 }
+
+/// #8464: the hill (with the box it lifts) and the pond, each as committed, fill the same seats when the ground, changed
+/// only in its tiles, compares only what the change names as when it compares every box it holds.
+#[test]
+fn a_hill_and_a_pond_fill_the_same_seats_read_in_part_as_read_whole() {
+    let im = field();
+    let box_id = im.nodes["box"];
+    for (what, hill) in [("hill", true), ("pond", false)] {
+        let mut e = Edits::of(&im);
+        let ops = match hill {
+            true => hill_ops(&e, box_id, true),
+            false => pond_ops(&e),
+        };
+        let before = e.live.frozen();
+        let done = e
+            .run(ops, &[], 1_000)
+            .unwrap_or_else(|r| panic!("{what}: {}: {}", r.name, r.detail));
+        let (fast, whole, in_part) =
+            crate::edit::safety::filled_both(before.tree(), before.header(), e.ground, &done.part)
+                .unwrap_or_else(|r| panic!("{what}: {r}"));
+        assert!(in_part, "{what}: read in part");
+        assert_eq!(fast, whole, "{what}: the same slots");
+    }
+}

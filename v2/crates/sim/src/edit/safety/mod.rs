@@ -562,12 +562,64 @@ fn filled(
     ground: Id,
     places: &BTreeMap<Id, (Id, Vec3)>,
 ) -> BTreeSet<(Id, u64)> {
+    filled_read(before, after, part, ground, places, true)
+}
+
+/// The slots a change fills ([`filled`]), each by its thing and number.
+#[cfg(test)]
+type Filled = BTreeSet<(Id, u64)>;
+
+/// The seats `part` fills on `before` read in part and read whole ([`filled_read`]), and whether it reads in part
+/// (#8464), with the places its guard finds.
+#[cfg(test)]
+pub(crate) fn filled_both(
+    before: &Tree,
+    header: &Header,
+    ground: Id,
+    part: &Part,
+) -> Result<(Filled, Filled, bool), String> {
+    let places = guard(before, header, Some(ground), part)?
+        .sides
+        .ok_or("no ground")?
+        .places;
+    let mut after = before.frozen();
+    after.apply(header, part).map_err(|e| e.name.to_string())?;
+    let read = |skip| filled_read(before, &after, part, ground, &places, skip);
+    let fast = overlap::untouched(before, &after, ground, part).is_some();
+    Ok((read(true), read(false), fast))
+}
+
+/// [`filled`], comparing under a ground changed only in its tiles only what the change names (`skip`, #8464) or every
+/// box the ground holds.
+pub(crate) fn filled_read(
+    before: &Tree,
+    after: &Tree,
+    part: &Part,
+    ground: Id,
+    places: &BTreeMap<Id, (Id, Vec3)>,
+    skip: bool,
+) -> BTreeSet<(Id, u64)> {
     let mut out = BTreeSet::new();
     let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
         return out;
     };
     let mut new: Vec<Solid> = Vec::new();
-    for id in crate::ground::changed(before, part) {
+    // Under a ground the change names only for its tiles, only what it names can have a box it did not (#8464, as
+    // `overlaps` reads it, #8463): each of those is compared with itself before, not with every box the ground holds,
+    // which on Eden took about 110 ms a land edit. A box it places exactly on an identical box another thing already
+    // has counts as new here, where compared with the ground's every box it does not: the guard can only refuse
+    // more, never let through what that would refuse.
+    let mut ids = crate::ground::changed(before, part);
+    if skip
+        && ids.contains(&ground)
+        && let Some(n) = overlap::untouched(before, after, ground, part)
+    {
+        let mut named = n.named;
+        named.extend(ids);
+        named.remove(&ground);
+        ids = named.into_iter().collect();
+    }
+    for id in ids {
         let Some(now) = after
             .handle(id)
             .and_then(|h| solids_under(after, h, ga).ok())

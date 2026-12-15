@@ -384,8 +384,8 @@ pub(crate) fn reads_in_part(before: &Tree, header: &Header, ground: Id, part: &P
 /// removes or sets a field of (`named`), read with their subtrees after it; and the frames it puts them in or takes
 /// them from, with each named node's and each frame's ancestors up to the ground in the tree before it and after it
 /// (`above`), read themselves: a top on legs is read from its node's children (a floor under it makes it a building's).
-struct Named {
-    named: BTreeSet<Id>,
+pub(crate) struct Named {
+    pub(crate) named: BTreeSet<Id>,
     above: BTreeSet<Id>,
 }
 
@@ -393,8 +393,8 @@ struct Named {
 /// it changes the ground's own node only in its tiles (a set or rows of [`F_TILES`], no other field, and it does not
 /// make, remove or move it): none of the others, nor what holds them below the ground, changes, so each reads as it
 /// did. None when it changes the ground otherwise, or holds an effect this cannot name the nodes of (a transfer that
-/// settles or returns): then every node is read again.
-fn untouched(before: &Tree, after: &Tree, ground: Id, part: &Part) -> Option<Named> {
+/// settles or returns): then every node is read again. The guard's new boxes are found the same way ([`super::filled`]).
+pub(crate) fn untouched(before: &Tree, after: &Tree, ground: Id, part: &Part) -> Option<Named> {
     let (mut named, mut frames) = (BTreeSet::new(), BTreeSet::new());
     let mut tiles = false;
     let mut change = |c: &Change, named: &mut BTreeSet<Id>, frames: &mut BTreeSet<Id>| -> bool {

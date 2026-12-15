@@ -8,7 +8,7 @@
 
 use super::{Guard, Known, Who, check, check_on, guard, guard_on};
 use crate::ground::exits;
-use crate::ground::scene::{F_SLOTS, F_SOLIDS};
+use crate::ground::scene::{F_SLOTS, F_SOLIDS, F_TILES};
 use crate::ground::{HUMAN_RADIUS, Scene, Turn, cut_floor};
 use crate::links::{Building, Doors, F_STAIRS, Kind};
 use crate::routes::{CLIMB, HANDS};
@@ -1408,4 +1408,79 @@ fn i8000_a_held_place_is_judged_by_its_own_rise() {
     for who in [&stander, &sitter, &from_tree] {
         assert_eq!(names(&judged(&mut w, who, &ring)), vec![CUTS_OFF]);
     }
+}
+
+/// #8464: a change the open ground takes only in its tiles compares only what it names with itself before, and finds
+/// the seats comparing every box the ground holds finds: a crate through an occupied chair with the tiles, the same
+/// crate a metre and a half off, and the tiles alone.
+#[test]
+fn a_ground_changed_only_in_its_tiles_fills_the_seats_reading_every_box_fills() {
+    let mut w = world();
+    let g = w.ground;
+    let at = Vec3::new(-5 * M, 0, -10 * M);
+    let (chair, c) = w.new_holder(on(g, at, surface(g)));
+    let Change::Create {
+        node,
+        kind,
+        pose,
+        audience,
+        mut fields,
+    } = c
+    else {
+        unreachable!()
+    };
+    let slot = Value::Array([1, 0, 450, 0].into_iter().map(int).collect());
+    fields.insert(F_SLOTS, Value::Array(vec![slot]));
+    let low = solid(0, 0, 250, 250, 450);
+    fields.insert(
+        F_SOLIDS,
+        Value::Array(vec![Value::Array(low.iter().map(|&v| int(v)).collect())]),
+    );
+    w.setup(vec![Change::Create {
+        node,
+        kind,
+        pose,
+        audience,
+        fields,
+    }]);
+    let tiles = || Change::Set {
+        node: g,
+        field: F_TILES,
+        to: Value::Array(Vec::new()),
+        by: None,
+    };
+    let crate_at = |w: &mut W, dx: i64| {
+        let p = Vec3::new(at.x + dx * MM, 0, at.z);
+        w.new_box(on(g, p, surface(g)), &[solid(0, 0, 300, 300, 1_500)])
+            .1
+    };
+    let (through, off) = (crate_at(&mut w, 0), crate_at(&mut w, 1_500));
+    // Where each thing stands before the change, as the guard finds it.
+    let places = guard(
+        &w.tree,
+        &w.header,
+        Some(g),
+        &w.part(creator(), vec![through.clone()]),
+    )
+    .expect("guarded")
+    .sides
+    .expect("a ground")
+    .places;
+    for (what, changes, slots) in [
+        ("through, with the tiles", vec![through, tiles()], 1),
+        ("off, with the tiles", vec![off, tiles()], 0),
+        ("the tiles alone", vec![tiles()], 0),
+    ] {
+        let p = w.part(creator(), changes);
+        let mut after = w.tree.frozen();
+        after.apply(&w.header, &p).expect("the change applies");
+        let read = |skip| super::filled_read(&w.tree, &after, &p, g, &places, skip);
+        assert!(
+            super::overlap::untouched(&w.tree, &after, g, &p).is_some(),
+            "{what}: read in part"
+        );
+        assert_eq!(read(true), read(false), "{what}: the same slots");
+        assert_eq!(read(true).len(), slots, "{what}");
+    }
+    assert!(places.contains_key(&chair), "the chair is a place");
 }
