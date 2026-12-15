@@ -175,11 +175,19 @@ const EPOCH: u64 = 1;
 /// When `serve` began (#3672): its start-up stages print their elapsed time from here. Unset outside `serve`, so
 /// `seed` and template checks print nothing.
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+/// Whether the world has said `listening`: from then on a stage is said through [`worldd::said`], never waiting (#5634),
+/// as the public stream's first flush is now (#8398) and a stdout nothing reads must not hold its thread.
+static LISTENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// One start-up stage's elapsed-time stamp (#3672), only while `serve` starts; each is progress (#4013).
 fn stamp(stage: &str) {
     if let Some(t) = STARTED.get() {
-        println!("start-up: {stage} at {} ms", t.elapsed().as_millis());
+        let line = format!("start-up: {stage} at {} ms", t.elapsed().as_millis());
+        if LISTENED.load(std::sync::atomic::Ordering::Acquire) {
+            worldd::said::out(line);
+        } else {
+            println!("{line}");
+        }
         #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
         crate::heap::stage(stage);
         crate::progress();
@@ -216,12 +224,13 @@ fn give_back_start_up_memory() {
             let t = std::time::Instant::now();
             // SAFETY: malloc_trim takes glibc's own arena locks and only returns free pages; it reads no Rust state.
             unsafe { libc::malloc_trim(0) };
-            println!(
+            // After listening, so said without waiting on a stdout nothing reads (#5634, #8398).
+            worldd::said::out(format!(
                 "memory: start-up memory given back: anonymous {} MB before, {} MB after, in {} ms",
                 before / 1024,
                 anon_kb() / 1024,
                 t.elapsed().as_millis()
-            );
+            ));
         })
     {
         eprintln!("memory: start-up memory not given back: no thread: {e}");
@@ -5473,6 +5482,7 @@ fn serve(args: &[String]) -> R<()> {
     }
     stamp("listening");
     println!("listening {}", socket.display());
+    LISTENED.store(true, std::sync::atomic::Ordering::Release);
     crate::ready();
     give_back_start_up_memory();
     // A backlog of ticks that waited for the disk gives its memory back once answered (`answers::GiveBack`).
