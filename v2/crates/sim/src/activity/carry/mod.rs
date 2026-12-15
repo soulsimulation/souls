@@ -293,12 +293,23 @@ pub enum Phase {
     Release(&'static str),
 }
 
+/// Only admitted time advances a lift. Keep its original times for event and release
+/// history, even when several controller ticks precede one write.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LiftClock {
+    last: Option<Micros>,
+    paused: Micros,
+    waiting: bool,
+    announced: bool,
+}
+
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
 /// frame, µm), written as one motion sample a tick ([`Carry::step`], [`Carry::lower`]), its position in a straight
 /// line and its turn between the two. A lift's `to` is where its carriers have the node at each tick, so a crew that
 /// walks as it lifts takes the load with it. The load rides the node's slot all the while, so it has one motion owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hoist {
+    pub clock: LiftClock,
     pub phase: Phase,
     pub t0: Micros,
     pub t1: Micros,
@@ -2045,6 +2056,7 @@ impl Carry {
                 let (to, rest) = (h.from, h.rest);
                 let t1 = at + hoist_time(h.at.0.y - to.0.y);
                 self.hoist = Some(Hoist {
+                    clock: LiftClock::default(),
                     phase: Phase::Release(why),
                     t0: at,
                     t1,
@@ -2165,6 +2177,7 @@ impl Carry {
         let t1 = at + hoist_time(drop + across);
         let floor = self.low(from)?.min(self.low(to)?);
         self.hoist = Some(Hoist {
+            clock: LiftClock::default(),
             phase,
             t0: at,
             t1,
@@ -2385,6 +2398,7 @@ impl Carry {
         let t1 = at + hoist_time(c.y - from.0.y);
         let floor = self.low(from)?.min(self.low((c, q))?);
         self.hoist = Some(Hoist {
+            clock: LiftClock::default(),
             phase: Phase::Lift,
             t0: at,
             t1,
@@ -2435,6 +2449,7 @@ impl Carry {
         self.track.push((at, to.0, to.1));
         self.span = span;
         self.hoist = Some(Hoist {
+            clock: LiftClock::default(),
             phase: Phase::Lift,
             t0: at,
             t1,
@@ -2531,6 +2546,44 @@ impl Carry {
         written
     }
 
+    /// A body stopped this step. Record only the time since the preceding decision,
+    /// including any staged but unwritten step. Never change the load or its return path.
+    pub fn hold_lift(&mut self, at: Micros) {
+        if let Some(h) = self.hoist.as_mut().filter(|h| h.phase == Phase::Lift) {
+            let last = h.clock.last.unwrap_or(h.t0);
+            if at > last {
+                h.clock.paused += at - last;
+                h.clock.last = Some(at);
+            }
+            h.clock.waiting = true;
+        }
+    }
+
+    /// One notice per uninterrupted wait, with the original start of the lift.
+    pub fn lift_wait(&mut self) -> Option<Micros> {
+        let h = self.hoist.as_mut()?;
+        if !h.clock.waiting || h.clock.announced {
+            return None;
+        }
+        h.clock.announced = true;
+        Some(h.t0)
+    }
+
+    /// The actual load samples for a possible tick, including an offset grip and any lift under way.
+    /// The live body check reads the same samples as staging, without changing the track or lift.
+    pub fn step_samples(&self, at: Micros, node: (Vec3, Quat)) -> R<[(Vec3, Quat); 2]> {
+        let lift = self.hoist.filter(|h| h.phase == Phase::Lift);
+        let next = match lift {
+            Some(h) => self.floored(
+                h.floor,
+                between(h.from, node, (h.t0, h.t1), at - h.clock.paused)?,
+            )?,
+            None => node,
+        };
+        let was = lift.map(|h| h.at).or_else(|| self.last()).unwrap_or(next);
+        Ok([was, next])
+    }
+
     /// The check of one step, and the step taken when it passes (#6300): with its carriers at `front` and `back` at
     /// `at`, the way from where they last had the frame (its staged step, else its last sample) against `fixed`,
     /// exactly as [`Carry::step`] says. Passed, the step is the carry's: what it began in and its lift's track are as
@@ -2559,12 +2612,7 @@ impl Carry {
         let (plan, _) = self.load.as_held()?;
         // #5067: on a lift's track the node's sample is the lift's, toward where its carriers have the frame now.
         let lift = self.hoist.filter(|h| h.phase == Phase::Lift);
-        let (p, o) = match lift {
-            Some(h) => self.floored(h.floor, between(h.from, (c, q), (h.t0, h.t1), at)?)?,
-            None => (c, q),
-        };
-        // #5733: where the node is now, its last sample (a lift's track's, else its carriers').
-        let was = lift.map(|h| h.at).or_else(|| self.last()).unwrap_or((p, o));
+        let [was, (p, o)] = self.step_samples(at, (c, q))?;
         let mut first = None;
         if self.began_in.is_none() {
             let boxes = fixed.hits(&outline(from.0, from.1, &plan));
@@ -2599,7 +2647,12 @@ impl Carry {
         // The lift's track as it was before the first step not yet written: the write that ends it says so once.
         let begun = self.staged.map_or(lift, |s| s.lift);
         if let Some(h) = lift {
-            self.hoist = (at < h.t1).then_some(Hoist {
+            self.hoist = (at - h.clock.paused < h.t1).then_some(Hoist {
+                clock: LiftClock {
+                    last: Some(at),
+                    paused: h.clock.paused,
+                    ..LiftClock::default()
+                },
                 to: (c, q),
                 at: (p, o),
                 ..h
