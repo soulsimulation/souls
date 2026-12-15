@@ -62,6 +62,14 @@ export function shortErrors(s) {
   if (!(typeof s.category === 'string' && NAME.test(s.category))) err('category', 'the card\'s category, one word of lower-case letters and "_"');
   if (s.synonyms !== undefined && !(Array.isArray(s.synonyms) && s.synonyms.every((w) => typeof w === 'string' && NAME.test(w)))) err('synonyms', 'a list of words of lower-case letters and "_", or left out');
   if (!isObj(s.geometry)) err('geometry', 'the entry\'s geometry, as written in an entry');
+  // #8301: a short file's own slots come after the roles' places and never stand in for one of them
+  if (s.slots !== undefined) {
+    if (!isObj(s.slots)) err('slots', 'an object: each place of the thing\'s own that no role takes, by its name');
+    else {
+      const placed = new Set(Object.values(isObj(s.roles) ? s.roles : {}).flatMap((r) => (isObj(r?.places?.slots) ? Object.keys(r.places.slots) : [])));
+      for (const k of Object.keys(s.slots)) if (placed.has(k)) err(`slots.${k}`, 'a role\'s place has this name already; name it apart');
+    }
+  }
   if (!isObj(s.roles) || !Object.keys(s.roles).some((r) => !NOT_ROLES.includes(r))) { err('roles', 'an object of at least one role'); return errors; }
   const verbs = new Set();
   const anyShape = Object.entries(s.roles).some(([n, r]) => !NOT_ROLES.includes(n) && r?.places?.shape !== undefined);

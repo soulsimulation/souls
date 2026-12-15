@@ -208,6 +208,9 @@ test('#8301: the activity\'s own seats: a sitting slot facing its way, got onto 
   assert.deepEqual(e.forms.finish.effects.map((x) => x.field), ['served']);
   assert.ok(!e.looks.table.some((r) => r.do === 'slide'));
   assert.ok(!('passed' in e.state));
+  // a slot of the short file's own never takes a role's place by its name
+  const clash = structuredClone(s); clash.slots.west_1 = clash.slots.bread_west_a;
+  assert.deepEqual(shortErrors(clash).map((x) => x.path), ['slots.west_1']);
   const badSlot = structuredClone(s); badSlot.slots.bread_west_a.admits = 'nothing';
   assert.ok(paths(expand(badSlot)).includes('slots.bread_west_a.admits'));
   // A seat needs its stand point on the floor; a standing place has none, and no posture but sit is a seat.
