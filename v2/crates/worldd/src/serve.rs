@@ -2517,7 +2517,8 @@ struct PendingState {
     before: Option<std::collections::BTreeSet<String>>,
     /// Whether this start's copy has run: from then on the file is a complete list.
     restored: bool,
-    /// The keys whose store write or copy failed in this run.
+    /// The keys whose copy is not placed in this run: their store write or copy failed, or the copy waits for its
+    /// thread ([`Copier`]).
     failed: std::collections::BTreeSet<String>,
     /// Bytes appended since the file was last written whole.
     appended: u64,
@@ -2616,8 +2617,8 @@ impl Pending {
     fn failed(&self, key: &str) {
         self.lock().failed.insert(key.to_owned());
     }
-    /// `key`'s copy is placed. Nothing else is between its store write and its copy now (one archiver writes), so the
-    /// file may be written whole here.
+    /// `key`'s copy is placed. Every other key between its store write and its copy is in `failed` (a copy waiting for
+    /// its thread is), so the file may be written whole here.
     fn placed(&self, key: &str) {
         let mut s = self.lock();
         s.failed.remove(key);
@@ -2656,7 +2657,8 @@ impl Pending {
 
 /// The archiver's store: each public key's write mirrored into the export directory. Its clones share one [`Pending`]
 /// list, which one archiver thread writes at a time (the archive's open, then its loop, on the thread [`archiving`]
-/// starts): a key's line, its store write and its copy never interleave with another key's. Debug builds check it.
+/// starts): a key's line and its store write never interleave with another key's. Debug builds check it. A served
+/// world's copies are placed on their own thread ([`Again::copying`]); a key stays listed until its newest copy is.
 #[derive(Clone)]
 struct Again {
     store: Under<Bucket>,
@@ -2664,6 +2666,8 @@ struct Again {
     header: Vec<u8>,
     /// The keys a start copies again ([`Pending`]), in `<public>.pending`.
     pending: Arc<Pending>,
+    /// The thread that places the copies, once [`Again::copying`]; else each is placed in its write.
+    copier: Option<Arc<Copier>>,
 }
 impl Again {
     fn new(store: Under<Bucket>, public: PathBuf, header: Vec<u8>) -> Again {
@@ -2675,6 +2679,44 @@ impl Again {
             public,
             header,
             pending,
+            copier: None,
+        }
+    }
+    /// #8031: the public copies placed on a thread of their own ([`Copier`]), so the archiver's next store write never
+    /// waits for the last one's copy (one concern, one thread: `docs/architecture/scaling.md`). Under a busy disk a
+    /// copy's sync took up to 35 s, and the page's event index fell a minute behind the store's. A thread that cannot
+    /// be started leaves each copy placed in its write, as before.
+    fn copying(mut self) -> Again {
+        let copier = Arc::new(Copier::default());
+        let (placer, c) = (self.clone(), Arc::clone(&copier));
+        let started = std::thread::Builder::new()
+            .name("history-copies".into())
+            .spawn(move || placer.copies(&c));
+        if started.is_ok() {
+            self.copier = Some(copier);
+        }
+        self
+    }
+    /// The copier's thread: each waiting key's newest bytes placed, oldest key first, for as long as the world runs.
+    fn copies(&self, c: &Copier) {
+        let mut w = c.lock();
+        loop {
+            let Some(key) = w.order.pop_front() else {
+                w = c.ready.wait(w).unwrap_or_else(|e| e.into_inner());
+                continue;
+            };
+            let Some(bytes) = w.bytes.remove(&key) else {
+                continue;
+            };
+            w.held -= bytes.len() as u64;
+            measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
+            drop(w);
+            let placed = self.place(&key, &bytes);
+            w = c.lock();
+            // Bytes of `key` handed meanwhile keep it pending until they are placed too.
+            if !w.bytes.contains_key(&key) || placed.is_err() {
+                self.settled(&key, placed);
+            }
         }
     }
     /// The public copy of `key`: its bytes checked ([`Again::check`]), then placed ([`Again::place`]), either refusal
@@ -2840,7 +2882,16 @@ impl Again {
             self.pending.failed(key);
             return Err(e);
         }
+        if let Some(c) = &self.copier {
+            c.hand(key, bytes, &self.pending);
+            return Ok(());
+        }
         let placed = self.place(key, bytes);
+        self.settled(key, placed);
+        Ok(())
+    }
+    /// `key`'s copy placed, or skipped: it stays pending, counted in `health.json` and logged once.
+    fn settled(&self, key: &str, placed: Result<(), Refusal>) {
         if placed.is_ok() {
             self.pending.placed(key);
         } else {
@@ -2855,7 +2906,38 @@ impl Again {
                 );
             }
         }
-        Ok(())
+    }
+}
+
+/// #8031: the public copies waiting for their thread ([`Again::copying`]): each key once, with its newest bytes, in
+/// the order the keys were first handed; `history_copies` in `health.json` says how many and how long.
+#[derive(Default)]
+struct Copier {
+    waiting: std::sync::Mutex<Copies>,
+    ready: std::sync::Condvar,
+}
+#[derive(Default)]
+struct Copies {
+    order: std::collections::VecDeque<String>,
+    bytes: std::collections::BTreeMap<String, Vec<u8>>,
+    held: u64,
+}
+impl Copier {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Copies> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// `key`'s copy of `bytes` handed to the thread: pending until placed, under the copier's lock, so the thread's
+    /// `placed` of older bytes never takes a key off the list while newer bytes wait.
+    fn hand(&self, key: &str, bytes: &[u8], pending: &Pending) {
+        let mut w = self.lock();
+        pending.failed(key);
+        w.held += bytes.len() as u64;
+        match w.bytes.insert(key.to_owned(), bytes.to_vec()) {
+            Some(old) => w.held -= old.len() as u64,
+            None => w.order.push_back(key.to_owned()),
+        }
+        measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
+        self.ready.notify_one();
     }
 }
 
@@ -3507,9 +3589,6 @@ fn archive_parts(
                 a.refresh_redactions(text.redactions())?;
             }
             a.publish_open()?;
-            for (k, v) in a.open_views()? {
-                a.shelf.put_view(&k, &v)?;
-            }
             a.shelf.flush()?;
             publish(&a);
             last.done.store(true, std::sync::atomic::Ordering::Release);
@@ -3554,9 +3633,6 @@ fn archive_parts(
         publish(&a);
         if fresh && viewed.elapsed() >= VIEWS_EVERY {
             a.publish_open()?;
-            for (k, v) in a.open_views()? {
-                a.shelf.put_view(&k, &v)?;
-            }
             (fresh, viewed) = (false, std::time::Instant::now());
         }
     }
@@ -3920,7 +3996,8 @@ fn off_machine(
         },
         dir.join("history"),
         built.header.stored().to_vec(),
-    );
+    )
+    .copying();
     let mut archive_floor = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
     let feed = |rx, based, base, cut| Feed {
@@ -7251,6 +7328,65 @@ mod tests {
         assert_ne!(refused.name, "history-export");
         assert!(!public.join(&corrupt).exists());
         assert_eq!(adapter.restore_public().unwrap_err(), refused);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #8031: a served world's public copies are placed on a thread of their own: each key's newest bytes, the key
+    /// listed as pending until they are placed, and the archiver's store writes never waiting for a copy.
+    #[test]
+    fn a_served_worlds_copies_are_placed_on_their_own_thread() {
+        use replica::history::events::{EventIndex, events_key};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("copies-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = Under {
+            store: bucket,
+            prefix: "w/".into(),
+        };
+        let public = dir.join("history");
+        let again = Again::new(under, public.clone(), header.stored().to_vec()).copying();
+        assert!(again.copier.is_some(), "the copier's thread runs");
+        again.put("header", header.stored(), When::Absent).unwrap();
+        again.restore_public().unwrap();
+        let key = events_key(20781, None);
+        let index = |split: Vec<i64>| {
+            EventIndex {
+                day: 20781,
+                hour: None,
+                split,
+                rows: Vec::new(),
+            }
+            .to_bytes()
+            .unwrap()
+        };
+        for split in [vec![], vec![1], vec![1, 2]] {
+            again.put(&key, &index(split), When::Absent).unwrap();
+        }
+        // The thread places the newest bytes, and the key is then pending no more.
+        let newest = index(vec![1, 2]);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while (std::fs::read(public.join(&key)).ok().as_deref() != Some(&newest[..])
+            || again.pending.before() != Some(Default::default()))
+            && std::time::Instant::now() < end
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(std::fs::read(public.join(&key)).unwrap(), newest);
+        assert_eq!(again.pending.before(), Some(Default::default()));
+        assert_eq!(
+            std::fs::read(public.join("header")).unwrap(),
+            header.stored()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

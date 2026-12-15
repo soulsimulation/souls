@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use directoryd::directory::folder::Folder;
+use directoryd::directory::folder::{self, Folder};
 use directoryd::directory::s3::S3;
 use directoryd::directory::store::{R, refuse};
 use directoryd::worlds::list::register::{Imported, authorize, instance, principal, register};
@@ -55,12 +55,20 @@ fn settings(files: &[String]) -> R<BTreeMap<String, String>> {
 /// Hands what a root run made in the folder store to the folder's owner.
 fn hand_over(root: &Path, name: &str) -> R<()> {
     let owner = std::fs::metadata(root).or_else(|e| refuse("store-error", e.to_string()))?;
-    for p in [
-        ".lock",
-        "world-name",
-        &format!("world-name/{name}"),
-        "world-list",
-    ] {
+    // The folder's lock files too (`folder::LOCKS`): the run's writes may have made its directory and some of them.
+    let locks: Vec<String> = std::fs::read_dir(root.join(folder::LOCKS))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| format!("{}/{}", folder::LOCKS, e.file_name().to_string_lossy()))
+        .collect();
+    let named = [
+        folder::LOCKS.to_owned(),
+        "world-name".to_owned(),
+        format!("world-name/{name}"),
+        "world-list".to_owned(),
+    ];
+    for p in named.iter().chain(&locks) {
         let p = root.join(p);
         let Ok(m) = std::fs::symlink_metadata(&p) else {
             continue;
