@@ -440,7 +440,7 @@ pub struct Load {
     /// Half its bounds in its own frame, µm (0.135 C7: what it takes up as it is held, whichever way it is turned).
     pub half: Vec3,
     /// How high above its carriers' feet its carry's node is while it is held, µm (#5067: the carry's own height;
-    /// E210, #5462: its grips at [`HEIGHT`], [`Load::carried_at`]), or [`STAND_LIFT`] for a load that stands as it is
+    /// E210, #5462: its grips at [`Load::grip`], [`Load::carried_at`]), or [`STAND_LIFT`] for a load that stands as it is
     /// held ([`Load::held_at`]).
     pub carried: i64,
     /// How far above its carry's node its middle is as it is held, µm: none for a load held by its middle
@@ -449,6 +449,8 @@ pub struct Load {
     /// The middle of its two end grips ([`Load::grips`]) from its middle, in its own frame, µm (E210): how far its
     /// grips are above its middle as it is held is this turned as it is held.
     pub grip_mid: Vec3,
+    /// Mean hand height of the crew's two ends above their supporting surface, µm.
+    pub grip: i64,
 }
 
 /// Whether an entry states a load (#7136): it says how many carry it (`state.carry_crew`), or how many hold it
@@ -470,6 +472,30 @@ pub fn states_load(entry: &Json) -> bool {
 }
 
 impl Load {
+    /// Choose a height on a copy of the kind's load, before checking reach or starting a track.
+    /// Walkers of every size keep the same hand height. Stature still limits reach independently.
+    pub fn for_ends(mut self, ends: [replica::kinds::sizes::Build; 2]) -> R<Self> {
+        let mut sum = 0_i128;
+        for end in ends {
+            let h = if end.hover_mm == 0 {
+                HEIGHT
+            } else {
+                let mm = end.grip_mm.unwrap_or(end.hover_mm.saturating_sub(300));
+                let Some(h) = mm.checked_mul(1000).filter(|h| *h > 0) else {
+                    return refuse(
+                        "carry-grip-out-of-reach",
+                        "a floating grip must be above the floor",
+                    );
+                };
+                h
+            };
+            sum += i128::from(h);
+        }
+        self.grip = (sum / 2) as i64;
+        self.carried = self.carried_at()?;
+        Ok(self)
+    }
+
     /// B9's 2 m board, held at its ends: a load whose kind has no entry.
     pub fn board() -> Load {
         Load {
@@ -485,6 +511,7 @@ impl Load {
             half: Vec3::new(HALF_LENGTH, 0, HALF_WIDTH),
             carried: HEIGHT,
             above: 0,
+            grip: HEIGHT,
             grip_mid: Vec3::ZERO,
         }
     }
@@ -538,7 +565,7 @@ impl Load {
     }
 
     /// How high above its carriers' feet its carry's node is, held turned [`Load::turn`] (E210, #5462, E103 D4): its
-    /// grips where a standing body holds a load, [`HEIGHT`] minus how far its two end grips are above its middle as it
+    /// chosen height [`Load::grip`] minus how far its two end grips are above its middle as it
     /// is held (their mean). Never so low its lowest side is under [`LOW_CLEAR`]; a load whose top would then be above
     /// [`TOP_CLEAR`] is carried with its node at [`HEIGHT`] (a stair flight, gripped at its foot, 2 m tall). The node is
     /// the middle only of a load held by its middle: a part taken where its origin is ([`Load::held_at`], a beam whose
@@ -547,12 +574,15 @@ impl Load {
     pub fn carried_at(&self) -> R<i64> {
         let g = self.turn.rotate(self.grip_mid).map_err(pose_refusal)?.y;
         let e = self.held_half()?.y;
-        let node = (HEIGHT - g).max(LOW_CLEAR + e - self.above);
-        Ok(if node + self.above + e > TOP_CLEAR {
-            HEIGHT
-        } else {
-            node
-        })
+        let node = (i128::from(self.grip) - i128::from(g))
+            .max(i128::from(LOW_CLEAR) + i128::from(e) - i128::from(self.above));
+        Ok(
+            if node + i128::from(self.above) + i128::from(e) > i128::from(TOP_CLEAR) {
+                HEIGHT
+            } else {
+                node as i64
+            },
+        )
     }
 
     /// Where the load rests when set down (0.135 C4): its middle over `c` (on the floor, in the floor's frame, µm)
@@ -678,6 +708,7 @@ impl Load {
             carried: HEIGHT,
             above: 0,
             // E210: the middle of its end grips from its middle (`middle` below), µm.
+            grip: HEIGHT,
             grip_mid: Vec3::new(
                 (b_at.x + f_at.x) / 2,
                 (b_at.y + f_at.y) / 2 - h * 500,
@@ -704,6 +735,13 @@ impl Load {
             e = Vec3::new(e.x.max(c.x.abs()), e.y.max(c.y.abs()), e.z.max(c.z.abs()));
         }
         Ok(e)
+    }
+
+    /// At recovery use the recorded carry node above its verified floor for both support
+    /// and collision checks, even when the carry never reached its cruising height.
+    pub fn at_height(mut self, node_y: i64, floor: i64) -> Self {
+        self.carried = node_y - floor;
+        self
     }
 
     /// Its outline as it is held, as a load to draw on the plan ([`outline`]), and the heights it spans, µm above its

@@ -690,3 +690,236 @@ async fn hoist_a_lift_let_go_mid_way_and_one_cut_off_by_a_restart_end_at_rest() 
         lowest(&entry, rest)
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn floating_ends_carry_the_beam_at_their_grips_and_leave_it_on_the_floor() {
+    check_grip_height("c4ff", [1450, 1450], 1_150_000).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mixed_beam_height() {
+    check_grip_height("c4fw", [1450, 0], 1_100_000).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn walking_front_mixed_beam_height() {
+    check_grip_height("c4wf", [0, 1450], 1_100_000).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn walking_beam_height() {
+    check_grip_height("c4ww", [0, 0], 1_050_000).await;
+}
+
+async fn check_grip_height(tag: &str, hover: [i64; 2], target: i64) {
+    use replica::pose::Support;
+    use sim::activity::carry::grips::{CARRY, F_GRIPS, GRIPS, Holds, RELEASED};
+    use std::collections::BTreeSet;
+
+    let d = scratch(tag);
+    let facts = world(&d);
+    let socket = d.join("s");
+    let (dir, ids, served) = seed_with_presets(&d, &facts, (44, -18), &socket, 2, |dir| {
+        let presets = r#"{"format":"souls/bodies/1","bodies":[
+            {"preset":"float","hash":"FF_HASH","size":"large","height":1450,"hover":1450},
+            {"preset":"walk","hash":"WW_HASH","size":"large","height":1450,"hover":0}
+        ]}"#
+        .replace("FF_HASH", &"22".repeat(32))
+        .replace("WW_HASH", &"33".repeat(32));
+        std::fs::write(dir.join("bodies.json"), presets).unwrap();
+        let path = dir.join("world.json");
+        let mut meta = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let json::Value::Obj(top) = &mut meta else {
+            panic!("world")
+        };
+        let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap()
+        else {
+            panic!("souls")
+        };
+        assert_eq!(rows.len(), 2);
+        for (i, row) in rows.iter_mut().enumerate() {
+            let json::Value::Arr(a) = row else {
+                panic!("Soul")
+            };
+            assert_eq!(a.len(), 3);
+            assert_eq!(a[0], json::Value::Int((i + 1) as i128));
+            a.push(json::Value::s(if hover[i] == 0 { "walk" } else { "float" }));
+        }
+        std::fs::write(path, meta.to_json()).unwrap();
+    });
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let ground = im.nodes["ground"];
+    let beam = im.nodes["yard-beam-4"];
+    let entry = construction("rack_beam.json");
+    let lay = lies(&dir, &facts, beam);
+    assert_eq!(lowest(&entry, lay), 0);
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &ids).await;
+    let mut a = Soul::connect(&url, ids[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, ids[1], lineage, &tokens[1]).await;
+    let crew = gather(&mut a, &mut b, &dir, ground, beam, &entry, beam_at(), true).await;
+    let bodies = [ids[0], ids[1]].map(|id| body_of(&dir, id));
+    assert_ne!(bodies[0], bodies[1]);
+    carry_east(&mut a, &mut b, ground, crew, beam, &entry, beam_at(), true).await;
+    wait_word(&dir, crew, "souls:released", 0, 20);
+    drop(served);
+
+    let mut worn = BTreeMap::new();
+    let mut observed = [false; 2];
+    let mut held = Vec::new();
+    for record in sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
+        .unwrap()
+        .records
+    {
+        if sim::recorder::is_input(&record) {
+            continue;
+        }
+        let part = Part::read(&record).unwrap();
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for row in rows {
+                let (body, pose, _) = worldd::bodies::read_row(row).unwrap();
+                let Some(i) = bodies.iter().position(|id| *id == body) else {
+                    continue;
+                };
+                assert_eq!(pose.frame.node, ground);
+                assert_eq!(pose.frame.slot, None);
+                let height = hover[i] * 1000;
+                let support = Support::Surface {
+                    surface: ground,
+                    height,
+                };
+                assert_eq!(pose.support, support);
+                assert_eq!(pose.position.y, height);
+                observed[i] = true;
+            }
+        }
+        for effect in part.effects {
+            let Body::Changes(cs) = &effect.body else {
+                continue;
+            };
+            for c in cs {
+                match &c.change {
+                    Change::Create { node, fields, .. } => {
+                        if let Some(hash) = fields.get(&skills::wear::BODY) {
+                            worn.insert(*node, hash.clone());
+                        }
+                    }
+                    Change::Set {
+                        node, field, to, ..
+                    } if *field == skills::wear::BODY => {
+                        worn.insert(*node, to.clone());
+                    }
+                    Change::Set {
+                        node, field, to, ..
+                    } if *node == crew && *field == F_GRIPS => {
+                        let word = effect
+                            .events
+                            .iter()
+                            .flatten()
+                            .find(|ev| ev.name.as_str() == GRIPS)
+                            .unwrap();
+                        assert_eq!(to, &Value::Map(word.fields.clone()));
+                        assert_eq!(word.fields[&1], crew.to_value());
+                        let h = Holds::read(to).unwrap();
+                        assert_eq!(h.load, beam);
+                        held.push(h);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert_eq!(observed, [true, true]);
+    for (i, body) in bodies.iter().enumerate() {
+        let hash_byte = if hover[i] == 0 { 0x33 } else { 0x22 };
+        assert_eq!(worn[body], Value::Bytes(vec![hash_byte; 32]));
+    }
+    let [up, released] = held.as_slice() else {
+        panic!("unexpected holds {held:?}")
+    };
+    assert_eq!(
+        (up.phase.as_str(), released.phase.as_str()),
+        (CARRY, RELEASED)
+    );
+    assert_eq!(up.holds, released.holds);
+    assert_eq!(up.holds.len(), 2);
+    for (body, name, z) in [
+        (bodies[0], "grip_r", 1_197_000),
+        (bodies[1], "grip_l", -1_197_000),
+    ] {
+        let hold = up.holds.iter().find(|h| h.body == body).unwrap();
+        assert_eq!(hold.grip, name);
+        assert_eq!(hold.at, Vec3::new(0, 51_000, z));
+        assert_eq!(
+            hold.hands,
+            [z - 100_000, z + 100_000].map(|p| Vec3::new(0, 51_000, p))
+        );
+    }
+    let phases = words(&dir, crew);
+    let [start, lifted, down, end] = phases.as_slice() else {
+        panic!("unexpected phases {phases:?}")
+    };
+    assert_eq!(start.phase, "souls:lift");
+    assert_eq!(lifted.phase, "souls:lifted");
+    assert_eq!(down.phase, "souls:set-down");
+    assert_eq!(end.phase, "souls:released");
+    assert_eq!((start.t0, start.t1), (lifted.t0, lifted.t1));
+    let rider = held_in(&dir, beam, crew);
+    assert_eq!(rider.frame.slot, Some(sim::activity::carry::SLOT));
+    assert_eq!(rider.support, Support::Slot);
+    let lift = one_track(tag, &dir, crew, (start.t0, start.t1));
+    above_the_floor(tag, &entry, &lift, &rider);
+    let track = samples(&dir, crew);
+    let initial = track.iter().find(|(t, _)| *t == start.t0).unwrap().1;
+    let (distance, turn) = apart_by(composed(&initial, &rider), lay);
+    assert!(distance <= 1_000 && turn <= 1 << 16);
+    let mut xs = Vec::new();
+    let mut heights = BTreeSet::new();
+    for (_, pose) in track
+        .iter()
+        .filter(|(t, _)| *t >= lifted.t1 && *t <= down.t0)
+    {
+        let (at, q) = composed(pose, &rider);
+        for h in &up.holds {
+            for p in [h.at, h.hands[0], h.hands[1]] {
+                heights.insert(at.y + q.rotate(p).unwrap().y);
+            }
+        }
+        xs.push(at.x);
+    }
+    assert!(xs.len() > 2 && xs.windows(2).any(|w| w[1] > w[0]));
+    eprintln!("{tag} cruise heights {heights:?} expected {target}");
+    // Cruise samples show progress and contact height; their first and last
+    // recorded points are not the endpoints of the carry.
+    let middle = Load::of(&entry).unwrap().middle;
+    let centre = |(position, orientation): (Vec3, Quat)| {
+        position.plus(orientation.rotate(middle).unwrap()).unwrap()
+    };
+    let position = lies(&dir, &facts, beam);
+    let (from, to) = (centre(lay), centre(position));
+    let low = lowest(&entry, position);
+    eprintln!("{tag} released centre {to:?}, underside {low} µm");
+    assert!(
+        (to.x - from.x - CARRIED).abs() < 600_000 && (to.z - from.z).abs() < 600_000,
+        "{tag}: set down 25 m east, from {from:?} to {to:?}"
+    );
+    let rest = set_down(tag, &dir, crew, beam, &entry, lifted.t1, None, true);
+    assert_eq!(lowest(&entry, rest), 0, "{tag} actual underside");
+    let moved = moves_of(&dir, beam);
+    assert_eq!(moved.len(), 2);
+    assert_eq!(moved[1].frame.node, ground);
+    assert_eq!(moved[1].frame.slot, None);
+    let ground_support = Support::Surface {
+        surface: ground,
+        height: 0,
+    };
+    assert_eq!(moved[1].support, ground_support);
+    assert!(broke(&dir).is_empty());
+    assert_eq!(open_follows(&dir), 0);
+    assert_eq!(
+        heights,
+        BTreeSet::from([target]),
+        "{tag} every grip and hand sample"
+    );
+}

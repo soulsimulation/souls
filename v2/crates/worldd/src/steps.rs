@@ -843,7 +843,7 @@ pub fn arrived_at(
             .and_then(|v| v.level_under(body, target))
             .is_some_and(|(node, at)| {
                 node == ground
-                    && body.pose.position == at
+                    && super::feet(body) == Some(at)
                     && (goal == Some(at) || goal == Some(target))
             })
 }

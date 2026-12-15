@@ -533,6 +533,7 @@ fn near_the_top_a_hand_holds_above_the_feet_for_each_body_class() {
                 size,
                 height_mm,
                 hover_mm: 0,
+                grip_mm: None,
             };
             let reach = HandReach::of(build);
             for (up, stands) in [(true, true), (true, false), (false, true)] {
@@ -602,6 +603,7 @@ fn near_the_top_a_hand_holds_above_the_feet_for_each_body_class() {
             size: Size::Standard,
             height_mm,
             hover_mm,
+            grip_mm: None,
         });
         (r.low, r.high)
     };
@@ -716,6 +718,7 @@ fn a_grip_above_the_place_takes_both_hands_at_the_top_and_until_the_feet_leave_i
                 size,
                 height_mm,
                 hover_mm: 0,
+                grip_mm: None,
             });
             let what = format!("{size:?} on {} holds", holds.len());
             let up = crate::slots::holds::contacts(
@@ -893,6 +896,7 @@ fn a_grip_far_across_from_the_feet_is_not_taken_until_it_is_in_reach() {
             size,
             height_mm,
             hover_mm: 0,
+            grip_mm: None,
         });
         let up = crate::slots::holds::contacts(
             fixture(1),

@@ -153,6 +153,17 @@ fn seed_and_serve(
     socket: &Path,
     souls: u64,
 ) -> (PathBuf, Vec<Id>, Served) {
+    seed_with_presets(d, facts, at, socket, souls, |_| {})
+}
+
+fn seed_with_presets(
+    d: &Path,
+    facts: &str,
+    at: (i64, i64),
+    socket: &Path,
+    souls: u64,
+    configure: impl FnOnce(&Path),
+) -> (PathBuf, Vec<Id>, Served) {
     let path = d.join("facts.json");
     std::fs::write(&path, facts).unwrap();
     let dir = d.join("w");
@@ -172,6 +183,7 @@ fn seed_and_serve(
         "seed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    configure(&dir);
     let meta = json::parse(&std::fs::read_to_string(dir.join("world.json")).unwrap()).unwrap();
     let scope: [u8; 16] = from_hex(meta.get("souls_scope").and_then(json::Value::str).unwrap())
         .unwrap()

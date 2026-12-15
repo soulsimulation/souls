@@ -975,6 +975,7 @@ fn a_seat_above_the_bodys_own_standing_reach_is_refused_and_nothing_changes() {
         size: replica::kinds::sizes::Size::Small,
         height_mm: 1_000,
         hover_mm: 0,
+        grip_mm: None,
     };
     let reach = standing_reach(small);
     for (height, admitted) in [(reach, true), (reach + 1, false), (1_600_000, false)] {
@@ -1063,6 +1064,7 @@ fn a_short_presets_seat_reach_is_its_own_and_a_crews_is_the_least() {
         size: replica::kinds::sizes::Size::Small,
         height_mm: 600,
         hover_mm: 0,
+        grip_mm: None,
     };
     let reach = standing_reach(short);
     assert_eq!(reach, STANDARD_REACH * 600 / 1_750);
@@ -2245,6 +2247,7 @@ fn a_large_body_rising_in_a_crowd_keeps_landing_room_rather_than_stay_seated() {
         size: Size::Large,
         height_mm: 1_750,
         hover_mm: 0,
+        grip_mm: None,
     };
     let b = w.mint.mint().expect("id");
     let placed = w.floors[&fixture(1)]
@@ -2323,6 +2326,7 @@ fn an_admitted_large_sit_rises_beside_its_exit_when_a_body_stands_on_it() {
         size: Size::Large,
         height_mm: 1_750,
         hover_mm: 0,
+        grip_mm: None,
     };
     let b = w.mint.mint().expect("id");
     let placed = w.floors[&fixture(1)]
@@ -2386,6 +2390,7 @@ fn a_large_sit_is_not_stood_beside_its_exit_across_a_cut() {
         size: Size::Large,
         height_mm: 1_750,
         hover_mm: 0,
+        grip_mm: None,
     };
     let b = w.mint.mint().expect("id");
     let placed = w.floors[&fixture(1)]

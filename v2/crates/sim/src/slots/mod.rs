@@ -854,6 +854,7 @@ pub const STANDARD_BUILD: Build = Build {
     size: Size::Standard,
     height_mm: 1_750,
     hover_mm: 0,
+    grip_mm: None,
 };
 
 /// A body's standing reach, µm (today's `seatReach`, #1083): [`STANDARD_REACH`] scaled by its height over the standard

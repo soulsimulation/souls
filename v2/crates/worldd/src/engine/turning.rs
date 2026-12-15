@@ -457,7 +457,7 @@ impl Engine {
                 }
                 far += (i128::from(p.x - last.x).pow(2) + i128::from(p.z - last.z).pow(2)).isqrt();
                 last = p;
-                line.push(p);
+                line.push(super::root_at(c, *body, p)?);
             }
             let speed = i64::try_from(far * 1_000_000 / i128::from(span))
                 .unwrap_or(1)
@@ -471,7 +471,7 @@ impl Engine {
                 hold: false,
             };
             check_track_support(c, *body, &track, town, dt, now)?;
-            walks.push((*body, feet, track));
+            walks.push((*body, super::root_at(c, *body, feet)?, track));
         }
         // #6502: each carrier's way round, from where it stands, against the bodies outside the crew, before anything
         // moves.
@@ -649,6 +649,14 @@ pub(crate) mod support_tests {
     }
 
     fn fixture(stranger: Option<Vec3>, reach: i64) -> (Engine, Tree, Controller, Act) {
+        fixture_with_hover(stranger, reach, 0)
+    }
+
+    fn fixture_with_hover(
+        stranger: Option<Vec3>,
+        reach: i64,
+        hover_mm: i64,
+    ) -> (Engine, Tree, Controller, Act) {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (mut tree, mut rules, ground, root) =
             (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
@@ -748,9 +756,17 @@ pub(crate) mod support_tests {
         );
         let mut c = Controller::new();
         for (b, at) in bodies.iter().zip(feet) {
-            c.add(
+            use replica::kinds::sizes::Build;
+            let build = Build {
+                hover_mm: if *b == bodies[0] { hover_mm } else { 0 },
+                ..Build::STANDARD
+            };
+            c.add_built(
                 humanoid(),
-                floor.place(*b, pose(at).frame, at, Quat::IDENTITY).unwrap(),
+                floor
+                    .place_built(*b, pose(at).frame, at, Quat::IDENTITY, build)
+                    .unwrap(),
+                build,
             )
             .unwrap();
         }
@@ -1196,7 +1212,17 @@ pub(crate) mod support_tests {
 
     #[test]
     fn support_clear_turn_executes_to_exact_supported_final_placement() {
-        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        clear_turn(0);
+    }
+
+    #[test]
+    fn support_clear_turn_keeps_the_floating_carrier_at_its_height_throughout() {
+        clear_turn(1450);
+    }
+
+    fn clear_turn(hover_mm: i64) {
+        let (mut e, mut tree, mut c, act) = fixture_with_hover(None, 400_000, hover_mm);
+        assert_eq!(c.body(act.body).unwrap().pose.position.y, hover_mm * 1000);
         e.controller_tick = Some(125_000);
         let town = town(&e, &tree, &act);
         let initial: Vec<_> = e
@@ -1211,6 +1237,11 @@ pub(crate) mod support_tests {
         let mut now = 5_000_000;
         while initial.iter().any(|b| c.carried(b.id)) {
             assert!(c.step(&town.surfaces, 125_000, now).refused.is_empty());
+            for before in &initial {
+                let after = c.body(before.id).unwrap();
+                assert_eq!(after.pose.position.y, before.pose.position.y);
+                assert_eq!(after.pose.support, before.pose.support);
+            }
             now += 125_000;
             assert!(now < 15_000_000, "finite quarter turn");
         }

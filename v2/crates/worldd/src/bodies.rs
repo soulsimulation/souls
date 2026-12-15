@@ -4897,6 +4897,7 @@ mod taken_tests {
             size: Size::Small,
             height_mm: 600,
             hover_mm: 0,
+            grip_mm: None,
         };
         let frame = Frame {
             node: ground,
