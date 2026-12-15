@@ -104,8 +104,11 @@ export function judge(a, rules = RULES, { actor = null } = {}) {
   const local = a.code === 'stopped-locally' ? a.dropped?.[0] : null;
   const refusal = a.receipt?.answers?.find((x) => x.answer === 'refused');
   const code = local?.reason ?? a.code ?? refusal?.reason ?? a.refused ?? null;
-  const said = local ? local.detail : a.detail ?? a.why ?? refusal?.detail ?? null;
-  const detail = said == null || said === '' ? null : typeof said === 'string' ? said : JSON.stringify(said);
+  // soulsimulation/soulsimulation#8435: a client from soul#346 on says a dropped act's detail in words and keeps R2's
+  // object as `facts`; an earlier one gave the object as `detail`. The rules read the object, the reason the words.
+  const said = local ? local.facts ?? local.detail : a.detail ?? a.why ?? refusal?.detail ?? null;
+  const shown = local && typeof local.detail === 'string' ? local.detail : said;
+  const detail = shown == null || shown === '' ? null : typeof shown === 'string' ? shown : JSON.stringify(shown);
   const tried = tryOf(a);
   const fix = local?.fix?.form ? `fix: ${local.fix.form}` : tried ? `try: ${tried.replace(/[0-9a-f]{32}-\d+/g, '<id>')}` : null;
   const reason = [detail, fix].filter(Boolean).join('; ').slice(0, 200);

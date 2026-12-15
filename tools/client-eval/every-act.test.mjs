@@ -38,6 +38,14 @@ test('judge: a rule the client checked on the Soul\'s machine, an act offered to
   assert.equal(local.result, 'refused');
   assert.equal(local.code, 'field_differs');
   assert.match(local.reason, /"field":"level".*fix: dim/);
+  // #8435: a client that says the detail in words keeps R2's object as `facts`: the rules read it, the reason is the words
+  const worded = (d, words, fix = null) => judge({ ok: false, code: 'stopped-locally', sent: false, dropped: [{ reason: 'field_differs', detail: words, facts: d, fix }] });
+  const said = worded({ field: 'level', found: 3, wanted: { at_most: 2 } }, 'its level is 3; it must be at most 2; next: dim', { form: 'dim' });
+  assert.deepEqual([said.result, said.reason], ['refused', 'its level is 3; it must be at most 2; next: dim; fix: dim']);
+  assert.equal(worded({ field: 'lit', found: true, wanted: { is: false }, already: true }, 'it is already lit; nothing needs doing').result, 'refused');
+  assert.equal(worded({ field: 'stage', found: 'seed', wanted: { is: 'fruiting' }, changes: { stops: { form: 'sprout', in_s: 86400, field: 'water', found: 0, wanted: { at_least: 1360000 } } } },
+    'its stage is seed; it must be fruiting; the world\'s sprout in 86400 s will be refused: its water will be 0 then, and must be at least 1360000').result, 'refused');
+  assert.equal(worded({ field: 'stage', found: 'seed', wanted: { is: 'bare' }, changes: { form: 'sprout', to: 'sprout', in_s: 60 } }, 'its stage is seed; it must be bare; its stage becomes sprout in 60 s, by the world\'s sprout, which is not as needed').why, 'state-no-way');
   assert.equal(judge({ phase: 'refused', code: 'not-permitted', detail: 'who may: nobody: it happens on its own' }).why, 'offered-to-nobody');
   assert.equal(judge({ phase: 'refused', code: 'already_linked', detail: 'Ada (x-4) is already a eden:sleeper of bed' }, undefined, { actor: 'Ada' }).why, 'already-its-own');
   assert.equal(judge({ phase: 'refused', code: 'already_linked', detail: 'Ada (x-4) is already a eden:sleeper of bed', try: { act: 'sit:bed-1' } }, undefined, { actor: 'Bea' }).result, 'refused');
