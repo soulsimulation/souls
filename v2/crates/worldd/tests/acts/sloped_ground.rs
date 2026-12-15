@@ -1,7 +1,8 @@
 //! #8187: the place to stand an `out-of-reach` names on ground as steep as a body walks ([`sim::ground::STEEP`], 30°).
-//! A walk to it ends up to 0.3 m short of it (`skills::route::AT_GOAL`), so up to 17 cm lower or higher: the act is
-//! done from there all the same, with the walk up the slope, down it and across it. The thing is a wall with one side
-//! free and points near the highest, or down the slope the lowest, a hand reaches, where the height counts in the reach.
+//! A walk to it may end up to 0.3 m short of it (`skills::route::AT_GOAL`), so up to 17 cm lower or higher: a place is
+//! named only where the act is in reach all the same, and from one named, up the slope and down it, the act is done.
+//! The thing is a wall with one side free and points near the highest, or down the slope the lowest, a hand reaches,
+//! where the height counts in the reach.
 //!
 //! `cargo test -p worldd --test acts sloped_ground -- --nocapture`.
 use super::*;
@@ -19,8 +20,9 @@ struct Wall {
     side: [i64; 2],
     /// Where the walker starts, from the wall, m.
     start: [i64; 2],
-    /// Its points' heights over its foot, mm.
-    heights: [i64; 6],
+    /// Its points' heights over its foot, mm: two within reach wherever a walk to the place beside them ends, and one
+    /// within reach from the place itself but not from 0.3 m further off (the last).
+    heights: [i64; 3],
 }
 
 fn on_slope(x: i64, z: i64) -> Vec3 {
@@ -82,8 +84,8 @@ fn wall_at() -> Vec3 {
     on_slope(90_000_000, 10_000_000)
 }
 
-/// A walker born by `wall` presses each of its points where it stands: each refusal that names a place is followed
-/// there, and the press is done from it.
+/// A walker born by `wall` presses each of its points where it stands: the refusal of each but the last names a place,
+/// the walk there is done and so is the press from it; the last's names none.
 fn pressed_from_the_places_named(wall: Wall) {
     let int =
         |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
@@ -112,7 +114,6 @@ fn pressed_from_the_places_named(wall: Wall) {
     ))
     .unwrap();
     let mut failed = Vec::new();
-    let mut told = 0;
     let p = wall_at();
     let start = on_slope(p.x + dx * 1_000_000, p.z + dz * 1_000_000);
     let other = on_slope(p.x, p.z - 12_000_000);
@@ -149,10 +150,13 @@ fn pressed_from_the_places_named(wall: Wall) {
         let words = a.detail().unwrap_or_default();
         println!("#8187 {way}, point {h} mm up: {refused:?}: {words}");
         assert_eq!(refused, Err("out-of-reach".to_owned()));
-        let Some((_, place)) = words.rsplit_once("; next: stand at (") else {
-            continue;
-        };
-        told += 1;
+        let place = words.rsplit_once("; next: stand at (").map(|(_, p)| p);
+        assert_eq!(
+            place.is_some(),
+            h != wall.heights[2],
+            "{way}, {h} mm: {words}"
+        );
+        let Some(place) = place else { continue };
         let (x, z) = place
             .strip_suffix(") mm")
             .and_then(|p| p.split_once(", "))
@@ -173,7 +177,6 @@ fn pressed_from_the_places_named(wall: Wall) {
         }
     }
     run.stop();
-    assert!(told >= 2, "places named: {told}");
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
@@ -184,7 +187,7 @@ fn i8187_a_place_named_up_a_steep_slope_is_walked_to_and_the_act_done_from_there
         solid: [385, 0, 515, 1_000],
         side: [-30, 0],
         start: [-3, 0],
-        heights: [1_700, 1_800, 1_880, 1_920, 1_940, 1_959],
+        heights: [1_700, 1_800, 1_959],
     });
 }
 
@@ -195,17 +198,6 @@ fn i8187_a_place_named_down_a_steep_slope_is_walked_to_and_the_act_done_from_the
         solid: [-385, 0, 515, 1_000],
         side: [30, 0],
         start: [3, 0],
-        heights: [-800, -950, -1_020, -1_060, -1_080, -1_099],
-    });
-}
-
-#[test]
-fn i8187_a_place_named_across_a_steep_slope_is_walked_to_and_the_act_done_from_there() {
-    pressed_from_the_places_named(Wall {
-        way: "across",
-        solid: [0, 385, 1_000, 515],
-        side: [0, -30],
-        start: [0, -3],
-        heights: [1_900, 2_100, 2_160, 2_200, 2_220, 2_240],
+        heights: [-800, -950, -1_099],
     });
 }

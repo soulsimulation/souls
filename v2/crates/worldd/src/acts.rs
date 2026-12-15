@@ -1205,20 +1205,19 @@ fn on_surface(view: &View<'_>, node: Id, who: Id, at: Vec3) -> Option<Vec3> {
     Some(placed.pose.position)
 }
 
-/// Where a walk to `feet` (on surface `node`) may leave `who`, at its farthest (#8187): sixteen points round it, each at
-/// the surface's height there. They are the corners of a figure drawn round the circle a walk ends in (of radius
-/// [`skills::route::AT_GOAL`]; its corners a fiftieth further out), so on level or evenly sloped ground a move's measure
-/// is nowhere in the circle more than at the farthest of them. A point off the surface, where no walk ends, is left out.
+/// Where a walk to `feet` (on surface `node`) may leave `who`, at its farthest (#8187): sixteen points of the circle it
+/// ends in ([`skills::route::AT_GOAL`]), each at the surface's height there. A point off the surface, where no walk
+/// ends, is left out.
 fn ends_round<'a>(
     view: &'a View<'_>,
     node: Id,
     who: Id,
     feet: Vec3,
 ) -> impl Iterator<Item = Vec3> + 'a {
-    // A quarter of them, in thousandths of the circle's radius.
-    const CORNERS: [(i64, i64); 4] = [(1_020, 0), (943, 391), (722, 722), (391, 943)];
+    // A quarter of them, in thousandths of the circle's radius, rounded so that none lies outside it.
+    const QUARTER: [(i64, i64); 4] = [(1_000, 0), (923, 382), (707, 707), (382, 923)];
     let part = |k: i64| skills::route::AT_GOAL * k / 1000;
-    CORNERS
+    QUARTER
         .into_iter()
         .flat_map(|(u, v)| [(u, v), (-v, u), (-u, -v), (v, -u)])
         .filter_map(move |(u, v)| {
@@ -1682,46 +1681,60 @@ impl Sight<'_> {
     /// below is out of reach however near across x and z. `None` when its entry gives neither, or the thing is not
     /// over that floor or its building.
     fn to_thing(&self, body: Id, floor: Id, from: Vec3, target: Id, point: &Name) -> Option<i64> {
-        let build = *self.builds.get(&body)?;
         self.with_view(body, |view| {
             let n = self.tree.node(self.tree.handle(target)?)?;
             let entry = entry_in(self.kinds, self.tree, &n)?;
-            // A body on one of the thing's own floors (inside a greenhouse, C34 #3599) is in the thing's frame: a floor
-            // is placed at its building's origin. Carried up the tree, the point would land on the ground cut out under it.
-            let own_floor = self
-                .tree
-                .handle(floor)
-                .and_then(|h| self.tree.node(h))
-                .is_some_and(|f| {
-                    f.parent() == Some(target) && f.place().is_none_or(|p| p.position == Vec3::ZERO)
-                });
-            let on = |p: Vec3| {
-                if own_floor {
-                    return Some(p);
-                }
-                self.carry(view, target, p, &|f| self.same_frame(f, floor))
-                    .map(|(_, p)| p)
-            };
-            if !drawn_in_parent(&n) {
-                return sim::reach::to_thing(&entry, build, from, point.as_str(), on);
-            }
-            // A thing drawn over its own shape (a garden bed's area, a river's line, #8187): its named point laid on
-            // that shape, as its walks are, its height above the ground under it, as the shape's are; its surface the
-            // shape itself ([`drawn_surface`]), not the box its points are laid in, which is the whole of a winding
-            // line's or an irregular outline's bounding box.
-            let named = um(entry
-                .get("points")
-                .and_then(|ps| ps.get(point.as_str()))
-                .and_then(|p| p.get("at_mm")))
-            .and_then(|p| laid_on_drawn_shape(&n, &entry, p))
-            .map(|q| over_ground(view, &n, q).unwrap_or(q))
-            .and_then(&on);
-            let surface = n
-                .parent()
-                .filter(|&p| !own_floor && self.same_frame(p, floor))
-                .and_then(|_| drawn_surface(view, &n, &entry, from));
-            sim::reach::to_named_or_surface(build, from, named, surface)
+            self.to_thing_in(view, body, floor, from, (&n, &entry), point)
         })?
+    }
+
+    /// [`Sight::to_thing`] in `view`, the thing and its entry found.
+    fn to_thing_in(
+        &self,
+        view: &View<'_>,
+        body: Id,
+        floor: Id,
+        from: Vec3,
+        (n, entry): (&replica::tree::NodeRef<'_>, &Json),
+        point: &Name,
+    ) -> Option<i64> {
+        let build = *self.builds.get(&body)?;
+        let target = n.id();
+        // A body on one of the thing's own floors (inside a greenhouse, C34 #3599) is in the thing's frame: a floor
+        // is placed at its building's origin. Carried up the tree, the point would land on the ground cut out under it.
+        let own_floor = self
+            .tree
+            .handle(floor)
+            .and_then(|h| self.tree.node(h))
+            .is_some_and(|f| {
+                f.parent() == Some(target) && f.place().is_none_or(|p| p.position == Vec3::ZERO)
+            });
+        let on = |p: Vec3| {
+            if own_floor {
+                return Some(p);
+            }
+            self.carry(view, target, p, &|f| self.same_frame(f, floor))
+                .map(|(_, p)| p)
+        };
+        if !drawn_in_parent(n) {
+            return sim::reach::to_thing(entry, build, from, point.as_str(), on);
+        }
+        // A thing drawn over its own shape (a garden bed's area, a river's line, #8187): its named point laid on
+        // that shape, as its walks are, its height above the ground under it, as the shape's are; its surface the
+        // shape itself ([`drawn_surface`]), not the box its points are laid in, which is the whole of a winding
+        // line's or an irregular outline's bounding box.
+        let named = um(entry
+            .get("points")
+            .and_then(|ps| ps.get(point.as_str()))
+            .and_then(|p| p.get("at_mm")))
+        .and_then(|p| laid_on_drawn_shape(n, entry, p))
+        .map(|q| over_ground(view, n, q).unwrap_or(q))
+        .and_then(&on);
+        let surface = n
+            .parent()
+            .filter(|&p| !own_floor && self.same_frame(p, floor))
+            .and_then(|_| drawn_surface(view, n, entry, from));
+        sim::reach::to_named_or_surface(build, from, named, surface)
     }
 
     /// Point `p` of node `target`'s frame on a floor `keep` keeps, with that floor: the view's floor under it, else,
@@ -1938,8 +1951,8 @@ impl Reach for Sight<'_> {
     /// body stands ([`View::stand_reached`]); where a walk to that point of the plan ends on the body's own floor
     /// ([`View::level_under`]), its feet at the terrain's height on the open ground; and kept only when the move's own
     /// measure from there ([`Sight::to_thing`], height and all) is within its reach less
-    /// [`skills::route::AT_GOAL`], and within its reach from each place round it the walk may end at, at the ground's
-    /// height there ([`ends_round`]), so wherever the walk ends it is within. Lookups only: it runs on the clock, so no
+    /// [`skills::route::AT_GOAL`], and within its reach from places all round it the walk may end at, at the ground's
+    /// height there ([`ends_round`]). Lookups only: it runs on the clock, so no
     /// walk is searched for. None for a body in a slot (it rises first), a move at a body or at a point the entry does
     /// not declare (a seat's contact), or no such place.
     fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
@@ -1975,47 +1988,43 @@ impl Reach for Sight<'_> {
         if within <= 0 {
             return None;
         }
-        let (on, spot, plan, ends) = self
-            .with_view(body, |view| {
-                let (on, p) = self.carry(view, target, at, &|f| self.same_frame(f, floor))?;
-                // The place nearest the point, and joined on foot to where the body stands (lookups only: no walk is
-                // searched for on the clock).
-                let near = view.stand_near(on, p, within, None)?;
-                let spot =
-                    view.stand_reached(on, near, (sim::walk::node_of(me), me.pose.position))?;
-                let to_plan = sim::ground::scene::xform_to(
-                    self.tree,
-                    self.tree.handle(on)?,
-                    self.tree.handle(view.ground())?,
-                )
-                .ok()?;
-                let plan = to_plan.point(spot).ok()?;
-                // Where a walk to that point of the plan ends (`walk x,z`: the level nearest the body's own,
-                // [`View::level_under`]): kept only on the body's own floor, so a place on the storey above is not
-                // named to a body below it.
-                let (level, landed) = view.level_under(me, plan)?;
-                if level != on || on != floor || (landed.y - spot.y).abs() > skills::route::AT_GOAL
-                {
-                    return None;
-                }
-                // The open ground's places are a plan at 0; a body there stands on its terrain (#3227).
-                let feet = if on == view.ground() {
-                    on_surface(view, on, body, landed)?
-                } else {
-                    landed
-                };
-                let ends: Vec<Vec3> = ends_round(view, on, body, feet).collect();
-                Some((on, feet, plan, ends))
-            })
-            .flatten()?;
-        // Within reach from anywhere the walk may end, as near as it comes to its end: across the ground, and on a slope
-        // as much lower or higher as that leaves it.
-        let within = |from: Vec3, most: i64| {
-            self.to_thing(body, on, from, target, point)
-                .is_some_and(|gap| gap <= most)
-        };
-        (within(spot, reach - skills::route::AT_GOAL) && ends.iter().all(|&e| within(e, reach)))
+        self.with_view(body, |view| {
+            let (on, p) = self.carry(view, target, at, &|f| self.same_frame(f, floor))?;
+            // The place nearest the point, and joined on foot to where the body stands (lookups only: no walk is
+            // searched for on the clock).
+            let near = view.stand_near(on, p, within, None)?;
+            let spot = view.stand_reached(on, near, (sim::walk::node_of(me), me.pose.position))?;
+            let to_plan = sim::ground::scene::xform_to(
+                self.tree,
+                self.tree.handle(on)?,
+                self.tree.handle(view.ground())?,
+            )
+            .ok()?;
+            let plan = to_plan.point(spot).ok()?;
+            // Where a walk to that point of the plan ends (`walk x,z`: the level nearest the body's own,
+            // [`View::level_under`]): kept only on the body's own floor, so a place on the storey above is not
+            // named to a body below it.
+            let (level, landed) = view.level_under(me, plan)?;
+            if level != on || on != floor || (landed.y - spot.y).abs() > skills::route::AT_GOAL {
+                return None;
+            }
+            // The open ground's places are a plan at 0; a body there stands on its terrain (#3227).
+            let feet = if on == view.ground() {
+                on_surface(view, on, body, landed)?
+            } else {
+                landed
+            };
+            // Within reach from anywhere the walk may end, as near as it comes to its end: across the ground, and on
+            // a slope as much lower or higher as that leaves it.
+            let within = |from: Vec3, most: i64| {
+                self.to_thing_in(view, body, on, from, (&n, &entry), point)
+                    .is_some_and(|gap| gap <= most)
+            };
+            (within(feet, reach - skills::route::AT_GOAL)
+                && ends_round(view, on, body, feet).all(|end| within(end, reach)))
             .then_some([plan.x, plan.z])
+        })
+        .flatten()
     }
 
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else
