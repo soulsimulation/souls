@@ -887,9 +887,12 @@ not prove visible contact.
   member at its own place, and `hands_at` names that form's argument of type `part`: the world gives it the point the
   member's slot names as its `hands_at` (a slot of this kind, `{"hands_at": "bowl_west_1"}`), so each diner's `dine`
   move goes to its own bowl and its record names that contact for the page to draw. A member not in such a slot does
-  not start it. A form whose steps are moves alone, done by a body in a place of the thing, reserves nothing of the
-  thing (its place is the body's already), so every member's part runs at once and a form that changes the thing (the
-  bread passed) is not kept waiting.
+  not start it. The rule this rests on is general, for every thing and form, not only a part `on: "this"`: a form
+  whose steps are moves alone (no effect, no stages), done by a body in a place of the thing, reserves nothing of the
+  thing (its place is the body's already) and is not refused by another run holding the thing whole. So every member's
+  part runs at once and a form that changes the thing (the bread passed) is not kept waiting; so is the `steer` of the
+  bicycle, canoe, motorboat, narrowboat, rowing boat and sailboat when steered from a seat, which no longer holds the
+  whole vehicle. A body in no place of the thing, or a form with an effect, reserves the thing as before.
 - **turn** (souls#7921) says when it is the role's turn, in a game whose sides take turns: a state field of this entry
   and a value of it, the shape of a part's `while` (`{"field": "turn", "is": "dark"}`), or, for an enum field one of
   whose values is the role's own name, the field alone (`{"field": "turn"}`: white's turn while `turn` is `white`).

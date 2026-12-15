@@ -513,8 +513,10 @@ const OVERLAYS = new Set(['eat', 'serve', 'drink', ...ACTIVITY_OVERLAYS]);
 const CUP_LIPS = { fwd: 0.1, up: 0.02 } as const;
 /** #2197: where the eating palm stops, from the head bone: in front of the chin, with the food above it at the lips. */
 const EAT_PALM = { fwd: 0.11, up: -0.06, side: 0.02 } as const;
-/** #8301: how far above the point the world says an eating hand touches (its bowl's rim) the palm is drawn, m: a listed
- *  stand-in for the spoon between them; it moves the hand only up, never off the point across. */
+/** #8301: how far above the point the world says an eating hand touches (its bowl's rim) the palm is drawn, m: a
+ *  stand-in for the spoon between them; it moves the hand only up, never off the point across. The page has no list of
+ *  its stand-ins in one place yet (each is listed where it is drawn, as hold-line-pose.ts lists its own): this is its
+ *  listing (AGENTS.md "Drawing follows the world's contacts"). */
 const EAT_PALM_OVER = 0.05;
 const INTERACT = new Set(['browse', 'post-letter', 'give', 'take', 'hand-over']);
 const PELVIS = 0.09; // m from the hip joints down to the sitting surface (thigh/buttock thickness)

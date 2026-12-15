@@ -741,7 +741,10 @@ fn only_there(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
 }
 
 /// Whether a form with `steps` and `effects` is moves alone (#8301): every step a move, at least one, no effect and no
-/// long form's stages. Done by a body in a place of its thing, it changes nothing of the thing and reserves none of it.
+/// long form's stages. Done by a body in a place of its thing, it changes nothing of the thing and reserves none of it:
+/// it holds nothing against another run, and is not refused by another run holding the thing whole (a pick-up). The
+/// rule is general, for every thing and form: a diner's `dine` at its bowl, and the `steer` of a boat or bicycle made
+/// from its seat. A body in no place of the thing, or a form with an effect, still reserves the thing as before.
 fn moves_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
     !long
         && effects.is_empty()
