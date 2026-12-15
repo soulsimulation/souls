@@ -29,6 +29,7 @@ import { promisify } from 'node:util';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
+import { presetMedia } from '../lib/preset-media.mjs';
 import { servedRun } from '../lib/served-run.mjs';
 import { worldArrived } from '../lib/arrival.mjs';
 import { browsersPath, launchArgs } from '../lib/platform.mjs';
@@ -137,6 +138,7 @@ export async function startEden({ dir, n = 8, dress = true, named = null, log })
   // one more walk check per creator edit, and on Eden with the presets' three classes a plan's edit took up to 20 s,
   // past the edit's 8 s, so its ops ended `act.timed-out` (#7058)
   const bodies = dress ? join(dir, 'bodies') : null;
+  if (dress) await presetMedia(log);
   if (dress) await exec(process.execPath, [join(REPO_ROOT, 'v2/tools/import-body/presets.ts'), '--out', bodies], { cwd: REPO_ROOT, maxBuffer: 64_000_000 });
   const presets = dress ? presetsFor(n, JSON.parse(readFileSync(join(bodies, 'bodies.json'), 'utf8')), named) : [];
   const facts = exportFacts(TEMPLATE, join(dir, 'eden.facts.json'), MAP);

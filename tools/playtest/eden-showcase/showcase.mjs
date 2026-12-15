@@ -36,6 +36,7 @@ import { execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { presetMedia } from '../lib/preset-media.mjs';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { sleep } from '../lib/clock.mjs';
@@ -212,6 +213,7 @@ async function main() {
   let catalogue = null;
   if (n && !plain) {
     log(`body catalogue: ${join(dir, 'bodies')}`);
+    await presetMedia(log);
     const said = openSync(join(dir, 'bodies.log'), 'w');
     try { execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/import-body/presets.ts'), '--out', join(dir, 'bodies')], { cwd: REPO_ROOT, stdio: ['ignore', said, said] }); }
     catch (e) { throw Error(`the body catalogue was not built (${join(dir, 'bodies.log')}): ${e.message.split('\n')[0]}`); } finally { closeSync(said); }
