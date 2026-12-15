@@ -946,6 +946,10 @@ impl Installing<'_> {
                     on.extend(flags.iter().cloned());
                 }
                 if let Some(s) = self.surfaces.get_mut(&ground) {
+                    // The tops it stands on, new where the terrain or the covers changed (#8366).
+                    if let Some(t) = &after.open.tops {
+                        s.retop(Arc::clone(t));
+                    }
                     let mut next = s.replace(&drop, add, on);
                     for (sq, pieces, ..) in &squares {
                         let n = pieces.len() as u32;
@@ -1409,11 +1413,15 @@ impl Town {
         // The open ground's squares are cut again alone unless the part changes the ground's own node: a link that
         // only ends on it (a building's front door) changes its doorways, which the cut reads again with the squares
         // about them (`Index::recut`'s gates), not the ground itself (#8150).
-        let cut_ids: Vec<Id> = if crate::ground::changed_itself(base, part).contains(&ground) {
-            ids.clone()
-        } else {
-            ids.iter().copied().filter(|&n| n != ground).collect()
-        };
+        // #8366: nor when it changes only the ground's terrain (its tiles): the squares are cut again where the tiles
+        // differ, on the new tiles.
+        let terrain = crate::ground::terrain_only(part, ground);
+        let cut_ids: Vec<Id> =
+            if crate::ground::changed_itself(base, part).contains(&ground) && !terrain {
+                ids.clone()
+            } else {
+                ids.iter().copied().filter(|&n| n != ground).collect()
+            };
         // A part that holds a floor, a stair or a ladder of its own, or a frame whose standing place a joint makes or
         // unmakes (racks T9, T6), changes what is ground where it is: the ground is built again from the tree, as a
         // start builds it, never left as it was. A part is in a thing (a bay, a crew) before or after the change; a
@@ -1475,7 +1483,9 @@ impl Town {
                     .map(|&f| parent(base, f).or_else(|| parents.get(&f).copied()))
                     .collect();
                 let r = match things {
-                    Some(things) => Town::recut(&kids, base, &cut_ids, basis, &things, &edge_scene),
+                    Some(things) => {
+                        Town::recut(&kids, base, &cut_ids, terrain, basis, &things, &edge_scene)
+                    }
                     None => Err("a floor of no building"),
                 };
                 match r {
@@ -1617,6 +1627,7 @@ impl Town {
         before: &BTreeSet<Id>,
         after: &Tree,
         ids: &[Id],
+        terrain: bool,
         basis: &Basis,
         things: &BTreeSet<Id>,
         edge_scene: &EdgeScene,
@@ -1636,7 +1647,7 @@ impl Town {
         };
         let r = basis
             .index
-            .recut(before, after, ids, basis.size.radius_mm(), &cut)?;
+            .recut(before, after, ids, basis.size.radius_mm(), terrain, &cut)?;
         // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
         // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
         // standing there would have no ground (#6290). A change that moves it out already builds whole (a square not
@@ -1690,7 +1701,14 @@ impl Town {
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
         // open ground new ones; otherwise the terrain stays the one shared. Where they differ is kept (#6815).
         let mut tops_at = Vec::new();
-        if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
+        // #8366: new tiles give the open ground a new terrain, its tops over it, and every body or link's end standing
+        // where they differ stands at another height: as tops that moved.
+        if !r.terrain_at.is_empty() {
+            let raw = r.index.terrain().ok_or("the terrain")?;
+            cut_open.tops = Some(Arc::new(raw.with_tops(&r.index.tops())));
+            cut_open.terrain = Some(raw);
+            tops_at.extend(r.terrain_at.iter().copied());
+        } else if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
             let now = raw.with_tops(&r.index.tops());
             if !now.same_tops(t) {
                 tops_at = t.tops_moved(&now);

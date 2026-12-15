@@ -399,6 +399,19 @@ impl Surface {
         self.on_terrain_shared(Arc::new(t), on)
     }
 
+    /// Stands it on terrain `t` in place of the one it had, each piece's flags kept (#8366: new tiles under the open
+    /// ground). A surface with no terrain is left as it is.
+    pub fn retop(&mut self, t: Arc<Terrain>) {
+        if self
+            .cut
+            .terrain
+            .as_ref()
+            .is_some_and(|old| !Arc::ptr_eq(old, &t))
+        {
+            Arc::make_mut(&mut self.cut).terrain = Some(t);
+        }
+    }
+
     /// Uses the authoritative immutable terrain without cloning its tile storage.
     pub fn on_terrain_shared(mut self, t: Arc<Terrain>, on: Vec<Vec<bool>>) -> Surface {
         let c = Arc::make_mut(&mut self.cut);

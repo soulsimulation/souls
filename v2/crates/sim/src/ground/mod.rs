@@ -1370,6 +1370,37 @@ pub fn changed_itself(before: &Tree, part: &Part) -> Vec<Id> {
     changed_with(before, part, false)
 }
 
+/// Whether `part` changes the open ground `ground`'s own node only in its terrain (#8366): a set of its tiles
+/// ([`scene::F_TILES`]), and no other field a scene is read from, its tile size included; nor is it made, removed or
+/// moved. Such a change is cut again where the tiles differ ([`open::Index::recut`]), not as the ground itself.
+pub fn terrain_only(part: &Part, ground: Id) -> bool {
+    let mut tiles = false;
+    for e in &part.effects {
+        let Body::Changes(changes) = &e.body else {
+            continue;
+        };
+        for c in changes {
+            match &c.change {
+                Change::Set { node, field, .. } if *node == ground && *field == scene::F_TILES => {
+                    tiles = true
+                }
+                Change::Set { node, field, .. } if *node == ground && SHAPE.contains(field) => {
+                    return false;
+                }
+                Change::Create { node, .. }
+                | Change::Remove { node }
+                | Change::Reparent { node, .. }
+                    if *node == ground =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+    }
+    tiles
+}
+
 fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
     let mut ids = Vec::new();
     for e in &part.effects {
