@@ -281,6 +281,7 @@ impl Engine {
         part: Id,
         ground: Id,
         initial: bool,
+        head: i64,
     ) -> Option<(Side, Option<Id>)> {
         let id = t.handle(part)?;
         let node = t.node(id)?;
@@ -299,9 +300,13 @@ impl Engine {
         let x = xform_to(t, id, parent).ok()?;
         let frame = part_pose(t, site, ground)?;
         let asm = self.asm.as_ref()?;
-        let joins = asm
-            .structure()
-            .plan_joins(t.node(parent)?.kind().as_str(), slot);
+        let plan = t.node(parent)?;
+        let kind = plan.kind().as_str();
+        let connections = |n| asm.structure().plan_joins(kind, n);
+        let joins = connections(slot);
+        // A support on the far end can itself carry a continuation.
+        // Keep the end stances when either support needs both faces.
+        let depth = |n| inverse(x, slot_point(t, parent, n)?).map(|p| p.z);
         // Only the nearest compatible approach selects a side. All candidates
         // still pass the controller preview, with their actual grips and body.
         let mut best = None;
@@ -313,6 +318,9 @@ impl Engine {
                 continue;
             }
             let aim = frame.point(point).ok()?;
+            if aim.y > head {
+                continue;
+            }
             let mut check = |thing: Id, p: Vec3, range: i64| {
                 let d = (i128::from(p.x) - i128::from(aim.x)).pow(2)
                     + (i128::from(p.z) - i128::from(aim.z)).pow(2);
@@ -361,6 +369,39 @@ impl Engine {
                     if let Some(at) = part_pose(t, stock.id(), ground) {
                         check(stock.id(), at.pos, 2 * sim::activity::carry::GRIP_REACH)
                     }
+                }
+            }
+        }
+        if best.is_some() {
+            let supports = connections(slot)
+                .into_iter()
+                .flat_map(&connections)
+                .chain([slot]);
+            for support in supports {
+                if support != slot
+                    && !self
+                        .rules
+                        .kinds
+                        .get(kind)?
+                        .slots
+                        .get(&support)?
+                        .iter()
+                        .any(|k| asm.structure().stands(k))
+                {
+                    continue;
+                }
+                let centre = depth(support)?;
+                let mut sign = 0;
+                for linked in connections(support) {
+                    let delta = depth(linked)? - centre;
+                    if delta.abs() <= half {
+                        continue;
+                    }
+                    if sign != 0 && sign != delta.signum() {
+                        side.out = 0;
+                        return Some((side, None));
+                    }
+                    sign = delta.signum();
                 }
             }
         }
@@ -413,7 +454,18 @@ impl Engine {
             {
                 continue;
             }
-            let Some((side, best)) = self.incoming(live, h.load, ground, fresh) else {
+            let Some(head) = h
+                .holds
+                .iter()
+                .filter_map(|g| {
+                    let shape = c.build(g.body)?;
+                    Some(c.body(g.body)?.pose.position.y + shape.height_mm * 1000)
+                })
+                .max()
+            else {
+                continue;
+            };
+            let Some((side, best)) = self.incoming(live, h.load, ground, fresh, head) else {
                 continue;
             };
             if let Some(p) = best {
