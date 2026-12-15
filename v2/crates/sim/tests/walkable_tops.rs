@@ -953,3 +953,436 @@ fn a_low_box_turned_to_any_yaw_or_barely_tilted_is_stood_on() {
         }
     }
 }
+
+fn overhead(underside: i64) -> Placed {
+    let top = underside + 100;
+    Placed {
+        name: "overhead".into(),
+        entry: parse(&format!(
+            r#"{{"format":"souls-entry/1","kind":"kit:overhead","owner":"thing",
+            "geometry":{{"bounds_mm":[2400,{top},2400],
+            "solids_mm":[[0,0,1200,1200,0,{underside},{top}]]}}}}"#
+        ))
+        .unwrap(),
+        at: [0, 0],
+    }
+}
+
+fn raised() -> Placed {
+    Placed {
+        name: "raised".into(),
+        entry: kit_box("fixed", [2400, 200, 2400]),
+        at: [0, 0],
+    }
+}
+
+#[test]
+fn headroom_follows_support_and_stature_in_both_directions() {
+    use replica::kinds::sizes::{Build, Size};
+    use replica::pose::{ControllerInput, Mode};
+    let medium = Build {
+        size: Size::Medium,
+        ..Build::STANDARD
+    };
+    let tall = Build {
+        height_mm: 1950,
+        ..medium
+    };
+    let hover = Build {
+        hover_mm: 200,
+        ..medium
+    };
+    for (height, top, build, detour, blocked) in [
+        (1900, true, Build::STANDARD, true, false),
+        (1900, false, Build::STANDARD, false, false),
+        (2050, true, medium, false, false),
+        (2050, true, tall, false, true),
+        (2050, false, tall, false, false),
+        (2050, true, hover, false, true),
+    ] {
+        let mut things = vec![overhead(height)];
+        if top {
+            things.push(raised());
+        }
+        for side in [1, -1] {
+            let (mut town, g, _) = yard(&things, [-7000, -6000, 7000, 6000]);
+            town.prepare_classes([build.size]).unwrap();
+            let who = id(2);
+            town.set_class(who, build.size);
+            let surface = &town.surfaces_for(build.size).unwrap()[&g];
+            let frame = Frame {
+                node: g,
+                slot: None,
+            };
+            let from = Vec3::new(-side * 3_000_000, 0, 0);
+            let to = Vec3::new(-from.x, 0, 0);
+            let body = surface
+                .place_built(who, frame, from, Quat::IDENTITY, build)
+                .unwrap();
+            assert_eq!(town.relocate(&body).unwrap(), body);
+            let mut runner = Runner::new(TICK);
+            runner
+                .controller
+                .add_built(common::humanoid(), body, build)
+                .unwrap();
+            if blocked {
+                assert!(
+                    surface
+                        .place_built(who, frame, Vec3::ZERO, Quat::IDENTITY, build)
+                        .is_err()
+                );
+                let mut probe = body;
+                let input = ControllerInput {
+                    velocity: Vec3::new(to.x - from.x, 0, 0),
+                    mode: Mode::Surface,
+                };
+                let step = surface.step(&mut probe, input, 1_000_000, 0);
+                assert_eq!(step.unwrap_err().name, "no-route");
+                assert_eq!(probe, body);
+                let path = walk(&mut runner, &mut town, body, SPEED, g, to);
+                assert_eq!(path.unwrap_err().name, "no-route");
+                continue;
+            }
+            walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
+            let mut deviation = 0;
+            for _ in 0..250 {
+                if runner.runs.is_empty() {
+                    break;
+                }
+                runner.tick(&mut town).unwrap();
+                let p = runner.controller.body(who).unwrap().pose.position;
+                let dx = (p.x.abs() - 1_200_000).max(0);
+                let dz = (p.z.abs() - 1_200_000).max(0);
+                if dx * dx + dz * dz < (build.size.radius_mm() * 1000).pow(2) {
+                    assert!(p.y + build.height_mm * 1000 <= height * 1000, "{p:?}");
+                }
+                deviation = deviation.max(p.z.abs());
+            }
+            assert!(
+                arrived(&runner, who).is_some(),
+                "{height}, {side}, {build:?}"
+            );
+            assert_eq!(deviation >= 1_200_000, detour);
+        }
+    }
+}
+
+#[test]
+fn headroom_keeps_the_clear_side_of_a_partial_cover_and_a_slope() {
+    for (y, open) in [
+        (1949, false),
+        (1950, false),
+        (1999, false),
+        (2000, true),
+        (2001, true),
+    ] {
+        let (t, g, _) = yard(&[overhead(y), raised()], [-8000, -8000, 8000, 8000]);
+        assert_eq!(stood(&t, g, id(2), 0, 0).is_some(), open, "underside {y}");
+        assert!(stood(&t, g, id(2), 1220, 0).is_some());
+    }
+    let turned = parse(
+        r#"{"format":"souls-entry/1","kind":"kit:turned","owner":"thing",
+        "geometry":{"bounds_mm":[2400,2000,2400],"solids_mm":[
+        [0,0,1200,1200,0,0,200],[0,0,1200,1200,0,1900,2000]]}}"#,
+    )
+    .unwrap();
+    let yaw = Quat::from_yaw_mdeg(45_000).unwrap();
+    let (t, g, _) = posed("turned", turned, yaw, 0);
+    assert!(stood(&t, g, id(2), 1400, 0).is_none());
+    assert!(stood(&t, g, id(2), 1000, 1000).is_some());
+    let mut roof = overhead(1900);
+    roof.at = [1500, 0];
+    let (t, g, _) = yard(&[roof, raised()], [-8000, -8000, 8000, 8000]);
+    assert!(stood(&t, g, id(2), -500, 0).is_some());
+    assert!(stood(&t, g, id(2), 1000, 0).is_none());
+    assert!(stood(&t, g, id(2), 1500, 0).is_some());
+    let (t, g, _) = yard_on(
+        &[overhead(1850)],
+        [-8000, -8000, 8000, 8000],
+        100,
+        Entries::AtImport,
+    );
+    assert!(stood(&t, g, id(2), -1000, 0).is_some());
+    assert!(stood(&t, g, id(2), 1000, 0).is_none());
+}
+
+#[test]
+fn headroom_after_a_local_edit_matches_a_cold_cut_across_four_squares() {
+    use replica::effects::{
+        Actor, Body as EffectBody, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest,
+    };
+    use replica::kinds::sizes::Build;
+    use replica::world_model::Audience;
+    use sim::ground::scene::{F_SOLIDS, F_TILES};
+    use sim::links::Doors;
+    let (mut t, g, ids) = yard(&[overhead(2100)], [-8000, -8000, 8000, 8000]);
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    let tall = Build {
+        height_mm: 1950,
+        ..Build::STANDARD
+    };
+    // Only the middle sample changes, on each of the four tiles meeting at the origin.
+    let hill = |height: i32| {
+        let mut tiles = t.tree.node(t.tree.handle(g).unwrap()).unwrap().fields()[&F_TILES].clone();
+        let Value::Array(rows) = &mut tiles else {
+            panic!()
+        };
+        for row in rows {
+            let Value::Array(r) = row else { panic!() };
+            let index = |k: usize| if r[k] == Value::Uint(0) { 0 } else { 2 };
+            let at = 4 * (index(0) + 3 * index(1));
+            let Value::Bytes(h) = &mut r[2] else { panic!() };
+            h[at..at + 4].copy_from_slice(&height.to_le_bytes());
+        }
+        tiles
+    };
+    let roof = |y| solids_of(&overhead(y).entry).unwrap();
+    for (node, field, to, fits) in [
+        (ids[0], F_SOLIDS, roof(1900), [true, false]),
+        (g, F_TILES, hill(150), [false, false]),
+        (g, F_TILES, hill(0), [true, false]),
+        (ids[0], F_SOLIDS, roof(2100), [true, true]),
+    ] {
+        let part = Part::of_effects(
+            t.doors.header.hash().to_bytes(),
+            vec![Effect {
+                envelope: Envelope {
+                    sequence: t.tree.next(),
+                    at: 1,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node,
+                },
+                body: EffectBody::Changes(vec![ChangeRec {
+                    change: Change::Set {
+                        node,
+                        field,
+                        to,
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }],
+        )
+        .unwrap();
+        let (tree, header) = (t.tree.frozen(), &t.doors.header);
+        let r = Town::rebuild(tree, header, g, &t.versions, &t.basis(), &part).unwrap();
+        assert!(!r.whole());
+        t.install(r, &part).unwrap();
+        let d = &t.doors;
+        let cold = Town::new(
+            t.tree.frozen(),
+            g,
+            Doors::new(d.header.clone(), d.rules.clone(), d.next),
+        )
+        .unwrap();
+        for surface in [
+            &t.surfaces[&g],
+            &cold.surfaces[&g],
+            &t.basis().surface(tall.size, g, g).unwrap(),
+        ] {
+            for (build, ok) in [Build::STANDARD, tall].into_iter().zip(fits) {
+                for x in [-1000, 1000] {
+                    for z in [-1000, 1000] {
+                        let p = Vec3::new(x, 0, z);
+                        let placed = surface.place_built(id(2), frame, p, Quat::IDENTITY, build);
+                        assert_eq!(placed.is_ok(), ok, "{field} {fits:?} {build:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn headroom_can_close_the_only_entrance() {
+    let walls = Placed {
+        name: "walls".into(),
+        entry: parse(
+            r#"{"format":"souls-entry/1","kind":"kit:walls","owner":"thing",
+        "geometry":{"bounds_mm":[3200,2400,2200],"solids_mm":[
+          [0,-1000,1600,100,0,0,2400],[0,1000,1600,100,0,0,2400],
+          [1500,0,100,1000,0,0,2400]]}}"#,
+        )
+        .unwrap(),
+        at: [2200, 0],
+    };
+    let (mut t, g, _) = yard(
+        &[walls, overhead(1900), raised()],
+        [-8000, -8000, 8000, 8000],
+    );
+    for x in [-2500, 2500] {
+        let body = stood(&t, g, id(2), x, 0).unwrap();
+        let goal = Vec3::new(-x * 1000, 0, 0);
+        let mut runner = Runner::new(TICK);
+        let result = walk(&mut runner, &mut t, body, SPEED, g, goal);
+        assert_eq!(result.unwrap_err().name, "no-route");
+    }
+}
+
+#[test]
+fn headroom_preflights_track_and_glide_landings_before_departure() {
+    use replica::kinds::sizes::Build;
+    use sim::controller::{Glide, Track};
+    use sim::host::Links;
+    let area = [-7000, -6000, 7000, 6000];
+    let (t, g, _) = yard(&[overhead(1900)], area);
+    let (high, h, _) = yard(&[overhead(2100)], area);
+    assert_eq!(g, h);
+    let who = id(2);
+    let from = Vec3::new(-3_000_000, 0, 0);
+    let frame = Frame {
+        node: g,
+        slot: None,
+    };
+    for glide in [true, false] {
+        for (build, fits) in [
+            (Build::STANDARD, true),
+            (
+                Build {
+                    height_mm: 1950,
+                    ..Build::STANDARD
+                },
+                false,
+            ),
+            (
+                Build {
+                    hover_mm: 200,
+                    ..Build::STANDARD
+                },
+                false,
+            ),
+        ] {
+            let body = t.surfaces[&g]
+                .place_built(who, frame, from, Quat::IDENTITY, build)
+                .unwrap();
+            assert_eq!(t.stands(&body, g, Vec3::ZERO), fits);
+            assert!(t.stands(&body, g, from));
+            let launch = || {
+                let mut r = Runner::new(TICK);
+                let c = &mut r.controller;
+                c.add_built(common::humanoid(), body, build).unwrap();
+                if glide {
+                    c.glide(
+                        who,
+                        Glide {
+                            to: Vec3::ZERO,
+                            from_at: 0,
+                            by: 2 * TICK,
+                            land: Some(g),
+                        },
+                    )
+                    .unwrap();
+                } else {
+                    c.carry(
+                        who,
+                        Track {
+                            link: Some(id(5)),
+                            line: vec![Vec3::new(0, build.hover_mm * 1000, 0)],
+                            speed: 30_000_000,
+                            to: g,
+                            arrive: Some(Vec3::ZERO),
+                            hold: false,
+                        },
+                    )
+                    .unwrap();
+                }
+                r
+            };
+            let mut r = launch();
+            let c = &mut r.controller;
+            let step = c.step(&t.surfaces, TICK, TICK);
+            if fits {
+                assert!(step.refused.is_empty());
+                assert!(c.step(&t.surfaces, TICK, 2 * TICK).refused.is_empty());
+                assert_eq!(c.body(who).unwrap().pose.position, Vec3::ZERO);
+                assert!(!c.carried(who));
+                continue;
+            }
+            assert_eq!(step.refused[0].1.name, "no-route");
+            assert_eq!(c.body(who).unwrap(), &body);
+            assert!(!c.carried(who));
+            // A recut after departure may not abandon the body mid-crossing.
+            let mut r = launch();
+            let c = &mut r.controller;
+            assert!(c.step(&high.surfaces, TICK, TICK).refused.is_empty());
+            let midway = *c.body(who).unwrap();
+            assert_ne!(midway.pose.position, from);
+            let step = c.step(&t.surfaces, TICK, 2 * TICK);
+            assert_eq!(step.refused[0].1.name, "no-route");
+            assert_eq!(c.body(who).unwrap(), &midway);
+            assert!(c.carried(who));
+            assert!(c.step(&high.surfaces, TICK, 3 * TICK).refused.is_empty());
+            assert!(!c.carried(who));
+            let landed = c.body(who).unwrap();
+            assert_eq!(landed.pose.position, Vec3::new(0, build.hover_mm * 1000, 0));
+            assert_eq!(landed.pose.support, body.pose.support);
+        }
+    }
+}
+
+#[test]
+fn headroom_rechecks_alternate_ends_against_the_current_cut() {
+    use replica::kinds::sizes::Build;
+    use sim::controller::{EndSpot, Track};
+    let (t, g, _) = yard(&[overhead(1900)], [-7000, -6000, 7000, 6000]);
+    let who = id(2);
+    let build = Build {
+        height_mm: 1950,
+        ..Build::STANDARD
+    };
+    let body = t.surfaces[&g]
+        .place_built(
+            who,
+            Frame {
+                node: g,
+                slot: None,
+            },
+            Vec3::new(-3_000_000, 0, 0),
+            Quat::IDENTITY,
+            build,
+        )
+        .unwrap();
+    let taken = stood(&t, g, id(3), 3000, 0).unwrap();
+    let at = taken.pose.position;
+    let free = Vec3::new(0, 0, 3_000_000);
+    let mut r = Runner::new(TICK);
+    let c = &mut r.controller;
+    c.add_built(common::humanoid(), body, build).unwrap();
+    c.add_built(common::humanoid(), taken, Build::STANDARD)
+        .unwrap();
+    c.carry(
+        who,
+        Track {
+            link: Some(id(5)),
+            line: vec![at],
+            speed: 200_000_000,
+            to: g,
+            arrive: Some(at),
+            hold: true,
+        },
+    )
+    .unwrap();
+    c.land_along(
+        who,
+        vec![
+            EndSpot {
+                stand: Vec3::ZERO,
+                line: free,
+            },
+            EndSpot {
+                stand: free,
+                line: free,
+            },
+        ],
+    )
+    .unwrap();
+    assert!(c.step(&t.surfaces, TICK, TICK).refused.is_empty());
+    assert_eq!(c.body(who).unwrap().pose.position, free);
+}

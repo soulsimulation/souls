@@ -1105,6 +1105,10 @@ fn a_step_a_box_closed_opens_when_the_box_is_removed_and_equals_the_whole() {
 /// its middle 5.5 m and 4 m in from the row's corner, with a sheet 600 mm up west of it (all within a [`STEP`] of the
 /// ground would be ground cover, and higher alone would get treads). Its thing, the row's corner, and the town.
 fn with_low_floor() -> (Town, Id, (i64, i64)) {
+    with_low_floor_at(200)
+}
+
+fn with_low_floor_at(height: i64) -> (Town, Id, (i64, i64)) {
     let w = testworld::generate(1, 0).expect("the test world");
     let (x, z) = clear_row(&town_of(&w.text));
     let text = with_deck(&w.text, (x - 4, z + 3));
@@ -1118,7 +1122,7 @@ fn with_low_floor() -> (Town, Id, (i64, i64)) {
         .kind()
         .clone();
     let at = Vec3::new(x * M + 5_500_000, 0, z * M + 4 * M);
-    let mut p = platform(&t, &kind, at, (1500, 1000), 200, 20);
+    let mut p = platform(&t, &kind, at, (1500, 1000), height, 20);
     let sheet = |y: i64, x0: i64, x1: i64| Value::Array(vec![int(y), polygon(x0, x1, -1000, 1000)]);
     for e in &mut p.effects {
         let replica::effects::Body::Changes(cs) = &mut e.body else {
@@ -1128,7 +1132,7 @@ fn with_low_floor() -> (Town, Id, (i64, i64)) {
             if let Change::Create { fields, .. } = &mut c.change
                 && fields.contains_key(&F_SURFACES)
             {
-                let both = vec![sheet(200, -1500, 1500), sheet(600, -4500, -2000)];
+                let both = vec![sheet(height, -1500, 1500), sheet(600, -4500, -2000)];
                 fields.insert(F_SURFACES, Value::Array(both));
             }
         }
@@ -2572,4 +2576,643 @@ fn floor_joins_on_threads_are_the_joins_on_one() {
             "on {threads} threads"
         );
     }
+}
+
+// ------------------------------------------------------------------------------------------------ #8366: land edits
+
+/// The open ground's tiles in `t`: its tile side (mm) and each row [tx, tz, heights, classes] as the tree holds it.
+fn tile_rows(t: &Town) -> (i64, Vec<Value>) {
+    use crate::ground::scene::{F_TILE_SIZE, F_TILES};
+    let g = t.tree.node(t.tree.handle(t.ground).unwrap()).unwrap();
+    let side = match g.fields().get(&F_TILE_SIZE) {
+        Some(Value::Uint(u)) => *u as i64,
+        _ => panic!("the open ground has terrain"),
+    };
+    let Some(Value::Array(rows)) = g.fields().get(&F_TILES) else {
+        panic!("the open ground has tiles")
+    };
+    (side, rows.clone())
+}
+
+/// The tiles `rows` with `dh(x, z)` (mm, at a sample's x and z, mm) added to each sample, and the rows it changed.
+fn bumped(side: i64, rows: &[Value], dh: &dyn Fn(i64, i64) -> i64) -> (Value, usize) {
+    let mut changed = 0;
+    let out = rows
+        .iter()
+        .map(|r| {
+            let Value::Array(r) = r else {
+                panic!("a tile row")
+            };
+            let [
+                Value::Uint(_) | Value::Nint(_),
+                Value::Uint(_) | Value::Nint(_),
+                Value::Bytes(h),
+                Value::Bytes(c),
+            ] = &r[..]
+            else {
+                panic!("a tile is [tx, tz, heights, classes]")
+            };
+            let at = |v: &Value| match v {
+                Value::Uint(u) => *u as i64,
+                Value::Nint(n) => -1 - *n as i64,
+                _ => unreachable!(),
+            };
+            let (tx, tz) = (at(&r[0]), at(&r[1]));
+            let n = c.len().isqrt();
+            let mut heights = h.clone();
+            for j in 0..=n {
+                for i in 0..=n {
+                    let k = (j * (n + 1) + i) * 4;
+                    let x = tx * side + i as i64 * side / n as i64;
+                    let z = tz * side + j as i64 * side / n as i64;
+                    let d = dh(x, z) as i32;
+                    if d != 0 {
+                        let old = i32::from_le_bytes(heights[k..k + 4].try_into().unwrap());
+                        heights[k..k + 4].copy_from_slice(&(old + d).to_le_bytes());
+                    }
+                }
+            }
+            if heights != *h {
+                changed += 1;
+            }
+            Value::Array(vec![
+                r[0].clone(),
+                r[1].clone(),
+                Value::Bytes(heights),
+                r[3].clone(),
+            ])
+        })
+        .collect();
+    (Value::Array(out), changed)
+}
+
+/// A round bump of `h` mm and radius `r` m at (`cx`, `cz`) m: smooth to its rim, 0 past it.
+fn bump(cx: i64, cz: i64, r: i64, h: i64) -> impl Fn(i64, i64) -> i64 {
+    move |x, z| {
+        let (dx, dz) = ((x - cx * 1000) as f64, (z - cz * 1000) as f64);
+        let q = (dx * dx + dz * dz) / ((r * 1000) as f64).powi(2);
+        if q >= 1.0 {
+            0
+        } else {
+            (h as f64 * (1.0 - q) * (1.0 - q)).round() as i64
+        }
+    }
+}
+
+/// The world's place kind (`eden:place`), as a landform's node is placed with it.
+fn place_kind(t: &Town) -> Name {
+    let gh = t.tree.handle(t.ground).unwrap();
+    t.tree
+        .children(gh)
+        .unwrap()
+        .iter()
+        .filter_map(|&c| t.tree.node(c))
+        .find(|n| plain(n.kind().as_str()) == crate::ground::scene::PLACE)
+        .map(|n| n.kind().clone())
+        .expect("the world's place kind")
+}
+
+/// The creator's `land hill` (`water`: none) or `land pond` (`water`: its level, mm) batch at (`cx`, `cz`) m, radius
+/// `r` m, as the client expands it (soul's `src/creator/terrain`): the landform's place with its outline, and the open
+/// ground's tiles with the changed ones patched. → the part, and how many tiles it changes.
+fn landform(
+    t: &Town,
+    n: u64,
+    (cx, cz): (i64, i64),
+    r: i64,
+    h: i64,
+    water: Option<i64>,
+) -> (Part, usize) {
+    use crate::ground::scene::{F_PLACE_OF, F_TILES, F_WATER_LEVEL};
+    let (side, rows) = tile_rows(t);
+    let (tiles, changed) = bumped(side, &rows, &bump(cx, cz, r, h));
+    let mut fields = BTreeMap::from([
+        (
+            F_OUTLINE,
+            polygon(
+                (cx - r) * 1000,
+                (cx + r) * 1000,
+                (cz - r) * 1000,
+                (cz + r) * 1000,
+            ),
+        ),
+        (
+            28,
+            Value::Bytes(
+                format!(
+                    r#"{{"kind":"bump","c":[{cx},{cz}],"r":{r},"h":{}}}"#,
+                    h / 1000
+                )
+                .into_bytes(),
+            ),
+        ),
+    ]);
+    match water {
+        Some(level) => {
+            fields.insert(F_PLACE_OF, Value::Text(Name::new("eden:water").unwrap()));
+            fields.insert(F_WATER_LEVEL, int(level));
+        }
+        None => {
+            fields.insert(F_PLACE_OF, Value::Text(Name::new("eden:landform").unwrap()));
+        }
+    }
+    let node = new_id(t, n);
+    let changes = vec![
+        Change::Create {
+            node,
+            kind: place_kind(t),
+            pose: under(t.ground),
+            audience: Audience::Everyone,
+            fields,
+        },
+        Change::Set {
+            node: t.ground,
+            field: F_TILES,
+            to: tiles,
+            by: None,
+        },
+    ];
+    (part(t, changes), changed)
+}
+
+/// The undo of a landform batch: its place taken away, the tiles as they were.
+fn unlandform(t: &Town, node: Id, rows: Vec<Value>) -> Part {
+    use crate::ground::scene::F_TILES;
+    together(
+        t,
+        [
+            part_on(t, node, vec![Change::Remove { node }]),
+            part(
+                t,
+                vec![Change::Set {
+                    node: t.ground,
+                    field: F_TILES,
+                    to: Value::Array(rows),
+                    by: None,
+                }],
+            ),
+        ],
+    )
+}
+
+/// Spots on Eden's open ground where a 20 m hill stands clear of buildings: a regular sample, in metres.
+fn land_spots() -> Vec<(i64, i64)> {
+    vec![(300, 60), (-150, 180), (120, -300), (-300, -60), (200, 200)]
+}
+
+#[test]
+#[ignore = "a measure: needs the exported Eden facts file; release build"]
+fn eden_land_hill_and_pond_rebuild_times() {
+    let path_of = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/eden-2026.facts.json"
+    );
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap_or(path_of.into()))
+        .expect("run v2/tools/import-eden/export/export.ts first");
+    let mut eden = town_of(&text);
+    eden.prepare_classes(CLASSES).unwrap();
+    let (mut hill, mut pond, mut undo) = (Vec::new(), Vec::new(), Vec::new());
+    for (k, at) in land_spots().into_iter().enumerate() {
+        for (what, water, out) in [("hill", None, &mut hill), ("pond", Some(-200), &mut pond)] {
+            let mut t = eden.copy().unwrap();
+            let (_, rows) = tile_rows(&t);
+            let h = if water.is_some() { -1_200 } else { 12_000 };
+            let (p, tiles) = landform(
+                &t,
+                10 + k as u64,
+                at,
+                if water.is_some() { 6 } else { 14 },
+                h,
+                water,
+            );
+            let (whole, why, ms) = apply(&mut t, &p);
+            println!(
+                "{what} at {at:?}: {tiles} tiles, whole {whole} ({why:?}), rebuilt in {ms:.1} ms"
+            );
+            out.push(ms);
+            if k == 0 {
+                let mut wt = whole_of(&t);
+                let d = differences(&mut t, &mut wt, 300);
+                assert!(
+                    d.is_empty(),
+                    "{what} at {at:?}: the town equals the whole: {d:?}"
+                );
+            }
+            let u = unlandform(&t, new_id(&t, 10 + k as u64), rows);
+            let (whole, why, ms) = apply(&mut t, &u);
+            println!("  undone: whole {whole} ({why:?}), rebuilt in {ms:.1} ms");
+            undo.push(ms);
+            if k == 0 {
+                let mut wt = whole_of(&t);
+                let d = differences(&mut t, &mut wt, 300);
+                assert!(
+                    d.is_empty(),
+                    "{what} at {at:?} undone: the town equals the whole: {d:?}"
+                );
+            }
+        }
+    }
+    for (what, ms) in [
+        ("hill", &mut hill),
+        ("pond", &mut pond),
+        ("undo", &mut undo),
+    ] {
+        ms.sort_by(f64::total_cmp);
+        println!(
+            "{what}: p50 {:.1} ms, most {:.1} ms",
+            ms[ms.len() / 2],
+            ms[ms.len() - 1]
+        );
+    }
+}
+
+/// `text` (a facts file) with a terrain under its open ground (#8366): tiles of 16 m, 1 m samples, over x and z from
+/// -128 m to 128 m, at `h(x, z)` mm (x and z in m).
+fn with_terrain(text: &str, h: &dyn Fn(i64, i64) -> i64) -> String {
+    use replica::rules::json::{Value as Json, parse};
+    fn b64(bytes: &[u8]) -> String {
+        const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut s = String::new();
+        for c in bytes.chunks(3) {
+            let n = (u32::from(c[0]) << 16)
+                | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+                | u32::from(*c.get(2).unwrap_or(&0));
+            for k in 0..4 {
+                s.push(if k <= c.len() {
+                    A[(n >> (18 - 6 * k) & 63) as usize] as char
+                } else {
+                    '='
+                });
+            }
+        }
+        s
+    }
+    const N: i64 = 16;
+    let mut tiles = Vec::new();
+    for tz in -8..8 {
+        for tx in -8..8 {
+            let mut heights = Vec::new();
+            for j in 0..=N {
+                for i in 0..=N {
+                    heights.extend_from_slice(&(h(tx * N + i, tz * N + j) as i32).to_le_bytes());
+                }
+            }
+            tiles.push(format!(
+                r#"{{"tx": {tx}, "tz": {tz}, "heights": "{}", "classes": "{}"}}"#,
+                b64(&heights),
+                b64(&vec![0; (N * N) as usize])
+            ));
+        }
+    }
+    let ground = parse(&format!(
+        r#"{{"tileM": {N}, "tiles": [{}]}}"#,
+        tiles.join(", ")
+    ))
+    .unwrap();
+    let mut facts = parse(text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
+    };
+    top.retain(|(k, _)| k != "ground");
+    top.push(("ground".into(), ground));
+    facts.to_json()
+}
+
+/// #8366: a land edit (a hill, a pond) and its undo, which set the open ground's tiles and place or take away the
+/// landform's place, cut again only the squares where the tiles differ, and the town each leaves equals a town built
+/// whole from the same tree: every square's pieces, every floor, every building, the links and 300 routes, in every
+/// prepared class.
+#[test]
+fn a_land_edit_and_its_undo_cut_only_the_tiles_they_change_and_equal_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let text = with_terrain(&w.text, &|x, z| 40 * ((x + 2 * z).rem_euclid(9) - 4));
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    for (k, (what, at, r, h, water)) in [
+        ("a hill", (x + 6, z + 4), 6, 2_500, None),
+        ("a pond", (x + 20, z + 4), 3, -900, Some(-200)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (_, rows) = tile_rows(&t);
+        let (p, tiles) = landform(&t, 50 + k as u64, at, r, h, water);
+        assert!(tiles > 0, "{what} changes the tiles");
+        let before: BTreeMap<_, _> = t.basis.open.squares.clone();
+        let (whole, why, ms) = apply(&mut t, &p);
+        println!("{what}: {tiles} tiles, whole {whole} ({why:?}), {ms:.1} ms");
+        assert!(
+            !whole,
+            "{what} is cut where the tiles differ, not whole ({why:?})"
+        );
+        // Not a change the cut cannot see: squares under it read otherwise, and the open ground stands at its height.
+        let reshaped = before
+            .iter()
+            .filter(|(sq, p)| t.basis.open.squares.get(sq) != Some(p))
+            .count();
+        assert!(reshaped > 0, "{what} reshapes the squares under it");
+        if water.is_none() {
+            let top = |t: &Town| {
+                let s = &t.surfaces[&t.ground];
+                let frame = Frame {
+                    node: t.ground,
+                    slot: None,
+                };
+                let who = Id::new(Scope([0x77; 16]), 2).unwrap();
+                s.place(who, frame, Vec3::new(at.0 * M, 0, at.1 * M), Quat::IDENTITY)
+                    .map(|b| b.pose.position.y)
+                    .ok()
+            };
+            let (here, whole) = (top(&t), top(&whole_of(&t)));
+            assert_eq!(
+                here, whole,
+                "{what}: a body at its middle stands where a whole build stands it"
+            );
+            assert!(
+                here.is_some_and(|y| y > 2 * M),
+                "{what}: a body at its middle stands on it ({here:?})"
+            );
+        }
+        let mut wt = whole_of(&t);
+        let d = differences(&mut t, &mut wt, 300);
+        assert!(d.is_empty(), "{what}: the town equals the whole: {d:?}");
+        let u = unlandform(&t, new_id(&t, 50 + k as u64), rows);
+        let (whole, why, _) = apply(&mut t, &u);
+        assert!(
+            !whole,
+            "{what} undone is cut where the tiles differ, not whole ({why:?})"
+        );
+        let mut wt = whole_of(&t);
+        let d = differences(&mut t, &mut wt, 300);
+        assert!(
+            d.is_empty(),
+            "{what} undone: the town equals the whole: {d:?}"
+        );
+    }
+}
+
+#[test]
+fn headroom_recut_across_a_roof_keeps_the_distant_square_clear() {
+    let w = testworld::generate(1, 0).unwrap();
+    let mut t = town_of(&with_terrain(&w.text, &|_, _| 0));
+    let z = -88i64;
+    // The solid runs from 7 to 19 m across x=16. Raise the sample at
+    // its centre, away from its anchor. The child itself stays unchanged.
+    let p = part(
+        &t,
+        vec![Change::Create {
+            node: new_id(&t, 712),
+            kind: box_kind(&t),
+            pose: on_ground(&t, Vec3::new(7 * M, 0, z * M)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                F_SOLIDS,
+                Value::Array(vec![row(&[6000, 0, 6000, 1200, 0, 1900, 2000, 1, 0])]),
+            )]),
+        }],
+    );
+    apply(&mut t, &p);
+    let (side, rows) = tile_rows(&t);
+    let (raised, count) = bumped(side, &rows, &|x, zm| {
+        if (x, zm) == (13_000, z * 1000) {
+            200
+        } else {
+            0
+        }
+    });
+    assert_eq!(count, 1);
+    assert!(t.surfaces[&t.ground].holds([13 * M, z * M]));
+    for (to, clear) in [(raised, false), (Value::Array(rows), true)] {
+        let p = part(
+            &t,
+            vec![Change::Set {
+                node: t.ground,
+                field: crate::ground::scene::F_TILES,
+                to,
+                by: None,
+            }],
+        );
+        let (r, _) = rebuilt(&t, &p);
+        assert_eq!(r.cut_squares(), vec![(0, z.div_euclid(16) as i32)]);
+        t.install(r, &p).unwrap();
+        let cold = whole_of(&t);
+        for town in [&t, &cold] {
+            let on = &town.surfaces[&town.ground];
+            assert_eq!(on.holds([13 * M, z * M]), clear);
+            for x in [12, 14, 17] {
+                assert!(on.holds([x * M, z * M]), "x={x}");
+            }
+        }
+        assert!(t.basis.open.squares == cold.basis.open.squares);
+    }
+}
+
+#[test]
+fn headroom_refuses_a_step_down_before_registering_the_crossing() {
+    use replica::kinds::sizes::Build;
+    let (mut t, deck, (x, z)) = with_low_floor_at(50);
+    // A 1900 mm overhang just outside the edge of the 50 mm floor.
+    // The open-ground end under it lies 341 mm out from the edge.
+    let p = part(
+        &t,
+        vec![Change::Create {
+            node: new_id(&t, 713),
+            kind: box_kind(&t),
+            pose: on_ground(&t, Vec3::new(x * M + 8_480_000, 0, z * M + 4 * M)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                F_SOLIDS,
+                Value::Array(vec![row(&[0, 0, 1000, 1500, 0, 1900, 2000, 1, 0])]),
+            )]),
+        }],
+    );
+    apply(&mut t, &p);
+    let (link, near) = steps_onto_ground(&t, deck)
+        .into_iter()
+        .find_map(|id| {
+            let l = find_link(&t.link_at, &t.buildings, id)?;
+            let near = l.ends.iter().flatten().find(|e| e.floor != t.ground)?;
+            let far = l.ends.iter().flatten().find(|e| e.floor == t.ground)?;
+            (far.middle().x >= (x + 7) * M).then_some((id, *near))
+        })
+        .expect("an outward step");
+    let who = new_id(&t, 714);
+    let frame = Frame {
+        node: near.floor,
+        slot: None,
+    };
+    for (build, fits) in [
+        (
+            Build {
+                height_mm: 1950,
+                ..Build::STANDARD
+            },
+            false,
+        ),
+        (Build::STANDARD, true),
+    ] {
+        let body = t.surfaces[&near.floor]
+            .place_built(who, frame, near.middle(), Quat::IDENTITY, build)
+            .unwrap();
+        let crossing = t.track(&body, link, M, 0);
+        if fits {
+            let track = crossing.unwrap().unwrap();
+            assert_eq!(track.to, t.ground);
+            assert!(track.arrive.unwrap().x >= (x + 7) * M);
+        } else {
+            assert_eq!(crossing.unwrap_err().name, "link-end-off-ground");
+            assert!(!t.crossings.contains_key(&who));
+        }
+    }
+}
+
+#[test]
+fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
+    use crate::host::Runner;
+    use replica::bodies::{Class, Family, Resource};
+    use replica::kinds::sizes::Build;
+    let (mut t, deck, (x, z)) = with_low_floor_at(50);
+    let roof = |t: &Town, height: i64, whole: bool, z_mm: i64| {
+        let mut changes = vec![Change::Create {
+            node: new_id(t, 715),
+            kind: box_kind(t),
+            pose: on_ground(t, Vec3::new(x * M + 8_480_000, 0, z * M + z_mm * 1000)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                F_SOLIDS,
+                Value::Array(vec![row(&[
+                    0,
+                    0,
+                    1000,
+                    1500,
+                    0,
+                    height,
+                    height + 100,
+                    1,
+                    0,
+                ])]),
+            )]),
+        }];
+        if whole {
+            changes.push(Change::Set {
+                node: t.ground,
+                field: F_SOLIDS,
+                to: Value::Array(vec![]),
+                by: None,
+            });
+        }
+        part(t, changes)
+    };
+    let (link, near) = steps_onto_ground(&t, deck)
+        .into_iter()
+        .find_map(|id| {
+            let l = find_link(&t.link_at, &t.buildings, id)?;
+            let near = l.ends.iter().flatten().find(|e| e.floor != t.ground)?;
+            let far = l.ends.iter().flatten().find(|e| e.floor == t.ground)?;
+            (far.middle().x >= (x + 7) * M).then_some((id, *near))
+        })
+        .unwrap();
+    let body_id = new_id(&t, 716);
+    let build = Build {
+        height_mm: 1950,
+        ..Build::STANDARD
+    };
+    let body = t.surfaces[&near.floor]
+        .place_built(
+            body_id,
+            Frame {
+                node: near.floor,
+                slot: None,
+            },
+            near.middle(),
+            Quat::IDENTITY,
+            build,
+        )
+        .unwrap();
+    let family = || Family {
+        name: Name::new("souls:humanoid").unwrap(),
+        resources: ["souls:leg-left", "souls:leg-right"]
+            .map(|n| Resource {
+                name: Name::new(n).unwrap(),
+                class: Class::Locomotion,
+                slot: None,
+            })
+            .to_vec(),
+    };
+    let mut run = Runner::new(50_000);
+    run.controller.add_built(family(), body, build).unwrap();
+    let goal = Vec3::new((x + 10) * M, 0, (z + 4) * M);
+    let legs = t.plan(&body, t.ground, goal).unwrap();
+    assert!(legs.iter().any(|l| l.link == Some(link)));
+    let route = skills::route::Route::new(
+        legs.iter()
+            .map(|l| skills::route::Leg {
+                link: l.link,
+                to: l.to,
+            })
+            .collect(),
+        M,
+        run.tick,
+    );
+    run.start(body_id, Box::new(route)).unwrap();
+    let prepare = |height, whole, z_mm| {
+        let p = roof(&t, height, whole, z_mm);
+        let (r, _) = rebuilt(&t, &p);
+        assert_eq!(r.whole(), whole);
+        r
+    };
+    let blocked = [
+        prepare(1900, false, 4000),
+        prepare(1900, true, 4000),
+        prepare(1600, false, 4000),
+    ];
+    let clear = [prepare(2100, false, 4000), prepare(1900, true, 24000)];
+    // Each candidate predates the actual departure.
+    for r in &blocked {
+        t.check_landings(r, &run.controller).unwrap();
+    }
+    let mut moving = 0;
+    for _ in 0..120 {
+        run.tick(&mut t).unwrap();
+        assert!(run.refused.is_empty(), "{:?}", run.refused);
+        if run.controller.carried(body_id) {
+            moving += 1;
+            let before = *run.controller.body(body_id).unwrap();
+            for r in &blocked {
+                assert_eq!(
+                    t.check_landings(r, &run.controller).unwrap_err().name,
+                    "edit.body-support-changed"
+                );
+            }
+            for r in &clear {
+                t.check_landings(r, &run.controller).unwrap();
+            }
+            assert_eq!(run.controller.body(body_id), Some(&before));
+        } else if moving > 0 {
+            break;
+        }
+    }
+    assert!(moving > 1);
+    assert!(!run.controller.carried(body_id));
+    assert_eq!(run.controller.crossers().count(), 0);
+    assert_eq!(
+        run.controller.body(body_id).unwrap().pose.frame.node,
+        t.ground
+    );
+    // A changed endpoint between ticks is current immediately, including
+    // a glide taking the same body off the former landing.
+    let end = Vec3::new(x * M + 7_341_000, 0, z * M + 4 * M);
+    let glide = |to| crate::controller::Glide {
+        to,
+        from_at: run.now,
+        by: run.now + M,
+        land: Some(t.ground),
+    };
+    run.controller.glide(body_id, glide(goal)).unwrap();
+    t.check_landings(&blocked[0], &run.controller).unwrap();
+    run.controller.glide(body_id, glide(end)).unwrap();
+    assert!(t.check_landings(&blocked[0], &run.controller).is_err());
+    run.controller.glide(body_id, glide(goal)).unwrap();
+    t.check_landings(&blocked[0], &run.controller).unwrap();
 }

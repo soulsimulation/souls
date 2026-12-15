@@ -153,21 +153,21 @@ enum How {
 const NO_TIER: u16 = u16::MAX;
 
 /// A plan as the rule reads it: its places by number (its kind's slot numbers).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 struct Plan {
     places: BTreeMap<u64, Place>,
 }
 
 /// A place of a plan: the part kinds it admits that the rule reads (plain names, in its entry's order), and the joins
 /// its part makes, as its entry lists them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 struct Place {
     kinds: Vec<String>,
     joins: Vec<Join>,
 }
 
 /// One join a place lists: the other place, this place's part's join point (`own`) and the other's (`its`), when named.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Join {
     to: u64,
     own: Option<String>,
@@ -209,7 +209,7 @@ impl Plan {
 /// The rule's reading of a world's kinds, by their names without their hashes (a running world's kinds are pinned by
 /// its facts, its rule read from its entries: the same kinds, other hashes; B20 #3356). Empty (the default) for a world
 /// without joining kinds: then no change is checked.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Structure {
     roles: BTreeMap<String, Role>,
     /// The joining kinds' plain names, by their number ([`Role`]'s `kind`).
@@ -225,7 +225,7 @@ pub struct Structure {
     connectors: BTreeMap<String, BTreeSet<(String, String)>>,
     /// The kinds a standing part admits among its children, by plain name: its crews (B19's holders, 0.135 A2).
     crews: BTreeSet<String>,
-    checks: AtomicU64,
+    checks: std::sync::Arc<AtomicU64>,
 }
 
 /// One assembly as the rule sees it: its parts and their places, the joints between them, and the activities on its
@@ -265,7 +265,9 @@ impl Structure {
                 if let J::Obj(o) = &mut e {
                     o.retain(|(k, _)| k != "forms" && k != "roles");
                     if let Some((_, J::Obj(state))) = o.iter_mut().find(|(k, _)| k == "state") {
-                        state.retain(|(_, f)| f.get("type").and_then(J::str) != Some("timed"));
+                        state.retain(|(_, f)| {
+                            !matches!(f.get("type").and_then(J::str), Some("timed" | "schedule"))
+                        });
                     }
                 }
                 let text = replica::kinds::entry::entry_to_kind(&e.to_json()).ok()?;
@@ -512,6 +514,47 @@ impl Structure {
         }
         s.plans = plans;
         s
+    }
+
+    /// A definition may add an assembly, but not withdraw or redirect a place or
+    /// its supports while that plan is still defined. Internal kind numbers can change.
+    pub fn preserves(&self, old: &Self, name: &str) -> bool {
+        let Some(plan) = old.plans.get(name) else {
+            return true;
+        };
+        let Some(next) = self.plans.get(name) else {
+            return false;
+        };
+        let supports = |s: &Self, k: &str| s.roles.get(k).map(|r| (r.crew, r.how));
+        plan == next
+            && plan
+                .places
+                .values()
+                .flat_map(|p| &p.kinds)
+                .all(|k| supports(self, k) == supports(old, k))
+    }
+
+    /// Making a kind a joining part can activate existing plans, including
+    /// parts in unnamed slots that were ordinary things before this edit.
+    pub fn activated(&self, old: &Self, tree: &Tree) -> R<()> {
+        if self.plans.is_empty() || (self.plans == old.plans && self.roles == old.roles) {
+            return Ok(());
+        }
+        let mut stack = vec![tree.root()];
+        while let Some(h) = stack.pop() {
+            stack.extend(tree.children(h).unwrap_or_default());
+            if let Some(n) = tree.node(h)
+                && let Some(plan) = self.plans.get(plain(n.kind().as_str()))
+            {
+                self.read(tree, n.id())
+                    .verdict(self, plan, &BTreeSet::new())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn has_parts(&self) -> bool {
+        !self.roles.is_empty()
     }
 
     /// Assembly checks run since the structure was made.

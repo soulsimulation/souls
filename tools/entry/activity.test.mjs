@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {ACTIVITIES_DIR, casesOf, check, expand, expandFile, shortErrors, write} from './activity.mjs';
+import {ACTIVITIES_DIR, CASES_DIR, casesOf, check, expand, expandFile, shortErrors, write} from './activity.mjs';
 import {hashKinds, validateEntry} from './format.mjs';
 import {provenCases} from './prove.mjs';
 
@@ -83,6 +83,8 @@ test('A2: the cases written for each of the four pass the rules', () => {
     writeFileSync(join(dir, `${local}.json`), JSON.stringify(rules));
     writeFileSync(join(dir, 'effects', `${local}.json`), JSON.stringify(effects));
   }
+  // the forms whose cases the tool cannot write (the meal's bread, #8301) bring their own, written by hand
+  for (const f of ['shared_meal_bread.json', 'effects/shared_meal_bread.json']) writeFileSync(join(dir, f), readFileSync(join(CASES_DIR, f)));
   const v = provenCases(entries, {cases: dir});
   assert.deepEqual(v.findings, []);
   assert.ok(v.ok && v.rule_cases >= 20 && v.effect_cases >= 16);
@@ -193,6 +195,24 @@ test('#8301: the activity\'s own seats: a sitting slot facing its way, got onto 
   assert.ok(paths(unnamed).includes('roles.diner.part.hands_at'));
   const bodyForm = structuredClone(e); delete bodyForm.roles.diner.part.on;
   assert.ok(paths(bodyForm).includes('roles.diner.part.hands_at'));
+  // The bread passes hand to hand (#8301): the short file's own bread places come after the roles' places, so a
+  // seat's number is unchanged; a diner takes the roll into its hand and sets it down in a free bread place.
+  const names = Object.keys(e.slots);
+  assert.deepEqual(names.slice(0, 7), ['at_the_pot', 'west_1', 'west_2', 'west_3', 'east_1', 'east_2', 'east_3']);
+  assert.deepEqual(e.slots.bread_west_b, {admits: 'thing', kinds: ['eden:bread_roll'], most: 1, at_mm: [-400, 755, -50], fits_mm: [200, 150, 300]});
+  assert.deepEqual(e.forms.take_bread.steps, [{step: 'take'}]);
+  assert.deepEqual(e.forms.take_bread.effects, [{change: 'reparent', what: {arg: 'bread'}, into: 'actor_hand', event: 'bread_taken'}]);
+  assert.deepEqual(e.forms.pass_bread.steps, [{step: 'put', slot: {arg: 'place'}}]);
+  assert.deepEqual(e.forms.pass_bread.effects, [{change: 'reparent', what: {arg: 'bread'}, into: {arg: 'place'}, event: 'bread_passed'}]);
+  // the world moves the bread only in a hand: the meal's end leaves it where it is, and nothing slides it
+  assert.deepEqual(e.forms.finish.effects.map((x) => x.field), ['served']);
+  assert.ok(!e.looks.table.some((r) => r.do === 'slide'));
+  assert.ok(!('passed' in e.state));
+  // a slot of the short file's own never takes a role's place by its name
+  const clash = structuredClone(s); clash.slots.west_1 = clash.slots.bread_west_a;
+  assert.deepEqual(shortErrors(clash).map((x) => x.path), ['slots.west_1']);
+  const badSlot = structuredClone(s); badSlot.slots.bread_west_a.admits = 'nothing';
+  assert.ok(paths(expand(badSlot)).includes('slots.bread_west_a.admits'));
   // A seat needs its stand point on the floor; a standing place has none, and no posture but sit is a seat.
   const bad = structuredClone(s);
   delete bad.roles.diner.places.slots.west_1.stand_mm;

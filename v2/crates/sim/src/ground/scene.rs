@@ -317,6 +317,8 @@ const TOP_CELL: i64 = 4_000_000;
 
 #[derive(Clone)]
 struct Tile {
+    /// Lower bound for the raw terrain in this tile, µm.
+    low: i64,
     /// Samples a side, n + 1.
     n: usize,
     /// (n + 1)² heights, µm: a row of x for each z.
@@ -762,11 +764,17 @@ impl Terrain {
             if n == 0 || n * n != c.len() || h.len() != (n + 1) * (n + 1) * 4 {
                 return Err("a terrain tile's heights and classes do not agree".into());
             }
-            let heights = h
+            let heights: Vec<i64> = h
                 .chunks_exact(4)
                 .map(|b| i64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])) * 1000)
                 .collect();
             let tile = Tile {
+                // With truncated cell spacing the last cell may extrapolate.
+                low: if side % (n as i64) == 0 {
+                    *heights.iter().min().unwrap()
+                } else {
+                    i64::MIN
+                },
                 n,
                 heights,
                 classes: c.clone(),
@@ -819,6 +827,66 @@ impl Terrain {
             tiles: self.tiles.clone(),
             tops: std::sync::Arc::new(tops),
         }
+    }
+
+    /// The terrain `after` with this one's tiles where they are the same (shared, never copied), its tops none, and the
+    /// boxes (`[x0, z0, x1, z1]` µm, one a tile) round the samples and cells that differ, each grown by one cell: the
+    /// ground a terrain edit changes (#8366). `None` when the two cannot be compared tile by tile: another tile size,
+    /// a tile that came or went, or a tile of other samples a side.
+    pub fn changed(&self, after: &Terrain) -> Option<(Terrain, Vec<[i64; 4]>)> {
+        if self.side != after.side || self.tiles.len() != after.tiles.len() {
+            return None;
+        }
+        let (mut tiles, mut boxes) = (std::collections::HashMap::new(), Vec::new());
+        let mut keys: Vec<&(i64, i64)> = after.tiles.keys().collect();
+        keys.sort();
+        for k in keys {
+            let (old, new) = (self.tiles.get(k)?, &after.tiles[k]);
+            if old.n != new.n {
+                return None;
+            }
+            if old.heights == new.heights && old.classes == new.classes {
+                tiles.insert(*k, std::sync::Arc::clone(old));
+                continue;
+            }
+            // The samples (n + 1 a side) and cells (n a side) that differ, as the least and most column and row.
+            let (n, w) = (new.n, new.n + 1);
+            let mut b = [usize::MAX, usize::MAX, 0, 0];
+            let mut mark =
+                |i: usize, j: usize| b = [b[0].min(i), b[1].min(j), b[2].max(i), b[3].max(j)];
+            for j in 0..w {
+                for i in 0..w {
+                    if old.heights[j * w + i] != new.heights[j * w + i] {
+                        mark(i, j);
+                    }
+                }
+            }
+            for j in 0..n {
+                for i in 0..n {
+                    if old.classes.get(j * n + i) != new.classes.get(j * n + i) {
+                        mark(i, j);
+                        mark(i + 1, j + 1);
+                    }
+                }
+            }
+            let step = self.side / n.max(1) as i64;
+            let (ox, oz) = (k.0 * self.side, k.1 * self.side);
+            boxes.push([
+                ox + (b[0] as i64 - 1) * step,
+                oz + (b[1] as i64 - 1) * step,
+                ox + (b[2] as i64 + 1) * step,
+                oz + (b[3] as i64 + 1) * step,
+            ]);
+            tiles.insert(*k, std::sync::Arc::clone(new));
+        }
+        Some((
+            Terrain {
+                side: self.side,
+                tiles,
+                tops: Default::default(),
+            },
+            boxes,
+        ))
     }
 
     /// Whether `other` carries the same tops (its tiles aside).
@@ -923,6 +991,76 @@ impl Terrain {
         let sum = h00 * (s - u) * (s - v) + h10 * u * (s - v) + h01 * (s - u) * v + h11 * u * v;
         let d = s * s;
         i64::try_from((sum + d / 2).div_euclid(d)).ok()
+    }
+
+    /// Cheap rejection for solids that block the entire grown footprint.
+    /// No tile gives the same zero-height fallback as the contour below.
+    pub(super) fn may_fit(&self, [x, z, u, v]: [i64; 4], limit: i64) -> bool {
+        let tile = |p: i64| p.div_euclid(self.side);
+        (tile(x - 1)..=tile(u)).any(|i| {
+            (tile(z - 1)..=tile(v)).any(|j| self.tiles.get(&(i, j)).map_or(0, |t| t.low) <= limit)
+        })
+    }
+
+    /// Portions of a rectangle (µm) whose terrain can rise above a limit. A
+    /// bilinear patch is bounded by its four corners. Split only the cells
+    /// straddling the contour, conservatively enclosing it to 32 mm.
+    pub(super) fn above(&self, b: [i64; 4], limit: i64, mut high: impl FnMut([i64; 4])) {
+        fn visit(t: &Terrain, b: [i64; 4], limit: i64, high: &mut impl FnMut([i64; 4])) {
+            let [x, z, u, v] = b;
+            // Split at each tile or sample boundary before using the corner
+            // bound. Both sides of a seam retain their own interpolant.
+            let tile = t.at(x, z);
+            let outer = !t
+                .tiles
+                .contains_key(&(x.div_euclid(t.side), z.div_euclid(t.side)));
+            let edge = |p: i64| {
+                let offset = p.rem_euclid(t.side);
+                let end = p - offset + t.side;
+                // At an outer seam Terrain::at may use the preceding
+                // tile right on the edge. Keep that row or column alone.
+                if outer && offset == 0 {
+                    return p + 1;
+                }
+                let Some(tile) = tile.as_ref().map(|a| a.tile) else {
+                    return end;
+                };
+                let s = t.side / tile.n as i64;
+                let next = offset / s + 1;
+                if next >= tile.n as i64 {
+                    end
+                } else {
+                    p - offset + next * s
+                }
+            };
+            for k in 0..2 {
+                let split = edge(b[k]);
+                if split <= b[k + 2] {
+                    let (mut left, mut right) = (b, b);
+                    left[k + 2] = split - 1;
+                    right[k] = split;
+                    visit(t, left, limit, high);
+                    visit(t, right, limit, high);
+                    return;
+                }
+            }
+            let heights =
+                [(x, z), (x, v), (u, z), (u, v)].map(|(x, z)| t.terrain_at(x, z).unwrap_or(0));
+            if heights.iter().all(|h| *h <= limit) {
+                return;
+            }
+            if heights.iter().all(|h| *h > limit) || (u - x).max(v - z) <= 32_000 {
+                high(b);
+                return;
+            }
+            let k = usize::from(v - z > u - x);
+            let (mut left, mut right) = (b, b);
+            left[k + 2] = b[k] + (b[k + 2] - b[k]) / 2;
+            right[k] = left[k + 2] + 1;
+            visit(t, left, limit, high);
+            visit(t, right, limit, high);
+        }
+        visit(self, b, limit, &mut high);
     }
 
     /// The slope of the cell holding (x, z): its mean rise across x and across z, combined, in parts per million

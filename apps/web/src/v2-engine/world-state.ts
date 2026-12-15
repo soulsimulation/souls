@@ -209,7 +209,7 @@ export const turnOf = (to: Placed, was: boolean): number | number[] => (to.tilt 
 type EntityLike = { id: string; def?: string; state?: Record<string, unknown>; in?: { parent: string; slot?: string }; p?: number[]; r?: number | number[]; s?: number };
 export type LayerLike = { seq?: unknown; fromStream?: unknown; model?: { entities: Map<string, EntityLike>; state?: { weather?: unknown; ground?: { palette?: string } }; resolvedDef?(ref: string): OldDef | undefined;
   worldPose?(e: EntityLike): { x: number; y: number; z: number; yaw: number; s: number }; readPass?<T>(fn: () => T): T } | null };
-export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number;
+export type WorldDiff = { type: 'edge'; kind: 'world-diff'; seq: number; at: number; by: 'engine'; tick?: number; handed?: string[]; handTick?: number;
   diff: { upserts: unknown[]; removes: string[]; defs: unknown[]; tiles: string[]; world?: { weather?: OldWeather; ground?: { palette?: string } } } };
 
 /** #8148: the open ground's palette as the layer's `state.ground.palette` names it (import-eden's field 103,
@@ -254,16 +254,20 @@ function asDrawn(want: Record<string, boolean | number | string> | undefined, e:
  *  page's picture reaches it (light-diff-clock.ts), not seconds before the bodies around it. */
 export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyMap<string, Record<string, boolean | number | string>>, weather: OldWeather | null, at: number,
   ticks: ReadonlyMap<string, number> = new Map(), moved: ReadonlyMap<string, Placed> = new Map(), tilted: Set<string> = new Set(),
-  hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map(), ground?: string | null): WorldDiff | null {
+  hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map(), ground?: string | null,
+  holding: ReadonlySet<string> = new Set(), handOut: Set<string> = new Set(), handTicks: ReadonlyMap<string, number> = new Map()): WorldDiff | null {
   const m = layer?.model, seq = layer?.seq;
   if (!m || typeof seq !== 'number') return null;
-  const upserts: unknown[] = [], removes: string[] = [];
-  let tick = 0;
+  const upserts: unknown[] = [], removes: string[] = [], handed: string[] = [];
+  let tick = 0, handTick = 0;
+  const hand = (id: string) => { handed.push(id); handTick = Math.max(handTick, handTicks.get(id) ?? 0); };
   // a thing in a hand or gone is removed from the layer, its entity kept (`stash`) to draw it again once it is set down
   for (const [id, at] of hidden) {
     const e = m.entities.get(id);
     if (!e) continue;
     stash.set(id, e); removes.push(id); tick = Math.max(tick, at);
+    // #8364: one taken into a hand leaves the layer at once, as the hand has it (and is drawn at once where it is set down)
+    if (holding.has(id)) { hand(id); handOut.add(id); }
   }
   for (const id of stash.keys()) if (!hidden.has(id) && m.entities.has(id)) stash.delete(id);
   for (const id of new Set([...things.keys(), ...moved.keys(), ...stash.keys()])) {
@@ -286,6 +290,7 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
     }
     if (next === e && !back) continue;
     upserts.push(next);
+    if (back && handOut.delete(id)) hand(id);
     tick = Math.max(tick, ticks.get(id) ?? 0);
   }
   const sky = weather && !sameWeather(m.state?.weather, weather);
@@ -295,7 +300,7 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   if (floor) tick = Math.max(tick, ticks.get(GROUND) ?? 0);
   const world = sky || floor ? { ...(sky ? { weather: weather! } : {}), ...(floor ? { ground: ground ? { palette: ground } : {} } : {}) } : undefined;
   if (!upserts.length && !removes.length && !world) return null;
-  return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
+  return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), ...(handed.length ? { handed, ...(handTick ? { handTick } : {}) } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
 }
 
 /** The key of the open ground's palette in WorldState's ticks. */
@@ -320,6 +325,11 @@ export class WorldState {
   readonly hidden = new Map<string, number>();
   /** The layer's entities of hidden things, to draw them again once set down (worldDiff). */
   private readonly stash = new Map<string, EntityLike>();
+  /** #8364: the hidden things that are in a hand (not gone from the stream), and those the layer let go of so. */
+  private readonly holding = new Set<string>();
+  private readonly handOut = new Set<string>();
+  /** #8364: the take tick of each thing's newest change of frame (its transfer record), by old entity id. */
+  private readonly handTicks = new Map<string, number>();
   /** Node id → its old entity id, for every thing of the captured world the stream has shown. */
   private readonly captured = new Map<string, string>();
   /** The take tick each state was read at (a part's end; 0 from a snapshot); '' is the weather's. */
@@ -347,9 +357,13 @@ export class WorldState {
     for (const id of c.removed) {
       this.nodes.delete(id);
       const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
-      const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.captured.delete(id); }
+      const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
     }
     let moves = false;
+    for (const x of (c as { carryChanges?: { at: number; node: string; pose?: unknown }[] }).carryChanges ?? []) {
+      const o = x.pose ? this.captured.get(x.node) : undefined;
+      if (o) this.handTicks.set(o, Math.ceil(x.at / TICK_US));
+    }
     for (const n of c.nodes) {
       if (n.origin && n.pos && !n.origin.includes('/')) this.captured.set(n.id, n.origin);
       this.nodes.set(n.id, n);
@@ -365,13 +379,18 @@ export class WorldState {
       else if (was !== at || this.moved.has(n.origin)) { this.origins.set(n.id, n.origin); this.ticks.set(n.origin, tick); moves = true; }
     }
     // once every frame of this message is in: a thing of the captured world in a hand is not drawn by the layer
-    for (const n of c.nodes) {
+    this.hands(c.nodes, tick);
+    if (moves) this.place();
+  }
+
+  /** Which of these things of the captured world are in a hand (not drawn by the layer), from `tick`. */
+  private hands(nodes: readonly NodeLike[], tick: number): void {
+    for (const n of nodes) {
       const o = this.captured.get(n.id);
       if (!o) continue;
-      if (inHand(this.nodes, n.id)) { if (!this.hidden.has(o)) this.hidden.set(o, tick); }
-      else this.hidden.delete(o);
+      if (inHand(this.nodes, n.id)) { if (!this.hidden.has(o)) this.hidden.set(o, tick); this.holding.add(o); }
+      else { this.hidden.delete(o); this.holding.delete(o); }
     }
-    if (moves) this.place();
   }
 
   /** Every thing's state read again from its fields (the kinds' state table has arrived: `setKindFields`). */
@@ -421,7 +440,7 @@ export class WorldState {
     this.check(layer);
     if (layer?.model && this.capturedGround === undefined) this.capturedGround = layer.fromStream ? null : layer.model.state?.ground?.palette ?? null;
     const ground = this.ground === null ? this.capturedGround : this.ground;
-    return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground);
+    return worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, this.handTicks);
   }
 
   /** K5 (0.135): the moving frames as they stand at the time the page draws (take-parts.ts CarriedParts.frames): a
@@ -435,6 +454,9 @@ export class WorldState {
       this.nodes.set(n.id, { ...was, ...n, origin: was.origin });
       moves = true;
     }
+    // #8364: a thing taken into a hand or set down from one is in it as the picture has it (CarriedParts: until the
+    // world's time of the take or put)
+    this.hands(nodes, 0);
     if (moves) this.place();
   }
 

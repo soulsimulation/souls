@@ -4119,6 +4119,7 @@ pub fn clear_spot_where(
         })
 }
 
+pub mod hand_places;
 pub mod hands;
 pub mod holds;
 pub use hands::{

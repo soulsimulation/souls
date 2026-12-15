@@ -82,6 +82,7 @@ pub struct RebindTriangle {
     node: Id,
     vertices: [[i128; 2]; 3],
     heights: [i128; 3],
+    headroom: Arc<crate::ground::Headroom>,
     terrain: Option<Arc<Terrain>>,
     piece: u32,
     tri: u32,
@@ -124,7 +125,10 @@ impl RebindTriangle {
             i128::from(body.pose.position.x),
             i128::from(body.pose.position.z),
         ];
-        (0..3).all(|k| orient(self.vertices[k], self.vertices[(k + 1) % 3], p) >= 0)
+        let xz = [body.pose.position.x, body.pose.position.z];
+        self.headroom
+            .permits(self.terrain.as_deref(), body.extent(), xz, xz)
+            && (0..3).all(|k| orient(self.vertices[k], self.vertices[(k + 1) % 3], p) >= 0)
             && triangle_height(&self.vertices, self.heights, self.terrain.as_deref(), p)
                 .checked_add(height)
                 == Some(body.pose.position.y)
@@ -165,6 +169,7 @@ struct Cut {
     pieces: Vec<Arc<PieceCut>>,
     /// The pieces whose bounds meet each 16 m cell.
     cells: BTreeMap<(i64, i64), Arc<Vec<u32>>>,
+    headroom: Arc<crate::ground::Headroom>,
     /// The terrain under the open ground (N11a, #2735).
     terrain: Option<Arc<Terrain>>,
 }
@@ -237,11 +242,27 @@ impl std::fmt::Debug for Pieces<'_> {
 /// A body the mover owns: its pose and velocity (in its frame), and the piece and triangle it stands in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Body {
+    /// Admitted stature, independent of the width class and the support offset.
+    pub height_mm: i64,
     pub id: Id,
     pub pose: Pose,
     pub linear: Vec3,
     pub piece: u32,
     pub tri: u32,
+}
+
+impl Body {
+    pub(crate) fn with_height(self, height_mm: i64) -> Self {
+        Self { height_mm, ..self }
+    }
+
+    pub(crate) fn extent(&self) -> i64 {
+        let offset = match self.pose.support {
+            Support::Surface { height, .. } => height,
+            _ => 0,
+        };
+        self.height_mm.saturating_mul(1000).saturating_add(offset)
+    }
 }
 
 fn cell(v: i128) -> i64 {
@@ -317,6 +338,7 @@ impl Surface {
                 pieces,
                 cells,
                 terrain: None,
+                headroom: Default::default(),
             }),
         }
     }
@@ -344,7 +366,46 @@ impl Surface {
                 detail: "support height".into(),
             })?;
         body.pose.support = build.support(self.node);
+        body.height_mm = build.height_mm;
+        self.check_headroom(&body, at)?;
         Ok(body)
+    }
+
+    /// The same placement for crossing admission, an alternate end, and
+    /// the controller's landing, with the travelling body's own clearance.
+    pub(crate) fn land(&self, body: &Body, at: Vec3) -> R<Body> {
+        use replica::kinds::sizes::Build;
+        let height = match body.pose.support {
+            Support::Surface { height, .. } => height,
+            _ => 0,
+        };
+        let frame = Frame {
+            node: self.node,
+            slot: None,
+        };
+        let build = Build {
+            height_mm: body.height_mm,
+            hover_mm: height / 1000,
+            ..Build::STANDARD
+        };
+        self.place_built(body.id, frame, at, body.pose.orientation, build)
+    }
+
+    pub(crate) fn set_headroom(&mut self, h: &Arc<crate::ground::Headroom>) {
+        Arc::make_mut(&mut self.cut).headroom = Arc::clone(h);
+    }
+
+    pub(crate) fn check_headroom(&self, body: &Body, end: Vec3) -> R<()> {
+        let start = body.pose.position;
+        if !self.cut.headroom.permits(
+            self.cut.terrain.as_deref(),
+            body.extent(),
+            [start.x, start.z],
+            [end.x, end.z],
+        ) {
+            return refuse("no-route", "not enough headroom");
+        }
+        Ok(())
     }
 
     /// Replaces the pieces `drop` with `add` (G3b, #3449: the open ground's squares cut again after a change): the
@@ -397,6 +458,19 @@ impl Surface {
     /// (open water at its level, a floor) it is the triangle's.
     pub fn on_terrain(self, t: Terrain, on: Vec<Vec<bool>>) -> Surface {
         self.on_terrain_shared(Arc::new(t), on)
+    }
+
+    /// Stands it on terrain `t` in place of the one it had, each piece's flags kept (#8366: new tiles under the open
+    /// ground). A surface with no terrain is left as it is.
+    pub fn retop(&mut self, t: Arc<Terrain>) {
+        if self
+            .cut
+            .terrain
+            .as_ref()
+            .is_some_and(|old| !Arc::ptr_eq(old, &t))
+        {
+            Arc::make_mut(&mut self.cut).terrain = Some(t);
+        }
     }
 
     /// Uses the authoritative immutable terrain without cloning its tile storage.
@@ -528,6 +602,7 @@ impl Surface {
                 i128::from(self.cut.pieces[q as usize].piece.vertices[idx[k] as usize][1]) * 1000
             }),
             terrain: self.cut.terrain_at(q, t).cloned(),
+            headroom: Arc::clone(&self.cut.headroom),
         })
     }
 
@@ -539,6 +614,7 @@ impl Surface {
             return refuse("off-surface", format!("({}, {}) µm", at.x, at.z));
         };
         Ok(Body {
+            height_mm: replica::kinds::sizes::Build::STANDARD.height_mm,
             id,
             pose: Pose {
                 frame,
@@ -571,6 +647,7 @@ impl Surface {
                 "frame or support does not name this surface",
             );
         }
+        self.check_headroom(body, end)?;
         let start = body.pose.position;
         let from = [i128::from(start.x), i128::from(start.z)];
         let to = [i128::from(end.x), i128::from(end.z)];
@@ -830,6 +907,7 @@ impl Surface {
             return refuse("out-of-range", "a position past 64 bits");
         };
         let position = Vec3::new(x, y as i64, z);
+        self.check_headroom(body, position)?;
         let old = body.pose.position;
         let v = |d: i128| fit(div_round(d * m, dt)).unwrap_or(0);
         let linear = Vec3::new(v(e[0] - p[0]), v(y - i128::from(old.y)), v(e[1] - p[1]));
@@ -878,6 +956,8 @@ pub fn cross(
         .hand_off(body.id, at, frame, support, Owner::Mover, Vec3::ZERO)
         .map_err(pose_refusal)?;
     let mut b = to.place(body.id, frame, h.pose.position, h.pose.orientation)?;
+    b.height_mm = body.height_mm;
+    to.check_headroom(&b, b.pose.position)?;
     b.linear = h.linear;
     *scene = next;
     let pose = b.pose;

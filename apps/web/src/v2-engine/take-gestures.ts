@@ -15,7 +15,7 @@ import { DRAWS } from './draws.generated.ts';
 const DRAWN = Object.entries(DRAWS).filter(([, d]) => !d.hold && d.activity);
 export const GESTURES: Readonly<Record<string, string>> = Object.fromEntries(DRAWN.map(([move, d]) => [move, d.activity!]));
 /** Only moves whose drawing is not whole-body (`seated_ok`) may overlay an authoritative seat; and a reading. */
-export const SEATED_GESTURES: ReadonlySet<string> = new Set([...DRAWN.filter(([, d]) => d.seated_ok).map(([m]) => GESTURES[m]), 'read']);
+export const SEATED_GESTURES: ReadonlySet<string> = new Set([...DRAWN.filter(([, d]) => d.seated_ok).map(([m]) => GESTURES[m]), 'read', 'reach']);
 /** Moves drawn as the old renderer's hand hold (`human.handHold`) with the member they reach, not as a pose (`hold`). */
 const HOLDS: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d]) => d.hold).map(([m]) => m));
 /** 0.134 T3: looped activities (a drawing's `loop`) a dance on the beat repeats, one record a cycle, the next on the next
@@ -37,7 +37,9 @@ export const LOOP_HOLD = 700_000;
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number] };
 export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
   /** #8301: where the world says the hand touches (its record's contact, a point of the target's kind), world mm `[x, z, y]`. */
-  touch?: [number, number, number] };
+  touch?: [number, number, number];
+  /** #8364: the body's hand slot a take's or a put's reach is on (its hand is named from the body's hands). */
+  slot?: number };
 
 export const isConsume = (name: string): boolean => name.slice(name.indexOf(':') + 1).split('@')[0] === 'consume';
 
@@ -126,6 +128,24 @@ export function gestureFrom(move: { name: string; start: number; ends: readonly 
     ? { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', ends: [...move.ends], ...(move.contact ? { contact: move.contact } : {}) } : undefined;
   const hand = hands.length === 1 ? hands[0] === 'souls:hand-left' ? 'left' : 'right' : undefined;
   return { ...(press ? { press } : {}), ...(point ? { point } : {}), ...(hand ? { hand } : {}), start: move.start, end, activity: hold ? null : activity, ...(move.target ? { target: move.target } : {}), ...(toward ? { toward: [...toward] as [number, number] | [number, number, number] } : {}), ...(hold ? { hold } : {}), ...(move.run ? { run: move.run } : {}) };
+}
+
+/** #8364: a take or a put has no move of its own: the world hands the thing into the hand, or out of it, in one tick. The
+ *  page draws a reach around that tick, the hand at the thing's grip where it rests (the world's place, never a guess):
+ *  out to it over REACH_IN, kept there for REACH_HOLD, back over REACH_OUT. These three are a listed stand-in: the world gives the moment, not how long an arm takes. */
+export const REACH_IN = 400_000, REACH_HOLD = 300_000, REACH_OUT = 500_000;
+/** The page's old activity for a take's or a put's reach (activity-poses.ts `reach`). */
+export const REACH = 'reach';
+/** The reach of a take or a put at world time `at` (µs), the hand's palm to `touch` (world mm `[x, z, y]`, the takes'
+ *  units) on the body's hand slot `slot` (its hand is named from the body's hands, takes.ts). */
+export function reachAt(at: number, touch: [number, number, number], slot: number | null): Gesture {
+  return { start: at - REACH_IN, end: at + REACH_HOLD + REACH_OUT, activity: REACH, touch, ...(slot !== null ? { slot } : {}) };
+}
+/** Adds a gesture in the order of its start (a reach starts before the moment the part with it was read). */
+export function addGesture(gestures: Gesture[], g: Gesture): void {
+  let i = gestures.length;
+  while (i > 0 && gestures[i - 1].start > g.start) i--;
+  gestures.splice(i, 0, g);
 }
 
 /** The end of the phase before a move's last, when it has one after its contact (its ends are [contact, …, second, end]). */

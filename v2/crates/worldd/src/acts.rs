@@ -5088,6 +5088,20 @@ impl Acts {
                             tree, &entry, form, &all, body, body_at, *node, more,
                         )
                     })
+                    .and_then(|()| {
+                        // #8375: a put or a take at a place of the thing's slot that no point a body works from there
+                        // brings within an arm of its shoulder is refused `place-out-of-reach`, before any walk.
+                        let build = bodies
+                            .as_deref()
+                            .and_then(|b| b.runner.controller.build(body))
+                            .unwrap_or(sim::slots::STANDARD_BUILD);
+                        match skills::form_runner::bind_effects_args(&entry, form, &all) {
+                            Ok(effects) => sim::slots::hand_places::check_hand_places(
+                                tree, *node, &entry, &effects, build,
+                            ),
+                            Err(_) => Ok(()),
+                        }
+                    })
                 {
                     first.get_or_insert(e);
                     continue;
@@ -5164,6 +5178,9 @@ impl Acts {
                 }
                 sim::forms::Forms::to_role_place(w, body, *node, &entry, form, &mut steps);
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
+                // #8375: a put or take walks to the stand point that reaches its place, the one the check above found.
+                let build = w.controller.build(body).unwrap_or(sim::slots::STANDARD_BUILD);
+                sim::slots::hand_places::aim_walk(w.tree, *node, &entry, &effects, build, &mut steps)?;
                 if let Some(sets) = hatched {
                     effects.retain(|e| {
                         !matches!(e, skills::form_runner::Effect::Set { field, .. }

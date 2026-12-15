@@ -38,7 +38,8 @@
 # What it needs: `caddy` and `node` on PATH (CADDY names another caddy). Its programs (release) and replica's WASM
 # package are this engine version's shared build (`engine-build.mjs`: built once per v2/ version on this machine, and
 # only when that version is new); in CI, what is missing it builds, as `tools/ci.sh` does (`cargo build`, into
-# target/debug, and target/wasm-load/pkg). The page is built (`vite build`) each start, so the page is this checkout's.
+# target/debug, and target/wasm-load/pkg). The page is this checkout's: built (`vite build`) at a start when what it is
+# built from changed since its last build, else reused (`page-reuse.mjs`, #8388).
 # Prebuilt instead: V2_BIN names the folder holding worldd, gatewayd, directoryd, testworld and assets-check (the
 # gateway's uploads checker); V2_REPLICA_PKG the WASM package; V2_WEB a built page (its `dist`).
 # Local only: loopback ports, its own folder, never a production world or its data.
@@ -111,7 +112,13 @@ fi
 WEB=${V2_WEB:-$V2/web/dist}
 if [ -z "${V2_WEB:-}" ]; then
   [ -d "$V2/web/node_modules" ] || npm ci --prefix "$V2/web" --no-audit --no-fund
-  (cd "$V2/web" && V2_REPLICA_PKG=$PKG npx vite build --logLevel warn)
+  # #8388: built again only when what it is built from changed since the last build (page-reuse.mjs)
+  if V2_REPLICA_PKG=$PKG node "$V2/tools/dev/page-reuse.mjs" fresh "$WEB" "$PKG"; then
+    echo "run.sh: the page is unchanged since its last build: reused" >&2
+  else
+    (cd "$V2/web" && V2_REPLICA_PKG=$PKG V2_PAGE_INPUTS="$V2/web/node_modules/.page-build/inputs.json" npx vite build --logLevel warn) &&
+      V2_REPLICA_PKG=$PKG node "$V2/tools/dev/page-reuse.mjs" record "$WEB" "$PKG" || die "the page did not build"
+  fi
 fi
 [ -f "$WEB/index.html" ] || die "no built page in $WEB"
 
@@ -131,6 +138,19 @@ start() {
   shift
   "$@" > "logs/$name.log" 2>&1 &
   PIDS+=($!) NAMES+=("$name")
+}
+# until_up <name> <test command...>: waits for a program's own ready signal for as long as it runs (#8388: a world
+# still loading on a busy machine is not a failed one); one that ended is reported with its last lines, and every
+# 30 s it says it is still waiting, with the program's last line.
+until_up() {
+  local name=$1 pid=${PIDS[${#PIDS[@]} - 1]} n=0
+  shift
+  until "$@" > /dev/null 2>&1; do
+    kill -0 "$pid" 2> /dev/null || die "$name ended before it was ready: $(tail -n 3 "logs/$name.log")"
+    n=$((n + 1))
+    [ $((n % 300)) -eq 0 ] && echo "run.sh: still waiting for $name ($((n / 10)) s): $(tail -n 1 "logs/$name.log")" >&2
+    sleep 0.1
+  done
 }
 # until_ready <name> <test command...>: waits up to 60 s; a program that ended is reported with its last lines.
 until_ready() {
@@ -187,7 +207,8 @@ until_ready directoryd grep -q '^listening' logs/directoryd.log
 rm -f w.sock
 start worldd "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock"
 WORLDD=$((${#PIDS[@]} - 1))
-until_ready worldd test -S w.sock -a -f world/views/world.json
+# its ready signal: the "listening <socket>" line it prints once it serves (views/world.json is written before it)
+until_up worldd grep -q '^listening ' logs/worldd.log
 start gatewayd "$BIN/gatewayd" --listen "$GATEWAY" --world "$DIR/w.sock" --tokens world/tokens --build "1220$(printf '%064d' 0)" \
   --entries world/entries --view-key view.key --creator "$CREATOR" --directory "$DIRECTORY" --mailbox "$DIRECTORY" --mailbox-key mailbox.key \
   --uploads world/uploads --inbox-dir world/inbox
@@ -226,11 +247,13 @@ restart_world() {
   wait "${PIDS[$WORLDD]}" 2> /dev/null || true
   echo "run.sh: worldd stopped for a restart at $(date -u +%FT%TZ)" >> logs/worldd.log
   rm -f w.sock
+  # #8388: ready at its next "listening" line, for as long as it runs
+  local before
+  before=$(grep -c '^listening ' logs/worldd.log || true)
   "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" >> logs/worldd.log 2>&1 &
   PIDS[$WORLDD]=$!
-  for _ in $(seq 600); do
-    test -S w.sock && echo "restarted worldd" && return 0
-    kill -0 "${PIDS[$WORLDD]}" 2> /dev/null || break
+  while kill -0 "${PIDS[$WORLDD]}" 2> /dev/null; do
+    [ "$(grep -c '^listening ' logs/worldd.log || true)" -gt "$before" ] && echo "restarted worldd" && return 0
     sleep 0.1
   done
   echo "restart-failed worldd: $(tail -n 3 logs/worldd.log | tr '\n' ' ')"

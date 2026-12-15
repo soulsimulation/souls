@@ -265,7 +265,7 @@ fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Sea
             if !pointed {
                 continue;
             }
-            let Some(l) = loads.get(plain(n.kind().as_str())) else {
+            let Some(l) = loads.for_kind(n.kind().as_str()) else {
                 continue;
             };
             // A part placed live keeps its kind's bounds box as its boxes (#6022): still a seated part here, so a
@@ -809,7 +809,33 @@ pub struct Stated {
     unread: BTreeMap<String, Refusal>,
 }
 
+trait ByRevision<T> {
+    fn for_kind(&self, full: &str) -> Option<&T>;
+}
+impl<T> ByRevision<T> for BTreeMap<String, T> {
+    fn for_kind(&self, full: &str) -> Option<&T> {
+        self.get(full).or_else(|| self.get(plain(full)))
+    }
+}
+
 impl Stated {
+    /// Two ordinary grips may suffice for a lift, even without a stated crew.
+    /// Those entries can change shape between revisions. Never pool their loads.
+    pub fn for_tree(entries: &Json, tree: &Tree) -> Self {
+        let mut out = Self::read(entries);
+        for (_, full, bytes) in replica::kinds::defined::nodes(tree) {
+            if entries.get(plain(&full)).is_none()
+                && let Some(d) = replica::kinds::defined::stored(&full, &bytes)
+                && let Ok(load) = Load::of(&d.entry)
+                && let Ok(g) = grips::grips_of(&d.entry)
+            {
+                out.loads.insert(full.clone(), load);
+                out.grips.insert(full, g);
+            }
+        }
+        out
+    }
+
     /// What `entries` (the world's kinds, an object of entries) state, and why each that does not read does not.
     pub fn read(entries: &Json) -> Stated {
         let mut stated = Stated::default();
@@ -862,6 +888,9 @@ impl Stated {
         &self.unread
     }
 }
+
+mod physical;
+pub use physical::Physical;
 
 /// The holds kept on `activity`'s node (#5067, [`grips::F_GRIPS`]), if it keeps any.
 pub fn holds_on(tree: &Tree, activity: Id) -> Option<Holds> {
@@ -1170,6 +1199,149 @@ fn walk_track(c: &Controller, ground: Id, w: &crate::assembly::Walk) -> R<sim::c
     })
 }
 
+/// A track can be interrupted on any tick. Its root stays at the same
+/// height, so require the entire chord on the current class surface.
+fn level_pass(
+    c: &Controller,
+    town: &sim::walk::town::Town,
+    ground: Id,
+    w: &crate::assembly::Walk,
+) -> bool {
+    let Some(body) = c.body(w.body) else {
+        return false;
+    };
+    let Some(build) = c.build(w.body) else {
+        return false;
+    };
+    let Some(on) = town.surfaces_for(build.size).and_then(|m| m.get(&ground)) else {
+        return false;
+    };
+    let pose = body.pose;
+    let Ok(here) = on.place_built(w.body, pose.frame, pose.position, pose.orientation, build)
+    else {
+        return false;
+    };
+    here.pose == pose
+        && root_at(c, w.body, w.to).is_ok_and(|to| on.check_level_chord(&here, to).is_ok())
+}
+
+/// Both legs of a wider return are guarded before the controller steps.
+/// Remember even a walk that cannot start on the current ground. Replace
+/// an outgoing track immediately so it cannot continue during the pause.
+pub(crate) fn start_wide_return(
+    asm: &mut crate::assembly::Assembly,
+    c: &mut Controller,
+    town: &sim::walk::town::Town,
+    activity: Id,
+    ground: Id,
+    w: crate::assembly::Walk,
+    now: Micros,
+) -> bool {
+    if !asm.wide_return(activity, &w) {
+        return false;
+    }
+    if (!c.carried(w.body) && !level_pass(c, town, ground, &w))
+        || walk_track(c, ground, &w)
+            .and_then(|t| c.carry_on(w.body, t))
+            .is_err()
+    {
+        asm.pause_return(activity, now, vec![w]);
+    }
+    true
+}
+
+/// The rise, slide and release are separate ticks. A body may have entered
+/// either carrier's way since admission. Check the remaining straight paths
+/// from the controller, including the tick each track is installed.
+pub(crate) fn guard_wide_passes(
+    asm: &mut crate::assembly::Assembly,
+    c: &mut Controller,
+    town: &sim::walk::town::Town,
+    back: bool,
+    now: Micros,
+) {
+    for (activity, ground, pair) in asm.wide_passes(back) {
+        let mut blocked = None;
+        for w in &pair {
+            // Retirement removes the body and its grip. Do not keep the
+            // remaining worker on a paused return waiting for it to reappear.
+            if back && c.body(w.body).is_none() {
+                continue;
+            }
+            let size = body_class(c, w.body);
+            let clear = level_pass(c, town, ground, w)
+                && c.body(w.body)
+                    .filter(|m| sim::index::place_of(m).0 == ground)
+                    .and_then(feet)
+                    .is_some_and(|from| {
+                        c.bodies().all(|other| {
+                            pair.iter().any(|p| p.body == other.id)
+                                || sim::index::place_of(other).0 != ground
+                                || crate::assembly::pass_clear(
+                                    from,
+                                    w.to,
+                                    other.pose.position,
+                                    size.apart_mm(body_class(c, other.id)),
+                                )
+                        })
+                    });
+            if clear {
+                continue;
+            }
+            blocked = Some(w.body);
+        }
+        if blocked.is_none() && back {
+            let mut pending = asm.resume_return(activity);
+            pending.retain(|w| c.body(w.body).is_some());
+            if pending.is_empty() {
+                continue;
+            }
+            // A replacement order owns its track. Wait until there is room
+            // for the pair. Never resume one worker without the other.
+            if pending
+                .iter()
+                .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
+            {
+                for w in pending {
+                    if let Ok(track) = walk_track(c, ground, &w) {
+                        let _ = c.carry(w.body, track);
+                    }
+                }
+            } else {
+                asm.pause_return(activity, now, pending);
+            }
+            continue;
+        }
+        let Some(body) = blocked else { continue };
+        let mut stopped = Vec::new();
+        for w in pair {
+            let size = body_class(c, w.body);
+            if let Ok(track) = walk_track(c, ground, &w)
+                && let Some(on) = town.surfaces_for(size).and_then(|m| m.get(&ground))
+            {
+                match c.cancel_owned_track(w.body, &track, on) {
+                    Ok(true) => stopped.push(w),
+                    Ok(false) => (),
+                    Err(r) => {
+                        eprintln!("worldd: could not stop {} on its ground: {r}", show(w.body))
+                    }
+                }
+            }
+        }
+        if back {
+            asm.pause_return(activity, now, stopped);
+        } else {
+            asm.refuse_set_in(
+                activity,
+                refusal(
+                    "part.way-blocked",
+                    format!("{} needs room to pass", show(body)),
+                ),
+            );
+        }
+    }
+}
+
 /// Whether a body of `radius` (mm) walks straight from `a` to `b` through none of `fx`'s boxes: a square of its radius
 /// about its feet at every [`WALK_STEP`], both ends included (a carrier beside a fed part).
 fn walks_beside(fx: &sim::activity::carry::Fixed, a: Vec3, b: Vec3, radius: i64) -> bool {
@@ -1263,7 +1435,7 @@ fn bay_fixed(
         if n.id() == but {
             continue;
         }
-        let Some(l) = loads.get(plain(n.kind().as_str())) else {
+        let Some(l) = loads.for_kind(n.kind().as_str()) else {
             continue;
         };
         let x = sim::ground::scene::xform_to(tree, c, gh).ok()?;
@@ -1569,13 +1741,17 @@ impl Engine {
     /// The engine carrying the loads `stated` read from `entries` (0.135 C2). The entries are kept, so a touch
     /// reaches a seated body at its seat (0.135 E21, [`feet_of`]).
     pub fn with_stated(mut self, entries: &Arc<Json>, stated: Stated) -> Engine {
+        self.update_loads(entries, stated);
+        self
+    }
+
+    fn update_loads(&mut self, entries: &Arc<Json>, stated: Stated) {
         self.entries = Arc::clone(entries);
         self.held_boxes = crate::assembly::held_box_kinds(entries);
         self.loads = stated.loads;
         self.grips = stated.grips;
         self.raise_specs = stated.raises;
         self.unread = stated.unread;
-        self
     }
 
     /// #7136: `entry.unread` for a kind whose entry states a load, its grips or a raise that does not read
@@ -2028,21 +2204,50 @@ impl Engine {
     /// The joined-part rule of the world's `entries` (B18) also guards the activities' own writes: a holder leaving a
     /// part that would then hang is refused `support.none`, as it is after a restart.
     pub fn with_structure(mut self, entries: &Arc<Json>) -> Engine {
-        let structure = sim::structure::Structure::from_entries;
-        let mut asm = crate::assembly::Assembly::new(
-            self.header.clone(),
-            self.rules.clone(),
-            structure(entries),
-        );
+        self.update_structure(entries, sim::structure::Structure::from_entries(entries));
+        self
+    }
+
+    pub(crate) fn physical(&mut self, tree: &Tree, catalog: &Physical, previous: &[String]) {
+        let kinds = replica::kinds::defined::kinds_in(tree);
+        for rules in [&mut self.rules, &mut self.activities.rules] {
+            for name in previous.iter().filter(|n| !kinds.contains_key(*n)) {
+                rules.kinds.remove(name);
+            }
+            for (name, kind) in &kinds {
+                if catalog.entries.get(plain(name)).is_some() {
+                    rules
+                        .kinds
+                        .entry(name.clone())
+                        .or_insert_with(|| kind.clone());
+                }
+            }
+        }
+        self.update_loads(&catalog.entries, Stated::for_tree(&catalog.entries, tree));
+        self.update_structure(&catalog.entries, (*catalog.structure).clone());
+    }
+
+    fn update_structure(&mut self, entries: &Arc<Json>, structure: sim::structure::Structure) {
+        self.activities.structure = structure.clone();
+        // Withdrawing the last plan must not discard an existing loose take or
+        // an outstanding lay. The refreshed structure no longer admits that plan.
+        if self.asm.is_none() && !structure.has_parts() {
+            return;
+        }
+        if let Some(asm) = self.asm.as_mut() {
+            asm.refresh(&self.rules, structure);
+        } else {
+            self.asm = Some(crate::assembly::Assembly::new(
+                self.header.clone(),
+                self.rules.clone(),
+                structure,
+            ));
+        }
+        let asm = self.asm.as_mut().unwrap();
         asm.held_boxes = crate::assembly::held_box_kinds(entries);
         asm.symmetric = crate::assembly::symmetric_kinds(entries);
         asm.slot_turns = crate::assembly::slot_turns(entries);
-        if asm.any() {
-            self.activities.structure = structure(entries);
-            self.asm = Some(asm);
-            self.joining = Some(Arc::clone(entries));
-        }
-        self
+        self.joining = Some(Arc::clone(entries));
     }
 
     /// The activity kinds the engine writes: the start's and those defined since.
@@ -3022,6 +3227,7 @@ impl Engine {
                     // when one is tried: how another body is, and the fixed geometry with every part seated on it.
                     let seated = std::cell::OnceCell::new();
                     let around = crate::assembly::Around {
+                        level: &|w| level_pass(bodies, town, ground, w),
                         body: &|b| {
                             let lies = bodies.input(b)?.stance == sim::controller::Stance::Lie;
                             Some((lies, bodies.build(b)?))
@@ -3154,7 +3360,7 @@ impl Engine {
                     if let Some(load) = tree
                         .handle(part)
                         .and_then(|h| tree.node(h))
-                        .and_then(|n| self.loads.get(plain(n.kind().as_str())).copied())
+                        .and_then(|n| self.loads.for_kind(n.kind().as_str()).copied())
                     {
                         let n = members.len();
                         if (n as u64) < load.crew {
@@ -3272,6 +3478,7 @@ impl Engine {
                                             let loads = &self.loads;
                                             let bodies = &*c;
                                             let around = crate::assembly::Around {
+                                                level: &|w| level_pass(bodies, town, ground, w),
                                                 body: &|b| {
                                                     let lies = bodies.input(b)?.stance
                                                         == sim::controller::Stance::Lie;
@@ -4205,7 +4412,7 @@ impl Engine {
                 .handle(load)
                 .and_then(|h| tree.node(h))
                 .ok_or_else(|| refusal("carry-grips", show(load)))?;
-            let kind = plain(n.kind().as_str());
+            let kind = n.kind().as_str();
             let at = n
                 .place()
                 .ok_or_else(|| refusal("carry-grips", show(load)))?;
@@ -4213,7 +4420,7 @@ impl Engine {
                 Some([f, b, ..]) => (f.body, b.body),
                 _ => return Err(refusal("carry-grips", show(activity))),
             };
-            let holds = match (self.grips.get(kind), self.loads.get(kind)) {
+            let holds = match (self.grips.for_kind(kind), self.loads.for_kind(kind)) {
                 (Some(g), Some(l)) => {
                     grips::assign(g, l, (at.position, at.orientation), front, back, sides)?
                 }
@@ -4298,7 +4505,7 @@ impl Engine {
         let grips = tree
             .handle(h.load)
             .and_then(|n| tree.node(n))
-            .and_then(|n| self.grips.get(plain(n.kind().as_str())));
+            .and_then(|n| self.grips.for_kind(n.kind().as_str()));
         h.holds
             .iter()
             .filter_map(|hold| {
@@ -4569,7 +4776,7 @@ impl Engine {
             if let Some((l, at, held)) = tr.handle(load).and_then(|h| tr.node(h)).and_then(|n| {
                 let p = n.place()?;
                 Some((
-                    self.loads.get(plain(n.kind().as_str()))?,
+                    self.loads.for_kind(n.kind().as_str())?,
                     p.position,
                     p.orientation,
                 ))
@@ -5124,6 +5331,14 @@ impl Engine {
             for (activity, ground, w, back) in
                 self.asm.as_mut().map(|s| s.asides(now)).unwrap_or_default()
             {
+                if back
+                    && self
+                        .asm
+                        .as_mut()
+                        .is_some_and(|s| start_wide_return(s, c, town, activity, ground, w, now))
+                {
+                    continue;
+                }
                 let at = c
                     .body(w.body)
                     .filter(|m| m.pose.frame.slot.is_none() && sim::index::place_of(m).0 == ground)
@@ -5134,7 +5349,7 @@ impl Engine {
                         format!(
                             "{} could not step {} mm off its part's line: no ground there now",
                             show(w.body),
-                            crate::assembly::STEP_ASIDE / 1000
+                            apart(w.from, w.to) / 1000
                         ),
                     );
                     eprintln!("worldd: {}", why.detail);
@@ -5152,6 +5367,9 @@ impl Engine {
                     );
                 }
             }
+            if let Some(asm) = self.asm.as_mut() {
+                guard_wide_passes(asm, c, town, false, now);
+            }
             let tracks: Vec<_> = self
                 .asm
                 .as_ref()
@@ -5164,6 +5382,7 @@ impl Engine {
                                 t.node,
                                 t.holding.to_vec(),
                                 t.let_go,
+                                t.until,
                                 t.back,
                                 t.by,
                             )
@@ -5171,7 +5390,7 @@ impl Engine {
                         .collect()
                 })
                 .unwrap_or_default();
-            for (activity, node, holding, let_go, back, by) in tracks {
+            for (activity, node, holding, let_go, until, back, by) in tracks {
                 // FOR-FABLE 6: a fed part's holds are said without a carrier who has let go, and with it again when
                 // the part is back within its reach.
                 // Review of #5386: one who let go is said again only where it reaches its hold from where it stands
@@ -5192,9 +5411,16 @@ impl Engine {
                     };
                     let holds = fed_said(full, &said, &let_go, &members, &reaches);
                     let bodies = |h: &[grips::Hold]| h.iter().map(|x| x.body).collect::<Vec<_>>();
-                    if bodies(&holds) != bodies(&said.holds) {
-                        said.holds = holds;
-                        said.since = now;
+                    let changed = bodies(&holds) != bodies(&said.holds);
+                    let delayed = back && said.phase == grips::RETURN && said.until != Some(until);
+                    if changed || delayed {
+                        if changed {
+                            said.holds = holds;
+                            said.since = now;
+                        }
+                        if delayed {
+                            said.until = Some(until);
+                        }
                         self.activities.next = tr.next();
                         let word = (now, Actor::Soul(by.1), Cause::Intent(by.0));
                         if let Err(r) = self.activities.carry_grips(tr, activity, &said, word) {
@@ -5246,13 +5472,6 @@ impl Engine {
                 .body(w.body)
                 .filter(|m| m.pose.frame.slot.is_none() && sim::index::place_of(m).0 == ground)
                 .and_then(feet);
-            if !here.is_some_and(|at| way_is_ground(c, town, ground, w.body, at, w.to)) {
-                eprintln!(
-                    "worldd: {} stays where it stands: no ground straight back beside its part",
-                    show(w.body)
-                );
-                continue;
-            }
             // One still walking on (a set-in stopped mid-track) turns back from where it is. Beside a fed part it goes
             // back at the part's pace, from where it is, over what is left of the slide (review of #5386).
             let mut w = w;
@@ -5262,12 +5481,29 @@ impl Engine {
             ) {
                 w.speed = crate::assembly::pace(at, w.to, span);
             }
+            if self
+                .asm
+                .as_mut()
+                .is_some_and(|s| start_wide_return(s, c, town, activity, ground, w, now))
+            {
+                continue;
+            }
+            if !here.is_some_and(|at| way_is_ground(c, town, ground, w.body, at, w.to)) {
+                eprintln!(
+                    "worldd: {} stays where it stands: no ground straight back beside its part",
+                    show(w.body)
+                );
+                continue;
+            }
             if let Err(r) = walk_track(c, ground, &w).and_then(|track| c.carry_on(w.body, track)) {
                 eprintln!(
                     "worldd: {} did not walk back beside its part: {r}",
                     show(w.body)
                 );
             }
+        }
+        if let Some(asm) = self.asm.as_mut() {
+            guard_wide_passes(asm, c, town, true, now);
         }
         // #5067, E209: the holders of a part just held standing walk to their stances beside its ends, in its plane, and
         // face it once there.
@@ -6225,7 +6461,7 @@ impl Engine {
             .ok_or_else(|| refusal("lift-needs-a-thing", show(board)))?;
         // 0.135 C4: only a load, a kind whose entry states its grips and crew, is carried (#7136: and reads).
         self.readable(plain(node.kind().as_str()))?;
-        let mut load = *self.loads.get(plain(node.kind().as_str())).ok_or_else(|| {
+        let mut load = *self.loads.for_kind(node.kind().as_str()).ok_or_else(|| {
             refusal(
                 "lift-not-a-load",
                 format!("{} ({})", show(board), plain(node.kind().as_str())),
@@ -6267,7 +6503,7 @@ impl Engine {
         // E202: a refusal names the grip by its point name and where to stand for it.
         let names = self
             .grips
-            .get(plain(node.kind().as_str()))
+            .for_kind(node.kind().as_str())
             .map_or(&[][..], |g| &g[..]);
         load.check_lift(crew, xz(f), xz(k), xz(middle), axis, names)?;
         let on_plan: Vec<(Id, [i64; 2])> = sides.iter().map(|(b, at)| (*b, xz(*at))).collect();
@@ -6275,7 +6511,7 @@ impl Engine {
         let mut facing = None;
         // #5067: and each carrier within reach of the hold it will be said to have, the load lifted between
         // its front and its back: the lift admits no carrier a seating would then find out of reach.
-        if let Some(grips) = self.grips.get(plain(node.kind().as_str())) {
+        if let Some(grips) = self.grips.for_kind(node.kind().as_str()) {
             let stood = |body: Id, feet: Vec3| crate::assembly::Stood {
                 body,
                 feet,
@@ -6312,7 +6548,7 @@ impl Engine {
             .as_str()
             .to_owned();
         let part = self.asm.as_ref().is_some_and(|s| s.is_part(&kind));
-        (part || self.loads.contains_key(plain(&kind))).then_some(p)
+        (part || self.loads.for_kind(&kind).is_some()).then_some(p)
     }
 
     /// Whether activity `a` on `tree` is a crew: its kind has the slot a load rides in, for a thing (0.135 C4).
@@ -6659,7 +6895,7 @@ impl Engine {
         let entry = tree
             .handle(part)
             .and_then(|h| tree.node(h))
-            .and_then(|n| self.loads.get(plain(n.kind().as_str())).copied())
+            .and_then(|n| self.loads.for_kind(n.kind().as_str()).copied())
             .unwrap_or_else(Load::board);
         let st = tree
             .handle(part)
@@ -6720,7 +6956,7 @@ impl Engine {
         let pn = node(part).ok_or_else(|| refusal("part-missing", show(part)))?;
         let load = self
             .loads
-            .get(plain(pn.kind().as_str()))
+            .for_kind(pn.kind().as_str())
             .copied()
             .unwrap_or_else(Load::board);
         let (ground, at) = stands(c, holder)?;
@@ -6748,7 +6984,7 @@ impl Engine {
             };
             let l = self
                 .loads
-                .get(plain(n.kind().as_str()))
+                .for_kind(n.kind().as_str())
                 .copied()
                 .unwrap_or_else(Load::board);
             let m = o
@@ -6939,7 +7175,7 @@ impl Engine {
         let h = tree.handle(id)?;
         let l = self
             .loads
-            .get(plain(tree.node(h)?.kind().as_str()))
+            .for_kind(tree.node(h)?.kind().as_str())
             .copied()
             .unwrap_or_else(Load::board);
         let x = sim::ground::scene::xform_to(tree, h, gh).ok()?;
@@ -6977,7 +7213,7 @@ impl Engine {
         };
         let hw = tree
             .node(ph)
-            .and_then(|n| self.loads.get(plain(n.kind().as_str())))
+            .and_then(|n| self.loads.for_kind(n.kind().as_str()))
             .map_or(0, |l| l.half_width)
             + 10_000;
         let mine = |q: &sim::activity::carry::Quad| {
@@ -7010,7 +7246,7 @@ impl Engine {
             };
             let r = self
                 .loads
-                .get(plain(n.kind().as_str()))
+                .for_kind(n.kind().as_str())
                 .map_or(1_000_000, |l| l.half_length);
             let sq = [
                 [o.pos.x - r, o.pos.z - r],
@@ -7277,7 +7513,7 @@ impl Engine {
     /// Half of `part` in its own frame, µm (its entry's bounds): where its ends and faces are.
     fn half_width(&self, tree: &Tree, part: Id) -> Option<Vec3> {
         let n = tree.handle(part).and_then(|h| tree.node(h))?;
-        Some(self.loads.get(plain(n.kind().as_str()))?.half)
+        Some(self.loads.for_kind(n.kind().as_str())?.half)
     }
 
     /// The load `part` is as its kind's entry states it, turned as it is held in its crew's slot (0.135 C4's
@@ -7286,7 +7522,7 @@ impl Engine {
         let n = tree.handle(part).and_then(|h| tree.node(h))?;
         let l = admitted
             .as_ref()
-            .or_else(|| self.loads.get(plain(n.kind().as_str())))?;
+            .or_else(|| self.loads.for_kind(n.kind().as_str()))?;
         let (at, turn) = n.place().map(|p| (p.position, p.orientation))?;
         Some(l.held_at(at, turn).unwrap_or(Load { turn, ..*l }))
     }
@@ -8645,7 +8881,7 @@ impl Engine {
             .iter()
             .filter_map(|&c| {
                 let n = live.node(c)?;
-                let load = self.loads.get(plain(n.kind().as_str()))?;
+                let load = self.loads.for_kind(n.kind().as_str())?;
                 let p = n.place()?;
                 let m = p.orientation.rotate(load.middle).ok()?;
                 let d = [

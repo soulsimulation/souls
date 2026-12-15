@@ -66,6 +66,10 @@ pub struct Index {
     terrain: Option<Arc<Terrain>>,
     /// Half the widest doorway, µm.
     widest: i64,
+    /// The children that hold waters, in the ground's order, each with how many (#8366): a water's wet pieces carry
+    /// its index in the whole scene's waters, so a change may cut only its own squares when every other water keeps
+    /// its index.
+    waters: Arc<Vec<(Id, usize)>>,
 }
 
 /// A square cut again: where it is, its dry pieces, its doorways' meets, per piece and triangle whether it lies on
@@ -75,6 +79,7 @@ pub type Square = ((i32, i32), Vec<Piece>, Vec<Meet>, Vec<Vec<bool>>, Wet);
 /// The squares a change cuts again: each with its dry pieces, the doorways' meets on them, per piece and triangle
 /// whether it lies on the terrain, and its wet pieces; and the index as the change leaves it.
 pub struct Recut {
+    pub(crate) headroom: super::Headroom,
     pub squares: Vec<Square>,
     pub index: Index,
     /// Whether the open ground's own doorways (its gates, placed by the buildings whose rooms they lead into) changed:
@@ -83,6 +88,8 @@ pub struct Recut {
     /// The children near the change whose own part of the scene reads otherwise for it (a deck whose tread came or
     /// went with what stands before it, #5906): their floors are read again too (#8213).
     pub near: Vec<Id>,
+    /// Where the open ground's terrain changed (#8366): a box round each tile's changed samples. Empty when it did not.
+    pub terrain_at: Vec<[i64; 4]>,
 }
 
 impl Index {
@@ -187,6 +194,18 @@ fn bounds(s: &Scene) -> Option<[i64; 4]> {
     bb
 }
 
+/// The ground's children (the ground at `gh` in `tree`) whose parts of the scene in `parts` hold waters, in the
+/// ground's order, each with how many: the order the whole scene lists its waters in.
+fn water_order(tree: &Tree, gh: Handle, parts: &BTreeMap<Id, Part>) -> Vec<(Id, usize)> {
+    tree.children(gh)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|&c| tree.node(c).map(|n| n.id()))
+        .filter_map(|id| Some((id, parts.get(&id)?.scene.waters.len())))
+        .filter(|(_, n)| *n > 0)
+        .collect()
+}
+
 /// How far past the open ground's extent a thing may stand on a ground with no terrain, µm (#3958): 100 m.
 pub const REACH: i64 = 100_000_000;
 
@@ -210,6 +229,7 @@ pub fn off_ground(
         gates: Arc::default(),
         terrain: None,
         widest: 0,
+        waters: Arc::default(),
     };
     // A terrain edit may grow the ground (`expand`, `land extend`): things may reach as far as it reaches after.
     let terrain = match (
@@ -302,6 +322,7 @@ impl Index {
             );
         }
         let gates = Scene::ground_doorways(tree, gh)?;
+        let waters = Arc::new(water_order(tree, gh, &parts));
         let widest = parts
             .values()
             .flat_map(|p| &p.scene.doorways)
@@ -315,6 +336,7 @@ impl Index {
             gates: Arc::new(gates),
             terrain,
             widest,
+            waters,
         })
     }
 
@@ -336,6 +358,11 @@ impl Index {
         self.ground
     }
 
+    /// The terrain its parts were read on, shared (no tops).
+    pub fn terrain(&self) -> Option<Arc<Terrain>> {
+        self.terrain.clone()
+    }
+
     /// The children of the ground holding the nodes `ids` in `tree`.
     pub fn children(&self, tree: &Tree, ids: &[Id]) -> BTreeSet<Id> {
         ids.iter().filter_map(|&n| self.child_of(tree, n)).collect()
@@ -343,13 +370,15 @@ impl Index {
 
     /// The squares the nodes `changed` change, cut again from the tree `after` (`before`: the children of the ground
     /// that held them in the tree they were changed on, [`Index::children`]), for a body of `radius` mm; `cut`: the squares cut so far, with their meets. `None` when the whole open
-    /// ground must be built again, with why (see the module's notes).
+    /// ground must be built again, with why (see the module's notes). `terrain`: the change sets the ground's tiles
+    /// too ([`crate::ground::terrain_only`]), cut again where they differ (#8366).
     pub fn recut(
         &self,
         before: &BTreeSet<Id>,
         after: &Tree,
         changed: &[Id],
         radius: i64,
+        terrain: bool,
         cut: &dyn Fn((i32, i32)) -> Option<Vec<Meet>>,
     ) -> Result<Recut, &'static str> {
         let gh = after.handle(self.ground).ok_or("no ground")?;
@@ -364,11 +393,25 @@ impl Index {
         // Each changed child's bounds, before and after, and each changed gate's: each is cut again about itself
         // (#5216), never all that lies between two changes far apart.
         let mut changed_bbs: Vec<[i64; 4]> = Vec::new();
+        // #8366: new tiles are cut again where their samples differ, the rest of the terrain shared as it was. A tile
+        // that came or went, or another tile size, moves the squares' extent: the whole ground is built.
+        let (now, terrain_at) = match (terrain, &self.terrain) {
+            (false, t) => (t.clone(), Vec::new()),
+            (true, Some(old)) => {
+                let new = Terrain::of(after, self.ground)
+                    .map_err(|_| "the terrain")?
+                    .ok_or("the terrain came or went")?;
+                let (t, at) = old.changed(&new).ok_or("terrain tiles that came or went")?;
+                (Some(Arc::new(t)), at)
+            }
+            (true, None) => return Err("the terrain came or went"),
+        };
+        changed_bbs.extend(terrain_at.iter().copied());
         for &k in &kids {
             let old = parts.remove(&k);
             let new = match after.handle(k) {
                 Some(h) if after.node(h).and_then(|n| n.parent()) == Some(self.ground) => {
-                    let scene = Scene::of_child(after, gh, h, self.terrain.as_deref())
+                    let scene = Scene::of_child(after, gh, h, now.as_deref())
                         .map_err(|_| "a child that cannot be read")?;
                     let bb = bounds(&scene);
                     Some(Part {
@@ -379,8 +422,10 @@ impl Index {
                 _ => None,
             };
             for p in old.iter().chain(&new) {
-                let s = &p.scene;
-                if !s.waters.is_empty() || !s.areas.is_empty() || !s.covers.is_empty() {
+                // A place's outline only widens the squares cut (`OpenGround::squares`), which the town's edge check
+                // reads ([`crate::walk::town`]'s `inner`); a water is cut with its squares when every other water
+                // keeps its index (below). Ground cover lifts the tops the whole ground is walked on (#5906).
+                if !p.scene.covers.is_empty() {
                     return Err("a water, a place's outline or ground cover");
                 }
                 changed_bbs.extend(p.bb);
@@ -392,6 +437,8 @@ impl Index {
         // A floor's treads keep clear of the things about it (#5906, `scene::near_of`): the children near a change,
         // within two treads' depth, are read again, and cut again with it where they read otherwise (one that holds
         // water, a place's outline or ground cover and reads otherwise is built whole, as a change to it is).
+        // So are the children over terrain that changed (#8366): what is ground cover, a tread or a box's top is read
+        // on the terrain under it.
         let reach = 2 * TREAD_DEPTH;
         let near: Vec<Id> = parts
             .iter()
@@ -405,7 +452,7 @@ impl Index {
         let mut reread = Vec::new();
         for k in near {
             let h = after.handle(k).ok_or("a child that cannot be read")?;
-            let scene = Scene::of_child(after, gh, h, self.terrain.as_deref())
+            let scene = Scene::of_child(after, gh, h, now.as_deref())
                 .map_err(|_| "a child that cannot be read")?;
             let old = &parts[&k];
             if format!("{scene:?}") == format!("{:?}", old.scene) {
@@ -450,19 +497,40 @@ impl Index {
             .map(|d| d.width / 2)
             .max()
             .unwrap_or(0);
+        // A water's wet pieces carry its index in the whole scene's waters (#5602), in the ground's order: a change
+        // is cut alone when every other water keeps its index, its own waters after all of theirs before and after
+        // (a pond placed, or taken away again, as the ground's last water). Else the whole ground is built.
+        let waters = water_order(after, gh, &parts);
+        let kept = |order: &[(Id, usize)]| {
+            let n = order
+                .iter()
+                .take_while(|(k, _)| !kids.contains(k) && !reread.contains(k))
+                .count();
+            order[n..]
+                .iter()
+                .all(|(k, _)| kids.contains(k) || reread.contains(k))
+                .then(|| order[..n].to_vec())
+        };
+        match (kept(&self.waters), kept(&waters)) {
+            (Some(a), Some(b)) if a == b => {}
+            _ => return Err("a water that numbers the others again"),
+        }
         let index = Index {
             ground: self.ground,
             parts: Arc::new(parts),
             gates,
-            terrain: self.terrain.clone(),
+            terrain: now,
             widest,
+            waters: Arc::new(waters),
         };
         if changed_bbs.is_empty() {
             return Ok(Recut {
                 squares: Vec::new(),
+                headroom: Default::default(),
                 index,
                 gates_moved,
                 near: reread,
+                terrain_at,
             });
         }
         // Each change, grown, and every doorway near it (a box beside one sets its depth), as the squares it meets
@@ -486,6 +554,7 @@ impl Index {
             groups.push(group);
         }
         let mut out = Vec::new();
+        let mut headroom = super::Headroom::default();
         for g in groups {
             let mut squares = Vec::new();
             let mut window: Option<[i64; 4]> = None;
@@ -534,6 +603,7 @@ impl Index {
             open.1 = terrain;
             for (i, j) in squares {
                 let p = open.cut_square(i, j);
+                headroom.update((i, j), open.headroom());
                 let on = open.on_terrain(&p.pieces);
                 // Its wet pieces too (#5602): what stands on a shore takes its ground from the water as from the dry.
                 let wet = open
@@ -548,9 +618,11 @@ impl Index {
         out.sort_by_key(|(s, ..)| (s.1, s.0));
         Ok(Recut {
             squares: out,
+            headroom,
             index,
             gates_moved,
             near: reread,
+            terrain_at,
         })
     }
 

@@ -274,6 +274,7 @@ step entry-v2 bash -c 'set -o pipefail
 step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
+step page-reuse node --test tools/dev/page-reuse.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
 step front-paths node --test tools/ops/proxy/front-paths.test.mjs
 # front-check.mjs's sign-in and domains points (#4972): soul.game is the sign-in home; the old domains redirect.
@@ -458,6 +459,9 @@ step showcase-plans bash -c 'npm install --no-save --no-package-lock --no-audit 
   mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
   ln -sfn ../../generators ../packages/node_modules/@souls/generators &&
   cargo build --release -p gatewayd -p worldd --locked --quiet && node --test tools/import-eden/showcase/plans.test.mjs'
+# A thing used together keeps its ground clear on Eden (#8374): nothing solid on a see-saw's or a chess table's
+# footprint or where its members stand. Eden exported here, on the packages the step above linked.
+step together-clear node --test tools/import-eden/export/together-clear.test.mjs
 }
 driver_served() {
 # The driver on a served world (X7, #4015): N2's test world seeded with ten Souls (`worldd seed`), run by `worldd serve`

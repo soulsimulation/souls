@@ -1,9 +1,11 @@
 //! #8131: lunch at a table on a served world (lockstep, 50 ms a tick). Eden's shared meal
 //! (`content/kinds/food/shared_meal.json`, read as written) on the open ground. A cook takes the pot and four diners
 //! (and, apart, two) sit down to eat at the table's own places (#8301), each its own, nearest first; nothing is served,
-//! so a pass is refused. The cook serves (its hand to the pot): within a second each diner's part, `dine`, runs; one
-//! diner passes the bread; the world's timer finishes the meal two minutes after the serve, every part ends with it and
-//! the bread is back.
+//! The cook serves (its hand to the pot): within a second each diner's part, `dine`, runs. The cook lays a roll out in a
+//! bread place of the table's own at the head of the west bench (one roll a serve: a second is refused), and it is
+//! passed hand to hand (#8301): a diner takes it into its hand and sets it down in
+//! the place beyond it, and its neighbour takes it from there, so it moves only in a hand. The world's timer finishes
+//! the meal two minutes after the serve, every part ends with it, and the bread stays where the last hand left it.
 //! `cargo test -p worldd --test acts shared_meal -- --nocapture`.
 use super::*;
 
@@ -58,6 +60,8 @@ fn table_places(meal: &Json, thing: Id, at: Vec3, ground: Id) -> Vec<sim::slots:
     slots
         .iter()
         .enumerate()
+        // A place a body takes; a bread place holds a thing and has no stand.
+        .filter(|(_, (_, d))| d.get("admits").and_then(Json::str) == Some("body"))
         .map(|(k, (_, d))| {
             let yaw = match d.get("yaw_mdeg") {
                 Some(Json::Int(y)) => i64::try_from(*y).unwrap(),
@@ -121,7 +125,7 @@ fn meal_set_at(store: &Mem, n: u64, to: u64) -> Option<Micros> {
 }
 
 #[test]
-fn a_cook_serves_four_and_two_diners_eat_one_passes_the_bread_and_the_meal_ends() {
+fn a_cook_serves_four_and_two_diners_eat_and_pass_the_bread_hand_to_hand_and_the_meal_ends() {
     for diners in [4, 2] {
         lunch_with(diners);
     }
@@ -152,6 +156,20 @@ fn lunch_with(diners: usize) {
     .unwrap();
     let Json::Obj(mut rules) = entries() else {
         unreachable!()
+    };
+    // The bread: Eden's roll, as written, under its own name (the bread places admit it by that name).
+    const ROLL: &str = include_str!("../../../../../content/kinds/food/bread_roll.json");
+    let roll_kind = fullname("eden:bread_roll");
+    rules.push((roll_kind.clone(), parse(ROLL).unwrap()));
+    let slot_of = |n: &str| {
+        let i = meal
+            .get("slots")
+            .and_then(Json::obj)
+            .unwrap()
+            .iter()
+            .position(|(k, _)| k == n);
+        i.map(|i| i as u64 + 1)
+            .unwrap_or_else(|| panic!("the table has a place {n}"))
     };
     for (kind, entry) in &mut rules {
         if kind == CIRCLE {
@@ -274,24 +292,125 @@ fn lunch_with(diners: usize) {
         );
         seat.insert(member(k), slot);
     }
-    // Nothing is served yet: a pass is refused (its need's `says`, `not_served_yet`, is the line a Soul reads).
-    let early = intent_bytes(member(1), 2, "test:pass", Some(circle()), BTreeMap::new());
-    let refused = all(vec![early], t + 1, t + 20);
-    assert!(
-        matches!(&refused[0], Err(why) if why == "field_differs"),
-        "{label}: a pass before the serve is refused: {refused:?}"
-    );
-    t += 20;
-    // The cook serves; then the first diner passes the bread.
+    // The cook serves.
     let serve = intent_bytes(member(0), 2, "test:serve", Some(circle()), BTreeMap::new());
     ok(all(vec![serve], t + 1, t + 3 * SECOND), "served");
     t += 3 * SECOND;
     let served = meal_set_at(&store, 28, 1).expect("served");
-    let pass = intent_bytes(member(1), 3, "test:pass", Some(circle()), BTreeMap::new());
-    ok(all(vec![pass], t + 1, t + 3 * SECOND), "the bread passed");
+    // The cook lays the serve's roll out at the head of the west bench (its hand to the pot, as it serves); one roll a
+    // serve, so a second is refused.
+    let lay = intent_bytes(
+        member(0),
+        3,
+        "test:lay_bread",
+        Some(circle()),
+        BTreeMap::new(),
+    );
+    ok(
+        all(vec![lay], t + 1, t + 3 * SECOND),
+        "the cook laid the bread out",
+    );
     t += 3 * SECOND;
-    let passed = meal_set_at(&store, 29, 1).expect("the bread was passed");
-    assert!(passed > served, "{label}: passed after the serve");
+    let again = intent_bytes(
+        member(0),
+        4,
+        "test:lay_bread",
+        Some(circle()),
+        BTreeMap::new(),
+    );
+    let refused = all(vec![again], t + 1, t + 20);
+    assert!(
+        refused[0].is_err(),
+        "{label}: a second roll for one serve is refused: {refused:?}"
+    );
+    t += 20;
+    let r = replay(&initial, &store);
+    let roll = {
+        let kids: Vec<Id> = r
+            .children(circle(), None)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|c| parent(&r, *c).1 == Some(slot_of("bread_west_a")))
+            .collect();
+        assert_eq!(kids.len(), 1, "{label}: one roll at the head of the bench");
+        kids[0]
+    };
+    // #8301: the bread passed hand to hand down the west bench. Each diner there in turn, from its head, takes the roll
+    // from the place on its near side into its hand, then sets it down in the place on its far side; the roll is in
+    // that diner's hand in between, and nowhere else: it moves only in a hand.
+    let names: Vec<String> = meal
+        .get("slots")
+        .and_then(Json::obj)
+        .unwrap()
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let mut bench: Vec<(String, Id)> = seat
+        .iter()
+        .map(|(b, s)| (names[usize::try_from(*s - 1).unwrap()].clone(), *b))
+        .filter(|(n, _)| n.starts_with("west_"))
+        .collect();
+    bench.sort();
+    assert!(!bench.is_empty(), "{label}: a diner on the west bench");
+    let mut seq = 3;
+    let mut passed = 0;
+    for (k, (place, diner)) in bench.iter().enumerate() {
+        let (near, far) = (
+            format!("bread_west_{}", (b'a' + k as u8) as char),
+            format!("bread_west_{}", (b'a' + k as u8 + 1) as char),
+        );
+        let r = replay(&initial, &store);
+        assert_eq!(
+            parent(&r, roll),
+            (Some(circle()), Some(slot_of(&near))),
+            "{label}: the roll rests beside {place} before it is taken"
+        );
+        let take = intent_bytes(
+            *diner,
+            seq,
+            "test:take_bread",
+            Some(circle()),
+            BTreeMap::new(),
+        );
+        ok(
+            all(vec![take], t + 1, t + 3 * SECOND),
+            "a diner took the bread",
+        );
+        t += 3 * SECOND;
+        let r = replay(&initial, &store);
+        assert_eq!(
+            parent(&r, roll).0,
+            Some(*diner),
+            "{label}: the roll is in {place}'s hand"
+        );
+        let put = intent_bytes(
+            *diner,
+            seq + 1,
+            "test:pass_bread",
+            Some(circle()),
+            BTreeMap::from([(
+                1,
+                Value::Array(vec![Value::Array(vec![
+                    Value::Bytes(b"place".to_vec()),
+                    Value::Uint(slot_of(&far)),
+                ])]),
+            )]),
+        );
+        ok(
+            all(vec![put], t + 1, t + 3 * SECOND),
+            "a diner passed the bread on",
+        );
+        t += 3 * SECOND;
+        let r = replay(&initial, &store);
+        assert_eq!(
+            parent(&r, roll),
+            (Some(circle()), Some(slot_of(&far))),
+            "{label}: {place} set the roll down beyond it"
+        );
+        seq += 2;
+        passed += 1;
+    }
+    let rests = parent(&replay(&initial, &store), roll);
     // Run past the meal's two minutes.
     let _ = ran(&world, t + 125 * SECOND);
     let finished = meal_set_at(&store, 28, 0).expect("the meal finished");
@@ -300,9 +419,11 @@ fn lunch_with(diners: usize) {
         120_000_000,
         "{label}: the meal ends two minutes after the serve"
     );
-    assert!(
-        meal_set_at(&store, 29, 0).is_some_and(|b| b == finished),
-        "{label}: the bread is back as it ends"
+    // The world only does what a Soul asked: the meal's end leaves the bread where the last hand set it down.
+    assert_eq!(
+        parent(&replay(&initial, &store), roll),
+        rests,
+        "{label}: the bread stays where it was left"
     );
     let (runs, other) = part_runs(&store, &links);
     for k in 1..n {
@@ -359,7 +480,7 @@ fn lunch_with(diners: usize) {
     }
     assert_eq!(other, 0, "{label}: nothing but the acts' own records");
     println!(
-        "#8131 {label}: served at {served}, bread passed at {passed}, finished at {finished}; {} part runs",
+        "#8131 {label}: served at {served}, bread passed {passed} times, finished at {finished}; {} part runs",
         runs.len()
     );
     world.stop();

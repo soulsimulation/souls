@@ -13,7 +13,7 @@
 // into the place); a role near the activity with no posture and no slots stays where it is: link and unlink alone. A role standing on open ground near the activity (`in: "here"` with `slots`) gets its places and
 // stands and no form: it is joined through the activity's offer and accept. A role's `join` and `leave` add needs, steps and effects after the written ones and name their
 // events. `howto` writes the role's how-to line; `card`, `category` and `synonyms` the card. Everything else in the
-// entry (state, geometry, extra points, extra forms, looks, text) is carried as written. The cases: per role (casesOf),
+// entry (state, geometry, extra points, extra slots (a place a thing rests in, #8301's bread), extra forms, looks, text) is carried as written. The cases: per role (casesOf),
 // and for each form the file adds, every need met, each need unmet and done (ownFormCases, #7244); a form it cannot
 // write them for is named under `cases_not_written` with why, and one with rule cases in another file is left to them.
 //
@@ -35,7 +35,7 @@ export const ACTIVITIES_DIR = join(ROOT, 'content/activities');
 export const KINDS_DIR = join(ROOT, 'content/kinds');
 export const CASES_DIR = join(ROOT, 'packages/form-rules/cases');
 
-const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'points', 'geometry', 'roles', 'forms', 'motion', 'loose', 'looks', 'text'];
+const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'points', 'slots', 'geometry', 'roles', 'forms', 'motion', 'loose', 'looks', 'text'];
 /** A role's keys carried into the entry as written (format.mjs `roles` checks them). */
 const CARRIED = ['need', 'least', 'turns', 'open', 'part', 'turn', 'leads', 'move', 'on_beat', 'follows'];
 const ROLE = [...CARRIED, 'most', 'places', 'join', 'leave', 'howto'];
@@ -62,6 +62,14 @@ export function shortErrors(s) {
   if (!(typeof s.category === 'string' && NAME.test(s.category))) err('category', 'the card\'s category, one word of lower-case letters and "_"');
   if (s.synonyms !== undefined && !(Array.isArray(s.synonyms) && s.synonyms.every((w) => typeof w === 'string' && NAME.test(w)))) err('synonyms', 'a list of words of lower-case letters and "_", or left out');
   if (!isObj(s.geometry)) err('geometry', 'the entry\'s geometry, as written in an entry');
+  // #8301: a short file's own slots come after the roles' places and never stand in for one of them
+  if (s.slots !== undefined) {
+    if (!isObj(s.slots)) err('slots', 'an object: each place of the thing\'s own that no role takes, by its name');
+    else {
+      const placed = new Set(Object.values(isObj(s.roles) ? s.roles : {}).flatMap((r) => (isObj(r?.places?.slots) ? Object.keys(r.places.slots) : [])));
+      for (const k of Object.keys(s.slots)) if (placed.has(k)) err(`slots.${k}`, 'a role\'s place has this name already; name it apart');
+    }
+  }
   if (!isObj(s.roles) || !Object.keys(s.roles).some((r) => !NOT_ROLES.includes(r))) { err('roles', 'an object of at least one role'); return errors; }
   const verbs = new Set();
   const anyShape = Object.entries(s.roles).some(([n, r]) => !NOT_ROLES.includes(n) && r?.places?.shape !== undefined);
@@ -216,7 +224,7 @@ export function expand(s, {from} = {}) {
     ...(s.state !== undefined && {state: s.state}),
     links,
     points: {...points, ...s.points},
-    slots,
+    slots: {...slots, ...s.slots},
     geometry: s.geometry,
     roles: entryRoles,
     forms: {...forms, ...s.forms},

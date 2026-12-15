@@ -14,7 +14,7 @@
 //! spans: from the part's foot up its entry's `geometry.bounds_mm` height. Places are carried between frames through
 //! the tree's root ([`into_frame`]), so a body on a building's floor is measured against an outer door of it.
 
-use replica::effects::{Body, Change, Effect};
+use replica::effects::{Body, Change, ChangeRec, Effect, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::parts::{self, Sweep};
@@ -263,13 +263,21 @@ impl Turning {
     }
 
     /// A tick's committed `effects`, at world time `now`, `tree` as they left it: a thing with moving parts made is
-    /// known, one removed (or in a subtree removed) is let go, and a set of a part field that turns a part starts its
-    /// drawn turn, from the value last committed to the one set, as long as its looks draw it.
+    /// known, also one arriving from another zone (an arrive's carried creates); one removed (or in a subtree removed,
+    /// or settled into another zone) is let go, once, after them all; and a set of a part field that turns a part
+    /// starts its drawn turn, from the value last committed to the one set, as long as its looks draw it.
     pub fn committed(&mut self, kinds: &Json, tree: &Tree, effects: &[Effect], now: Micros) {
         self.start(kinds, tree);
+        let mut removed = false;
         for e in effects {
-            let Body::Changes(changes) = &e.body else {
-                continue;
+            let changes: &[ChangeRec] = match &e.body {
+                Body::Changes(changes) => changes,
+                Body::Transfer(TransferRec::Arrive { carried, .. }) => carried,
+                Body::Transfer(TransferRec::Settle { .. }) => {
+                    removed = true;
+                    continue;
+                }
+                _ => continue,
             };
             for c in changes {
                 match &c.change {
@@ -289,18 +297,19 @@ impl Turning {
                             self.known.insert(*node, seen);
                         }
                     }
-                    Change::Remove { .. } => {
-                        self.known.retain(|id, _| tree.handle(*id).is_some());
-                        let before = self.drawn.len();
-                        self.drawn.retain(|(s, _)| tree.handle(s.thing).is_some());
-                        self.changed |= self.drawn.len() != before;
-                    }
+                    Change::Remove { .. } => removed = true,
                     Change::Set {
                         node, field, to, ..
                     } => self.set(kinds, tree, (*node, *field, to), now),
                     _ => {}
                 }
             }
+        }
+        if removed {
+            self.known.retain(|id, _| tree.handle(*id).is_some());
+            let before = self.drawn.len();
+            self.drawn.retain(|(s, _)| tree.handle(s.thing).is_some());
+            self.changed |= self.drawn.len() != before;
         }
     }
 

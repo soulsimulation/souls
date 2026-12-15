@@ -1862,7 +1862,8 @@ struct Clock {
     #[cfg(any(test, debug_assertions))]
     form_committed: Option<FormCommitHook>,
     replica: Replica,
-    /// The world's joined-part rule, read from its kinds at start (B18, B20 #3356): every act, form and creator's edit
+    boot: Arc<replica::rules::json::Value>,
+    /// The world's joined-part rule, read at start and at definition commits (B18, B20 #3356): every act, form and creator's edit
     /// is checked on it before it applies.
     structure: Arc<sim::structure::Structure>,
     /// Every kind's timed fields' defaults, read from its kinds at start (#6371): a creator's place sets each on the
@@ -2205,7 +2206,7 @@ impl EditQueue {
 }
 
 enum CheckJob {
-    Edit(Id, Edit, Minter),
+    Edit(Id, Edit, Minter, u64),
     /// A creator's undo or redo (#3694): the asker, whether a redo, and the effects the clock's history previewed.
     Undo(Box<(Id, Actor, bool, Vec<Effect>)>),
     /// A Soul's set-down (#3604).
@@ -2305,7 +2306,26 @@ type Checked = (
     Minter,
     Option<buildsafe::PreparedMaps>,
     crate::edit_places::Projection,
+    (Vec<String>, Option<engine::Physical>),
 );
+
+/// Only creator records affect this projection. Empty activity and release pins are independent.
+fn definition_basis(tree: &replica::tree::Tree) -> Vec<String> {
+    use replica::kinds::defined;
+    tree.children(tree.root())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|h| {
+            let n = tree.node(*h)?;
+            if !defined::is_definition(n.kind().as_str())
+                || !matches!(n.fields().get(&defined::ENTRY),Some(Value::Bytes(b)) if !b.is_empty())
+            {
+                return None;
+            }
+            defined::named(n.fields()).map(str::to_owned)
+        })
+        .collect()
+}
 
 /// The world node's sky in the running tick (E6, #3369): its three timers on K9's due list, each fired at its due time
 /// by the tick that holds it, and each fire's entries written on the world node.
@@ -2380,6 +2400,39 @@ fn sets_weather(part: &Part) -> bool {
 /// gives (its own count from 1, one per intent and new thing).
 pub const CHECK_IDS: u64 = replica::ids::COUNTER_LIMIT / 2;
 
+fn edit_names(edit: &Edit) -> u64 {
+    edit.ops
+        .iter()
+        .filter(|op| {
+            matches!(
+                op,
+                edit::Op::Place { .. } | edit::Op::Doorway { .. } | edit::Op::Link { .. }
+            )
+        })
+        .count() as u64
+}
+
+/// A newer worker copy can have more peers than intake saw. Never plan a
+/// generated link with a counter the clock could already have given away.
+fn check_reservation(edit: &Edit, start: &Minter, end: u64) -> Result<(), Refused> {
+    let needed = start
+        .next()
+        .checked_add(edit_names(edit))
+        .ok_or_else(|| Refused {
+            op: None,
+            name: "edit.ids-exhausted",
+            detail: "the generated names exceed the counter range".into(),
+        })?;
+    if needed > end {
+        return Err(Refused {
+            op: None,
+            name: "edit.stale",
+            detail: "the expanded edit needs more names than reserved, send it again".into(),
+        });
+    }
+    Ok(())
+}
+
 /// Reserves only existing creator name counters at recorded intake; the live counter never rewinds. `parts` more are
 /// reserved for the parts placed buildings bring, which the edit checker adds to the edit (#5006,
 /// `buildsafe::with_buildings`, at most `buildsafe::parts_ids`), so no later intent or edit is given one of them.
@@ -2391,17 +2444,7 @@ fn reserve_edit(
 ) -> Result<Minter, Refused> {
     let reserved = Minter::at(lineage, *next);
     let mut end = reserved.clone();
-    // Every operation the edit lowering names a new id for (`sim::edit`'s `names`): a link too (#3934).
-    let own = edit
-        .ops
-        .iter()
-        .filter(|op| {
-            matches!(
-                op,
-                edit::Op::Place { .. } | edit::Op::Doorway { .. } | edit::Op::Link { .. }
-            )
-        })
-        .count() as u64;
+    let own = edit_names(edit);
     for _ in 0..own.saturating_add(parts) {
         end.mint().map_err(|e| Refused {
             op: None,
@@ -4073,11 +4116,14 @@ impl Clock {
                 &mut self.next_intent,
                 self.edits.as_ref().map_or(0, |q| {
                     buildsafe::parts_ids(&e, &q.parts, self.replica.tree())
+                        .saturating_add(crate::edit_joins::live_joint_ids(&e, &self.replica))
                 }),
             ) {
                 Ok(reserved) => {
                     if let Some(tx) = &self.edits
-                        && tx.send(CheckJob::Edit(id, e, reserved)).is_ok()
+                        && tx
+                            .send(CheckJob::Edit(id, e, reserved, self.next_intent))
+                            .is_ok()
                     {
                         self.outstanding += 1;
                     } else {
@@ -4738,6 +4784,7 @@ impl Clock {
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
                 continue;
             }
+            let mut update = None;
             let done = checked.and_then(|k| {
                 let crate::undo::Checked {
                     redo,
@@ -4775,6 +4822,29 @@ impl Clock {
                         }
                         // The claims as they stand now: one committed since the check still binds (#3727).
                         edit::claims::judge_effects(live, list)?;
+                        let mut preview = live.frozen();
+                        let refused = |r: Refusal| Refused {
+                            op: None,
+                            name: r.name,
+                            detail: r.detail,
+                        };
+                        preview
+                            .apply(&crate::undo::part_on(live, list.to_vec())?)
+                            .map_err(refused)?;
+                        if definition_basis(live.tree()) != definition_basis(preview.tree()) {
+                            let catalog = engine::Physical::current(&self.boot, preview.tree());
+                            catalog.preserves(&self.structure)?;
+                            catalog
+                                .structure
+                                .activated(&self.structure, preview.tree())
+                                .map_err(refused)?;
+                            update = Some(catalog);
+                        }
+                        update
+                            .as_ref()
+                            .map_or(&self.structure, |u| &u.structure)
+                            .check(live.tree(), list)
+                            .map_err(refused)?;
                         crate::undo::judge(&guard, &classes, &sizes, &bodies)
                     };
                     let r = if redo {
@@ -4815,7 +4885,7 @@ impl Clock {
                         e.edited();
                     }
                     // #7309: a definition the edit made, or its undo brought back, makes its activities.
-                    self.define_activities();
+                    self.define_activities(update);
                     if weather {
                         self.weather_back(now);
                     }
@@ -4844,7 +4914,7 @@ impl Clock {
     fn edits(&mut self, now: Micros) {
         let mut kept = Vec::new();
         let mut keep = |checked: &mut Result<Checked, Refused>| {
-            if let Ok((.., Some(maps), _)) = checked {
+            if let Ok((.., Some(maps), _, _)) = checked {
                 kept.push(std::mem::take(&mut maps.surfaces));
             }
         };
@@ -4861,7 +4931,7 @@ impl Clock {
             }
             // Every guard first; a body that only walked on sends the same edit back to be placed again (B12b).
             let walked = match (&self.bodies, &checked) {
-                (Some(b), Ok((.., Some(maps), _))) => b.check_map_or_walked(maps),
+                (Some(b), Ok((.., Some(maps), _, _))) => b.check_map_or_walked(maps),
                 _ => Ok(None),
             };
             let checked = match walked {
@@ -4903,11 +4973,33 @@ impl Clock {
                 }
                 Ok(w) => (checked, w),
             };
+            let checked = checked.and_then(|prepared| {
+                if prepared.6.0 != definition_basis(self.replica.tree()) {
+                    return Err(Refused {
+                        op: None,
+                        name: "edit.stale",
+                        detail: "definitions changed after preparation".into(),
+                    });
+                }
+                if let Some(catalog) = &prepared.6.1 {
+                    catalog
+                        .structure
+                        .activated(&self.structure, self.replica.tree())
+                        .map_err(|r| Refused {
+                            op: None,
+                            name: r.name,
+                            detail: r.detail,
+                        })?;
+                }
+                Ok(prepared)
+            });
             // #8271: a check-only edit, judged by every guard below as its commit would be (the walkers' town's own
             // transaction among them, rolled back), and answered with what the commit would answer, a receipt with no
             // entries and no names; nothing is written, installed or kept for an undo.
             if check {
-                let judged = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
+                let judged = checked.and_then(|prepared| {
+                    let (c, souls, classes, mut reserved, maps, places, (_, update)) = prepared;
+                    let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                     if let Some(b) = &self.bodies {
                         places.check(&b.slots, &b.runner.controller)?;
                     }
@@ -4923,7 +5015,7 @@ impl Clock {
                             &c,
                             current.as_deref().unwrap_or(&souls),
                             now,
-                            &self.structure,
+                            structure,
                             current_classes.as_ref().unwrap_or(&classes),
                             &self.timed,
                         )
@@ -4951,7 +5043,9 @@ impl Clock {
                 }
                 continue;
             }
-            let committed = checked.and_then(|(c, souls, classes, mut reserved, maps, places)| {
+            let committed = checked.and_then(|prepared| {
+                let (c, souls, classes, mut reserved, maps, places, (_, update)) = prepared;
+                let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                 if let Some(b) = &self.bodies {
                     places.check(&b.slots, &b.runner.controller)?;
                 }
@@ -4972,7 +5066,7 @@ impl Clock {
                         &c,
                         current.as_deref().unwrap_or(&souls),
                         now,
-                        &self.structure,
+                        structure,
                         current_classes.as_ref().unwrap_or(&classes),
                         &self.timed,
                     )
@@ -4990,11 +5084,11 @@ impl Clock {
                     }),
                     (None, _) => commit().map(|c| (c, None)),
                 };
-                done.map(|(c, mine)| (c, mine, places, before))
+                done.map(|(c, mine)| (c, mine, places, before, update))
             });
             let step = self.steps.remove(&id);
             match committed {
-                Ok((c, mine, places, before)) => {
+                Ok((c, mine, places, before, update)) => {
                     let part = Arc::clone(&c.part);
                     let replaced = places.things(&c.names);
                     if let Some(b) = &mut self.bodies {
@@ -5024,7 +5118,7 @@ impl Clock {
                         e.edited();
                     }
                     // #7309: a definition the edit made, or its undo brought back, makes its activities.
-                    self.define_activities();
+                    self.define_activities(update);
                     if let Some(w) = weather {
                         self.put_weather(now, w);
                     }
@@ -6454,21 +6548,16 @@ impl Clock {
     /// (an activity started under an older one runs on, and after a restart). An undone definition's activity is
     /// withdrawn at once (#7320): no new one is made, and each live one ends, its members let go as a leave does
     /// ([`Engine::withdraw`]); its definition and pin keep their bytes.
-    fn define_activities(&mut self) {
+    fn define_activities(&mut self, update: Option<engine::Physical>) {
+        if let Some(catalog) = &update {
+            self.structure = Arc::clone(&catalog.structure);
+        }
         let tree = self.replica.tree();
-        let root = tree.root();
-        let fulls: Vec<String> = tree
-            .children(root)
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|h| tree.node(*h))
-            .filter(|n| replica::kinds::defined::is_definition(n.kind().as_str()))
-            .filter_map(|n| replica::kinds::defined::named(n.fields()).map(str::to_owned))
-            .collect();
+        let fulls = definition_basis(tree);
         if fulls == self.defined_seen {
             return;
         }
-        self.defined_seen = fulls;
+        let previous = std::mem::replace(&mut self.defined_seen, fulls);
         let definitions = crate::activity_kinds::definitions(tree);
         let made = crate::activity_kinds::of_definitions(&definitions);
         let every = crate::activity_kinds::of_definitions(&crate::activity_kinds::revisions(tree));
@@ -6476,6 +6565,9 @@ impl Clock {
             return;
         };
         let new = e.add_activities(tree, &definitions, every.clone(), import_eden::GROUND);
+        if let Some(catalog) = update {
+            e.physical(tree, &catalog, &previous);
+        }
         let names: BTreeSet<Name> = every.iter().map(|a| a.name.clone()).collect();
         let withdrawn: Vec<Name> = self.defined_kinds.difference(&names).cloned().collect();
         if !withdrawn.is_empty() {
@@ -6499,11 +6591,13 @@ impl Clock {
         if let Some((define, _)) = self.define.as_mut() {
             define.extend(pins);
         }
+        self.role_parts.0 = crate::parts::Parts::read(&self.boot);
         self.role_parts.0.extend(crate::parts::Parts::read(
             &replica::rules::json::Value::Obj(definitions.clone()),
         ));
         // A kind defined or redefined may time things or stop timing them: the next tick reads them again.
         let (ends, kept) = (&mut self.entry_ends.0, &mut self.entry_ends.1);
+        *ends = crate::entry_ends::Ends::read(&self.boot);
         kept.redefined(ends, &replica::rules::json::Value::Obj(definitions.clone()));
         if !new.is_empty() {
             println!(
@@ -10782,7 +10876,6 @@ pub fn start<S: Storage + 'static>(
         world.version(),
     )?;
     let publisher = Arc::new(Publisher::new(&world));
-    let structure = Arc::new(sim::structure::Structure::from_entries(&rules.kinds));
     let timed = Arc::new(sim::timed::defaults_of(&rules.kinds));
     let (header, engine_header) = (world.header().clone(), world.header().clone());
     // The world holds its kind library once (M13, #5512): a form's `create` pinned here as the header pins it, as the
@@ -10809,7 +10902,12 @@ pub fn start<S: Storage + 'static>(
     role_parts.extend(crate::parts::Parts::read(
         &replica::rules::json::Value::Obj(crate::activity_kinds::definitions(world.tree())),
     ));
-    let engine_entries = Arc::clone(&rules.kinds);
+    let boot = Arc::clone(&rules.kinds);
+    let catalog = engine::Physical::current(&boot, world.tree());
+    if let Some((r, _)) = cfg.engine.as_mut() {
+        catalog.install(world.tree(), r)?;
+    }
+    let (engine_entries, structure) = (catalog.entries, catalog.structure);
     // The ids the forms and the engine mint (links, transfers, things made): a scope of their own for each start,
     // from the zone and the version the world starts at, so ids minted before a restart are never minted again.
     let scope = |purpose: &str| {
@@ -10897,7 +10995,7 @@ pub fn start<S: Storage + 'static>(
     // it is said here by name, and its kind's carries are refused by that name.
     let stated = engine_parts
         .as_ref()
-        .map(|_| crate::engine::Stated::read(&engine_entries));
+        .map(|_| crate::engine::Stated::for_tree(&engine_entries, world.tree()));
     for why in stated.iter().flat_map(|s| s.unread().values()) {
         eprintln!("worldd: {}: {}", why.name, why.detail);
     }
@@ -11040,10 +11138,12 @@ pub fn start<S: Storage + 'static>(
     let hatches = std::mem::take(&mut cfg.hatches);
     // #7353: the checker's thread judges a load's landing off the clock before it goes down.
     let judges = edits.is_some();
+    let defined_seen = definition_basis(world.tree());
     let build = move || Clock {
         #[cfg(any(test, debug_assertions))]
         form_committed: cfg.form_committed.take(),
         replica: world,
+        boot,
         structure,
         timed,
         publisher,
@@ -11160,7 +11260,7 @@ pub fn start<S: Storage + 'static>(
         define,
         served_activities,
         served_from: String::new(),
-        defined_seen: Vec::new(),
+        defined_seen,
         serve_again: None,
         defined_kinds,
         family_put: false,
@@ -11550,13 +11650,21 @@ fn creator_resting_solids(
         else {
             continue;
         };
-        if fields.contains_key(&F_SOLIDS) || parts.contains(name) {
+        if parts.contains(name) {
             continue;
         }
         let exact = made
             .get(kind.as_str())
             .cloned()
             .or_else(|| defined::entry_named(copy.tree(), kind.as_str()));
+        // A custom holder's pointed slots belong to this exact revision, just
+        // like its solids. Ordinary holders need not be joining kinds.
+        if let Some(rows) = exact.as_ref().and_then(engine::thing_slot_rows) {
+            fields.entry(sim::ground::scene::F_SLOTS).or_insert(rows);
+        }
+        if fields.contains_key(&F_SOLIDS) {
+            continue;
+        }
         let entry = exact.as_ref().or_else(|| {
             world.kinds.get(kind.as_str())?;
             entries.obj()?.iter().find_map(|(_, e)| {
@@ -11566,6 +11674,17 @@ fn creator_resting_solids(
             })
         });
         let Some(entry) = entry else { continue };
+        // Plans describe a volume for the parts. Do not synthesize an enclosing
+        // box from a creator's bounds when this plan declares no solids of its own.
+        if exact.is_some()
+            && structure.is_assembly(kind.as_str())
+            && entry
+                .get("geometry")
+                .is_none_or(|g| g.get("solids_mm").is_none())
+        {
+            fields.insert(F_SOLIDS, Value::Array(Vec::new()));
+            continue;
+        }
         // Ordinary ways and building plans retain their existing normalization. Physical carry loads,
         // including loads which also declare a floor way, use the same geometry as startup.
         if sim::activity::carry::Load::of(entry).is_err()
@@ -11707,7 +11826,7 @@ fn edit_checker(
         .name("edit-check".into())
         .spawn(move || {
             let mut town = buildsafe::TownCopy::new(kinds.clone());
-            let structure = sim::structure::Structure::from_entries(&entries);
+            let mut catalog: Option<(Vec<String>, engine::Physical)> = None;
             // The kinds a form makes where a body stands, with their outlines (#6520), loaded as the forms load them.
             let mut made_kinds = acts::loaded(&entries);
             // #7820 A4: actor-to-stand reach for a legal endpoint at a place.
@@ -11810,8 +11929,8 @@ fn edit_checker(
                 while world.as_ref().is_some_and(|w| tests::held(w.creator)) {
                     thread::sleep(Duration::from_millis(1));
                 }
-                let (id, e, reserved) = match job {
-                    CheckJob::Edit(id, e, reserved) => (id, e, reserved),
+                let (id, e, reserved, reserved_end) = match job {
+                    CheckJob::Edit(id, e, reserved, end) => (id, e, reserved, end),
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
                     CheckJob::Undo(job) => {
                         let (id, actor, redo, effects) = *job;
@@ -12227,10 +12346,23 @@ fn edit_checker(
                             },
                         }),
                         Some(c) => {
+                            let basis = definition_basis(copy.tree());
+                            if catalog.as_ref().is_none_or(|(key, _)| key != &basis) {
+                                catalog = Some((
+                                    basis.clone(),
+                                    engine::Physical::current(&entries, copy.tree()),
+                                ));
+                            }
+                            let current = &catalog.as_ref().unwrap().1;
+                            let update = current.after(&entries, copy.tree(), &e.ops)?;
+                            let proposed = update.as_ref().unwrap_or(current);
+                            let structure = Arc::clone(&proposed.structure);
+                            let physical = Arc::clone(&proposed.entries);
                             world.creator = c;
                             let mut e = e;
                             buildsafe::with_buildings(&mut e, &entries, &world.kinds, copy.tree())
                                 .and_then(|parts| {
+                                    let entries = Arc::clone(&physical);
                                     buildsafe::stand_as_kinds(
                                         &mut e, &entries, &structure, &parts,
                                     )?;
@@ -12240,17 +12372,20 @@ fn edit_checker(
                                         &entries,
                                         copy.tree(),
                                     );
+                                    creator_resting_solids(
+                                        &mut e, &copy, world, &entries, &structure, &parts,
+                                    )?;
                                     crate::assembly::placed_in_slots(&mut e, copy.tree());
                                     // A part placed into a bay's slot joins as a Soul's put joins it (racks, lane C).
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,
                                     )?;
-                                    creator_resting_solids(
-                                        &mut e, &copy, world, &entries, &structure, &parts,
-                                    )?;
-                                    edit::check(e, &copy, world)
+                                    let checked = edit::check(e, &copy, world)?;
+                                    check_reservation(&checked.edit, &reserved, reserved_end)?;
+                                    Ok(checked)
                                 })
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
+                                .map(|c| (basis, update, physical, c))
                         }
                         None => Err(Refused {
                             op: None,
@@ -12260,7 +12395,7 @@ fn edit_checker(
                     };
                     stages.end(measures::EDIT_CHECK);
                     checked
-                        .and_then(|c| {
+                        .and_then(|(basis, update, physical, c)| {
                             let t = town.on(&copy, ground, false);
                             // #5006: a creator's arrival place Souls born at could walk away from, judged on the town.
                             if let (Some(t), Some((from, set))) = (t.as_deref(), arriving) {
@@ -12278,9 +12413,9 @@ fn edit_checker(
                                 reserved.clone(),
                             );
                             stages.end(measures::EDIT_PLAN);
-                            planned
+                            planned.map(|p| (basis, update, physical, p))
                         })
-                        .and_then(|mut p| {
+                        .and_then(|(basis, update, physical, mut p)| {
                             let kept = p.take_map();
                             let (mut places, places_part) =
                                 crate::edit_places::Projection::prepare(
@@ -12292,7 +12427,13 @@ fn edit_checker(
                             let tree = buildsafe::souls(&copy, &world.kinds);
                             let souls = buildsafe::judged(tree, &snapshot.bodies);
                             // Nothing is placed onto a Soul: not inside a placed thing's bounds (racks, lane C).
-                            buildsafe::bounds_clear(&copy, &p, &entries, &souls, reserved.clone())?;
+                            buildsafe::bounds_clear(
+                                &copy,
+                                &p,
+                                &physical,
+                                &souls,
+                                reserved.clone(),
+                            )?;
                             stages.end(measures::EDIT_PLACES);
                             let maps = source
                                 .map(|source| {
@@ -12327,7 +12468,15 @@ fn edit_checker(
                                     m.live.buildings(),
                                 );
                             }
-                            Ok((p, souls, snapshot.classes.clone(), reserved, maps, places))
+                            Ok((
+                                p,
+                                souls,
+                                snapshot.classes.clone(),
+                                reserved,
+                                maps,
+                                places,
+                                (basis, update),
+                            ))
                         })
                 }))
                 .unwrap_or_else(|p| {
@@ -12784,6 +12933,98 @@ mod tests {
         pass_progress(&progress, &rx, &mut next, Some(1_250_000));
         assert_eq!(said(), 1_250_000);
         assert_eq!(next.as_ref().and_then(|t| t.to), Some(1_300_000));
+    }
+
+    #[test]
+    fn live_joint_ids_allow_either_order_but_never_the_next_intent() {
+        use replica::edit::{Op, Ref, Spot};
+        use replica::pose::{Quat, Support, Vec3};
+        let w = toggles::World::build(1, 0, 0);
+        let boot = w.replica.header().kinds[0].clone();
+        let root = w.replica.tree().node(w.replica.tree().root()).unwrap().id();
+        let live = Name::new("atelier:span").unwrap();
+        let place = |name, kind, parent, slot| Op::Place {
+            name,
+            kind,
+            parent,
+            at: Spot {
+                slot,
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let batch = |parent: Name, a: Name, b: Name| Edit {
+            intent: Id::new(LINEAGE, 8).unwrap(),
+            actor: Actor::Creator(root),
+            planned: 0,
+            ops: vec![
+                place(1, parent, Ref::Node(root), None),
+                place(2, a, Ref::New(1), Some(1)),
+                place(3, b, Ref::New(1), Some(2)),
+            ],
+            claim: None,
+        };
+        let extra = |e: &Edit| crate::edit_joins::live_joint_ids(e, &w.replica);
+        assert_eq!(extra(&batch(boot.clone(), boot.clone(), boot.clone())), 0);
+        // A persisted parent already has one child. Even many more potential
+        // peers cannot grow the checked batch beyond its operation limit.
+        let mut persisted = batch(boot.clone(), boot.clone(), boot.clone());
+        persisted.ops = vec![place(1, live.clone(), Ref::Node(root), Some(1))];
+        assert_eq!(extra(&persisted), 1);
+        for n in 2..edit::OPS_MOST as u64 {
+            persisted
+                .ops
+                .push(place(n, live.clone(), Ref::Node(root), Some(n)));
+        }
+        assert_eq!(extra(&persisted), 1);
+        persisted.ops.push(place(
+            edit::OPS_MOST as u64,
+            live.clone(),
+            Ref::Node(root),
+            Some(1),
+        ));
+        assert_eq!(extra(&persisted), 0);
+        for mut e in [
+            batch(live.clone(), boot.clone(), boot.clone()),
+            batch(boot.clone(), live.clone(), boot.clone()),
+            batch(boot.clone(), boot.clone(), live.clone()),
+        ] {
+            assert_eq!(extra(&e), 1);
+            // A reopened intent keeps its original number. Its names start at today's cursor.
+            let mut next = 80;
+            let start = reserve_edit(&e, LINEAGE, &mut next, extra(&e)).unwrap();
+            assert_eq!((start.next(), next), (80, 84));
+            let link = Op::Link {
+                name: 4,
+                ty: Name::new("atelier:joint").unwrap(),
+                ends: [Ref::New(3), Ref::New(2)],
+                owner: replica::world_model::End::First,
+                field: 0,
+                row: Vec::new(),
+                door: None,
+                bare: true,
+            };
+            e.ops.push(link);
+            check_reservation(&e, &start, next).unwrap();
+            // A changed copy could require one more peer than intake saw.
+            e.ops.push(Op::Link {
+                name: 5,
+                ty: Name::new("atelier:joint").unwrap(),
+                ends: [Ref::New(3), Ref::Node(root)],
+                owner: replica::world_model::End::First,
+                field: 0,
+                row: Vec::new(),
+                door: None,
+                bare: true,
+            });
+            assert_eq!(
+                check_reservation(&e, &start, next).unwrap_err().name,
+                "edit.stale"
+            );
+        }
     }
 
     #[test]
