@@ -648,6 +648,8 @@ pub struct Engine {
     set_down_why: BTreeMap<Id, (&'static str, Micros)>,
     /// Crews newly holding a standing part (#5067, E209).
     stances: BTreeSet<Id>,
+    /// Held support to approaching stock. Consider a given carry once.
+    approaching: BTreeMap<Id, Id>,
     /// #7757: each raise's crew whose hands go from where the raise ended to where a standing part is held, its
     /// contacts sampled until they are there (`raise::Finishing`): held only then.
     finishing_holds: BTreeMap<Id, raise::Finishing>,
@@ -2096,6 +2098,7 @@ impl Engine {
             broke_said: BTreeMap::new(),
             set_down_why: BTreeMap::new(),
             stances: BTreeSet::new(),
+            approaching: BTreeMap::new(),
             finishing_holds: BTreeMap::new(),
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
@@ -5638,7 +5641,11 @@ impl Engine {
         }
         // #5067, E209: the holders of a part just held standing walk to their stances beside its ends and
         // face it once there.
-        if !self.stances.is_empty() || !self.stance_face.is_empty() {
+        if !self.stances.is_empty()
+            || !self.stance_face.is_empty()
+            || !self.carries.is_empty()
+            || !self.approaching.is_empty()
+        {
             self.stance_walks(live, c, town, now);
         }
         // #5067: each part on its way up or down turns as far as its lifter has walked.

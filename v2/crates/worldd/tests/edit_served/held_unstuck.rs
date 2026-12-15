@@ -239,7 +239,8 @@ fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
     let crews = seated_frames(&mut b);
     let bodies = [body_of(&b.w, b.w.souls[1]), body_of(&b.w, b.w.souls[2])];
     let (before, _) = served_copy(&b.w);
-    let rows = body_rows(&logged(&b.w));
+    let before_walks = logged_all(&b.w);
+    let rows = body_rows(&before_walks);
     let initial: Vec<_> = (0..2)
         .map(|k| {
             holding(
@@ -270,7 +271,8 @@ fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
         );
     }
     let (paused, _) = served_copy(&b.w);
-    let rows = body_rows(&logged(&b.w));
+    let approach_log = logged_all(&b.w);
+    let rows = body_rows(&approach_log);
     for (k, before) in initial.iter().enumerate() {
         let now = holding(
             paused.tree(),
@@ -300,24 +302,53 @@ fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
             reach_um(&now)
         );
     }
-    // #7756: each walker that arrived stands at least a holder's room (`spots::HOLDER_ROOM`) from every holder.
-    for ((k, _), got) in approaches.iter().zip(&answers) {
-        if got.kind != 1 {
-            continue;
-        }
-        let at = on_ground(
-            paused.tree(),
-            b.w.ground,
-            &rows[&body_of(&b.w, b.w.souls[*k])],
-        );
-        for h in &initial {
-            assert!(
-                plan(at, h.feet) >= sim::spots::HOLDER_ROOM,
-                "Soul {k} arrived {} um from a holder",
-                plan(at, h.feet)
-            );
+    // #7756: the contact-preserving stance can move a holder while the walks run.
+    // Each journal part publishes changed body rows for the tick of its effects.
+    let mut receipts = BTreeMap::new();
+    for ((k, _), got) in approaches.into_iter().zip(&answers) {
+        if got.kind == 1 {
+            let end = *got
+                .entries
+                .last()
+                .expect("an arrival has a terminal effect");
+            assert!(receipts.insert(end, k).is_none());
         }
     }
+    let mut poses = body_rows(&before_walks);
+    for part in &approach_log[before_walks.len()..] {
+        poses.extend(body_rows(std::slice::from_ref(part)));
+        for effect in &part.effects {
+            for event in effect.events.iter().flatten() {
+                if event.name.as_str() == "souls:step-aside" {
+                    let body = replica::effects::read_id(&event.fields[&3]).unwrap();
+                    assert!(!bodies.contains(&body), "a holder was stepped aside");
+                }
+            }
+            let Some(k) = receipts.remove(&effect.envelope.sequence) else {
+                continue;
+            };
+            let feet = |body| {
+                let pose = poses.get(&body).expect("body pose at the arrival tick");
+                assert_eq!(
+                    pose.support,
+                    replica::pose::Support::Surface {
+                        surface: b.w.ground,
+                        height: 0,
+                    }
+                );
+                on_ground(paused.tree(), b.w.ground, pose)
+            };
+            let at = feet(body_of(&b.w, b.w.souls[k]));
+            for body in bodies {
+                let gap = plan(at, feet(body));
+                assert!(
+                    gap >= sim::spots::HOLDER_ROOM,
+                    "Soul {k} arrived {gap} um from a holder"
+                );
+            }
+        }
+    }
+    assert!(receipts.is_empty(), "missing arrival effects: {receipts:?}");
     let clear = Bay::at(-3_000, 4_000); // Existing teardown::clear destination for Soul 0.
     b.walk(
         &[(0, clear)],
