@@ -1102,6 +1102,73 @@ impl Skill for Route {
         if !wait {
             self.mark(host, body, mark);
         }
+        // A straight approach to a precise place can lead into a gap between
+        // bodies too narrow to enter. Try a clear bend before getting wedged.
+        // The second leg is only a visibility check. The normal mover still
+        // checks the surface and the current neighbours on every step.
+        if approach
+            && self.detour.is_none()
+            && self.giving.is_none()
+            && self.retry.is_none()
+            && self.exit.is_none()
+            && !self.out
+            && !inside
+            && !finish
+            && gap <= CROWDED
+            && gap > AT_SPOT
+            && !spaces.is_empty()
+            && near
+                .iter()
+                .all(|n| n.velocity.x == 0 && n.velocity.z == 0 && dist(n) > space(n) + 2 * stride)
+            && near.iter().any(|n| {
+                let side = |a: Vec3, b: Vec3, c: Vec3| {
+                    ((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)).signum()
+                };
+                let a = n.position;
+                // Only anticipate a gap at the destination. Farther ahead
+                // the ordinary detour has to respond to the changing crowd.
+                len([a.x - leg.to.x, a.z - leg.to.z]) <= RANGE
+                    && !clear_by(p, leg.to, std::slice::from_ref(n), space)
+                    && near.iter().any(|m| {
+                        let b = m.position;
+                        side(p, leg.to, a) * side(p, leg.to, b) < 0
+                            && side(a, b, p) * side(a, b, leg.to) < 0
+                            && len([a.x - b.x, a.z - b.z]) < space(n) + space(m)
+                    })
+            })
+            && near
+                .iter()
+                .all(|n| len([leg.to.x - n.position.x, leg.to.z - n.position.z]) >= space(n))
+            && reaches(host, leg.to)
+        {
+            let (dx, dz) = (leg.to.x - p.x, leg.to.z - p.z);
+            let pass = near.iter().map(space).max().unwrap_or(room) + PASS;
+            'bend: for width in 2..=6 {
+                for side in [-1, 1] {
+                    let offset = side * width * pass / 2;
+                    let s = Vec3::new(
+                        p.x + dx / 2 - offset * dz / gap,
+                        p.y,
+                        p.z + dz / 2 + offset * dx / gap,
+                    );
+                    // The mover may round the corner within AT_DETOUR.
+                    let run = len([s.x - p.x, s.z - p.z]).max(1);
+                    let turn = Vec3::new(
+                        s.x - AT_DETOUR * (s.x - p.x) / run,
+                        p.y,
+                        s.z - AT_DETOUR * (s.z - p.z) / run,
+                    );
+                    if clear_by(turn, leg.to, &near, space)
+                        && clear_by(p, s, &near, space)
+                        && clear_by(s, leg.to, &near, space)
+                        && reaches(host, s)
+                    {
+                        self.detour = Some((s, self.leg, DETOUR_TICKS));
+                        break 'bend;
+                    }
+                }
+            }
+        }
         // On a way round a body at rest (A2-2): its point, checked straight when it was found, until reached. A way out
         // through an opening (#7456) walks on to its second point once the first is reached.
         let detour = match self.detour {

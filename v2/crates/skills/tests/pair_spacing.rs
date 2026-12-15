@@ -29,6 +29,7 @@ struct Ground {
     me: Id,
     at: Vec3,
     other: Near,
+    second: Option<Near>,
     apart: Option<i64>,
     width: i64,
     fields: BTreeMap<u64, Value>,
@@ -40,6 +41,7 @@ impl Ground {
         Self {
             me: id(me),
             at,
+            second: None,
             other: Near {
                 id: id(3 - me),
                 position: other,
@@ -77,16 +79,16 @@ impl Host for Ground {
                 to.z.clamp(-self.width, self.width),
             ))),
             Ask::Near { radius } => Some(Answer::Near(
-                (gap(self.at, self.other.position) <= *radius)
-                    .then_some(self.other)
-                    .into_iter()
+                std::iter::once(self.other)
+                    .chain(self.second)
+                    .filter(|n| gap(self.at, n.position) <= *radius)
                     .collect(),
             )),
             Ask::Distance { .. } => None,
         }
     }
     fn apart(&self, other: Id) -> Option<i64> {
-        assert_eq!(other, self.other.id);
+        assert!(other == self.other.id || self.second.is_some_and(|n| n.id == other));
         self.apart
     }
     fn set_timer(&mut self, _: Micros, _: Name) -> Id {
@@ -292,4 +294,37 @@ fn a_clear_approach_finishes_the_last_fraction_of_a_stride() {
     }
     assert_eq!(g.at, goal);
     assert_eq!(route.step(&mut g), Progress::Done);
+}
+
+#[test]
+fn a_place_beyond_a_narrow_gap_is_approached_from_the_open_side() {
+    let room = Size::Standard.apart_mm(Size::Standard) * 1000;
+    // Two standing neighbours are 849 mm apart. Both leave the destination
+    // free but there is no space for a third body to pass between them.
+    for sign in [-1_i64, 1] {
+        let point = |x: i64, z: i64| Vec3::new(sign * x, 0, z);
+        let people = [point(0, -600_000), point(-600_000, 0)];
+        let goal = point(0, 600_000);
+        let mut g = Ground::new(1, point(-1_300_000, -1_500_000), people[0], Some(room));
+        g.second = Some(Near {
+            id: id(3),
+            position: people[1],
+            velocity: Vec3::ZERO,
+        });
+        let mut route = sent(goal);
+        for _ in 0..4_000_000 / TICK {
+            let before = g.at;
+            let status = route.step(&mut g);
+            assert!(gap(before, g.at) <= SPEED * TICK / 1_000_000 + 1);
+            for other in people {
+                assert!(gap(g.at, other) >= room);
+            }
+            if status == Progress::Done {
+                break;
+            }
+            g.now += TICK;
+        }
+        assert!(gap(g.at, goal) <= ON_SPOT, "{:?}", g.at);
+        assert!(!g.fields.contains_key(&F_SHORT));
+    }
 }
