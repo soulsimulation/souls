@@ -83,29 +83,43 @@ pub fn to_thing(
     point: &str,
     on: impl Fn(Vec3) -> Option<Vec3>,
 ) -> Option<i64> {
-    let reach = crate::slots::standing_reach(build);
-    let radius = build.size.radius_mm() * 1000;
     let q = [from.x, from.z];
-    let gap = |h: i64, lo: i64, hi: i64| {
-        with_height(
-            h.saturating_sub(radius).max(0),
-            off_height(from.y, reach, lo, hi),
-        )
-    };
     let named = um(entry
         .get("points")
         .and_then(|ps| ps.get(point))
         .and_then(|p| p.get("at_mm")))
-    .and_then(&on)
-    .map(|p| gap(flat(q, [p.x, p.z]), p.y, p.y));
+    .and_then(&on);
     let surface = crate::spots::footprint(entry).and_then(|(corners, height)| {
         let [a, b, c, d] = corners;
         let corners = [on(a)?, on(b)?, on(c)?, on(d)?];
         let ring = corners.map(|p| [p.x, p.z]);
         let lo = corners.iter().map(|p| p.y).min()?;
         let hi = corners.iter().map(|p| p.y).max()? + height.max(0);
-        Some(gap(to_ring(q, &ring), lo, hi))
+        Some((to_ring(q, &ring), lo, hi))
     });
+    to_named_or_surface(build, from, named, surface)
+}
+
+/// The nearer, from a body of build `build` with feet at `from`, of the point `named` (on the body's floor, µm) and a
+/// surface `(gap, lo, hi)`: `gap` across x and z from the body's feet, over the heights `lo` to `hi`; each measured as
+/// [`to_thing`] measures, from the body's edge and in height by [`off_height`]. A caller that knows a thing's surface
+/// better than its entry's box does (a thing drawn over its own shape, #8187) measures to it so.
+pub fn to_named_or_surface(
+    build: Build,
+    from: Vec3,
+    named: Option<Vec3>,
+    surface: Option<(i64, i64, i64)>,
+) -> Option<i64> {
+    let reach = crate::slots::standing_reach(build);
+    let radius = build.size.radius_mm() * 1000;
+    let gap = |h: i64, lo: i64, hi: i64| {
+        with_height(
+            h.saturating_sub(radius).max(0),
+            off_height(from.y, reach, lo, hi),
+        )
+    };
+    let named = named.map(|p| gap(flat([from.x, from.z], [p.x, p.z]), p.y, p.y));
+    let surface = surface.map(|(h, lo, hi)| gap(h, lo, hi));
     match (named, surface) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),

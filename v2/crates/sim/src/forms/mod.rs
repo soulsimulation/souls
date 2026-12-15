@@ -225,6 +225,9 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
     fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
         self.inner.round(body, target, point)
     }
+    fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
+        self.inner.stand_within(body, target, point, reach)
+    }
 }
 
 /// [`SeatReach`] for `body` and the seat `place` of `slots`, over `inner`.
@@ -1310,6 +1313,14 @@ impl Forms {
         self.runs.get(run)?.runner.at()
     }
 
+    /// Whether `body`'s run is in its approach: walking, with only a rise or another walk before it (#8276).
+    pub fn approaching(&self, body: Id) -> bool {
+        self.by_body
+            .get(&body)
+            .and_then(|run| self.runs.get(run))
+            .is_some_and(|fr| !fr.rounding && fr.runner.approaching())
+    }
+
     /// The node `body`'s run in progress acts on, while a step of it is in progress ([`Forms::at`]).
     pub fn at_node(&self, body: Id) -> Option<Id> {
         let fr = self.runs.get(self.by_body.get(&body)?)?;
@@ -1996,17 +2007,26 @@ impl Forms {
         // while others' turns run. Its own running turn is preempted as any is, below.
         // A leave (#7472): a run that starts with a rise out of a place the actor holds in the thing and hands the
         // actor `here` is always accepted. It holds only that place, whatever else it writes (a door it opens on its
-        // way), and another run holding the thing whole does not refuse it.
+        // way), and another run holding the thing whole does not refuse it. A form whose only steps are its own rises
+        // carries its `here` in them (a piano's `stop`): it hands the actor out when it ends a role of the actor's own.
+        // A leave of the actor's own role (#8306) is one also when the actor holds no place there (a DJ that went to
+        // the floor and left it with the dancer's leave, its DJ's link kept): it has no place to hold, so it reserves
+        // nothing, and nothing another run holds refuses it.
+        let ends_role = effects
+            .iter()
+            .any(|e| matches!(e, form_runner::Effect::Unlink { all: false, .. }));
         let hands_out = long.is_none()
             && matches!(steps.first(), Some(Step::Rise))
-            && effects
+            && (effects
                 .iter()
-                .any(|e| matches!(e, form_runner::Effect::Here));
+                .any(|e| matches!(e, form_runner::Effect::Here))
+                || (ends_role && steps.iter().all(|s| matches!(s, Step::Rise))));
         let leaves = hands_out
-            && w.places
-                .as_ref()
-                .and_then(|p| p.slots.held_place(body))
-                .is_some_and(|p| p.thing == node);
+            && (ends_role
+                || w.places
+                    .as_ref()
+                    .and_then(|p| p.slots.held_place(body))
+                    .is_some_and(|p| p.thing == node));
         // A leave of a place alone (#7485): one that writes no link holds the actor by nothing but the place it hands
         // it out of. Asked by a body that holds no place of the thing, it has nothing to leave, and is refused by name
         // before it writes anything else (a door it opens on its way). A leave that also unlinks a role is its role's.
@@ -2520,6 +2540,39 @@ impl Forms {
         self.timed = timed;
     }
 
+    /// #8297: every thing a run has in use, for what the world itself writes (no run is its own).
+    pub fn in_use(&self) -> Vec<Id> {
+        self.in_use_but(None)
+    }
+
+    /// Every thing a run but `run` has in use. A thing another run holds a seat of, or holds shared as its seat run's
+    /// own (#4575), is in use as one it holds whole is.
+    fn in_use_but(&self, run: Option<RunId>) -> Vec<Id> {
+        self.reserved
+            .iter()
+            .filter(|(_, r)| Some(**r) != run)
+            .map(|(t, _)| *t)
+            .chain(
+                self.slot_runs
+                    .iter()
+                    .filter(|(_, rs)| rs.iter().any(|r| Some(*r) != run))
+                    .map(|((t, _), _)| *t),
+            )
+            .chain(
+                self.sharing
+                    .iter()
+                    .filter(|(_, rs)| rs.iter().any(|r| Some(*r) != run))
+                    .map(|(t, _)| *t),
+            )
+            .chain(
+                self.committing
+                    .iter()
+                    .filter(|(r, _)| Some(**r) != run)
+                    .flat_map(|(_, held)| held.moved.iter().copied()),
+            )
+            .collect()
+    }
+
     /// Writes run `run`'s effects at `at`, but no key already written or waiting to be. Each effect's entries, worked
     /// out against the tree and what is already in [`Forms::out`], go in order, the first carrying its key; they are
     /// one part. All of the run's effects or none: a refusal takes back what this call wrote and is returned.
@@ -2543,32 +2596,7 @@ impl Forms {
             .claims(fr.body)
             .map(|b| hands(b.family()).iter().map(|h| h.slot).collect())
             .unwrap_or_default();
-        // A thing another run holds a seat of, or holds shared as its seat run's own (#4575), is in use as one it
-        // holds whole is.
-        let reserved: Vec<Id> = self
-            .reserved
-            .iter()
-            .filter(|(_, r)| **r != run)
-            .map(|(t, _)| *t)
-            .chain(
-                self.slot_runs
-                    .iter()
-                    .filter(|(_, rs)| rs.iter().any(|r| *r != run))
-                    .map(|((t, _), _)| *t),
-            )
-            .chain(
-                self.sharing
-                    .iter()
-                    .filter(|(_, rs)| rs.iter().any(|r| *r != run))
-                    .map(|(t, _)| *t),
-            )
-            .chain(
-                self.committing
-                    .iter()
-                    .filter(|(r, _)| **r != run)
-                    .flat_map(|(_, held)| held.moved.iter().copied()),
-            )
-            .collect();
+        let reserved = self.in_use_but(Some(run));
         let (len, mut keys) = (self.out.len(), Vec::new());
         // The places the world planned for the things made where the body stands (#6520), in the effects' order.
         let mut places = self

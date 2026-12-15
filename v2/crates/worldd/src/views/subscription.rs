@@ -133,6 +133,15 @@ fn ended_at_body(e: &Effect) -> bool {
         })
 }
 
+/// Whether entry `e` is the world's word to a member that it was not let out at an end (#8306), at that member's body.
+fn not_released(e: &Effect) -> bool {
+    matches!(e.envelope.actor, replica::effects::Actor::World)
+        && e.events
+            .iter()
+            .flatten()
+            .any(|ev| ev.name.as_str() == replica::activity::NOT_RELEASED)
+}
+
 /// Whether entry `e` removes node `n`.
 fn removes(e: &Effect, n: Id) -> bool {
     matches!(&e.body, Body::Changes(cs) if cs.iter().any(|c| matches!(c.change, Change::Remove { node } if node == n)))
@@ -959,6 +968,10 @@ impl Hub {
                         self.former.remove(&a);
                     }
                 }
+                // #8306: `souls:not-released` is written at the body of the one member not let out: to that body alone.
+                Some(_) if not_released(e) => {
+                    members.insert(e.envelope.node);
+                }
                 Some(a) => {
                     members = self.members_of(a);
                     // Its end (the entry removes it): to those who left it before, too.
@@ -969,7 +982,7 @@ impl Hub {
                 None => {}
             }
             self.members_apply(e);
-            if let Some(a) = told.filter(|_| !ended_at_body(e)) {
+            if let Some(a) = told.filter(|_| !ended_at_body(e) && !not_released(e)) {
                 members.extend(self.members_of(a));
             }
             let mut readers = self.readers(e.envelope.audience);

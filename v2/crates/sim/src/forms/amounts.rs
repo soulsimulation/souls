@@ -345,7 +345,7 @@ impl View<'_> {
 
     /// Every thing `body` holds now (its children, and what this tick's entries put in its hands), by id: what a
     /// `remove` of `{"held": <kind>}` reads (#8219).
-    fn held_by(&self, body: Id) -> Vec<Id> {
+    pub(super) fn held_by(&self, body: Id) -> Vec<Id> {
         let mut seen: Vec<Id> = self
             .tree
             .handle(body)
@@ -380,7 +380,7 @@ impl View<'_> {
     }
 
     /// A node's kind (a thing made this tick has the kind its create names).
-    fn kind(&self, node: Id) -> Option<Name> {
+    pub(super) fn kind(&self, node: Id) -> Option<Name> {
         let made = self.changes().find_map(|c| match c {
             Change::Create { node: n, kind, .. } if *n == node => Some(kind.clone()),
             _ => None,
@@ -393,7 +393,7 @@ impl View<'_> {
         })
     }
 
-    fn audience(&self, node: Id) -> Audience {
+    pub(super) fn audience(&self, node: Id) -> Audience {
         self.tree
             .handle(node)
             .and_then(|h| self.tree.node(h))
@@ -589,13 +589,25 @@ impl Cx<'_> {
         Ok((*n, v))
     }
 
-    /// Field `field`'s limit on `node`'s kind, refused `field-unknown` when the kind has no such amount field.
+    /// Field `field`'s limit on `node`'s kind, refused `field-unknown` when the kind has no such amount field: the
+    /// words name the entry or kind it was looked for in (#8267), as a field number alone tells an agent nothing.
     fn limit(&self, node: Id, field: u64) -> R<&Limit> {
         self.fields(node)
             .and_then(|fs| fs.get(&field))
-            .ok_or_else(|| Refusal {
-                name: "field-unknown",
-                detail: format!("field {field} of {}", show(node)),
+            .ok_or_else(|| {
+                let of = match self.view.field(node, F_ENTRY) {
+                    Some(Value::Text(e)) => Some(e.as_str().to_owned()),
+                    _ => self.view.kind(node).map(|k| plain(k.as_str()).to_owned()),
+                };
+                let of =
+                    of.map_or_else(|| "it has no kind".to_owned(), |k| format!("its kind {k}"));
+                Refusal {
+                    name: "field-unknown",
+                    detail: format!(
+                        "amount {field} of {}: {of} has no amount numbered so",
+                        show(node)
+                    ),
+                }
             })
     }
 

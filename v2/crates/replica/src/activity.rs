@@ -763,11 +763,12 @@ pub fn addressed(name: &str, fields: &BTreeMap<u64, Value>) -> Option<BTreeSet<I
 }
 
 /// The events of an activity its members are told wherever they stand (0.135): a join (an offer's answer of yes), its
-/// start, a leave, its end (`souls:activity-ended`, at a member's body), its expiry, a carry's set-down and (#5412) a
-/// crew's `souls:activity-ready`, each with
+/// start, a leave, its end (`souls:activity-ended`, at a member's body), its expiry, a carry's set-down, (#5412) a
+/// crew's `souls:activity-ready` and (#8306) the world's word that it could not let a member out at an end
+/// (`souls:not-released`, at that member's body, to it alone), each with
 /// the activity in field 1 or as the node it is written at. The view tier addresses each to the bodies that were
 /// members as it was written and those it made members (`worldd`'s hub keeps the membership links).
-pub const TO_MEMBERS: [&str; 8] = [
+pub const TO_MEMBERS: [&str; 9] = [
     "souls:activity-joined",
     "souls:activity-started",
     "souls:activity-left",
@@ -778,7 +779,12 @@ pub const TO_MEMBERS: [&str; 8] = [
     "souls:activity-ready",
     // #5378: a member whose Soul's client was away too long, taken out.
     MEMBER_GONE,
+    NOT_RELEASED,
 ];
+
+/// The world's word, at a member's body, that its role's exit did not let it out at a timed thing's end (#7911):
+/// `{1: the thing, 2: why, 3: its words, 4: [role], 5: the timed thing}`.
+pub const NOT_RELEASED: &str = "souls:not-released";
 
 /// How long a member's Soul's client may be away before the world takes the member out of the activity (#5378, T8
 /// of #5269): two minutes of world time. Its place is free again and the rest are told ([`MEMBER_GONE`]).

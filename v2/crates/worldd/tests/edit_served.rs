@@ -6213,13 +6213,16 @@ fn rack_waits(slots: &BTreeMap<String, u64>, filled: &[&str]) -> Value {
 }
 
 fn where_is(w: &Seeded, id: Id) -> (Option<Id>, Option<u64>, Vec3) {
-    let (copy, _) = served_copy(w);
-    let t = copy.tree();
+    place_in(served_copy(w).0.tree(), w.ground, id)
+}
+
+/// [`where_is`] in `t`, a copy of the world whose ground is `ground`.
+fn place_in(t: &replica::tree::Tree, ground: Id, id: Id) -> (Option<Id>, Option<u64>, Vec3) {
     let h = t.handle(id).expect("the node");
     let n = t.node(h).unwrap();
     // A part in a crew's slot has no place of its own on the ground (the crew's node has no slot points).
-    let at = sim::ground::scene::xform_to(t, h, t.handle(w.ground).unwrap())
-        .map_or(Vec3::ZERO, |x| x.pos);
+    let at =
+        sim::ground::scene::xform_to(t, h, t.handle(ground).unwrap()).map_or(Vec3::ZERO, |x| x.pos);
     (n.parent(), n.slot(), at)
 }
 

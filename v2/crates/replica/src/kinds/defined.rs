@@ -1650,13 +1650,25 @@ mod tests {
                 Value::Array(vec![u(572), u(0), u(38), u(38), u(0), u(0), u(2438)]),
             ])
         );
-        // The rack frame's content entry gives its two posts, as the import gives a seeded frame's.
+        // The current entry adds the full-height web to those same two posts.
+        let Value::Array(mut expected) = rows else {
+            panic!()
+        };
+        expected.push(Value::Array(vec![
+            u(0),
+            u(0),
+            u(534),
+            u(19),
+            u(0),
+            u(0),
+            u(2438),
+        ]));
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../content/kinds/construction/rack_upright.json"
         );
         let entry = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
-        assert_eq!(solids_of(&entry), Some(rows));
+        assert_eq!(solids_of(&entry), Some(Value::Array(expected)));
         assert!(record("[[-572, 0, 38, 38, 0, 0, 2438], [572, 0, 38, 38, 0, 0, 2438]]").is_ok());
     }
 
