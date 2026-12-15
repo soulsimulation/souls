@@ -79,6 +79,7 @@ pub type Square = ((i32, i32), Vec<Piece>, Vec<Meet>, Vec<Vec<bool>>, Wet);
 /// The squares a change cuts again: each with its dry pieces, the doorways' meets on them, per piece and triangle
 /// whether it lies on the terrain, and its wet pieces; and the index as the change leaves it.
 pub struct Recut {
+    pub(crate) headroom: super::Headroom,
     pub squares: Vec<Square>,
     pub index: Index,
     /// Whether the open ground's own doorways (its gates, placed by the buildings whose rooms they lead into) changed:
@@ -525,6 +526,7 @@ impl Index {
         if changed_bbs.is_empty() {
             return Ok(Recut {
                 squares: Vec::new(),
+                headroom: Default::default(),
                 index,
                 gates_moved,
                 near: reread,
@@ -552,6 +554,7 @@ impl Index {
             groups.push(group);
         }
         let mut out = Vec::new();
+        let mut headroom = super::Headroom::default();
         for g in groups {
             let mut squares = Vec::new();
             let mut window: Option<[i64; 4]> = None;
@@ -600,6 +603,7 @@ impl Index {
             open.1 = terrain;
             for (i, j) in squares {
                 let p = open.cut_square(i, j);
+                headroom.update((i, j), open.headroom());
                 let on = open.on_terrain(&p.pieces);
                 // Its wet pieces too (#5602): what stands on a shore takes its ground from the water as from the dry.
                 let wet = open
@@ -614,6 +618,7 @@ impl Index {
         out.sort_by_key(|(s, ..)| (s.1, s.0));
         Ok(Recut {
             squares: out,
+            headroom,
             index,
             gates_moved,
             near: reread,

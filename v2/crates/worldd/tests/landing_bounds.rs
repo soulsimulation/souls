@@ -29,6 +29,7 @@ fn add(c: &mut Controller, who: Id, ground: Id, position: Vec3, build: Build) {
         },
         Body {
             id: who,
+            height_mm: build.height_mm,
             pose: Pose {
                 frame: Frame {
                     node: ground,

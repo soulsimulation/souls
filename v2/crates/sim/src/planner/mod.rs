@@ -743,6 +743,7 @@ mod tests {
     fn body(n: u64, node: Id) -> Body {
         Body {
             id: id(n),
+            height_mm: replica::kinds::sizes::Build::STANDARD.height_mm,
             pose: Pose {
                 frame: Frame { node, slot: None },
                 position: Vec3::new(1_000_000, 0, 2_000_000),

@@ -453,6 +453,13 @@ fn dist2(a: Vec3, b: Vec3) -> i128 {
     d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)
 }
 
+fn landing(surfaces: &BTreeMap<Id, Surface>, node: Id, body: &Moved, at: Vec3) -> R<Moved> {
+    let Some(on) = surfaces.get(&node) else {
+        return refuse("no-surface", replica::world_model::show(node));
+    };
+    on.land(body, at)
+}
+
 impl Track {
     /// Lands it on `spot` instead: its line ends there and, when it has a point of its own to stand on, that is there too,
     /// the same place in each one's frame, so the last stretch of the line leads to where it stands (#7549).
@@ -496,6 +503,13 @@ impl Track {
         surfaces: &BTreeMap<Id, Surface>,
         dt: Micros,
     ) -> R<bool> {
+        // Check the actual destination before consuming even the first
+        // waypoint. The line and the landing can be in different frames.
+        let end = self
+            .arrive
+            .or_else(|| self.line.last().copied())
+            .unwrap_or(body.pose.position);
+        let mut landed = landing(surfaces, self.to, body, end)?;
         let p = self.step_position(body.pose.position, dt)?;
         let old = body.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
@@ -504,29 +518,8 @@ impl Track {
         if !self.line.is_empty() {
             return Ok(false);
         }
-        let Some(on) = surfaces.get(&self.to) else {
-            return refuse("no-surface", replica::world_model::show(self.to));
-        };
-        let linear = body.linear;
-        let frame = Frame {
-            node: self.to,
-            slot: None,
-        };
-        let height = match body.pose.support {
-            Support::Surface { height, .. } => height,
-            Support::Slot | Support::Volume { .. } | Support::Track | Support::None => 0,
-        };
-        *body = on.place_built(
-            body.id,
-            frame,
-            self.arrive.unwrap_or(p),
-            body.pose.orientation,
-            Build {
-                hover_mm: height / 1000,
-                ..Build::STANDARD
-            },
-        )?;
-        body.linear = linear;
+        landed.linear = body.linear;
+        *body = landed;
         Ok(true)
     }
 }
@@ -541,6 +534,8 @@ struct Slot {
     /// Whether the input may differ from the one logged: set by every change, so an unchanged body costs no compare.
     touched: bool,
     track: Option<Track>,
+    /// A recut in mid-crossing must not strand the body off its support.
+    track_started: bool,
     /// The activity that installed the current stance track; ordinary replacements are unowned.
     track_activity: Option<Id>,
     /// Identity of this activity-owned installation, including identical replacements.
@@ -847,6 +842,7 @@ impl Controller {
         if self.get(moved.id).is_some() {
             return refuse("body-duplicate", replica::world_model::show(moved.id));
         }
+        let moved = moved.with_height(build.height_mm);
         let input = Input::neutral(moved.pose.orientation);
         self.near.put_moved(&moved);
         self.bodies.insert(
@@ -862,6 +858,7 @@ impl Controller {
                 track_activity: None,
                 track_generation: 0,
                 track_len: 0,
+                track_started: false,
                 landing: 0,
                 along: None,
                 ends: Vec::new(),
@@ -953,6 +950,7 @@ impl Controller {
             Some(s) => s,
             None => self.rested.get_mut(&body).expect("checked body"),
         };
+        s.moved.height_mm = build.height_mm;
         s.build = build;
         Ok(())
     }
@@ -1016,7 +1014,7 @@ impl Controller {
             .bodies
             .get_mut(&moved.id)
             .expect("validated surface-owned body");
-        s.moved = moved;
+        s.moved = moved.with_height(build.height_mm);
         s.build = build;
         s.touched = true;
         Ok(value)
@@ -1230,7 +1228,7 @@ impl Controller {
         )?;
         self.woken.remove(&body);
         if let Some(s) = self.bodies.get_mut(&body) {
-            s.moved = placed;
+            s.moved = placed.with_height(s.build.height_mm);
             s.ground = Ground::Dry;
         }
         // Among the near where it now stands, at once (#6718), not where it was held in the slot (#6995's mark):
@@ -1314,6 +1312,7 @@ impl Controller {
         let across = track.link.is_some();
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
+        s.track_started = false;
         s.track_activity = None;
         if across {
             self.near.remove_body(body);
@@ -1459,6 +1458,7 @@ impl Controller {
         s.landing = 0;
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
+        s.track_started = false;
         s.track_activity = None;
         Ok(())
     }
@@ -1646,6 +1646,20 @@ impl Controller {
         })
     }
 
+    /// Actual destinations now, including replacements since the last step.
+    pub(crate) fn dry_landings(&self, ground: Id) -> impl Iterator<Item = (Size, Vec3, i64)> + '_ {
+        self.bodies.values().filter_map(move |s| {
+            let (to, p) = if let Some((g, _)) = s.glide {
+                (g.land?, g.to)
+            } else {
+                let t = s.track.as_ref()?;
+                (t.to, t.arrive.or_else(|| t.line.last().copied())?)
+            };
+            (to == ground && s.stands_on() == Ground::Dry)
+                .then(|| (s.build.size, p, s.moved.extent()))
+        })
+    }
+
     /// The world's own rule when `body`'s node's ground was rebuilt (G3, #2760): it stands as `placed`, found again on
     /// the new ground where it stood (`moved` when that is anywhere else: never a move), or, standing on none
     /// (`None`), stands still until it is walked out.
@@ -1655,7 +1669,7 @@ impl Controller {
             Some(m) if m.pose.position != s.moved.pose.position => {
                 return refuse("moved", replica::world_model::show(body));
             }
-            Some(m) => s.moved = m,
+            Some(m) => s.moved = m.with_height(s.build.height_mm),
             None => (s.input.velocity, s.moved.linear) = (Vec3::ZERO, Vec3::ZERO),
         }
         s.touched = true;
@@ -2091,7 +2105,14 @@ impl Controller {
             // `Size::room_mm` keeps them), not only of LANDING_ROOM: it never lands beside a body inside its room. A
             // seated body is near too (`mark_held`): its size is read where it rests.
             let mine = s.build.size;
-            let roomy = |q: Vec3| {
+            let roomy = |end: &EndSpot| {
+                let q = end.stand;
+                let at = if t.arrive.is_some() { q } else { end.line };
+                if surfaces(*id, mine, s.stands_on())
+                    .is_none_or(|on| landing(on, t.to, &s.moved, at).is_err())
+                {
+                    return false;
+                }
                 let far = mine.room_mm(Size::Giant) * 1000;
                 !self
                     .near
@@ -2111,12 +2132,12 @@ impl Controller {
                     Some(along) => along
                         .iter()
                         .copied()
-                        .find(|q| roomy(q.stand) && !taken(q.stand, &landings)),
+                        .find(|q| roomy(q) && !taken(q.stand, &landings)),
                     None => s
                         .ends
                         .iter()
                         .copied()
-                        .find(|q| roomy(q.stand) && !lands(q.stand, &landings)),
+                        .find(|q| roomy(q) && !lands(q.stand, &landings)),
                 };
                 match spot {
                     Some(q) => {
@@ -2361,7 +2382,7 @@ impl Slot {
     /// One step of the glide `g` begun at `from` ([`Glide`]): the body to where the glide has it at `at`, the time this
     /// step brings it to (the runner steps the controller with its tick's end), moving at the step's displacement over
     /// `dt`; at its end, landed on `g.land`'s surface as a track's end lands it, or
-    /// held at `to` with no land. A refused landing ends the glide by that name.
+    /// held at `to` with no land. A refused landing prevents departure or pauses a glide under way.
     #[allow(clippy::too_many_arguments)]
     fn glide_one(
         &mut self,
@@ -2384,52 +2405,37 @@ impl Slot {
             ));
             return;
         }
+        let landed = match g
+            .land
+            .map(|floor| landing(surfaces, floor, &self.moved, g.to))
+            .transpose()
+        {
+            Ok(b) => b,
+            Err(r) => {
+                if self.moved.pose.position == from {
+                    self.glide = None;
+                } else if let Some((g, _)) = &mut self.glide {
+                    g.from_at = g.from_at.saturating_add(dt);
+                    g.by = g.by.saturating_add(dt);
+                }
+                o.refused.push((id, r));
+                return;
+            }
+        };
         let end = at;
         let p = g.along(from, &self.glide_via, end);
         let old = self.moved.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         self.moved.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));
         self.moved.pose.position = p;
-        let Some(floor) = g.land.filter(|_| end >= g.by) else {
-            return;
-        };
-        // Landed as a track's end lands a body (`Track::advance`): on the node's surface at `to`, its hover kept.
-        let landed = surfaces
-            .get(&floor)
-            .ok_or_else(|| Refusal {
-                name: "no-surface",
-                detail: replica::world_model::show(floor),
-            })
-            .and_then(|on| {
-                let height = match self.moved.pose.support {
-                    Support::Surface { height, .. } => height,
-                    Support::Slot | Support::Volume { .. } | Support::Track | Support::None => 0,
-                };
-                on.place_built(
-                    id,
-                    Frame {
-                        node: floor,
-                        slot: None,
-                    },
-                    g.to,
-                    self.moved.pose.orientation,
-                    Build {
-                        hover_mm: height / 1000,
-                        ..Build::STANDARD
-                    },
-                )
-            });
-        self.glide = None;
-        match landed {
-            Ok(b) => {
-                let linear = self.moved.linear;
-                self.moved = b;
-                self.moved.linear = linear;
-                self.input.velocity = Vec3::ZERO;
-                self.touched = true;
-            }
-            Err(r) => o.refused.push((id, r)),
+        if let Some(mut b) = landed.filter(|_| end >= g.by) {
+            self.glide = None;
+            b.linear = self.moved.linear;
+            self.moved = b;
+            self.input.velocity = Vec3::ZERO;
+            self.touched = true;
         }
+        self.moved.pose.orientation = self.input.facing;
     }
 
     /// One body's step on its surface, as [`Controller::step`] gives it; whether it takes its new place in "who is
@@ -2444,13 +2450,16 @@ impl Slot {
     ) -> bool {
         self.speak(id, at, &mut o.said);
         self.log(id, at, &mut o.log);
-        self.moved.pose.orientation = self.input.facing;
         if let Some((g, from)) = self.glide {
             self.glide_one(id, g, from, surfaces, dt, at, o);
             return true;
         }
         if let Some(t) = self.track.as_mut() {
-            match t.advance(&mut self.moved, surfaces, dt) {
+            let result = t.advance(&mut self.moved, surfaces, dt);
+            if result.is_ok() {
+                self.moved.pose.orientation = self.input.facing;
+            }
+            match result {
                 Ok(true) => {
                     self.track = None;
                     self.track_activity = None;
@@ -2459,16 +2468,19 @@ impl Slot {
                     // A changed input: logged at the next step (B2's `touched`).
                     self.touched = true;
                 }
-                Ok(false) => {}
+                Ok(false) => self.track_started = true,
                 Err(r) => {
-                    self.track = None;
-                    self.track_activity = None;
-                    self.lands = None;
+                    if !self.track_started {
+                        self.track = None;
+                        self.track_activity = None;
+                        self.lands = None;
+                    }
                     o.refused.push((id, r));
                 }
             }
             return self.track.as_ref().is_none_or(|t| t.link.is_none());
         }
+        self.moved.pose.orientation = self.input.facing;
         // Standing still with no velocity asked: the mover would leave it as it is.
         if self.input.velocity == Vec3::ZERO && self.moved.linear == Vec3::ZERO {
             return false;
@@ -2995,6 +3007,7 @@ mod class_tests {
         };
         c.admit_height(id, short).unwrap();
         assert_eq!(c.build(id), Some(short));
+        assert_eq!(c.body(id).unwrap().height_mm, short.height_mm);
         assert_eq!(c.body(id).map(|b| b.pose), Some(moved.pose));
         for other in [
             Build {

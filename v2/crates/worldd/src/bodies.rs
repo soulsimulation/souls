@@ -822,6 +822,10 @@ impl Bodies {
             })?;
         self.town
             .check_install(&maps.live)
+            .and_then(|()| {
+                self.town
+                    .check_landings(&maps.live, &self.runner.controller)
+            })
             .map_err(|r| replica::edit::Refused {
                 op: None,
                 name: r.name,

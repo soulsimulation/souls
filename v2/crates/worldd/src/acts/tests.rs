@@ -2127,6 +2127,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
             support: replica::pose::Support::Slot,
         };
         let body = Moved {
+            height_mm: replica::kinds::sizes::Build::STANDARD.height_mm,
             id,
             pose,
             linear: Vec3::ZERO,
@@ -2250,6 +2251,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
     };
     let id = |n: u64| Id::new(Scope([0xcd; 16]), n).unwrap();
     let seated = |n: u64, thing: Id, slot: u64| Moved {
+        height_mm: replica::kinds::sizes::Build::STANDARD.height_mm,
         id: id(n),
         pose: replica::pose::Pose {
             frame: Frame {
