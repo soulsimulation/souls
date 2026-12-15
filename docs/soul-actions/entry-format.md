@@ -959,7 +959,11 @@ other key is refused by name. A role has `need`, `most` (its link's most) and `p
 (`open`, `part`, `least`, `turns`, `move`, `on_beat`, `follows`), and:
 
 - `places`: `{"in": "this", "slots": {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}}` writes the slots and their stand
-  points (`stand` left out is `by_<slot>`); `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity: a member who stands up off it keeps
+  points (`stand` left out is `by_<slot>`); `{"in": "this", "posture": "sit", "slots": {"<slot>": {"at_mm", "stand",
+  "yaw_mdeg", "stand_mm"}}}` are the activity's own seats (a shared meal's places at its table, #8301): each a sitting
+  slot facing `yaw_mdeg`, got onto from its stand point at `stand_mm` on the floor (beside or behind it, so the walk and
+  the step onto the seat cross nothing of the thing's but the seat: `tools/entry/table-places.test.mjs`), its join
+  walking there and sitting, its leave rising; `{"in": "here", "posture": "sit", "within_mm"}` is a seat near the activity: a member who stands up off it keeps
   its link while it stays within `within_mm` of the activity in its place (to use a thing there, then sit back down),
   and loses it beyond that, told why (`souls:out-of-reach`, #7943);
   `{"in": "here", "within_mm", "slots": {...}}` are standing places on open ground, written as the slots and stands

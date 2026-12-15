@@ -31,18 +31,15 @@
 //
 // To add an activity: its entry, then one case here with the same fields.
 
-/** #5381: a shared meal. One cook at the pot end of a laid table, three diners on two benches along it. */
+/** #5381: a shared meal. One cook at the pot end of a laid table, three diners at its own places, each at a bowl (#8301). */
 export const meal = {
   name: 'meal',
   title: 'Shared meal',
-  description: 'A laid table with a pot at one end and a bench along each side.',
+  description: 'A laid table with a pot at one end and a bench along each side, a bowl at each place.',
   entry: 'content/kinds/food/shared_meal.json',
   thing: { name: 'meal-table', p: [0, 0, 3] },
-  // a bench seats its two facing its own +z; turned a quarter about up, each faces the table across 0.8 m
-  seats: [
-    { def: 'core/bench@1', name: 'bench-west', p: [-1.25, 0, 3], r: Math.PI / 2 },
-    { def: 'core/bench@1', name: 'bench-east', p: [1.25, 0, 3], r: -Math.PI / 2 },
-  ],
+  // #8301: the table's own benches are its diners' places, so no other seat is placed
+  seats: [],
   people: [
     { name: 'Cook', role: 'cook', away: [0, -3] },
     { name: 'Ash', away: [-5, 1] },

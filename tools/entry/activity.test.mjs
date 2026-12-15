@@ -168,6 +168,31 @@ test('#6484: a member who stays where it is (no posture, no slots) joins by the 
   assert.ok(shortErrors(s).some((x) => x.path === 'roles.player.places.within_mm'));
 });
 
+test('#8301: the activity\'s own seats: a sitting slot facing its way, got onto from its stand point on the floor', () => {
+  const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'shared_meal.json'), 'utf8'));
+  const e = expand(s);
+  assert.deepEqual(e.roles.diner.places, {in: 'this', slots: ['west_1', 'west_2', 'west_3', 'east_1', 'east_2', 'east_3'], posture: 'sit'});
+  assert.deepEqual(e.slots.west_1, {admits: 'body', posture: 'sit', most: 1, at_mm: [-720, 460, -400], yaw_mdeg: 90000, stand: 'by_west_1'});
+  assert.deepEqual(e.points.by_west_1, {role: 'stand', at_mm: [-1300, 0, -400], yaw_mdeg: 90000});
+  assert.deepEqual(e.forms.join_diner.takes.place.select, {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1});
+  assert.deepEqual(e.forms.join_diner.steps.map((x) => x.step), ['walk_to', 'sit']);
+  assert.deepEqual(e.forms.join_diner.effects.map((x) => x.event), ['sat_down_to_eat', 'sat_down']);
+  assert.deepEqual(e.forms.leave_diner.steps.map((x) => x.step), ['rise']);
+  assert.deepEqual(e.forms.leave_diner.effects.map((x) => x.event), ['left_the_table', 'stood_up']);
+  assert.deepEqual(validateEntry(e), []);
+  // A seat needs its stand point on the floor; a standing place has none, and no posture but sit is a seat.
+  const bad = structuredClone(s);
+  delete bad.roles.diner.places.slots.west_1.stand_mm;
+  bad.roles.diner.places.slots.west_2.stand_mm = [-1300, 200, 300];
+  assert.deepEqual(shortErrors(bad).map((x) => x.path), ['roles.diner.places.slots.west_1.stand_mm', 'roles.diner.places.slots.west_2.stand_mm']);
+  const lie = structuredClone(s);
+  lie.roles.diner.places.posture = 'lie';
+  assert.ok(shortErrors(lie).some((x) => x.path === 'roles.diner.places.posture'));
+  const standing = structuredClone(s);
+  delete standing.roles.diner.places.posture;
+  assert.ok(shortErrors(standing).some((x) => x.path === 'roles.diner.places.slots.west_1.stand_mm' && /unknown key/.test(x.reason)));
+});
+
 // #7244: a short file's own forms get their cases too, so a next small kind is one file and a green prove.
 const OWN = {
   format: 'souls-activity/1', kind: 'eden:test_toast', card: 'A bottle on a tray: one proposes a toast.', category: 'celebration', synonyms: ['toast'],

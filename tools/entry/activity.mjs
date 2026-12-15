@@ -9,7 +9,7 @@
 //   node tools/entry/activity.mjs --check                        every short file against its entry; exit 1 on a difference
 //
 // For each role the short file writes the link (`most`), the places and their stands, and two forms: `join_<role>`
-// (take a free slot of its own places, or sit on a free seat near the activity) and `leave_<role>` (stand up if seated, unlink, back
+// (take a free slot of its own places, sit on a free seat of its own (#8301), or sit on a free seat near the activity) and `leave_<role>` (stand up if seated, unlink, back
 // into the place); a role near the activity with no posture and no slots stays where it is: link and unlink alone. A role standing on open ground near the activity (`in: "here"` with `slots`) gets its places and
 // stands and no form: it is joined through the activity's offer and accept. A role's `join` and `leave` add needs, steps and effects after the written ones and name their
 // events. `howto` writes the role's how-to line; `card`, `category` and `synonyms` the card. Everything else in the
@@ -73,20 +73,24 @@ export function shortErrors(s) {
     only(r, ROLE, p, err);
     if (!(isInt(r.most) && r.most > 0)) err(`${p}.most`, 'how many the role takes (its link\'s most), a whole number above zero');
     const pl = r.places;
+    const sits = pl?.in === 'this' && pl.posture !== undefined;
     const ownSlots = () => {
       if (!(isObj(pl.slots) && Object.keys(pl.slots).length)) { err(`${p}.places.slots`, 'the activity\'s own slots for the role: {"<slot>": {"at_mm", "stand", "yaw_mdeg"}}'); return; }
       for (const [slot, d] of Object.entries(pl.slots)) {
         const sp = `${p}.places.slots.${slot}`;
         if (!NAME.test(slot)) err(sp, 'a slot\'s name is lower-case letters, digits and "_"');
         if (!isObj(d)) { err(sp, 'an object: {"at_mm", "stand", "yaw_mdeg"}'); continue; }
-        only(d, ['at_mm', 'stand', 'yaw_mdeg'], sp, err);
+        only(d, ['at_mm', 'stand', 'yaw_mdeg', ...(sits ? ['stand_mm'] : [])], sp, err);
         if (!(Array.isArray(d.at_mm) && d.at_mm.length === 3 && d.at_mm.every(isInt))) err(`${sp}.at_mm`, 'where the slot is, [x, y, z] whole millimetres');
+        // #8301: a seat of the activity's own is got onto from its stand point, which stands apart from it on the floor.
+        if (sits && !(Array.isArray(d.stand_mm) && d.stand_mm.length === 3 && d.stand_mm.every(isInt) && d.stand_mm[1] === 0)) err(`${sp}.stand_mm`, 'where a body stands to sit on the seat, [x, 0, z] whole millimetres on the floor');
         if (d.stand !== undefined && !(typeof d.stand === 'string' && NAME.test(d.stand))) err(`${sp}.stand`, 'the stand point\'s name, or left out for "by_<slot>"');
       }
     };
-    if (!isObj(pl)) err(`${p}.places`, 'an object: {"in": "this", "slots"}, {"in": "here", "within_mm", "slots"} or {"in": "here", "posture": "sit", "within_mm"}');
+    if (!isObj(pl)) err(`${p}.places`, 'an object: {"in": "this", "slots"}, {"in": "this", "posture": "sit", "slots"}, {"in": "here", "within_mm", "slots"} or {"in": "here", "posture": "sit", "within_mm"}');
     else if (pl.in === 'this') {
-      only(pl, ['in', 'slots'], `${p}.places`, err);
+      only(pl, ['in', 'posture', 'slots'], `${p}.places`, err);
+      if (sits && pl.posture !== 'sit') err(`${p}.places.posture`, '"sit" for the activity\'s own seats, or left out for places to stand');
       ownSlots();
     } else if (pl.in === 'here' && pl.slots !== undefined) {
       // Standing places on open ground: joined through the activity's offer and accept, so no join or leave form.
@@ -150,6 +154,8 @@ export function expand(s, {from} = {}) {
     const standing = r.places.in === 'here' && (r.places.slots !== undefined || shaped);
     const stays = r.places.in === 'here' && !standing && r.places.posture === undefined;
     const seated = r.places.in === 'here' && !standing && !stays;
+    // #8301: the activity's own seats (a table's places): walked to, sat on, risen from.
+    const own = r.places.in === 'this' && r.places.posture === 'sit';
     if (shaped) {
       role.places = {in: 'here', within_mm: r.places.within_mm};
       for (const k of ['shape', 'apart_mm', 'row_mm', 'facing']) if (r.places[k] !== undefined) role.places[k] = r.places[k];
@@ -158,10 +164,11 @@ export function expand(s, {from} = {}) {
     else {
       for (const [slot, d] of Object.entries(r.places.slots)) {
         const stand = d.stand ?? `by_${slot}`;
-        points[stand] = {role: 'stand', at_mm: d.at_mm, ...(d.yaw_mdeg !== undefined && {yaw_mdeg: d.yaw_mdeg})};
-        slots[slot] = {admits: 'body', most: 1, at_mm: d.at_mm, stand};
+        const yaw = d.yaw_mdeg !== undefined && {yaw_mdeg: d.yaw_mdeg};
+        points[stand] = {role: 'stand', at_mm: d.stand_mm ?? d.at_mm, ...yaw};
+        slots[slot] = own ? {admits: 'body', posture: 'sit', most: 1, at_mm: d.at_mm, ...yaw, stand} : {admits: 'body', most: 1, at_mm: d.at_mm, stand};
       }
-      role.places = standing ? {in: 'here', slots: Object.keys(r.places.slots), within_mm: r.places.within_mm} : {in: 'this', slots: Object.keys(r.places.slots)};
+      role.places = standing ? {in: 'here', slots: Object.keys(r.places.slots), within_mm: r.places.within_mm} : {in: 'this', slots: Object.keys(r.places.slots), ...(own && {posture: 'sit'})};
     }
     entryRoles[name] = role;
     if (standing) return; // joined through the activity's offer and accept: no join or leave form
@@ -174,10 +181,10 @@ export function expand(s, {from} = {}) {
       // Where another role has places of the activity's own too, this role's are its only choices (#7036).
       ...(!stays && {takes: {[arg]: seated ? {type: 'slot', select: {of: 'free_slots', in: 'parent', anchor: 'this', order: 'nearest', rank: 1}} : {type: 'slot', ...(shares && {of: Object.keys(r.places.slots)}), select: {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1}}}}),
       needs: [...(stays ? [] : [{need: 'slot_free', slot: {arg}}]), ...(join.needs ?? [])],
-      steps: [...(stays ? [] : [{step: 'walk_to', point: {arg}}]), ...(seated ? [{step: 'sit', slot: {arg}}] : []), ...(join.steps ?? [])],
+      steps: [...(stays ? [] : [{step: 'walk_to', point: {arg}}]), ...(seated || own ? [{step: 'sit', slot: {arg}}] : []), ...(join.steps ?? [])],
       effects: [
         {change: 'link', link: name, from: 'actor', event: join.events?.link ?? `joined_as_${name}`},
-        ...(stays ? [] : [{change: 'reparent', what: 'actor', into: {arg}, event: join.events?.place ?? (seated ? 'sat_down' : 'took_place')}]),
+        ...(stays ? [] : [{change: 'reparent', what: 'actor', into: {arg}, event: join.events?.place ?? (seated || own ? 'sat_down' : 'took_place')}]),
         ...(join.effects ?? []),
       ],
     };
@@ -185,10 +192,10 @@ export function expand(s, {from} = {}) {
       who: {link: name},
       starts: 'act',
       needs: [...(leave.needs ?? [])],
-      steps: [...(seated ? [{step: 'rise'}] : []), ...(leave.steps ?? [])],
+      steps: [...(seated || own ? [{step: 'rise'}] : []), ...(leave.steps ?? [])],
       effects: [
         {change: 'unlink', link: name, from: 'actor', event: leave.events?.link ?? `left_as_${name}`},
-        ...(stays ? [] : [{change: 'reparent', what: 'actor', into: 'here', event: leave.events?.place ?? (seated ? 'stood_up' : 'left_place')}]),
+        ...(stays ? [] : [{change: 'reparent', what: 'actor', into: 'here', event: leave.events?.place ?? (seated || own ? 'stood_up' : 'left_place')}]),
         ...(leave.effects ?? []),
       ],
     };

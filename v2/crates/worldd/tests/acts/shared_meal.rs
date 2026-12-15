@@ -1,27 +1,64 @@
 //! #8131: lunch at a table on a served world (lockstep, 50 ms a tick). Eden's shared meal
-//! (`content/kinds/food/shared_meal.json`, read as written) on the open ground, two sofas of two seats beside it. A cook
-//! takes the pot and four diners (and, apart, two) sit down to eat; nothing is served, so a pass is refused. The cook
-//! serves (its hand to the pot): within a second each diner's part, `dine`, runs; one diner passes the bread; the world's
-//! timer finishes the meal two minutes after the serve, every part ends with it and the bread is back.
+//! (`content/kinds/food/shared_meal.json`, read as written) on the open ground. A cook takes the pot and four diners
+//! (and, apart, two) sit down to eat at the table's own places (#8301), each its own, nearest first; nothing is served,
+//! so a pass is refused. The cook serves (its hand to the pot): within a second each diner's part, `dine`, runs; one
+//! diner passes the bread; the world's timer finishes the meal two minutes after the serve, every part ends with it and
+//! the bread is back.
 //! `cargo test -p worldd --test acts shared_meal -- --nocapture`.
 use super::*;
 
-/// A sofa of two seats at `at`: its node and its places as a served world registers them (`sofa_places`, any sofa).
-fn sofa_seats(thing: Id, at: Vec3, ground: Id) -> Vec<sim::slots::PlaceAt> {
-    [(1, -500_000), (2, 500_000)]
-        .into_iter()
-        .map(|(slot, dx)| sim::slots::PlaceAt {
-            thing,
-            place: replica::moves::Place {
-                slot,
-                height: 450_000,
-                stand: [0, 640_000],
-            },
-            point: Vec3::new(at.x + dx, 450_000, at.z + 100_000),
-            facing: Quat::IDENTITY,
-            floor: ground,
-            more: Vec::new(),
-            turns: Vec::new(),
+/// The table's own places, by slot number (the entry's order: the cook's place first), each as a served world registers
+/// it: its point at the table at `at`, its facing, and its stand point in its own frame. Read from the entry.
+fn table_places(meal: &Json, thing: Id, at: Vec3, ground: Id) -> Vec<sim::slots::PlaceAt> {
+    let mm = |v: Option<&Json>, k: usize| match v.and_then(|a| a.arr()).and_then(|a| a.get(k)) {
+        Some(Json::Int(n)) => i64::try_from(*n).unwrap() * 1_000,
+        _ => 0,
+    };
+    let (slots, points) = (
+        meal.get("slots").and_then(Json::obj).unwrap(),
+        meal.get("points").unwrap(),
+    );
+    slots
+        .iter()
+        .enumerate()
+        .map(|(k, (_, d))| {
+            let yaw = match d.get("yaw_mdeg") {
+                Some(Json::Int(y)) => i64::try_from(*y).unwrap(),
+                _ => 0,
+            };
+            let facing = Quat::from_yaw_mdeg(yaw).unwrap();
+            let point = Vec3::new(
+                at.x + mm(d.get("at_mm"), 0),
+                mm(d.get("at_mm"), 1),
+                at.z + mm(d.get("at_mm"), 2),
+            );
+            let stand = points
+                .get(d.get("stand").and_then(Json::str).unwrap())
+                .unwrap()
+                .get("at_mm");
+            let off = Vec3::new(
+                at.x + mm(stand, 0) - point.x,
+                0,
+                at.z + mm(stand, 2) - point.z,
+            );
+            let [w, x, y, z] = facing.parts();
+            let back = Quat::new(w, -x, -y, -z)
+                .or_else(|_| Quat::new(-w, x, y, z))
+                .unwrap();
+            let s = back.rotate(off).unwrap();
+            sim::slots::PlaceAt {
+                thing,
+                place: replica::moves::Place {
+                    slot: k as u64 + 1,
+                    height: point.y,
+                    stand: [s.x, s.z],
+                },
+                point,
+                facing,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            }
         })
         .collect()
 }
@@ -58,27 +95,18 @@ fn lunch_with(diners: usize) {
     let label = format!("{diners} diners");
     let member = |k: usize| id(700 + k as u64);
     let table_at = Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000);
-    // Two sofas, one each side of the table, 2.5 m off its middle: seats 2 to 3 m from it, within the diner's 6 m.
-    let sofas = [
-        (sofa(), Vec3::new(table_at.x - 2_500_000, 0, table_at.z)),
-        (id(71), Vec3::new(table_at.x + 2_500_000, 0, table_at.z)),
-    ];
-    // The cook (member 0) starts 2 m off the pot's end; each diner in front of a seat.
+    // The cook (member 0) starts 2 m off the pot's end; the diners 3 m off the table, west and east in turn.
     let at = move |k: usize| {
         if k == 0 {
             Vec3::new(table_at.x + 1_000_000, 0, table_at.z - 2_000_000)
         } else {
-            let (_, s) = sofas[(k - 1) / 2];
-            let dx = if (k - 1).is_multiple_of(2) {
-                -500_000
-            } else {
-                500_000
-            };
-            Vec3::new(s.x + dx, 0, s.z + 900_000)
+            let side = if k % 2 == 1 { -3_000_000 } else { 3_000_000 };
+            Vec3::new(table_at.x + side, 0, table_at.z + (k as i64 - 2) * 400_000)
         }
     };
     let n = diners + 1;
     let meal = parse(&MEAL.replace("\"eden:shared_meal\"", "\"test:circle\"")).unwrap();
+    let places_of = meal.clone();
     // The walker's `dine` is a long wait, as the body's `dine` runs until it is stopped.
     let walker = parse(
         r#"{ "format": "souls-entry/1", "kind": "test:walker", "owner": "thing",
@@ -100,9 +128,6 @@ fn lunch_with(diners: usize) {
         create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
         create(circle(), CIRCLE, g, table_at),
     ];
-    for (s, p) in sofas {
-        built.push(create(s, SOFA, g, p));
-    }
     for k in 0..n {
         built.push(create(member(k), WALKER, g, at(k)));
     }
@@ -124,24 +149,9 @@ fn lunch_with(diners: usize) {
         for p in placed {
             b.add_body(humanoid(), p)?;
         }
-        // The cook's place at the pot, as a served world registers the entry's slot `at_the_pot`.
-        b.add_place(sim::slots::PlaceAt {
-            thing: circle(),
-            place: replica::moves::Place {
-                slot: 1,
-                height: 0,
-                stand: [0, 0],
-            },
-            point: Vec3::new(table_at.x, 0, table_at.z - 1_450_000),
-            facing: Quat::IDENTITY,
-            floor: ground,
-            more: Vec::new(),
-            turns: Vec::new(),
-        })?;
-        for (s, p) in sofas {
-            for place in sofa_seats(s, p, ground) {
-                b.add_place(place)?;
-            }
+        // The cook's place at the pot and the diners' places, as a served world registers the entry's slots.
+        for place in table_places(&places_of, circle(), table_at, ground) {
+            b.add_place(place)?;
         }
         Ok(b)
     }));
@@ -184,7 +194,7 @@ fn lunch_with(diners: usize) {
             assert!(a.is_ok(), "{label}: {what}: {a:?}");
         }
     };
-    // The cook takes the pot; the diners sit down to eat, one after another (each walks to its nearest free seat).
+    // The cook takes the pot; the diners sit down to eat, one after another (each walks to its nearest free place).
     let cook = intent_bytes(
         member(0),
         1,
@@ -213,6 +223,18 @@ fn lunch_with(diners: usize) {
     let links: Vec<Id> = (1..n)
         .map(|k| link_of(&r, circle(), "diner", member(k)).expect("the diner's link"))
         .collect();
+    // #8301: each diner sits in a place of the table's own, never the cook's, and no two in one.
+    let mut taken = BTreeSet::new();
+    for k in 1..n {
+        let (on, slot) = parent(&r, member(k));
+        assert_eq!(on, Some(circle()), "{label}: diner {k} sits at the table");
+        let slot = slot.expect("a place");
+        assert!(slot > 1, "{label}: diner {k} is not in the cook's place");
+        assert!(
+            taken.insert(slot),
+            "{label}: diner {k} has a place of its own: {slot}"
+        );
+    }
     // Nothing is served yet: a pass is refused (its need's `says`, `not_served_yet`, is the line a Soul reads).
     let early = intent_bytes(member(1), 2, "test:pass", Some(circle()), BTreeMap::new());
     let refused = all(vec![early], t + 1, t + 20);
