@@ -695,7 +695,7 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$keep/rustup-init.sh"
             sh "$keep/rustup-init.sh" -y --quiet --no-modify-path --profile minimal --default-toolchain "$channel" > /dev/null
           fi
-          { echo "RUSTUP_HOME=$RUSTUP_HOME"; echo "CARGO_HOME=$CARGO_HOME"; echo "RUSTUP_TOOLCHAIN=$channel"; echo "CARGO_TARGET_DIR=$keep/target"; } >> "$GITHUB_ENV"
+          { echo "RUSTUP_HOME=$RUSTUP_HOME"; echo "CARGO_HOME=$CARGO_HOME"; echo "RUSTUP_TOOLCHAIN=$channel"; echo "CARGO_TARGET_DIR=$keep/target"; echo "CARGO_BUILD_BUILD_DIR=$keep/target"; } >> "$GITHUB_ENV"
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
       - name: The v2 workspace compiles
         if: steps.what.outputs.rust == 'true'

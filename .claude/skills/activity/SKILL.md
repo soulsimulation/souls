@@ -13,8 +13,7 @@ the short file writes.
 ## The steps, in order
 
 0. **Set up** the checkout once (`pnpm install --frozen-lockfile`, `pnpm assets:pull`, the page and viewer builds,
-   `npm --prefix v2/web ci`). Set `CARGO_BUILD_BUILD_DIR` to a folder in your worktree when worktrees share a build
-   folder, for every step that builds. Cold, the first engine build takes about 3.5 min and the first world start
+   `npm --prefix v2/web ci`). Each checkout builds in its own `v2/target` (`v2/.cargo/config.toml`, #8399). Cold, the first engine build takes about 3.5 min and the first world start
    about 2 min. Search `content/activities/` and `content/kinds/` for the activity and its synonyms first: if it exists
    (the toast does, twice), change it or name yours for how it differs. Choose the shape (a thing with roles, or open
    ground offered) and the move. Write down the clock time at the start of each step: the pull request states them.

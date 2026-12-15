@@ -35,9 +35,9 @@ pnpm build:viewer                      # the people's character set
 npm --prefix v2/web ci                 # the body catalogue's tools (the local Eden of step 6)
 ```
 
-When worktrees share a cargo build folder (a `build-dir` in a cargo config above them), set `CARGO_BUILD_BUILD_DIR`
-to a folder in your own worktree now, and keep it for every step that builds, step 6's showcase too: without it #8131
-once ran a `worldd` without its new moves, and the form was refused `move-unknown`.
+Each checkout builds in its own `v2/target`, whatever a cargo config above the repository says
+(`v2/.cargo/config.toml`, #8399). A shared build folder once let #8131 run a `worldd` without its new moves, and the
+form was refused `move-unknown`.
 
 On a cold checkout, expect the first engine build to take about 3.5 min and the first local world to start in about
 2 min (#8130's trial); a warm one takes seconds.

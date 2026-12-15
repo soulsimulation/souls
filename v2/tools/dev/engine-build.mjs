@@ -82,8 +82,9 @@ const clone = (from, to) => { rmSync(to, { force: true }); copyFileSync(from, to
 /** This checkout's Cargo target: CARGO_TARGET_DIR, else v2/target. */
 export const targetOf = (checkout = HERE_CHECKOUT) => process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(checkout, 'v2/target');
 
-/** Where cargo keeps this target's fingerprints: CARGO_BUILD_BUILD_DIR, else the target itself. */
-export const buildDirOf = (target) => process.env.CARGO_BUILD_BUILD_DIR ? resolve(process.env.CARGO_BUILD_BUILD_DIR) : target;
+/** Where cargo keeps this checkout's fingerprints: CARGO_BUILD_BUILD_DIR, else its own v2/target, as v2/.cargo/config.toml
+ *  says whatever the target (#8399). */
+export const buildDirOf = (checkout = HERE_CHECKOUT) => process.env.CARGO_BUILD_BUILD_DIR ? resolve(process.env.CARGO_BUILD_BUILD_DIR) : join(checkout, 'v2/target');
 
 /** #7626: cargo judges a workspace file by its time alone, so a file whose content changed while its time stayed at or
  *  before the last build (put back by `mv`, `cp -p`, a tar or rsync that keeps times, a tool that restores a saved copy)
@@ -195,11 +196,11 @@ export function engineBuild({ checkout = HERE_CHECKOUT, waitMs = 2 * 3600_000, c
       if (complete(dir)) break;
       say(`no shared build of this engine version (${key.slice(0, 12)}): building it once, in ${target}`);
       ownTarget(checkout, target);
-      const marked = markChanged(checkout, buildDirOf(target), trees);
+      const marked = markChanged(checkout, buildDirOf(checkout), trees);
       if (marked.length) say(`${marked.length} file(s) changed since this target's last build: marked for cargo`);
       compile(checkout, target, sccacheEnv(root));
       // what cargo compiled: these trees, and any file changed during the build is newer than the build to cargo
-      recordCompiled(buildDirOf(target), trees);
+      recordCompiled(buildDirOf(checkout), trees);
       // a checkout edited during the build is not the version it was asked for: that build is not shared
       if (engineKey(checkout) !== key) { say('v2/ or content/ changed during the build: kept in this checkout, not shared'); return answer(true); }
       publish(root, key, target);
