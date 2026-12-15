@@ -1053,39 +1053,6 @@ pub(crate) mod support_tests {
     }
 
     #[test]
-    fn a_retired_side_in_another_crews_record_no_longer_occupies_its_ground() {
-        for (z, clear) in [(0, false), (5_000_000, true)] {
-            let feet = Vec3::new(0, 0, z);
-            let (e, tree, mut c, act) = fixture(Some(feet), 400_000);
-            let key = act.target.unwrap();
-            let other = c
-                .ids()
-                .find(|&id| c.body(id).unwrap().pose.position == feet)
-                .unwrap();
-            let members = e.activities.members(key).unwrap();
-            let ends = [members[0].body, members[1].body];
-            let held = &e.carries[&key];
-            let (_, p, q) = *held.track.last().unwrap();
-            // When a required side retires, the other crew can keep its old
-            // list of sides until its load reaches a safe place to land.
-            let free = |c: &Controller| {
-                super::super::carry_room::among(
-                    std::iter::once(other),
-                    &tree,
-                    c,
-                    &|id| Some([*c.body(id)?; 2]),
-                    held,
-                    ends,
-                    Some(&[(p, q); 2]),
-                )
-            };
-            assert_eq!(free(&c), clear);
-            assert!(c.remove(other));
-            assert!(free(&c));
-        }
-    }
-
-    #[test]
     fn a_recovered_load_held_over_an_obstruction_only_blocks_a_nearby_crew() {
         use sim::controller::Joint;
         for (z, clear) in [(0, false), (5_000_000, true)] {

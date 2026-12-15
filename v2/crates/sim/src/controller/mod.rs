@@ -606,6 +606,21 @@ pub trait Joint {
     /// The crews of the tick that ends at `at`: each by its key, with its bodies. A body named by two crews is the
     /// first's.
     fn crews(&mut self, at: Micros) -> Vec<(Id, Vec<Id>)>;
+    /// An active leader can take a short way round a body with its crew before the walk
+    /// input goes through the usual driver check, logging, mover and atomic admission.
+    fn steer(
+        &mut self,
+        _: &Controller,
+        _: &mut [(Id, Driver, ControllerInput)],
+        _: Micros,
+        _: &dyn Fn(Id) -> Option<Id>,
+    ) {
+    }
+    /// Probe a non-member after the mover has applied the actual surface and track constraints.
+    /// A crew may still have to stand, so an outsider must clear the currently occupied material.
+    fn passes(&self, _: &Controller, _: [Moved; 2]) -> bool {
+        true
+    }
     /// Admit the entire crew and its load or stand them where they were. `path` gives both ends of this
     /// tick, including other walkers' proposed motion, prior crews' actual motion, and waiting crews at rest.
     /// The controller supplies the admitted builds and all bodies, including those in seats.
@@ -2288,13 +2303,14 @@ impl Controller {
         at: Micros,
     ) -> BTreeMap<Id, Gave> {
         let mut joined: BTreeMap<Id, Gave> = BTreeMap::new();
-        // Probe only moving non-crew bodies on copies. Their real step and output order are unchanged.
+        // Probe only moving non-crew bodies on copies. Retain the ordinary output order.
         // A later crew sees earlier crews' admitted paths, and can still stand if its own step conflicts.
         let members: BTreeSet<_> = crews
             .iter()
             .flat_map(|(_, ids)| ids.iter().copied())
             .collect();
         let mut paths = BTreeMap::new();
+        let mut blocked = Vec::new();
         for (&id, slot) in &self.bodies {
             if !members.contains(&id)
                 && (slot.track.is_some()
@@ -2304,7 +2320,27 @@ impl Controller {
             {
                 let mut copy = slot.clone();
                 step_body(id, &mut copy, &mut Gave::default());
-                paths.insert(id, [slot.moved, copy.moved]);
+                let step = [slot.moved, copy.moved];
+                // A glide belongs to its slot's absolute clock. Holding a sample
+                // here would skip part of its path before the scheduled handoff.
+                // Keep its actual proposal visible to crews admitting their walks.
+                if slot.glide.is_some()
+                    || slot.moved.pose == copy.moved.pose
+                    || joint.passes(self, step)
+                {
+                    paths.insert(id, step);
+                } else {
+                    blocked.push(id);
+                }
+            }
+        }
+        // The step was tried on a copy. Stand at the original supported point and
+        // retain the order. No rejected sample reaches the index or the log.
+        for id in blocked {
+            if let Some(slot) = self.bodies.get_mut(&id) {
+                let mut out = Gave::default();
+                slot.stand_held(id, at, &mut out);
+                joined.insert(id, out);
             }
         }
         for (key, crew) in crews {
@@ -3179,6 +3215,71 @@ mod class_tests {
         y: 0,
         z: 554_000,
     };
+
+    #[test]
+    fn an_outsider_glide_keeps_its_clock_and_the_crew_sees_its_path() {
+        struct Watch {
+            glide: Id,
+            crew: Id,
+            seen: Vec<[Vec3; 2]>,
+        }
+        impl Joint for Watch {
+            fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
+                vec![(self.crew, vec![self.crew])]
+            }
+            fn passes(&self, _: &Controller, _: [Moved; 2]) -> bool {
+                false
+            }
+            fn admit(
+                &mut self,
+                _: Id,
+                _: Micros,
+                _: &Controller,
+                path: &dyn Fn(Id) -> Option<[Moved; 2]>,
+            ) -> bool {
+                self.seen
+                    .push(path(self.glide).unwrap().map(|b| b.pose.position));
+                true
+            }
+        }
+        let (id, mut c, floors) = gliding();
+        let crew = Id::new(id.scope(), 2).unwrap();
+        let other = floors[&id]
+            .place(
+                crew,
+                c.body(id).unwrap().pose.frame,
+                Vec3::new(3_000_000, 0, 0),
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        c.add(c.claims(id).unwrap().family().clone(), other)
+            .unwrap();
+        let mut watch = Watch {
+            glide: id,
+            crew,
+            seen: vec![],
+        };
+        let glide = Glide {
+            to: GLIDE_TO,
+            from_at: 0,
+            by: 600_000,
+            land: None,
+        };
+        let via = [Vec3::new(60_000, 0, 250_000)];
+        c.glide_along(id, glide, via.to_vec()).unwrap();
+        let mut prev = Vec3::ZERO;
+        for tick in 1..=12 {
+            let at = tick * 50_000;
+            let out = c.step_jointly(|_, _, _| Some(&floors), 50_000, at, 1, &mut watch);
+            assert!(out.refused.is_empty());
+            let expected = glide.along(Vec3::ZERO, &via, at);
+            assert_eq!(c.body(id).unwrap().pose.position, expected, "at {at}");
+            assert_eq!(watch.seen.last(), Some(&[prev, expected]));
+            prev = expected;
+        }
+        assert_eq!(prev, GLIDE_TO);
+        assert!(c.carried(id));
+    }
 
     /// (a) A glide of 554 mm over 600 ms moves the body at most 70 mm in any one 50 ms step (the eased curve's peak
     /// is 1.5 times the mean, 69.25 mm), only ever toward its end, and is exactly at it after the step at 550 ms.

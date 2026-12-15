@@ -413,7 +413,6 @@ pub struct CarryJoint<'a> {
     e: &'a mut Engine,
     live: &'a Tree,
     loads: BTreeMap<Id, (Id, Option<carry_room::Sweep>)>,
-    carriers: BTreeSet<Id>,
 }
 
 impl sim::controller::Joint for CarryJoint<'_> {
@@ -452,6 +451,66 @@ impl sim::controller::Joint for CarryJoint<'_> {
                     .map(|(&body, _)| (body, vec![body])),
             )
             .collect()
+    }
+
+    fn steer(
+        &mut self,
+        c: &Controller,
+        controls: &mut [(Id, sim::controller::Driver, replica::pose::ControllerInput)],
+        at: Micros,
+        order: &dyn Fn(Id) -> Option<Id>,
+    ) {
+        let e = &mut *self.e;
+        e.passes
+            .retain(|key, p| e.led.get(key).is_some_and(|l| l.walk == p.walk));
+        for (key, led) in &e.led {
+            let Some((_, _, input)) = controls.iter_mut().find(|v| v.0 == led.front) else {
+                continue;
+            };
+            let Some(carry) = e.carries.get(key) else {
+                continue;
+            };
+            if order(led.front) != Some(led.walk)
+                || led.turn.is_some()
+                || carry.lifting()
+                || carry.lowering()
+                || carry.held.is_some()
+                || input.velocity == Vec3::ZERO
+            {
+                continue;
+            }
+            let Some([a, b, ..]) = e.activities.members(*key) else {
+                continue;
+            };
+            if led.front != a.body || c.carried(a.body) || c.carried(b.body) {
+                continue;
+            }
+            if !e.passes.contains_key(key)
+                && let Some(pass) = carry_room::Pass::new(c, carry, *led, b.body, at)
+            {
+                e.passes.insert(*key, pass);
+            }
+            if let Some(pass) = e.passes.get_mut(key)
+                && let Some(v) = pass.velocity(c, a.body, input.velocity, at)
+            {
+                input.velocity = v;
+            }
+        }
+    }
+
+    fn passes(&self, c: &Controller, step: [sim::mover::Body; 2]) -> bool {
+        self.loads.iter().all(|(&key, (ground, sample))| {
+            let Some(carry) = self.e.carries.get(&key) else {
+                return true;
+            };
+            if carry.lowering() || self.e.kept.contains_key(&key) {
+                return true;
+            }
+            let members = self.e.walk_carriers(carry, c);
+            sample
+                .as_ref()
+                .is_some_and(|sweep| sweep.passes(self.live, *ground, c, step, members))
+        })
     }
 
     fn admit(
@@ -512,8 +571,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 .node_at(f, k)
                 .and_then(|node| carry.step_samples(at, node))
         });
-        if !carry_room::among(
-            self.carriers.iter().copied(),
+        if !carry_room::clear(
             self.live,
             controller,
             path,
@@ -687,6 +745,7 @@ pub struct Engine {
     /// The carries a tick of the controller asked about since the bodies' step began (#6300): each has stepped with
     /// its crew, been held, or is broken off by the engine's tick; none is checked again after its bodies moved.
     joint_asked: BTreeSet<Id>,
+    passes: BTreeMap<Id, carry_room::Pass>,
     /// The crews whose load came to rest this tick (#5533): its move out of the crew's slot is not yet in the tree the
     /// tick's acts read. Cleared as each tick begins.
     landed: BTreeSet<Id>,
@@ -2113,6 +2172,7 @@ impl Engine {
             kept: BTreeMap::new(),
             joint_held: BTreeMap::new(),
             joint_asked: BTreeSet::new(),
+            passes: BTreeMap::new(),
             rerun: Vec::new(),
             landed: BTreeSet::new(),
             answering: BTreeMap::new(),
@@ -4682,7 +4742,6 @@ impl Engine {
             self.read_fixed(live, versions);
         }
         CarryJoint {
-            carriers: self.carriers(),
             e: self,
             live,
             loads: BTreeMap::new(),
@@ -5136,7 +5195,6 @@ impl Engine {
             // down where its last sample had it.
             let unread = self.read_fixed(tr, versions);
             let mut blocked = Vec::new();
-            let carriers = self.carriers();
             for (activity, ends, f, k) in step {
                 // #6300: why a tick of the controller held its crew where it stood, if one did: it stops from there.
                 let held = self.joint_held.remove(&activity);
@@ -5171,8 +5229,7 @@ impl Engine {
                                 .node_at(f, k)
                                 .and_then(|node| carry.step_samples(now, node))
                                 .is_ok_and(|s| {
-                                    !carry_room::among(
-                                        carriers.iter().copied(),
+                                    !carry_room::clear(
                                         tr,
                                         c,
                                         &|id| Some([*c.body(id)?; 2]),
@@ -8931,18 +8988,6 @@ impl Engine {
             .map(|(_, id)| id)
     }
 
-    /// Include standing holders and loads awaiting transfer.
-    fn carriers(&self) -> BTreeSet<Id> {
-        let mut ids: BTreeSet<_> = self.stance_face.keys().copied().collect();
-        for (key, carry) in self.carries.iter().chain(&self.carry_landings) {
-            if let Some(members) = self.activities.members(*key) {
-                ids.extend(members.iter().take(2).map(|m| m.body));
-            }
-            ids.extend(carry.sides.iter().map(|s| s.0));
-        }
-        ids
-    }
-
     /// Each load being carried, where its carry's last sample has it, as walkers keep apart from it (moving-group rule
     /// 3, [`sim::host::Carried`]): its outline as it is held, between its ends along the carry, at its carriers' feet,
     /// moving at its last two samples' pace; seen by every walker but its own carriers.
@@ -8990,7 +9035,9 @@ impl Engine {
                 .members(*a)
                 .unwrap_or(&[])
                 .iter()
+                .take(2)
                 .map(|m| m.body)
+                .chain(carry.sides.iter().map(|s| s.0))
                 .collect();
             out.push(sim::host::Carried::new(
                 carry.board,
@@ -9003,6 +9050,23 @@ impl Engine {
             ));
         }
         out
+    }
+
+    // A required side can remain recorded on a kept or lowering load
+    // after leaving the activity. Only its current holders get right of way.
+    fn walk_carriers<'a>(
+        &'a self,
+        carry: &'a Carry,
+        c: &'a Controller,
+    ) -> impl Iterator<Item = Id> + Clone + 'a {
+        self.activities
+            .members(carry.activity)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .filter(move |(i, m)| *i < 2 || carry.sides.iter().any(|s| s.0 == m.body))
+            .map(|(_, m)| m.body)
+            .filter(move |&id| c.body(id).is_some())
     }
 
     /// Where carry `a`'s front walk to `goal` turns its crew (moving-group rule 3): the goal on its ground's plan and

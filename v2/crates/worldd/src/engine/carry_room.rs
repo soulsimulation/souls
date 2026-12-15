@@ -76,6 +76,7 @@ pub(super) fn apart(a: Path, b: Path) -> bool {
 
 pub(super) struct Sweep {
     centres: [Vec3; 2],
+    still: Option<[Vec3; 3]>,
     axes: Vec<(Vec3, i128)>,
     // A release aside crosses at its old height before it descends.
     descent: Option<Box<Sweep>>,
@@ -193,9 +194,60 @@ impl Sweep {
         }
         Some(Self {
             centres,
+            still: (a == b && p == q).then_some(first),
             axes,
             descent: None,
         })
+    }
+
+    /// For a stationary load, the whole box can lie behind the
+    /// walker even when no single face separates a rounded corner.
+    /// If every point is behind the plane normal to this step, its
+    /// distance from the walker cannot decrease anywhere on the step.
+    pub(super) fn opens(&self, p: Path) -> bool {
+        let Some(sides) = self.still else {
+            return false;
+        };
+        let Ok(d) = p.feet[1].minus(p.feet[0]) else {
+            return false;
+        };
+        let Ok(r) = p.feet[0].minus(self.centres[0]) else {
+            return false;
+        };
+        if d.y != 0 || d == Vec3::ZERO || self.descent.is_some() {
+            return false;
+        }
+        dot(r, d) >= sides.iter().map(|v| dot(*v, d).abs()).sum::<i128>()
+    }
+
+    /// Check a crossing against both the material and each carrier at rest.
+    /// Moving crews subsequently check their joint sweeps against the admitted steps.
+    pub(super) fn passes(
+        &self,
+        tree: &Tree,
+        ground: Id,
+        c: &Controller,
+        step: [Body; 2],
+        mut crew: impl Iterator<Item = Id> + Clone,
+    ) -> bool {
+        let me = step[0].id;
+        if crew.clone().any(|id| id == me) {
+            return true;
+        }
+        let path = |id| {
+            if id == me {
+                Some(step)
+            } else {
+                Some([*c.body(id)?; 2])
+            }
+        };
+        let Some(walker) = body_path(tree, ground, c, &path, me) else {
+            return false;
+        };
+        (self.clear(walker) || self.opens(walker))
+            && crew.all(|id| {
+                body_path(tree, ground, c, &path, id).is_some_and(|other| apart(walker, other))
+            })
     }
 
     /// Project the outsider's full upright cylinder, relative to the moving centre. Separating on
@@ -306,26 +358,6 @@ pub(super) fn clear(
     ends: [Id; 2],
     sample: Option<&[Sample; 2]>,
 ) -> bool {
-    among(
-        controller.ids(),
-        tree,
-        controller,
-        path,
-        carry,
-        ends,
-        sample,
-    )
-}
-
-pub(super) fn among(
-    others: impl Iterator<Item = Id>,
-    tree: &Tree,
-    controller: &Controller,
-    path: &dyn Fn(Id) -> Option<[Body; 2]>,
-    carry: &Carry,
-    ends: [Id; 2],
-    sample: Option<&[Sample; 2]>,
-) -> bool {
     let body = |id| body_path(tree, carry.ground, controller, path, id);
     let mut crew = Vec::new();
     for id in ends.into_iter().chain(carry.sides.iter().map(|s| s.0)) {
@@ -341,11 +373,7 @@ pub(super) fn among(
         }
         None => None,
     };
-    // A suspended load keeps its outline until transfer. A side listed on
-    // that load may have retired in the meantime. Only live bodies occupy
-    // room, including those now resting or seated. Keep missing paths for
-    // live bodies as refusals.
-    for id in others.filter(|id| controller.body(*id).is_some()) {
+    for id in controller.ids() {
         if crew.iter().any(|(who, _)| *who == id) {
             continue;
         }
@@ -357,6 +385,110 @@ pub(super) fn among(
         }
     }
     true
+}
+
+/// For a plain walk that would bring the long side through a standing body, take the crew
+/// lengthways past it first. These are directions for a walker's input, never positions to install.
+/// One bounded attempt per walk. A moving obstacle or a timeout gives control back to the walk.
+pub(super) struct Pass {
+    pub walk: Id,
+    other: Id,
+    at: Vec3,
+    corners: Vec<Vec3>,
+    until: i64,
+}
+
+impl Pass {
+    pub fn new(c: &Controller, carry: &Carry, led: super::Led, back: Id, now: i64) -> Option<Self> {
+        let goal = led.goal?;
+        let f = c.body(led.front)?.pose.position;
+        let k = c.body(back)?.pose.position;
+        let mid = Vec3::new((f.x + k.x) / 2, f.y, (f.z + k.z) / 2);
+        let delta = goal.minus(f).ok()?;
+        let [go, cross] = Carry::place_of(f, k, mid.plus(delta).ok()?);
+        let (plan, band) = carry.load.as_held().ok()?;
+        let width = c.build(led.front)?.size;
+        // Allow a fifth of a second of travel for the trailing end to follow the change of direction.
+        let margin = super::CREW_PACE / 5;
+        for other in c.ids() {
+            if other == led.front || other == back || carry.sides.iter().any(|x| x.0 == other) {
+                continue;
+            }
+            let m = c.body(other)?;
+            let p = m.pose.position;
+            let build = c.build(other)?;
+            if m.pose.frame.node != carry.ground
+                || m.pose.frame.slot.is_some()
+                || m.linear != Vec3::ZERO
+                || i128::from(p.y) >= i128::from(f.y) + i128::from(band[1])
+                || i128::from(p.y) + i128::from(build.height_mm) * 1000
+                    <= i128::from(f.y) + i128::from(band[0])
+            {
+                continue;
+            }
+            let [along, side] = Carry::place_of(f, k, p);
+            let room = width
+                .apart_mm(build.size)
+                .max(c.build(back)?.size.apart_mm(build.size))
+                * 1000;
+            let r = build.size.radius_mm() * 1000;
+            let edge = (plan.half_width + r).max(room) + margin;
+            if side == 0
+                || side.signum() != cross.signum()
+                || side.abs() > edge
+                || cross.abs() < side.abs() + edge
+                || along.abs() > plan.half_length + r
+            {
+                continue;
+            }
+            // If the end has already passed by the time the side reaches the obstacle, keep the straight walk.
+            let before = (side.abs() - plan.half_width - r).max(0);
+            if i128::from(go.abs()) * i128::from(before)
+                > i128::from(cross.abs()) * i128::from(along * go.signum() + plan.half_length + r)
+            {
+                continue;
+            }
+            let to = along
+                + (go - along).signum()
+                    * ((super::apart(f, k) / 2 + room).max(plan.half_length + r) + margin);
+            if go == along {
+                continue;
+            }
+            let corner = |x| {
+                let [u, v] = super::on_plan([to, x], [f.x - k.x, f.z - k.z]);
+                f.plus(Vec3::new(u, 0, v)).ok()
+            };
+            let n = side.signum() * edge;
+            return Some(Self {
+                walk: led.walk,
+                other,
+                at: p,
+                corners: vec![corner(side + n)?, corner(side - n)?],
+                until: now.saturating_add(8_000_000),
+            });
+        }
+        None
+    }
+
+    pub fn velocity(&mut self, c: &Controller, who: Id, input: Vec3, now: i64) -> Option<Vec3> {
+        if now >= self.until
+            || c.body(self.other)
+                .is_none_or(|m| m.pose.position != self.at || m.linear != Vec3::ZERO)
+        {
+            self.corners.clear();
+        }
+        let f = c.body(who)?.pose.position;
+        let pace = super::apart(input, Vec3::ZERO);
+        while let Some(p) = self.corners.last() {
+            if super::apart(f, *p) > 100_000 {
+                let d = super::apart(f, *p).saturating_add(1);
+                let component = |n: i64| (i128::from(n) * i128::from(pace) / i128::from(d)) as i64;
+                return Some(Vec3::new(component(p.x - f.x), 0, component(p.z - f.z)));
+            }
+            self.corners.pop();
+        }
+        None
+    }
 }
 
 #[cfg(test)]
