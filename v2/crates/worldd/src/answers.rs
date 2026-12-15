@@ -373,7 +373,7 @@ pub const BODIES: u64 = 4;
 pub const TICK: u64 = 5;
 /// The field of a tick's part holding the zone's state hash after the tick (K18): [`state_hash`].
 pub const STATE: u64 = 6;
-/// The field of a tick's part listing the set-down intents accepted in it (#5911): `[[intent id, actor key, actor,
+/// The field of a tick's part listing accepted set-downs and explicit placements (#5911, #8290): `[[intent id, actor key, actor,
 /// sequence], ...]`. A terminal row in [`ANSWERED`] retires one; a restart answers those left `act.interrupted`.
 const PENDING_SETDOWNS: u64 = 7;
 
@@ -3056,6 +3056,15 @@ impl Clock {
         self.replies.push((waiters, frame, stamps));
     }
 
+    /// Withdraw a placement before answering it. A map already with the checker can arrive later.
+    fn stop_put(&mut self, id: Id, now: Micros) {
+        if self.pending_setdowns.contains_key(&id)
+            && let Some(e) = self.engine.as_mut()
+        {
+            e.stop_put(id, self.replica.tree(), now);
+        }
+    }
+
     /// Ends open act `id` with `answer`.
     fn end(&mut self, id: Id, answer: impl FnOnce(&Clock) -> Answer) {
         let Some(o) = self.open.remove(&id) else {
@@ -3488,6 +3497,7 @@ impl Clock {
                 self.note(open, MOVE_ENDED, Some(STOPPED), now);
             }
             if cut != Some(Cut::Finishing) {
+                self.stop_put(open, now);
                 self.end(open, |c| c.refusal(actor, stopped, how));
             }
             self.next_intent += 1;
@@ -3834,7 +3844,8 @@ impl Clock {
             .min(now.saturating_add(open_for(edit, self.deadline)));
         self.deadlines.open(body, id, due);
         self.in_flight.insert((key.clone(), sequence), id);
-        if matches!(&taken, Taken::Engine(a) if a.verb == engine::Verb::SetDown) {
+        if matches!(&taken, Taken::Engine(a) if matches!(a.verb, engine::Verb::SetDown | engine::Verb::Put))
+        {
             let context = SetDownAnswer {
                 id,
                 key: key.clone(),
@@ -4286,11 +4297,23 @@ impl Clock {
     /// rebuilt with it; then its intent is answered and the engine told, or refused by name, nothing written.
     fn crews_parts(&mut self, now: Micros) {
         let mut kept = Vec::new();
-        for (mut r, checked) in std::mem::take(&mut self.seated) {
+        for (mut r, mut checked) in std::mem::take(&mut self.seated) {
+            // A cancelled fit's callback belongs to that request alone. Even retry and
+            // part_written would act on a replacement fit by the same crew.
+            if r.step == crate::assembly::Step::ExplicitPut
+                && !(r
+                    .answer_intent()
+                    .is_some_and(|id| self.open.contains_key(&id))
+                    && self.engine.as_ref().is_some_and(|e| e.current_put(&r)))
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                continue;
+            }
             // #7353: a landing judged only: its guard's verdict, against the bodies as they stand now, goes back to the
             // engine and nothing is written. Clear unless a body is in its way; stale, asked again.
             if r.step == crate::assembly::Step::Probe {
-                let mut checked = checked;
                 let answer = match &mut checked {
                     Ok(Some(pm)) => {
                         kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
@@ -4327,7 +4350,6 @@ impl Clock {
             }
             // #7128: a lift written after the tick it was prepared for starts now.
             engine::Engine::lift_from(&mut r.effects, now);
-            let mut checked = checked;
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies)
                 && let Some(maps) = &pm.maps
                 && let Err(e) = b.check_map(maps)
@@ -7317,6 +7339,14 @@ impl Clock {
                     detail: "the world has no rules or no bodies for them".into(),
                 }),
             };
+            // A fit can outlast the ordinary act deadline. Allow the final sample, checker
+            // dispatch and commit ticks. run_started still caps this at the caller's expiry.
+            if r.is_ok()
+                && let Some((end, until)) = self.engine.as_mut().and_then(|e| e.put_started(&a))
+            {
+                let due = until.saturating_add(self.tick_us.saturating_mul(3));
+                self.run_started(a.id, due, Some(end), now);
+            }
             let waits = self.engine.as_ref().is_some_and(|e| e.waits(a.id));
             match r {
                 // A take or a seating is answered at its commit through the walkers' maps (0.135 A2); a lift that
@@ -7661,6 +7691,7 @@ impl Clock {
                 now,
             );
         }
+        self.stop_put(id, now);
         self.end(id, |c| c.refused(actor, sequence, r));
     }
 
@@ -8932,6 +8963,7 @@ impl Clock {
                 }
                 None => {}
             }
+            self.stop_put(id, now);
             self.end(id, |c| c.refusal(actor, sequence, TIMED_OUT));
         }
         // 1. The clock's mapping, when this start applies one (E7b, #3516); then the world node's sky: its timers due

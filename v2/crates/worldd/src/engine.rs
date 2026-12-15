@@ -1848,6 +1848,27 @@ impl Engine {
             || self.answering.values().any(|i| *i == id)
     }
 
+    /// The end of an explicit fit and its bounded allowance for the walkers' map.
+    pub(crate) fn put_started(&mut self, a: &Act) -> Option<(Micros, Micros)> {
+        if a.verb != Verb::Put {
+            return None;
+        }
+        let end = self.asm.as_mut()?.explicit_put(a.target?, a.id)?;
+        Some((end, end.saturating_add(self.seat_wait)))
+    }
+
+    pub(crate) fn current_put(&self, r: &crate::assembly::Ready) -> bool {
+        self.asm.as_ref().is_some_and(|asm| asm.current_put(r))
+    }
+
+    pub(crate) fn stop_put(&mut self, id: Id, live: &Tree, now: Micros) {
+        if let Some(activity) = self.asm.as_mut().and_then(|asm| asm.stop_put(id)) {
+            self.seat_since.remove(&activity);
+            self.retried.remove(&activity);
+            self.stop_refused(&mut live.frozen(), now);
+        }
+    }
+
     /// The crews' set-downs whose load has come to rest since the last call (#5067), by intent: each answered now.
     pub fn answered(&mut self) -> Vec<Id> {
         std::mem::take(&mut self.answered)
@@ -7028,7 +7049,7 @@ impl Engine {
     /// ([`SEAT_WAIT`]) of world time from its first stale try, and its raise does not count that as a commit that never
     /// came back. Past it a raise stops held where it stands (`raise.map-busy`, never turned back); a set-in is refused.
     pub fn retry(&mut self, r: crate::assembly::Ready, now: Micros, live: &Tree) -> bool {
-        if r.step == crate::assembly::Step::Seated {
+        if r.step.seating() {
             let since = *self.seat_since.entry(r.activity).or_insert(now);
             if now.saturating_sub(since) > self.seat_wait {
                 self.seat_since.remove(&r.activity);
@@ -7676,7 +7697,7 @@ impl Engine {
             .asm
             .as_ref()
             .and_then(|a| a.set_in_times(r.activity))
-            .filter(|_| written && r.step == crate::assembly::Step::Seated);
+            .filter(|_| written && r.step.seating());
         if let Some(asm) = self.asm.as_mut() {
             asm.written(r.activity, r.step, written);
         }
@@ -7727,7 +7748,7 @@ impl Engine {
             let mut tree = live.frozen();
             // #5067: a part seated is let go of, unless its crew stays on holding it (a frame in a bay: their node moved
             // under it).
-            if r.step == crate::assembly::Step::Seated && written {
+            if r.step.seating() && written {
                 self.set_sides.remove(&r.activity);
                 self.set_held.remove(&r.activity);
                 let word = (now, Actor::Soul(soul), Cause::Intent(intent));
