@@ -940,6 +940,80 @@ pub(crate) mod support_tests {
     }
 
     #[test]
+    fn a_load_awaiting_landing_commit_only_blocks_a_nearby_crew() {
+        use sim::controller::Joint;
+        for (z, clear) in [(0, false), (5_000_000, true)] {
+            let feet = Vec3::new(0, 0, z);
+            let (mut e, mut tree, c, act) = fixture(Some(feet), 400_000);
+            let key = act.target.unwrap();
+            let town = town(&e, &tree, &act);
+            let other = c
+                .ids()
+                .find(|&id| c.body(id).unwrap().pose.position == feet)
+                .unwrap();
+            // Lower on the live tree, then prepare the last transfer on its copy.
+            let mut held = e.carries.remove(&key).unwrap();
+            let ground = held.ground;
+            let (_, end) = held
+                .release(&tree, 6_000_000, ground, None, "souls:carry-blocked")
+                .unwrap()
+                .unwrap();
+            assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+            e.activities.next = tree.next();
+            e.prepare_landing(&tree, key, held, end).unwrap();
+            assert!(e.carry_landings.contains_key(&key));
+            let mut joint = e.joint(&tree, &town.versions);
+            assert!(joint.crews(end).is_empty());
+            assert_eq!(
+                super::super::carry_room::avoids(
+                    &joint.loads,
+                    mint_id(200),
+                    &tree,
+                    &c,
+                    &|id| Some([*c.body(id)?; 2]),
+                    std::iter::once(other)
+                ),
+                clear
+            );
+        }
+    }
+
+    #[test]
+    fn a_recovered_load_held_over_an_obstruction_only_blocks_a_nearby_crew() {
+        use sim::controller::Joint;
+        for (z, clear) in [(0, false), (5_000_000, true)] {
+            let feet = Vec3::new(0, 0, z);
+            let (mut e, tree, c, act) = fixture(Some(feet), 400_000);
+            let key = act.target.unwrap();
+            let town = town(&e, &tree, &act);
+            let other = c
+                .ids()
+                .find(|&id| c.body(id).unwrap().pose.position == feet)
+                .unwrap();
+            // A restart keeps the loaded slot and a recovered pose, but no movement history.
+            let held = e.carries.get_mut(&key).unwrap();
+            let (_, p, q) = *held.track.last().unwrap();
+            held.track.clear();
+            assert!(held.hoist.is_none() && held.staged.is_none());
+            e.kept
+                .insert(key, ("souls:world-restarted", Some(((p, q), Some(0)))));
+            let mut joint = e.joint(&tree, &town.versions);
+            assert!(joint.crews(6_000_000).is_empty());
+            assert_eq!(
+                super::super::carry_room::avoids(
+                    &joint.loads,
+                    mint_id(200),
+                    &tree,
+                    &c,
+                    &|id| Some([*c.body(id)?; 2]),
+                    std::iter::once(other)
+                ),
+                clear
+            );
+        }
+    }
+
+    #[test]
     fn turn_refuses_body_and_material_passes_before_installing_tracks() {
         // Both are outside the old 315 mm arc guard. Only the load reaches the second one.
         for r in [1_360_000, 500_000] {

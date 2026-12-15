@@ -1969,12 +1969,23 @@ impl Runner {
         followers: &BTreeSet<Id>,
         staged: &mut Staged,
     ) -> Vec<(Id, Refusal)> {
-        town.guard_followers(
+        town.guard_followers_by(
             &self.controller,
             followers,
-            &self.activity_memberships,
             &mut staged.controls,
             self.tick,
+            &|id, other| {
+                if !self.carried.iter().any(|load| load.carriers.contains(&id)) {
+                    return Town::follow_room(&self.activity_memberships, id, other);
+                }
+                // A common build or activity gives no permission to touch another worker.
+                if self.shares_claim(id, other) {
+                    return None;
+                }
+                let a = self.controller.build(id)?.size;
+                let b = self.controller.build(other)?.size;
+                Some(a.apart_mm(b) * 1000 + skills::route::SLACK)
+            },
         )
     }
 
@@ -2286,6 +2297,9 @@ impl Runner {
             &mut staged.controls,
             self.tick,
         );
+        joint.steer(&self.controller, &mut staged.controls, at, &|id| {
+            self.asks.get(&id).map(|a| a.1)
+        });
         refused.extend(hand_on_threads(&staged, &mut self.controller, self.threads));
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).
