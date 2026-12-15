@@ -1485,9 +1485,12 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// motion samples. Main at b52cb68619 writes the previous pin
 /// (80d32fa3...) and this branch writes this one, so the walk first is the whole difference. Re-pinned by #6185: a
 /// walker on the same floor sees a seated body at its place's point, not at its slot frame's origin; with only that line
-/// reverted this branch writes the previous pin (cc36ff07...), so it is the whole difference.
+/// reverted this branch writes the previous pin (cc36ff07...), so it is the whole difference. Re-pinned by #8311: a
+/// part lists the acts taken since the last part that are still open (`answers::OPENED`, field 8), 44 parts of this
+/// history, each with its request's digest; the same 982 records, with field 8 taken out of each part, hash to the
+/// previous pin (dc9412ca...), so the rows are the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "dc9412cab431360602d31e4f1d0ccb50503dba6b3a2e9e7aa2a5ad886f948804";
+    "93936a2f0e6793c85217795c51054b3c68817904a7c8eaa1c36bb1a7fc8646cc";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

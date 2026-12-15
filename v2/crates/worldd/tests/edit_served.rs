@@ -3596,6 +3596,8 @@ mod member_steps;
 mod member_unloaded;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
+#[path = "edit_served/reopened.rs"]
+mod reopened;
 #[path = "edit_served/restart_overlap.rs"]
 mod restart_overlap;
 #[path = "edit_served/step_out.rs"]

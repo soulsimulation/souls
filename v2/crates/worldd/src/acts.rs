@@ -57,7 +57,8 @@
 //!
 //! - **A restart** (N2, 0.133). The forms are read back from the log ([`Acts::recover`]): a run open at the kill is
 //!   ended `restart` in the first tick, so its reservation is freed and the log holds its end. Its intent, never
-//!   answered, is taken afresh when the gateway sends it again: a walk is planned again from where the body stands.
+//!   answered, is taken again under its own id when the gateway sends it again (#8311): a walk is planned again from
+//!   where the body stands, and an effect the log holds under that id is not done again (its first receipt).
 //!
 //! Not here: a form's reservation (F3's link needs both ends in the tree, so a form reserves nothing until bodies are
 //! nodes); resuming a run mid-way after a restart.
