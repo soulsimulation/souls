@@ -1269,13 +1269,22 @@ fn served_kind_bindings(
 /// projected into `live`, a map copy only: the writer records these same fields before any body is admitted, and the
 /// canonical starting replica, the log mark and the checkpoint selection stay as they are.
 fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]) -> R<()> {
+    let catalog =
+        worldd::engine::Physical::current(&Arc::new(Json::Obj(entries.to_vec())), live.tree());
+    let mut physical_rules = built.rules.clone();
+    catalog
+        .install(live.tree(), &mut physical_rules)
+        .map_err(refusal)?;
     let engine = worldd::engine::Engine::new(
         built.header.clone(),
-        built.rules.clone(),
+        physical_rules,
         Vec::new(),
         built.root.scope(),
     )
-    .with_loads(&Arc::new(Json::Obj(entries.to_vec())));
+    .with_stated(
+        &catalog.entries,
+        worldd::engine::Stated::for_tree(&catalog.entries, live.tree()),
+    );
     let mut geometry = engine.starting_geometry(live.tree(), 0).map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;

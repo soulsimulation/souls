@@ -2428,6 +2428,12 @@ impl Assembly {
         Ok(turned)
     }
 
+    /// Keep the active tracks, holds and pending commits when the world's definitions change.
+    pub(crate) fn refresh(&mut self, rules: &Rules, structure: Structure) {
+        self.seating.rules = rules.clone();
+        self.seating.structure = structure;
+    }
+
     pub fn new(header: Header, rules: Rules, structure: Structure) -> Assembly {
         Assembly {
             held_boxes: std::collections::BTreeSet::new(),
