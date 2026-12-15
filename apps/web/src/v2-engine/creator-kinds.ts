@@ -24,6 +24,8 @@ import { isFrame, layerDraws } from './layer-draws.ts';
 import { TICK_US } from './takes.ts';
 import { planPlaces } from './plan-entry.ts';
 import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
+import { KIND_COVER } from './source/kind-bounds.ts';
+import type { CoverFact } from '../gen-mesh/ground-cover-recipe.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
 import { setHeldKindResolver } from './held-kind.ts';
 import { forgetText, showText } from '../gen-mesh/kits/slide.ts';
@@ -173,12 +175,25 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   // #5766: the text fields its faces show, by name, with their numbers (a node's `texts` are by number)
   const texts = own ? Object.fromEntries(textFaces(entry).map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
   const plan = !upload && (!shapes.length || g.frame === true) && planPlaces(entry) !== null;
+  const cover = coverFact(entry.ground);
   return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
+    ...(cover ? { cover } : {}),
     ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }
 
 export {entityId} from './entity-id.ts';
+
+/** #8371: what a kind's entry says it is as ground cover (its `ground`: plants or ground, and the palettes it lays), as
+ *  the world checks it (replica `cover_of`); anything else says nothing. */
+export function coverFact(v: unknown): CoverFact | undefined {
+  const g = obj(v);
+  if (!g || (g.cover !== 'plants' && g.cover !== 'ground') || Object.keys(g).some((k) => k !== 'cover' && k !== 'palettes')) return undefined;
+  if (g.palettes === undefined) return { cover: g.cover };
+  const p = g.palettes;
+  if (!Array.isArray(p) || !p.length || p.length > 8 || new Set(p).size !== p.length || !p.every((x) => typeof x === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(x))) return undefined;
+  return { cover: g.cover, palettes: p as string[] };
+}
 
 type Drawn = NonNullable<ReturnType<typeof kindDef>> & { appearance?: {ref:string;hash:string;origins:readonly string[]} };
 const same = (a: Uint8Array | undefined, b: Uint8Array) => a === b || (!!a && a.length === b.length && a.every((x, i) => x === b[i]));
@@ -379,7 +394,9 @@ export class CreatorKinds {
         live.add(eid);
         if (this.sent.get(eid) === key && m.entities.has(eid) && !send) continue;
         if (send) defs.push(shaped);
-        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(tint !== undefined ? { state: { tint } } : {}) });
+        // #8371: what its kind says it is as ground cover (the content kind's entry), for the page's ground cover
+        const fact = KIND_COVER[plain(n.kind)];
+        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(tint !== undefined ? { state: { tint } } : {}), ...(fact ? { cover: fact } : {}) });
         this.sent.set(eid, key);
         continue;
       }
@@ -406,7 +423,9 @@ export class CreatorKinds {
       // K5: a part carried laid flat is drawn so (the layer's `r: [yaw, x, z]`), and stood up again once set down so
       const r = turnOf(to, this.tilted.has(eid));
       if (to.tilt) this.tilted.add(eid); else this.tilted.delete(eid);
-      upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(shown !== undefined ? { state: shown } : {}), ...(outline ? { params: { outline } } : {}) });
+      // #8371: a thing of a kind whose entry says it is ground cover, placed on an outline, covers it (ground-cover-recipe.ts)
+      const cover = outline ? (d && 'cover' in d ? d.cover : KIND_COVER[plain(n.kind)]) : undefined;
+      upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(shown !== undefined ? { state: shown } : {}), ...(outline ? { params: { outline } } : {}), ...(cover ? { cover } : {}) });
       this.sent.set(eid, key);
     }
     // sent again with each diff until the layer has dropped it (a diff it did not apply loses nothing)
