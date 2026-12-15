@@ -262,6 +262,42 @@ pub(super) fn body_path(
     })
 }
 
+/// Advisory clearance for a joined worker and a translating crew on one ground.
+pub(super) fn walk_clearance(
+    tree: &Tree,
+    c: &Controller,
+    carry: &Carry,
+    samples: [Sample; 2],
+    crew: &[(Id, Vec3)],
+    travel: Vec3,
+    (walker, feet): (Id, [Vec3; 2]),
+) -> Option<bool> {
+    let body = |id, feet| {
+        let from = c.body(id)?;
+        let build = c.build(id)?;
+        let stance = c.input(id)?.stance;
+        (from.pose.frame.node == carry.ground && from.pose.frame.slot.is_none()).then(|| Path {
+            feet,
+            size: build.size,
+            height: build.height_mm * 1000,
+            length: if stance == sim::controller::Stance::Lie {
+                build.height_mm * 1000
+            } else {
+                0
+            },
+        })
+    };
+    let walking = body(walker, feet)?;
+    let material = Sweep::held(tree, carry, samples)?;
+    for &(id, at) in crew {
+        let target = at.plus(travel).ok()?;
+        if !apart(body(id, [at, target])?, walking) {
+            return Some(false);
+        }
+    }
+    Some(material.clear(walking))
+}
+
 pub(super) fn clear(
     tree: &Tree,
     controller: &Controller,

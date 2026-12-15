@@ -105,11 +105,11 @@ fn flat2(a: Vec3, b: Vec3) -> i128 {
 
 /// The walker's existing half-gap rule, applied to a follower's input. Projecting only the excess toward a
 /// stranger preserves sideways movement. Each stranger keeps its own half on the same tick snapshot.
-fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3], rounding: i128) -> Vec3 {
-    let room = i128::from(2 * skills::route::ROOM + skills::route::SLACK);
+fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[(Vec3, i64)], rounding: i128) -> Vec3 {
     let bounds: Vec<_> = near
         .iter()
-        .filter_map(|q| {
+        .filter_map(|(q, room)| {
+            let room = i128::from(*room);
             let u = [i128::from(q.x - p.x), i128::from(q.z - p.z)];
             let gap = (u[0] * u[0] + u[1] * u[1]).isqrt();
             (gap > 0).then(|| {
@@ -142,9 +142,17 @@ fn follower_bound(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3], rounding: i1
     Vec3::new(v[0] as i64, 0, v[1] as i64)
 }
 
+const FOLLOW_ROOM: i64 = 2 * skills::route::ROOM + skills::route::SLACK;
+
+#[cfg(test)]
+pub(crate) fn follower_candidates(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3]) -> Vec<Vec3> {
+    let near: Vec<_> = near.iter().map(|q| (*q, FOLLOW_ROOM)).collect();
+    follower_steps(p, want, tick, &near)
+}
+
 /// A direct guarded step first, or a guarded side step when the direct step would stop at a stranger. Both
 /// sides are tried against the mover by the caller; no route, goal, stopping rule or body pose is changed.
-pub(crate) fn follower_candidates(p: Vec3, want: Vec3, tick: Micros, near: &[Vec3]) -> Vec<Vec3> {
+fn follower_steps(p: Vec3, want: Vec3, tick: Micros, near: &[(Vec3, i64)]) -> Vec<Vec3> {
     // The mover rounds each horizontal displacement to whole micrometres. Reserve two micrometres in
     // proposed inputs, then check the actual probe against the original half-gap below; rounding must not
     // discard every otherwise legal side step at the clearance boundary.
@@ -1220,12 +1228,37 @@ impl Town {
         controls: &mut [(Id, crate::controller::Driver, ControllerInput)],
         tick: Micros,
     ) -> Vec<(Id, Refusal)> {
+        self.guard_followers_by(controller, followers, controls, tick, &|id, other| {
+            Self::follow_room(memberships, id, other)
+        })
+    }
+
+    pub(crate) fn follow_room(
+        memberships: &BTreeMap<Id, BTreeSet<Id>>,
+        id: Id,
+        other: Id,
+    ) -> Option<i64> {
+        let members = memberships
+            .get(&id)
+            .zip(memberships.get(&other))
+            .is_some_and(|(a, b)| !a.is_disjoint(b));
+        (!members).then_some(FOLLOW_ROOM)
+    }
+
+    pub(crate) fn guard_followers_by(
+        &mut self,
+        controller: &Controller,
+        followers: &BTreeSet<Id>,
+        controls: &mut [(Id, crate::controller::Driver, ControllerInput)],
+        tick: Micros,
+        room: &dyn Fn(Id, Id) -> Option<i64>,
+    ) -> Vec<(Id, Refusal)> {
         let mut refused = Vec::new();
         for (id, _, input) in controls {
             if !followers.contains(id) || input.velocity == Vec3::ZERO {
                 continue;
             }
-            match self.follower_input(controller, *id, input.velocity, memberships, tick) {
+            match self.follower_input(controller, *id, input.velocity, room, tick) {
                 Ok(v) => input.velocity = v,
                 Err(r) => {
                     input.velocity = Vec3::ZERO;
@@ -1241,7 +1274,7 @@ impl Town {
         controller: &Controller,
         id: Id,
         want: Vec3,
-        memberships: &BTreeMap<Id, BTreeSet<Id>>,
+        room: &dyn Fn(Id, Id) -> Option<i64>,
         tick: Micros,
     ) -> Result<Vec3, Refusal> {
         use crate::ground::scene;
@@ -1262,13 +1295,9 @@ impl Town {
         };
         let mut near = Vec::new();
         for other in controller.ids().filter(|other| *other != id) {
-            if memberships
-                .get(&id)
-                .zip(memberships.get(&other))
-                .is_some_and(|(a, b)| !a.is_disjoint(b))
-            {
+            let Some(gap) = room(id, other) else {
                 continue;
-            }
+            };
             let b = controller
                 .body(other)
                 .ok_or_else(|| bad("no nearby body".into()))?;
@@ -1298,7 +1327,7 @@ impl Town {
                 .rotate(relative)
                 .map_err(|e| bad(format!("{e:?}")))?;
             if (p.y - body.pose.position.y).abs() < skills::route::LEVEL {
-                near.push(p);
+                near.push((p, gap));
             }
         }
         let p = body.pose.position;
@@ -1306,7 +1335,7 @@ impl Town {
         let surface = view
             .surface_of(body)
             .ok_or_else(|| bad("no follower surface".into()))?;
-        for v in follower_candidates(p, want, tick, &near) {
+        for v in follower_steps(p, want, tick, &near) {
             let moved = Controller::probe(surface, body, walk([v.x, v.z]), tick, 0)?;
             let actual = Vec3::new(
                 (moved.pose.position.x - p.x) * 1_000_000 / tick.max(1),

@@ -3638,6 +3638,12 @@ impl Bodies {
         self.place_moves.keys().copied().collect()
     }
 
+    /// A displaced grant needs a pass without a walk before the same place
+    /// can be requested again. The activity still owns that exact request.
+    pub(crate) fn retrying_place(&self, activity: Id, body: Id, point: Vec3) -> bool {
+        self.places_off.get(&(activity, body)) == Some(&point)
+    }
+
     /// A holder who moved with a part no longer occupies its pickup. The
     /// original target and the granted place can differ on crowded ground.
     pub(crate) fn release_vacated_pickup(&mut self, parent: Id, body: Id, join: Id) {

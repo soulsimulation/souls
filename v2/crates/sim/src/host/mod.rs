@@ -1970,12 +1970,23 @@ impl Runner {
         followers: &BTreeSet<Id>,
         staged: &mut Staged,
     ) -> Vec<(Id, Refusal)> {
-        town.guard_followers(
+        town.guard_followers_by(
             &self.controller,
             followers,
-            &self.activity_memberships,
             &mut staged.controls,
             self.tick,
+            &|id, other| {
+                if !self.carried.iter().any(|load| load.carriers.contains(&id)) {
+                    return Town::follow_room(&self.activity_memberships, id, other);
+                }
+                // A common build or activity gives no permission to touch another worker.
+                if self.shares_claim(id, other) {
+                    return None;
+                }
+                let a = self.controller.build(id)?.size;
+                let b = self.controller.build(other)?.size;
+                Some(a.apart_mm(b) * 1000 + skills::route::SLACK)
+            },
         )
     }
 
