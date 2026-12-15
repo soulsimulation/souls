@@ -1386,11 +1386,12 @@ fn a_door_on_the_open_ground_placed_and_removed_alone_equals_the_whole() {
     }
 }
 
-/// #8213 on Eden: two removals a local cut once left differing from a town built whole. The shop `cd:3610`, whose
-/// removal opens a step off its neighbour's floor onto the open ground; and the cabin `cd:4964`, whose removal
-/// reshapes the open ground's pieces where its neighbour's step lands, moving that step's end by millimetres though its
-/// meets stay. Each is removed from Eden as it is, cut locally, and the town equals a town built whole, in every
-/// prepared class.
+/// #8213 on Eden: two removals a local cut once left differing from a town built whole. The shop
+/// `old-town-south-arcade-1`, whose removal opens a step off its neighbour's floor onto the open ground; and the cabin
+/// `lake-cabin-5`, whose removal reshapes the open ground's pieces where its neighbour's step lands, moving that step's
+/// end by millimetres though its meets stay. Each is removed from Eden as it is, cut locally, and the town equals a
+/// town built whole, in every prepared class. Each is found by its entity in Eden's template, not by a node id: node
+/// ids follow the order the facts load in, and the ids first written here named each building's floor on the export.
 #[test]
 #[ignore = "needs the exported Eden facts file"]
 fn eden_buildings_removed_beside_others_equal_the_whole() {
@@ -1400,6 +1401,7 @@ fn eden_buildings_removed_beside_others_equal_the_whole() {
     );
     let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap_or(path_of.into()))
         .expect("run v2/tools/import-eden/export/export.ts first");
+    let nodes = import_eden::load(&text).expect("the world loads").nodes;
     let mut eden = town_of(&text);
     eden.prepare_classes(CLASSES).unwrap();
     let gh = eden.tree.handle(eden.ground).unwrap();
@@ -1410,11 +1412,14 @@ fn eden_buildings_removed_beside_others_equal_the_whole() {
         .iter()
         .map(|&c| eden.tree.node(c).unwrap().id())
         .collect();
-    for name in ["cd:3610", "cd:4964"] {
-        let b = *kids
-            .iter()
-            .find(|&&b| replica::world_model::show(b) == name)
-            .unwrap_or_else(|| panic!("Eden's {name}"));
+    for (name, entity) in [
+        ("old-town-south-arcade-1", "e_47f02c93"),
+        ("lake-cabin-5", "e_05e1c5f6"),
+    ] {
+        let b = *nodes
+            .get(entity)
+            .unwrap_or_else(|| panic!("Eden's {name} ({entity}) is in the facts"));
+        assert!(kids.contains(&b), "Eden's {name} stands on the open ground");
         let mut t = eden.copy().unwrap();
         let p = part_on(&t, b, vec![Change::Remove { node: b }]);
         let (whole, why, ms) = apply(&mut t, &p);
