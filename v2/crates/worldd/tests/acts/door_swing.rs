@@ -5,6 +5,7 @@
 //! swing has the open refused `in-the-swing`, naming it, and the thing stays shut; a Soul clear of the swing opens it
 //! where it stands. Closing goes to the open leaf where it stands, and from clear of its swing.
 use super::*;
+use replica::effects::TransferRec;
 use replica::kinds::parts;
 use std::sync::Arc;
 
@@ -702,6 +703,60 @@ fn made_as_another_goes_is_drawn_turning(t: Hinged) {
         worldd::swing::holding(&turning.drawn, r.tree(), ground(), inside, 2_000_000).is_none(),
         "and over once its looks have turned it"
     );
+}
+
+/// #8354: a thing with moving parts that arrives from another zone (its create carried by the arrive) is known, and its
+/// leaf drawn turning once it opens, as one made here is.
+fn arrived_from_another_zone_is_drawn_turning(t: Hinged) {
+    let old = world();
+    let header = header_with_door(t, old.header().stored());
+    let mut r = Replica::restored(header.clone(), old.tree().frozen(), old.version());
+    let kinds = Json::Obj(vec![(t.kind.into(), entry(t))]);
+    let mut turning = worldd::swing::Turning::default();
+    turning.start(&kinds, r.tree());
+    // The tree as the arrive leaves it: the thing created. Turning reads the arrive's record, which carries the create.
+    let made = creating(t, r.version());
+    r.apply(&part_of(&header, vec![made.clone()])).unwrap();
+    let Body::Changes(carried) = made.body.clone() else {
+        unreachable!()
+    };
+    let arrive = Effect {
+        body: Body::Transfer(TransferRec::Arrive {
+            transfer: Id::new(LINEAGE, 9_201).unwrap(),
+            carried,
+        }),
+        ..made
+    };
+    turning.committed(&kinds, r.tree(), &[arrive], 50_000);
+    let open = vec![world_effect(
+        r.version(),
+        door(),
+        Change::Set {
+            node: door(),
+            field: t.open,
+            to: Value::Uint(1),
+            by: None,
+        },
+    )];
+    r.apply(&part_of(&header, open.clone())).unwrap();
+    turning.committed(&kinds, r.tree(), &open, 100_000);
+    let held = worldd::swing::holding(
+        &turning.drawn,
+        r.tree(),
+        ground(),
+        off_hinge(600, 400),
+        150_000,
+    );
+    println!(
+        "#8354 {} arrived from another zone, then opened: {held:?}",
+        t.kind
+    );
+    assert_eq!(held.map(|(id, _)| id), Some(door()), "its turn is drawn");
+}
+
+#[test]
+fn i8354_door_arrived_from_another_zone_is_drawn_turning() {
+    arrived_from_another_zone_is_drawn_turning(DOOR);
 }
 
 #[test]
