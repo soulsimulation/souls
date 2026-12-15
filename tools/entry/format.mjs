@@ -18,7 +18,7 @@ export const FORMAT = 'souls-entry/1';
  *  meaning and are covered by its hash; sections 20 and up sit beside it under their own hash (contract T3, #2640).
  *  Section 10 is Engine v2 T3's table of referenced kinds, written by the encoder, never in a file; 12 is `reactions`. */
 export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
-  looks: 20, text: 21, card: 22, howtos: 23, building: 24});
+  looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25});
 export const BESIDE_FROM = 20;
 /** The key naming the short file an entry is written from (#6478): no section, never hashed. */
 export const FROM = 'from';
@@ -192,6 +192,7 @@ export function validateEntry(entry) {
   areas(entry, err);
   roles(entry, err);
   motion(entry, err);
+  ground(entry, err);
   nowLine(entry, err);
   if (entry.vehicle !== undefined) vehicle(entry, err);
   if (entry.ride !== undefined) ride(entry, err);
@@ -614,6 +615,29 @@ function areas(entry, err) {
  *  (#2778): `one_hand` and `two_hands` are carried, `pushed_by_one` and `wheeled` are pushed by one Soul, `two_souls` needs
  *  two (Engine v2 B9), `fixed` does not move. `loose`: how long a thing lasts once nobody holds or owns it, Engine v2 F10
  *  (#2773): `{"ever": true}` or `{"us": <microseconds>}`; owned, or in a slot, a thing lasts. */
+/** What a kind of ground cover is (#8371): `plants` grown over an outline (a meadow, a wood, reeds) or `ground` laid on
+ *  one (a lawn, sand, gravel). A client and the page read it from the kind, never from its name. */
+export const COVERS = Object.freeze(['plants', 'ground']);
+/** The most palettes a kind of ground cover names, and the form of one: a ground palette's name. */
+export const COVER_PALETTES_MOST = 8;
+const PALETTE_WORD = /^[a-z][a-z0-9_-]{0,31}$/;
+/** Section 25, `ground`: `{"cover": plants | ground, "palettes"?: [palette, ...]}`, the ground palettes whose own
+ *  ground the kind lays (none: no palette lays it). A thing or a place laid or grown over an outline. */
+function ground(entry, err) {
+  const g = entry.ground;
+  if (g === undefined) return;
+  if (entry.owner !== 'thing' && entry.owner !== 'place') return err('ground', 'a thing or a place is ground cover, not a body\'s family');
+  if (!isObj(g)) return err('ground', `an object: {"cover": one of ${COVERS.join(', ')}, "palettes"?: [names]}`);
+  only(g, ['cover', 'palettes'], 'ground', err);
+  if (!COVERS.includes(g.cover)) err('ground.cover', `what it is as cover, one of ${COVERS.join(', ')}`);
+  if (g.palettes !== undefined) {
+    const p = g.palettes;
+    if (!Array.isArray(p) || !p.length || p.length > COVER_PALETTES_MOST || !p.every((x) => typeof x === 'string' && PALETTE_WORD.test(x)) || new Set(p).size !== p.length) {
+      err('ground.palettes', `the ground palettes it lays: 1 to ${COVER_PALETTES_MOST} lower-case names, none twice (leave it out when no palette lays it)`);
+    }
+  }
+}
+
 export const MOTIONS = Object.freeze(['one_hand', 'two_hands', 'pushed_by_one', 'two_souls', 'wheeled', 'fixed']);
 export const CARRIED = Object.freeze({one_hand: 1, two_hands: 2});
 export const PUSHED = Object.freeze({pushed_by_one: 1, wheeled: 1, two_souls: 2});

@@ -1,0 +1,9 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:dirt_patch",
+  "owner": "place",
+  "ground": {"cover": "ground", "palettes": ["dust"]},
+  "geometry": {"bounds_mm":[20000,100,20000]},
+  "text": {"card":"A patch of bare, dusty earth on the ground.","ground":"ground","dirt":"dirt"},
+  "card": {"text":"card","category":"ground","synonyms":["dirt"]}
+}

@@ -899,6 +899,36 @@ pub fn load(text: &str) -> R<Import> {
 /// #7657: every other entry's slots that admit a thing are kept too (`joins` false), for a kind whose facts give it no
 /// slots: a seeded thing is given its entry's slot points at start (#7496), so its kind admits a thing at them by the
 /// same numbers. A slot that admits a body is not the kinds table's (a seat is admitted by its form).
+/// Each entry's section 25 (#8371: what its kind is as ground cover) by the entry's kind, as a kind line writes it
+/// (`replica::kinds::entry`), for the import's line of that kind: the line's hash is unchanged (it sits beside the
+/// kind), and `parse_kinds` checks it as the world reads it. An entry that does not read, or says nothing, gives none.
+fn ground_covers(entries: &[(String, String)]) -> BTreeMap<String, String> {
+    use replica::rules::json::Value as J;
+    let mut out = BTreeMap::new();
+    for (_, text) in entries {
+        let Ok(e) = replica::rules::json::parse(text) else {
+            continue;
+        };
+        let (Some(kind), Some(ground)) = (e.get("kind").and_then(J::str), e.get("ground")) else {
+            continue;
+        };
+        let only = J::Obj(vec![
+            ("format".into(), J::Str("souls-entry/1".into())),
+            ("kind".into(), J::Str(kind.into())),
+            ("ground".into(), ground.clone()),
+        ]);
+        let Ok(line) = replica::kinds::entry::entry_to_kind(&only.to_json()) else {
+            continue;
+        };
+        let at = format!("{}: ", replica::world_model::SECTION_GROUND);
+        if let Some(i) = line.find(&at) {
+            let section = line[i..line.len() - 1].to_owned();
+            out.insert(kind.to_owned(), section);
+        }
+    }
+    out
+}
+
 type Joining = BTreeMap<String, Joined>;
 struct Joined {
     slots: BTreeMap<u64, Vec<String>>,
@@ -1261,6 +1291,7 @@ pub fn way_rows(
 
 pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     let joining = joining_slots(entries);
+    let covers = ground_covers(entries);
     let states = entry_states(entries);
     let declared = with_declared_ways(text, entries)?;
     let text = declared.as_deref().unwrap_or(text);
@@ -1365,8 +1396,12 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
         );
         // Section 19 holds today's def hash, so the kind's hash covers today's meaning until K3 loads real entries.
         // Named as the entries name it ([`kind_name`]), so a thing's kind finds its entry.
+        // #8371: what the kind is as ground cover, from its entry, beside the kind (not in its hash).
+        let cover = covers
+            .get(kind_name(s(k, "name")?).as_str())
+            .map_or(String::new(), |c| format!(", {c}"));
         let line = format!(
-            "{{1: \"{}\", 2: \"thing\", 6: {{{slots}}}, 11: {children}, 19: \"{}\"}}",
+            "{{1: \"{}\", 2: \"thing\", 6: {{{slots}}}, 11: {children}, 19: \"{}\"{cover}}}",
             kind_name(s(k, "name")?),
             s(k, "hash")?
         );

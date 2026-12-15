@@ -91,6 +91,14 @@ pub fn entry_to_kind(json: &str) -> Result<String, String> {
                 )
             }
             "motion" => (18, map(&[(1, v.get("how").map(quoted).transpose()?)])),
+            // What it is as ground cover (#8371), beside the kind: `world_model::cover_of` checks it.
+            "ground" => (
+                crate::world_model::SECTION_GROUND,
+                map(&[
+                    (1, v.get("cover").map(quoted).transpose()?),
+                    (2, v.get("palettes").map(diag).transpose()?),
+                ]),
+            ),
             "loose" => (
                 19,
                 map(&[

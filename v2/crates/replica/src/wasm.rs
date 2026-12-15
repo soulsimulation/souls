@@ -1108,11 +1108,31 @@ fn creator_kinds(text: &str) -> Result<BTreeMap<String, Kind>, crate::world_mode
 /// {"<n>": [..]}}}`: what a creator may place, and in what.
 #[wasm_bindgen(js_name = editKinds)]
 pub fn edit_kinds(kinds: &str) -> Result<String, JsError> {
+    let covers = creator_covers(kinds);
     let kinds = creator_kinds(kinds).map_err(|e| JsError::new(&format!("kinds-text: {e:?}")))?;
-    Ok(kinds_json(&kinds))
+    Ok(kinds_json(&kinds, &covers))
 }
 
-fn kinds_json(kinds: &BTreeMap<String, Kind>) -> String {
+/// What each kind of a kinds text is as ground cover (section 25, #8371), by full name, read as [`creator_kinds`]
+/// reads the text: whole, else line by line. A kind that says nothing has none.
+fn creator_covers(text: &str) -> BTreeMap<String, crate::world_model::Cover> {
+    use crate::world_model::parse_kinds_and_covers;
+    parse_kinds_and_covers(text)
+        .map(|(_, c)| c)
+        .unwrap_or_else(|_| {
+            text.lines()
+                .filter_map(|l| parse_kinds_and_covers(l).ok())
+                .flat_map(|(_, c)| c)
+                .collect()
+        })
+}
+
+/// `{"<full name>": {"owner", "admits", "slots", "ground"?}}`: `ground` is what the kind is as ground cover,
+/// `{"cover": "plants" | "ground", "palettes": [...]}`, for a kind that says (#8371).
+fn kinds_json(
+    kinds: &BTreeMap<String, Kind>,
+    covers: &BTreeMap<String, crate::world_model::Cover>,
+) -> String {
     let list = |l: &BTreeSet<String>| l.iter().map(|n| json_str(n)).collect::<Vec<_>>().join(",");
     let out: Vec<String> = kinds
         .iter()
@@ -1122,8 +1142,16 @@ fn kinds_json(kinds: &BTreeMap<String, Kind>) -> String {
                 .iter()
                 .map(|(n, l)| format!(r#""{n}":[{}]"#, list(l)))
                 .collect();
+            let ground = covers.get(name).map_or(String::new(), |c| {
+                let p: Vec<String> = c.palettes.iter().map(|p| json_str(p)).collect();
+                format!(
+                    r#","ground":{{"cover":{},"palettes":[{}]}}"#,
+                    json_str(&c.cover),
+                    p.join(",")
+                )
+            });
             format!(
-                r#"{}:{{"owner":{},"admits":[{}],"slots":{{{}}}}}"#,
+                r#"{}:{{"owner":{},"admits":[{}],"slots":{{{}}}{ground}}}"#,
                 json_str(name),
                 json_str(&k.owner),
                 list(&k.children),
@@ -1256,7 +1284,7 @@ pub fn defined_kinds(copy: &WasmCopy) -> Result<String, JsError> {
     let nodes = held(&copy.copy, &BTreeSet::new()).map_err(|e| JsError::new(&e))?;
     let mut own = copy_defined(&nodes);
     own.remove(&defined::kind().0);
-    Ok(kinds_json(&own))
+    Ok(kinds_json(&own, &BTreeMap::new()))
 }
 
 /// The engine's generic kind a definition is a node of (#3697): what a `define` places, never listed as a creator's.

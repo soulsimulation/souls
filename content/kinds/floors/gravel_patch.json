@@ -1,0 +1,9 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:gravel_patch",
+  "owner": "place",
+  "ground": {"cover": "ground", "palettes": ["rock"]},
+  "geometry": {"bounds_mm":[20000,100,20000]},
+  "text": {"card":"A patch of loose gravel on the ground.","ground":"ground","gravel":"gravel"},
+  "card": {"text":"card","category":"ground","synonyms":["gravel"]}
+}

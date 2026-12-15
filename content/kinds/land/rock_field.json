@@ -1,0 +1,9 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:rock_field",
+  "owner": "place",
+  "ground": {"cover": "ground"},
+  "geometry": {"bounds_mm":[20000,1000,20000]},
+  "text": {"card":"Ground strewn with rocks and boulders.","ground":"ground","rocks":"rocks","boulders":"boulders"},
+  "card": {"text":"card","category":"ground","synonyms":["rocks","boulders"]}
+}
