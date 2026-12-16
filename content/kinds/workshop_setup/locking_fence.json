@@ -305,7 +305,8 @@
     "workshop": "workshop",
     "unlock_first": "Release the fence lever before changing its offset.",
     "fence": "fence",
-    "guide": "guide"
+    "guide": "guide",
+    "howto_set": "Release the lever, set the fence offset, from 100 to 300, then lock the lever."
   },
   "card": {
     "text": "card",
@@ -314,5 +315,24 @@
       "fence",
       "guide"
     ]
+  },
+  "howtos": {
+    "set": {
+      "text": "howto_set",
+      "steps": [
+        {
+          "form": "release_fence"
+        },
+        {
+          "form": "set_offset",
+          "args": {
+            "offset": 200
+          }
+        },
+        {
+          "form": "lock_fence"
+        }
+      ]
+    }
   }
 }
