@@ -1699,8 +1699,7 @@ impl Bodies {
                 }
                 continue;
             }
-            self.crossed.remove(&id);
-            if self.logged.get(&id) != Some(&pose) {
+            if self.crossed.remove(&id).is_some() || self.logged.get(&id) != Some(&pose) {
                 self.logged.insert(id, pose);
                 out.push((
                     id,
@@ -3052,6 +3051,7 @@ impl Bodies {
                 // floor's, #5596).
                 let mut held = false;
                 if matches!(&how, Err(n) if n == "goal-unreachable")
+                    && self.runner.controller.carrying(body).is_none()
                     && let Some(&(t, Some(p))) = self.walked_to.get(&id)
                     && let Ok(to) = self.goal(body, t, Some(p))
                     && let Some(holder) = self.taken_by(body, to.node, to.point())
@@ -3636,6 +3636,12 @@ impl Bodies {
     /// it stands at the next [`Bodies::take_places`].
     pub fn place_walks(&self) -> BTreeSet<(Id, Id)> {
         self.place_moves.keys().copied().collect()
+    }
+
+    /// A displaced grant needs a pass without a walk before the same place
+    /// can be requested again. The activity still owns that exact request.
+    pub(crate) fn retrying_place(&self, activity: Id, body: Id, point: Vec3) -> bool {
+        self.places_off.get(&(activity, body)) == Some(&point)
     }
 
     /// A holder who moved with a part no longer occupies its pickup. The

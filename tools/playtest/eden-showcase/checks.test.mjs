@@ -61,3 +61,21 @@ test('A3: a kind with no act of its own passes through a kind placed in it or on
   assert.deepEqual([v['test:book'].verdict, v['test:book'].why], ['pass', 'used through test:line: go done']);
   assert.deepEqual([v['test:rabbit'].verdict, v['test:stone'].verdict], ['no act', 'no act']);
 });
+
+test('#8541: a form listed no-reach after the plans and not before is a fault, named with the plan to blame', async () => {
+  const { blame, line, newUses } = await import('./reach-check.mjs');
+  const fact = (uses) => ({ format: 'souls-no-reach/1', body: 'standard', uses });
+  const use = (thing, form, why = 'not-reached') => ({ thing, form, point: 'stand', why });
+  const before = fact([use('w-1', 'open')]), after = fact([use('w-1', 'open'), use('w-5', 'strike'), use('w-7', 'nudge', 'no-place-to-stand')]);
+  const fresh = newUses(before, after);
+  assert.deepEqual(fresh.map((u) => `${u.thing} ${u.form}`), ['w-5 strike', 'w-7 nudge']);
+  const nodes = [{ id: 'w-2', name: 'int-music-room' }, { id: 'w-3', name: 'Hall', parent: 'w-2' }, { id: 'w-4', name: 'Harp table', parent: 'w-3' },
+    { id: 'w-5', name: 'Glass harp', parent: 'w-4' }, { id: 'w-6', name: 'int-cafe' }, { id: 'w-7', name: 'cafe-picture', parent: 'w-6' }];
+  const plans = [plan('music', [{ op: 'place', name: 'showcase-music-harp-table', title: 'Harp table', kind: 'test:table', in: 'int-music-room/Hall' },
+    { op: 'place', name: 'showcase-music-harp', title: 'Glass harp', kind: 'test:harp', in: 'showcase-music-harp-table' }]),
+  plan('cafe', [{ op: 'place', name: 'showcase-cafe-board', title: 'Board', kind: 'test:board', in: 'int-cafe/Cafe' }])].map((p) => ({ ...p, folder: `eden-2026-showcase-${p.area}-20261205` }));
+  const f = blame(fresh, nodes, plans);
+  assert.deepEqual(f.map((x) => [x.name, x.plans, x.placed]), [['cafe-picture', ['eden-2026-showcase-cafe-20261205'], false], ['Glass harp', ['eden-2026-showcase-music-20261205'], true]]);
+  assert.match(line(f[1]), /^eden-2026-showcase-music-20261205: Glass harp strike walks to stand: not-reached$/);
+  assert.throws(() => newUses({ format: 'other' }, after), /souls-no-reach\/1/);
+});

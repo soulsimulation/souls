@@ -303,6 +303,7 @@ struct Commands {
     controller: Controller,
     slots: Slots,
     town: Town,
+    lift_waits: usize,
     serial: u64,
     crew: Id,
 }
@@ -421,6 +422,7 @@ impl Commands {
             controller,
             slots: Slots::new(),
             town,
+            lift_waits: 0,
             serial: 100,
             crew: Id::new(Scope([0x53; 16]), 1).unwrap(),
         };
@@ -506,6 +508,14 @@ impl Commands {
     /// maps (#7128).
     fn flush(&mut self) {
         let out = self.engine.out();
+        for event in out.iter().flat_map(|e| e.events.iter().flatten()) {
+            if event.name.as_str() == "souls:carry-track"
+                && event.fields.get(&3) == Some(&Value::Text(name("souls:lift-waiting")))
+            {
+                assert_eq!(event.fields[&6], Value::Text(name("souls:body-in-way")));
+                self.lift_waits += 1;
+            }
+        }
         self.commit(out);
         let (ready, refused) = self.engine.assembled();
         assert!(refused.is_empty(), "{refused:?}");
@@ -917,6 +927,398 @@ fn a_part_placed_within_a_tick_is_judged_once_by_the_next_tick_of_the_controller
     );
 }
 
+/// #8406: both ends of a single tick are clear. The two carriers and their lifted ramp must
+/// commit together, even when only the middle of the load crosses the other body's path.
+#[test]
+fn a_loaded_step_checks_both_carriers_and_the_material_before_staging() {
+    use replica::kinds::sizes::Size;
+    for (x, dx, size, clear) in [
+        (0, 0, Size::Standard, false),          // Only the load.
+        (1_850_000, 0, Size::Standard, false),  // Front only.
+        (-1_850_000, 0, Size::Standard, false), // Back only.
+        (2_050_000, 0, Size::Large, false),
+        (2_050_000, 0, Size::Standard, true),
+        (2_350_000, -2_000_000, Size::Standard, false), // Simultaneous crossing.
+    ] {
+        loaded_crossing(x, dx, size, clear, false, None);
+    }
+}
+#[test]
+fn a_walker_cannot_step_into_a_carrier_or_load_that_has_to_stand() {
+    for x in [0, 1_350_000, -1_350_000] {
+        loaded_crossing(
+            x,
+            0,
+            replica::kinds::sizes::Size::Standard,
+            false,
+            true,
+            None,
+        );
+    }
+}
+#[test]
+fn a_walker_near_a_corner_can_continue_away_from_the_held_load() {
+    // A radius of 280 mm clears the corner by 31 mm although neither
+    // face on its own can establish clearance. Also leave face contact.
+    for (x, z) in [(1_220_000, 720_000), (0, 780_000)] {
+        loaded_crossing(
+            x,
+            0,
+            replica::kinds::sizes::Size::Standard,
+            false,
+            false,
+            Some(z),
+        );
+    }
+}
+fn loaded_crossing(
+    x: i64,
+    dx: i64,
+    size: replica::kinds::sizes::Size,
+    clear: bool,
+    into_start: bool,
+    escape: Option<i64>,
+) {
+    use replica::kinds::sizes::Build;
+    use sim::controller::Track;
+    const DZ: i64 = 2_200_000;
+    {
+        let mut w = Commands::new(false);
+        w.run(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap();
+        w.tick(10_000_000);
+        let floor = id(1);
+        let surfaces = BTreeMap::from([(floor, plain_surface())]);
+        let outsider = id(88);
+        let build = Build {
+            size,
+            ..Build::STANDARD
+        };
+        let at = Vec3::new(x, 0, escape.unwrap_or(DZ / 2));
+        let other = surfaces[&floor]
+            .place_built(
+                outsider,
+                Frame {
+                    node: floor,
+                    slot: None,
+                },
+                at,
+                Quat::IDENTITY,
+                build,
+            )
+            .unwrap();
+        w.controller
+            .add_built(
+                Family {
+                    name: full("test:walker"),
+                    resources: vec![],
+                },
+                other,
+                build,
+            )
+            .unwrap();
+        let pair = [id(4), id(5)];
+        let track = |a, b| Track {
+            link: None,
+            line: vec![a, b],
+            speed: DZ,
+            to: floor,
+            arrive: None,
+            hold: false,
+        };
+        if dx != 0 || into_start || escape.is_some() {
+            w.controller
+                .carry(
+                    outsider,
+                    track(
+                        at,
+                        Vec3::new(
+                            x + dx,
+                            0,
+                            if into_start {
+                                0
+                            } else if escape.is_some() {
+                                at.z + DZ
+                            } else {
+                                at.z
+                            },
+                        ),
+                    ),
+                )
+                .unwrap();
+        }
+        for who in pair {
+            let p = w.controller.body(who).unwrap().pose.position;
+            w.controller
+                .carry(who, track(p, Vec3::new(p.x, p.y, p.z + DZ)))
+                .unwrap();
+        }
+        let before = pair.map(|id| w.controller.build_basis(id).unwrap());
+        let crew_at = |w: &Commands| {
+            w.tree
+                .node(w.tree.handle(w.crew).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+                .position
+        };
+        let start = crew_at(&w);
+        let mut joint = w.engine.joint(&w.tree, &w.town.versions);
+        let step = w.controller.step_jointly(
+            |_, _, _| Some(&surfaces),
+            1_000_000,
+            11_000_000,
+            1,
+            &mut joint,
+        );
+        assert!(step.refused.is_empty(), "{:?}", step.refused);
+        assert_eq!(
+            w.controller.body(outsider).unwrap().pose.position,
+            Vec3::new(x + dx, 0, at.z + if escape.is_some() { DZ } else { 0 })
+        );
+        for (who, old) in pair.into_iter().zip(before) {
+            let now = w.controller.build_basis(who).unwrap();
+            if clear {
+                assert_eq!(now.moved.pose.position.z, old.moved.pose.position.z + DZ);
+            } else {
+                assert_eq!(
+                    now, old,
+                    "an obstructed step keeps the carrier, track and claims at x={x} dx={dx}"
+                );
+            }
+        }
+        w.tick(11_000_000);
+        assert_eq!(
+            crew_at(&w).z - start.z,
+            if clear { DZ } else { 0 },
+            "a rejected sample cannot leak into the write"
+        );
+        assert_eq!(
+            w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent(),
+            Some(w.crew),
+            "the actual grips stay"
+        );
+    }
+}
+
+/// A free leader keeps the exact issued input. A standing body across the material can cause
+/// one bounded pass. Once that body moves, the same walk never chases the new position.
+#[test]
+fn a_loaded_step_steers_only_once_and_only_for_a_standing_obstruction() {
+    use replica::pose::{ControllerInput, Mode};
+    use sim::controller::{Joint, Track};
+    let (leader, other, floor) = (id(4), id(88), id(1));
+    let surfaces = BTreeMap::from([(floor, plain_surface())]);
+    let input = Vec3::new(600_000, 0, 800_000);
+    let steer = |w: &mut Commands, at| {
+        let mut controls = [(
+            leader,
+            1,
+            ControllerInput {
+                velocity: input,
+                mode: Mode::Surface,
+            },
+        )];
+        let mut joint = w.engine.joint(&w.tree, &w.town.versions);
+        joint.steer(&w.controller, &mut controls, at, &|_| Some(id(99)));
+        assert_eq!(
+            controls[0].2.velocity, input,
+            "cannot steer a superseding order"
+        );
+        joint.steer(&w.controller, &mut controls, at, &|_| Some(id(90)));
+        controls[0].2.velocity
+    };
+    for (z, moving) in [(-900_000, false), (900_000, false), (900_000, true)] {
+        let mut w = Commands::new(false);
+        w.run(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap();
+        w.tick(10_000_000);
+        let at = Vec3::new(0, 0, z);
+        let body = surfaces[&floor]
+            .place(
+                other,
+                Frame {
+                    node: floor,
+                    slot: None,
+                },
+                at,
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        w.controller
+            .add(
+                Family {
+                    name: full("test:walker"),
+                    resources: vec![],
+                },
+                body,
+            )
+            .unwrap();
+        w.engine.walked(
+            &w.tree,
+            &mut w.controller,
+            leader,
+            id(90),
+            10_000_000,
+            true,
+            Some((floor, Vec3::new(4_350_000, 0, 4_000_000))),
+            None,
+        );
+        let redirected = steer(&mut w, 10_000_000);
+        assert_eq!(w.controller.body(other).unwrap().pose.position, at);
+        if z < 0 {
+            assert_eq!(redirected, input);
+            continue;
+        }
+        assert!(
+            redirected.x > 0 && redirected.z < 0,
+            "the crew walks lengthways first"
+        );
+        if moving {
+            w.controller
+                .carry(
+                    other,
+                    Track {
+                        link: None,
+                        line: vec![at, Vec3::new(100_000, 0, z)],
+                        speed: 1_000_000,
+                        to: floor,
+                        arrive: None,
+                        hold: false,
+                    },
+                )
+                .unwrap();
+            // The obstacle really moves, then stands again still near the load.
+            for t in [10_050_000, 10_100_000, 10_150_000] {
+                let mut joint = w.engine.joint(&w.tree, &w.town.versions);
+                w.controller
+                    .step_jointly(|_, _, _| Some(&surfaces), 50_000, t, 1, &mut joint);
+                assert_eq!(
+                    steer(&mut w, t),
+                    input,
+                    "a moving worker cancels the pass for this walk"
+                );
+            }
+            assert_eq!(w.controller.body(other).unwrap().pose.position.x, 100_000);
+        }
+        assert_eq!(steer(&mut w, 19_000_000), input);
+        assert_eq!(steer(&mut w, 20_000_000), input);
+    }
+}
+
+/// #8406: a worker above the load stops a lift for longer than its whole duration.
+/// Both the controller and the no-controller tick must resume from the last sample.
+#[test]
+fn a_lift_held_by_a_body_resumes_at_pace_then_releases_one_set_down() {
+    use sim::controller::Joint;
+    for joint in [false, true] {
+        let mut w = Commands::new(false);
+        w.run(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap();
+        let start = w.serial as i64 * 1000;
+        let tick = |w: &mut Commands, n: i64| {
+            let at = start + n * 50_000;
+            let mut j = w.engine.joint(&w.tree, &w.town.versions);
+            if joint {
+                j.admit(w.crew, at, &w.controller, &|i| {
+                    Some([*w.controller.body(i)?; 2])
+                });
+            }
+            w.tick(at);
+        };
+        let height = |w: &Commands| {
+            w.tree
+                .node(w.tree.handle(w.crew).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+                .position
+                .y
+        };
+        tick(&mut w, 1);
+        let y0 = height(&w);
+        tick(&mut w, 2);
+        let dy = height(&w) - y0;
+        assert!(dy > 0);
+        let mut other = *w.controller.body(id(4)).unwrap();
+        other.id = id(88);
+        other.pose.position = Vec3::new(0, 800_000, 0);
+        w.controller
+            .add(
+                Family {
+                    name: full("test:walker"),
+                    resources: vec![],
+                },
+                other,
+            )
+            .unwrap();
+        for n in 3..=30 {
+            tick(&mut w, n);
+        }
+        let held = height(&w);
+        w.run(0, Verb::SetDown, w.crew, BTreeMap::new()).unwrap();
+        let intent = id(w.serial);
+        for n in 31..=60 {
+            tick(&mut w, n);
+            assert_eq!(height(&w), held);
+            assert!(w.engine.waits(intent));
+            assert!(w.engine.reruns().is_empty());
+        }
+        assert!(w.controller.remove(id(88)));
+        tick(&mut w, 61);
+        assert!(
+            (height(&w) - held - dy).abs() <= 1,
+            "joint={joint}, held={held}, next={}, dy={dy}",
+            height(&w)
+        );
+        assert!(w.engine.waits(intent));
+        for n in 62..=85 {
+            tick(&mut w, n);
+        }
+        let acts = w.engine.reruns();
+        assert_eq!(acts.len(), 1);
+        assert_eq!(acts[0].id, intent);
+        w.engine
+            .act(
+                &w.tree,
+                &mut w.controller,
+                &mut w.slots,
+                &w.town,
+                &acts[0],
+                start + 4_260_000,
+            )
+            .unwrap();
+        w.flush();
+        for n in 86..=112 {
+            tick(&mut w, n);
+        }
+        assert_eq!(
+            w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent(),
+            Some(id(1))
+        );
+        assert_eq!(w.lift_waits, 1);
+        assert!(!w.engine.waits(intent));
+        assert!(w.engine.reruns().is_empty());
+    }
+}
+
+/// Two actual lifted loads share a tick. Both isolated steps fit; their relative motion
+/// cannot be kept when the short crew's nearer foot approaches the long load's middle.
 #[test]
 fn simultaneous_loaded_crews_preserve_material_clearance_in_either_order() {
     use sim::activity::carry::{Load, outline_at};
@@ -1194,4 +1596,87 @@ fn simultaneous_loaded_crews_preserve_material_clearance_in_either_order() {
         conflicts.is_empty(),
         "accepted a joint material conflict: {conflicts:?}"
     );
+}
+
+#[test]
+fn a_passing_body_cannot_cross_a_held_load_or_either_stationary_carrier_in_one_step() {
+    use sim::controller::Track;
+    let ground = id(1);
+    let surfaces = BTreeMap::from([(ground, plain_surface())]);
+    let passer = id(88);
+    for (x, clear) in [
+        (0, false),
+        (1_350_000, false),
+        (-1_350_000, false),
+        (2_100_000, true),
+    ] {
+        let mut w = Commands::new(false);
+        w.run(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap();
+        w.tick(10_000_000);
+        let before = Vec3::new(x, 0, -1_100_000);
+        let goal = Vec3::new(x, 0, 1_100_000);
+        let other = surfaces[&ground]
+            .place(
+                passer,
+                Frame {
+                    node: ground,
+                    slot: None,
+                },
+                before,
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        w.controller
+            .add(
+                Family {
+                    name: full("test:walker"),
+                    resources: vec![],
+                },
+                other,
+            )
+            .unwrap();
+        w.controller
+            .carry(
+                passer,
+                Track {
+                    link: None,
+                    line: vec![before, goal],
+                    speed: 2_200_000,
+                    to: ground,
+                    arrive: None,
+                    hold: false,
+                },
+            )
+            .unwrap();
+        let pair = [id(4), id(5)];
+        let stood = pair.map(|id| w.controller.body(id).unwrap().pose.position);
+        let mut joint = w.engine.joint(&w.tree, &w.town.versions);
+        let result = w.controller.step_jointly(
+            |_, _, _| Some(&surfaces),
+            1_000_000,
+            11_000_000,
+            1,
+            &mut joint,
+        );
+        assert!(result.refused.is_empty());
+        assert_eq!(
+            w.controller.body(passer).unwrap().pose.position,
+            if clear { goal } else { before }
+        );
+        assert_eq!(
+            pair.map(|id| w.controller.body(id).unwrap().pose.position),
+            stood
+        );
+        w.tick(11_000_000);
+        assert_eq!(
+            w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent(),
+            Some(w.crew)
+        );
+    }
 }

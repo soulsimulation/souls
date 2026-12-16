@@ -45,6 +45,8 @@
 //! Not here: moves themselves and cancel rules (B2), gateway intents (lane I), drawing (lane V), and the transfer
 //! records of a crossing (N6's `mover::cross`).
 
+mod returning;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::gaits::Ground;
@@ -476,6 +478,10 @@ impl Track {
     /// steps. Consumes reached points, without changing a body or admitting its landing.
     /// Admission may step a cloned track to check the positions the controller will execute.
     pub fn step_position(&mut self, from: Vec3, dt: Micros) -> R<Vec3> {
+        self.step_line(from, dt, false)
+    }
+
+    fn step_line(&mut self, from: Vec3, dt: Micros, stop_at_turn: bool) -> R<Vec3> {
         if dt <= 0 {
             return refuse("tick-not-positive", format!("{dt} µs"));
         }
@@ -487,6 +493,9 @@ impl Track {
                 reach -= d;
                 p = next;
                 self.line.remove(0);
+                if stop_at_turn && p != from {
+                    break;
+                }
                 continue;
             }
             let part = |a: i64, b: i64| a + (i128::from(b - a) * reach / d) as i64;
@@ -502,6 +511,7 @@ impl Track {
         body: &mut Moved,
         surfaces: &BTreeMap<Id, Surface>,
         dt: Micros,
+        returning: bool,
     ) -> R<bool> {
         // Check the actual destination before consuming even the first
         // waypoint. The line and the landing can be in different frames.
@@ -510,7 +520,7 @@ impl Track {
             .or_else(|| self.line.last().copied())
             .unwrap_or(body.pose.position);
         let mut landed = landing(surfaces, self.to, body, end)?;
-        let p = self.step_position(body.pose.position, dt)?;
+        let p = self.step_line(body.pose.position, dt, returning)?;
         let old = body.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         body.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));
@@ -536,6 +546,7 @@ struct Slot {
     track: Option<Track>,
     /// A recut in mid-crossing must not strand the body off its support.
     track_started: bool,
+    trip: Option<Box<returning::Trip>>,
     /// The activity that installed the current stance track; ordinary replacements are unowned.
     track_activity: Option<Id>,
     /// Identity of this activity-owned installation, including identical replacements.
@@ -606,6 +617,25 @@ pub trait Joint {
     /// The crews of the tick that ends at `at`: each by its key, with its bodies. A body named by two crews is the
     /// first's.
     fn crews(&mut self, at: Micros) -> Vec<(Id, Vec<Id>)>;
+    /// An active leader can take a short way round a body with its crew before the walk
+    /// input goes through the usual driver check, logging, mover and atomic admission.
+    fn steer(
+        &mut self,
+        _: &Controller,
+        _: &mut [(Id, Driver, ControllerInput)],
+        _: Micros,
+        _: &dyn Fn(Id) -> Option<Id>,
+    ) {
+    }
+    /// A load can occupy space even when none of its crew is stepping.
+    fn has_obstacles(&self) -> bool {
+        false
+    }
+    /// Probe a non-member after the mover has applied the actual surface and track constraints.
+    /// A crew may still have to stand, so an outsider must clear the currently occupied material.
+    fn passes(&self, _: &Controller, _: [Moved; 2]) -> bool {
+        true
+    }
     /// Admit the entire crew and its load or stand them where they were. `path` gives both ends of this
     /// tick, including other walkers' proposed motion, prior crews' actual motion, and waiting crews at rest.
     /// The controller supplies the admitted builds and all bodies, including those in seats.
@@ -760,6 +790,9 @@ impl Slot {
         if Self::covers(family, Class::Voice, held) {
             self.voice = Voice::default();
         }
+        if locomotion {
+            self.release_crossing();
+        }
         for r in held {
             self.input.moves.remove(r);
         }
@@ -870,6 +903,7 @@ impl Controller {
                 track_generation: 0,
                 track_len: 0,
                 track_started: false,
+                trip: None,
                 landing: 0,
                 along: None,
                 ends: Vec::new(),
@@ -1296,7 +1330,11 @@ impl Controller {
     /// still. `crossing-under-way` when it is already carried.
     pub fn cross(&mut self, body: Id, driver: Driver, track: Track) -> R<()> {
         self.slot(body)?.steers(driver)?;
-        self.carry(body, track)
+        self.carry(body, track)?;
+        if let Some(trip) = &mut self.slot(body)?.trip {
+            trip.driver = Some(driver);
+        }
+        Ok(())
     }
 
     /// The world turns `body` to `facing` by its own rule, with no driver (#5067: a carrier faces where it holds its
@@ -1321,6 +1359,7 @@ impl Controller {
         s.input.velocity = Vec3::ZERO;
         s.touched = true;
         let across = track.link.is_some();
+        s.trip = track.link.map(|_| returning::Trip::new(&s.moved, &track));
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
         s.track_started = false;
@@ -1441,6 +1480,8 @@ impl Controller {
             s.landing = HOLD_MAX;
             return Ok(false);
         };
+        // The landing ladder owns this reversal. Never reverse it a second time.
+        s.trip = None;
         t.to = node;
         t.line = line;
         t.hold = true;
@@ -1808,8 +1849,14 @@ impl Controller {
     /// Whether the current track still belongs to this activity. Completion and
     /// replacement release ownership, including replacement by an ordinary world track.
     pub fn on_activity_track(&self, body: Id, activity: Id) -> bool {
-        self.get(body)
-            .is_some_and(|s| s.track.is_some() && s.track_activity == Some(activity))
+        self.activity_track_generation(body, activity).is_some()
+    }
+
+    /// Each installation is distinct, even a replacement by the same activity on the same route.
+    pub fn activity_track_generation(&self, body: Id, activity: Id) -> Option<u64> {
+        let slot = self.get(body)?;
+        (slot.track.is_some() && slot.track_activity == Some(activity))
+            .then_some(slot.track_generation)
     }
 
     /// The points left of the track `body` is carried along, if any (a step aside's guard, #6196).
@@ -2031,6 +2078,18 @@ impl Controller {
         threads: usize,
         joint: &mut dyn Joint,
     ) -> Stepped {
+        self.step_in(surfaces, dt, at, threads, joint, None)
+    }
+
+    pub(crate) fn step_in<'a>(
+        &mut self,
+        surfaces: impl Fn(Id, Size, Ground) -> Option<&'a BTreeMap<Id, Surface>> + Sync,
+        dt: Micros,
+        at: Micros,
+        threads: usize,
+        joint: &mut dyn Joint,
+        tree: Option<&replica::tree::Tree>,
+    ) -> Stepped {
         let mut out = Stepped::default();
         for id in std::mem::take(&mut self.woken) {
             if let Some(s) = self.rested.get_mut(&id) {
@@ -2186,6 +2245,9 @@ impl Controller {
         // One body's step of this tick, into what it gives: the same for a crew's copy and for every other body.
         let step_body = |id: Id, s: &mut Slot, o: &mut Gave| {
             match surfaces(id, s.build.size, s.stands_on()) {
+                on if s.returning() && !s.can_land_back(on, dt) => {
+                    s.stand_held(id, at, o);
+                }
                 Some(_) if hold.contains(&id) => {
                     // Held at its track's end: it stands there, still carried, out of "who is near".
                     s.stand_held(id, at, o);
@@ -2207,10 +2269,12 @@ impl Controller {
             }
         };
         // #6300: each crew's bodies stepped on copies, and kept together or not at all. What each gave waits for its
-        // place in body order. No crew, no map: every body steps in its run as on its own.
+        // place in body order. No crew or obstacle, no map: every body steps in its run as on its own.
         let crews = joint.crews(at);
-        let joined = (!crews.is_empty())
-            .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, at)));
+        let joined = (!crews.is_empty()
+            || joint.has_obstacles()
+            || self.crossing.iter().any(|&id| self.guarded_link(id)))
+        .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, at, tree)));
         let mut slots: Vec<(Id, &mut Slot)> =
             self.bodies.iter_mut().map(|(&id, s)| (id, s)).collect();
         let step_run = |run: &mut [(Id, &mut Slot)]| {
@@ -2280,15 +2344,17 @@ impl Controller {
         joint: &mut dyn Joint,
         step_body: &dyn Fn(Id, &mut Slot, &mut Gave),
         at: Micros,
+        tree: Option<&replica::tree::Tree>,
     ) -> BTreeMap<Id, Gave> {
         let mut joined: BTreeMap<Id, Gave> = BTreeMap::new();
-        // Probe only moving non-crew bodies on copies. Their real step and output order are unchanged.
+        // Probe only moving non-crew bodies on copies. Retain the ordinary output order.
         // A later crew sees earlier crews' admitted paths, and can still stand if its own step conflicts.
         let members: BTreeSet<_> = crews
             .iter()
             .flat_map(|(_, ids)| ids.iter().copied())
             .collect();
         let mut paths = BTreeMap::new();
+        let mut blocked = Vec::new();
         for (&id, slot) in &self.bodies {
             if !members.contains(&id)
                 && (slot.track.is_some()
@@ -2298,7 +2364,29 @@ impl Controller {
             {
                 let mut copy = slot.clone();
                 step_body(id, &mut copy, &mut Gave::default());
-                paths.insert(id, [slot.moved, copy.moved]);
+                let step = [slot.moved, copy.moved];
+                // A glide belongs to its slot's absolute clock. Holding a sample
+                // here would skip part of its path before the scheduled handoff.
+                // Keep its actual proposal visible to crews admitting their walks.
+                if slot.glide.is_some()
+                    || slot.moved.pose == copy.moved.pose
+                    || joint.passes(self, step)
+                {
+                    paths.insert(id, step);
+                } else {
+                    blocked.push(id);
+                }
+            }
+        }
+        self.reserve_crossings(tree, &mut paths, &mut blocked);
+        // The step was tried on a copy. Stand at the original supported point and
+        // retain the order. No rejected sample reaches the index or the log.
+        for id in blocked {
+            if let Some(slot) = self.bodies.get_mut(&id) {
+                let mut out = Gave::default();
+                slot.stand_held(id, at, &mut out);
+                slot.blocked_link(id, &mut out);
+                joined.insert(id, out);
             }
         }
         for (key, crew) in crews {
@@ -2490,12 +2578,14 @@ impl Slot {
             return true;
         }
         if let Some(t) = self.track.as_mut() {
-            let result = t.advance(&mut self.moved, surfaces, dt);
+            let returning = self.trip.as_ref().is_some_and(|r| r.returning);
+            let result = t.advance(&mut self.moved, surfaces, dt, returning);
             if result.is_ok() {
                 self.moved.pose.orientation = self.input.facing;
             }
             match result {
                 Ok(true) => {
+                    self.trip = None;
                     self.track = None;
                     self.track_activity = None;
                     self.ground = self.lands.take().unwrap_or(Ground::Dry);
@@ -2503,9 +2593,15 @@ impl Slot {
                     // A changed input: logged at the next step (B2's `touched`).
                     self.touched = true;
                 }
-                Ok(false) => self.track_started = true,
+                Ok(false) => {
+                    self.track_started = true;
+                    if let Some(trip) = self.trip.as_mut() {
+                        trip.wait = 0;
+                    }
+                }
                 Err(r) => {
                     if !self.track_started {
+                        self.trip = None;
                         self.track = None;
                         self.track_activity = None;
                         self.lands = None;
@@ -3173,6 +3269,71 @@ mod class_tests {
         y: 0,
         z: 554_000,
     };
+
+    #[test]
+    fn an_outsider_glide_keeps_its_clock_and_the_crew_sees_its_path() {
+        struct Watch {
+            glide: Id,
+            crew: Id,
+            seen: Vec<[Vec3; 2]>,
+        }
+        impl Joint for Watch {
+            fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
+                vec![(self.crew, vec![self.crew])]
+            }
+            fn passes(&self, _: &Controller, _: [Moved; 2]) -> bool {
+                false
+            }
+            fn admit(
+                &mut self,
+                _: Id,
+                _: Micros,
+                _: &Controller,
+                path: &dyn Fn(Id) -> Option<[Moved; 2]>,
+            ) -> bool {
+                self.seen
+                    .push(path(self.glide).unwrap().map(|b| b.pose.position));
+                true
+            }
+        }
+        let (id, mut c, floors) = gliding();
+        let crew = Id::new(id.scope(), 2).unwrap();
+        let other = floors[&id]
+            .place(
+                crew,
+                c.body(id).unwrap().pose.frame,
+                Vec3::new(3_000_000, 0, 0),
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        c.add(c.claims(id).unwrap().family().clone(), other)
+            .unwrap();
+        let mut watch = Watch {
+            glide: id,
+            crew,
+            seen: vec![],
+        };
+        let glide = Glide {
+            to: GLIDE_TO,
+            from_at: 0,
+            by: 600_000,
+            land: None,
+        };
+        let via = [Vec3::new(60_000, 0, 250_000)];
+        c.glide_along(id, glide, via.to_vec()).unwrap();
+        let mut prev = Vec3::ZERO;
+        for tick in 1..=12 {
+            let at = tick * 50_000;
+            let out = c.step_jointly(|_, _, _| Some(&floors), 50_000, at, 1, &mut watch);
+            assert!(out.refused.is_empty());
+            let expected = glide.along(Vec3::ZERO, &via, at);
+            assert_eq!(c.body(id).unwrap().pose.position, expected, "at {at}");
+            assert_eq!(watch.seen.last(), Some(&[prev, expected]));
+            prev = expected;
+        }
+        assert_eq!(prev, GLIDE_TO);
+        assert!(c.carried(id));
+    }
 
     /// (a) A glide of 554 mm over 600 ms moves the body at most 70 mm in any one 50 ms step (the eased curve's peak
     /// is 1.5 times the mean, 69.25 mm), only ever toward its end, and is exactly at it after the step at 550 ms.

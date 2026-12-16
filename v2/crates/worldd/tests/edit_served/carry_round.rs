@@ -978,3 +978,324 @@ fn a_second_beam_carried_into_a_bay_whose_frames_stand_gets_to_its_mouth() {
         "the second beam in the bay"
     );
 }
+
+/// The closest horizontal gap along one recorded mover segment, with the third body still.
+fn worker_gap(a: Vec3, b: Vec3, worker: Vec3) -> i64 {
+    let (x, z) = ((a.x - worker.x) as f64, (a.z - worker.z) as f64);
+    let (dx, dz) = ((b.x - a.x) as f64, (b.z - a.z) as f64);
+    let span = dx * dx + dz * dz;
+    let u = if span == 0.0 {
+        0.0
+    } else {
+        (-(x * dx + z * dz) / span).clamp(0.0, 1.0)
+    };
+    (x + u * dx).hypot(z + u * dz).floor() as i64
+}
+
+/// Three standard bodies on the flat yard. The two carriers are already holding the beam when the
+/// third body takes its place. The stand is not used as a source, and there is no build parent.
+fn loaded_pair_beside_worker(tag: &str, offset: Option<i64>) {
+    const REACH: i64 = 1_447_000;
+    const WIDTH: i64 = 2 * HUMAN_RADIUS * 1000;
+    let mut c = stand_crew_by(tag, 3, None, &|_| {}, &mut |edit, y| {
+        let (x, z) = (53_600_000, -19_500_000);
+        let beam = edit(vec![place(1, y.w, y.rules, "mars:rack_beam", Err((x, z)))])[&1];
+        Some((beam, v3(x, 0, z - REACH), v3(x, 0, z + REACH)))
+    });
+    let crew = c.crew;
+    let worker_soul = c.w.souls[2];
+    // The group will move east with the original north/south heading. The worker stands only 0.40 m
+    // out from the follower's line, 1.10 m in the control, or across the load alone.
+    let (f, b) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
+    let goal = v3(f.x + 4 * M, 0, f.z);
+    // Reach the test lane from outside the stationary pair. The
+    // direct approach from spawn would cut across the parked load.
+    for x in [b.x - 2 * M, b.x + 2 * M] {
+        c.hands[2].walk_to(c.g, v3(x, 0, b.z + 1_100_000));
+        let stage = socket_end(&mut c.hands[2].s);
+        assert_eq!(stage.kind, 1, "walk round the crew at {x}: {stage:?}");
+    }
+    let wanted = v3(
+        b.x + 2 * M,
+        0,
+        offset.map_or((f.z + b.z) / 2, |dz| b.z + dz),
+    );
+    c.hands[2].walk_to(c.g, wanted);
+    let arrived = socket_end(&mut c.hands[2].s);
+    assert_eq!(
+        arrived.kind, 1,
+        "the unrelated worker reaches its place: {arrived:?}"
+    );
+    let worker = body_of(&c.w, worker_soul);
+    let at = bodies_settled(&c.w, &[c.fb, c.bb, worker], "before carrier clearance");
+    let (f, b, worker_at) = (at[0], at[1], at[2]);
+    assert!(worker_gap(worker_at, worker_at, wanted) <= 50_000);
+    assert!(worker_gap(f, f, worker_at) >= WIDTH && worker_gap(b, b, worker_at) >= WIDTH);
+    assert_eq!(
+        where_is(&c.w, c.fa).0,
+        Some(crew),
+        "the beam is held at the start"
+    );
+    let (load, _) = held_load("rack_beam.json", &c);
+    let (end, mark) = led_heading(&mut c, goal, [f.x - b.x, f.z - b.z]);
+    let reached = bodies_settled(&c.w, &[c.fb, c.bb, worker], "after carrier clearance");
+    assert_eq!(
+        reached[2], worker_at,
+        "a stationary worker never gets moved"
+    );
+    let mut feet = vec![(f, b)];
+    feet.extend(c.rows(mark));
+    let min = feet.windows(2).fold([i64::MAX; 2], |[min_f, min_b], w| {
+        [
+            min_f.min(worker_gap(w[0].0, w[1].0, worker_at)),
+            min_b.min(worker_gap(w[0].1, w[1].1, worker_at)),
+        ]
+    });
+
+    use replica::effects::{Body, Change};
+    let parts = logged_all(&c.w);
+    let mut poses = Vec::new();
+    for p in &parts[mark.0..] {
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            assert!(
+                rows.iter()
+                    .filter_map(worldd::bodies::read_row)
+                    .all(|(id, pose, _)| id != worker || pose.position == worker_at),
+                "the stationary worker kept the same feet for every recorded sample"
+            );
+        }
+        for e in &p.effects {
+            if let Body::Changes(cs) = &e.body {
+                for c in cs {
+                    if let Change::Motion(h) = &c.change
+                        && h.node == crew
+                    {
+                        poses.push((h.pose.position, h.pose.orientation));
+                    }
+                }
+            }
+        }
+    }
+    let hit = poses.iter().any(|p| {
+        let (q, band) = outline_at(&load, *p, 0).unwrap();
+        band[1] > worker_at.y + BODY_LOW * 1000
+            && band[0] < worker_at.y + BODY_HIGH * 1000
+            && within(&q, [worker_at.x, worker_at.z], HUMAN_RADIUS * 1000 - 1)
+    });
+    println!(
+        "PAIR {tag} end={end:?} front/back minimum µm={min:?} carrier samples={} load samples={} load hit={hit} progress µm=({}, {}) positions start=({f:?}, {b:?}) end={reached:?}",
+        feet.len(),
+        poses.len(),
+        reached[0].x - f.x,
+        reached[1].x - b.x
+    );
+    assert!(
+        feet.len() > 10 && !poses.is_empty(),
+        "the test observed active loaded motion"
+    );
+    assert!(
+        reached[0].x - f.x > M && reached[1].x - b.x > M,
+        "both carriers moved toward the crossing"
+    );
+    assert!(
+        !hit,
+        "the beam's recorded outline keeps clear of the worker"
+    );
+    assert!(
+        min.into_iter().all(|gap| gap >= WIDTH),
+        "swept carrier gap {min:?} µm falls below {WIDTH}"
+    );
+    assert_eq!(where_is(&c.w, c.fa).0, Some(crew), "retains the load");
+    if offset.is_some() {
+        assert_eq!(end.kind, 1, "a clear or avoidable walk completes: {end:?}");
+        assert!(worker_gap(reached[0], reached[0], goal) < 100_000);
+    } else {
+        assert_eq!(
+            end.kind, 2,
+            "the load itself cannot pass through the worker: {end:?}"
+        );
+        assert!(reached[0].x < worker_at.x && reached[1].x < worker_at.x);
+    }
+}
+
+#[test]
+fn a_laterally_carried_beam_clears_an_unrelated_worker() {
+    loaded_pair_beside_worker("fitworker-clear", Some(1_100_000));
+    loaded_pair_beside_worker("fitworker-near", Some(400_000));
+    loaded_pair_beside_worker("fitworker-load", None);
+}
+
+/// Seat only the final sheet by an explicit put. Every support is in place in the creator's setup, and
+/// the carriers take the loose sheet at the mouth. No joined scheduling can move the third worker.
+fn fit_sheet_past_worker(close: bool) {
+    const WIDTH: i64 = 2 * HUMAN_RADIUS * 1000;
+    const X: i64 = 67_669_000;
+    const Z: i64 = -23_393_000;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/construction/deck_single.json");
+    let plan = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let mut site = None;
+    let mut c = stand_crew_by(
+        if close {
+            "fit-sheet-near"
+        } else {
+            "fit-sheet-clear"
+        },
+        3,
+        None,
+        &|_| {},
+        &mut |edit, y| {
+            let bay = edit(vec![place(
+                1,
+                y.w,
+                y.rules,
+                "mars:deck_single",
+                Err((65 * M, -24 * M)),
+            )])[&1];
+            site = Some(bay);
+            let supports = slots
+                .iter()
+                .take(11)
+                .enumerate()
+                .map(|(i, (_, row))| {
+                    let kind = row.get("kinds").unwrap().arr().unwrap()[0].str().unwrap();
+                    place(i as u64 + 1, y.w, y.rules, kind, Ok((bay, i as u64 + 1)))
+                })
+                .collect();
+            edit(supports);
+            let sheet = edit(vec![place(
+                1,
+                y.w,
+                y.rules,
+                "mars:plywood_sheet",
+                Err((X, Z)),
+            )])[&1];
+            Some((sheet, v3(X + 1_264_000, 0, Z), v3(X - 1_264_000, 0, Z)))
+        },
+    );
+    let bay = site.unwrap();
+    let slot = slots
+        .iter()
+        .position(|(name, _)| name == "sheet_1_2")
+        .unwrap() as u64
+        + 1;
+    let worker = if close {
+        v3(65_980_000, 0, -22_993_000)
+    } else {
+        v3(66 * M, 0, -21 * M)
+    };
+    c.hands[2].walk_to(c.g, worker);
+    assert_eq!(socket_end(&mut c.hands[2].s).kind, 1);
+    let worker_body = body_of(&c.w, c.w.souls[2]);
+    let ids = [c.fb, c.bb, worker_body];
+    let start = bodies_settled(&c.w, &ids, "before the explicit fit");
+    let (f, b, worker) = (start[0], start[1], start[2]);
+    assert!(
+        worker_gap(f, f, worker) >= WIDTH && worker_gap(b, b, worker) >= WIDTH,
+        "a fit must begin with clear carrier feet: {start:?}"
+    );
+    assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew));
+    let (load, _) = held_load("plywood_sheet.json", &c);
+    let initial = where_is(&c.w, c.crew).2;
+    let mark = logged_all(&c.w).len();
+    let got = c.hands[0].act(
+        "part:put",
+        c.crew,
+        BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slot))]),
+    );
+    let after = bodies_settled(&c.w, &ids, "after the explicit fit");
+    assert_eq!(after[2], worker, "the third worker remains stationary");
+    let mut feet = vec![(f, b)];
+    feet.extend(c.rows((mark, f, b)));
+    let mut min = [worker_gap(f, f, worker), worker_gap(b, b, worker)];
+    for w in feet.windows(2) {
+        min[0] = min[0].min(worker_gap(w[0].0, w[1].0, worker));
+        min[1] = min[1].min(worker_gap(w[0].1, w[1].1, worker));
+    }
+    use replica::effects::{Body, Change};
+    let parts = logged_all(&c.w);
+    for worker in [c.fb, c.bb] {
+        let pose = parts
+            .iter()
+            .rev()
+            .find_map(|p| {
+                let Value::Array(rows) = p.rest.get(&answers::BODIES)? else {
+                    return None;
+                };
+                rows.iter()
+                    .rev()
+                    .filter_map(worldd::bodies::read_row)
+                    .find_map(|(id, pose, _)| (id == worker).then_some(pose))
+            })
+            .expect("worker pose after the fit");
+        assert!(
+            matches!(pose.support,Support::Surface{surface,height:0} if surface==c.g),
+            "{pose:?}"
+        );
+    }
+    let mut phases = Vec::new();
+    let mut load_samples = 0;
+    let mut hit = false;
+    for p in &parts[mark..] {
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            assert!(
+                rows.iter()
+                    .filter_map(worldd::bodies::read_row)
+                    .all(|(id, pose, _)| id != worker_body || pose.position == worker)
+            );
+        }
+        for e in &p.effects {
+            for ev in e.events.iter().flatten() {
+                if ev.name.as_str() == "souls:carry-track"
+                    && ev.fields.get(&1) == Some(&c.crew.to_value())
+                    && let Some(Value::Text(phase)) = ev.fields.get(&3)
+                {
+                    phases.push(phase.as_str());
+                }
+            }
+            if let Body::Changes(cs) = &e.body {
+                for item in cs {
+                    if let Change::Motion(h) = &item.change
+                        && h.node == c.crew
+                    {
+                        load_samples += 1;
+                        let (q, band) =
+                            outline_at(&load, (h.pose.position, h.pose.orientation), 0).unwrap();
+                        hit |= band[1] > worker.y + BODY_LOW * 1000
+                            && band[0] < worker.y + BODY_HIGH * 1000
+                            && within(&q, [worker.x, worker.z], HUMAN_RADIUS * 1000 - 1);
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "FIT near={close} end={got:?} phases={phases:?} front/back min µm={min:?} load samples={load_samples} collision={hit} load-start={initial:?} before={start:?} after={after:?}"
+    );
+    assert!(
+        min.into_iter().all(|gap| gap >= WIDTH),
+        "fit carrier clearance: {min:?}"
+    );
+    assert!(
+        !hit,
+        "the fitting load stays clear of the stationary worker"
+    );
+    if close {
+        assert_eq!(got.reason, "part.way-blocked", "{got:?}");
+        assert!(phases.is_empty());
+        assert_eq!(after, start);
+        assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew));
+    } else {
+        assert_eq!(got.kind, 1, "clear fit succeeds: {got:?}");
+        assert!(phases.contains(&"souls:fit") && phases.contains(&"souls:fitted"));
+        assert!(load_samples > 10);
+        assert_eq!(where_is(&c.w, c.fa).0, Some(bay));
+    }
+}
+
+#[test]
+fn an_explicit_sheet_fit_keeps_its_carriers_clear_of_an_unrelated_worker() {
+    fit_sheet_past_worker(false);
+    fit_sheet_past_worker(true);
+}

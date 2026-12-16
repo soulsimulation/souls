@@ -462,10 +462,31 @@
       "text": "howto_quill",
       "steps": [
         {
-          "form": "roll_red"
+          "form": "roll_red",
+          "args": {
+            "turns": 2
+          }
         },
         {
           "form": "unroll_red"
+        },
+        {
+          "form": "roll_blue",
+          "args": {
+            "turns": 2
+          }
+        },
+        {
+          "form": "unroll_blue"
+        },
+        {
+          "form": "roll_gold",
+          "args": {
+            "turns": 2
+          }
+        },
+        {
+          "form": "unroll_gold"
         }
       ]
     }

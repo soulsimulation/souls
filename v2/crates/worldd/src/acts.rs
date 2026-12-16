@@ -2281,6 +2281,65 @@ impl Reach for Sight<'_> {
         .flatten()
     }
 
+    /// #8530: why [`Sight::stand_within`] named no place, asked only when it named none: the body is in a slot
+    /// ([`NoStand::InSlot`]); no place a body may stand lies within the move's reach of the point, carried onto the
+    /// body's floor ([`View::stand_near`] finds none: [`NoStand::NoPlace`]); or
+    /// one does, and the nearest is not joined on foot to where the body stands ([`View::stand_reached`]:
+    /// [`NoStand::NotJoined`]). None for a reach whose search would be empty or past [`STAND_WITHIN_MOST`]. None otherwise (a body, a point the entry does not declare or on another floor, a place that the
+    /// stricter checks of `stand_within` turned down): the words say nothing more. Lookups only, as `stand_within`.
+    fn no_stand(
+        &self,
+        body: Id,
+        target: Id,
+        point: &Name,
+        reach: i64,
+    ) -> Option<sim::moves::NoStand> {
+        use sim::moves::NoStand;
+        let me = self.bodies.get(&body)?;
+        let target = match point.as_str() {
+            AT_SELF => return None,
+            AT_ARG => *self.toward.get(&body)?,
+            _ => target,
+        };
+        if self.bodies.contains_key(&target) {
+            return None;
+        }
+        if me.pose.support == replica::pose::Support::Slot {
+            return Some(NoStand::InSlot);
+        }
+        let (floor, _) = self.body_on_floor(body, me);
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let declared = um(entry
+            .get("points")
+            .and_then(|ps| ps.get(point.as_str()))
+            .and_then(|p| p.get("at_mm")));
+        let at = match declared {
+            Some(at) => at,
+            None if point.as_str() == AT_ARG => Vec3::ZERO,
+            None => return None,
+        };
+        let at = laid_on_drawn_shape(&n, &entry, at).unwrap_or(at);
+        let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
+        // A reach too short for any walk's end, or beyond the search's bound: nothing is known of places, so nothing
+        // is said (#8530 review).
+        let within = reach + edge - skills::route::AT_GOAL;
+        if within <= 0 || within > STAND_WITHIN_MOST {
+            return None;
+        }
+        self.with_view(body, |view| {
+            // A point on another floor (a storey up) has its places there: not this body's to judge.
+            let (on, p) = self.carry(view, target, at, &|f| self.same_frame(f, floor))?;
+            let Some(near) = view.stand_near(on, p, within, None) else {
+                return Some(NoStand::NoPlace);
+            };
+            view.stand_reached(on, near, (sim::walk::node_of(me), me.pose.position))
+                .is_none()
+                .then_some(NoStand::NotJoined)
+        })
+        .flatten()
+    }
+
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else
     /// `target`): the body's forward `f` is its facing turning +x on the level (in a slot, the thing's +z, the way
     /// its seat faces), `d` runs from the body to the target,

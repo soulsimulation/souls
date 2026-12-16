@@ -54,6 +54,6 @@
   },
   "card": { "text": "card", "category": "water", "synonyms": ["jug", "decant"] },
   "howtos": {
-    "decant": { "text": "howto_decant", "steps": [{ "form": "take" }, { "form": "pour" }] }
+    "decant": { "text": "howto_decant", "steps": [{ "form": "take" }, { "form": "pour", "args": { "amount": 100 } }] }
   }
 }

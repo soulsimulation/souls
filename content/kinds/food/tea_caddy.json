@@ -320,5 +320,25 @@
       "tea",
       "caddy"
     ]
+  },
+  "howtos": {
+    "blend": {
+      "text": "howto_blend",
+      "steps": [
+        {
+          "form": "blend",
+          "args": {
+            "green": 2,
+            "mint": 2
+          }
+        },
+        {
+          "form": "recover"
+        },
+        {
+          "form": "restore"
+        }
+      ]
+    }
   }
 }

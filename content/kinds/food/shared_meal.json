@@ -762,7 +762,15 @@
           }
         },
         "place": {
-          "type": "slot"
+          "type": "slot",
+          "of": [
+            "bread_west_a",
+            "bread_west_b",
+            "bread_west_c",
+            "bread_east_a",
+            "bread_east_b",
+            "bread_east_c"
+          ]
         }
       },
       "needs": [

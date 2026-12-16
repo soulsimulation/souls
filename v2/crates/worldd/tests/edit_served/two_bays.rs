@@ -853,6 +853,67 @@ fn rows_in(all: &[replica::effects::Part], body: Id, from: usize, to: usize) -> 
     out
 }
 
+/// #8507: E302's first low beam passes the shared frame's holder on its way in.
+/// The carriers can both be clear while the end of their load crosses Soul 2.
+#[test]
+fn shared_frame_holder_clears_first_low_beam() {
+    use replica::effects::{Body, Change};
+    let mut k = Row::serve("row-bend", 6);
+    k.walk(
+        &(0..6)
+            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
+            .collect::<Vec<_>>(),
+        "the six to the site",
+    );
+    let (middle, _) = k.raise("frame_2", -1, (0, 1));
+    k.raise("frame_1", -1, (2, 3));
+    let holder = body_of(&k.w, k.w.souls[1]);
+    let place = "beam_1_low_l";
+    let beam = k.nodes[place];
+    let z = k.plan.z(place);
+    let ends = |x| [(4, Row::at(x, z + BEAM_END)), (5, Row::at(x, z - BEAM_END))];
+    k.walk(&ends(-LOW_PILE), "to the low pile");
+    let crew = k.crew(4, &[5]);
+    k.take(4, crew, beam, "first low beam taken");
+    k.walk(&ends(-BEAM_LINE - MOUTH), "to the mouth");
+    let held = k.holds(middle).unwrap();
+    assert_eq!(held.phase, HELD);
+    assert!(held.holds.iter().any(|h| h.body == holder));
+    k.put_ok(4, crew, place);
+    assert_eq!(joints_at(&k.w, beam), 2);
+
+    // The level beam runs along z. Compare each logged crew pose with the
+    // latest feet, including ticks when the holder did not move.
+    let radius = replica::kinds::sizes::Size::Standard.radius_mm() * 1000;
+    let mut feet = None;
+    let mut crossed = false;
+    for part in parts(&k.w) {
+        if let Some((p, _)) = last_row_in(std::slice::from_ref(&part), holder) {
+            feet = Some(p);
+        }
+        for e in &part.effects {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                let Change::Motion(m) = &c.change else {
+                    continue;
+                };
+                if m.node != crew {
+                    continue;
+                }
+                let p = m.pose.position;
+                let h = feet.expect("holder at the shared frame");
+                // deck_beam bounds are 51 by 2743 mm in plan.
+                let dx = ((p.x - h.x).abs() - 25_500).max(0);
+                let dz = ((p.z - h.z).abs() - 1_371_500).max(0);
+                let gap = (dx * dx + dz * dz).isqrt();
+                assert!(gap >= radius, "Soul 2 only {gap} µm from the beam at {p:?}");
+                crossed |= p.x > Row::at(-BEAM_LINE - MOUTH, z).x && p.x < Row::at(-BEAM_LINE, z).x;
+            }
+        }
+    }
+    assert!(crossed, "observed the beam sliding in from the mouth");
+}
+
 /// E302: six Souls build the two-bay row by intents (above); then every check reads the world and its log.
 #[test]
 fn six_souls_build_two_bays_that_share_a_frame_by_intents() {

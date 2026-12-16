@@ -31,19 +31,42 @@ fn supported(tag: &str, shade: bool) -> (Yard, Id, Id, u64) {
 }
 
 fn supported_with_builder(tag: &str, shade: bool, floating: bool) -> (Yard, Id, Id, u64) {
+    supported_with_setup(tag, shade, floating, |_| {})
+}
+
+fn supported_with_setup(
+    tag: &str,
+    shade: bool,
+    floating: bool,
+    before_frames: impl FnOnce(&mut Yard),
+) -> (Yard, Id, Id, u64) {
+    supported_for(tag, shade, floating, false, before_frames)
+}
+
+fn supported_for(
+    tag: &str,
+    shade: bool,
+    floating: bool,
+    right: bool,
+    before_frames: impl FnOnce(&mut Yard),
+) -> (Yard, Id, Id, u64) {
     let d = scratch(tag);
     let (facts, slots) = if shade {
         super::super::shade::shade_world(&d, true)
     } else {
         deck_world(&d)
     };
-    let (site, file, stock, place) = if shade {
+    let (site, file, stock, place) = if right {
+        ("shade-site", "shade_site", "timber-rail-2", "rail_r")
+    } else if shade {
         ("shade-site", "shade_site", "timber-rail-1", "rail_l")
     } else {
         ("deck-bay", "deck_bay", "deck-beam-low-l", "beam_low_l")
     };
     let entries = d.join("entries");
-    admit_build(&entries, file);
+    if !right {
+        admit_build(&entries, file);
+    }
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let mut facts = json::parse(&facts).unwrap();
     let json::Value::Obj(top) = &mut facts else {
@@ -53,19 +76,23 @@ fn supported_with_builder(tag: &str, shade: bool, floating: bool) -> (Yard, Id, 
     else {
         panic!("things")
     };
-    things.retain(|t| {
-        let id = t.get("id").and_then(json::Value::str).unwrap_or("");
-        id == stock || !(id.starts_with("deck-beam-") || id.starts_with("timber-rail-"))
-    });
-    let material = things
-        .iter_mut()
-        .find(|t| t.get("id").and_then(json::Value::str) == Some(stock))
-        .unwrap();
-    set(
-        material,
-        "pose",
-        json::parse(&format!("[{},0,{z},0]", x - 4_000)).unwrap(),
-    );
+    if right {
+        things.retain(|t| t.get("id").and_then(json::Value::str) != Some("shade-cloth"));
+    } else {
+        things.retain(|t| {
+            let id = t.get("id").and_then(json::Value::str).unwrap_or("");
+            id == stock || !(id.starts_with("deck-beam-") || id.starts_with("timber-rail-"))
+        });
+        let material = things
+            .iter_mut()
+            .find(|t| t.get("id").and_then(json::Value::str) == Some(stock))
+            .unwrap();
+        set(
+            material,
+            "pose",
+            json::parse(&format!("[{},0,{z},0]", x - 4_000)).unwrap(),
+        );
+    }
     let facts = facts.to_json();
     let nodes = served_nodes(&d, &facts);
     let w = seed_entries(
@@ -117,6 +144,7 @@ fn supported_with_builder(tag: &str, shade: bool, floating: bool) -> (Yard, Id, 
             y.walk(&[(b, (-2_500, 3 * dz))], "clear the approach");
         }
     } else {
+        before_frames(&mut y);
         y.frames_held();
     }
     let facts = (y.id(site), y.id(stock), y.slots[place]);
@@ -509,6 +537,48 @@ fn member_shade_rail_after_joins() {
             "one rail does not free either bent"
         );
     }
+}
+
+// Two fresh holders stay with the supports through the first connection.
+// The second rail is the only loose part when all four workers join the parent.
+#[test]
+fn joined_other_rail_with_fresh_holders() {
+    let (mut y, site, stock, slot) = supported_for("held-east", true, false, true, |_| {});
+    let left = y.id("timber-rail-1");
+    let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+    both.sort();
+    y.walk(
+        &[(2, (-1_350, -1_890)), (4, (-1_350, 1_890))],
+        "beside the first rail",
+    );
+    let c = y.crew(2, &[4]);
+    y.ok(2, "part:take", c, Yard::part(left), "take the first rail");
+    y.walk(
+        &[(2, (-1_750, -1_850)), (4, (-1_750, 1_850))],
+        "carry the first rail clear",
+    );
+    let put = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(y.slots["rail_l"]))]);
+    y.ok(2, "part:put", c, put, "seat the first rail");
+    y.leave(2, c);
+    y.leave(4, c);
+    y.walk(
+        &[(2, (-2_500, -4_500)), (4, (-2_500, 4_500))],
+        "the setup workers stand clear",
+    );
+    assert_eq!(y.joined(left), both);
+    for id in both {
+        assert_eq!(crews_on(&y.w, id), (1, 0));
+    }
+    assert_eq!(
+        where_is(&y.w, stock),
+        (Some(y.w.ground), None, y.at(1_350, 0))
+    );
+    let expected = [0, 5, 1, 3].map(|i| (i, y.hands[i].sequence + 1));
+    let begin = logged(&y.w).len();
+    let parent = join(&mut y, site, &[1, 3, 0, 5], 6);
+    audit(&y, (parent, site, stock, slot), &expected, &both, 1, begin);
+    assert_eq!(where_is(&y.w, left).1, Some(y.slots["rail_l"]));
+    assert_eq!(y.joined(left), both);
 }
 
 #[test]
@@ -1027,3 +1097,461 @@ fn a_third_member_still_needs_a_fourth_after_the_raise() {
 
 #[path = "explicit_put.rs"]
 mod explicit_put;
+
+fn witness_body_poses(
+    rows: &[replica::effects::Part],
+    body: Id,
+) -> impl Iterator<Item = (u64, replica::pose::Pose)> + '_ {
+    rows.iter().flat_map(move |row| {
+        let tick = match row.rest.get(&answers::TICK) {
+            Some(Value::Uint(n)) => *n,
+            _ => 0,
+        };
+        let poses = match row.rest.get(&answers::BODIES) {
+            Some(Value::Array(poses)) => poses.as_slice(),
+            _ => &[],
+        };
+        poses
+            .iter()
+            .filter_map(worldd::bodies::read_row)
+            .filter(move |p| p.0 == body)
+            .map(move |(_, pose, _)| (tick, pose))
+    })
+}
+
+/// Compare actual holder chords with the beam's visible outlines from the same served log.
+fn witness_material_clearance(
+    rows: &[replica::effects::Part],
+    (stock, crew): (Id, Id),
+    load: sim::activity::carry::Load,
+    [loose, seated]: [sim::ground::scene::Xform; 2],
+    mut feet: BTreeMap<Id, Vec3>,
+    radius: i64,
+) {
+    use replica::effects::{Body, Change, TransferRec};
+    use sim::ground::scene::Xform;
+
+    let bounds = |pose: Xform| {
+        assert_eq!(pose.rot.rotate(v3(0, M, 0)).unwrap(), v3(0, M, 0));
+        let corners = [-1, 1]
+            .into_iter()
+            .flat_map(|x| {
+                [-1, 1].into_iter().map(move |z| {
+                    let p = load
+                        .middle
+                        .plus(v3(x * load.half.x, 0, z * load.half.z))
+                        .unwrap();
+                    pose.point(p).unwrap()
+                })
+            })
+            .collect::<Vec<_>>();
+        let ends = |axis: fn(&Vec3) -> i64| {
+            [
+                corners.iter().map(axis).min().unwrap(),
+                corners.iter().map(axis).max().unwrap(),
+            ]
+        };
+        [ends(|p| p.x), ends(|p| p.z)]
+    };
+    let gap =
+        |from: i64, to: i64, [lo, hi]: [i64; 2]| (from.min(to) - hi).max(lo - from.max(to)).max(0);
+    let mut pose = loose;
+    let mut rider = None;
+    let mut smallest = i64::MAX;
+    let mut samples = 0;
+    let mut transfers = 0;
+    for row in rows {
+        let before = bounds(pose);
+        let from = feet.clone();
+        for effect in &row.effects {
+            match &effect.body {
+                Body::Transfer(TransferRec::Leave { node, pose: at, .. }) if *node == stock => {
+                    transfers += 1;
+                    if at.frame.node == crew {
+                        rider = Some(*at);
+                    } else {
+                        rider = None;
+                        pose = seated;
+                    }
+                }
+                Body::Changes(changes) => {
+                    for change in changes {
+                        let Change::Motion(motion) = &change.change else {
+                            continue;
+                        };
+                        let Some(rider) = rider.filter(|_| motion.node == crew) else {
+                            continue;
+                        };
+                        let at = Xform {
+                            pos: motion.pose.position,
+                            rot: motion.pose.orientation,
+                        };
+                        pose = Xform {
+                            pos: at.point(rider.position).unwrap(),
+                            rot: at.rot.then(rider.orientation).unwrap(),
+                        };
+                        samples += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(Value::Array(poses)) = row.rest.get(&answers::BODIES) {
+            for (body, at, _) in poses.iter().filter_map(worldd::bodies::read_row) {
+                if let Some(p) = feet.get_mut(&body) {
+                    *p = at.position;
+                }
+            }
+        }
+        let after = bounds(pose);
+        let swept: [[i64; 2]; 2] =
+            std::array::from_fn(|n| [before[n][0].min(after[n][0]), before[n][1].max(after[n][1])]);
+        for (body, to) in &feet {
+            let from = from[body];
+            let dx = gap(from.x, to.x, swept[0]);
+            let dz = gap(from.z, to.z, swept[1]);
+            let clearance = (dx * dx + dz * dz).isqrt();
+            smallest = smallest.min(clearance);
+            assert!(
+                clearance >= radius,
+                "holder's body crosses the moving beam: clearance {clearance} µm"
+            );
+        }
+    }
+    println!(
+        "beam motion samples={samples}, transfers={transfers}, holder clearance={smallest} µm"
+    );
+    assert!(
+        samples >= 2 && transfers == 2,
+        "the beam was carried and seated"
+    );
+}
+
+#[test]
+fn holding_approach_witness_clears_one_low_connection() {
+    use replica::kinds::sizes::{Build, Size};
+    use sim::activity::carry::{GRIP_REACH, Load, grips};
+    use sim::ground::scene::xform_to;
+
+    let (mut y, site, stock, slot) = supported("held-approach", false);
+    pass(&y.w, Duration::from_secs(3));
+    let before = logged_all(&y.w);
+    assert_eq!(where_is(&y.w, stock).2, y.at(-4_000, 0));
+
+    y.walk(
+        &[(0, (-4450, 850)), (5, (-3550, -850))],
+        "approach loose stock",
+    );
+    let waiting = logged_all(&y.w);
+    let crew = y.crew(0, &[5]);
+    y.ok(0, "part:take", crew, Yard::part(stock), "stock taken");
+    pass(&y.w, Duration::from_secs(3));
+    let arrived = logged_all(&y.w);
+    pass(&y.w, Duration::from_millis(400));
+    let rows = logged_all(&y.w);
+    let (copy, _) = served_copy(&y.w);
+    let tree = copy.tree();
+    let ground = tree.handle(y.w.ground).unwrap();
+    let radius = Size::Standard.radius_mm() * 1000;
+    let read_load = |text| Load::of(&json::parse(text).unwrap()).unwrap();
+    let beam = read_load(include_str!(
+        "../../../../../content/kinds/construction/deck_beam.json"
+    ));
+    let frame_load = read_load(include_str!(
+        "../../../../../content/kinds/construction/rack_upright_12ft.json"
+    ));
+    let centre = y.at(0, 0);
+    let mut holders = Vec::new();
+    let mut approaching = BTreeMap::new();
+    let mut facings = Vec::new();
+    let mut supports = Vec::new();
+    let mut moved = 0;
+    let mut largest_step = 0;
+    for part in frames(&y) {
+        let frame = tree.handle(part).unwrap();
+        let pose = xform_to(tree, frame, ground).unwrap();
+        let (activity, grip) = tree
+            .children(frame)
+            .unwrap()
+            .iter()
+            .find_map(|&h| {
+                let activity = tree.node(h)?.id();
+                Some((activity, worldd::engine::holds_on(tree, activity)?))
+            })
+            .expect("live standing hold");
+        assert_eq!(grip.load, part);
+        assert_eq!(grip.phase, grips::HELD);
+        assert_eq!(grip.holds.len(), 2);
+        let out = (pose.pos.z - centre.z).signum();
+        for h in &grip.holds {
+            let start = witness_body_poses(&waiting, h.body).last().unwrap();
+            let initial = witness_body_poses(&before, h.body).last().unwrap().1;
+            let finish = witness_body_poses(&rows, h.body).last().unwrap().1;
+            let hands = h.hands.map(|p| pose.point(p).unwrap());
+            let (_, facing) = grips::stance_for(h, Size::Standard).unwrap();
+            let facing = pose.point(facing).unwrap();
+            let gap = |p: Vec3| (p.z - centre.z) * out - beam.half.z;
+            println!(
+                "held approach {out}: initial {:?}, pre-put {:?}, gap {} -> {} µm",
+                initial.position.minus(centre).unwrap(),
+                finish.position.minus(centre).unwrap(),
+                gap(initial.position),
+                gap(finish.position)
+            );
+            assert_eq!(
+                start.1, initial,
+                "remote loose stock preserves the initial stance"
+            );
+            assert_eq!(
+                initial.position.z, pose.pos.z,
+                "holder starts in the frame plane"
+            );
+            assert!(gap(initial.position) < radius);
+            assert!(
+                gap(finish.position) >= radius,
+                "space for the incoming beam and a body"
+            );
+            assert_eq!(
+                witness_body_poses(&arrived, h.body).last().unwrap().1,
+                finish,
+                "the completed stance stays fixed after arrival"
+            );
+            let expected = sim::controller::facing_toward(finish.position, facing).unwrap();
+            facings.push((finish.orientation, expected));
+            let end = (hands[0].x - pose.pos.x).signum();
+            assert_eq!(end * (finish.position.x - pose.pos.x), 350_000);
+            assert_eq!(out * (finish.position.z - pose.pos.z), 388_000);
+            let step = worldd::assembly::SET_IN_PACE * TICK_US / 1_000_000;
+            let mut prev = start;
+            for (tick, body) in witness_body_poses(&rows[waiting.len()..], h.body) {
+                let at = body.position;
+                assert_eq!(body.frame.node, y.w.ground);
+                assert!(
+                    matches!(body.support, Support::Surface { surface, height: 0 } if surface == y.w.ground)
+                );
+                assert_eq!(at.y, 0);
+                for hand in hands {
+                    let dx = at.x - hand.x;
+                    let dz = at.z - hand.z;
+                    assert!(dx * dx + dz * dz <= GRIP_REACH.pow(2));
+                    assert!(hand.y - at.y <= sim::slots::standing_reach(Build::STANDARD));
+                }
+                let from = prev.1.position;
+                let edge = |p: Vec3| end * (p.x - pose.pos.x) - frame_load.half.x;
+                let face = |p: Vec3| out * (p.z - pose.pos.z) - frame_load.half.z;
+                assert!(
+                    edge(from).min(edge(at)) >= radius || face(from).min(face(at)) >= radius,
+                    "the whole chord clears the frame edge or the outside face"
+                );
+                if from != at {
+                    moved += 1;
+                    assert!(tick > prev.0, "distinct holder poses have distinct ticks");
+                    let distance = (from.x - at.x).pow(2) + (from.z - at.z).pow(2);
+                    largest_step = largest_step.max(distance.isqrt());
+                    assert!(distance <= (step + 1).pow(2));
+                }
+                prev = (tick, body);
+            }
+            assert_eq!(prev.1, finish);
+            assert_ne!(
+                initial.position, finish.position,
+                "this holder rounds the frame"
+            );
+            approaching.insert(h.body, start.1.position);
+            holders.push((h.body, finish.position));
+        }
+        supports.push((activity, grip));
+    }
+    println!("holder movement samples={moved}, largest tick step={largest_step} µm");
+    assert!(moved >= 4);
+    y.ok(
+        0,
+        "part:put",
+        crew,
+        BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]),
+        "one low connection fits",
+    );
+    assert_eq!(where_is(&y.w, stock).1, Some(slot));
+    assert_eq!(y.joined(stock), frames(&y));
+    let completed = logged_all(&y.w);
+    for (body, at) in holders {
+        assert_eq!(body_at(&y.w, body), at);
+        for (_, pose) in witness_body_poses(&completed[rows.len()..], body) {
+            assert_eq!(pose.position, at, "holders stay through the fit");
+        }
+    }
+    let (landed, _) = served_copy(&y.w);
+    let landed = landed.tree();
+    for (activity, grip) in supports {
+        let still_held = worldd::engine::holds_on(landed, activity).expect("support stays active");
+        assert_eq!(still_held.phase, grips::HELD);
+        assert_eq!(still_held.load, grip.load);
+        assert_eq!(
+            still_held.holds, grip.holds,
+            "both hands stay on every standing support"
+        );
+    }
+    let beam_pose = |t: &replica::tree::Tree| {
+        xform_to(t, t.handle(stock).unwrap(), t.handle(y.w.ground).unwrap()).unwrap()
+    };
+    witness_material_clearance(
+        &completed[waiting.len()..],
+        (stock, crew),
+        beam,
+        [
+            sim::ground::scene::Xform {
+                pos: y.at(-4000, 0),
+                rot: Quat::IDENTITY,
+            },
+            beam_pose(landed),
+        ],
+        approaching,
+        radius,
+    );
+    for (actual, expected) in facings {
+        assert_eq!(
+            actual, expected,
+            "the completed holder faces the frame contact"
+        );
+    }
+}
+
+#[test]
+fn holding_approach_witness_keeps_a_blocked_holder_still_and_releases_it() {
+    use replica::kinds::sizes::Size;
+    use sim::activity::carry::grips;
+    use sim::ground::scene::xform_to;
+
+    let mut y = Yard::serve("held-approach-block", 4);
+    let part = y.id("deck-frame-1");
+    let stock = y.id("deck-beam-low-l");
+    y.walk(&[(1, (1060, -1448)), (2, (-1060, -1448))], "two holders");
+    let crew = y.crew(1, &[2]);
+    y.ok(1, "part:take", crew, Yard::part(part), "lift");
+    pass(&y.w, Duration::from_secs(2));
+    y.walk(&[(0, (-960, -2160))], "stand in the way");
+    let passer = body_of(&y.w, y.hands[0].soul);
+    let holder = body_of(&y.w, y.hands[2].soul);
+    let other = body_of(&y.w, y.hands[1].soul);
+    let stayed = body_at(&y.w, passer);
+    let before = body_at(&y.w, holder);
+    let other_before = body_at(&y.w, other);
+    assert_eq!(
+        where_is(&y.w, stock),
+        (Some(y.w.ground), None, y.at(-1072, 0))
+    );
+    let apart = (Size::Standard.radius_mm() * 2_000).pow(2);
+    let separation = |at: Vec3| (at.x - stayed.x).pow(2) + (at.z - stayed.z).pow(2);
+    assert!(separation(before) >= apart);
+    let bend = y.at(-960, -1766);
+    assert!(separation(bend) < apart);
+    let start = logged_all(&y.w).len();
+    let put = y.slot_in("upright_a", &[]);
+    y.ok(1, "part:put", crew, put, "stand it in the plan");
+    pass(&y.w, Duration::from_secs(3));
+    let rows = logged_all(&y.w);
+    let blocked = body_at(&y.w, holder);
+    let other_after = body_at(&y.w, other);
+    println!(
+        "blocked holder delta {:?}; opposite holder delta {:?}",
+        blocked.minus(before).unwrap(),
+        other_after.minus(other_before).unwrap()
+    );
+    assert_ne!(
+        other_after, other_before,
+        "nearby stock activates the clear holder's approach"
+    );
+    assert_eq!(blocked, before);
+    assert_eq!(body_at(&y.w, passer), stayed);
+    for (body, point) in [(holder, before), (passer, stayed)] {
+        for (_, pose) in witness_body_poses(&rows[start..], body) {
+            assert_eq!(
+                pose.position, point,
+                "no motion during the refused approach"
+            );
+        }
+    }
+    let (copy, _) = served_copy(&y.w);
+    let tree = copy.tree();
+    let held = worldd::engine::holds_on(tree, crew).unwrap();
+    assert_eq!(held.phase, grips::HELD);
+    assert_eq!(held.load, part);
+    assert_eq!(held.holds.len(), 2);
+    let frame = xform_to(
+        tree,
+        tree.handle(part).unwrap(),
+        tree.handle(y.w.ground).unwrap(),
+    )
+    .unwrap();
+    let hand = held.holds.iter().find(|h| h.body == holder).unwrap();
+    for at in hand.hands {
+        let p = frame.point(at).unwrap();
+        assert!(
+            (p.x - blocked.x).pow(2) + (p.z - blocked.z).pow(2)
+                <= sim::activity::carry::GRIP_REACH.pow(2)
+        );
+    }
+    let seated = where_is(&y.w, part);
+    assert_eq!(seated.0, Some(y.id("deck-bay")));
+    y.leave(2, crew);
+    assert_eq!(tree_members(&y.w, crew), Some(1));
+    y.walk(&[(2, (-3000, -1448))], "the released holder can go");
+    assert_ne!(body_at(&y.w, holder), blocked);
+    assert_eq!(
+        where_is(&y.w, part),
+        seated,
+        "the other holder preserves the support"
+    );
+}
+
+/// Keep the approach obstructed through the first fit. Once the way opens,
+/// a holder can otherwise move as soon as the incoming material is taken.
+#[test]
+fn holding_stance_blocked_fit_refuses_until_spare_releases() {
+    let (mut y, site, stock, slot) = supported_with_setup("obstructed-fit", false, false, |y| {
+        y.walk(&[(6, (-960, -2160))], "stand outside");
+    });
+    pass(&y.w, Duration::from_secs(3));
+    let b = body_of(&y.w, y.hands[2].soul);
+    let stayed = body_at(&y.w, b);
+    let centre = y.at(0, 0);
+    eprintln!("STANCE blocked worker {:?}", stayed.minus(centre).unwrap());
+    let material = json::parse(include_str!(
+        "../../../../../content/kinds/construction/deck_beam.json"
+    ))
+    .unwrap();
+    let span = sim::activity::carry::Load::of(&material).unwrap().half.z;
+    assert!((stayed.z - centre.z).abs() - span < sim::ground::HUMAN_RADIUS * 1000);
+    assert_eq!(body_at(&y.w, b), stayed);
+    y.walk(&[(0, (-4450, 850)), (5, (-3550, -850))], "pick up");
+    let crew = y.crew(0, &[5]);
+    y.ok(0, "part:take", crew, Yard::part(stock), "stock taken");
+    pass(&y.w, Duration::from_secs(2));
+    let args = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
+    assert_eq!(body_at(&y.w, b), stayed);
+    let no = y.hands[0].act("part:put", crew, args.clone());
+    eprintln!("STANCE denied {} {}", no.reason, no.detail);
+    assert_eq!(no.reason, "site.occupied");
+    assert_eq!(where_is(&y.w, stock).0, Some(crew));
+    assert_eq!(body_at(&y.w, b), stayed);
+    let copy = served_copy(&y.w).0;
+    let t = copy.tree();
+    let first = y.id("deck-frame-1");
+    let holder = t
+        .children(t.handle(first).unwrap())
+        .unwrap()
+        .iter()
+        .find_map(|&h| {
+            let id = t.node(h)?.id();
+            worldd::engine::holds_on(t, id)?.of(b)?;
+            Some(id)
+        })
+        .unwrap();
+    y.walk(&[(6, (-5200, -4000))], "step clear after the work");
+    y.leave(2, holder);
+    assert_eq!(tree_members(&y.w, holder), Some(1));
+    y.walk(&[(2, (-1600, -3800))], "voluntary departure");
+    y.ok(0, "part:put", crew, args, "retry the same connection");
+    assert_eq!(where_is(&y.w, stock).1, Some(slot));
+    assert_eq!(y.joined(stock), frames(&y));
+}

@@ -3568,6 +3568,15 @@ fn i8187_on_ground_at(raise_mm: i64) {
         let (near, _) = measure(&mut town, vec![there], &[(there.0, thing, p)])[0];
         assert!(near <= reach, "{p}: {near} µm from ({x}, {z})");
     }
+    // #8530 review: a reach too short for any walk's end, or past the search's bound, says nothing of places (none,
+    // not `no-place-to-stand`); a reach the search covers, with a place joined on foot, has no reason either.
+    let mut why = Vec::new();
+    sighted(&mut town, Build::STANDARD, vec![out], &mut |sight| {
+        for r in [1, STAND_WITHIN_MOST + 1, reach] {
+            why.push(sight.no_stand(out.0, bed, &point("soil"), r));
+        }
+    });
+    assert_eq!(why, vec![None, None, None], "no reason claimed");
     let mut out_of_reach = Vec::new();
     for (side, z, ..) in SLOPED.iter().filter(|_| steep) {
         let wall = imported.nodes[*side];

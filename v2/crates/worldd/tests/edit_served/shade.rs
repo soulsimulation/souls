@@ -14,6 +14,15 @@ pub(super) fn shade_world(d: &Path, posts: bool) -> (String, BTreeMap<String, u6
 
 /// [`shade_world`] with the cloth lying `cloth_dx` mm east of its slot's place.
 fn shade_world_with(d: &Path, posts: bool, cloth_dx: i64) -> (String, BTreeMap<String, u64>) {
+    shade_world_with_rails(d, posts, cloth_dx, 1_350)
+}
+
+fn shade_world_with_rails(
+    d: &Path,
+    posts: bool,
+    cloth_dx: i64,
+    rail_dx: i64,
+) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -73,8 +82,8 @@ fn shade_world_with(d: &Path, posts: bool, cloth_dx: i64) -> (String, BTreeMap<S
         ("shade-site", 0, [x, 0, z, 0]),
         ("timber-bent-1", 1, [x, 0, z - 1_500, 0]),
         ("timber-bent-2", 1, [x, 0, z + 1_500, 0]),
-        ("timber-rail-1", 2, [x - 1_350, 0, z, 0]),
-        ("timber-rail-2", 2, [x + 1_350, 0, z, 0]),
+        ("timber-rail-1", 2, [x - rail_dx, 0, z, 0]),
+        ("timber-rail-2", 2, [x + rail_dx, 0, z, 0]),
         ("shade-cloth", 3, [x + cloth_dx, 0, z, 0]),
     ];
     for (k, v) in top.iter_mut() {
@@ -146,7 +155,7 @@ fn shade_world_with(d: &Path, posts: bool, cloth_dx: i64) -> (String, BTreeMap<S
 #[test]
 fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_rails() {
     let d = scratch("shade");
-    let (facts, slots) = shade_world(&d, false);
+    let (facts, slots) = shade_world_with_rails(&d, false, 0, 2_000);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
         &d,
@@ -156,7 +165,7 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
         Some(&d.join("entries")),
     );
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let s = serve_clocked(&w, &socket);
     s.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let site = im.nodes["shade-site"];
@@ -219,10 +228,10 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
     walk(
         &mut hands,
         &[
-            (0, at(-2_000, -1_200)),
+            (0, at(-2_000, -2_000)),
             (1, at(-2_700, -500)),
             (2, at(-2_700, 500)),
-            (3, at(-2_000, 1_200)),
+            (3, at(-2_000, 2_000)),
             (4, at(-2_700, -1_600)),
         ],
         "five around rail 1",
@@ -238,13 +247,17 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
     for k in 0..5 {
         leave(&mut hands, k, five);
     }
-
-    // Bent 1: Souls 1 and 2 beside its edges, 0.45 m beyond each (#5067: a part that stands is held at its edges
-    // along its carriers' line, its posts, each carrier within reach of its hold and clear of the post), take it where
-    // it stands and put it in bent_a; Soul 1 lets go and Soul 2 holds it (a bent's hold crew is one).
     walk(
         &mut hands,
-        &[(0, at(1_350, -1_500)), (1, at(-1_350, -1_500))],
+        &[(4, at(-3_200, -3_000))],
+        "Soul 5 clears the lifting area",
+    );
+
+    // Souls 1 and 2 stand on opposite sides of the bent. The west holders stand toward the site's middle,
+    // within reach and clear of the rail carriers at its ends. Soul 1 lets go and Soul 2 holds the seated bent.
+    walk(
+        &mut hands,
+        &[(0, at(1_350, -1_500)), (1, at(-1_080, -1_050))],
         "Souls 1 and 2 beside bent 1's edges",
     );
     let hold_a = crew(&mut hands, 0, &[1], 1);
@@ -260,7 +273,7 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
     // Bent 2: Souls 1 and 3; Soul 3 holds it.
     walk(
         &mut hands,
-        &[(0, at(1_350, 1_500)), (2, at(-1_350, 1_500))],
+        &[(0, at(1_350, 1_500)), (2, at(-1_080, 1_050))],
         "Souls 1 and 3 beside bent 2's edges",
     );
     let hold_b = crew(&mut hands, 0, &[2], 1);
@@ -278,16 +291,19 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
         [Some(site); 2]
     );
 
-    // The rails: Souls 1 and 4 at each rail's ends take it and put it across both bents (a bearing part joins the
-    // site's standing parts by default).
+    // Souls 1 and 4 take each rail from its ends, clear of the standing holders. The loose rails start 1.15 m
+    // outside their seats, so the Put feeds each rail at seat height above any holder it passes.
     let mut rail = None;
-    for (k, (dx, slot)) in [(-1_350, "rail_l"), (1_350, "rail_r")]
+    for (k, (dx, slot)) in [(-2_000, "rail_l"), (2_000, "rail_r")]
         .into_iter()
         .enumerate()
     {
+        // Start 100 mm outboard of the loose rail so the end carriers
+        // can pass both holders while keeping their grips in reach.
+        let stand = dx + i64::signum(dx) * 100;
         walk(
             &mut hands,
-            &[(0, at(dx, -1_750)), (3, at(dx, 1_750))],
+            &[(0, at(stand, -2_000)), (3, at(stand, 2_000))],
             "Souls 1 and 4 to a rail's ends",
         );
         let c = *rail.get_or_insert_with(|| crew(&mut hands, 0, &[3], 1));
@@ -295,7 +311,11 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
             hands[0].act("part:take", c, part(rails[k])),
             "Souls 1 and 4 take a rail",
         );
+        // Let the take-up finish and begin Set In from the held pose.
+        pass(&w, Duration::from_secs(2));
         ok(hands[0].act("part:put", c, into(slot)), slot);
+        let (parent, place, _) = where_is(&w, rails[k]);
+        assert_eq!((parent, place), (Some(site), Some(slots[slot])));
         assert_eq!(joints_at(&w, rails[k]), 2, "{slot} joins both bents");
     }
     // Both rails brace both bents: the holders let go and the frame stands unheld.
@@ -794,7 +814,7 @@ fn rail_in_then_out(name: &str, block: bool) {
     let w = seed_entries(
         &d,
         &facts,
-        4,
+        if block { 5 } else { 4 },
         ((x - 4_000) / 1000, (z - 5_000) / 1000),
         Some(&d.join("entries")),
     );
@@ -820,7 +840,8 @@ fn rail_in_then_out(name: &str, block: bool) {
         walk_all(
             &mut hands,
             g,
-            &[(0, faces[0]), (holder, faces[1])],
+            // Hold the east posts, clear of the west rail and its carriers on both trips.
+            &[(0, faces[1]), (holder, faces[0])],
             "beside a bent's edges",
         );
         let hold = crew_of_all(&w, &mut hands, 0, &[holder]);
@@ -896,12 +917,19 @@ fn rail_in_then_out(name: &str, block: bool) {
         walk_all(
             &mut hands,
             g,
-            &[(1, v3(line - 500_000, 0, stood.z))],
-            "Soul 2 by where the back end would be squared to",
+            // A separate walker blocks the new place. Both holders stay at their posts.
+            &[(4, v3(line - 500_000, 0, stood.z))],
+            "Soul 5 by where the back end would be squared to",
         );
-        println!(
-            "Soul 2 stands at {:?}",
-            body_at(&w, body_of(&w, w.souls[1]))
+        let other = body_at(&w, body_of(&w, w.souls[4]));
+        let room = 2 * sim::ground::HUMAN_RADIUS;
+        assert!(
+            apart_mm(other, stood) >= room,
+            "clear of the carrier at rest"
+        );
+        assert!(
+            apart_mm(other, v3(line, stood.y, stood.z)) < room,
+            "the squared place is obstructed"
         );
     }
     let c = crew_of_all(&w, &mut hands, 0, &[3]);
@@ -1176,6 +1204,7 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
     let at = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
     let part = |p: Id| BTreeMap::from([(1, p.to_value())]);
     let into = |slot: &str| BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slots[slot]))]);
+    let mut starts = Vec::new();
     let mut holds = Vec::new();
     for (k, (faces, holder, slot)) in [
         ([at(1_350, -1_500), at(-1_350, -1_500)], 1, "bent_a"),
@@ -1196,6 +1225,7 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
             "a bent taken",
         );
         done(hands[0].act("part:put", hold, into(slot)), slot);
+        starts.push(logged_all(&w).len());
         done(
             hands[0].act("activity:leave", hold, BTreeMap::new()),
             "Soul 1 lets go",
@@ -1230,6 +1260,44 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
             ],
             "a rail carried 0.9 m outside its posts' line",
         );
+        if k == 0 {
+            // No walk was requested of either holder. Both must still
+            // be holding, in reach and clear of the incoming crew.
+            let rows = logged_all(&w);
+            let (copy, _) = served_copy(&w);
+            let tree = copy.tree();
+            for (idx, &(who, activity)) in holds.iter().enumerate() {
+                let begin = starts[idx];
+                let body = body_of(&w, w.souls[who]);
+                let held = worldd::engine::holds_on(tree, activity).unwrap();
+                assert_eq!(held.phase, sim::activity::carry::grips::HELD);
+                assert_eq!(held.load, bents[idx]);
+                let frame = sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(held.load).unwrap(),
+                    tree.handle(g).unwrap(),
+                )
+                .unwrap();
+                let hand = held.holds.iter().find(|h| h.body == body).unwrap();
+                let start = last_row_in(&rows[..begin], body).unwrap().0;
+                let mut end = start;
+                for row in &rows[begin..] {
+                    if let Some((feet, _)) = last_row_in(std::slice::from_ref(row), body) {
+                        end = feet;
+                        for at in hand.hands {
+                            let p = frame.point(at).unwrap();
+                            assert!(
+                                (p.x - feet.x).pow(2) + (p.z - feet.z).pow(2)
+                                    <= sim::activity::carry::GRIP_REACH.pow(2)
+                            );
+                        }
+                    }
+                }
+                assert_ne!(start, end, "the holder stepped clear");
+                let line = at(side * 850, if idx == 0 { back } else { front });
+                assert!((line.x - end.x).pow(2) + (line.z - end.z).pow(2) >= 560_000_i64.pow(2));
+            }
+        }
         done(hands[0].act("part:put", c, into(slot)), slot);
         for k in [0, 3] {
             done(

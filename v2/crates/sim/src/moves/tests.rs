@@ -11,7 +11,7 @@ use replica::ids::{Id, Minter, Scope};
 use replica::moves::{Effector, Move};
 use replica::pose::{Frame, Quat, Vec3, fixture};
 
-use super::{Fired, Moves, Reach, Side, library, load};
+use super::{Fired, Moves, NO_PLACE_TO_STAND, NoStand, Reach, Side, library, load};
 use crate::controller::Controller;
 use crate::ground::Piece;
 use crate::mover::Surface;
@@ -1015,4 +1015,81 @@ fn i8187_a_move_out_of_reach_names_a_place_to_stand_and_is_done_from_there() {
     assert_eq!(r.name, "out-of-reach");
     assert!(!r.detail.contains("next:"), "{}", r.detail);
     assert_eq!(far.asked.get(), 0, "no place asked for");
+}
+
+/// #8187's geometry with no place to stand and a reason why ([`Reach::no_stand`]).
+struct NoPlace(Standing, Option<NoStand>);
+
+impl Reach for NoPlace {
+    fn distance(&self, b: Id, e: &Effector, l: Option<&Name>, t: Id, p: &Name) -> Option<i64> {
+        self.0.distance(b, e, l, t, p)
+    }
+
+    fn stand_within(&self, b: Id, t: Id, p: &Name, r: i64) -> Option<[i64; 2]> {
+        self.0.stand_within(b, t, p, r)
+    }
+
+    fn no_stand(&self, _: Id, _: Id, _: &Name, _: i64) -> Option<NoStand> {
+        self.1
+    }
+}
+
+/// #8530 (Eden's second every-act sweep, 15 Dec): a move out of reach that names no place to stand says why. No place
+/// a body may stand within reach of the point (a narrowboat's hatch over the water) is refused `no-place-to-stand`,
+/// the name the world's start gives a walk point no body reaches; a body in a slot is told to rise first; a nearest
+/// place not joined on foot to the body is said to be so. Not known: the words are as before.
+#[test]
+fn i8530_a_move_out_of_reach_with_no_place_to_stand_says_why() {
+    let press = content_move("press");
+    let refusal = |why: Option<NoStand>| {
+        let geo = NoPlace(
+            Standing {
+                at: std::cell::Cell::new([0, 0]),
+                point: [3_000_000, 0],
+                stand: None,
+                asked: std::cell::Cell::new(0),
+            },
+            why,
+        );
+        let mut w = world();
+        w.moves
+            .start(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &geo,
+                w.body,
+                &press,
+                w.target,
+                0,
+            )
+            .expect_err("out of reach")
+    };
+    let r = refusal(Some(NoStand::NoPlace));
+    assert_eq!(r.name, NO_PLACE_TO_STAND);
+    assert!(
+        r.detail
+            .ends_with("; no place a body may stand is within reach of it"),
+        "{}",
+        r.detail
+    );
+    let r = refusal(Some(NoStand::InSlot));
+    assert_eq!(r.name, "out-of-reach");
+    assert!(
+        r.detail.ends_with("; next: rise, then ask again"),
+        "{}",
+        r.detail
+    );
+    let r = refusal(Some(NoStand::NotJoined));
+    assert_eq!(r.name, "out-of-reach");
+    assert!(
+        r.detail.ends_with(
+            "; the nearest place within reach of it is not joined on foot to where it stands"
+        ),
+        "{}",
+        r.detail
+    );
+    let r = refusal(None);
+    assert_eq!(r.name, "out-of-reach");
+    assert!(r.detail.ends_with("reach 600 mm"), "{}", r.detail);
 }

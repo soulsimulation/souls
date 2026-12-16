@@ -242,6 +242,9 @@ impl Ready {
 #[derive(Clone, Debug)]
 pub struct Setting {
     pub part: Id,
+    // #8414: the last jointly admitted sample, including any controller catch-up steps.
+    pub(crate) checked: (Micros, (Vec3, Quat)),
+    pub(crate) blocked: Option<Refusal>,
     explicit: bool,
     target: Target,
     due: Micros,
@@ -981,7 +984,7 @@ fn retake_words(
 
 /// What is round a crew whose put tries a point of [`clear_out`] (#5612), read only then.
 pub struct Around<'a> {
-    /// A newly admitted wider pass needs exact footing everywhere it could stop.
+    /// An admitted pass needs exact footing everywhere it could stop.
     pub level: &'a dyn Fn(&Walk) -> bool,
     /// A body as the world's controller has it: whether it lies, and its build; none when it has no such body.
     pub body: &'a dyn Fn(Id) -> Option<(bool, replica::kinds::sizes::Build)>,
@@ -1454,6 +1457,27 @@ impl Crew<'_> {
 }
 
 impl Setting {
+    pub(crate) fn paths(&self) -> impl Iterator<Item = Walk> + '_ {
+        self.walks
+            .iter()
+            .copied()
+            .chain(self.asides.iter().map(|a| a.walk))
+    }
+
+    pub(crate) fn workers(&self) -> Vec<Id> {
+        let mut ids = self.holding.clone();
+        for w in self.paths() {
+            if !ids.contains(&w.body) {
+                ids.push(w.body);
+            }
+        }
+        ids
+    }
+
+    pub(crate) fn legs(&self) -> impl Iterator<Item = (Vec3, Quat)> {
+        self.via.map(|v| v.0).into_iter().chain([self.end])
+    }
+
     /// Where its node is on its way in at `at`: on the straight track, or a fed part's two legs.
     fn on(&self, at: Micros) -> (Vec3, Quat) {
         let way = match self.via {
@@ -1865,13 +1889,8 @@ fn walked_to(w: &Walk, slide: Micros, at: Micros) -> Vec3 {
     Vec3::new(k(w.from.x, w.to.x), w.from.y, k(w.from.z, w.to.z))
 }
 
-fn passing_room(a: i64, b: i64) -> i64 {
+pub(crate) fn passing_room(a: i64, b: i64) -> i64 {
     a.max(sim::ground::HUMAN_RADIUS) + b.max(sim::ground::HUMAN_RADIUS)
-}
-
-fn wide_step(w: &Walk) -> bool {
-    // Direction normalization rounds at micrometre resolution. Compare whole mm.
-    on_plan(w.from, w.to) / 1000 > i128::from(STEP_ASIDE / 1000)
 }
 
 pub(crate) fn pass_clear(from: Vec3, to: Vec3, at: Vec3, room_mm: i64) -> bool {
@@ -2388,6 +2407,8 @@ pub fn waits_at_commit(
 pub(crate) enum Approach {
     Straight(Vec3),
     Feed(Vec3, Quat),
+    /// A supported carrier path stopped by another body. Never a walk grant.
+    Passage(Walk),
 }
 
 pub(crate) struct Admitted {
@@ -3565,9 +3586,10 @@ impl Assembly {
             kinds.get(k).is_some_and(|d| d.owner == "family")
         };
         if let Some(f) = &feeding {
-            // Neither path of a newly admitted wider pass may cross a
+            // Neither path of a fed pass may cross a
             // bystander or another seated part outside the target assembly.
-            if f.asides.iter().any(|(w, _)| wide_step(w)) {
+            if !f.asides.is_empty() || !f.walks.is_empty() {
+                let joined = crate::engine::steps::member_parent(tree, activity).is_some();
                 let open =
                     |k: Name| replica::world_model::plain(k.as_str()) == sim::ground::scene::GROUND;
                 let seen = kind_of(tree, ground)
@@ -3576,10 +3598,12 @@ impl Assembly {
                     .flatten();
                 for w in f.asides.iter().map(|(w, _)| w).chain(&f.walks) {
                     let radius = radius_of(around, w.body);
-                    if !(around.level)(w)
-                        || !seen.as_ref().is_some_and(|bodies| {
-                            bodies.iter().all(|o| {
-                                pass_clear(
+
+                    let fixed = !(around.level)(w) || !(around.clear)(tree, w.from, w.to, radius);
+                    if fixed
+                        || seen.as_ref().is_none_or(|bodies| {
+                            bodies.iter().any(|o| {
+                                !pass_clear(
                                     w.from,
                                     w.to,
                                     o.at,
@@ -3587,8 +3611,22 @@ impl Assembly {
                                 )
                             })
                         })
-                        || !(around.clear)(tree, w.from, w.to, radius)
                     {
+                        if !fixed
+                            && seen.is_some()
+                            && let (Some(slot), Some(members)) = (slot, acts.members(activity))
+                            && joined
+                        {
+                            self.approaches.insert(
+                                activity,
+                                Admitted {
+                                    part,
+                                    goal: (to, slot),
+                                    joins: members.iter().map(|m| m.intent).collect(),
+                                    approach: Approach::Passage(*w),
+                                },
+                            );
+                        }
                         return Err(refusal(
                             "part.way-blocked",
                             format!("{} needs room to pass", show(w.body)),
@@ -3769,6 +3807,8 @@ impl Assembly {
             activity,
             Setting {
                 part,
+                checked: (now, from),
+                blocked: None,
                 explicit: false,
                 target,
                 due: now + span,
@@ -3791,6 +3831,53 @@ impl Assembly {
         Ok((effects, now_walks))
     }
 
+    pub(crate) fn check_fit(&mut self, key: Id, check: impl FnOnce(&Setting) -> R<()>) -> R<()> {
+        if let Some(s) = self.setting.get(&key)
+            && let Err(r) = check(s)
+        {
+            self.setting.remove(&key);
+            return Err(r);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn fitting(&self) -> impl Iterator<Item = (Id, &Setting)> {
+        self.setting
+            .iter()
+            .map(|(&k, s)| (k, s))
+            // A prepared seat still lives in the crew slot until its write.
+            // Keep the last checked pose occupied, with no further fit steps.
+            .chain(self.committing.iter().map(|(&k, s)| (k, s)))
+            .chain(self.returning.iter().map(|(&k, (s, ..))| (k, s)))
+    }
+
+    pub(crate) fn fit_step(
+        &mut self,
+        key: Id,
+        at: Micros,
+    ) -> Option<(&mut Setting, (Vec3, Quat), bool)> {
+        if let Some(s) = self.setting.get_mut(&key) {
+            let node = s.on(at);
+            return Some((s, node, false));
+        }
+        let (s, end, from, start) = self.returning.get_mut(&key)?;
+        if s.paused.is_some() {
+            return None;
+        }
+        let node = match s.via {
+            Some(_) => s.on(s.t0 + (*end - at).max(0)),
+            None => between(*from, s.start, (*start, *end), at).unwrap_or(s.start),
+        };
+        Some((s, node, true))
+    }
+
+    pub(crate) fn blocked_fits(&self) -> Vec<(Id, Refusal, Id, Vec<Walk>)> {
+        self.setting
+            .iter()
+            .filter_map(|(&key, s)| Some((key, s.blocked.clone()?, s.ground, s.paths().collect())))
+            .collect()
+    }
+
     pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
         if let Some((s, ..)) = self.returning.get_mut(&activity) {
             s.paused.get_or_insert((now, Vec::new())).1.extend(stopped);
@@ -3808,15 +3895,24 @@ impl Assembly {
     /// Keep the load, hold transitions and scheduled return of the second
     /// carrier on one sample until the controller can move both again.
     fn keep_returns(&mut self, now: Micros) {
-        for (s, end, ..) in self.returning.values_mut() {
-            if let Some((last, _)) = &mut s.paused {
-                *end = end.saturating_add(now.saturating_sub(*last).max(0));
-                *last = now;
-            }
+        for (s, end, _, start) in self.returning.values_mut() {
+            // A blocked step delays both clocks. Shifting only the end of a straight
+            // return changes its interpolation fraction and the load creeps ahead.
+            let delay = if let Some((last, _)) = &mut s.paused {
+                std::mem::replace(last, now)
+            } else if s.blocked.take().is_some() {
+                s.checked.0
+            } else {
+                continue;
+            };
+            let dt = now.saturating_sub(delay).max(0);
+            *end = end.saturating_add(dt);
+            *start = start.saturating_add(dt);
+            s.checked.0 = now;
         }
     }
 
-    /// The two paths of each wider pass. Until the aside has started back, it
+    /// The two paths of each fed pass. Until the aside has started back, it
     /// can still be walking out. Include that destination until it turns.
     pub(crate) fn wide_passes(&self, back: bool) -> Vec<(Id, Id, [Walk; 2])> {
         let pair = |id: Id, s: &Setting| {
@@ -3826,9 +3922,6 @@ impl Assembly {
             let [along] = s.walks.as_slice() else {
                 return None;
             };
-            if !wide_step(&aside.walk) {
-                return None;
-            }
             let towards = |mut w: Walk, reverse| {
                 if reverse {
                     std::mem::swap(&mut w.from, &mut w.to);
@@ -3863,7 +3956,7 @@ impl Assembly {
         let Some((s, ..)) = self.returning.get_mut(&activity) else {
             return false;
         };
-        if !matches!(s.asides.as_slice(), [a] if wide_step(&a.walk)) || s.walks.len() != 1 {
+        if s.asides.len() != 1 || s.walks.len() != 1 {
             return false;
         }
         if s.walks[0].body == w.body {
@@ -4057,6 +4150,11 @@ impl Assembly {
         !self.setting.is_empty() || !self.returning.is_empty()
     }
 
+    /// An interrupted fit can wait indefinitely for a safe path back.
+    pub(crate) fn returning(&self, activity: Id) -> bool {
+        self.returning.contains_key(&activity)
+    }
+
     /// Whether crew `activity`'s part is on its way in or back, or its seating waits for its commit: then the crew is
     /// not left and does not put again.
     pub fn busy(&self, activity: Id) -> bool {
@@ -4229,10 +4327,13 @@ impl Assembly {
         s: Setting,
     ) -> R<Vec<Effect>> {
         // From where its track has it now, back to where it started, a sample a tick (#5067: blended as the set-in is).
-        let here = s.on(now.min(s.due));
+        let mut s = s;
+        let (at, here) = s.checked;
+        s.checked.0 = now;
+        s.blocked = None;
         let span = match s.via {
             // A fed part goes back the way it came, at the pace it came.
-            Some(_) => now.min(s.due) - s.t0,
+            Some(_) => (at.min(s.due) - s.t0).max(0),
             None => set_in_time(dist(here.0, s.start.0)),
         };
         let effects = self.hand_off(
@@ -4517,6 +4618,114 @@ mod tests {
 
     #[test]
     fn a_wider_pair_stops_an_installed_step_when_another_body_enters() {
+        guard_interrupted_pair(replica::kinds::sizes::Size::Medium, 820_000);
+    }
+
+    #[test]
+    fn a_fit_awaiting_commit_still_occupies_its_final_pose() {
+        use sim::controller::Joint;
+        let mut world = PutWorld::new();
+        world.put(1_960_000, [980_000, 980_000]).unwrap();
+        let key = world.crew;
+        let asm = &mut world.asm;
+        let s = asm.setting.get_mut(&key).unwrap();
+        let end = s.due;
+        s.checked = (end, s.end);
+        asm.step(&mut world.tree, end);
+        // Prepare the seating on a copy. The live tree still has the carried part.
+        let mut proposal = world.tree.frozen();
+        asm.ready.clear();
+        asm.due(&mut proposal, &world.acts, &mut world.mint, end, &|_| {
+            sim::ground::HUMAN_RADIUS
+        });
+        assert!(asm.committing.contains_key(&key));
+        assert_eq!(asm.ready.len(), 1);
+        let step = asm.ready[0].step;
+        assert!(step.seating());
+        let mut e = crate::engine::Engine::new(
+            asm.seating.header.clone(),
+            asm.seating.rules.clone(),
+            Vec::new(),
+            replica::ids::Scope([0x72; 16]),
+        );
+        let c = &world.witnesses;
+        let before = *c.body(world.stranger).unwrap();
+        let toward = |z| {
+            let mut after = before;
+            after.pose.position.z = z;
+            [before, after]
+        };
+        e.test_fitting(world.asm, key, world.load);
+        for at in [end, end + 50_000, end + 30_000_000] {
+            let mut joint = e.joint(&world.tree, &Default::default());
+            joint.crews(at);
+            assert!(joint.passes(c, toward(1_400_000)));
+            assert!(
+                !joint.passes(c, toward(-1_500_000)),
+                "crossing the unwritten part at {at}"
+            );
+        }
+        e.test_fit_written(key, step);
+        let mut joint = e.joint(&world.tree, &Default::default());
+        assert!(joint.crews(end + 30_050_000).is_empty());
+    }
+
+    #[test]
+    fn fit_room_interrupted_return_stays_put_and_resumes_at_its_original_pace() {
+        for fed in [false, true] {
+            let mut world = PutWorld::new();
+            world.put(1_960_000, [980_000, 980_000]).unwrap();
+            let key = world.crew;
+            let asm = &mut world.asm;
+            let mut s = asm.setting.remove(&key).unwrap();
+            let point = |y, z| (Vec3::new(5_000_000, y, z), Quat::IDENTITY);
+            s.start = point(500_000, 0);
+            s.end = point(1_100_000, 3_000_000);
+            s.t0 = 1_000_000;
+            s.due = s.t0 + 10_000_000;
+            s.via = fed.then(|| (point(1_100_000, 0), s.t0 + 2_000_000));
+            // Interruption between two controller samples, before the next proposed
+            // movement can be written. Hold from the last admitted pose.
+            let admitted = s.t0 + 7_000_000;
+            let here = s.on(admitted);
+            s.checked = (admitted, here);
+            s.blocked = Some(refusal("site.occupied", "incoming"));
+            let now = admitted + 50_000;
+            asm.stop(&mut world.tree, now, key, s).unwrap();
+            assert_eq!(asm.tracks(now)[0].node, here);
+            let original = asm.returning[&key].clone();
+            let t = now + (original.1 - now) / 3;
+            let (s, p, back) = asm.fit_step(key, t).unwrap();
+            assert!(back);
+            assert!(s.blocked.is_none());
+            s.checked = (t, p);
+            let next = asm.tracks(t + 50_000)[0].node;
+            assert_ne!(p, next);
+            for delay in [50_000, 120_000_000, 240_000_000] {
+                let at = t + delay;
+                asm.returning.get_mut(&key).unwrap().0.blocked =
+                    Some(refusal("site.occupied", "back"));
+                asm.keep_returns(at);
+                assert_eq!(asm.tracks(at)[0].node, p);
+                assert!(asm.returned(&mut world.tree, at).is_empty());
+            }
+            let (s, resumed, _) = asm.fit_step(key, t + 240_050_000).unwrap();
+            assert!(s.blocked.is_none());
+            assert_eq!(resumed, next);
+            assert_eq!(
+                asm.returned(&mut world.tree, original.1 + 240_000_000)
+                    .len(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn a_standard_pair_stops_an_installed_step_when_another_body_enters() {
+        guard_interrupted_pair(replica::kinds::sizes::Size::Standard, STEP_ASIDE);
+    }
+
+    fn guard_interrupted_pair(size: replica::kinds::sizes::Size, distance: i64) {
         use crate::engine::{guard_wide_passes, start_wide_return};
         use replica::kinds::sizes::{Build, Size};
         let mut world = PutWorld::new();
@@ -4550,8 +4759,8 @@ mod tests {
             c.add_built(family, at, build).unwrap();
         };
         let p = |x, z: i64| Vec3::new(x, 0, 30_000_000 + z);
-        add(&mut c, front, Size::Medium, p(2_200_000, 0));
-        add(&mut c, back, Size::Medium, p(0, 0));
+        add(&mut c, front, size, p(2_200_000, 0));
+        add(&mut c, back, size, p(0, 0));
         let visitor = Id::new(replica::ids::Scope([8; 16]), 91).unwrap();
         add(&mut c, visitor, Size::Standard, p(0, 2_000_000));
         let along = Walk {
@@ -4563,7 +4772,7 @@ mod tests {
         let step = Walk {
             body: back,
             from: p(0, 0),
-            to: p(0, 820_000),
+            to: p(0, distance),
             speed: 600_000,
         };
         // A live setting at its release tick. The visitor was clear at admission.
@@ -4594,9 +4803,9 @@ mod tests {
         )
         .unwrap();
         assert!(c.carried(back));
-        // Same body reobserved 1.2 m from the worker and 380 mm from its landing.
+        // Same body reobserved 380 mm from its landing.
         assert!(c.remove(visitor));
-        add(&mut c, visitor, Size::Standard, p(0, 1_200_000));
+        add(&mut c, visitor, Size::Standard, p(0, distance + 380_000));
         guard_wide_passes(&mut world.asm, &mut c, &town, false, 1_000_000);
         assert!(!c.carried(back));
         assert_eq!(c.body(back).unwrap().pose.position, step.from);
@@ -4621,21 +4830,23 @@ mod tests {
         for id in [front, back, visitor] {
             assert!(c.remove(id));
         }
-        add(&mut c, front, Size::Medium, along.to);
-        add(&mut c, back, Size::Medium, step.to);
+        add(&mut c, front, size, along.to);
+        add(&mut c, back, size, step.to);
         let crew = world.crew;
         let walk = along.back(5_500_000);
         let asm = &mut world.asm;
-        // Without the class surface at reversal there is no installed
-        // track to cancel. The first clear tick still needs the walk.
-        assert!(start_wide_return(asm, &mut c, &cut, crew, ground, walk, t0));
-        guard_wide_passes(asm, &mut c, &cut, true, t0);
-        assert!(!c.carried(front));
-        guard_wide_passes(asm, &mut c, &town, true, t0);
-        assert_eq!(c.track_line(front).unwrap(), [along.from]);
-        assert_eq!(asm.returning[&crew].0.walks[0].speed, walk.speed);
-        assert!(c.remove(front));
-        add(&mut c, front, Size::Medium, along.to);
+        if size == Size::Medium {
+            // Without the class surface at reversal there is no installed
+            // track to cancel. The first clear tick still needs the walk.
+            assert!(start_wide_return(asm, &mut c, &cut, crew, ground, walk, t0));
+            guard_wide_passes(asm, &mut c, &cut, true, t0);
+            assert!(!c.carried(front));
+            guard_wide_passes(asm, &mut c, &town, true, t0);
+            assert_eq!(c.track_line(front).unwrap(), [along.from]);
+            assert_eq!(asm.returning[&crew].0.walks[0].speed, walk.speed);
+            assert!(c.remove(front));
+            add(&mut c, front, size, along.to);
+        }
         add(&mut c, visitor, Size::Standard, p(1_200_000, 0));
         assert!(start_wide_return(
             asm, &mut c, &town, crew, ground, walk, t0
@@ -4660,7 +4871,7 @@ mod tests {
         assert_eq!(world.asm.returning[&world.crew].1, paused.1);
         assert!(world.asm.returning[&world.crew].0.paused.is_none());
         world.asm.returning.insert(world.crew, paused);
-        add(&mut c, front, Size::Medium, along.to);
+        add(&mut c, front, size, along.to);
         assert!(c.remove(visitor));
         guard_wide_passes(&mut world.asm, &mut c, &town, true, t0 + 100_000);
         assert!(c.carried(front));
@@ -5424,6 +5635,8 @@ mod tests {
     /// A world in memory for [`Assembly::put`] itself (#5612): an open ground and a standing frame a crew of two has
     /// taken, with no served world, so every place in it is exact. The frame is the library's, with its own two posts.
     struct PutWorld {
+        load: Load,
+        witnesses: sim::controller::Controller,
         tree: Tree,
         acts: Activities,
         asm: Assembly,
@@ -5946,7 +6159,24 @@ mod tests {
             );
             let taken = taken?;
             let (turn, straight) = (taken.to.1, taken.held);
+            let mut witnesses = sim::controller::Controller::new();
+            let standing = Frame {
+                node: ground,
+                slot: None,
+            };
+            for (body, x, z) in [
+                (bodies[0], 5_980_000, 0),
+                (bodies[1], 4_020_000, 0),
+                (stranger, 5_000_000, 1_500_000),
+            ] {
+                let feet = surface
+                    .place(body, standing, Vec3::new(x, 0, z), Quat::IDENTITY)
+                    .unwrap();
+                witnesses.add(family.clone(), feet).unwrap();
+            }
             Ok(PutWorld {
+                load,
+                witnesses,
                 tree,
                 acts,
                 asm,

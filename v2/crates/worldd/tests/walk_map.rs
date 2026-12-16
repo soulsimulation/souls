@@ -149,6 +149,32 @@ fn facts(d: &Path, recorded_solids: bool) -> String {
     f.to_json()
 }
 
+const SHORT_MM: i64 = 700;
+/// The carried crate is 600 mm high, held at its middle 1,050 mm above
+/// the floor. Only the third walker is shorter than the 750 mm underside.
+/// A set-down would still bury this body. Use the ordinary body catalogue.
+fn short_walker(w: &Seeded) {
+    let bodies = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":{SHORT_MM},"hover":0}}]}}"#,
+        "31".repeat(32)
+    );
+    std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    let file = w.dir.join("world.json");
+    let mut meta = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut meta else {
+        panic!("world")
+    };
+    let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
+        panic!("souls")
+    };
+    let json::Value::Arr(third) = &mut rows[2] else {
+        panic!("third walker")
+    };
+    assert_eq!(third.len(), 3);
+    third.push(json::Value::s("short"));
+    std::fs::write(file, meta.to_json()).unwrap();
+}
+
 struct Case {
     w: Seeded,
     process: Option<Served>,
@@ -252,12 +278,19 @@ impl Case {
     }
 
     fn from_facts(d: PathBuf, text: String, clocked: bool) -> Self {
+        Self::setup(d, text, clocked, false)
+    }
+
+    fn setup(d: PathBuf, text: String, clocked: bool, short: bool) -> Self {
         let nodes = import_eden::load(&text)
             .unwrap()
             .nodes
             .into_iter()
             .collect();
         let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
+        if short {
+            short_walker(&w);
+        }
         // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
         let process = serve_clocked(&w, &socket, clocked);
@@ -407,13 +440,47 @@ fn b2_a_taken_part_releases_its_old_ground_immediately() {
 }
 
 fn landing(leave: bool, occupied: bool) {
-    let mut c = Case::new(if leave { "b4" } else { "b3" });
+    let d = scratch(if leave { "b4" } else { "b3" });
+    let text = facts(&d, true);
+    let mut c = Case::setup(d, text, false, occupied);
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let (a, b) = (c.at(0), c.at(1));
     let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
     if occupied {
+        // The full-height refusal is exercised by landing_stranger's
+        // a_standard_walker_cannot_enter_the_held_crate. Check the served
+        // visitor and the actual gap before asking it to obstruct the landing.
+        let visitor = body_of(&c.w, c.w.souls[2]);
+        let (copy, _) = served_copy(&c.w);
+        let tree = copy.tree();
+        let fields = tree.node(tree.handle(visitor).unwrap()).unwrap().fields();
+        let bodies = std::fs::read_to_string(c.w.dir.join("bodies.json")).unwrap();
+        let catalogue = skills::wear::Catalogue::read(&bodies).unwrap();
+        let build = skills::wear::built(Some(&catalogue), fields).unwrap();
+        let ordinary = replica::kinds::sizes::Build::STANDARD;
+        assert_eq!(
+            build,
+            replica::kinds::sizes::Build {
+                height_mm: SHORT_MM,
+                ..ordinary
+            }
+        );
+        let held = where_is(&c.w, crew).2;
+        let load = sim::activity::carry::Load::of(&crate_entry()).unwrap();
+        let underside = held.y + load.above - load.half.y;
+        assert!(build.height_mm * 1000 < underside && underside < ordinary.height_mm * 1000);
         c.walk(2, center);
+        let stood = c.at(2);
+        assert_eq!(stood.y, 0);
+        let dx = ((stood.x - held.x).abs() - load.half.x).max(0);
+        let dz = ((stood.z - held.z).abs() - load.half.z).max(0);
+        assert!(
+            i128::from(dx).pow(2) + i128::from(dz).pow(2)
+                < i128::from(build.size.radius_mm() * 1000).pow(2),
+            "under the crate: {stood:?}, held {held:?}"
+        );
+        assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(crew));
     }
     let before = logged(&c.w).len();
     // #7250: a leave that would set the load down on a stranger waits, the world saying why on the crew, and is
