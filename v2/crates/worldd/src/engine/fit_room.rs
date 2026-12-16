@@ -64,7 +64,11 @@ impl<'a> Fit<'a> {
             if back && c.body(id).is_none() {
                 continue;
             }
-            crew.push((id, body(id).ok_or_else(|| blocked(id))?));
+            let member = body(id).ok_or_else(|| blocked(id))?;
+            if s.to_surface() && !sweep.clear(member) {
+                return Err(blocked(id));
+            }
+            crew.push((id, member));
         }
         for id in c.ids().filter(|id| !ids.contains(id)) {
             let other = body(id).ok_or_else(|| blocked(id))?;
