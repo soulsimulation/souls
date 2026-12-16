@@ -4536,6 +4536,19 @@ impl<'a> View<'a> {
         r
     }
 
+    /// Check continuous level support for a possible leg around a stationary obstacle.
+    pub(crate) fn clear_level_from(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
+        let Some(surface) = self.surface_of(body) else {
+            return false;
+        };
+        let y = body.pose.position.y;
+        let start = Vec3::new(from[0], y, from[1]);
+        let end = Vec3::new(to[0], y, to[1]);
+        surface.land(body, start).is_ok_and(|placed| {
+            placed.pose.position == start && surface.check_level_chord(&placed, end).is_ok()
+        })
+    }
+
     fn straight(&self, body: &Body, to: [i64; 2], within: i64) -> Result<bool, Refusal> {
         let node = node_of(body);
         let s = self

@@ -6928,7 +6928,8 @@ impl Clock {
                 .place_partners(walks.into_iter().filter_map(|(a, body)| {
                     e.place_partner(a, body).map(|partner| (a, body, partner))
                 }));
-            b.runner.carrying(e.carried_loads());
+            b.runner
+                .carrying(e.carried_loads(self.replica.tree(), &b.runner.controller));
             b.runner.crews(e.crew_bodies(self.replica.tree()));
             // Two walking hand in hand hold each other: a follow with a place beside its leader.
             let beside = e.following().into_iter();

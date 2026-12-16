@@ -616,6 +616,10 @@ pub trait Joint {
         _: &dyn Fn(Id) -> Option<Id>,
     ) {
     }
+    /// A load can occupy space even when none of its crew is stepping.
+    fn has_obstacles(&self) -> bool {
+        false
+    }
     /// Probe a non-member after the mover has applied the actual surface and track constraints.
     /// A crew may still have to stand, so an outsider must clear the currently occupied material.
     fn passes(&self, _: &Controller, _: [Moved; 2]) -> bool {
@@ -2228,9 +2232,9 @@ impl Controller {
             }
         };
         // #6300: each crew's bodies stepped on copies, and kept together or not at all. What each gave waits for its
-        // place in body order. No crew, no map: every body steps in its run as on its own.
+        // place in body order. No crew or obstacle, no map: every body steps in its run as on its own.
         let crews = joint.crews(at);
-        let joined = (!crews.is_empty())
+        let joined = (!crews.is_empty() || joint.has_obstacles())
             .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, at)));
         let mut slots: Vec<(Id, &mut Slot)> =
             self.bodies.iter_mut().map(|(&id, s)| (id, s)).collect();

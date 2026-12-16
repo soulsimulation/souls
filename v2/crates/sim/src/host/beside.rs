@@ -333,17 +333,18 @@ fn run<S: Skill + ?Sized>(
                     continue;
                 }
             };
+            let unit = skill.shape().name;
             let here = Here {
                 town: view,
                 controller: reads.controller,
                 fields: reads.fields,
                 settled: reads.settled,
                 place_partner: reads.place_partners.get(body).copied(),
+                walk: unit.as_str() == "souls:walk",
                 carried: reads.carried,
                 kind: kind.clone(),
                 planned: reads.planned.map(|p| (p, RefCell::new(Vec::new()))),
             };
-            let unit = skill.shape().name;
             let mut own = Staged {
                 draws,
                 ..Staged::default()

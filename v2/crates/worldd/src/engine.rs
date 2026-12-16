@@ -506,9 +506,18 @@ impl sim::controller::Joint for CarryJoint<'_> {
         }
     }
 
+    fn has_obstacles(&self) -> bool {
+        !self.loads.is_empty()
+    }
+
     fn passes(&self, c: &Controller, step: [sim::mover::Body; 2]) -> bool {
         self.loads.iter().all(|(&key, (ground, sample))| {
-            let Some(carry) = self.e.carries.get(&key) else {
+            let Some(carry) = self
+                .e
+                .carries
+                .get(&key)
+                .or_else(|| self.e.carry_landings.get(&key))
+            else {
                 // A part in a fit or its return is no longer an ordinary carry.
                 let Some((_, fit)) = self
                     .e
@@ -517,16 +526,13 @@ impl sim::controller::Joint for CarryJoint<'_> {
                     .flat_map(|a| a.fitting())
                     .find(|(k, _)| *k == key)
                 else {
-                    return true;
+                    return false;
                 };
                 let workers = fit.workers().into_iter().filter(|&id| c.body(id).is_some());
                 return sample
                     .as_ref()
                     .is_some_and(|sweep| sweep.passes(self.live, *ground, c, step, workers));
             };
-            if carry.lowering() || self.e.kept.contains_key(&key) {
-                return true;
-            }
             let members = self.e.walk_carriers(carry, c);
             sample
                 .as_ref()
@@ -9089,18 +9095,42 @@ impl Engine {
     /// Each load being carried, where its carry's last sample has it, as walkers keep apart from it (moving-group rule
     /// 3, [`sim::host::Carried`]): its outline as it is held, between its ends along the carry, at its carriers' feet,
     /// moving at its last two samples' pace; seen by every walker but its own carriers.
-    pub fn carried_loads(&self) -> Vec<sim::host::Carried> {
+    pub fn carried_loads(&self, tree: &Tree, c: &Controller) -> Vec<sim::host::Carried> {
         let mut out = Vec::new();
         // #7353: a load lowered and waiting for its landing's commit rests where it is: walkers keep off it as off a
         // held one, so nobody walks through it before it is written (or while its landing waits).
         for (a, carry) in self.carries.iter().chain(&self.carry_landings) {
-            let (Ok(Some((f, b))), Ok((plan, _))) = (carry.ends(), carry.load.as_held()) else {
+            let Ok((plan, _)) = carry.load.as_held() else {
                 continue;
             };
-            let Some(&(t1, c1, _)) = carry.track.last() else {
+            // A restart can retain a supported load without its old movement history.
+            // Give the route the same stationary obstacle as joint admission.
+            let sample = carry.track.last().copied().or_else(|| {
+                let (p, q) = carry
+                    .staged
+                    .map(|s| s.sample)
+                    .or_else(|| carry.hoist.map(|h| h.at))
+                    .or_else(|| self.kept.get(a)?.1.map(|(pose, _)| pose))?;
+                Some((0, p, q))
+            });
+            let Some((t1, c1, q1)) = sample else {
                 continue;
             };
-            let d = [f[0] - b[0], f[1] - b[1]];
+            // A recovered load has no carrier span. Its node still gives the
+            // direction of the held plan. Keep the ordinary moving samples intact.
+            let (mid, d) = match carry.ends() {
+                Ok(Some((f, b))) if f != b => (
+                    [(f[0] + b[0]) / 2, (f[1] + b[1]) / 2],
+                    [f[0] - b[0], f[1] - b[1]],
+                ),
+                _ => {
+                    let (p, q) = carry.staged.map(|s| s.node).unwrap_or((c1, q1));
+                    let Ok(v) = q.rotate(Vec3::new(1 << 20, 0, 0)) else {
+                        continue;
+                    };
+                    ([p.x, p.z], [v.x, v.z])
+                }
+            };
             let l = (i128::from(d[0]).pow(2) + i128::from(d[1]).pow(2)).isqrt();
             if l == 0 {
                 continue;
@@ -9108,7 +9138,6 @@ impl Engine {
             let h = |v: i64| {
                 i64::try_from(i128::from(v) * i128::from(plan.half_length) / l).unwrap_or(0)
             };
-            let mid = [(f[0] + b[0]) / 2, (f[1] + b[1]) / 2];
             let ends = (
                 [mid[0] + h(d[0]), mid[1] + h(d[1])],
                 [mid[0] - h(d[0]), mid[1] - h(d[1])],
@@ -9119,7 +9148,7 @@ impl Engine {
                 .checked_sub(2)
                 .and_then(|k| carry.track.get(k))
             {
-                Some(&(t0, c0, _)) if t1 > t0 => {
+                Some(&(t0, c0, _)) if t1 > t0 && !self.kept.contains_key(a) => {
                     let v = |a: i64, b: i64| {
                         i64::try_from(i128::from(b - a) * 1_000_000 / i128::from(t1 - t0))
                             .unwrap_or(0)
@@ -9128,16 +9157,8 @@ impl Engine {
                 }
                 _ => Vec3::ZERO,
             };
-            let carriers = self
-                .activities
-                .members(*a)
-                .unwrap_or(&[])
-                .iter()
-                .take(2)
-                .map(|m| m.body)
-                .chain(carry.sides.iter().map(|s| s.0))
-                .collect();
-            out.push(sim::host::Carried::new(
+            let carriers = self.walk_carriers(carry, c).collect();
+            let mut visible = sim::host::Carried::new(
                 carry.board,
                 carry.ground,
                 ends,
@@ -9145,7 +9166,40 @@ impl Engine {
                 c1.y - carry.load.carried,
                 velocity,
                 carriers,
-            ));
+            );
+            visible.outline = (|| {
+                let node = tree.node(tree.handle(carry.board)?)?;
+                if node.parent() != Some(*a) {
+                    return None;
+                }
+                let slot = node.place()?;
+                let offset = slot
+                    .position
+                    .plus(slot.orientation.rotate(carry.load.middle).ok()?)
+                    .ok()?;
+                let (p, q) = carry
+                    .staged
+                    .map(|s| s.sample)
+                    .or_else(|| carry.hoist.map(|h| h.at))
+                    .unwrap_or((c1, q1));
+                let centre = p.plus(q.rotate(offset).ok()?).ok()?;
+                let load = Load {
+                    above: 0,
+                    turn: slot.orientation,
+                    ..carry.load
+                };
+                let (ring, mut band) =
+                    sim::activity::carry::outline_at(&load, (centre, q), 0).ok()?;
+                // Once the load is above its landing the approach sees the
+                // remaining descent, even before the underside reaches it.
+                if let Some(h) = carry.hoist.filter(|_| carry.lowering())
+                    && (p.x, p.z) == (h.to.0.x, h.to.0.z)
+                {
+                    band[0] = band[0].min(h.floor);
+                }
+                Some((ring, band))
+            })();
+            out.push(visible);
         }
         out
     }
