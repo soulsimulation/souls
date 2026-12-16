@@ -662,12 +662,13 @@ fn a_walk_to_a_thing_in_a_hand_goes_to_its_holder() {
         (ground, Vec3::new(300_000, 0, 40_200_000)),
         "asked where the holder stands, the hand's offset kept across the ground"
     );
-    let answered = planner.answer(&sim::host::Wants {
+    // The planner answers off the clock thread, as it does in a world (a route search on the clock panics).
+    let wants = sim::host::Wants {
         form_map: Some(Arc::clone(&map)),
         forms: vec![asked],
         ..Default::default()
-    });
-    sim::commit::mark_clock_thread();
+    };
+    let answered = std::thread::scope(|s| s.spawn(|| planner.answer(&wants)).join().unwrap());
     planning.borrow_mut().receive(answered.forms);
     let plan = sight.plan_walk(id, 0, holder.id, hand, reach);
     assert!(
