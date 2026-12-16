@@ -226,8 +226,23 @@ fn at(v: Option<&Value>) -> Option<[i128; 3]> {
     Some([n(0)?, n(1)?, n(2)?])
 }
 
-/// `selectThing`: the id, `Some(None)` when none qualifies, `None` for a selector this does not read.
-fn select_thing(select: &Value, this: &str, state: &Value) -> Option<Option<String>> {
+/// `hasField` (#8585): whether node `n` has state field `field`, by its kind's entry in `kinds` or a value it states.
+fn has_field(kinds: &Value, n: &Value, field: &str) -> bool {
+    has(n.get("fields"), field).is_some()
+        || n.get("kind")
+            .and_then(Value::str)
+            .and_then(|k| has(Some(kinds), k))
+            .is_some_and(|e| has(e.get("state"), field).is_some())
+}
+
+/// `selectThing`: the id, `Some(None)` when none qualifies, `None` for a selector this does not read. `has` keeps only
+/// a thing with that state field ([`has_field`]).
+fn select_thing(
+    kinds: &Value,
+    select: &Value,
+    this: &str,
+    state: &Value,
+) -> Option<Option<String>> {
     let nodes = state.get("nodes");
     let actor = state.get("actor").and_then(Value::str).unwrap_or_default();
     if select.get("of").and_then(Value::str) != Some("things") {
@@ -267,10 +282,14 @@ fn select_thing(select: &Value, this: &str, state: &Value) -> Option<Option<Stri
     let here = within == Some("here");
     let in_hand = here || within == Some("held");
     // `kind`: one kind, or any of a list (#7638).
-    let kinds: Option<Vec<&str>> = match select.get("kind") {
+    let wanted: Option<Vec<&str>> = match select.get("kind") {
         None => None,
         Some(Value::Arr(l)) => Some(l.iter().filter_map(Value::str).collect()),
         Some(k) => Some(k.str().into_iter().collect()),
+    };
+    let field = match select.get("has") {
+        None => None,
+        Some(f) => Some(f.str()?),
     };
     let from = at(has(has(nodes, anchor), "at_mm"));
     let mut ids = if within == Some("held") {
@@ -299,9 +318,10 @@ fn select_thing(select: &Value, this: &str, state: &Value) -> Option<Option<Stri
             let body = n.get("hands").is_some() || has(n.get("links"), "souls:body-of").is_some();
             let of = n.get("kind").and_then(Value::str);
             if body
-                || kinds
+                || wanted
                     .as_ref()
                     .is_some_and(|k| !of.is_some_and(|o| k.contains(&o)))
+                || field.is_some_and(|f| !has_field(kinds, n, f))
             {
                 return None;
             }
@@ -379,7 +399,7 @@ pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Va
         {
             return Choice::Unknown(this.to_owned());
         }
-        match select_thing(select, this, state) {
+        match select_thing(kinds, select, this, state) {
             None => {}
             Some(None) => return Choice::None(key.to_owned()),
             Some(Some(id)) => {
@@ -401,4 +421,48 @@ pub(super) fn chosen(kinds: &Value, act: &Value, state: &Value, sees: Option<&Va
     a.retain(|(k, _)| k != "args");
     a.push(("args".to_owned(), Value::Obj(args)));
     Choice::Args(Value::Obj(a))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::json::{Value, parse};
+    use super::select_thing;
+
+    /// #8585: the scene of `@souls/form-rules`' `select.test.ts` ("a thing selector with has"), with the same picks.
+    #[test]
+    fn has_takes_only_a_thing_with_the_field() {
+        let kinds = parse(
+            r#"{"test:jug":{"kind":"test:jug","state":{"water":{"n":1,"default":0,"audience":{"rule":"everyone"}}}},"test:x":{"kind":"test:x"}}"#,
+        )
+        .unwrap();
+        let state = |extra: &str| {
+            parse(&format!(
+                r#"{{"actor":"me","nodes":{{"room":{{"children":["me","kit","a","b","c","other"{extra}]}},"me":{{"hands":{{}},"at_mm":[0,0,0]}},"other":{{"hands":{{}},"at_mm":[1,0,0]}},"kit":{{"kind":"test:kit","at_mm":[5000,0,0]}},"a":{{"kind":"test:x","at_mm":[300,0,0]}},"b":{{"kind":"test:y","at_mm":[100,0,0]}},"c":{{"kind":"test:x","at_mm":[900,0,0]}},"j":{{"kind":"test:jug","at_mm":[700,0,0]}},"w":{{"kind":"test:x","fields":{{"water":5}},"at_mm":[800,0,0]}}}}}}"#
+            ))
+            .unwrap()
+        };
+        let sel = |more: &str| {
+            let rank = if more.contains("rank") {
+                ""
+            } else {
+                r#","rank":1"#
+            };
+            parse(&format!(
+                r#"{{"of":"things","in":"here","anchor":"me","order":"nearest"{rank}{more}}}"#
+            ))
+            .unwrap()
+        };
+        let pick = |s: &Value, st: &Value| select_thing(&kinds, s, "kit", st);
+        let some = |id: &str| Some(Some(id.to_owned()));
+        assert_eq!(pick(&sel(r#","has":"water""#), &state("")), Some(None));
+        let st = state(r#","j","w""#);
+        assert_eq!(pick(&sel(r#","has":"water""#), &st), some("j"));
+        assert_eq!(pick(&sel(r#","has":"water","rank":2"#), &st), some("w"));
+        assert_eq!(
+            pick(&sel(r#","has":"water","kind":"test:x""#), &st),
+            some("w")
+        );
+        assert_eq!(pick(&sel(""), &st), some("b"));
+        assert_eq!(pick(&sel(r#","has":7"#), &st), None);
+    }
 }

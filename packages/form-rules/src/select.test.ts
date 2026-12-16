@@ -84,3 +84,15 @@ test('#7395: a here set is never what the body stands on, and a thing in a slot 
   // a cloth in the bench's slot: its nearest thing here is that bench
   assert.equal(selectThing(sel({ anchor: 'this' }), 'cloth', st), 'bench');
 });
+
+test('a thing selector with has: only a thing whose entry declares the field, or whose fields carry it (#8585)', () => {
+  const kinds = { 'test:jug': { kind: 'test:jug', state: { water: { n: 1, default: 0, audience: { rule: 'everyone' as const } } } }, 'test:x': { kind: 'test:x' } };
+  // b (test:y) is nearest; a and c (test:x) declare nothing; only a fields-carrying node or a jug qualifies.
+  assert.equal(selectThing(sel({ has: 'water' }), 'kit', state, kinds), null);
+  const st = { ...state, nodes: { ...state.nodes, room: { children: [...state.nodes.room.children, 'j', 'w'] }, j: { kind: 'test:jug', at_mm: [700, 0, 0] }, w: { kind: 'test:x', fields: { water: 5 }, at_mm: [800, 0, 0] } } };
+  assert.equal(selectThing(sel({ has: 'water' }), 'kit', st, kinds), 'j');
+  assert.equal(selectThing(sel({ has: 'water', rank: 2 }), 'kit', st, kinds), 'w');
+  assert.equal(selectThing(sel({ has: 'water', kind: 'test:x' }), 'kit', st, kinds), 'w');
+  assert.equal(selectThing(sel({}), 'kit', st, kinds), 'b');
+  assert.equal(selectThing(sel({ has: 7 }), 'kit', st, kinds), undefined);
+});

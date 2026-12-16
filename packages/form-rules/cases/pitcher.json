@@ -64,6 +64,13 @@
       "state": { "actor": "b1", "now_us": 0, "nodes": { "p1": { "kind": "eden:pitcher", "fields": { "water": 1000 } }, "q1": { "kind": "eden:planter", "fields": { "water": { "value": 3999500, "per_s": -15, "set_us": 0 } } }, "b1": { "hands": { "left": "p1", "right": null } } } },
       "asker": { "sees": ["public"] },
       "expect": { "verdict": "no", "reason": "no_room", "need": 3, "detail": { "node": "q1", "field": "water", "room": 0, "amount": 1 }, "fix": null }
+    },
+    {
+      "name": "pour_into_left_out_passes_a_nearer_thing_with_no_water",
+      "act": { "this": "p1", "form": "pour", "args": { "amount": 250 } },
+      "state": { "actor": "b1", "nodes": { "room": { "children": ["b1", "s1", "p2"] }, "p1": { "kind": "eden:pitcher", "fields": { "water": 1000 }, "at_mm": [0, 0, 0] }, "s1": { "kind": "eden:stool", "at_mm": [300, 0, 0] }, "p2": { "kind": "eden:pitcher", "at_mm": [900, 0, 0] }, "b1": { "hands": { "left": "p1", "right": null }, "at_mm": [0, 0, 0] } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
     }
   ]
 }
