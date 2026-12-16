@@ -4,7 +4,7 @@
 // and registers it with register(Sim, Tone).
 /* eslint-disable */
 // @ts-nocheck
-export const PLAYLIST = ["skylight-rain","harbour-mouth","branch-line","lantern-square","nightside-pass","hydroponics-deck","section-lines","citronella","heron-causeway","second-ring-road","sunken-causeway","cheese-stall","firn-light","aerial-causeway","service-corridor","after-the-fireworks","night-approach","headland","evening-rounds","velour","halogen","cloud-street","lamplighter","frost-fair","heat-lightning","under-glass","flying-junction","coin-laundry","clock-tower","milonga-terrace","ridge-road","riverboat","pixel-town","downtown-rush","neon-shibuya","departure-lounge","line-clear","mirror-ball","night-drive","plaza-mall","grand-prix","magic-orbit","montage","night-patrol"];
+export const PLAYLIST = ["skylight-rain","harbour-mouth","branch-line","lantern-square","nightside-pass","hydroponics-deck","section-lines","citronella","heron-causeway","second-ring-road","sunken-causeway","cheese-stall","firn-light","aerial-causeway","service-corridor","after-the-fireworks","night-approach","headland","evening-rounds","velour","halogen","cloud-street","lamplighter","frost-fair","heat-lightning","under-glass","flying-junction","coin-laundry","clock-tower","milonga-terrace","ridge-road","riverboat","pixel-town","downtown-rush","neon-shibuya","departure-lounge","line-clear","mirror-ball","night-drive","plaza-mall","grand-prix","magic-orbit","montage","night-patrol","disco"];
 const PIECES = {
   "skylight-rain": () => import("./pieces/skylight-rain.mjs"),
   "harbour-mouth": () => import("./pieces/harbour-mouth.mjs"),
@@ -50,6 +50,7 @@ const PIECES = {
   "magic-orbit": () => import("./pieces/magic-orbit.mjs"),
   "montage": () => import("./pieces/montage.mjs"),
   "night-patrol": () => import("./pieces/night-patrol.mjs"),
+  "disco": () => import("./pieces/disco.mjs"),
 };
 /** The module of a playlist piece (its own chunk); its default export registers the piece: register(Sim, Tone). */
 export const loadPiece = (id) => (PIECES[id] ?? (() => Promise.reject(Error(`not on the playlist: ${id}`))))();
