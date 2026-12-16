@@ -17,7 +17,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Frame, Pose, Quat, Vec3};
 use replica::world_model::Audience;
-use sim::controller::{Certified, Controller, Track};
+use sim::controller::{Certified, Controller, Glide, Track};
 use sim::edit::safety::{Known, guard_kept_classes};
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
@@ -357,4 +357,64 @@ fn i8584_an_edit_that_buries_a_step_down_landing_is_refused() {
 #[test]
 fn i8584_an_edit_that_buries_a_climb_out_landing_is_refused() {
     burying_the_landing_is_refused(Out::ClimbOut);
+}
+
+/// A carry out stopped part-way (the world holds the body where it is, off the ground inside the clearance): it lands
+/// nowhere, so an edit placed while it was carried is refused at the commit, and one prepared now is refused where it
+/// stands. It is never placed at the landing it no longer goes to.
+fn stopped_part_way_is_never_placed(out: Out) {
+    let (t, crates, mut ctl, body, to) = carried(out);
+    let g = t.ground;
+    let surfaces = t.surfaces_for(Size::Standard).unwrap().clone();
+    ctl.step(&surfaces, 50_000, 50_000);
+    let basis = ctl.build_basis(body).unwrap();
+    assert_eq!(basis.lands_dry(), Some((g, to)));
+    let (_, r) = nearby(&t, crates);
+    let (_, rebinds) = r
+        .prepare_rebind_surfaces(std::slice::from_ref(&basis), g)
+        .unwrap();
+    // Stopped where it is: held there by a glide that lands nowhere.
+    let here = basis.moved.pose.position;
+    ctl.reglide(
+        body,
+        Glide {
+            to: here,
+            from_at: 50_000,
+            by: 50_000,
+            land: None,
+        },
+        Vec::new(),
+    )
+    .unwrap();
+    ctl.step(&surfaces, 50_000, 100_000);
+    let stopped = ctl.build_basis(body).unwrap();
+    assert_eq!(
+        stopped.moved.pose.position, here,
+        "it stays where it stopped"
+    );
+    assert_eq!(stopped.lands_dry(), None, "it lands nowhere now");
+    let certified = ctl.certify_or_walked(&rebinds);
+    assert!(
+        certified
+            .as_ref()
+            .is_err_and(|e| e.name == "edit.body-stale"),
+        "refused at commit: {:?}",
+        certified.as_ref().map(|_| ()).map_err(|e| e.name)
+    );
+    let again = r.prepare_rebind_surfaces(std::slice::from_ref(&stopped), g);
+    assert!(
+        again.as_ref().is_err_and(|e| e.name == "off-surface"),
+        "refused where it stands: {:?}",
+        again.as_ref().map(|_| ()).map_err(|e| e.name)
+    );
+}
+
+#[test]
+fn i8584_a_step_down_stopped_part_way_is_never_placed() {
+    stopped_part_way_is_never_placed(Out::StepDown);
+}
+
+#[test]
+fn i8584_a_climb_out_stopped_part_way_is_never_placed() {
+    stopped_part_way_is_never_placed(Out::ClimbOut);
 }

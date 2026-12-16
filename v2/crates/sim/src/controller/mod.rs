@@ -1458,6 +1458,7 @@ impl Controller {
             return refuse("crossing-under-way", replica::world_model::show(body));
         }
         s.track = None;
+        s.out_to = None;
         s.glide = None;
         s.glide_via = Vec::new();
         Ok(())
@@ -1712,6 +1713,7 @@ impl Controller {
         s.moved.piece = placed.piece;
         s.moved.tri = placed.tri;
         s.track = None;
+        s.out_to = None;
         s.track_activity = None;
         s.track_len = 0;
         s.landing = 0;
@@ -2649,6 +2651,7 @@ impl Slot {
                 Ok(true) => {
                     self.trip = None;
                     self.track = None;
+                    self.out_to = None;
                     self.track_activity = None;
                     self.ground = self.lands.take().unwrap_or(Ground::Dry);
                     self.input.velocity = Vec3::ZERO;
@@ -2665,6 +2668,7 @@ impl Slot {
                     if !self.track_started {
                         self.trip = None;
                         self.track = None;
+                        self.out_to = None;
                         self.track_activity = None;
                         self.lands = None;
                     }
