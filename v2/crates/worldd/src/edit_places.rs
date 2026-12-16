@@ -18,6 +18,10 @@ use sim::slots::{PlaceAt, Slots};
 /// has no legal walk endpoint within reach of its final installed stand point.
 pub const PLACE_IN_PASSAGE: &str = "edit.place-in-passage";
 
+/// #8544: a god edit that covers a free place's stand point, or cuts it off from the open ground, so no Soul could walk
+/// there to take the place (a notice on a game table's second player's stand point left that side to nobody).
+pub const FREE_PLACE_BLOCKED: &str = "edit.free-place-blocked";
+
 /// The shortest reach of a move that reaches a seat with the body ([`replica::moves::Effector::Body`]) in `library`, µm:
 /// the actor-to-stand distance [`Projection::passages`] permits; the largest allowed reach when none does.
 pub fn seat_reach(library: &[replica::moves::Move]) -> i64 {
@@ -51,7 +55,14 @@ type Delta = (
 /// Each affected thing's places, boxes and runs (N14: a god edit that moves a ride, or what it stands on, registers its
 /// runs again and the world writes its courses again), and the refreshed boxes of each thing above an edited one (E11d:
 /// a box placed, moved or removed under a seat's thing changes what a climb out of it may pass over).
-pub struct Projection(Vec<Delta>, Vec<(Id, sim::slots::Footprint)>);
+///
+/// And the free places near the edit (#8544): the planned guard, and each thing near the boxes it newly stands that the
+/// edit does not itself register again, with its kind's plain name; [`Projection::check`] judges their stand points.
+pub struct Projection(
+    Vec<Delta>,
+    Vec<(Id, sim::slots::Footprint)>,
+    Option<(Arc<sim::edit::safety::Guard>, Vec<(Id, String)>)>,
+);
 
 fn subtree(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
     let mut next: Vec<_> = tree.handle(id).into_iter().collect();
@@ -142,6 +153,17 @@ impl Projection {
                 (floor != a).then(|| (a, crate::places::footprint(preview.tree(), a, floor)))
             })
             .collect();
+        // #8544: the things near what the edit newly stands, whose free places' stand points the commit tick judges.
+        let guard = plan.guard();
+        let near: Vec<(Id, String)> = guard
+            .near()
+            .filter(|t| !affected.contains(t))
+            .filter_map(|t| {
+                let n = copy.tree().handle(t).and_then(|h| copy.tree().node(h))?;
+                Some((t, plain(n.kind().as_str()).to_owned()))
+            })
+            .collect();
+        let near = (!near.is_empty()).then_some((guard, near));
         // The open ground's heights, read once and only for an edit that touches a ride (N14).
         let mut terrain: Option<Option<sim::ground::Terrain>> = None;
         let mut deltas = Vec::new();
@@ -242,7 +264,7 @@ impl Projection {
             }
             deltas.push((named(thing), places, own, runs, trips, holds));
         }
-        Ok((Self(deltas, refresh), committed.part))
+        Ok((Self(deltas, refresh, near), committed.part))
     }
 
     /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the
@@ -259,6 +281,44 @@ impl Projection {
                     op: None,
                     name: replica::edit::IN_USE,
                     detail: "an edited place is occupied".into(),
+                });
+            }
+        }
+        self.free_places(slots)
+    }
+
+    /// #8544: each free place of a thing near the edit, its stand point judged as a body standing there: refused
+    /// [`FREE_PLACE_BLOCKED`] when the edit covers it or cuts it off from the open ground. A place a body holds is its
+    /// body's to judge (`sim::edit::safety`). Lookups only, on the guard's ground, for the few things near the edit.
+    fn free_places(&self, slots: &Slots) -> Result<(), Refused> {
+        let Some((guard, near)) = &self.2 else {
+            return Ok(());
+        };
+        for (thing, kind) in near {
+            for p in slots.places_of(*thing) {
+                if slots.free_places(*thing, p.place.slot).is_empty() {
+                    continue;
+                }
+                let Ok(at) = p.walk_end() else { continue };
+                let Some(why) = guard.stand_blocked(p.floor, at, sim::walk::water::WALKER) else {
+                    continue;
+                };
+                let done = if why == replica::edit::BURIES {
+                    "cover"
+                } else {
+                    "cut off from the open ground"
+                };
+                return Err(Refused {
+                    op: None,
+                    name: FREE_PLACE_BLOCKED,
+                    detail: format!(
+                        "slot {} of the {kind} {} is free, and this edit would {done} its stand point ({}, {}) m on                          {}: no Soul could walk there to take that place; fix: place it elsewhere, clear of that                          stand point by a body's width",
+                        p.place.slot,
+                        replica::world_model::show(*thing),
+                        metres(at.x),
+                        metres(at.z),
+                        replica::world_model::show(p.floor),
+                    ),
                 });
             }
         }
@@ -524,6 +584,7 @@ mod tests {
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
             )
         };
         // With no town (a world without walkers) the stand point is kept as the entry gives it.
@@ -612,6 +673,7 @@ mod tests {
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
             )
         };
         let reach = seat_reach(&crate::moves::library().unwrap());
@@ -814,6 +876,7 @@ mod tests {
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
             )
         };
         let part = apply(
@@ -1036,6 +1099,7 @@ mod tests {
                     Vec::new(),
                 )],
                 Vec::new(),
+                None,
             )
         };
         let mut slots = Slots::new();
@@ -1062,5 +1126,143 @@ mod tests {
             1,
             "the trip ends at the far stop"
         );
+    }
+
+    /// #8544: a crate a god places on a free place's stand point (the rehearsal's notice on a game table's second
+    /// player's side) is refused by name, the slot and its thing named, with a way out; the same crate placed beside
+    /// the stand point, judged the same way, is accepted.
+    #[test]
+    fn i8544_a_crate_on_a_free_places_stand_point_is_refused_and_beside_it_accepted() {
+        use replica::edit::{Edit, Spot, World};
+        use replica::effects::Actor;
+        use replica::encode::Value;
+        use replica::ids::Scope;
+        use replica::pose::Support;
+        use replica::world_model::Audience;
+        use sim::links::Doors;
+        use sim::walk::town::Town;
+
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let (ground, root) = (im.nodes["ground"], im.nodes["world"]);
+        let header = import_eden::header(root, &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let copy = Replica::restored(header.clone(), im.tree.frozen(), next);
+        let kinds = im.rules.kinds.clone();
+        let mut town = Town::new(
+            im.tree,
+            ground,
+            Doors::new(header, im.rules, next),
+        )
+        .unwrap();
+        let tree = &town.tree;
+        let gh = tree.handle(ground).unwrap();
+        let things: Vec<_> = tree
+            .children(gh)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|&c| tree.node(c))
+            .filter(|n| n.fields().contains_key(&import_eden::F_SOLIDS))
+            .filter_map(|n| Some((n.id(), n.kind().clone(), n.place()?.position)))
+            .collect();
+        let crate_kind = things[0].1.clone();
+        // A thing on the open ground with clear ground a metre from it: its free place's stand point, and clear ground
+        // 1.2 m on, where the crate goes beside it.
+        const BESIDE: i64 = 1_200_000;
+        let (thing, stand) = {
+            let view = town.view();
+            let clear = |p: Vec3| {
+                view.stand_near(ground, p, 1, None).is_some() && !view.sealed(ground, p)
+            };
+            things
+                .iter()
+                .find_map(|(t, _, o)| {
+                    (-6..=6)
+                        .flat_map(|i| (-6..=6).map(move |j| (i, j)))
+                        .map(|(i, j)| Vec3::new(o.x + i * 200_000, 0, o.z + j * 200_000))
+                        .find(|&p| clear(p) && clear(Vec3::new(p.x + BESIDE, 0, p.z)))
+                        .map(|p| (*t, p))
+                })
+                .expect("a thing with clear ground beside it")
+        };
+        let mut slots = Slots::new();
+        slots
+            .add(PlaceAt {
+                thing,
+                place: replica::moves::Place {
+                    slot: 2,
+                    height: 0,
+                    stand: [0, 0],
+                },
+                point: stand,
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .unwrap();
+        let creator = Id::new(Scope([0x85; 16]), 1).unwrap();
+        // A 0.4 m crate, 1 m tall, at `x` m east of the stand point.
+        let judge = |x: i64| {
+            let int = |n: i64| {
+                u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
+            };
+            let solid = Value::Array([0, 0, 200, 200, 0, 0, 1_000, 5, 0].map(int).to_vec());
+            let op = Op::Place {
+                name: 1,
+                kind: crate_kind.clone(),
+                parent: Ref::Node(ground),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new(stand.x + x, 0, stand.z),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(import_eden::F_SOLIDS, Value::Array(vec![solid]))]),
+            };
+            let checked = replica::edit::check(
+                Edit {
+                    claim: None,
+                    intent: Id::new(Scope([0x85; 16]), 2).unwrap(),
+                    actor: Actor::Creator(creator),
+                    planned: copy.version(),
+                    ops: vec![op],
+                },
+                &copy,
+                &World {
+                    creator,
+                    kinds: kinds.clone(),
+                },
+            )
+            .expect("checked");
+            let known = sim::edit::safety::Known::of(&town);
+            let planned = sim::edit::plan_on(checked, &copy, &known).expect("planned");
+            let near = planned.guard().near().any(|t| t == thing);
+            let (places, _) = Projection::prepare(
+                &copy,
+                &planned,
+                &Json::Obj(Vec::new()),
+                Minter::new(Scope([0x86; 16])),
+            )
+            .expect("prepared");
+            (near, places.check(&slots, &sim::controller::Controller::new()))
+        };
+        let (near, on) = judge(0);
+        assert!(near, "the place's thing is near the crate");
+        let why = on.expect_err("a crate on the free place's stand point is refused");
+        assert_eq!(why.name, FREE_PLACE_BLOCKED, "{}", why.detail);
+        assert!(
+            why.detail.contains("slot 2 of the ")
+                && why.detail.contains("is free")
+                && why.detail.contains("fix: place it elsewhere"),
+            "{}",
+            why.detail
+        );
+        let (near, beside) = judge(BESIDE);
+        assert!(near, "the place's thing is near the crate beside it, so it was judged");
+        assert_eq!(beside, Ok(()), "a crate beside the stand point is accepted");
     }
 }
