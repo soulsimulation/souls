@@ -305,18 +305,22 @@ impl Projection {
                 let Some(why) = guard.stand_blocked(p.floor, at, sim::walk::water::WALKER) else {
                     continue;
                 };
-                let done = if why == replica::edit::BURIES {
-                    "cover"
+                let (done, off, fix) = if why == replica::edit::BURIES {
+                    ("cover", "", "clear of that stand point by a body's width")
                 } else {
-                    "cut off from the open ground"
+                    (
+                        "cut",
+                        " off from the open ground",
+                        "leave a way open to that stand point",
+                    )
                 };
                 return Err(Refused {
                     op: None,
                     name: FREE_PLACE_BLOCKED,
                     detail: format!(
                         "slot {} of the {kind} {} is free, and this edit would {done} its stand point ({}, {}) m on \
-                         {}: no Soul could walk there to take that place; fix: place it elsewhere, clear of that \
-                         stand point by a body's width",
+                         {}{off}: a Soul of the standard size could not walk there to take that place; fix: place it \
+                         elsewhere, {fix}",
                         p.place.slot,
                         replica::world_model::show(*thing),
                         metres(at.x),
@@ -1258,7 +1262,10 @@ mod tests {
         assert!(
             why.detail.contains("slot 2 of the ")
                 && why.detail.contains("is free")
-                && why.detail.contains("fix: place it elsewhere"),
+                && why.detail.contains("would cover")
+                && why
+                    .detail
+                    .contains("fix: place it elsewhere, clear of that stand point"),
             "{}",
             why.detail
         );

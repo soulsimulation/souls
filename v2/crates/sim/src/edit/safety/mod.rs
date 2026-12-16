@@ -665,6 +665,22 @@ fn filled_near(
             bb[3].max(p[1]),
         ];
     }
+    // Each new box's extent, x and z, for the things near it (#8544).
+    let boxes: Vec<[i64; 4]> = new
+        .iter()
+        .map(|s| {
+            s.ring
+                .iter()
+                .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |e, p| {
+                    [
+                        e[0].min(p[0]),
+                        e[1].min(p[1]),
+                        e[2].max(p[0]),
+                        e[3].max(p[1]),
+                    ]
+                })
+        })
+        .collect();
     let mut frames = BTreeMap::new();
     for (&thing, &(patch, origin)) in places {
         let x = frames.entry(patch).or_insert_with(|| {
@@ -676,7 +692,9 @@ fn filled_near(
             continue;
         };
         let off = |d: i64| o.x < bb[0] - d || o.x > bb[2] + d || o.z < bb[1] - d || o.z > bb[3] + d;
-        if !off(free) {
+        // Near one of the new boxes itself, not only their joint extent: an edit's boxes far apart judge only what is
+        // near each.
+        if !off(free) && boxes.iter().any(|b| within_box(b, o, free)) {
             near.insert(thing);
         }
         if off(far) {
@@ -698,6 +716,11 @@ fn filled_near(
         }
     }
     (out, near)
+}
+
+/// Whether `o` lies within `d` of the extent `e` (x and z: least x, least z, most x, most z).
+fn within_box(e: &[i64; 4], o: Vec3, d: i64) -> bool {
+    o.x >= e[0] - d && o.x <= e[2] + d && o.z >= e[1] - d && o.z <= e[3] + d
 }
 
 impl Guard {
