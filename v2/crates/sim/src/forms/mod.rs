@@ -2444,15 +2444,30 @@ impl Forms {
         now: Micros,
     ) -> Result<Asked, Refusal> {
         let args = form_runner::Args::new();
+        // No argument binds no thing to put or take: no grips to read.
         self.commit_with(
-            w, audiences, names, body, node, entry, form, &args, None, intent, limits, now,
+            w,
+            audiences,
+            names,
+            body,
+            node,
+            entry,
+            form,
+            &args,
+            None,
+            &|_| Vec::new(),
+            intent,
+            limits,
+            now,
         )
     }
 
     /// [`Forms::commit`] with the act's arguments `args` (F14, #3384), bound into the form's steps and effects
     /// ([`form_runner::bind_with`], [`form_runner::bind_effects_args`]). Refused as [`Forms::commit`] is, and
     /// `arg-missing` for an argument the form uses and the act does not give. `toward` is the thing argument a move is
-    /// at or toward, as [`crate::reach::targets`] returns it: the approach to that move walks to it (#6980).
+    /// at or toward, as [`crate::reach::targets`] returns it: the approach to that move walks to it (#6980). `grips`
+    /// are the grips of the things it puts or takes, read where their kinds are (#8567,
+    /// [`crate::slots::hand_places::Grips`]).
     #[allow(clippy::too_many_arguments)]
     pub fn commit_with<G: Geometry, R: Reach>(
         &mut self,
@@ -2465,6 +2480,7 @@ impl Forms {
         form: &str,
         args: &form_runner::Args,
         toward: Option<Id>,
+        grips: crate::slots::hand_places::Grips<'_>,
         intent: Intent,
         limits: Limits,
         now: Micros,
@@ -2485,7 +2501,7 @@ impl Forms {
                     .build(body)
                     .unwrap_or(crate::slots::STANDARD_BUILD);
                 crate::slots::hand_places::aim_walk(
-                    w.tree, node, entry, &effects, build, &mut steps,
+                    w.tree, node, entry, &effects, grips, build, &mut steps,
                 )?;
                 Ok((steps, effects))
             }

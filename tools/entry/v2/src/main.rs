@@ -2448,6 +2448,13 @@ impl Stage {
             })
             .unwrap_or_default();
         self.snap.sit_walks.insert(body, walks);
+        // #8567: the grips of the things the act puts or takes, from their entries, as a served world reads them.
+        let held: BTreeMap<Id, Vec<Vec3>> = self
+            .snap
+            .entry_of
+            .keys()
+            .filter_map(|t| Some((*t, sim::slots::hand_places::grips_of(self.snap.entry(*t)?))))
+            .collect();
         let asked = {
             let (mut w, forms) = self.world();
             forms.commit_with(
@@ -2460,6 +2467,7 @@ impl Stage {
                 &form,
                 &args,
                 thing,
+                &|t| held.get(&t).cloned().unwrap_or_default(),
                 intent,
                 Limits::default(),
                 now,
@@ -2846,6 +2854,7 @@ impl Stage {
                 "rise",
                 &Args::default(),
                 None,
+                &|_| Vec::new(),
                 intent,
                 Limits::default(),
                 now,
@@ -2947,6 +2956,7 @@ impl Stage {
                 &sit,
                 &Args::default(),
                 None,
+                &|_| Vec::new(),
                 intent,
                 Limits::default(),
                 now,
