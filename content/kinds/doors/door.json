@@ -12,17 +12,12 @@
     "holder": { "n": 8, "from": "soul", "most": 1, "audience": { "rule": "everyone" } }
   },
   "points": {
-    "handle": { "role": "grip", "at_mm": [380, 1040, 70], "part": "door" },
-    "keyhole": { "role": "contact", "at_mm": [380, 900, 40], "part": "door" },
-    "panel": { "role": "contact", "at_mm": [0, 1400, 30], "part": "door" },
-    "leaf": { "role": "contact", "at_mm": [400, 1040, 30], "part": "door" }
+    "handle": { "role": "grip", "at_mm": [380, 1040, 70] },
+    "keyhole": { "role": "contact", "at_mm": [380, 900, 40] },
+    "panel": { "role": "contact", "at_mm": [0, 1400, 30] },
+    "leaf": { "role": "contact", "at_mm": [-470, 1040, 200] }
   },
-  "geometry": {
-    "bounds_mm": [1160, 2330, 205],
-    "parts": {
-      "door": { "field": "open", "axis": "y", "pivot_mm": [-500, 0, 0], "edge_mm": [490, 0, 0], "turn_mdeg": { "true": -90000, "false": 0 } }
-    }
-  },
+  "geometry": { "bounds_mm": [1160, 2330, 205] },
   "forms": {
     "open": {
       "who": "anyone",

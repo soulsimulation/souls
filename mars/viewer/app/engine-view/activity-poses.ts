@@ -55,8 +55,7 @@ export function propFor(activity: string, prop?: string, instrument?:string): Pr
 /** Recorded press phases; world µs, not a new action clock. An early cut gets only cosmetic recovery. #8129: a move with a
  *  phase between its contact and its recovery (a slide, a turn, a tug) keeps the hand on the thing and carries it to a
  *  second point by `second`, the end of that phase, then lowers it from there. */
-/** #8300: `at`, where the world says the hand touches as contact begins, world metres [x, y, z]: the hand goes there. */
-export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number] };
+export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean };
 export function formPresses(value: unknown): readonly FormPress[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const valid = value.filter((p): p is FormPress => !!p && (p.hand === 'left' || p.hand === 'right') && [p.start,p.contact,p.end,p.cut ?? p.end].every(Number.isFinite) && p.start < p.contact && p.contact < p.end && (p.second === undefined || Number.isFinite(p.second) && p.contact < p.second && p.second < p.end) && (p.cut === undefined || p.cut >= p.start && p.cut <= p.end));

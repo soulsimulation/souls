@@ -2428,17 +2428,6 @@ impl<'a> Rules<'a> {
             owner = kind;
             other = Some((id, arg.to_owned(), node));
         }
-        // #8300: a point on a moving part is where the part has carried it, by the owner's fields as the input gives
-        // them (a door's leaf, open): the same posing the world measures by (`kinds::parts::posed`).
-        let owner_node = match &other {
-            Some((_, _, node)) => Some(*node),
-            None => self.node(self.act.get("this")),
-        };
-        let posed = owner_node.and_then(|node| {
-            let fields = node.get("fields");
-            crate::kinds::parts::posed(owner, &|f| crate::kinds::parts::words(fields?.get(f)?))
-        });
-        let owner = posed.as_ref().unwrap_or(owner);
         let place = match has(owner.get("points"), &name) {
             Some(point) => point.get("at_mm"),
             None => has(has(owner.get("slots"), &name), "at_mm"),

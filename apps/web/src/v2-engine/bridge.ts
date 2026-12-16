@@ -315,17 +315,13 @@ export class V2Bridge {
       // a move at a book in its own hand is reading it (the book's read form), drawn as the old read pose to the run's end
       const heldProp = m.target && this.heldBy.get(m.target) === m.body ? propOf(this.nodes.get(m.target)?.kind ?? '') : null;
       const g = readingFrom(m, heldProp) ?? gestureFrom(m, m.target === m.body ? null : this.toward(m.target));
-      // #8301: a move whose record names a contact is drawn with its hand on that point: where its touch (#8300) says, or
-      // else where its target's kind declares the contact (a point that no part carries is where its kind puts it)
-      const touch = !g || !m.target || m.target === m.body || !m.contact ? null
-        : m.touch ? this.worldMm(m.touch.on, m.touch.at, m.start) : this.touchOf(m.target, m.contact);
+      // #8301: a move whose record names a contact is drawn with its hand on that point, where its target's kind declares it
+      const touch = !g || !m.target || m.target === m.body || !m.contact ? null : this.touchOf(m.target, m.contact);
       if (g && touch) g.touch = touch;
       // A later target/ancestor pose in this part cannot supply a point's earlier arm bearing.
       if (g?.point) for (let n = this.nodes.get(m.target!), depth = 0; n && depth <= 32; n = this.nodes.get(n.parent ?? ''), depth++) {
         if (n.at !== null && n.at > m.start) { delete g.point; break; }
       }
-      // #8300: a press whose record says where on its thing it touches puts the hand there (take-gestures.ts `FormPress.at`)
-      if (g?.press && m.touch) { const w = this.world(m.touch.on, 0, m.start); if (w) { const v = rotate(w.q, m.touch.at); g.press.at = [(w.p[0] + v[0]) / 1e6, (w.p[1] + v[1]) / 1e6, (w.p[2] + v[2]) / 1e6]; } }
       if (g) t.gestures.push(this.memberMove(m, t.gestures) ? heldToBeat(g) : g);
     }
     // #8127: a member's move held to the beat (takes.ts `heldToBeat`) is cut only by a run that ends before its record does

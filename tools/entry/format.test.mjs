@@ -375,16 +375,3 @@ test('#7615: a how-to step may give its act\'s counts and choices; anything else
   assert.deepEqual(bad({ square: 3 }), ['howtos.play.steps.3.args.square']);
   assert.deepEqual(bad([12]), ['howtos.play.steps.3.args']);
 });
-
-test('#8300: a moving part turns as its looks draw it, and a point names a part it declares', () => {
-  const door = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/doors/door.json', import.meta.url)), 'utf8'));
-  assert.deepEqual(F.validateEntry(door), []);
-  const turned = copy(door); turned.geometry.parts.door.turn_mdeg.true = 90000;
-  refused(turned, 'geometry.parts.door.turn_mdeg', 'the same way');
-  const hinged = copy(door); hinged.geometry.parts.door.pivot_mm = [500, 0, 0];
-  refused(hinged, 'geometry.parts.door.pivot_mm', 'same pivot');
-  const tipped = copy(door); tipped.geometry.parts.door.axis = 'x';
-  refused(tipped, 'geometry.parts.door.axis', 'vertical');
-  const loose = copy(door); loose.points.handle.part = 'lid';
-  refused(loose, 'points.handle.part', 'geometry.parts declares');
-});

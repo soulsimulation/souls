@@ -33,8 +33,7 @@ export const LOOP_HOLD = 700_000;
 /** The existing humanoid resource names, with the move’s authoritative phase times in world µs. */
 /** #8129: a move with a phase between its contact and its last (a slide, a turn, a tug) gives its press a `second` point:
  *  the hand stays on the thing and reaches the second point at that phase's end, then lowers over the last phase. */
-/** #8300: `at`, where the world says the hand touches (its record's touch as contact begins), world metres [x, y, z]. */
-export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number] };
+export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean };
 export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; ends: readonly number[]; contact?: string }; hand?: 'left' | 'right'; start: number; end: number; activity: string | null; target?: string | null; toward?: [number, number] | [number, number, number]; hold?: boolean; run?: string; juggle?: Juggle;
   /** #8301: where the world says the hand touches (its record's contact, a point of the target's kind), world mm `[x, z, y]`. */
   touch?: [number, number, number];
