@@ -407,6 +407,69 @@ struct FormRun {
     round_held: Option<Id>,
 }
 
+/// #8300: the fields a run's effects set, by number, and the values they set them to.
+pub fn sets_of(effects: &[form_runner::Effect]) -> Vec<(u64, replica::encode::Value)> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            form_runner::Effect::Set { field, to } => Some((*field, to.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #8354: the sets run `fr` makes as its current stretch lands: its effects', and for a long form its current stage's.
+fn landing_sets(fr: &FormRun) -> Vec<(u64, replica::encode::Value)> {
+    let mut sets = sets_of(&fr.effects);
+    if let Some(long) = &fr.long
+        && let Some(stage) = long.stages.list.get(long.at)
+    {
+        sets.extend(sets_of(&stage.effects));
+    }
+    sets
+}
+
+/// #8300: the refusal of a move that would turn a part of `node` through a body (`in-the-swing`), the actor's own or
+/// another's: what stands in the way and a step that works. None when no body stands where the part would sweep.
+fn swing_refusal<G, R: Reach>(
+    w: &World<'_, G, R>,
+    body: Id,
+    node: Id,
+    sets: &[(u64, replica::encode::Value)],
+) -> Option<Refusal> {
+    if sets.is_empty() {
+        return None;
+    }
+    let held = w.reach.in_swing(body, node, sets);
+    let mm = |um: i64| (um + 500 * um.signum()) / 1000;
+    let detail = if let Some((_, clear)) = held.iter().find(|(b, _)| *b == body) {
+        format!(
+            "{} would swing through {} where it stands; next: stand at ({}, {}) mm, clear of its swing",
+            show(node),
+            show(body),
+            mm(clear[0]),
+            mm(clear[1])
+        )
+    } else {
+        let others: Vec<String> = held.iter().map(|(b, _)| show(*b)).collect();
+        if others.is_empty() {
+            return None;
+        }
+        format!(
+            "{} would swing through {}, in its swing; next: wait until it stands clear, then ask again",
+            show(node),
+            others.join(", ")
+        )
+    };
+    Some(Refusal {
+        name: IN_THE_SWING,
+        detail,
+    })
+}
+
+/// #8300: a move's refusal while a body stands where the part it turns would sweep.
+pub const IN_THE_SWING: &str = "in-the-swing";
+
 /// One stage of a long form, bound (F11): its steps, and the effects written with its end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stage {
@@ -1209,6 +1272,17 @@ impl Forms {
             .collect()
     }
 
+    /// #8300: each body whose run's step in progress is an approach walk, with the run's thing and the fields its
+    /// effects set ([`sets_of`]), so the world aims that walk clear of what a part of the thing would sweep.
+    pub fn approach_sets(&self) -> BTreeMap<Id, (Id, Vec<(u64, replica::encode::Value)>)> {
+        self.runs
+            .values()
+            .filter(|fr| matches!(fr.runner.step(), Some(Step::WalkTo { approach: true, .. })))
+            .map(|fr| (fr.body, (fr.node, sets_of(&fr.effects))))
+            .filter(|(_, (_, sets))| !sets.is_empty())
+            .collect()
+    }
+
     /// The bodies whose run's step in progress is an approach walk, the walk the binding adds before a form's first
     /// move at a point (#3688), so the world can aim it at clear ground on the body's side of that point.
     pub fn approaches(&self) -> std::collections::BTreeSet<Id> {
@@ -1967,6 +2041,12 @@ impl Forms {
                 || w.reach.round(body, node, p).is_some_and(|(o, edge)| {
                     skills::round::flat(o) - edge <= m.reach
                 }))
+            // #8300: nor by one standing where a part its form turns would sweep: it walks clear first.
+            && !w
+                .reach
+                .in_swing(body, node, &sets_of(&effects))
+                .iter()
+                .any(|(b, _)| *b == body)
         {
             steps.remove(k);
         }
@@ -2926,25 +3006,31 @@ impl Forms {
             |h| fr.runner.wake(h, why),
         );
         let effect = match fr.runner.take_effect() {
-            true => {
-                let (geometry, body) = (w.geometry, fr.body);
-                let within = move |thing: Id| geometry.within_reach(body, thing);
-                // #7898: the seats the world holds, which no thing is put or made into
-                let slots = w.places.as_ref().map(|p| &*p.slots);
-                let body_place = move |thing: Id, slot: u64| {
-                    slots.is_some_and(|s| s.place_in(thing, slot).is_some())
-                };
-                self.emit(
-                    w.tree,
-                    w.controller,
-                    w.mint,
-                    &within,
-                    &body_place,
-                    &|_| true,
-                    run,
-                    now,
-                )
-            }
+            // #8300: checked again as the effects commit, a part turning as they land (a door's leaf, once its open's
+            // swing is played): a body that came into its sweep while the move played stops it as one there at the
+            // move's start does, and the thing stays as it was.
+            true => match swing_refusal(w, fr.body, fr.node, &sets_of(&fr.effects)) {
+                Some(r) => Err(r),
+                None => {
+                    let (geometry, body) = (w.geometry, fr.body);
+                    let within = move |thing: Id| geometry.within_reach(body, thing);
+                    // #7898: the seats the world holds, which no thing is put or made into
+                    let slots = w.places.as_ref().map(|p| &*p.slots);
+                    let body_place = move |thing: Id, slot: u64| {
+                        slots.is_some_and(|s| s.place_in(thing, slot).is_some())
+                    };
+                    self.emit(
+                        w.tree,
+                        w.controller,
+                        w.mint,
+                        &within,
+                        &body_place,
+                        &|_| true,
+                        run,
+                        now,
+                    )
+                }
+            },
             false => Ok(()),
         };
         for t in &staged.timers {
@@ -3348,6 +3434,13 @@ impl Forms {
                 if let Some(at) = at {
                     found.contact = at;
                 }
+                // #8300: a move that turns a part of the run's own thing (a door's leaf as it opens) is not made while
+                // a body stands where the part sweeps: the world never moves a part through a body, nor the body.
+                if node == fr.node
+                    && let Some(r) = swing_refusal(w, body, node, &landing_sets(fr))
+                {
+                    return self.refused(w, run, r, now);
+                }
                 // A move made from a seat (`Move::seated`: a stretch, a slump) by a body in a seat, a bed or a standing
                 // slot leaves its legs where the slot holds them (#4143): it neither claims nor blocks them, which the
                 // slot's hold would refuse `resource-held` while the client's form rules say yes. Every other move of a
@@ -3431,6 +3524,13 @@ impl Forms {
                     Ok(n) => {
                         fr.mv = Some(n);
                         fr.round = found.round.clone().map(|r| (r, found.reach));
+                        // #8300: a contact on a moving part of the run's thing rides it; the record says where.
+                        if node == fr.node
+                            && let Some((at, to)) =
+                                w.reach.touch(node, &found.contact, &sets_of(&fr.effects))
+                        {
+                            w.moves.touch(n, replica::moves::Touch { on: node, at, to });
+                        }
                         if let Some(words) = w.moves.afar(n) {
                             fr.afar = Some(words.to_owned());
                         }
@@ -3499,6 +3599,13 @@ impl Forms {
             .applied
             .get(&key.0)
             .is_some_and(|k| k.entries.contains_key(&key.1));
+        // #8354: a stage's effects land as a form's do: not while a body stands where a part they turn would sweep.
+        if !written
+            && let Some(r) =
+                swing_refusal(w, fr.body, fr.node, &sets_of(&long.stages.list[at].effects))
+        {
+            return self.end_refused(w, run, r, now);
+        }
         if !written && self.pending.insert(key) {
             let stage = &long.stages.list[at];
             let next = if last { 0 } else { at as u64 + 1 };

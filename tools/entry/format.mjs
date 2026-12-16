@@ -214,7 +214,9 @@ export function validateEntry(entry) {
   for (const [name, pt] of Object.entries(points)) {
     const p = `points.${name}`;
     if (!isObj(pt)) { err(p, 'a point is an object'); continue; }
-    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace', 'hand_offsets_mm'], p, err);
+    only(pt, ['role', 'at_mm', 'yaw_mdeg', 'connector', 'mates', 'brace', 'hand_offsets_mm', 'part'], p, err);
+    // #8300: a point on a moving part moves with it; the part is one `geometry.parts` declares.
+    if (pt.part !== undefined && !(typeof pt.part === 'string' && isObj(entry.geometry?.parts?.[pt.part]))) err(`${p}.part`, 'a moving part geometry.parts declares');
     if (!POINT_ROLES.includes(pt.role)) err(`${p}.role`, `must be one of ${POINT_ROLES.join(', ')}`);
     for (const k of ['connector', 'mates']) if ((pt.role === 'joint') !== (typeof pt[k] === 'string' && IDENT.test(pt[k]))) err(`${p}.${k}`, 'a joint point, and only one, names its connector kind and the kind it mates with, lower_snake_case');
     vec(pt.at_mm, `${p}.at_mm`, err);
@@ -290,7 +292,7 @@ export function validateEntry(entry) {
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'floors', 'stairs', 'ladders', 'under'], 'geometry', err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'floors', 'stairs', 'ladders', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
       if (sol !== undefined && !(Array.isArray(sol) && sol.length > 0 && sol.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]))) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
@@ -410,6 +412,35 @@ function card(c, text, points, slots, err) {
       }
       if (!(typeof part.at === 'string' && (Object.hasOwn(points, part.at) || Object.hasOwn(slots, part.at)))) err(`${p}.at`, 'names a point or a slot of this entry');
     });
+  }
+}
+
+/**
+ * #8300: a thing's moving parts (`geometry.parts`): each turns about the vertical (`axis` "y") through `pivot_mm` by
+ * the millidegrees its `field`'s value names (`turn_mdeg`, by the value's words), `edge_mm` its far edge at rest. The
+ * world reads them (`v2/crates/replica/src/kinds/parts.rs`); the looks table draws the same turn: a `rotate` row on
+ * the part's name about y with the same field and turns, and its shapes turning about the same pivot.
+ */
+function movingParts(entry, err) {
+  const parts = entry.geometry.parts;
+  if (parts === undefined) return;
+  if (!isObj(parts)) { err('geometry.parts', 'an object: each moving part by its name'); return; }
+  for (const [name, part] of Object.entries(parts)) {
+    const p = `geometry.parts.${name}`;
+    if (!isObj(part)) { err(p, 'an object'); continue; }
+    only(part, ['field', 'axis', 'pivot_mm', 'edge_mm', 'turn_mdeg'], p, err);
+    if (part.axis !== 'y') err(`${p}.axis`, '"y": a part turns about the vertical');
+    if (!isObj(entry.state?.[part.field])) err(`${p}.field`, 'a state field: the one whose value turns it');
+    vec(part.pivot_mm, `${p}.pivot_mm`, err); vec(part.edge_mm, `${p}.edge_mm`, err);
+    const turns = part.turn_mdeg;
+    if (!isObj(turns) || !Object.values(turns).every(isInt)) { err(`${p}.turn_mdeg`, 'each value\'s words and its turn, whole millidegrees'); continue; }
+    const table = Array.isArray(entry.looks?.table) ? entry.looks.table : [];
+    const row = table.find(t => t?.part === name && t?.do === 'rotate');
+    const same = row && row.axis === 'y' && row.field === part.field && isObj(row.at)
+      && Object.keys(turns).length === Object.keys(row.at).length && Object.entries(turns).every(([k, v]) => row.at[k] === v);
+    if (!same) err(`${p}.turn_mdeg`, 'the looks table turns the part the same way: a rotate row on it about y, of the same field, with the same turns');
+    const shapes = Array.isArray(entry.looks?.shape?.shapes) ? entry.looks.shape.shapes.filter(s => s?.role === name) : [];
+    if (shapes.some(s => !Array.isArray(s.pivot) || s.pivot.some((v, i) => v !== part.pivot_mm?.[i]))) err(`${p}.pivot_mm`, 'the looks turn each of the part\'s shapes about the same pivot');
   }
 }
 

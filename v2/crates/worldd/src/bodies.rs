@@ -298,6 +298,9 @@ pub const RESUME_BOXED_IN: &str = "resume-boxed-in";
 
 /// The world's bodies: a town, the runner of skills over it with the one controller, and the moves and seats.
 pub struct Bodies {
+    /// #8354: the parts whose drawn turn is not over, as the forms last saw them ([`crate::swing::Turning`]): a walk is
+    /// not sent to end in one.
+    pub turning: Arc<Vec<(crate::swing::Swung, Micros)>>,
     pub runner: Runner,
     pub town: Town,
     pub slots: Slots,
@@ -649,6 +652,7 @@ impl Bodies {
             detail: e.to_string(),
         })?;
         Ok(Bodies {
+            turning: Arc::default(),
             planner,
             wait: None,
             schedule: BTreeMap::new(),
@@ -2558,6 +2562,32 @@ impl Bodies {
             match ask {
                 Ask::Walk { node, point, gait } => {
                     let goal = self.goal(a.body, node, point);
+                    // #8354: never sent to end where a part the page is still drawing turning sweeps.
+                    let turning = goal.as_ref().ok().and_then(|g| {
+                        crate::swing::holding(
+                            &self.turning,
+                            &self.town.tree,
+                            g.node,
+                            g.point(),
+                            self.runner.now,
+                        )
+                    });
+                    if let Some((thing, until)) = turning {
+                        let ms = (until - self.runner.now + 999) / 1000;
+                        out.push((
+                            id,
+                            Err(Refusal {
+                                name: sim::forms::IN_THE_SWING,
+                                detail: format!(
+                                    "{} is turning through where the walk would end; next: walk there again in {ms} ms, \
+                                     once it has turned, or to a place clear of its swing",
+                                    replica::world_model::show(thing)
+                                ),
+                            }),
+                        ));
+                        self.walked_to.remove(&id);
+                        continue;
+                    }
                     // A point on the open ground walked to on a floor above it (FOR-FABLE 14) is that floor's point:
                     // how far from it the walk ends, and its resends, are read there.
                     if let (Ok(g), Some(_)) = (&goal, point) {
