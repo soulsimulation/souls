@@ -1179,7 +1179,9 @@ fn shade_the_cloth_walked_in_beside_the_posts_then_out_keeps_its_ends_clear() {
 
 /// The cloth's crew of four at its own places, the frame built, walked in by its leader to each `(east of the slot,
 /// mm, what)` of `walks` in turn and then put: every walk done, neither end in a post's room at a walk's end, and the
-/// cloth seated in its slot with nothing set down.
+/// cloth seated in its slot with nothing set down. Served on the test clock: on the wall clock the ticks between the
+/// crew's intents (two walks sent at once, the accepts, the leader's walk) followed the machine's load, so a busy full
+/// run walked a different carry than a quiet one and now and then ended against a post.
 fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
     let d = scratch(name);
     let (facts, slots) = shade_world_with(&d, true, 5_000);
@@ -1192,7 +1194,7 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
         Some(&d.join("entries")),
     );
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let s = serve_clocked(&w, &socket);
     s.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let site = im.nodes["shade-site"];
