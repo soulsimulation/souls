@@ -2484,8 +2484,15 @@ impl Forms {
                     .controller
                     .build(body)
                     .unwrap_or(crate::slots::STANDARD_BUILD);
+                // The grips of what is put or taken are not read here (no kinds): it is judged at its place.
                 crate::slots::hand_places::aim_walk(
-                    w.tree, node, entry, &effects, build, &mut steps,
+                    w.tree,
+                    node,
+                    entry,
+                    &effects,
+                    &|_| Vec::new(),
+                    build,
+                    &mut steps,
                 )?;
                 Ok((steps, effects))
             }

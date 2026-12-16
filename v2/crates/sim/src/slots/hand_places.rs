@@ -13,6 +13,11 @@
 //! - **Seats and beds are not judged here**: SEATDEF's rule stays (a seat is refused only above the body's standing
 //!   reach, [`super::check_place_reach`]), and a place reached by a line of holds keeps its lowest hold's rule.
 //!
+//! - **A thing with a grip is held by it** (#8567): a put or a take of a thing whose kind names `grip` points (a
+//!   bicycle's handlebar, a kettle's handle) reaches it at its place or at any of its grips, carried to where the thing
+//!   stands in the slot ([`Grips`]), whichever a point reaches: a bicycle is wheeled into a stand by its handlebar, not
+//!   lifted by its feet. A thing whose grips the world cannot read is judged at its place.
+//!
 //! No kind is named here; where a body stands and what a slot holds, its entry says.
 
 use replica::effects::Refusal;
@@ -27,6 +32,46 @@ use skills::form_runner::{Effect, Of};
 use crate::reach::{flat, um, with_height};
 
 type R<T> = Result<T, Refusal>;
+
+/// The `grip` points of a thing's kind, µm in the thing's own frame (#8567); none when its kind names none or the
+/// world cannot read it.
+pub type Grips<'a> = &'a dyn Fn(Id) -> Vec<Vec3>;
+
+/// The `grip` points of `entry` (a kind's entry), µm in the thing's own frame, in the entry's order.
+pub fn grips_of(entry: &Json) -> Vec<Vec3> {
+    entry
+        .get("points")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|(_, p)| p.get("role").and_then(Json::str) == Some("grip"))
+        .filter_map(|(_, p)| um(p.get("at_mm")))
+        .collect()
+}
+
+/// A hand place of a put or a take: its slot's name, the place, and where the thing's grips are about it (µm in the
+/// thing's frame that holds the slot).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandPlace {
+    pub slot: String,
+    pub place: Vec3,
+    pub grips: Vec<Vec3>,
+}
+
+impl HandPlace {
+    /// The place and each grip: where a hand may hold what is put or taken.
+    fn holds(&self) -> impl Iterator<Item = Vec3> + '_ {
+        std::iter::once(self.place).chain(self.grips.iter().copied())
+    }
+
+    /// How far the nearest hold is from the shoulder of a body of build `build` whose feet are at `at`.
+    fn from(&self, at: Vec3, build: Build) -> i64 {
+        self.holds()
+            .map(|h| from_shoulder(at, h, build))
+            .min()
+            .unwrap_or(i64::MAX)
+    }
+}
 
 /// How far a hand reaches from the shoulder, µm, for the standard body: an arm (a move's longest reach,
 /// `replica::moves::REACH_MOST`, 0.7 m) and the lean of a body bending to a table, 0.25 m.
@@ -111,10 +156,21 @@ pub fn from_shoulder(at: Vec3, place: Vec3, build: Build) -> i64 {
 /// `place-out-of-reach`, naming the place, the nearest such point and how far the place is from the shoulder there.
 /// A thing whose entry names no such point is not judged.
 pub fn check_hand_place(thing: Id, slot: &str, place: Vec3, entry: &Json, build: Build) -> R<()> {
+    let hp = HandPlace {
+        slot: slot.to_owned(),
+        place,
+        grips: Vec::new(),
+    };
+    check_held(thing, &hp, entry, build)
+}
+
+/// [`check_hand_place`] for hand place `hp`: reached at its place or at any of its grips.
+fn check_held(thing: Id, hp: &HandPlace, entry: &Json, build: Build) -> R<()> {
+    let (slot, place) = (&hp.slot, hp.place);
     let arm = scaled(build, ARM);
     let Some((name, d)) = work_points(entry)
         .into_iter()
-        .map(|(n, at)| (n, from_shoulder(at, place, build)))
+        .map(|(n, at)| (n, hp.from(at, build)))
         .min_by_key(|(_, d)| *d)
     else {
         return Ok(());
@@ -169,13 +225,25 @@ fn place_at(tree: &Tree, node: Id, entry: &Json, n: u64, offset: Option<Vec3>) -
 /// The hand places a form's bound `effects` at `node` (whose entry is `entry`) put a thing at or take one from, as
 /// `tree` is now, each with its slot's name: a put into a slot of `node`, at the place it would take now (its first
 /// free one, `crate::ground::scene::slot_spot`); a take of a thing in a slot of `node`, at the place it is at. A place
-/// the world cannot read is left out (unknown is not no).
-pub fn hand_places(tree: &Tree, node: Id, entry: &Json, effects: &[Effect]) -> Vec<(String, Vec3)> {
+/// the world cannot read is left out (unknown is not no). Each carries the thing's grips ([`Grips`]) where they are
+/// about the place: for a take as the thing is turned in the slot, for a put as the slot turns what it seats
+/// (`turn_mdeg`), else unturned.
+pub fn hand_places(
+    tree: &Tree,
+    node: Id,
+    entry: &Json,
+    effects: &[Effect],
+    grips: Grips<'_>,
+) -> Vec<HandPlace> {
     use crate::ground::scene::{F_SLOTS, slot_holders, slot_spot};
     let mut out = Vec::new();
     for e in effects {
-        let (n, place) = match e {
-            Effect::Put { slot, on: None, .. } => {
+        let (n, place, held, turn) = match e {
+            Effect::Put {
+                slot,
+                on: None,
+                what,
+            } => {
                 let Some(h) = tree.handle(node) else { continue };
                 let taken = slot_holders(tree, h, *slot);
                 let offset = tree
@@ -183,7 +251,17 @@ pub fn hand_places(tree: &Tree, node: Id, entry: &Json, effects: &[Effect]) -> V
                     .and_then(|x| x.fields().get(&F_SLOTS).cloned())
                     .and_then(|v| slot_spot(&v, *slot, &taken))
                     .map(|(o, _)| o);
-                (*slot, place_at(tree, node, entry, *slot, offset))
+                let held = match what {
+                    Of::Node(t) => grips(*t),
+                    Of::This => Vec::new(),
+                };
+                let turn = slot_turn(entry, *slot);
+                (
+                    *slot,
+                    place_at(tree, node, entry, *slot, offset),
+                    held,
+                    turn,
+                )
             }
             Effect::Take { what: Of::Node(t) } => {
                 let Some(n) = tree.handle(*t).and_then(|h| tree.node(h)) else {
@@ -195,15 +273,47 @@ pub fn hand_places(tree: &Tree, node: Id, entry: &Json, effects: &[Effect]) -> V
                 (
                     slot,
                     place_at(tree, node, entry, slot, n.place().map(|p| p.position)),
+                    grips(*t),
+                    n.place().map(|p| p.orientation),
                 )
             }
             _ => continue,
         };
         if let (Some(name), Some(place)) = (slot_name(entry, n), place) {
-            out.push((name.to_owned(), place));
+            let grips = held
+                .into_iter()
+                .filter_map(|g| {
+                    let g = match turn {
+                        Some(q) => q.rotate(g).ok()?,
+                        None => g,
+                    };
+                    Some(Vec3::new(
+                        place.x.checked_add(g.x)?,
+                        place.y.checked_add(g.y)?,
+                        place.z.checked_add(g.z)?,
+                    ))
+                })
+                .collect();
+            out.push(HandPlace {
+                slot: name.to_owned(),
+                place,
+                grips,
+            });
         }
     }
     out
+}
+
+/// How slot `n` of `entry` turns what a put seats in it (`turn_mdeg`), if it says.
+fn slot_turn(entry: &Json, n: u64) -> Option<replica::pose::Quat> {
+    let (_, s) = entry
+        .get("slots")?
+        .obj()?
+        .get(usize::try_from(n.checked_sub(1)?).ok()?)?;
+    match s.get("turn_mdeg")? {
+        Json::Int(m) => replica::pose::Quat::from_yaw_mdeg(i64::try_from(*m).ok()?).ok(),
+        _ => None,
+    }
 }
 
 /// Whether every hand place a form's bound `effects` use at `node` ([`hand_places`]) is reached by a body of build
@@ -213,10 +323,11 @@ pub fn check_hand_places(
     node: Id,
     entry: &Json,
     effects: &[Effect],
+    grips: Grips<'_>,
     build: Build,
 ) -> R<()> {
-    for (slot, place) in hand_places(tree, node, entry, effects) {
-        check_hand_place(node, &slot, place, entry, build)?;
+    for hp in hand_places(tree, node, entry, effects, grips) {
+        check_held(node, &hp, entry, build)?;
     }
     Ok(())
 }
@@ -241,10 +352,20 @@ fn stand_points(entry: &Json) -> Vec<(String, Vec3)> {
 /// The stand point of `entry` from which a body of build `build` reaches place `place` (µm in the thing's frame):
 /// of those within an arm of the shoulder ([`from_shoulder`]), the nearest the place, ties by name. `None` when none.
 pub fn reaching_stand(entry: &Json, place: Vec3, build: Build) -> Option<(String, Vec3)> {
+    let hp = HandPlace {
+        slot: String::new(),
+        place,
+        grips: Vec::new(),
+    };
+    reaching_held(entry, &hp, build)
+}
+
+/// [`reaching_stand`] for hand place `hp`: by its nearest hold ([`HandPlace::from`]).
+fn reaching_held(entry: &Json, hp: &HandPlace, build: Build) -> Option<(String, Vec3)> {
     let arm = scaled(build, ARM);
     stand_points(entry)
         .into_iter()
-        .map(|(n, at)| (from_shoulder(at, place, build), n, at))
+        .map(|(n, at)| (hp.from(at, build), n, at))
         .filter(|(d, _, _)| *d <= arm)
         .min_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)))
         .map(|(_, n, at)| (n, at))
@@ -260,11 +381,15 @@ pub fn aim_walk(
     node: Id,
     entry: &Json,
     effects: &[Effect],
+    grips: Grips<'_>,
     build: Build,
     steps: &mut [skills::form_runner::Step],
 ) -> R<()> {
     use skills::form_runner::Step;
-    let Some((slot, place)) = hand_places(tree, node, entry, effects).into_iter().next() else {
+    let Some(hp) = hand_places(tree, node, entry, effects, grips)
+        .into_iter()
+        .next()
+    else {
         return Ok(());
     };
     let Some(k) = steps.iter().rposition(|s| {
@@ -294,11 +419,11 @@ pub fn aim_walk(
     let Some((_, walked)) = stands.iter().find(|(n, _)| n == stand) else {
         return Ok(());
     };
-    if from_shoulder(*walked, place, build) <= scaled(build, ARM) {
+    if hp.from(*walked, build) <= scaled(build, ARM) {
         return Ok(());
     }
-    let Some((to, at)) = reaching_stand(entry, place, build) else {
-        return check_hand_place(node, &slot, place, entry, build);
+    let Some((to, at)) = reaching_held(entry, &hp, build) else {
+        return check_held(node, &hp, entry, build);
     };
     let face = entry
         .get("points")
@@ -448,6 +573,49 @@ mod tests {
         assert_eq!(
             check_hand_place(thing(), "top", p, &entry, super::super::STANDARD_BUILD),
             Ok(())
+        );
+    }
+
+    /// #8567: a stand on the floor (a wheeled thing's foot) is out of reach from a point 1.25 m in front of it, clear of
+    /// what stands in it; a thing put there by a grip 0.95 m up and 0.42 m out is reached at that grip, from that point.
+    #[test]
+    fn i8567_a_thing_with_a_grip_is_reached_by_it() {
+        let entry = parse(
+            r#"{"points": {"front_1": {"role": "stand", "at_mm": [-800, 0, 1250], "yaw_mdeg": 180000}},
+                "slots": {"stand_1": {"admits": "thing", "most": 1, "at_mm": [-800, 0, 0], "stand": "front_1"}}}"#,
+        )
+        .unwrap();
+        let build = super::super::STANDARD_BUILD;
+        let place = places(&entry, "stand_1")[0];
+        let bare = HandPlace {
+            slot: "stand_1".into(),
+            place,
+            grips: Vec::new(),
+        };
+        let e = check_held(thing(), &bare, &entry, build).unwrap_err();
+        assert_eq!(e.name, "place-out-of-reach", "{e:?}");
+        assert_eq!(reaching_held(&entry, &bare, build), None);
+        let grip = parse(r#"{"points": {"bar": {"role": "grip", "at_mm": [0, 950, 420]}, "side": {"role": "stand", "at_mm": [-600, 0, 0]}}}"#)
+            .unwrap();
+        let g = grips_of(&grip);
+        assert_eq!(
+            g,
+            vec![Vec3::new(0, 950_000, 420_000)],
+            "the grip, not the stand point"
+        );
+        let held = HandPlace {
+            grips: g
+                .iter()
+                .map(|g| Vec3::new(place.x + g.x, place.y + g.y, place.z + g.z))
+                .collect(),
+            ..bare
+        };
+        assert_eq!(check_held(thing(), &held, &entry, build), Ok(()));
+        assert_eq!(
+            reaching_held(&entry, &held, build)
+                .map(|(n, _)| n)
+                .as_deref(),
+            Some("front_1")
         );
     }
 }
