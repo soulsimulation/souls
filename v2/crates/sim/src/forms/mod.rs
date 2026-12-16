@@ -228,6 +228,16 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
     fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
         self.inner.stand_within(body, target, point, reach)
     }
+
+    fn no_stand(
+        &self,
+        body: Id,
+        target: Id,
+        point: &Name,
+        reach: i64,
+    ) -> Option<crate::moves::NoStand> {
+        self.inner.no_stand(body, target, point, reach)
+    }
 }
 
 /// [`SeatReach`] for `body` and the seat `place` of `slots`, over `inner`.
@@ -1925,7 +1935,41 @@ impl Forms {
                 _ => true,
             });
         }
+        // #8530: a form that walks to a point of its own thing and makes a move there (a campfire's `light`: to its
+        // `stand`, then a press at its logs), asked by a body seated in one of that thing's places that does not reach
+        // the move's point from its seat (a log 2 m from the fire's middle), rises and walks to the point as written,
+        // as a body seated elsewhere does: staying, it was refused `out-of-reach` from the seat with no way named.
+        // Measured as the move measures itself from the seat; unknown, or a seat that moves (a boat's), stays.
+        let rises_to_reach = in_its_slot
+            && !steps
+                .iter()
+                .any(|s| matches!(s, Step::Rise | Step::Sit { .. } | Step::Settle { .. }))
+            && w.places
+                .as_ref()
+                .and_then(|p| p.slots.held_by(body))
+                .is_some_and(|s| !w.places.as_ref().is_some_and(|p| p.slots.moves(s)))
+            && steps.windows(2).any(|pair| match pair {
+                [
+                    Step::WalkTo {
+                        on: None,
+                        approach: false,
+                        ..
+                    },
+                    Step::Move {
+                        name: mv,
+                        at: Some(p),
+                        on: None,
+                        ..
+                    },
+                ] => w.library.iter().find(|m| m.name == *mv).is_some_and(|m| {
+                    w.reach
+                        .distance(body, &m.effector, None, node, p)
+                        .is_some_and(|d| d > m.reach)
+                }),
+                _ => false,
+            });
         let stays = in_its_slot
+            && !rises_to_reach
             && !steps
                 .iter()
                 .any(|s| matches!(s, Step::Rise | Step::Sit { .. }));
@@ -2034,7 +2078,7 @@ impl Forms {
                 }
                 _ => false,
             });
-        if rises_elsewhere {
+        if rises_elsewhere || rises_to_reach {
             steps.insert(0, Step::Rise);
         }
         // A form that would rise the body out of a slot of the node and link it to the node, asked by an actor already
