@@ -63,6 +63,7 @@ use sim::slots::Slots;
 use sim::timers::DueList;
 
 mod carry_room;
+mod fit_room;
 mod holding_stance;
 mod raise;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
@@ -442,6 +443,13 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 bodies.extend(carry.sides.iter().map(|s| s.0));
                 (*a, bodies)
             })
+            .chain(e.asm.iter().flat_map(|asm| asm.fitting()).map(|(key, s)| {
+                let sweep = e.set_held.get(&key).and_then(|(load, _)| {
+                    fit_room::sweep(self.live, key, s, load, [s.checked.1; 2])
+                });
+                self.loads.insert(key, (s.ground, sweep));
+                (key, s.workers())
+            }))
             // Each standing holder has a separate, short world track. Use its body as
             // key so another holder finishing or leaving cannot stop this one.
             .chain(
@@ -501,7 +509,20 @@ impl sim::controller::Joint for CarryJoint<'_> {
     fn passes(&self, c: &Controller, step: [sim::mover::Body; 2]) -> bool {
         self.loads.iter().all(|(&key, (ground, sample))| {
             let Some(carry) = self.e.carries.get(&key) else {
-                return true;
+                // A part in a fit or its return is no longer an ordinary carry.
+                let Some((_, fit)) = self
+                    .e
+                    .asm
+                    .iter()
+                    .flat_map(|a| a.fitting())
+                    .find(|(k, _)| *k == key)
+                else {
+                    return true;
+                };
+                let workers = fit.workers().into_iter().filter(|&id| c.body(id).is_some());
+                return sample
+                    .as_ref()
+                    .is_some_and(|sweep| sweep.passes(self.live, *ground, c, step, workers));
             };
             if carry.lowering() || self.e.kept.contains_key(&key) {
                 return true;
@@ -521,6 +542,28 @@ impl sim::controller::Joint for CarryJoint<'_> {
         path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
     ) -> bool {
         let e = &mut *self.e;
+        if let Some((load, _)) = e.set_held.get(&key)
+            && let Some(asm) = e.asm.as_mut()
+            && let Some(step) = asm.fit_step(key, at)
+        {
+            let reversing = e.walk_back.iter().any(|(a, ..)| *a == key);
+            let ground = step.0.ground;
+            let workers = step.0.workers();
+            let moving = workers
+                .into_iter()
+                .filter(|&id| controller.body(id).is_some());
+            let clear = carry_room::avoids(&self.loads, key, self.live, controller, path, moving);
+            let Some(sweep) = fit_room::Fit::new(self.live, controller, key, load).advance(
+                path,
+                step,
+                at,
+                !reversing && clear,
+            ) else {
+                return false;
+            };
+            self.loads.insert(key, (ground, Some(sweep)));
+            return true;
+        }
         if let Some(stance) = e.stance_face.get_mut(&key) {
             let walls = e.fixed.get(&stance.ground).map(|(_, _, fixed, _)| fixed);
             return stance.admit(self.live, controller, walls, &self.loads, path);
@@ -3021,6 +3064,15 @@ impl Engine {
                     let step = self.raise_parked(activity).then_some(Verb::Lower);
                     return self.holder_leave_step(live, c, slots, town, activity, a, step, now);
                 }
+                // A return can wait for another worker to move. Keep a member's leave
+                // on the original request until the load is safely back in the crew's hands.
+                if self.asm.as_ref().is_some_and(|s| s.returning(activity))
+                    && self.activities.members(activity).is_some_and(|members| {
+                        members.iter().any(|m| m.body == a.body && m.soul == a.soul)
+                    })
+                {
+                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
+                }
                 // 0.135 A2: while a crew's part is on its way in or back, or its take or seating waits for its commit,
                 // the crew is not left; at any other time a leave breaks its carry off, as any carry's.
                 if self.taking.contains_key(&activity)
@@ -3418,6 +3470,10 @@ impl Engine {
                         Some(&feed),
                         &around,
                     )?;
+                    // Before any track, grip or transfer is installed, including a straight fit.
+                    asm.check_fit(activity, |s| {
+                        fit_room::Fit::new(&tree, bodies, activity, &load).preview(s)
+                    })?;
                     if asm.feeding(activity)
                         && let Some(h) = holds_on(&tree, activity)
                     {
@@ -5502,6 +5558,23 @@ impl Engine {
             && s.setting_in()
         {
             let tr = tree.get_or_insert_with(|| live.frozen());
+            // A world tick can contain zero controller steps or end between them.
+            for key in s.fitting().map(|(key, _)| key).collect::<Vec<_>>() {
+                if let Some((load, _)) = self.set_held.get(&key)
+                    && let Some(step) = s.fit_step(key, now)
+                {
+                    fit_room::Fit::new(tr, c, key, load).advance(
+                        &|id| Some([*c.body(id)?; 2]),
+                        step,
+                        now,
+                        true,
+                    );
+                }
+            }
+            for (key, why, ground, paths) in s.blocked_fits() {
+                fit_room::stop_paths(c, town, ground, paths);
+                s.refuse_set_in(key, why);
+            }
             let samples = s.step(tr, now);
             self.send(samples);
         }
@@ -5589,32 +5662,36 @@ impl Engine {
                 // the part is back within its reach.
                 // Review of #5386: one who let go is said again only where it reaches its hold from where it stands
                 // now, and one who has left the crew meanwhile never.
-                if let (Some(full), Some(mut said)) =
-                    (self.fed_holds.get(&activity), holds_on(tr, activity))
-                {
-                    let members: Vec<Id> = self
-                        .activities
-                        .members(activity)
-                        .map(|m| m.iter().map(|m| m.body).collect())
-                        .unwrap_or_default();
-                    let near = self.reaches_of(tr, c, slots, activity, full);
-                    let reaches = |body: Id| {
-                        near.iter().any(|k| {
-                            k.body == body && crate::assembly::out_of_reach(&[*k], node).is_ok()
-                        })
-                    };
-                    let holds = fed_said(full, &said, &let_go, &members, &reaches);
-                    let bodies = |h: &[grips::Hold]| h.iter().map(|x| x.body).collect::<Vec<_>>();
-                    let changed = bodies(&holds) != bodies(&said.holds);
-                    let delayed = back && said.phase == grips::RETURN && said.until != Some(until);
-                    if changed || delayed {
-                        if changed {
+                if let Some(mut said) = holds_on(tr, activity) {
+                    let mut changed = false;
+                    if let Some(full) = self.fed_holds.get(&activity) {
+                        let members: Vec<Id> = self
+                            .activities
+                            .members(activity)
+                            .map(|m| m.iter().map(|m| m.body).collect())
+                            .unwrap_or_default();
+                        let near = self.reaches_of(tr, c, slots, activity, full);
+                        let reaches = |body: Id| {
+                            near.iter().any(|k| {
+                                k.body == body && crate::assembly::out_of_reach(&[*k], node).is_ok()
+                            })
+                        };
+                        let holds = fed_said(full, &said, &let_go, &members, &reaches);
+                        let bodies =
+                            |h: &[grips::Hold]| h.iter().map(|x| x.body).collect::<Vec<_>>();
+                        if bodies(&holds) != bodies(&said.holds) {
                             said.holds = holds;
                             said.since = now;
+                            changed = true;
                         }
-                        if delayed {
-                            said.until = Some(until);
-                        }
+                    }
+                    // A pause extends straight and fed returns alike. A later deadline
+                    // preserves the contact start and the hands still holding the part.
+                    if back && said.phase == grips::RETURN && said.until != Some(until) {
+                        said.until = Some(until);
+                        changed = true;
+                    }
+                    if changed {
                         self.activities.next = tr.next();
                         let word = (now, Actor::Soul(by.1), Cause::Intent(by.0));
                         if let Err(r) = self.activities.carry_grips(tr, activity, &said, word) {
@@ -6162,6 +6239,16 @@ impl Engine {
         else {
             return Left::Not;
         };
+        // A fitting crew still owns its workers' tracks until the commit or return.
+        // Let the existing world retry free the worker and its parent membership together.
+        if self.asm.as_ref().is_some_and(|asm| {
+            asm.busy(activity)
+                || self.activities.holder(m.body).is_some_and(|child| {
+                    steps::member_parent(tree, child) == Some(activity) && asm.busy(child)
+                })
+        }) {
+            return Left::Again;
+        }
         let Some((audience, part)) = tree
             .handle(activity)
             .and_then(|h| tree.node(h))

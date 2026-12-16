@@ -31,10 +31,25 @@ fn supported(tag: &str, shade: bool) -> (Yard, Id, Id, u64) {
 }
 
 fn supported_with_builder(tag: &str, shade: bool, floating: bool) -> (Yard, Id, Id, u64) {
-    supported_for(tag, shade, floating, false)
+    supported_with_setup(tag, shade, floating, |_| {})
 }
 
-fn supported_for(tag: &str, shade: bool, floating: bool, right: bool) -> (Yard, Id, Id, u64) {
+fn supported_with_setup(
+    tag: &str,
+    shade: bool,
+    floating: bool,
+    before_frames: impl FnOnce(&mut Yard),
+) -> (Yard, Id, Id, u64) {
+    supported_for(tag, shade, floating, false, before_frames)
+}
+
+fn supported_for(
+    tag: &str,
+    shade: bool,
+    floating: bool,
+    right: bool,
+    before_frames: impl FnOnce(&mut Yard),
+) -> (Yard, Id, Id, u64) {
     let d = scratch(tag);
     let (facts, slots) = if shade {
         super::super::shade::shade_world(&d, true)
@@ -129,6 +144,7 @@ fn supported_for(tag: &str, shade: bool, floating: bool, right: bool) -> (Yard, 
             y.walk(&[(b, (-2_500, 3 * dz))], "clear the approach");
         }
     } else {
+        before_frames(&mut y);
         y.frames_held();
     }
     let facts = (y.id(site), y.id(stock), y.slots[place]);
@@ -527,7 +543,7 @@ fn member_shade_rail_after_joins() {
 // The second rail is the only loose part when all four workers join the parent.
 #[test]
 fn joined_other_rail_with_fresh_holders() {
-    let (mut y, site, stock, slot) = supported_for("held-east", true, false, true);
+    let (mut y, site, stock, slot) = supported_for("held-east", true, false, true, |_| {});
     let left = y.id("timber-rail-1");
     let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
     both.sort();
@@ -1486,4 +1502,56 @@ fn holding_approach_witness_keeps_a_blocked_holder_still_and_releases_it() {
         seated,
         "the other holder preserves the support"
     );
+}
+
+/// Keep the approach obstructed through the first fit. Once the way opens,
+/// a holder can otherwise move as soon as the incoming material is taken.
+#[test]
+fn holding_stance_blocked_fit_refuses_until_spare_releases() {
+    let (mut y, site, stock, slot) = supported_with_setup("obstructed-fit", false, false, |y| {
+        y.walk(&[(6, (-960, -2160))], "stand outside");
+    });
+    pass(&y.w, Duration::from_secs(3));
+    let b = body_of(&y.w, y.hands[2].soul);
+    let stayed = body_at(&y.w, b);
+    let centre = y.at(0, 0);
+    eprintln!("STANCE blocked worker {:?}", stayed.minus(centre).unwrap());
+    let material = json::parse(include_str!(
+        "../../../../../content/kinds/construction/deck_beam.json"
+    ))
+    .unwrap();
+    let span = sim::activity::carry::Load::of(&material).unwrap().half.z;
+    assert!((stayed.z - centre.z).abs() - span < sim::ground::HUMAN_RADIUS * 1000);
+    assert_eq!(body_at(&y.w, b), stayed);
+    y.walk(&[(0, (-4450, 850)), (5, (-3550, -850))], "pick up");
+    let crew = y.crew(0, &[5]);
+    y.ok(0, "part:take", crew, Yard::part(stock), "stock taken");
+    pass(&y.w, Duration::from_secs(2));
+    let args = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
+    assert_eq!(body_at(&y.w, b), stayed);
+    let no = y.hands[0].act("part:put", crew, args.clone());
+    eprintln!("STANCE denied {} {}", no.reason, no.detail);
+    assert_eq!(no.reason, "site.occupied");
+    assert_eq!(where_is(&y.w, stock).0, Some(crew));
+    assert_eq!(body_at(&y.w, b), stayed);
+    let copy = served_copy(&y.w).0;
+    let t = copy.tree();
+    let first = y.id("deck-frame-1");
+    let holder = t
+        .children(t.handle(first).unwrap())
+        .unwrap()
+        .iter()
+        .find_map(|&h| {
+            let id = t.node(h)?.id();
+            worldd::engine::holds_on(t, id)?.of(b)?;
+            Some(id)
+        })
+        .unwrap();
+    y.walk(&[(6, (-5200, -4000))], "step clear after the work");
+    y.leave(2, holder);
+    assert_eq!(tree_members(&y.w, holder), Some(1));
+    y.walk(&[(2, (-1600, -3800))], "voluntary departure");
+    y.ok(0, "part:put", crew, args, "retry the same connection");
+    assert_eq!(where_is(&y.w, stock).1, Some(slot));
+    assert_eq!(y.joined(stock), frames(&y));
 }
