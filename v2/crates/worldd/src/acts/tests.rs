@@ -4021,4 +4021,10 @@ fn a_thing_selector_with_has_takes_only_things_with_the_field() {
         Err(()),
         "a has that is not a name is not read"
     );
+    // The refusal's words name the field.
+    let words = sought("into", &has, &kinds, false);
+    assert!(
+        words.starts_with("into: nothing that holds water "),
+        "{words}"
+    );
 }

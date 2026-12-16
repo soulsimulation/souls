@@ -2864,7 +2864,8 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 /// hand or within 20 m; next: take one, or stand within 20 m of one`. A `here` set over kinds whose entries in
 /// `kinds` offer no take (a sink) is said without the hand and the take. One measured from the thing itself
 /// (`anchor: this`, a cord's board) says which of the two to bring to the other. `far`: the words of an act refused
-/// `out-of-reach` before the selector is told (a far act never shows what a hiding place holds).
+/// `out-of-reach` before the selector is told (a far act never shows what a hiding place holds). A `has` field is said
+/// as `that holds <field>`.
 fn sought(key: &str, select: &Json, kinds: &Json, far: bool) -> String {
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
@@ -2919,15 +2920,20 @@ fn sought(key: &str, select: &Json, kinds: &Json, far: bool) -> String {
         Some("parent") => ("beside it".to_owned(), format!("put {one} beside it first")),
         _ => ("near".to_owned(), format!("bring {one} near")),
     };
+    // `has` (#8585): the field the thing must have, as `into: nothing that holds water in hand or within 20 m`.
+    let holds = select
+        .get("has")
+        .and_then(Json::str)
+        .map_or_else(String::new, |f| format!(" that holds {f}"));
     let what = ids.join(" or ");
     match (far, any) {
-        (false, true) => format!("{key}: nothing {place}; next: {next}"),
-        (false, false) => format!("{key}: no {what} {place}; next: {next}"),
+        (false, true) => format!("{key}: nothing{holds} {place}; next: {next}"),
+        (false, false) => format!("{key}: no {what}{holds} {place}; next: {next}"),
         (true, true) => format!(
-            "{key}: any thing {place} is told only within reach; next: walk to it, then ask again"
+            "{key}: any thing{holds} {place} is told only within reach; next: walk to it, then ask again"
         ),
         (true, false) => format!(
-            "{key}: {what} {place} is told only within reach; next: walk to it, then ask again"
+            "{key}: {what}{holds} {place} is told only within reach; next: walk to it, then ask again"
         ),
     }
 }
@@ -3161,6 +3167,8 @@ fn ranked_things(
         Some(k) => Some(k.str().into_iter().collect()),
     };
     // `has`: only a thing whose entry declares a state field of that name (#8585: a pour into a thing that holds water).
+    // The declaration alone is enough here: a node's fields are numbered by its entry's declaration, so it can hold no
+    // named field its entry does not declare (the rules, given plain named fields, also accept a stated value).
     let field: Option<&str> = match select.get("has") {
         None => None,
         Some(f) => Some(f.str().ok_or(())?),
@@ -3263,7 +3271,7 @@ fn ranked_things(
         .filter_map(|h| tree.node(h))
         .filter(|n| n.id() != node && n.id() != body)
         .filter(|n| n.audience() == replica::world_model::Audience::Everyone)
-        .filter(|n| of_kind(n) && has_field(n) && a_thing(n))
+        .filter(|n| of_kind(n) && a_thing(n))
         .filter_map(|n| {
             let p = world_at(tree, n.id());
             if here && anchor.zip(p).is_none_or(|(a, p)| xz(a, p) > reach) {
@@ -3271,6 +3279,8 @@ fn ranked_things(
             }
             Some((n, p))
         })
+        // After the reach: an entry lookup per candidate costs only for those near the anchor (#5202).
+        .filter(|(n, _)| has_field(n))
         .filter(|(n, _)| !is_body(n.id()))
         .filter(|(n, _)| !here || (same_place(n.id()) && !closed_above(n.id())))
         .map(|(n, p)| (anchor.zip(p).map(|(a, p)| d2(a, p)), n.id()))
