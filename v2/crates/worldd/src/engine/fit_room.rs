@@ -42,6 +42,32 @@ impl<'a> Fit<'a> {
         Self { tree, c, key, load }
     }
 
+    // A long turn in preview can put the corner bound of a whole quarter
+    // turn along an almost stationary axis. Split that arc before refusing.
+    // Reserve each short arc against the worker's entire path, so this does
+    // not assume a particular timing of their step relative to the turn.
+    fn turn_clear(
+        &self,
+        s: &Setting,
+        [from, to]: [Motion; 2],
+        member: super::carry_room::Path,
+    ) -> Option<bool> {
+        if from.1 == to.1 {
+            return Some(false);
+        }
+        let mut a = from;
+        for k in 1..=16 {
+            let b = sim::activity::carry::between(from, to, (0, 16), k).ok()?;
+            let mut arc = sweep(self.tree, self.key, s, self.load, [a, b])?;
+            arc.reserve(0)?;
+            if !arc.clear(member) {
+                return Some(false);
+            }
+            a = b;
+        }
+        Some(true)
+    }
+
     fn room(
         &self,
         path: &dyn Fn(Id) -> Option<[Body; 2]>,
@@ -64,7 +90,14 @@ impl<'a> Fit<'a> {
             if back && c.body(id).is_none() {
                 continue;
             }
-            crew.push((id, body(id).ok_or_else(|| blocked(id))?));
+            let member = body(id).ok_or_else(|| blocked(id))?;
+            if s.to_surface()
+                && !sweep.clear(member)
+                && self.turn_clear(s, samples, member) != Some(true)
+            {
+                return Err(blocked(id));
+            }
+            crew.push((id, member));
         }
         for id in c.ids().filter(|id| !ids.contains(id)) {
             let other = body(id).ok_or_else(|| blocked(id))?;
