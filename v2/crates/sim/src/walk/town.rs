@@ -803,16 +803,26 @@ impl RebindSurfaces {
             let Some((surface, offset)) = self.0.get(&key) else {
                 return Err(refusal("edit.body-stale", "prepared body changed"));
             };
+            // #8572: a body gliding to land on this node (a step off a seat) is placed where it lands, never at its point
+            // under way, which starts inside the clearance round the seat it leaves: there the edit was refused
+            // `off-surface` until it landed. It is placed there afresh when it lands.
+            let pose = match before.lands_dry() {
+                Some((node, to)) if node == key.1 => replica::pose::Pose {
+                    position: to,
+                    ..before.moved.pose
+                },
+                _ => before.moved.pose,
+            };
             let mut moved = surface.place_built(
                 before.moved.id,
-                before.moved.pose.frame,
-                before.moved.pose.position,
-                before.moved.pose.orientation,
+                pose.frame,
+                pose.position,
+                pose.orientation,
                 before.build,
             )?;
             moved.linear = before.moved.linear;
             let triangle = surface.rebind_triangle(moved.piece, moved.tri, *offset)?;
-            if moved.pose != before.moved.pose {
+            if moved.pose != pose {
                 return Err(refusal(
                     "edit.body-support-changed",
                     "prepared support differs",

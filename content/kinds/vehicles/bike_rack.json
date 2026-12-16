@@ -3,7 +3,7 @@
   "kind": "eden:bike_rack",
   "owner": "thing",
   "state": {},
-  "points": {"front":{"role":"stand","at_mm":[0,0,1200],"yaw_mdeg":180000}, "front_1": {"role": "stand", "at_mm": [-800, 0, 600], "yaw_mdeg": 180000}, "front_2": {"role": "stand", "at_mm": [0, 0, 600], "yaw_mdeg": 180000}, "front_3": {"role": "stand", "at_mm": [800, 0, 600], "yaw_mdeg": 180000}},
+  "points": {"front":{"role":"stand","at_mm":[0,0,1200],"yaw_mdeg":180000}, "front_1": {"role": "stand", "at_mm": [-800, 0, 1250], "yaw_mdeg": 180000}, "front_2": {"role": "stand", "at_mm": [0, 0, 1250], "yaw_mdeg": 180000}, "front_3": {"role": "stand", "at_mm": [800, 0, 1250], "yaw_mdeg": 180000}},
   "slots": {
     "stand_1": {
       "admits": "thing",

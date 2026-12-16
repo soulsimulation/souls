@@ -120,7 +120,7 @@ impl Sweep {
 
     /// Cover every sample of this leg for the entire pedestrian step.
     /// A synchronous sweep alone would compare only matching times.
-    fn reserve(&mut self, rise: i64) -> Option<()> {
+    pub(super) fn reserve(&mut self, rise: i64) -> Option<()> {
         let [a, b] = self.centres;
         let d = b.minus(a).ok()?;
         let mid = a.plus(Vec3::new(d.x / 2, d.y / 2, d.z / 2)).ok()?;

@@ -1457,6 +1457,10 @@ impl Crew<'_> {
 }
 
 impl Setting {
+    pub(crate) fn to_surface(&self) -> bool {
+        self.target.to.slot.is_none()
+    }
+
     pub(crate) fn paths(&self) -> impl Iterator<Item = Walk> + '_ {
         self.walks
             .iter()

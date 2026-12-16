@@ -244,8 +244,7 @@ pub struct Seated {
 
 /// The parts seated on `ground` ([`Seated`]): every node riding a slot its parent gives a point for, not carried and
 /// with no boxes of its own or only its kind's bounds box, as a live place gives it ([`bounds_box`], #6022), whose
-/// kind `loads` states, its
-/// box over a step above the ground under it.
+/// kind `loads` states. Keep low boxes too, as the load can hang below its carriers’ walking height.
 fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Seated, String> {
     use sim::ground::scene::{F_SOLIDS, Terrain, carried, slot_point, xform_to};
     let gh = tree.handle(ground).ok_or("no such ground")?;
@@ -292,8 +291,7 @@ fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Sea
             let mid = x.point(m).map_err(|e| format!("{e:?}"))?;
             let (y0, y1) = (mid.y - e.y, mid.y + e.y);
             let g = Terrain::ground(terrain.as_ref(), mid.x, mid.z, y0);
-            // As `Fixed::of` keeps a box: only one above a step.
-            if y1 <= g + sim::ground::BODY_LOW * 1000 {
+            if y1 <= g {
                 continue;
             }
             quads.push(q);

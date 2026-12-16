@@ -3771,6 +3771,41 @@ fn entry_of<'a>(n: &'a replica::tree::NodeRef<'_>) -> &'a str {
     import_eden::entry_name(n.kind().as_str(), n.fields())
 }
 
+/// #8567: the `grip` points of each thing a form's bound `effects` put or take, read from its kind's entry
+/// ([`entry_in`]), µm in its own frame, scaled as the thing is (`import_eden::F_SCALE`, parts per million): a hand
+/// holds what it puts or takes by them (`sim::slots::hand_places::Grips`).
+fn held_grips(
+    kinds: &Json,
+    tree: &Tree,
+    effects: &[skills::form_runner::Effect],
+) -> BTreeMap<Id, Vec<Vec3>> {
+    use skills::form_runner::{Effect as Fx, Of};
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Fx::Put {
+                what: Of::Node(t), ..
+            }
+            | Fx::Take { what: Of::Node(t) } => Some(*t),
+            _ => None,
+        })
+        .filter_map(|t| {
+            let n = tree.node(tree.handle(t)?)?;
+            let entry = entry_in(kinds, tree, &n)?;
+            let ppm = match n.fields().get(&import_eden::F_SCALE) {
+                Some(replica::encode::Value::Uint(u)) => i64::try_from(*u).unwrap_or(1_000_000),
+                _ => 1_000_000,
+            };
+            let scaled = |v: i64| i64::try_from(i128::from(v) * i128::from(ppm) / 1_000_000).ok();
+            let grips = sim::slots::hand_places::grips_of(&entry)
+                .into_iter()
+                .filter_map(|g| Some(Vec3::new(scaled(g.x)?, scaled(g.y)?, scaled(g.z)?)))
+                .collect();
+            Some((t, grips))
+        })
+        .collect()
+}
+
 /// A node's entry: the world's entry for its kind (or the entry it names), else the record of a creator's kind the
 /// world defines, read by the one loader (`replica::kinds::defined`, #3697), so a creator's forms run as content's do.
 pub(crate) fn entry_in<'a>(
@@ -5253,9 +5288,17 @@ impl Acts {
                             .and_then(|b| b.runner.controller.build(body))
                             .unwrap_or(sim::slots::STANDARD_BUILD);
                         match skills::form_runner::bind_effects_args(&entry, form, &all) {
-                            Ok(effects) => sim::slots::hand_places::check_hand_places(
-                                tree, *node, &entry, &effects, build,
-                            ),
+                            Ok(effects) => {
+                                let held = held_grips(&self.kinds, tree, &effects);
+                                sim::slots::hand_places::check_hand_places(
+                                    tree,
+                                    *node,
+                                    &entry,
+                                    &effects,
+                                    &|t| held.get(&t).cloned().unwrap_or_default(),
+                                    build,
+                                )
+                            }
                             Err(_) => Ok(()),
                         }
                     })
@@ -5307,6 +5350,10 @@ impl Acts {
                 self.forms.shared(*node);
             }
             let audiences = BTreeMap::<Id, BTreeSet<Id>>::new();
+            // #8567: the grips of what the form puts or takes, read here, where the kinds are.
+            let held = skills::form_runner::bind_effects_args(&entry, form, &all)
+                .map(|effects| held_grips(&self.kinds, tree, &effects))
+                .unwrap_or_default();
             let r = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
                 if !picked
                     && hatched.is_none()
@@ -5337,7 +5384,8 @@ impl Acts {
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
                 // #8375: a put or take walks to the stand point that reaches its place, the one the check above found.
                 let build = w.controller.build(body).unwrap_or(sim::slots::STANDARD_BUILD);
-                sim::slots::hand_places::aim_walk(w.tree, *node, &entry, &effects, build, &mut steps)?;
+                let grips = |t: Id| held.get(&t).cloned().unwrap_or_default();
+                sim::slots::hand_places::aim_walk(w.tree, *node, &entry, &effects, &grips, build, &mut steps)?;
                 if let Some(sets) = hatched {
                     effects.retain(|e| {
                         !matches!(e, skills::form_runner::Effect::Set { field, .. }

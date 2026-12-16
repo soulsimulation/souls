@@ -114,8 +114,8 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
   definition is a new revision; old revisions keep their bytes (`v2/crates/replica/src/kinds/defined.rs`). A seat is
   refused only above the body's standing reach (`place-out-of-reach`, `v2/crates/sim/src/slots/mod.rs`); a place
   reached by a line of holds (`holds_mm`, `v2/crates/sim/src/slots/holds.rs`) by its lowest hold's height; a place
-  a hand puts at or takes from, only within an arm of the shoulder at one of its kind's stand points
-  (`v2/crates/sim/src/slots/hand_places.rs`).
+  a hand puts at or takes from, only within an arm of the shoulder at one of its kind's stand points, at the place
+  or at a grip of the thing put or taken (`v2/crates/sim/src/slots/hand_places.rs`).
 
 ## Scaling
 
