@@ -160,7 +160,10 @@ impl Projection {
             .filter(|t| !affected.contains(t))
             .filter_map(|t| {
                 let n = copy.tree().handle(t).and_then(|h| copy.tree().node(h))?;
-                Some((t, plain(n.kind().as_str()).to_owned()))
+                // Its kind in words: `eden:chess_table@3` as `chess table`.
+                let kind = plain(n.kind().as_str());
+                let kind = kind.rsplit(':').next().unwrap_or(kind).replace('_', " ");
+                Some((t, kind))
             })
             .collect();
         let near = (!near.is_empty()).then_some((guard, near));
@@ -312,7 +315,9 @@ impl Projection {
                     op: None,
                     name: FREE_PLACE_BLOCKED,
                     detail: format!(
-                        "slot {} of the {kind} {} is free, and this edit would {done} its stand point ({}, {}) m on                          {}: no Soul could walk there to take that place; fix: place it elsewhere, clear of that                          stand point by a body's width",
+                        "slot {} of the {kind} {} is free, and this edit would {done} its stand point ({}, {}) m on \
+                         {}: no Soul could walk there to take that place; fix: place it elsewhere, clear of that \
+                         stand point by a body's width",
                         p.place.slot,
                         replica::world_model::show(*thing),
                         metres(at.x),
@@ -1148,12 +1153,7 @@ mod tests {
         let next = im.tree.to_state().next;
         let copy = Replica::restored(header.clone(), im.tree.frozen(), next);
         let kinds = im.rules.kinds.clone();
-        let mut town = Town::new(
-            im.tree,
-            ground,
-            Doors::new(header, im.rules, next),
-        )
-        .unwrap();
+        let mut town = Town::new(im.tree, ground, Doors::new(header, im.rules, next)).unwrap();
         let tree = &town.tree;
         let gh = tree.handle(ground).unwrap();
         let things: Vec<_> = tree
@@ -1170,9 +1170,8 @@ mod tests {
         const BESIDE: i64 = 1_200_000;
         let (thing, stand) = {
             let view = town.view();
-            let clear = |p: Vec3| {
-                view.stand_near(ground, p, 1, None).is_some() && !view.sealed(ground, p)
-            };
+            let clear =
+                |p: Vec3| view.stand_near(ground, p, 1, None).is_some() && !view.sealed(ground, p);
             things
                 .iter()
                 .find_map(|(t, _, o)| {
@@ -1248,7 +1247,10 @@ mod tests {
                 Minter::new(Scope([0x86; 16])),
             )
             .expect("prepared");
-            (near, places.check(&slots, &sim::controller::Controller::new()))
+            (
+                near,
+                places.check(&slots, &sim::controller::Controller::new()),
+            )
         };
         let (near, on) = judge(0);
         assert!(near, "the place's thing is near the crate");
@@ -1262,7 +1264,10 @@ mod tests {
             why.detail
         );
         let (near, beside) = judge(BESIDE);
-        assert!(near, "the place's thing is near the crate beside it, so it was judged");
+        assert!(
+            near,
+            "the place's thing is near the crate beside it, so it was judged"
+        );
         assert_eq!(beside, Ok(()), "a crate beside the stand point is accepted");
     }
 }
