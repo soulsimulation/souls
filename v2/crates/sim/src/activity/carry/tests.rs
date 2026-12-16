@@ -1615,6 +1615,77 @@ mod each_step {
         }
     }
 
+    #[test]
+    fn a_low_strip_does_not_change_the_height_of_a_lintel() {
+        use super::super::floor_band;
+        for levels in [[0, 2 * M], [2 * M, 0]] {
+            assert_eq!(
+                floor_band(2 * M, 2 * M + 100_000, levels.into_iter()),
+                Some([2 * M, 2 * M + 100_000])
+            );
+            assert_eq!(
+                floor_band(0, 100_000, levels.into_iter()),
+                Some([0, 100_000])
+            );
+        }
+        assert_eq!(
+            floor_band(2 * M, 2 * M + 100_000, [2 * M].into_iter()),
+            Some([0, 100_000])
+        );
+        assert_eq!(floor_band(0, 100_000, [2 * M].into_iter()), None);
+    }
+
+    #[test]
+    fn a_low_load_meets_an_obstacle_below_a_walking_step() {
+        use replica::rules::json::{self, Value as J};
+        let mut facts = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let J::Obj(top) = &mut facts else {
+            panic!("world")
+        };
+        let Some((_, J::Arr(things))) = top.iter_mut().find(|(k, _)| k == "things") else {
+            panic!("things")
+        };
+        for (id, height) in [("ring", 100), ("building", 97)] {
+            let thing = things
+                .iter_mut()
+                .find(|a| a.get("id").and_then(J::str) == Some(id))
+                .unwrap();
+            let J::Obj(fields) = thing else {
+                panic!("thing")
+            };
+            let Some((_, J::Arr(solids))) = fields.iter_mut().find(|(k, _)| k == "solids") else {
+                panic!("solids")
+            };
+            solids.push(json::parse(&format!("[0,0,25,100,0,0,{height},1,0]")).unwrap());
+        }
+        let im = import_eden::load(&facts.to_json()).unwrap();
+        let all = Fixed::of(&im.tree, im.nodes["ground"]).unwrap();
+        for height in [100_000, 97_000] {
+            let k = all
+                .heights
+                .iter()
+                .position(|h| *h == [0, height])
+                .unwrap_or_else(|| panic!("missing strip {height}"));
+            let q = all.quads[k];
+            let f = Fixed::with_heights(vec![q], vec![all.heights[k]]);
+            assert!(f.hit_but(&q, [60_000, 2_040_000], &[]).is_some());
+            assert!(f.hit_but(&q, [height, 2_040_000], &[]).is_none());
+            assert!(f.within(super::super::bounds(&q)).is_empty());
+            let load = frame();
+            let [b, fwd] = load.places();
+            let x = q.iter().map(|p| p[0]).sum::<i64>() / 4;
+            let z = q.iter().map(|p| p[1]).sum::<i64>() / 4;
+            let at = |dx| ([x + dx + fwd, z], [x + dx + b, z]);
+            let mut low = load;
+            low.carried += 60_000 - load.as_held().unwrap().1[0];
+            for d in [-4 * M, 4 * M] {
+                assert!(way(&f, &load, at(d), at(-d), &[]).is_ok());
+                let blocked = way(&f, &low, at(d), at(-d), &[]).unwrap_err();
+                assert_eq!(blocked.name, "carry-load-blocked");
+            }
+        }
+    }
+
     /// N2's test world, read as fixed geometry: boxes that start above a walking body's height (its lintels and its
     /// upper floor's walls on the building's lowest floor) are kept, with their heights, and B9's checks still do not
     /// see them.
