@@ -58,11 +58,10 @@ type Delta = (
 ///
 /// And the free places near the edit (#8544): the planned guard, and each thing near the boxes it newly stands that the
 /// edit does not itself register again, with its kind's plain name; [`Projection::check`] judges their stand points.
-pub struct Projection(
-    Vec<Delta>,
-    Vec<(Id, sim::slots::Footprint)>,
-    Option<(Arc<sim::edit::safety::Guard>, Vec<(Id, String)>)>,
-);
+pub struct Projection(Vec<Delta>, Vec<(Id, sim::slots::Footprint)>, Option<Near>);
+
+/// The planned guard, and each thing near the edit with its kind in words (#8544).
+type Near = (Arc<sim::edit::safety::Guard>, Vec<(Id, String)>);
 
 fn subtree(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
     let mut next: Vec<_> = tree.handle(id).into_iter().collect();
