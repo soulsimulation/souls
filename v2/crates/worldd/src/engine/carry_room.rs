@@ -136,7 +136,11 @@ impl Sweep {
     /// Bound the rotating material over the whole tick. A corner at radius R moving through angle t
     /// leaves the chord by at most R*(1-cos(t/2)). The absolute dot of the two unit quaternions gives
     /// that cosine on the short arc. Round out for the admitted norm band and integer projections.
-    fn new(load: &Load, (position, turn): Sample, [(p, a), (q, b)]: [Sample; 2]) -> Option<Self> {
+    pub(super) fn new(
+        load: &Load,
+        (position, turn): Sample,
+        [(p, a), (q, b)]: [Sample; 2],
+    ) -> Option<Self> {
         // A tilted part can be held by its foot. Its centre swings about
         // the crew origin along with every corner of the material.
         let offset = position.plus(turn.rotate(load.middle).ok()?).ok()?;
@@ -252,7 +256,7 @@ impl Sweep {
 
     /// Project the outsider's full upright cylinder, relative to the moving centre. Separating on
     /// one fixed axis throughout the tick is sufficient. An uncertain sweep is held.
-    fn clear(&self, outsider: Path) -> bool {
+    pub(super) fn clear(&self, outsider: Path) -> bool {
         if self.descent.as_ref().is_some_and(|s| !s.clear(outsider)) {
             return false;
         }
