@@ -1945,9 +1945,7 @@ export class HumanViews {
         const along = pressAlong(press,tSec);
         const offset = V().copy(_fwd).multiplyScalar(.6+SECOND[0]*along).addScaledVector(_right,(left?-1:1)*(-.18+SECOND[1]*along)).addScaledVector(UP,-.3+SECOND[2]*along);
         offset.clampLength(0,armLen(arm)*.98);
-        // #8300: where the world says the hand touches (a door's handle on its leaf), the hand goes; the stand-in
-        // above only where the world names no point.
-        const target = press.at ? V().set(press.at[0],press.at[1],press.at[2]) : shoulder.clone().add(offset);
+        const target = shoulder.clone().add(offset);
         const pole = arm.lower.getWorldPosition(V()).sub(shoulder.clone().add(from).multiplyScalar(.5));
         pole.lerp(V().copy(_right).multiplyScalar(left?-.6:.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2),k);
         armTo(arm,from.lerp(target,k),k,.98,h,pole);

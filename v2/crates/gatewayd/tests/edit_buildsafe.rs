@@ -62,7 +62,6 @@ const KINDS: &str = r#"
 {1: "eden:place", 2: "place"}
 {1: "g1c:box", 2: "thing"}
 {1: "g1c:seat", 2: "thing", 6: {1: ["body"]}}
-{1: "g1c:door", 2: "thing"}
 {1: "g1c:body", 2: "family", 6: {1: ["thing"]}}
 "#;
 
@@ -110,8 +109,6 @@ struct Built {
     a: Id,
     b: Id,
     c: Id,
-    /// #8354: a thing with a leaf hinged 0.6 m west and 0.6 m south of A, which swings over A as it opens.
-    door: Id,
 }
 
 fn standing(ground: Id, x: i64, z: i64) -> Pose {
@@ -155,7 +152,7 @@ fn build() -> Built {
     ])))
     .unwrap();
     let mut replica = Replica::start(&header).unwrap();
-    let [ground, area, seat, a, b, c, door] = [(); 7].map(|_| mint.mint().unwrap());
+    let [ground, area, seat, a, b, c] = [(); 6].map(|_| mint.mint().unwrap());
     let create = |node: Id, k: &str, pose: Pose, fields: Vec<(u64, Value)>| Change::Create {
         node,
         kind: kind(&kinds, k),
@@ -223,15 +220,6 @@ fn build() -> Built {
             ),
         ),
         (
-            ground,
-            create(
-                door,
-                "g1c:door",
-                standing(ground, -4 * M - 100_000, -4 * M - 600_000),
-                vec![],
-            ),
-        ),
-        (
             seat,
             create(
                 b,
@@ -286,7 +274,6 @@ fn build() -> Built {
         a,
         b,
         c,
-        door,
     }
 }
 
@@ -837,73 +824,4 @@ async fn g1d_a_wall_where_a_soul_walks_or_across_its_next_corner_is_refused() {
         }
     }
     assert_eq!(placed, 5, "the two refused walls are not in the log");
-}
-
-/// #8354: the door's entry: its `open` field turns its leaf about a hinge 0.5 m west of its middle, onto +z.
-fn door_entries() -> replica::rules::json::Value {
-    replica::rules::json::parse(
-        r#"{"g1c:door": {"kind": "g1c:door", "state": {"open": {"n": 6, "type": "bool", "default": false}},
-          "geometry": {"bounds_mm": [1000, 2100, 60], "parts": {"leaf": {"field": "open", "axis": "y",
-            "pivot_mm": [-500, 0, 0], "edge_mm": [490, 0, 0], "turn_mdeg": {"true": -90000, "false": 0}}}}}}"#,
-    )
-    .unwrap()
-}
-
-/// #8354: a creator's edit that opens a door whose leaf would swing through a Soul is refused `edit.in-the-swing`,
-/// naming the Soul, as BUILDSAFE refuses one that would bury it; with that Soul elsewhere, the same edit is clear.
-#[test]
-fn i8354_an_edit_that_swings_a_leaf_through_a_soul_is_refused_naming_it() {
-    let b = build();
-    let creator = Id::new(Scope([0xc0; 16]), 1).unwrap();
-    let world = edit::World {
-        creator,
-        kinds: b.kinds.clone(),
-    };
-    let open = |copy: &Replica| {
-        let e = Edit {
-            claim: None,
-            intent: Id::new(LINEAGE, 9_100).unwrap(),
-            actor: Actor::Creator(creator),
-            planned: copy.version(),
-            ops: vec![Op::Set {
-                node: Ref::Node(b.door),
-                field: 6,
-                to: Value::Uint(1),
-            }],
-        };
-        edit::check(e, copy, &world)
-            .and_then(|c| sim::edit::plan(c, copy, buildsafe::open_ground(copy)))
-            .expect("planned")
-    };
-    let copy = b.replica.frozen();
-    let souls = buildsafe::souls(&copy, &b.kinds);
-    let planned = open(&copy);
-    let r = buildsafe::bounds_clear(
-        &copy,
-        &planned,
-        &door_entries(),
-        &souls,
-        Minter::at(LINEAGE, 10_000),
-    )
-    .expect_err("refused");
-    println!("{}: {}", r.name, r.detail);
-    assert_eq!(r.name, "edit.in-the-swing");
-    assert!(
-        r.detail.contains(&format!("Soul {}", show(b.a))),
-        "it names A, in the swing: {}",
-        r.detail
-    );
-    // A elsewhere: clear of the swing, the edit is not refused for it.
-    let away: Vec<Who> = souls.iter().filter(|w| w.soul != b.a).cloned().collect();
-    assert!(
-        buildsafe::bounds_clear(
-            &copy,
-            &planned,
-            &door_entries(),
-            &away,
-            Minter::at(LINEAGE, 10_000)
-        )
-        .is_ok(),
-        "nobody in the swing"
-    );
 }

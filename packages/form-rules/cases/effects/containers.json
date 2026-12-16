@@ -914,7 +914,10 @@
         {
           "act": {
             "this": "x1",
-            "form": "open"
+            "form": "open",
+            "args": {
+              "side": "back"
+            }
           },
           "receipt": "rgarden_gate1",
           "expect": {
@@ -942,7 +945,10 @@
         {
           "act": {
             "this": "x1",
-            "form": "close"
+            "form": "close",
+            "args": {
+              "side": "back"
+            }
           },
           "receipt": "rgarden_gate2",
           "expect": {

@@ -98,28 +98,6 @@ pub trait Reach {
         None
     }
 
-    /// #8300: where on `target` its point `point` is, in its frame, µm, now and once its fields `sets` (by number) take
-    /// those values: None unless the point rides a moving part of it.
-    fn touch(
-        &self,
-        _target: Id,
-        _point: &Name,
-        _sets: &[(u64, replica::encode::Value)],
-    ) -> Option<(replica::pose::Vec3, replica::pose::Vec3)> {
-        None
-    }
-
-    /// #8300: each body standing where a moving part of `target` would sweep if its fields `sets` (by number) took
-    /// those values (a door's leaf as it opens), with the place nearest it, across x and z of the floor it stands on, that is clear of the sweep. Empty when nothing would sweep, or the world does not say.
-    fn in_swing(
-        &self,
-        _body: Id,
-        _target: Id,
-        _sets: &[(u64, replica::encode::Value)],
-    ) -> Vec<(Id, [i64; 2])> {
-        Vec::new()
-    }
-
     /// Whether `body` sees thing `thing` (#5063): nothing between them hides it. An aimed move at a thing it sees
     /// beyond the move's reach, within [`SIGHT`], is made from afar. The N lane answers it; none is seen otherwise.
     fn seen(&self, _body: Id, _thing: Id) -> bool {
@@ -435,14 +413,6 @@ impl Moves {
     pub fn land(&mut self, instance: Instance, at: replica::moves::Landing) {
         if let Some(l) = self.live.get_mut(&instance) {
             l.record.land = Some(at);
-        }
-    }
-
-    /// Writes on move `instance`'s record where on its thing its contact is, as it begins and as it ends
-    /// ([`MoveRecord::touch`], #8300).
-    pub fn touch(&mut self, instance: Instance, touch: replica::moves::Touch) {
-        if let Some(l) = self.live.get_mut(&instance) {
-            l.record.touch = Some(touch);
         }
     }
 
