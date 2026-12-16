@@ -2472,7 +2472,7 @@ impl Slots {
         c.stand(body, d, from, now)?;
         let released = c.release(body, d);
         let carried = match &released {
-            Ok(()) => c.carry(body, track),
+            Ok(()) => c.carry_out(body, track),
             Err(e) => Err(e.clone()),
         };
         if let Err(e) = carried {
@@ -4160,7 +4160,7 @@ impl Slots {
                 let mut from = placed;
                 from.pose.position = here.point;
                 let h = c.stand(body, driver, from, now)?;
-                c.carry(
+                c.carry_out(
                     body,
                     step_down_track(at.floor, here.point, edge(), placed.pose.position),
                 )?;
@@ -4215,7 +4215,7 @@ impl Slots {
                 } else {
                     climb_track(at.floor, to)
                 };
-                c.carry(body, track)?;
+                c.carry_out(body, track)?;
                 self.climbs.push(ClimbOut {
                     body,
                     thing: at.thing,

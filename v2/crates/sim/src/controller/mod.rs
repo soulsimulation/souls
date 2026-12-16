@@ -576,6 +576,9 @@ struct Slot {
     /// The points the glide passes through on its way to its end, in order (#7373: a line of holds climbed,
     /// [`Controller::glide_along`]); empty for a straight glide.
     glide_via: Vec<Vec3>,
+    /// Where the world's carry of it out of a place it held lands it ([`Controller::carry_out`], #8584): the node and
+    /// the point. It counts only while its track still lands there.
+    out_to: Option<(Id, Vec3)>,
 }
 
 /// Immutable admission basis. Resource claims, input and crossing state are checked again before a change.
@@ -587,16 +590,18 @@ pub struct BuildBasis {
     input: Input,
     track: Option<Track>,
     gliding: bool,
-    /// Where the world's own glide under way lands it on dry ground (a step off a seat), as
-    /// [`Controller::dry_landings`] names it: the node and the point. None for a body not gliding, or gliding to land
-    /// nowhere.
+    /// Where the world's own move under way lands it on dry ground, as [`Controller::dry_landings`] names it: the node
+    /// and the point. A glide that lands (a step off a seat), or its carry out of a place it held
+    /// ([`Controller::carry_out`]: a step down from a place it stood in, a climb out, #8584). None for a body the world
+    /// is not moving so, or gliding to land nowhere.
     lands_dry: Option<(Id, Vec3)>,
 }
 
 impl BuildBasis {
-    /// Where a glide under way lands this body on dry ground (#8572): the node and the point. Such a body stands on no
-    /// triangle while it glides (a step off a seat starts inside the clearance round its thing), and is placed on that
-    /// node's surface, as it is then, when it lands. So an edit places it at its landing, never at its point under way
+    /// Where the world's own move under way lands this body on dry ground (#8572, #8584): the node and the point. Such a
+    /// body stands on no triangle while it moves (a step off a seat, a step down from a place it stood in and a climb
+    /// out all start inside the clearance round their thing), and is placed on that node's surface, as it is then,
+    /// when it lands. So an edit places it at its landing, never at its point under way
     /// ([`crate::walk::town::RebindSurfaces::place`]).
     pub fn lands_dry(&self) -> Option<(Id, Vec3)> {
         self.lands_dry
@@ -928,6 +933,7 @@ impl Controller {
                 lands: None,
                 glide: None,
                 glide_via: Vec::new(),
+                out_to: None,
             },
         );
         Ok(())
@@ -1024,10 +1030,17 @@ impl Controller {
             input: s.input.clone(),
             track: s.track.clone(),
             gliding: s.glide.is_some(),
-            lands_dry: s
-                .glide
-                .and_then(|(g, _)| Some((g.land?, g.to)))
-                .filter(|_| s.stands_on() == Ground::Dry),
+            lands_dry: match (&s.glide, &s.track) {
+                (Some((g, _)), _) => g.land.map(|node| (node, g.to)),
+                (None, Some(t)) if t.link.is_none() => s.out_to.filter(|&o| {
+                    Some(o)
+                        == t.arrive
+                            .or_else(|| t.line.last().copied())
+                            .map(|p| (t.to, p))
+                }),
+                _ => None,
+            }
+            .filter(|_| s.stands_on() == Ground::Dry),
         })
     }
 
@@ -1103,15 +1116,17 @@ impl Controller {
             let Some(current) = self.build_basis(before.moved.id) else {
                 return refuse("edit.body-stale", "prepared body missing");
             };
-            // #8572: a body still gliding to the landing it was prepared at stands on no triangle: it is placed on the
-            // surface as it is then when it lands, and the commit checks that landing (`Town::check_landings`). One that
-            // has landed since is certified at its landing, where it was prepared.
+            // #8572, #8584: a body the world still moves (a glide, or its own carry along a track) to the landing it was
+            // prepared at stands on no triangle: it is placed on the surface as it is then when it lands, and the commit
+            // checks that landing (`Town::check_landings`). One that has landed since is certified at its landing,
+            // where it was prepared. A carry's line shortens as it goes, so its landing is what is compared.
+            let moving = current.gliding || current.track.is_some();
             let landing = before.lands_dry.is_some() && current.lands_dry == before.lands_dry;
+            let landed = before.lands_dry.is_some() && !moving;
             if current.build != before.build
                 || current.claims != before.claims
-                || current.track != before.track
-                || current.track.is_some()
-                || (current.gliding && !landing)
+                || (current.track != before.track && !landing && !landed)
+                || (moving && !landing)
                 || current.moved.pose.frame != before.moved.pose.frame
                 || current.moved.pose.support != before.moved.pose.support
                 || !self.bodies.contains_key(&before.moved.id)
@@ -1119,7 +1134,7 @@ impl Controller {
             {
                 return refuse("edit.body-stale", "prepared body changed");
             }
-            if current.gliding {
+            if moving {
                 continue;
             }
             match target.triangle.rebind(&current.moved) {
@@ -1389,10 +1404,31 @@ impl Controller {
         s.track = Some(track);
         s.track_started = false;
         s.track_activity = None;
+        s.out_to = None;
         if across {
             self.near.remove_body(body);
             self.crossing.insert(body);
         }
+        Ok(())
+    }
+
+    /// The world's own carry of `body` out of a place it held, onto its floor (#8584): a step down from a place it stood
+    /// in, a climb out. As [`Controller::carry`]; while it is carried to where `track` lands, an edit near it judges it
+    /// there ([`BuildBasis::lands_dry`]), as a glide off a seat is (#8572), not at its point under way, which starts
+    /// inside the clearance round the thing it leaves.
+    pub fn carry_out(&mut self, body: Id, track: Track) -> R<()> {
+        let lands = track
+            .link
+            .is_none()
+            .then(|| {
+                track
+                    .arrive
+                    .or_else(|| track.line.last().copied())
+                    .map(|p| (track.to, p))
+            })
+            .flatten();
+        self.carry(body, track)?;
+        self.slot(body)?.out_to = lands;
         Ok(())
     }
 
@@ -1422,6 +1458,7 @@ impl Controller {
             return refuse("crossing-under-way", replica::world_model::show(body));
         }
         s.track = None;
+        s.out_to = None;
         s.glide = None;
         s.glide_via = Vec::new();
         Ok(())
@@ -1537,6 +1574,7 @@ impl Controller {
         s.track = Some(track);
         s.track_started = false;
         s.track_activity = None;
+        s.out_to = None;
         Ok(())
     }
 
@@ -1675,6 +1713,7 @@ impl Controller {
         s.moved.piece = placed.piece;
         s.moved.tri = placed.tri;
         s.track = None;
+        s.out_to = None;
         s.track_activity = None;
         s.track_len = 0;
         s.landing = 0;
@@ -2612,6 +2651,7 @@ impl Slot {
                 Ok(true) => {
                     self.trip = None;
                     self.track = None;
+                    self.out_to = None;
                     self.track_activity = None;
                     self.ground = self.lands.take().unwrap_or(Ground::Dry);
                     self.input.velocity = Vec3::ZERO;
@@ -2628,6 +2668,7 @@ impl Slot {
                     if !self.track_started {
                         self.trip = None;
                         self.track = None;
+                        self.out_to = None;
                         self.track_activity = None;
                         self.lands = None;
                     }

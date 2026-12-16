@@ -803,9 +803,10 @@ impl RebindSurfaces {
             let Some((surface, offset)) = self.0.get(&key) else {
                 return Err(refusal("edit.body-stale", "prepared body changed"));
             };
-            // #8572: a body gliding to land on this node (a step off a seat) is placed where it lands, never at its point
-            // under way, which starts inside the clearance round the seat it leaves: there the edit was refused
-            // `off-surface` until it landed. It is placed there afresh when it lands.
+            // #8572, #8584: a body the world moves to land on this node (a step off a seat, a step down from a place it
+            // stood in, a climb out) is placed where it lands, never at its point under way, which starts inside the
+            // clearance round the thing it leaves: there the edit was refused `off-surface` until it landed. It is
+            // placed there afresh when it lands.
             let pose = match before.lands_dry() {
                 Some((node, to)) if node == key.1 => replica::pose::Pose {
                     position: to,
