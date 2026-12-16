@@ -162,6 +162,8 @@ test('#8123: a refusal is by a stated rule only when it names a way; today\'s `t
   assert.equal(refused('not-permitted', 'who may: whoever holds it', { act: 'take:a-1' }).result, 'refused');
   assert.equal(refused('not-permitted', 'who may: whoever holds it', { act: 'finish:a-1' }).why, 'hand-try-elsewhere');
   assert.equal(refused('not_holding_kind', 'a watering can in hand (eden:watering_can)', { act: 'walk:a-1' }).why, 'hand-try-elsewhere');
+  // empty hands needed, with the next step in words: a rule (#8122's second reading)
+  assert.equal(refused('hand_not_empty', 'your hands must be empty: Put down held items before embroidery work.; next: put down what you hold').result, 'refused');
   // the name of what is missing, alone, is no reason
   assert.equal(refused('thing.none-selected', 'bowl', { act: 'take:a-1' }).why, 'no-usable-reason');
   // a state the world brings in time (a ride's trip ends), with when: a rule; one it changes but never to the state wanted, not
