@@ -1514,6 +1514,12 @@ impl Geometry for Sight<'_> {
         let Some(me) = self.bodies.get(&body) else {
             return WalkPlan::Refused(name("body-unknown"), format!("{body:?} is not a body here"));
         };
+        // A thing in a body's hand (one its own act made into its hand, #8529) has its point in its holder's frame,
+        // which is no node of the tree, so it was on no floor: the walk goes to where its holder stands.
+        let (node, at) = match self.bodies.get(&node) {
+            Some(holder) => (holder.pose.frame.node, holder.pose.position),
+            None => (node, at),
+        };
         let shape = self.on_shape(body, step, node);
         // A thing argument with a footprint and no drawn shape (#4072): the walk ends within reach of its outline, or
         // on it.

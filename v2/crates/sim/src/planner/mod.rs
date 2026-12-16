@@ -65,6 +65,13 @@ pub const UNPREPARED: &str = "body-class-unprepared";
 /// A form walk's refusal when the planner finds no way to where it goes; its words say why and what would work.
 pub const NO_WAY: &str = "souls:no-way";
 
+/// A form walk's refusal when no place a body may stand lies within its reach of the point (#8529): the name the
+/// world's start gives such a walk (`worldd::no_reach`), for a thing placed or moved since.
+pub const NO_PLACE: &str = "no-place-to-stand";
+/// A form walk's refusal when there are places to stand within its reach of the point, but no walk from where the body
+/// stands reaches any of them (#8529: a pocket a god's edit closed round a table): the start's name for it.
+pub const NOT_REACHED: &str = "not-reached";
+
 /// A walk with no way ([`NO_WAY`]): `why`, then what would work.
 fn no_way(why: String) -> Refusal {
     Refusal {
@@ -468,6 +475,14 @@ impl Planner {
                     Ok(_) => {
                         FormResult::Walk(Err(no_way(format!("no route to {} in {on}", mm(to)))))
                     }
+                    // The walker's own search found no place it reaches, so the point itself was tried, and it is
+                    // on no walk map (#8529: a stand point at a table's front, within its clearance): that says
+                    // nothing of why. The places any walker may stand within reach are looked for, and the walk goes
+                    // to the one found when this walker reaches it; else it is refused by the start's own names, with
+                    // the route's reason.
+                    Err(r) if r.name == "destination-gone" => {
+                        FormResult::Walk(unreached(&view, &body, (node, at, reach), ring, door))
+                    }
                     Err(r) => FormResult::Walk(Err(no_way(format!(
                         "no route to {} in {on}: {} ({})",
                         mm(to),
@@ -479,6 +494,42 @@ impl Planner {
             FormQuery::Line { to } => FormResult::Line(self.town.line(&body, to)),
         }
     }
+}
+
+/// A form walk's second look, when its walker reaches no place it found (#8529): where any walker may stand within
+/// `reach` of `at` (µm, `node`'s frame), the legs there when `body` reaches it; else [`NOT_REACHED`] with the route's
+/// reason, or [`NO_PLACE`] when there is no such place.
+fn unreached(
+    view: &crate::walk::town::View<'_>,
+    body: &crate::mover::Body,
+    (node, at, reach): (Id, Vec3, i64),
+    ring: Option<(&[Vec3], bool)>,
+    door: Option<Id>,
+) -> Result<Vec<crate::walk::Leg>, Refusal> {
+    let (floor, to) = view
+        .walk_end(node, at, reach, ring, door, None, None)
+        .map_err(|why| Refusal {
+            name: NO_PLACE,
+            detail: why,
+        })?;
+    let r = match view.plan(body, floor, to) {
+        Ok(legs) if !legs.is_empty() => return Ok(legs),
+        Ok(_) => "no route".to_owned(),
+        Err(e) => format!("{}: {}", e.name, e.detail),
+    };
+    let (on, p) = view
+        .on_floor(node, at)
+        .map_or((node, at), |(f, p, _)| (f, p));
+    Err(Refusal {
+        name: NOT_REACHED,
+        detail: format!(
+            "no place to stand within {} mm of {} in {} is reached from where you stand ({r}); next: act on a \
+             thing you can walk to",
+            reach / 1000,
+            mm(p),
+            replica::world_model::show(on)
+        ),
+    })
 }
 
 fn refusal(name: &'static str) -> Refusal {

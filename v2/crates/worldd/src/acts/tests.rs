@@ -491,6 +491,100 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     assert!(planning.borrow().answers.is_empty());
 }
 
+/// #8529: a walk to a thing in a body's hand (a dumbbell the walker's own act made into its hand) goes to where its
+/// holder stands. The thing's point is in its holder's frame, which is no node of the tree: asked as it was, the walk
+/// was refused `souls:no-way` "[0, 0, 0] mm in <the Soul> is on no floor a body walks".
+#[test]
+fn a_walk_to_a_thing_in_a_hand_goes_to_its_holder() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let ground = imported.nodes["ground"];
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut town =
+        Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let id = Id::new(Scope([0xca; 16]), 1).unwrap();
+    let intent = Id::new(Scope([0xca; 16]), 2).unwrap();
+    let body = town.surfaces[&ground]
+        .place(
+            id,
+            Frame {
+                node: ground,
+                slot: None,
+            },
+            Vec3::new(0, 0, 40_000_000),
+            Quat::IDENTITY,
+        )
+        .unwrap();
+    let walk_key = FormKey {
+        body: id,
+        intent,
+        stage: 0,
+        step: 0,
+        kind: FormKind::Walk,
+    };
+    let map = Arc::new(town.versions.clone());
+    let mut planner = sim::planner::Planner::new(town.copy().expect("the planner's town"));
+    let split = town.split(1);
+    let kinds = Json::Obj(Vec::new());
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let sight = Sight {
+        bodies: Arc::new(BTreeMap::from([(id, body)])),
+        carrying: Arc::new(BTreeSet::new()),
+        tree: split.shared.tree,
+        split: Some(RefCell::new(split)),
+        builds: Arc::new(BTreeMap::from([(id, Build::STANDARD)])),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::from([(id, (intent, 0, 0))]),
+        walks: BTreeMap::new(),
+        approaches: Default::default(),
+        swing_sets: Default::default(),
+        sit_walks: BTreeMap::new(),
+        goals: BTreeSet::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
+        map: Arc::clone(&map),
+    };
+    sim::commit::mark_clock_thread();
+    // The held thing's point: its own place in the hand, in the holder's frame.
+    let reach = skills::form_runner::REACH;
+    assert_eq!(
+        sight.plan_walk(id, 0, id, Vec3::ZERO, reach),
+        WalkPlan::Pending
+    );
+    let asked = planning.borrow().queued[&walk_key].clone();
+    let FormQuery::Walk { node, at, .. } = asked.query else {
+        panic!("a walk asked");
+    };
+    assert_eq!(
+        (node, at),
+        (ground, body.pose.position),
+        "asked where the holder stands"
+    );
+    let answered = planner.answer(&sim::host::Wants {
+        form_map: Some(Arc::clone(&map)),
+        forms: vec![asked],
+        ..Default::default()
+    });
+    sim::commit::mark_clock_thread();
+    planning.borrow_mut().receive(answered.forms);
+    let plan = sight.plan_walk(id, 0, id, Vec3::ZERO, reach);
+    assert!(
+        !matches!(
+            plan,
+            WalkPlan::NoWay(_) | WalkPlan::Refused(..) | WalkPlan::Pending
+        ),
+        "the walk is planned: {plan:?}"
+    );
+}
+
 #[test]
 fn form_answers_reject_old_generation_map_and_cancelled_order() {
     let generated = testworld::generate(1, 0).unwrap();

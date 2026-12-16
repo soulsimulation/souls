@@ -59,6 +59,7 @@ export const RULES = {
   slot_taken: 'the place the act needs is taken',
   'round-blocked': 'going round a held point, something is in the way: the nearest thing, with its id and distance, or the edge of the ground, with where the Soul stopped (#7569)',
   'no-place-to-stand': 'the world found at its start that no body can stand where the act walks to (a boat moored out on open water), so it is refused before any walk',
+  'not-reached': 'there are places to stand within the act\'s reach of its point, but no walk from where the Soul stands reaches any of them (a pocket closed off by things placed round a table), with the route\'s reason (#8529)',
   'arg-missing': 'the act needs an argument its offer\'s usage names (`thing=<id>`), and the sweep had none to give',
   'held-by-another': 'the thing is in another Soul\'s hand, with who and what to ask (`next: ask <them> to give it`)',
 };
