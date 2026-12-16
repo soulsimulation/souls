@@ -522,6 +522,7 @@ impl Engine {
                 carry,
                 [*first, *second],
                 Some(&[from, to]),
+                (&self.loads, &self.grips),
             ) {
                 return Err(refusal(
                     "carry-turn-way-occupied",

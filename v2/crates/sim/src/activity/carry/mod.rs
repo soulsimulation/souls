@@ -1012,6 +1012,28 @@ impl Load {
         Ok(())
     }
 
+    /// A pair of authored holds on opposite sides, measured in the level load frame.
+    fn lateral_pair(&self, names: &[grips::Grip]) -> R<Option<[Xz; 2]>> {
+        let [a, b] = names else { return Ok(None) };
+        if a.hand_offsets.is_none() || b.hand_offsets.is_none() {
+            return Ok(None);
+        }
+        let plan = |g: &grips::Grip| -> R<Xz> {
+            let p = self
+                .turn
+                .rotate(g.at.minus(self.middle).map_err(pose_refusal)?)
+                .map_err(pose_refusal)?;
+            Ok([p.x, p.z])
+        };
+        let (a, b) = (plan(a)?, plan(b)?);
+        Ok((a[1].signum() * b[1].signum() < 0).then_some([a, b]))
+    }
+
+    /// Whether two explicit grip pairs approach the load from opposite sides.
+    pub fn has_side_pair(&self, names: &[grips::Grip]) -> R<bool> {
+        self.lateral_pair(names).map(|v| v.is_some())
+    }
+
     /// The way for its front from `front` to `to`, its back at `back` (the open ground's plan, µm), past `fixed`:
     /// none when the straight way is clear, else one that turns it (0.135 R2, [`turn::turn_way`]: where its carriers
     /// stand at each pose), or `carry-load-blocked` or `carry-unproven`. A sweep and a search, so worldd runs it off
