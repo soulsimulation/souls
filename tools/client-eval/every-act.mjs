@@ -61,9 +61,9 @@ export const RULES = {
   'no-place-to-stand': 'the world found at its start that no body can stand where the act walks to (a boat moored out on open water), so it is refused before any walk',
   'arg-missing': 'the act needs an argument its offer\'s usage names (`thing=<id>`), and the sweep had none to give',
   'held-by-another': 'the thing is in another Soul\'s hand, with who and what to ask (`next: ask <them> to give it`)',
-  not_enough: 'an amount the act takes is not there (a drill press out of cutter uses), with what it has, what the act takes, and the act that refills it or that none does (#8531)',
-  no_room: 'an amount the act puts in has no room (a creel already holding its fish), with the room, the amount, and the act that empties it or that none does (#8531)',
-  'thing-missing': 'the thing is gone from the world since it was seen (a loaf cut up), with the way on: find another (#8531)',
+  not_enough: 'an amount the act takes is not there (a drill press out of cutter uses), with what it has, what the act takes, and the act that refills it when one is found (#8531)',
+  no_room: 'an amount the act puts in has no room (a creel already holding its fish), with the room, the amount, and the act that empties it when one is found (#8531)',
+  'thing-missing': 'the thing is not in the world (gone since it was seen, a loaf cut up, or never was), with the way on: find one like it (#8531)',
 };
 
 /** Codes whose stated reason is itself what to do (go round the thing named, board elsewhere): no `try` is needed. */
@@ -89,8 +89,6 @@ export function wayOut(code, said, { fix = null, tried = null } = {}) {
     (typeof stops?.field === 'string' && stops?.wanted && typeof stops.wanted === 'object') || /"stops":\{[^{}]*"field":"[^"]+"[^{}]*"wanted":\{/.test(words) ||
     /will be refused: its .+ must be /.test(words))) return null;
   if (code === 'not_held' || code === 'not_holding_kind' || code === 'thing.none-selected' || (code === 'not-permitted' && /whoever holds it/.test(words))) return IN_HAND.test(form ?? '') ? null : 'hand-try-elsewhere';
-  // an amount no act here refills or empties is the world's rule as it is said (#8531): a spent drill press stays spent
-  if ((code === 'not_enough' || code === 'no_room') && /, and no act here (refills|empties) it/.test(words)) return null;
   if (code === 'out-of-reach') return /stand at/.test(words) ? null : 'reach-no-way';
   // a state the act needs: a form that sets it (`fix`, or a `try` other than a take, which sets no state), or the word
   // that what the act does already holds, so no act is needed (`already`, #8183)

@@ -433,12 +433,11 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     }
 }
 
-/// A `thing-missing` refusal's words (#8531): the thing the act named is no longer in the world (eaten, cut up, taken
-/// apart or removed since it was seen), by its short id, which the client names, and the way on.
+/// A `thing-missing` refusal's words (#8531): the thing the act named is not in the world (eaten, cut up or removed
+/// since it was seen, or an id that never was), by its short id, which the client names, and the way on.
 fn gone_words(node: Id) -> String {
     format!(
-        "{} is gone: it is no longer in the world (used up, cut up or removed since it was seen); next: find another \
-         like it, then ask again",
+        "{} is not in the world (gone since it was seen, or never was); next: find one like it, then ask again",
         replica::world_model::show(node)
     )
 }

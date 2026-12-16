@@ -787,7 +787,8 @@ impl Asked<'_> {
     /// it), as the step to take next. A form of this thing first: one that moves an amount into or out of `node`
     /// (itself, or the thing an argument names, as this act gives that argument or the form selects one of its kind),
     /// or sets its own field by a step that way. Else a form of `node` itself, said with the thing it is done on. Never
-    /// the form asked, and only forms an actor starts. `None`: no act here does.
+    /// the form asked, and only forms an actor starts. `None`: none of these does (a third thing, a fire or a tap,
+    /// is not searched, so nothing is claimed of it).
     fn moves_field(&self, node: &Value, field: &str, up: bool) -> Option<String> {
         let this = self.act.get("this")?;
         let asked = self.act.get("form").and_then(Value::str);
@@ -827,10 +828,33 @@ impl Asked<'_> {
                         };
                         f_at == Some(field) && end(at, me, f).as_ref() == Some(node)
                     }
-                    Some("set") => {
-                        me == node
-                            && e.get("field").and_then(Value::str) == Some(field)
-                            && matches!(e.get("by"), Some(Value::Int(b)) if (*b > 0) == up && *b != 0)
+                    // A set of the field (by name, or by an argument naming one), on this thing or the thing an
+                    // argument names: a step that way (`by`), or a value (`to`): a whole number above 0 refills, 0
+                    // empties, and one an argument gives may do either.
+                    Some("set") if e.get("rate").is_none() => {
+                        let on = ["of", "node", "on"].iter().find_map(|k| e.get(k));
+                        let target = match on {
+                            Some(at) => end(Some(at), me, f),
+                            None => Some(me.clone()),
+                        };
+                        let named = match e.get("field") {
+                            Some(Value::Str(s)) => s == field,
+                            Some(v) => v.get("arg").is_some(),
+                            None => false,
+                        };
+                        let way = match (e.get("by"), e.get("to")) {
+                            (Some(Value::Int(b)), _) => *b != 0 && (*b > 0) == up,
+                            (_, Some(Value::Int(t))) => {
+                                if up {
+                                    *t > 0
+                                } else {
+                                    *t == 0
+                                }
+                            }
+                            (_, Some(to)) => to.get("arg").is_some(),
+                            _ => false,
+                        };
+                        named && way && target.as_ref() == Some(node)
                     }
                     _ => false,
                 })
@@ -1082,7 +1106,7 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
         }
         "hand_not_empty" => "your hands must be empty".to_owned(),
         // An amount the act moves (#8531): what the thing has, or has room for, what the act asks, and the act that
-        // refills or empties it when one here does (said as the next step, below), else that none does.
+        // refills or empties it when one here does (said as the next step, below).
         "not_enough" | "no_room" if get("node").is_some() => {
             let node = get("node").unwrap_or(&Value::Null);
             let whose = if asked.is_this(node) {
@@ -1094,7 +1118,8 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             let up = reason == "not_enough";
             way = asked.moves_field(node, &field, up);
             let field = field.replace('_', " ");
-            let mut out = if up {
+            // With none found, nothing more is said: a refill another thing offers (a fire, a tap) is not searched.
+            if up {
                 format!(
                     "{whose} {field} is {}; the act takes {}",
                     text("has"),
@@ -1106,15 +1131,7 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
                     text("room"),
                     text("amount")
                 )
-            };
-            if way.is_none() {
-                out.push_str(if up {
-                    ", and no act here refills it"
-                } else {
-                    ", and no act here empties it"
-                });
             }
-            out
         }
         _ => {
             let what = reason.replace('_', " ");
@@ -1404,6 +1421,70 @@ mod tests {
               "detail": {"field": "page", "found": null, "wanted": {"not": null}, "already": true}}"#);
         let w = say(Some(&need), "field_differs", &verdict, &p("{}"), &p("{}"));
         assert_eq!(w, "its page is already empty; nothing needs doing");
+    }
+
+    /// #8531: a set is a way out too: one to a value (`to`), and one on the thing an argument names; with none found,
+    /// no claim that none is offered (a third thing, a fire or a tap, is not searched).
+    #[test]
+    fn i8531_a_set_to_a_value_or_on_an_argument_is_the_way() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let none = Value::Null;
+        let say_with = |entry: &Value, kinds: &Value, input: &Value, verdict: &Value| {
+            let asked = Asked {
+                entry,
+                act: input.get("act").unwrap_or(&none),
+                state: input.get("state").unwrap_or(&none),
+                kinds: [kinds, kinds],
+                holder: None,
+            };
+            let reason = verdict
+                .get("reason")
+                .and_then(Value::str)
+                .unwrap()
+                .to_owned();
+            words(None, &reason, verdict, &asked)
+        };
+        // A kettle whose own `fill` sets its water to 4, an absolute value: the refill; `pour_out` sets it to 0.
+        let kettle = p(r#"{"forms": {
+            "pour": {"starts": "act", "effects": [{"change": "transfer", "field": "water", "from": "this", "into": "this", "into_field": "spare", "amount": 1}]},
+            "fill": {"starts": "act", "effects": [{"change": "set", "field": "water", "to": 4}]},
+            "pour_out": {"starts": "act", "effects": [{"change": "set", "field": "water", "to": 0}]}}}"#);
+        let input = p(
+            r#"{"act": {"this": "k1", "form": "pour"}, "state": {"nodes": {"k1": {"kind": "t:kettle"}}}}"#,
+        );
+        let short = p(
+            r#"{"reason": "not_enough", "detail": {"node": "k1", "field": "water", "has": 0, "amount": 1}}"#,
+        );
+        assert_eq!(
+            say_with(&kettle, &none, &input, &short),
+            "its water is 0; the act takes 1; next: fill"
+        );
+        let full = p(
+            r#"{"reason": "no_room", "detail": {"node": "k1", "field": "water", "room": 0, "amount": 1}}"#,
+        );
+        assert_eq!(
+            say_with(&kettle, &none, &input, &full),
+            "its water has room for 0; the act puts in 1; next: pour_out"
+        );
+        // A tap whose `fill` sets the water of the vessel its argument names; the act given that vessel.
+        let tap = p(r#"{"forms": {
+            "rinse": {"starts": "act", "takes": {"vessel": {"type": "thing"}}, "effects": [{"change": "transfer", "field": "water", "from": {"arg": "vessel"}, "into": "this", "amount": 1}]},
+            "fill": {"starts": "act", "takes": {"vessel": {"type": "thing"}}, "effects": [{"change": "set", "of": {"arg": "vessel"}, "field": "water", "by": 2}]}}}"#);
+        let input = p(
+            r#"{"act": {"this": "t1", "form": "rinse", "args": {"vessel": "v1"}},
+            "state": {"nodes": {"t1": {"kind": "t:tap"}, "v1": {"kind": "t:jug"}}}}"#,
+        );
+        let short = p(
+            r#"{"reason": "not_enough", "detail": {"node": "v1", "field": "water", "has": 0, "amount": 1}}"#,
+        );
+        assert_eq!(
+            say_with(&tap, &none, &input, &short),
+            "v1's water is 0; the act takes 1; next: fill"
+        );
+        // Nothing of these two things refills it: what is wrong, and no claim that nothing anywhere does.
+        let dry = p(r#"{"forms": {"rinse": {"starts": "act", "effects": []}}}"#);
+        let w = say_with(&dry, &none, &input, &short);
+        assert_eq!(w, "v1's water is 0; the act takes 1");
     }
 
     /// #8188: R2's own verdict on real kinds, said as the agent reads it (`says` of each case, its `about` the rule).
