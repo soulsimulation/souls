@@ -3936,7 +3936,7 @@ fn i8297_a_leave_takes_nothing_back_that_is_in_use_or_once_its_write_was_refused
 }
 
 #[test]
-/// #8585: `has` keeps only things whose entry declares a state field of that name, as `@souls/form-rules`'
+/// #8585: `has` keeps only things whose entry declares a state field of that name, as the TypeScript rules' (form-rules)
 /// `selectThing` and `replica::rules` read it (a pitcher's pour into the nearest thing that holds water, past a nearer
 /// one that holds none: the pitcher's case file plays the same scene through both rules).
 fn a_thing_selector_with_has_takes_only_things_with_the_field() {

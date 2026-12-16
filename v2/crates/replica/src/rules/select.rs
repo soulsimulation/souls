@@ -428,7 +428,8 @@ mod tests {
     use super::super::json::{Value, parse};
     use super::select_thing;
 
-    /// #8585: the scene of `@souls/form-rules`' `select.test.ts` ("a thing selector with has"), with the same picks.
+    /// #8585: the scene of the TypeScript rules' (form-rules) `select.test.ts` ("a thing selector with has"), with
+    /// the same picks.
     #[test]
     fn has_takes_only_a_thing_with_the_field() {
         let kinds = parse(
