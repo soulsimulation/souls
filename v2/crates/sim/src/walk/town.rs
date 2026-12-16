@@ -4726,6 +4726,25 @@ impl<'a> View<'a> {
         (!passage && self.map.may_reach(start.piece, to.piece)).then_some(p)
     }
 
+    /// [`View::stand_reached`] for a body that acts at thing `door`'s own doorway (#8563): a place in that doorway, or
+    /// at any doorway's mouth, counts, as [`View::walk_end`]'s mouth search lets a walk end there
+    /// ([`in_mouth_indexed`]). One lookup, no route search.
+    pub fn stand_reached_at_door(
+        &self,
+        node: Id,
+        at: Vec3,
+        from: (Id, Vec3),
+        door: Option<Id>,
+    ) -> Option<Vec3> {
+        let to = self.map.spot(node, at)?;
+        let start = self.map.spot_near(from.0, from.1, AT_EDGE)?;
+        let p = Vec3::new(to.at[0] * 1000, to.at[1] * 1000, to.at[2] * 1000);
+        let (b, s, g) = (self.buildings, self.passages, self.ground);
+        let clear =
+            !in_passage_indexed(b, s, g, node, p, door) || in_mouth_indexed(b, s, g, node, p, door);
+        (clear && self.map.may_reach(start.piece, to.piece)).then_some(p)
+    }
+
     /// Where `body` would stand at point `p` of the open ground (µm, the ground's frame; its height is not read): of
     /// the ground a body may stand on at that point on the plan, the open ground's own (at its terrain's height) and
     /// each floor's (a deck's top, a frame's standing place, a room), the one whose height is nearest the body's own

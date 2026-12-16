@@ -40,6 +40,12 @@ export function moveRec(m: Map<number, unknown>, run?: unknown): MoveRec {
     rec.land = { at, on: key(l.get(2) as IdValue), position };
   }
   if (m.has(11)) rec.holds = holdLine(m.get(11), start);
+  if (m.has(12)) {
+    const t = m.get(12), xyz = (v: unknown) => Array.isArray(v) && v.length === 3 && v.map(num).every(Number.isFinite) ? v.map(num) as [number, number, number] : null;
+    const at = t instanceof Map ? xyz(t.get(2)) : null, to = t instanceof Map ? xyz(t.get(3)) : null;
+    if (!(t instanceof Map) || !at || !to) throw new Error('not a touch');
+    rec.touch = { on: key(t.get(1) as IdValue), at, to };
+  }
   return rec;
 }
 

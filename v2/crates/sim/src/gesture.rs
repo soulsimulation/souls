@@ -169,6 +169,7 @@ fn move_record(v: &Value) -> R<MoveRecord> {
         ended,
         land: None,
         holds: None,
+        touch: None,
     })
 }
 

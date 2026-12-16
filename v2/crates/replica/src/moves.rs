@@ -678,6 +678,29 @@ pub struct Landing {
     pub position: crate::pose::Vec3,
 }
 
+/// Where on its thing a move's contact point is (#8300): in the frame of `on`, the thing the move acts on, µm, as
+/// the move's contact begins (`at`) and as the move ends (`to`). The two differ when a moving part of the thing carries
+/// the point as the move turns it (a door's handle on its leaf as it opens): the hand rides from one to the other about
+/// the part's pivot. What the world publishes so a page puts the hand where the world says it touches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Touch {
+    pub on: Id,
+    pub at: crate::pose::Vec3,
+    pub to: crate::pose::Vec3,
+}
+
+impl Touch {
+    /// `{1: on, 2: [x, y, z] at contact, 3: [x, y, z] at the end}`.
+    pub fn to_value(self) -> Value {
+        let p = |v: crate::pose::Vec3| Value::Array(vec![int(v.x), int(v.y), int(v.z)]);
+        Value::Map(BTreeMap::from([
+            (1, self.on.to_value()),
+            (2, p(self.at)),
+            (3, p(self.to)),
+        ]))
+    }
+}
+
 /// A line of holds a body climbs (#7373): the points of the holds, foot to top, then of the line's grips (#7525: points
 /// only hands hold, never a leg), in one node's frame, and when each of the body's limbs takes or lets go of one. What
 /// the world publishes so a page puts each hand and foot where the world says it touches. `on` the node whose frame
@@ -742,6 +765,7 @@ pub struct MoveRecord {
     pub ended: Option<Ended>,
     pub land: Option<Landing>,
     pub holds: Option<HoldLine>,
+    pub touch: Option<Touch>,
 }
 
 impl MoveRecord {
@@ -769,6 +793,7 @@ impl MoveRecord {
             ended: None,
             land: None,
             holds: None,
+            touch: None,
         }
     }
 
@@ -778,8 +803,9 @@ impl MoveRecord {
     }
 
     /// `{1: body, 2: move, 3: revision, 4: [limb, ...], 5: target, 6: contact point, 7: start, 8: [phase end, ...],
-    /// 9: {1: at, 2: how}, 10: {1: at, 2: on, 3: [x, y, z]}, 11: line of holds}`, 9 only once it has ended, 10 only once
-    /// it has a landing, 11 only for a climb along a line of holds ([`HoldLine::to_value`]).
+    /// 9: {1: at, 2: how}, 10: {1: at, 2: on, 3: [x, y, z]}, 11: line of holds, 12: touch}`, 9 only once it has ended, 10
+    /// only once it has a landing, 11 only for a climb along a line of holds ([`HoldLine::to_value`]), 12 only for a
+    /// contact on a moving part of its thing ([`Touch::to_value`], #8300).
     pub fn to_value(&self) -> Value {
         let mut m = BTreeMap::from([
             (1, self.body.to_value()),
@@ -816,6 +842,9 @@ impl MoveRecord {
         }
         if let Some(h) = &self.holds {
             m.insert(11, h.to_value());
+        }
+        if let Some(t) = &self.touch {
+            m.insert(12, t.to_value());
         }
         Value::Map(m)
     }

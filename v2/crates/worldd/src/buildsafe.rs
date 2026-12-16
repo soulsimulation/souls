@@ -583,6 +583,9 @@ pub fn with_buildings(
 ///
 /// A path or area thing on the open ground (one carrying a line or an outline, fields 16 and 11) is judged by that
 /// shape in the world's frame instead (#6732): its node stands at the frame's origin, wherever its shape runs.
+///
+/// A set of a thing's part field that would turn the part through a Soul is refused `edit.in-the-swing` first
+/// (#8354, [`crate::swing::edit_clear`]).
 pub fn bounds_clear(
     copy: &Replica,
     planned: &sim::edit::Planned,
@@ -605,6 +608,8 @@ pub fn bounds_clear(
         };
         Some([mm(0)?, mm(1)?, mm(2)?])
     };
+    // #8354: nor is a part a set turns swung through one.
+    crate::swing::edit_clear(copy, planned, entries, souls)?;
     let empty = |v: Option<&Value>| matches!(v, Some(Value::Array(rows)) if rows.is_empty());
     let ops = &planned.checked.edit.ops;
     // Whether `node`'s field 12 is explicitly empty as the batch found or placed it: on the place's own fields for a

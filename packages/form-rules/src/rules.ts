@@ -125,7 +125,10 @@ export type Entry = {
   state?: Record<string, { n: number; default: unknown; audience: Audience; type?: string; unit?: string; min?: number; max?: number }>;
   /** `most_per` with `per: "parent"`: how many things of this kind under one parent one end may be linked to. */
   links?: Record<string, { n: number; from?: string; most: number; most_per?: number; per?: string; audience: Audience }>;
-  points?: Record<string, { at_mm: number[] }>;
+  /** #8300: `part`, the moving part (`geometry.parts`) the point rides on. */
+  points?: Record<string, { at_mm: number[]; part?: string }>;
+  /** #8300: each moving part turns about the vertical through `pivot_mm` by the millidegrees its field's value names. */
+  geometry?: { parts?: Record<string, { field: string; axis?: string; pivot_mm: number[]; edge_mm?: number[]; turn_mdeg: Record<string, number> }> };
   slots?: Record<string, { admits: string; most: number; at_mm?: number[]; stand?: string; posture?: string }>;
   forms?: Record<string, Form>;
   /** A closed kind: the fields it names take the container's audience and declare none of their own (SA-F8, #2849). */
@@ -182,6 +185,25 @@ export type Verdict =
   | { verdict: 'unknown'; need: number; node: string; field?: string; link?: string; read: Read[] };
 
 type Outcome = { ok: true } | { ok: false; no: Verdict } | { ok: 'unknown'; unknown: Verdict };
+
+/** #8300: a field value's words, as a part's `turn_mdeg` names them: a bool or a whole number as written, an enum's value
+ *  without its namespace. */
+const words = (v: unknown): string | undefined => typeof v === 'boolean' || (typeof v === 'number' && Number.isSafeInteger(v)) ? String(v) : typeof v === 'string' ? v.slice(v.lastIndexOf(':') + 1) : undefined;
+
+/** #8300: where point `p` of `entry` is, mm in the thing's frame: on a moving part, where the part's turn for the
+ *  thing's field (`fields`, else its default) has carried it about the part's pivot (the vertical; a turn's sign as
+ *  three.js turns `rotation.y`), rounded to the mm half away from zero as `replica::kinds::parts::posed` rounds it. */
+function posedPoint(entry: Entry, p: { at_mm: number[]; part?: string }, fields: Record<string, unknown> | undefined): number[] {
+  const part = p.part !== undefined ? entry.geometry?.parts?.[p.part] : undefined;
+  if (!part || !Array.isArray(p.at_mm) || p.at_mm.length !== 3) return p.at_mm;
+  const now = fields && has(fields, part.field) ? fields[part.field] : entry.state?.[part.field]?.default;
+  const w = words(now), mdeg = w !== undefined && has(part.turn_mdeg, w) ? part.turn_mdeg[w] : 0;
+  if (!mdeg) return p.at_mm;
+  const t = mdeg / 1000 * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), [px, , pz] = part.pivot_mm;
+  const dx = p.at_mm[0] - px, dz = p.at_mm[2] - pz;
+  const round = (v: number) => Math.sign(v) * Math.round(Math.abs(v));
+  return [round(px + dx * c + dz * s), p.at_mm[1], round(pz - dx * s + dz * c)];
+}
 
 const has = (o: unknown, k: string): boolean => o !== null && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
 const sorted = (o: object | undefined): string[] => (o ? Object.keys(o).sort() : []);
@@ -724,7 +746,10 @@ export function decide(input: Input): Verdict {
         owner = otherKind;
         origin = Array.isArray(other.at_mm) && other.at_mm.length === 3 && other.at_mm.every(whole) ? other.at_mm : null;
       }
-      const place = has(owner.points, name) ? owner.points![name].at_mm : has(owner.slots, name) ? owner.slots![name].at_mm : undefined;
+      // #8300: a point on a moving part is where the part has carried it, by the owner's fields as the input gives them
+      // (a door's leaf, open): the posing the world measures by (`replica::kinds::parts::posed`).
+      const ownerFields = (ownerId !== null ? nodes[ownerId] : has(nodes, act.this) ? nodes[act.this] : undefined)?.fields;
+      const place = has(owner.points, name) ? posedPoint(owner, owner.points![name], ownerFields) : has(owner.slots, name) ? owner.slots![name].at_mm : undefined;
       if (!Array.isArray(place) || place.length !== 3 || !place.every(whole)) return { ok: false, no: bad(i, 'no_such_point', { point: name }) };
       if (ownerId !== null && !origin) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: ownerId, field: 'at_mm', read } };
       const same = (s: { at?: Ref; toward?: Ref }) => (ownerId === null ? resolve(s.at, args) === name : (s.toward as { arg?: string } | undefined)?.arg === (n.of as { arg: string }).arg);

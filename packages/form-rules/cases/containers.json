@@ -1471,10 +1471,7 @@
       "name": "garden_gate_open_when_not",
       "act": {
         "this": "x1",
-        "form": "open",
-        "args": {
-          "side": "back"
-        }
+        "form": "open"
       },
       "state": {
         "actor": "b1",
@@ -1504,10 +1501,7 @@
       "name": "garden_gate_open_twice_is_refused",
       "act": {
         "this": "x1",
-        "form": "open",
-        "args": {
-          "side": "back"
-        }
+        "form": "open"
       },
       "state": {
         "actor": "b1",
@@ -1539,10 +1533,7 @@
       "name": "garden_gate_close_when_open",
       "act": {
         "this": "x1",
-        "form": "close",
-        "args": {
-          "side": "back"
-        }
+        "form": "close"
       },
       "state": {
         "actor": "b1",
@@ -1572,10 +1563,7 @@
       "name": "garden_gate_close_twice_is_refused",
       "act": {
         "this": "x1",
-        "form": "close",
-        "args": {
-          "side": "back"
-        }
+        "form": "close"
       },
       "state": {
         "actor": "b1",

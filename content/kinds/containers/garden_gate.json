@@ -13,31 +13,14 @@
     }
   },
   "points": {
-    "front": {
-      "role": "stand",
-      "at_mm": [
-        0,
-        0,
-        700
-      ],
-      "yaw_mdeg": 180000
-    },
-    "back": {
-      "role": "stand",
-      "at_mm": [
-        0,
-        0,
-        -700
-      ],
-      "yaw_mdeg": 0
-    },
     "latch": {
       "role": "grip",
       "at_mm": [
         480,
         600,
         40
-      ]
+      ],
+      "part": "door"
     }
   },
   "geometry": {
@@ -45,17 +28,32 @@
       1460,
       1320,
       160
-    ]
+    ],
+    "parts": {
+      "door": {
+        "field": "open",
+        "axis": "y",
+        "pivot_mm": [
+          -560,
+          0,
+          0
+        ],
+        "edge_mm": [
+          575,
+          0,
+          0
+        ],
+        "turn_mdeg": {
+          "true": -90000,
+          "false": 0
+        }
+      }
+    }
   },
   "forms": {
     "open": {
       "who": "anyone",
       "starts": "act",
-      "takes": {
-        "side": {
-          "type": "part"
-        }
-      },
       "needs": [
         {
           "need": "state",
@@ -64,12 +62,6 @@
         }
       ],
       "steps": [
-        {
-          "step": "walk_to",
-          "point": {
-            "arg": "side"
-          }
-        },
         {
           "step": "move",
           "move": "press",
@@ -88,11 +80,6 @@
     "close": {
       "who": "anyone",
       "starts": "act",
-      "takes": {
-        "side": {
-          "type": "part"
-        }
-      },
       "needs": [
         {
           "need": "state",
@@ -101,12 +88,6 @@
         }
       ],
       "steps": [
-        {
-          "step": "walk_to",
-          "point": {
-            "arg": "side"
-          }
-        },
         {
           "step": "move",
           "move": "press",

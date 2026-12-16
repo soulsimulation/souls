@@ -154,7 +154,10 @@ export type MoveRec = { body: string; name: string; start: number; ends: number[
   land?: { at: number; on: string; position: [number, number, number] };
   /** Field 11 (#7373): the line of holds a climb passes and when each limb takes one (`hold` its index in `line`) or lets
    *  go (no `hold`); world µs, `line` µm in `on`'s frame, foot to top, its last point the place. */
-  holds?: HoldLineRec };
+  holds?: HoldLineRec;
+  /** Field 12 (#8300): where on its thing (`on`) the contact is, µm in `on`'s frame, as contact begins (`at`) and as the
+   *  move ends (`to`): they differ when a moving part carries the point (a door's handle on its leaf). */
+  touch?: { on: string; at: [number, number, number]; to: [number, number, number] } };
 /** A climb's line of holds and its contacts as the world publishes them (`replica::moves::HoldLine`). */
 export type HoldLineRec = { on: string; line: [number, number, number][]; contacts: { at: number; limb: string; hold?: number }[] };
 export type RunEndRec = { body: string; at: number; how: string; run?: string };
