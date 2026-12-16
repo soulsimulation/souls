@@ -8,8 +8,7 @@ export default function register(Sim, Tone) {
 // How close it is to the original:
 // - Every pattern is the original's, transcribed one to one: the same notes, slots, gains, filters, envelopes,
 //   pans, LFOs (a Strudel `sine` read at the note's start, on the absolute cycle clock), delays and reverbs. One
-//   conductor cycle is one Strudel cycle (one bar), and the tempos are the show's cps x 240 (0.52 = 124.8 BPM,
-//   0.56, 0.6, 0.65).
+//   conductor cycle is one Strudel cycle (one bar), at the show's opening tempo, cps 0.52 x 240 = 124.8 BPM.
 // - The quirks are kept: the strings hold each chord for four bars while the bass changes root every bar; the
 //   cowbell's `every(4, struct("~ cb ~ cb"))` leaves bar 4n silent (its struct finds no onset); `/4` and `/8` parts
 //   wait for their boundary; `hush` and `stop` let sounding notes ring out; the finale's stack retriggers every bar.
@@ -22,7 +21,10 @@ export default function register(Sim, Tone) {
 //   synthesises a 909 kick, clap, open and closed hat and ride, and a 707 cowbell, once, into buffers that play like
 //   samples (whole, with superdough's sample envelope).
 // - The timing: the show was stepped by hand, so section lengths are chosen here: each change lands on a bar line,
-//   build steps last 2-8 bars, and the arc fills one 240 s render ending on the finale's tail.
+//   build steps last 2-8 bars, and the arc fills one 240 s render ending on the finale's tail. The show's crescendo
+//   also raised the tempo (cps 0.56, 0.6, 0.65); here the tempo stays at 0.52 throughout (Gene, 16 Dec: one tempo,
+//   so the piece sits in the world's background), so the crescendo is the parts' own build. The finale hits three
+//   times so its ring-out fits the render.
 (function () {
   "use strict";
 
@@ -188,16 +190,16 @@ export default function register(Sim, Tone) {
     [56, 0.52, "Breakdown · strings", { strings: STR_B }],
     [60, 0.52, "Breakdown · wah", { wah: WAH_B }],
     [64, 0.52, "Breakdown · everyone back", { drums: DRUMS_A, bass: BASS_A, strings: STR_A, wah: WAH_A, clav: CLAV_A, shimmer: SHIM_A }],
-    [72, 0.56, "Crescendo · 134 BPM", { drums: DRUMS_C1, bass: BASS_C1, strings: STR_C1 }],
-    [80, 0.6, "Crescendo · 144 BPM", { bass: BASS_C2, clav: CLAV_C2, wah: WAH_C2, shimmer: SHIM_C2 }],
-    [88, 0.65, "Crescendo · 156 BPM, the riser", { drums: DRUMS_C3, bass: BASS_C3, strings: STR_C3, riser: RISER }],
-    [96, 0.65, "Decrescendo · riser and clav out", { riser: null, clav: null, wah: WAH_D1 }],
-    [100, 0.56, "Decrescendo · 134 BPM, kick and clap", { drums: DRUMS_D2, wah: null }],
-    [104, 0.52, "Decrescendo · 125 BPM, bass on the ones", { shimmer: null, bass: BASS_D3, strings: STR_D3 }],
+    [72, 0.52, "Crescendo · every part hotter", { drums: DRUMS_C1, bass: BASS_C1, strings: STR_C1 }],
+    [80, 0.52, "Crescendo · eighth-note bass, busier clav and wah", { bass: BASS_C2, clav: CLAV_C2, wah: WAH_C2, shimmer: SHIM_C2 }],
+    [88, 0.52, "Crescendo · the riser", { drums: DRUMS_C3, bass: BASS_C3, strings: STR_C3, riser: RISER }],
+    [96, 0.52, "Decrescendo · riser and clav out", { riser: null, clav: null, wah: WAH_D1 }],
+    [100, 0.52, "Decrescendo · kick and clap", { drums: DRUMS_D2, wah: null }],
+    [104, 0.52, "Decrescendo · bass on the ones", { shimmer: null, bass: BASS_D3, strings: STR_D3 }],
     [108, 0.52, "Decrescendo · half-time kick", { bass: null, drums: DRUMS_D4 }],
     [112, 0.52, "Decrescendo · the last chord", { drums: null, strings: STR_D5 }],
     [116, 0.52, "Finale", { strings: null, drums: FINALE_HIT, finale: FINALE_CHORD }],
-    [120, 0.52, "Finale · ring out", { hush: true }],
+    [119, 0.52, "Finale · ring out", { hush: true }],
   ];
   const BARS = [];
   {
@@ -222,7 +224,7 @@ export default function register(Sim, Tone) {
     genre: "Disco (live-coded)",
     situations: ["party", "celebrate"],
     energy: 0.8,
-    about: "Gene's Disco from his live-coding set, rebuilt from its Strudel code: a 909 four-on-the-floor with a 707 cowbell, an octave-pumping saw bass on Cm Fm Ab G, detuned saw strings, a resonant wah, a funk clav and a triangle shimmer; then a breakdown to the bare kick that builds back, a crescendo up to 156 BPM with a riser, a decrescendo to one swelling chord, and a finale hit that rings out.",
+    about: "Gene's Disco from his live-coding set, rebuilt from its Strudel code: a 909 four-on-the-floor with a 707 cowbell, an octave-pumping saw bass on Cm Fm Ab G, detuned saw strings, a resonant wah, a funk clav and a triangle shimmer; then a breakdown to the bare kick that builds back, a crescendo with a riser, a decrescendo to one swelling chord, and a finale hit that rings out.",
     bpm: 0.52 * 240, beatsPerBar: 4, swing: 0.5, cycleBars: 1, gainDb: 0,
 
     instruments(ctx) {
