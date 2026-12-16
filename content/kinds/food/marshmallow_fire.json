@@ -101,7 +101,15 @@
       "starts": "act",
       "takes": {
         "skewer": {
-          "type": "thing"
+          "type": "thing",
+          "select": {
+            "of": "things",
+            "kind": ["eden:marshmallow_skewer"],
+            "in": "held",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
         }
       },
       "needs": [

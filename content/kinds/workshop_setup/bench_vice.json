@@ -305,7 +305,8 @@
     "workshop": "workshop",
     "unlock_first": "Release the vice screw before changing the jaw gap.",
     "vice": "vice",
-    "jaws": "jaws"
+    "jaws": "jaws",
+    "howto_clamp": "Set the jaw gap, from 0 to 120, then clamp the screw; release it to change the gap again."
   },
   "card": {
     "text": "card",
@@ -314,5 +315,24 @@
       "vice",
       "jaws"
     ]
+  },
+  "howtos": {
+    "clamp": {
+      "text": "howto_clamp",
+      "steps": [
+        {
+          "form": "set_gap",
+          "args": {
+            "gap": 60
+          }
+        },
+        {
+          "form": "clamp_jaws"
+        },
+        {
+          "form": "release_jaws"
+        }
+      ]
+    }
   }
 }
