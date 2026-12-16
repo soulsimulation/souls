@@ -1036,8 +1036,8 @@ impl Reach for NoPlace {
 
 /// #8530 (Eden's second every-act sweep, 15 Dec): a move out of reach that names no place to stand says why. No place
 /// a body may stand within reach of the point (a narrowboat's hatch over the water) is refused `no-place-to-stand`,
-/// the name the world's start gives a walk point no body reaches; a body in a slot is told to rise first; places none
-/// of which is joined on foot to the body are said to be so. Not known: the words are as before.
+/// the name the world's start gives a walk point no body reaches; a body in a slot is told to rise first; a nearest
+/// place not joined on foot to the body is said to be so. Not known: the words are as before.
 #[test]
 fn i8530_a_move_out_of_reach_with_no_place_to_stand_says_why() {
     let press = content_move("press");
@@ -1082,7 +1082,13 @@ fn i8530_a_move_out_of_reach_with_no_place_to_stand_says_why() {
     );
     let r = refusal(Some(NoStand::NotJoined));
     assert_eq!(r.name, "out-of-reach");
-    assert!(r.detail.contains("joined on foot"), "{}", r.detail);
+    assert!(
+        r.detail.ends_with(
+            "; the nearest place within reach of it is not joined on foot to where it stands"
+        ),
+        "{}",
+        r.detail
+    );
     let r = refusal(None);
     assert_eq!(r.name, "out-of-reach");
     assert!(r.detail.ends_with("reach 600 mm"), "{}", r.detail);

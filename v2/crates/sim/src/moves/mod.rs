@@ -150,7 +150,7 @@ pub trait Reach {
 
     /// Why no place to stand is named ([`Reach::stand_within`] gave none) for a move of reach `reach` at the point
     /// `point` of `target` (#8530), asked only then: the body is in a slot, no place a body may stand lies within
-    /// reach of the point, or such places lie there but none is joined on foot to where the body stands. None: not
+    /// reach of the point, or the nearest such place is not joined on foot to where the body stands. None: not
     /// known, and the words say nothing more. The N lane answers it.
     fn no_stand(&self, _body: Id, _target: Id, _point: &Name, _reach: i64) -> Option<NoStand> {
         None
@@ -165,7 +165,7 @@ pub enum NoStand {
     /// No place a body may stand lies within reach of the point (over water, high on a wall): refused
     /// [`NO_PLACE_TO_STAND`].
     NoPlace,
-    /// Places lie within reach of the point, but none is joined on foot to where the body stands.
+    /// The nearest place within reach of the point is not joined on foot to where the body stands.
     NotJoined,
 }
 
@@ -224,7 +224,8 @@ fn measure(
     // the world does not name the thing (in a closed container).
     // #8530: when none is found, why: the refusal says so, and what to do instead where there is something.
     let mut code = "out-of-reach";
-    let mut next = || match thing {
+    let mut next = || {
+        match thing {
         Some(_) if place && !aims => match geo.stand_within(body, target, &mv.contact, mv.reach) {
             Some([x, z]) => format!("; next: stand at ({}, {}) mm", x / 1000, z / 1000),
             None => match geo.no_stand(body, target, &mv.contact, mv.reach) {
@@ -236,12 +237,13 @@ fn measure(
                     "; no place a body may stand is within reach of it".to_owned()
                 }
                 Some(NoStand::NotJoined) => {
-                    "; no place within reach of it is joined on foot to where it stands".to_owned()
+                    "; the nearest place within reach of it is not joined on foot to where it stands".to_owned()
                 }
                 None => String::new(),
             },
         },
         _ => String::new(),
+    }
     };
     let about = match aimed {
         Some(t) => format!("{mm} mm to {}, reach {reach} mm", show(t)),

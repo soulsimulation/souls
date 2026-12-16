@@ -2284,8 +2284,8 @@ impl Reach for Sight<'_> {
     /// #8530: why [`Sight::stand_within`] named no place, asked only when it named none: the body is in a slot
     /// ([`NoStand::InSlot`]); no place a body may stand lies within the move's reach of the point, carried onto the
     /// body's floor ([`View::stand_near`] finds none: [`NoStand::NoPlace`]); or
-    /// one does, and none of them is joined on foot to where the body stands ([`View::stand_reached`]:
-    /// [`NoStand::NotJoined`]). None otherwise (a body, a point the entry does not declare or on another floor, a place that the
+    /// one does, and the nearest is not joined on foot to where the body stands ([`View::stand_reached`]:
+    /// [`NoStand::NotJoined`]). None for a reach whose search would be empty or past [`STAND_WITHIN_MOST`]. None otherwise (a body, a point the entry does not declare or on another floor, a place that the
     /// stricter checks of `stand_within` turned down): the words say nothing more. Lookups only, as `stand_within`.
     fn no_stand(
         &self,
@@ -2321,9 +2321,11 @@ impl Reach for Sight<'_> {
         };
         let at = laid_on_drawn_shape(&n, &entry, at).unwrap_or(at);
         let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
-        let within = (reach + edge - skills::route::AT_GOAL).min(STAND_WITHIN_MOST);
-        if within <= 0 {
-            return Some(NoStand::NoPlace);
+        // A reach too short for any walk's end, or beyond the search's bound: nothing is known of places, so nothing
+        // is said (#8530 review).
+        let within = reach + edge - skills::route::AT_GOAL;
+        if within <= 0 || within > STAND_WITHIN_MOST {
+            return None;
         }
         self.with_view(body, |view| {
             // A point on another floor (a storey up) has its places there: not this body's to judge.
