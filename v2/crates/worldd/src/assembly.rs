@@ -1865,7 +1865,7 @@ fn walked_to(w: &Walk, slide: Micros, at: Micros) -> Vec3 {
     Vec3::new(k(w.from.x, w.to.x), w.from.y, k(w.from.z, w.to.z))
 }
 
-fn passing_room(a: i64, b: i64) -> i64 {
+pub(crate) fn passing_room(a: i64, b: i64) -> i64 {
     a.max(sim::ground::HUMAN_RADIUS) + b.max(sim::ground::HUMAN_RADIUS)
 }
 
@@ -2388,6 +2388,8 @@ pub fn waits_at_commit(
 pub(crate) enum Approach {
     Straight(Vec3),
     Feed(Vec3, Quat),
+    /// A supported carrier path stopped by another body. Never a walk grant.
+    Passage(Walk),
 }
 
 pub(crate) struct Admitted {
@@ -3565,9 +3567,10 @@ impl Assembly {
             kinds.get(k).is_some_and(|d| d.owner == "family")
         };
         if let Some(f) = &feeding {
-            // Neither path of a newly admitted wider pass may cross a
-            // bystander or another seated part outside the target assembly.
-            if f.asides.iter().any(|(w, _)| wide_step(w)) {
+            // Check ordinary joined feeds too. An idle member can block the
+            // final approach even when nobody takes a wide step aside.
+            let joined = crate::engine::steps::member_parent(tree, activity).is_some();
+            if joined || f.asides.iter().any(|(w, _)| wide_step(w)) {
                 let open =
                     |k: Name| replica::world_model::plain(k.as_str()) == sim::ground::scene::GROUND;
                 let seen = kind_of(tree, ground)
@@ -3576,10 +3579,12 @@ impl Assembly {
                     .flatten();
                 for w in f.asides.iter().map(|(w, _)| w).chain(&f.walks) {
                     let radius = radius_of(around, w.body);
-                    if !(around.level)(w)
-                        || !seen.as_ref().is_some_and(|bodies| {
-                            bodies.iter().all(|o| {
-                                pass_clear(
+
+                    let fixed = !(around.level)(w) || !(around.clear)(tree, w.from, w.to, radius);
+                    if fixed
+                        || seen.as_ref().is_none_or(|bodies| {
+                            bodies.iter().any(|o| {
+                                !pass_clear(
                                     w.from,
                                     w.to,
                                     o.at,
@@ -3587,8 +3592,22 @@ impl Assembly {
                                 )
                             })
                         })
-                        || !(around.clear)(tree, w.from, w.to, radius)
                     {
+                        if !fixed
+                            && seen.is_some()
+                            && let (Some(slot), Some(members)) = (slot, acts.members(activity))
+                            && joined
+                        {
+                            self.approaches.insert(
+                                activity,
+                                Admitted {
+                                    part,
+                                    goal: (to, slot),
+                                    joins: members.iter().map(|m| m.intent).collect(),
+                                    approach: Approach::Passage(*w),
+                                },
+                            );
+                        }
                         return Err(refusal(
                             "part.way-blocked",
                             format!("{} needs room to pass", show(w.body)),
