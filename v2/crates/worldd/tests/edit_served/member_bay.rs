@@ -1376,3 +1376,293 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
         }
     }
 }
+
+#[test]
+fn eleventh_joist_directs_the_idle_worker_clear_on_its_original_join() {
+    eleventh_joist("joist-last-blocked", 2_250_000, true);
+}
+
+#[test]
+fn eleventh_joist_leaves_a_near_miss_in_control() {
+    // The logged pass ends around +1.796 m. At +2.350 m the idle body
+    // has about 613 mm separation from that endpoint, above 560 mm.
+    eleventh_joist("joist-last-near", 2_350_000, false);
+}
+
+fn eleventh_joist(tag: &str, idle_z: i64, blocked: bool) {
+    use replica::kinds::sizes::Size;
+    let d = scratch(tag);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let plan = pinned(
+        &root.join("content/kinds/construction/deck_single.json"),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let target = number(slots, "joist_1_5");
+    assert_eq!(target, 11);
+
+    let _ = super::shade::shade_world(&d, false);
+    let entries = d.join("entries");
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        5,
+        (x / 1000 - 4, z / 1000 - 5),
+        Some(&entries),
+    );
+    let author = creator(0xe3);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let ground = |kind, dx, dz| on_ground(&w, &rules, kind, ((x + dx) * 1000, (z + dz) * 1000));
+    let mut ops = vec![ground(field(&plan, "kind"), 0, 0)];
+    for (i, (_, slot)) in slots.iter().take((target - 1) as usize).enumerate() {
+        let mut op = ground(slot_kind(slot), 0, 0);
+        let Op::Place {
+            name, parent, at, ..
+        } = &mut op
+        else {
+            unreachable!()
+        };
+        *name = i as u64 + 2;
+        *parent = Ref::New(1);
+        at.slot = Some(i as u64 + 1);
+        at.position = Vec3::ZERO;
+        at.support = Support::Slot;
+        ops.push(op);
+    }
+    // The original build chose the piece from this stock point for slot 11.
+    let (_, dx, dz, yaw) = staging(slots, &root, true)
+        .into_iter()
+        .find(|row| row.0 == "joist_1_2")
+        .unwrap();
+    let mut joist = ground(slot_kind(&slots[(target - 1) as usize].1), dx, dz);
+    let Op::Place { name, at, .. } = &mut joist else {
+        unreachable!()
+    };
+    *name = target + 1;
+    at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+    ops.push(joist);
+    let ids = place(&w, &socket, author, &ops);
+    let (site, stock) = (ids[&1], ids[&(target + 1)]);
+    let supports = |t: &replica::tree::Tree| {
+        for n in 1..target {
+            assert_eq!(
+                in_slot(t, site, n),
+                Some(ids[&(n + 1)]),
+                "support {n} remains seated"
+            );
+        }
+        for n in target + 1..=slots.len() as u64 {
+            assert_eq!(
+                in_slot(t, site, n),
+                None,
+                "nothing beyond the final joist is fitted"
+            );
+        }
+    };
+    let (copy, _) = served_copy(&w);
+    supports(copy.tree());
+    assert_eq!(in_slot(copy.tree(), site, target), None);
+    assert_eq!(place_in(copy.tree(), w.ground, stock).0, Some(w.ground));
+    let structure = sim::structure::Structure::from_entries(&J::Obj(seeded_entries(&w)));
+    assert!(structure.waits(copy.tree(), site).unwrap()[&target].is_empty());
+
+    let point = |dx, dz| v3(x * 1000 + dx, 0, z * 1000 + dz);
+    let mut opener = Hand::new(&socket, &w, w.souls[4]);
+    opener.walk_to(w.ground, point(-10_000_000, -7_500_000));
+    assert_eq!(socket_end(&mut opener.s).kind, 1);
+    let mut crew = [0, 1, 2, 3].map(|i| Hand::new(&socket, &w, w.souls[i]));
+    // Full-build feet after joist_1_4, with worker four at its last recorded station.
+    let stations = [
+        point(1_082_000, 578_000),
+        point(1_287_000, 1_179_000),
+        point(1_022_000, idle_z),
+        point(1_022_000, -2_950_000),
+    ];
+    for (hand, at) in crew.iter_mut().zip(stations) {
+        hand.walk_to(w.ground, at);
+    }
+    for (hand, at) in crew.iter_mut().zip(stations) {
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "ordinary walk to {at:?}: {got:?}");
+        let feet = body_at(&w, body_of(&w, hand.soul));
+        assert!(
+            flat(feet, at) <= sim::orders::ARRIVED,
+            "station {at:?}, reached {feet:?}"
+        );
+    }
+    let got = opener.act(
+        "activity:propose",
+        site,
+        BTreeMap::from([(1, pinned_activity(&w, "mars:carry_activity"))]),
+    );
+    assert_eq!(got.kind, 1, "propose the final fit: {got:?}");
+    let parent = created_by(&w, &got.entries, "mars:carry_activity@");
+    let mut cursor = logged_all(&w).len();
+    for hand in &mut crew {
+        hand.send("activity:join", parent, BTreeMap::new());
+    }
+    for hand in &mut crew {
+        assert_eq!(socket_end(&mut hand.s).kind, 1, "one original join");
+    }
+    let members = |tree: &replica::tree::Tree| {
+        let node = tree.node(tree.handle(parent).unwrap()).unwrap();
+        replica::activity::Node::from_fields(node.fields())
+            .unwrap()
+            .members
+    };
+    let original = members(served_copy(&w).0.tree());
+    let bodies = crew.each_ref().map(|h| body_of(&w, h.soul));
+    assert_eq!(original.iter().map(|m| m.body).collect::<Vec<_>>(), bodies);
+    let [lead, back, idle, other] = original.as_slice() else {
+        panic!("four original joins")
+    };
+    let authored = |e: &Effect, m: &replica::activity::Member| {
+        assert_eq!(
+            (e.envelope.actor, e.envelope.cause),
+            (Actor::Soul(m.soul), Cause::Intent(m.intent))
+        );
+    };
+    let mut feet = bodies.map(|body| body_at(&w, body));
+    let initial_idle = feet[2];
+    let initial_other = feet[3];
+    let mut closest = i64::MAX;
+    let mut samples = 0;
+    let mut lifted = false;
+    let mut fitted = false;
+    let mut fitting = false;
+    let mut clear_to = None;
+    let mut last_wait = None;
+    let room = 1000 * Size::Standard.apart_mm(Size::Standard);
+    let start = world_tick(&w);
+    while world_since(&w, start) < Duration::from_secs(35) && !fitted {
+        pass(&w, Duration::from_millis(250));
+        let rows = logged_all(&w);
+        for row in &rows[cursor..] {
+            if let Some(Value::Array(poses)) = row.rest.get(&answers::BODIES) {
+                for (body, pose, _) in poses.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(i) = bodies.iter().position(|b| *b == body) {
+                        assert_eq!((pose.frame.node, pose.frame.slot), (w.ground, None));
+                        feet[i] = pose.position;
+                    }
+                }
+                if lifted {
+                    let gap = feet[..2].iter().map(|p| flat(*p, feet[2])).min().unwrap();
+                    closest = closest.min(gap);
+                    samples += 1;
+                    assert!(
+                        gap >= room,
+                        "tick {:?}: {gap} µm between a carrier and the idle worker",
+                        row.rest.get(&answers::TICK)
+                    );
+                    assert_eq!(
+                        feet[3], initial_other,
+                        "the opposite idle worker did not need to move"
+                    );
+                    if !blocked {
+                        assert_eq!(
+                            feet[2], initial_idle,
+                            "a near miss needs no clearance movement"
+                        );
+                    }
+                }
+            }
+            for effect in &row.effects {
+                for event in effect.events.iter().flatten() {
+                    let fields = &event.fields;
+                    match event.name.as_str() {
+                        "souls:member-waiting" if effect.envelope.node == parent => {
+                            last_wait = fields.get(&3).and_then(|v| match v {
+                                Value::Bytes(b) => Some(String::from_utf8_lossy(b).into_owned()),
+                                _ => None,
+                            });
+                        }
+                        "souls:member-step" if lifted && effect.envelope.node == parent => {
+                            if fields.get(&2) == Some(&idle.body.to_value()) {
+                                assert!(blocked, "a near miss must not be ordered clear");
+                                authored(effect, idle);
+                                let Some(Value::Array(p)) = fields.get(&5) else {
+                                    panic!("clearance destination")
+                                };
+                                let coord = |i| match p[i] {
+                                    Value::Uint(n) => i64::try_from(n).unwrap(),
+                                    Value::Nint(n) => -1 - i64::try_from(n).unwrap(),
+                                    _ => panic!("clearance coordinate"),
+                                };
+                                clear_to = Some(v3(coord(0), coord(1), coord(2)));
+                            }
+                            assert_ne!(
+                                fields.get(&2),
+                                Some(&other.body.to_value()),
+                                "no order for the other idle body"
+                            );
+                        }
+                        grips::GRIPS if fields.get(&2) == Some(&stock.to_value()) => {
+                            let holds = grips::Holds::read(&Value::Map(fields.clone())).unwrap();
+                            if holds.phase == grips::LIFT {
+                                let pair =
+                                    holds.holds.iter().map(|h| h.body).collect::<BTreeSet<_>>();
+                                assert_eq!(pair, BTreeSet::from([lead.body, back.body]));
+                                lifted = true;
+                            }
+                        }
+                        "souls:carry-track" if fields.get(&2) == Some(&stock.to_value()) => {
+                            match fields.get(&3) {
+                                Some(Value::Text(n)) if n.as_str() == "souls:lift" => {
+                                    authored(effect, lead)
+                                }
+                                Some(Value::Text(n)) if n.as_str() == "souls:fit" && blocked => {
+                                    fitting = true;
+                                    let destination = clear_to.expect(
+                                        "the blocking idle worker has a clearance order before fit",
+                                    );
+                                    assert!(
+                                        flat(feet[2], destination) <= worldd::bodies::ON_PLACE,
+                                        "fit waits for physical clearance"
+                                    );
+                                    assert_ne!(feet[2], initial_idle, "the blocker had to move");
+                                }
+                                Some(Value::Text(n)) if n.as_str() == "souls:fitted" => {
+                                    assert!(
+                                        !blocked || fitting,
+                                        "fit must start before completion"
+                                    );
+                                    authored(effect, lead);
+                                    fitted = true;
+                                }
+                                _ => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        cursor = rows.len();
+    }
+    let (copy, _) = served_copy(&w);
+    supports(copy.tree());
+    assert_eq!(
+        members(copy.tree()),
+        original,
+        "no changed join, role or membership"
+    );
+    assert!(
+        crew.iter().all(|h| h.sequence == 2),
+        "only a setup walk and one join each"
+    );
+    assert!(
+        fitted,
+        "final joist never fitted; last wait: {last_wait:?}, clearance {clear_to:?}, nearest {closest} µm ({samples} rows)"
+    );
+    assert!(
+        lifted && samples > 0,
+        "the fit ran with recorded physical body positions"
+    );
+    assert_eq!(clear_to.is_some(), blocked);
+    assert_eq!(in_slot(copy.tree(), site, target), Some(stock));
+}
