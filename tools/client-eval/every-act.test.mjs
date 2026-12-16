@@ -162,6 +162,8 @@ test('#8123: a refusal is by a stated rule only when it names a way; today\'s `t
   assert.equal(refused('not-permitted', 'who may: whoever holds it', { act: 'take:a-1' }).result, 'refused');
   assert.equal(refused('not-permitted', 'who may: whoever holds it', { act: 'finish:a-1' }).why, 'hand-try-elsewhere');
   assert.equal(refused('not_holding_kind', 'a watering can in hand (eden:watering_can)', { act: 'walk:a-1' }).why, 'hand-try-elsewhere');
+  // empty hands needed, with the next step in words: a rule (#8122's second reading)
+  assert.equal(refused('hand_not_empty', 'your hands must be empty: Put down held items before embroidery work.; next: put down what you hold').result, 'refused');
   // the name of what is missing, alone, is no reason
   assert.equal(refused('thing.none-selected', 'bowl', { act: 'take:a-1' }).why, 'no-usable-reason');
   // a state the world brings in time (a ride's trip ends), with when: a rule; one it changes but never to the state wanted, not
@@ -177,6 +179,8 @@ test('#8123: a refusal is by a stated rule only when it names a way; today\'s `t
   assert.equal(refused('field_differs', 'its stage is seed; it must be fruiting').why, 'state-no-way');
   // a state with no form that sets it; with one (fix), a rule
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'music', found: 'happy', wanted: { is: 'silent' } }, fix: null }] }).why, 'state-no-way');
+  // #8532: a state no act of any kind makes so again (a carved blank), said by the client as `final`, is a stated rule
+  assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: 'its carving is bird; it must be blank; nothing any act does makes it so: it cannot be done on this one; next: use another one', facts: { field: 'carving', found: 'bird', wanted: { is: 'blank' } }, fix: null, final: true }] }).result, 'refused');
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'on', found: 0, wanted: { is: true } }, fix: { form: 'switch_on' } }] }).result, 'refused');
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'locked', found: false, wanted: { is: true }, already: true }, fix: null }] }).result, 'refused');
   // out of reach with no place to stand; a body's short id or a raw need with no way

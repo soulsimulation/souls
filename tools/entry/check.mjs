@@ -94,6 +94,8 @@ function rules(entry) {
     for (const k of Object.keys(f.takes ?? {})) named(`forms.${fn}.takes.${k}`, k);
   }
 
+  const isBody = entry.kind === BODY_KIND || isObj(links.soul);
+  const howtoArgs = (fn) => new Set(Object.values(entry.howtos ?? {}).flatMap(h => h?.steps ?? []).filter(s => s?.form === fn && isObj(s.args)).flatMap(s => Object.keys(s.args)));
   for (const [fn, f] of Object.entries(forms)) {
     const p = `forms.${fn}`;
     // targets: an argument that picks a thing or a slot is described with the list its type needs, and is used.
@@ -102,6 +104,12 @@ function rules(entry) {
       const wantOf = a.type === 'slot' ? 'free_slots' : a.type === 'thing' ? 'things' : null;
       if (a.select && wantOf && a.select.of !== wantOf) add('targets', `${p}.takes.${an}.select.of`, `argument "${an}" is a ${a.type} but its selector picks ${a.select.of}`, `set select.of to "${wantOf}"`);
       if (!used.has(an)) add('targets', `${p}.takes.${an}`, `argument "${an}" is taken but nothing in the form uses it`, `use {"arg": "${an}"} in a need, step or effect, or remove it`);
+      // ... and an agent can fill it from published facts (#8533): a count from a how-to step's value or a choice list,
+      // a thing or a slot from a selector or a choice list. A body's own moves (their counts are the Soul's) are not
+      // offers on a thing; a duration is a time the agent picks (a calendar entry's start).
+      if (f.starts !== 'act' || isBody || Array.isArray(a.of) || a.select) continue;
+      if (a.type === 'count' && !howtoArgs(fn).has(an)) add('targets', `${p}.takes.${an}`, `no how-to step gives "${an}" a value, so an agent has no published count to send`, `add a how-to step {"form": "${fn}", "args": {"${an}": <a count>}}, or list its choices in "of"`);
+      if (a.type === 'thing' || a.type === 'slot') add('targets', `${p}.takes.${an}`, `argument "${an}" is a ${a.type} with no selector and no choices, so an agent has no published ${a.type} to send`, `add "select" (its kind and where it is, such as "in": "held") or list its choices in "of"`);
     }
     // makes: a create is paid for in its own form (something is removed, or a field the form needed is spent). A stock's
     // take form is paid by its count, which the engine lowers by one in the same batch (SA-F12): the format forbids it

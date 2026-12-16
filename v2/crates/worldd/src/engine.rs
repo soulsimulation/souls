@@ -2142,6 +2142,17 @@ impl Engine {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_fitting(&mut self, asm: crate::assembly::Assembly, key: Id, load: Load) {
+        self.asm = Some(asm);
+        self.set_held.insert(key, (load, None));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_fit_written(&mut self, key: Id, step: crate::assembly::Step) {
+        self.asm.as_mut().unwrap().written(key, step, true);
+    }
+
     /// The systems for a zone under `header`, checked by `rules`, with activities of `kinds`, minting ids of `scope`.
     pub fn new(header: Header, rules: Rules, kinds: Vec<ActivityKind>, scope: Scope) -> Engine {
         Engine {

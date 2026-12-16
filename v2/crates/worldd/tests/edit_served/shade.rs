@@ -298,9 +298,12 @@ fn shade_a_take_by_too_many_or_too_few_is_refused_and_the_cloth_rests_on_both_ra
         .into_iter()
         .enumerate()
     {
+        // Start 100 mm outboard of the loose rail so the end carriers
+        // can pass both holders while keeping their grips in reach.
+        let stand = dx + i64::signum(dx) * 100;
         walk(
             &mut hands,
-            &[(0, at(dx, -2_000)), (3, at(dx, 2_000))],
+            &[(0, at(stand, -2_000)), (3, at(stand, 2_000))],
             "Souls 1 and 4 to a rail's ends",
         );
         let c = *rail.get_or_insert_with(|| crew(&mut hands, 0, &[3], 1));

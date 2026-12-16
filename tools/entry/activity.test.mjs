@@ -278,6 +278,9 @@ test('#7244: a form whose cases it cannot write is named with why; one with case
   writeFileSync(join(acts, 'test_toast.json'), JSON.stringify(OWN));
   const hand = casesOf(expand(OWN)).rules.cases.filter((c) => c.act.form === 'raise');
   writeFileSync(join(cases, 'test_toast_raise.json'), JSON.stringify({format: 'souls-form-cases/1', cases: hand}));
+  // #8533: left to the other file only when it also does the form in an effect case
+  const handDone = casesOf(expand(OWN)).effects.cases.filter((c) => c.do.some((d) => d.act.form === 'raise'));
+  writeFileSync(join(cases, 'effects', 'test_toast_raise.json'), JSON.stringify({format: 'souls-effect-cases/1', cases: handDone}));
   const w = write(join(acts, 'test_toast.json'), {out, cases, activities: acts});
   assert.ok(w.ok, JSON.stringify(w));
   const mine = JSON.parse(readFileSync(join(cases, 'test_toast.json'), 'utf8')).cases;
@@ -290,4 +293,18 @@ test('#7244: the hand-written party has its cases, and they pass', () => {
   const v = provenCases([e]);
   assert.deepEqual(v.findings, []);
   assert.ok(v.rule_cases >= 6 && v.effect_cases >= 4);
+});
+
+test('#8533: a form another file names only in a refusal (the meal\'s world-timer finish) still gets its cases here, so prove passes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'activity-written-'));
+  const out = join(dir, 'kinds'), cases = join(dir, 'cases');
+  mkdirSync(join(cases, 'effects'), {recursive: true});
+  // the bread's hand file gives every-need-met and effect cases: left to it; #8183's file only refuses finish
+  for (const f of ['shared_meal_bread.json', 'effects/shared_meal_bread.json', 'fix_sets_state.json']) writeFileSync(join(cases, f), readFileSync(join(CASES_DIR, f)));
+  const r = write(join(ACTIVITIES_DIR, 'shared_meal.json'), {out, cases});
+  assert.ok(r.ok, JSON.stringify(r));
+  const rules = JSON.parse(readFileSync(join(cases, 'shared_meal.json'), 'utf8')).cases.map((c) => c.name);
+  assert.ok(rules.includes('shared_meal/finish_every_need_met') && !rules.some((n) => n.includes('pass_bread')), rules.join(', '));
+  const v = provenCases([JSON.parse(readFileSync(join(out, 'shared_meal.json'), 'utf8'))], {cases});
+  assert.deepEqual(v.findings, []);
 });

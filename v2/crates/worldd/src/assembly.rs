@@ -1889,7 +1889,7 @@ fn walked_to(w: &Walk, slide: Micros, at: Micros) -> Vec3 {
     Vec3::new(k(w.from.x, w.to.x), w.from.y, k(w.from.z, w.to.z))
 }
 
-fn passing_room(a: i64, b: i64) -> i64 {
+pub(crate) fn passing_room(a: i64, b: i64) -> i64 {
     a.max(sim::ground::HUMAN_RADIUS) + b.max(sim::ground::HUMAN_RADIUS)
 }
 
@@ -2407,6 +2407,8 @@ pub fn waits_at_commit(
 pub(crate) enum Approach {
     Straight(Vec3),
     Feed(Vec3, Quat),
+    /// A supported carrier path stopped by another body. Never a walk grant.
+    Passage(Walk),
 }
 
 pub(crate) struct Admitted {
@@ -3587,6 +3589,7 @@ impl Assembly {
             // Neither path of a fed pass may cross a
             // bystander or another seated part outside the target assembly.
             if !f.asides.is_empty() || !f.walks.is_empty() {
+                let joined = crate::engine::steps::member_parent(tree, activity).is_some();
                 let open =
                     |k: Name| replica::world_model::plain(k.as_str()) == sim::ground::scene::GROUND;
                 let seen = kind_of(tree, ground)
@@ -3595,10 +3598,12 @@ impl Assembly {
                     .flatten();
                 for w in f.asides.iter().map(|(w, _)| w).chain(&f.walks) {
                     let radius = radius_of(around, w.body);
-                    if !(around.level)(w)
-                        || !seen.as_ref().is_some_and(|bodies| {
-                            bodies.iter().all(|o| {
-                                pass_clear(
+
+                    let fixed = !(around.level)(w) || !(around.clear)(tree, w.from, w.to, radius);
+                    if fixed
+                        || seen.as_ref().is_none_or(|bodies| {
+                            bodies.iter().any(|o| {
+                                !pass_clear(
                                     w.from,
                                     w.to,
                                     o.at,
@@ -3606,8 +3611,22 @@ impl Assembly {
                                 )
                             })
                         })
-                        || !(around.clear)(tree, w.from, w.to, radius)
                     {
+                        if !fixed
+                            && seen.is_some()
+                            && let (Some(slot), Some(members)) = (slot, acts.members(activity))
+                            && joined
+                        {
+                            self.approaches.insert(
+                                activity,
+                                Admitted {
+                                    part,
+                                    goal: (to, slot),
+                                    joins: members.iter().map(|m| m.intent).collect(),
+                                    approach: Approach::Passage(*w),
+                                },
+                            );
+                        }
                         return Err(refusal(
                             "part.way-blocked",
                             format!("{} needs room to pass", show(w.body)),
@@ -3826,6 +3845,9 @@ impl Assembly {
         self.setting
             .iter()
             .map(|(&k, s)| (k, s))
+            // A prepared seat still lives in the crew slot until its write.
+            // Keep the last checked pose occupied, with no further fit steps.
+            .chain(self.committing.iter().map(|(&k, s)| (k, s)))
             .chain(self.returning.iter().map(|(&k, (s, ..))| (k, s)))
     }
 
@@ -4597,6 +4619,55 @@ mod tests {
     #[test]
     fn a_wider_pair_stops_an_installed_step_when_another_body_enters() {
         guard_interrupted_pair(replica::kinds::sizes::Size::Medium, 820_000);
+    }
+
+    #[test]
+    fn a_fit_awaiting_commit_still_occupies_its_final_pose() {
+        use sim::controller::Joint;
+        let mut world = PutWorld::new();
+        world.put(1_960_000, [980_000, 980_000]).unwrap();
+        let key = world.crew;
+        let asm = &mut world.asm;
+        let s = asm.setting.get_mut(&key).unwrap();
+        let end = s.due;
+        s.checked = (end, s.end);
+        asm.step(&mut world.tree, end);
+        // Prepare the seating on a copy. The live tree still has the carried part.
+        let mut proposal = world.tree.frozen();
+        asm.ready.clear();
+        asm.due(&mut proposal, &world.acts, &mut world.mint, end, &|_| {
+            sim::ground::HUMAN_RADIUS
+        });
+        assert!(asm.committing.contains_key(&key));
+        assert_eq!(asm.ready.len(), 1);
+        let step = asm.ready[0].step;
+        assert!(step.seating());
+        let mut e = crate::engine::Engine::new(
+            asm.seating.header.clone(),
+            asm.seating.rules.clone(),
+            Vec::new(),
+            replica::ids::Scope([0x72; 16]),
+        );
+        let c = &world.witnesses;
+        let before = *c.body(world.stranger).unwrap();
+        let toward = |z| {
+            let mut after = before;
+            after.pose.position.z = z;
+            [before, after]
+        };
+        e.test_fitting(world.asm, key, world.load);
+        for at in [end, end + 50_000, end + 30_000_000] {
+            let mut joint = e.joint(&world.tree, &Default::default());
+            joint.crews(at);
+            assert!(joint.passes(c, toward(1_400_000)));
+            assert!(
+                !joint.passes(c, toward(-1_500_000)),
+                "crossing the unwritten part at {at}"
+            );
+        }
+        e.test_fit_written(key, step);
+        let mut joint = e.joint(&world.tree, &Default::default());
+        assert!(joint.crews(end + 30_050_000).is_empty());
     }
 
     #[test]
@@ -5564,6 +5635,8 @@ mod tests {
     /// A world in memory for [`Assembly::put`] itself (#5612): an open ground and a standing frame a crew of two has
     /// taken, with no served world, so every place in it is exact. The frame is the library's, with its own two posts.
     struct PutWorld {
+        load: Load,
+        witnesses: sim::controller::Controller,
         tree: Tree,
         acts: Activities,
         asm: Assembly,
@@ -6086,7 +6159,24 @@ mod tests {
             );
             let taken = taken?;
             let (turn, straight) = (taken.to.1, taken.held);
+            let mut witnesses = sim::controller::Controller::new();
+            let standing = Frame {
+                node: ground,
+                slot: None,
+            };
+            for (body, x, z) in [
+                (bodies[0], 5_980_000, 0),
+                (bodies[1], 4_020_000, 0),
+                (stranger, 5_000_000, 1_500_000),
+            ] {
+                let feet = surface
+                    .place(body, standing, Vec3::new(x, 0, z), Quat::IDENTITY)
+                    .unwrap();
+                witnesses.add(family.clone(), feet).unwrap();
+            }
             Ok(PutWorld {
+                load,
+                witnesses,
                 tree,
                 acts,
                 asm,

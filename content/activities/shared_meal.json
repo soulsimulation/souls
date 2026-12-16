@@ -109,7 +109,7 @@
       "starts": "act",
       "takes": {
         "bread": {"type": "thing", "select": {"of": "things", "kind": ["eden:bread_roll"], "in": "held", "anchor": "me", "order": "nearest", "rank": 1}},
-        "place": {"type": "slot"}
+        "place": {"type": "slot", "of": ["bread_west_a", "bread_west_b", "bread_west_c", "bread_east_a", "bread_east_b", "bread_east_c"]}
       },
       "needs": [{"need": "held_by_actor", "thing": {"arg": "bread"}}, {"need": "slot_free", "slot": {"arg": "place"}}],
       "steps": [{"step": "put", "slot": {"arg": "place"}}],

@@ -218,7 +218,7 @@
     "spindle": "spindle",
     "spin": "spin",
     "yarn": "yarn",
-    "howto_spin": "Set the spindle on a table, empty your hands, and spin one or two portions soft, firm or hard."
+    "howto_spin": "Set the spindle on a table, empty your hands, and spin one or two portions soft, firm or hard; unspin a portion to get its fibre back."
   },
   "card": {
     "text": "card",
@@ -229,7 +229,10 @@
     "spin": {
       "text": "howto_spin",
       "steps": [
-        {"form": "spin_soft"}
+        {"form": "spin_soft", "args": {"amount": 2}},
+        {"form": "spin_firm", "args": {"amount": 1}},
+        {"form": "spin_hard", "args": {"amount": 1}},
+        {"form": "unspin", "args": {"amount": 1}}
       ]
     }
   }
