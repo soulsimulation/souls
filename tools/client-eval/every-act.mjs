@@ -50,6 +50,7 @@ export const RULES = {
   not_holding_kind: 'the act needs another thing in hand (a watering can to water)',
   'thing.none-selected': 'the act needs a held thing of a sort (a bowl to serve into, a letter to post)',
   no_free_hand: 'the hands are full',
+  hand_not_empty: 'the act needs empty hands (knot work, a coffee grinder), with `next: put down what you hold`',
   'out-of-reach': 'the part the act touches is out of reach from where the Soul stands, with how far',
   'boarding-frame-away': 'a ride is away from its stop, with when it is back',
   'resource-held': 'the body is busy (aboard a boat, seated), with how to free it',
