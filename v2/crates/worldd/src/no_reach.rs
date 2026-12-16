@@ -44,10 +44,9 @@ use sim::walk::town::Town;
 pub const FILE: &str = "no-reach.json";
 /// The fact's format.
 pub const FORMAT: &str = "souls-no-reach/1";
-/// No place a body may stand lies within the form's reach of its point.
-pub const NO_PLACE: &str = "no-place-to-stand";
-/// Places within reach, none joined to the main ground.
-pub const NOT_REACHED: &str = "not-reached";
+/// No place a body may stand lies within the form's reach of its point; places within reach, none joined to the main
+/// ground. One source for both names: the planner's, which refuses a form's walk by them too (#8529).
+pub use sim::planner::{NO_PLACE, NOT_REACHED};
 
 /// One form of one thing whose walk point no body reaches: the point's name, why, and where the thing was when it was
 /// judged (its parent and place).

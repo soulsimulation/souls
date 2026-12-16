@@ -1079,6 +1079,34 @@ impl Sight<'_> {
         }
     }
 
+    /// When `body`'s walk at step `step` goes to a thing held in the hand of body `node` (the thing's parent is that
+    /// body, #8529): the holder's frame node and the point to walk to in it, the point's offset in the holder's frame
+    /// (the hand's place) turned with the holder and kept across the ground, its height the holder's feet (a body stands
+    /// on the floor, never at the hand's height); `Err` with words when `body` does not see the holder. `None` for any
+    /// other walk, a walk aimed at a body included.
+    fn held_by(&self, body: Id, step: usize, node: Id) -> Option<Result<(Id, Vec3), String>> {
+        let holder = self.bodies.get(&node)?;
+        let &(at_step, thing, _) = self.walks.get(&body)?;
+        if at_step != step || self.tree.node(self.tree.handle(thing)?)?.parent() != Some(node) {
+            return None;
+        }
+        if body != node && !self.seen(body, node) {
+            return Some(Err(format!(
+                "{} is held by {}, whom you do not see from where you stand; next: go where they are, or ask them \
+                 to bring it",
+                replica::world_model::show(thing),
+                replica::world_model::show(node)
+            )));
+        }
+        let place = self.tree.node(self.tree.handle(thing)?)?.place()?.position;
+        let off = holder.pose.orientation.rotate(place).ok()?;
+        let p = holder.pose.position;
+        Some(Ok((
+            holder.pose.frame.node,
+            Vec3::new(p.x + off.x, p.y, p.z + off.z),
+        )))
+    }
+
     fn on_shape(&self, body: Id, step: usize, node: Id) -> Option<Vec3> {
         let &(at_step, thing, ref point) = self.walks.get(&body)?;
         if at_step != step {
@@ -1515,9 +1543,11 @@ impl Geometry for Sight<'_> {
             return WalkPlan::Refused(name("body-unknown"), format!("{body:?} is not a body here"));
         };
         // A thing in a body's hand (one its own act made into its hand, #8529) has its point in its holder's frame,
-        // which is no node of the tree, so it was on no floor: the walk goes to where its holder stands.
-        let (node, at) = match self.bodies.get(&node) {
-            Some(holder) => (holder.pose.frame.node, holder.pose.position),
+        // which is no node of the tree, so it was on no floor: the walk goes to where its holder stands, once the
+        // walker sees the holder (`Sight::seen`, the rule a thing on its floor is seen by).
+        let (node, at) = match self.held_by(body, step, node) {
+            Some(Ok(p)) => p,
+            Some(Err(words)) => return WalkPlan::Refused(name("holder-not-seen"), words),
             None => (node, at),
         };
         let shape = self.on_shape(body, step, node);

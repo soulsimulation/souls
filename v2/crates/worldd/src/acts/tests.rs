@@ -491,30 +491,110 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
     assert!(planning.borrow().answers.is_empty());
 }
 
+/// #8529: the testworld with a Soul's body (on the open ground at `(0, 40 m)`, a node of the tree) holding a thing in
+/// its hand at `hand` (its frame's point), and another Soul on the building's upper floor; the walker, the holder,
+/// the upstairs Soul, the thing and the ground.
+fn held_world(hand: Vec3) -> (Town, [Moved; 3], Id, Id) {
+    use replica::effects::{Cause, Change, ChangeRec, Envelope, Part, Rest};
+    use replica::encode::{Value, encode};
+    use replica::pose::Pose;
+    use replica::world_model::Audience;
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let mut imported = import_eden::load(&generated.text).expect("the imported world");
+    let ground = imported.nodes["ground"];
+    let upstairs = imported.nodes["building/floor-1"];
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let s = |n| Id::new(Scope([0xca; 16]), n).unwrap();
+    let (walker, holder, thing, other) = (s(1), s(3), s(4), s(5));
+    let next = imported.tree.to_state().next;
+    // A kind the world's header holds; the test reads no entry of it.
+    let any = imported.nodes["building"];
+    let kind = imported
+        .tree
+        .node(imported.tree.handle(any).unwrap())
+        .unwrap()
+        .kind()
+        .clone();
+    let create = |k: u64, node: Id, frame: Id, at: Vec3| {
+        Effect {
+            envelope: Envelope {
+                sequence: next + k,
+                at: 0,
+                cause: Cause::Intent(s(90)),
+                actor: Actor::Creator(s(91)),
+                audience: Audience::Everyone,
+                node: frame,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Create {
+                    node,
+                    kind: kind.clone(),
+                    pose: Pose {
+                        frame: replica::pose::Frame {
+                            node: frame,
+                            slot: None,
+                        },
+                        position: at,
+                        orientation: Quat::IDENTITY,
+                        support: replica::pose::Support::None,
+                    },
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        }
+        .to_value()
+    };
+    let part = Part::read(
+        &encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (
+                2,
+                Value::Array(vec![
+                    create(0, holder, ground, Vec3::new(0, 0, 40_000_000)),
+                    create(1, thing, holder, hand),
+                ]),
+            ),
+        ])))
+        .unwrap(),
+    )
+    .unwrap();
+    imported
+        .tree
+        .apply(&header, &part)
+        .expect("the body and its held thing");
+    let town = Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).unwrap();
+    let on = |who: Id, node: Id, at: Vec3| {
+        town.surfaces[&node]
+            .place(who, Frame { node, slot: None }, at, Quat::IDENTITY)
+            .unwrap()
+    };
+    let w = on(walker, ground, Vec3::new(3_000_000, 0, 40_000_000));
+    let h = on(holder, ground, Vec3::new(0, 0, 40_000_000));
+    let mut o = h;
+    o.id = other;
+    o.pose.frame.node = upstairs;
+    o.pose.support = replica::pose::Support::Surface {
+        surface: upstairs,
+        height: 0,
+    };
+    (town, [w, h, o], thing, ground)
+}
+
 /// #8529: a walk to a thing in a body's hand (a dumbbell the walker's own act made into its hand) goes to where its
-/// holder stands. The thing's point is in its holder's frame, which is no node of the tree: asked as it was, the walk
-/// was refused `souls:no-way` "[0, 0, 0] mm in <the Soul> is on no floor a body walks".
+/// holder stands, the hand's offset turned with it and kept across the ground, on the ground. The thing's point is in
+/// its holder's frame: asked as it was, the walk was refused `souls:no-way` "[0, 0, 0] mm in
+/// <the Soul> is on no floor a body walks". A walk to a thing held by a Soul the walker does not see is refused in
+/// words; a walk aimed at a body itself, no thing held, is planned as before.
 #[test]
 fn a_walk_to_a_thing_in_a_hand_goes_to_its_holder() {
-    let generated = testworld::generate(1, 0).expect("the synthetic world");
-    let imported = import_eden::load(&generated.text).expect("the imported world");
-    let ground = imported.nodes["ground"];
-    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
-    let mut town =
-        Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
-    let id = Id::new(Scope([0xca; 16]), 1).unwrap();
+    let hand = Vec3::new(300_000, 1_000_000, 200_000);
+    let (mut town, [walker, holder, upstairs], thing, ground) = held_world(hand);
     let intent = Id::new(Scope([0xca; 16]), 2).unwrap();
-    let body = town.surfaces[&ground]
-        .place(
-            id,
-            Frame {
-                node: ground,
-                slot: None,
-            },
-            Vec3::new(0, 0, 40_000_000),
-            Quat::IDENTITY,
-        )
-        .unwrap();
+    let id = walker.id;
     let walk_key = FormKey {
         body: id,
         intent,
@@ -529,18 +609,27 @@ fn a_walk_to_a_thing_in_a_hand_goes_to_its_holder() {
     let toward = BTreeMap::new();
     let planning = RefCell::new(Planning::default());
     let makes = RefCell::new(Makes::default());
+    let to_thing = Name::new(skills::form_runner::TO_THING).unwrap();
     let sight = Sight {
-        bodies: Arc::new(BTreeMap::from([(id, body)])),
+        bodies: Arc::new(BTreeMap::from([
+            (id, walker),
+            (holder.id, holder),
+            (upstairs.id, upstairs),
+        ])),
         carrying: Arc::new(BTreeSet::new()),
         tree: split.shared.tree,
         split: Some(RefCell::new(split)),
-        builds: Arc::new(BTreeMap::from([(id, Build::STANDARD)])),
+        builds: Arc::new(BTreeMap::from([
+            (id, Build::STANDARD),
+            (holder.id, Build::STANDARD),
+            (upstairs.id, Build::STANDARD),
+        ])),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::from([(id, (intent, 0, 0))]),
-        walks: BTreeMap::new(),
+        walks: BTreeMap::from([(id, (0, thing, to_thing.clone()))]),
         approaches: Default::default(),
         swing_sets: Default::default(),
         sit_walks: BTreeMap::new(),
@@ -553,10 +642,15 @@ fn a_walk_to_a_thing_in_a_hand_goes_to_its_holder() {
         map: Arc::clone(&map),
     };
     sim::commit::mark_clock_thread();
-    // The held thing's point: its own place in the hand, in the holder's frame.
     let reach = skills::form_runner::REACH;
     assert_eq!(
-        sight.plan_walk(id, 0, id, Vec3::ZERO, reach),
+        sight.held_by(id, 0, upstairs.id),
+        None,
+        "a body holding nothing"
+    );
+    // The held thing's point: its own place in the hand, in the holder's frame.
+    assert_eq!(
+        sight.plan_walk(id, 0, holder.id, hand, reach),
         WalkPlan::Pending
     );
     let asked = planning.borrow().queued[&walk_key].clone();
@@ -565,8 +659,8 @@ fn a_walk_to_a_thing_in_a_hand_goes_to_its_holder() {
     };
     assert_eq!(
         (node, at),
-        (ground, body.pose.position),
-        "asked where the holder stands"
+        (ground, Vec3::new(300_000, 0, 40_200_000)),
+        "asked where the holder stands, the hand's offset kept across the ground"
     );
     let answered = planner.answer(&sim::host::Wants {
         form_map: Some(Arc::clone(&map)),
@@ -575,14 +669,32 @@ fn a_walk_to_a_thing_in_a_hand_goes_to_its_holder() {
     });
     sim::commit::mark_clock_thread();
     planning.borrow_mut().receive(answered.forms);
-    let plan = sight.plan_walk(id, 0, id, Vec3::ZERO, reach);
+    let plan = sight.plan_walk(id, 0, holder.id, hand, reach);
     assert!(
-        !matches!(
-            plan,
-            WalkPlan::NoWay(_) | WalkPlan::Refused(..) | WalkPlan::Pending
-        ),
+        matches!(plan, WalkPlan::Legs(_)),
         "the walk is planned: {plan:?}"
     );
+    // Held by a Soul a storey up, whom the walker does not see: refused in words, never walked to blind.
+    let mut held_up = BTreeMap::new();
+    held_up.insert(id, (1, thing, to_thing));
+    let sight = Sight {
+        walks: held_up,
+        context: BTreeMap::from([(id, (intent, 0, 1))]),
+        bodies: Arc::new(BTreeMap::from([
+            (id, walker),
+            (holder.id, {
+                let mut h = upstairs;
+                h.id = holder.id;
+                h
+            }),
+        ])),
+        ..sight
+    };
+    let WalkPlan::Refused(why, words) = sight.plan_walk(id, 1, holder.id, hand, reach) else {
+        panic!("refused when the holder is not seen");
+    };
+    assert_eq!(why.as_str(), "holder-not-seen");
+    assert!(words.contains("next: "), "{words}");
 }
 
 #[test]

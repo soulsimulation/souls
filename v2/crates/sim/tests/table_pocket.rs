@@ -134,3 +134,24 @@ fn a_walk_into_a_closed_pocket_round_a_table_is_refused_not_reached() {
     );
     assert!(r.detail.contains("next: "), "{}", r.detail);
 }
+
+#[test]
+fn a_walker_already_at_the_place_the_second_look_finds_is_done() {
+    // A walker standing on the place any walker may stand within reach of the box's stand point: the second look's
+    // walk there has nothing to go, and is a walk that is done, never `not-reached`.
+    let (mut town, table) = world(false);
+    let point = Vec3::new(0, 735_000, 650_000);
+    let reach = skills::form_runner::REACH;
+    let (floor, place) = town
+        .view()
+        .walk_end(table, point, reach, None, None, None, None)
+        .expect("a place to stand");
+    let body = stand(&town, id(1), floor, place);
+    let legs = sim::planner::unreached(&town.view(), &body, (table, point, reach), None, None)
+        .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+    assert_eq!(
+        legs.last().map(|l| l.to),
+        Some(place),
+        "it stays where it stands"
+    );
+}

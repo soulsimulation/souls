@@ -497,9 +497,10 @@ impl Planner {
 }
 
 /// A form walk's second look, when its walker reaches no place it found (#8529): where any walker may stand within
-/// `reach` of `at` (µm, `node`'s frame), the legs there when `body` reaches it; else [`NOT_REACHED`] with the route's
-/// reason, or [`NO_PLACE`] when there is no such place.
-fn unreached(
+/// `reach` of `at` (µm, `node`'s frame), the legs there when `body` reaches it (one leg to where it stands when it is
+/// there already: the walk is done); else [`NOT_REACHED`] with the route's reason, or [`NO_PLACE`] when there is no
+/// such place. One place is judged, the one [`crate::walk::town::View::walk_end`] gives any walker.
+pub fn unreached(
     view: &crate::walk::town::View<'_>,
     body: &crate::mover::Body,
     (node, at, reach): (Id, Vec3, i64),
@@ -514,7 +515,9 @@ fn unreached(
         })?;
     let r = match view.plan(body, floor, to) {
         Ok(legs) if !legs.is_empty() => return Ok(legs),
-        Ok(_) => "no route".to_owned(),
+        Ok(_) => {
+            return Ok(vec![crate::walk::Leg { to, link: None }]);
+        }
         Err(e) => format!("{}: {}", e.name, e.detail),
     };
     let (on, p) = view
@@ -523,8 +526,8 @@ fn unreached(
     Err(Refusal {
         name: NOT_REACHED,
         detail: format!(
-            "no place to stand within {} mm of {} in {} is reached from where you stand ({r}); next: act on a \
-             thing you can walk to",
+            "the place to stand within {} mm of {} in {} is not reached from where you stand ({r}); next: act on \
+             a thing you can walk to",
             reach / 1000,
             mm(p),
             replica::world_model::show(on)
