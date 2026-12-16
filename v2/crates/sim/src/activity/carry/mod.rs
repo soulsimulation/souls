@@ -15,9 +15,8 @@
 //!   ground's plan, from the follower's start), the follower [`SPAN`] behind the leader on the trail, and at every
 //!   [`SWEEP_STEP`] the board's outline is checked against fixed geometry ([`Fixed`]). A clip refuses the carry
 //!   before the lift as `carry-board-clips`, naming where; nothing is written.
-//! - **Fixed geometry** ([`Fixed`]): every box N3 cuts for a walking body (a height span within [`BODY_LOW`] to
-//!   [`BODY_HIGH`] of its floor), on the open ground and on the lowest floor of each building, on the open ground's
-//!   plan. The board's outline is its 2 m by [`HALF_WIDTH`] times two; touching is not overlapping.
+//! - **Fixed geometry** ([`Fixed`]): the boxes above open ground and on the lowest floor of each building,
+//!   on the open ground's plan. Walkers and loads each check the height span they occupy.
 //! - **Lift and set down are short tracks** (#5067, [`Hoist`]): one change of parent each (T1's leave and arrive under
 //!   one transfer id) where the load already is, and a track of the node, one motion sample a tick, with the load in
 //!   its slot all the while. A lift ([`Carry::lift`]) puts the load in the slot with the node's first sample where the
@@ -1188,12 +1187,26 @@ fn bounds(q: &Quad) -> [i64; 4] {
 /// Cells of the index, µm.
 const CELL: i64 = 4_000_000;
 
-fn spans(y0: i64, y1: i64, floor: i64) -> bool {
-    y1 > floor + BODY_LOW * 1000 && y0 < floor + BODY_HIGH * 1000
+/// Preserve the surface used for body-height and overhead boxes. Only a box that
+/// was below every such span needs a new reference height. A nearby higher floor
+/// must never turn an existing lintel into a low support.
+fn floor_band(y0: i64, y1: i64, levels: impl Iterator<Item = i64> + Clone) -> Option<[i64; 2]> {
+    let above = |clearance| {
+        levels
+            .clone()
+            .filter(|&y| y1 > y + clearance && y <= y0 + BODY_LOW * 1000)
+            .max()
+    };
+    let floor = levels
+        .clone()
+        .find(|&y| y1 > y + BODY_LOW * 1000 && y0 < y + BODY_HIGH * 1000)
+        .or_else(|| above(BODY_LOW * 1000))
+        .or_else(|| above(0))?;
+    Some([y0 - floor, y1 - floor])
 }
 
-/// The fixed geometry a carried board must not overlap, on the open ground's plan (µm): every box a walking body is
-/// cut against, on the open ground and on the lowest floor of each building on it, indexed by 4 m cells.
+/// The fixed geometry a carried board must not overlap, on the open ground's plan (µm): boxes above the open
+/// ground and on the lowest floor of each building on it, indexed by 4 m cells.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fixed {
     pub quads: Vec<Quad>,
@@ -1224,8 +1237,8 @@ impl Fixed {
                 .iter()
                 .fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4]);
             let g = Terrain::ground(t, c[0], c[1], s.y0);
-            // 0.135 C7: every box above a step, however high: a load held high meets a lintel or a beam seated high.
-            if s.y1 > g + BODY_LOW * 1000 {
+            // A load can hang below a walking step or extend above the workers.
+            if s.y1 > g {
                 quads.push(s.ring);
                 heights.push([s.y0 - g, s.y1 - g]);
             }
@@ -1261,23 +1274,10 @@ impl Fixed {
                 continue;
             };
             for b in &s.solids {
-                // Read against a surface a walking body meets it from, else the highest it stands above a step over
-                // (a lintel over the floor; 0.135 C7).
-                let over = || {
-                    s.surfaces
-                        .iter()
-                        .filter(|f| b.y1 > f.y + BODY_LOW * 1000 && f.y <= b.y0 + BODY_LOW * 1000)
-                        .max_by_key(|f| f.y)
-                };
-                let Some(f) = s
-                    .surfaces
-                    .iter()
-                    .find(|f| spans(b.y0, b.y1, f.y))
-                    .or_else(over)
-                else {
+                let Some(band) = floor_band(b.y0, b.y1, s.surfaces.iter().map(|f| f.y)) else {
                     continue;
                 };
-                heights.push([b.y0 - f.y, b.y1 - f.y]);
+                heights.push(band);
                 let mut q = [[0; 2]; 4];
                 for (k, v) in b.ring.iter().enumerate() {
                     let p = x.point(Vec3::new(v[0], 0, v[1]))?;

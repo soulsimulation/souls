@@ -26,14 +26,15 @@ fn part_pose(tree: &Tree, part: Id, ground: Id) -> Option<Xform> {
     xform_to(tree, tree.handle(part)?, tree.handle(ground)?).ok()
 }
 
-/// The root's actual step enclosed by a rectangle, against the full height
-/// of fixed and already seated material, including the part being held.
+/// The root's actual step, enclosed by a rectangle. Keep the walking cutoff
+/// previously applied while collecting the boxes. Loads use their own height
+/// span and can meet material below this step.
 fn clear(fixed: &Fixed, build: Build, a: Vec3, b: Vec3) -> bool {
     let r = build.size.radius_mm() * 1000;
     let (l, h) = (a.x.min(b.x) - r, a.x.max(b.x) + r);
     let (n, f) = (a.z.min(b.z) - r, a.z.max(b.z) + r);
     let band = [
-        build.hover_mm * 1000,
+        build.hover_mm.max(sim::ground::BODY_LOW) * 1000,
         (build.hover_mm + build.height_mm) * 1000,
     ];
     fixed
@@ -632,6 +633,32 @@ mod tests {
                 side.half = 300_000;
                 assert!(side.inset(hand, inner, Build::STANDARD).is_none());
             }
+        }
+    }
+
+    #[test]
+    fn a_low_strip_blocks_the_load_before_it_blocks_a_step() {
+        let [a, b] = [-310_000, 310_000].map(|x| Vec3::new(x, 0, 0));
+        let strip = [
+            [-1_000, -40_000],
+            [1_000, -40_000],
+            [1_000, 40_000],
+            [-1_000, 40_000],
+        ];
+        let step = sim::ground::BODY_LOW * 1000;
+        for top in [102_000, step, step + 1] {
+            let fixed = Fixed::with_heights(vec![strip], vec![[0, top]]);
+            assert!(fixed.hit_but(&strip, [60_000, 2_040_000], &[]).is_some());
+            assert_eq!(clear(&fixed, Build::STANDARD, a, b), top <= step);
+            assert!(clear(
+                &fixed,
+                Build {
+                    hover_mm: 300,
+                    ..Build::STANDARD
+                },
+                a,
+                b
+            ));
         }
     }
 
