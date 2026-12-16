@@ -5655,7 +5655,7 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
     // The festival balloon at (290, 65) m; its door 1.6 m toward -x. Born 1 m beyond the door.
-    let (served, mut soul, dir, lines) = serve_lines(&facts, "287.40,65.00", "i3691", lineage);
+    let (mut served, mut soul, dir, lines) = serve_lines(&facts, "287.40,65.00", "i3691", lineage);
     let rides: Vec<(String, [f64; 2], i64, i64)> = lines
         .iter()
         .filter_map(|l| {
@@ -5687,13 +5687,21 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
         )
         .unwrap();
         let stream = dir.join(world.get("stream").and_then(|v| v.str()).unwrap());
-        let pointer = Pointer::read(&std::fs::read(stream.join("pointer")).unwrap()).unwrap();
+        // worldd listens before its stream publishes its first part (#8424): wait for one while worldd runs.
+        let (pointer, pointer_bytes) = loop {
+            let bytes = std::fs::read(stream.join("pointer")).unwrap();
+            let pointer = Pointer::read(&bytes).unwrap();
+            if pointer.newest.is_some() {
+                break (pointer, bytes);
+            }
+            if let Some(status) = served.0.try_wait().expect("worldd's state") {
+                panic!("worldd ended ({status}) before its public stream published a part");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
         let headers = stream.ancestors().nth(3).unwrap().join("headers");
         let header = std::fs::read(headers.join(replica::encode::to_hex(&pointer.header))).unwrap();
-        let Value::Map(fields) = decode(&std::fs::read(stream.join("pointer")).unwrap())
-            .unwrap()
-            .value
-        else {
+        let Value::Map(fields) = decode(&pointer_bytes).unwrap().value else {
             panic!("the pointer is a map")
         };
         let Some(Value::Bytes(generation)) = fields.get(&8) else {
@@ -9050,7 +9058,7 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
     let text = std::fs::read_to_string(&facts).unwrap();
     let im = import_eden::load(&text).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    // Eden's stock with the street crate seeded at 1, kept under the checkout so its libraries are found above it.
+    // Eden's stock with the street crate seeded at 1 and a parcel crate at 0, kept under the checkout so its libraries are found above it.
     let mut stock = replica::rules::json::parse(
         &std::fs::read_to_string(format!("{root}/content/worlds/eden/stock.json")).unwrap(),
     )
@@ -9062,6 +9070,14 @@ fn a_take_lowers_its_containers_count_and_an_empty_one_refuses() {
             0,
             replica::rules::json::parse(
                 r#"{"entry": "eden:crate", "stock": "apples", "where": {"name": ["street-crate-1"]}, "count": 1}"#,
+            )
+            .unwrap(),
+        );
+        // Eden's own stock no longer starts any crate empty (#8421), so this test seeds its empty one itself.
+        rows.insert(
+            0,
+            replica::rules::json::parse(
+                r#"{"entry": "eden:crate", "stock": "apples", "where": {"name": ["office-f0-parcels-1"]}, "count": 0}"#,
             )
             .unwrap(),
         );
