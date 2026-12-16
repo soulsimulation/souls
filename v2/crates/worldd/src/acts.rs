@@ -1730,7 +1730,13 @@ impl Sight<'_> {
             }
             self.carry(view, target, p, &|f| self.same_frame(f, floor))
                 .map(|(_, p)| p)
-                .or_else(|| self.through_root(target, p, floor))
+                .or_else(|| {
+                    // #8563: through the tree's root only to a point in a doorway or stair joined to the body's
+                    // floor (a door in the building's wall), never through a shut wall to a thing past it.
+                    let q = self.through_root(target, p, floor)?;
+                    let (on, at, _) = view.on_floor(target, p)?;
+                    view.in_passage_joined(on, at, floor).then_some(q)
+                })
         };
         if !drawn_in_parent(n) {
             return sim::reach::to_thing(entry, build, from, point.as_str(), on);
@@ -2024,7 +2030,12 @@ impl Sight<'_> {
                     (sim::walk::node_of(me), me.pose.position),
                     door,
                 )?;
-                Some((node, p))
+                // The map snaps a place to its own grid: the place it gives is judged clear of the swing again.
+                let on = match node == floor {
+                    true => p,
+                    false => crate::swing::into_frame(self.tree, node, p, floor)?,
+                };
+                (!held([on.x, on.z])).then_some((node, p))
             })
             .flatten()
         };
@@ -2043,18 +2054,20 @@ impl Sight<'_> {
             .filter(|q| !held(*q))
             .filter_map(|q| Some((q, stands(q)?)))
             .min_by_key(|(q, (node, _))| (Some(*node) != mine, gap(*q)));
+        // With no such place, the aim pushed out of every sweep.
+        let swept = || {
+            let q = sweeps
+                .iter()
+                .fold([aim.x, aim.z], |q, s| s.clear_of(q, clear));
+            (floor, at, Vec3::new(q[0], aim.y, q[1]))
+        };
         match found {
             Some((_, (node, p))) if node == floor => (floor, at, p),
             // The walk goes to the place's own floor, the point carried there through the tree's root (a door at the
             // world's top is in no building's subtree).
             Some((_, (node, p))) => crate::swing::into_frame(self.tree, floor, at, node)
-                .map_or((floor, at, aim), |at| (node, at, p)),
-            None => {
-                let q = sweeps
-                    .iter()
-                    .fold([aim.x, aim.z], |q, s| s.clear_of(q, clear));
-                (floor, at, Vec3::new(q[0], aim.y, q[1]))
-            }
+                .map_or_else(swept, |at| (node, at, p)),
+            None => swept(),
         }
     }
 

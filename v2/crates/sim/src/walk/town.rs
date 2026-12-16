@@ -4726,6 +4726,19 @@ impl<'a> View<'a> {
         (!passage && self.map.may_reach(start.piece, to.piece)).then_some(p)
     }
 
+    /// Whether `p` (µm, `node`'s frame) lies in the passage of a doorway or stair with an end on `node` and another on
+    /// floor `floor` ([`in_passage_indexed`]'s passages): a place that link joins to `floor` (#8563: a door's point on
+    /// the ground in its doorway, from the building's floor). One test per link on `node`.
+    pub fn in_passage_joined(&self, node: Id, p: Vec3, floor: Id) -> bool {
+        let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
+        links.iter().any(|&(bi, li)| {
+            let b = &self.buildings[bi as usize];
+            let l = &b.links[li as usize];
+            l.ends.iter().flatten().any(|e| e.floor == floor)
+                && link_passage(b, l, self.ground, node, p, None, false, CLEARS) != Lies::Clear
+        })
+    }
+
     /// [`View::stand_reached`] for a body that acts at thing `door`'s own doorway (#8563): a place in that doorway, or
     /// at any doorway's mouth, counts, as [`View::walk_end`]'s mouth search lets a walk end there
     /// ([`in_mouth_indexed`]). One lookup, no route search.

@@ -1996,18 +1996,9 @@ fn i8354_the_place_clear_of_a_walled_doors_swing_has_room_and_is_reached() {
     );
 }
 
-/// #8563: a door at the world's top (as Eden places its outer doors, `parent: null`), standing 0.9 m out of its wall
-/// past the building's floor (Eden's library and café doors lie about 1 m past theirs), its point on the open ground in
-/// its own doorway, its leaf swinging out over the ground, the opener outside in the swing. The point is no place
-/// [`View::stand_reached`] allows (it is in the doorway's passage) and is one the door's own walk may end at; the
-/// leaf's sweep is measured from the building's floor through the tree's root (before, a door under the open ground
-/// was never carried onto the building's floor, so a body inside was never found in its swing); and the approach's
-/// aim is a place clear of the swing, on the floor it lies on, that the opener can stand on and reach, within a hand
-/// of the point. On Eden every clear place on the ground there is in the doorway's passage, which this world does not
-/// reproduce; `c25_doors_from_either_side` covers that on Eden itself.
-#[test]
-fn i8563_a_door_at_the_root_with_its_point_in_its_doorway_is_approached_clear_of_its_swing() {
-    const OUT: i64 = 900_000;
+/// #8563: the synthetic world with its building's front door written at the world's top (as Eden places its outer
+/// doors, `parent: null`), moved `out` µm out of its wall.
+fn root_door_world(out: i64) -> import_eden::Import {
     let generated = testworld::generate(1, 0).expect("the synthetic world");
     // The front door's place in the world, read from the world as generated: its pose under the building, turned by
     // the building's yaw, then the same door written at the world's top.
@@ -2020,7 +2011,7 @@ fn i8563_a_door_at_the_root_with_its_point_in_its_doorway_is_approached_clear_of
         t.root(),
     )
     .unwrap()
-    .point(Vec3::new(0, 0, -OUT))
+    .point(Vec3::new(0, 0, -out))
     .unwrap();
     let key = "\"id\":\"door-building-front\",";
     let start = generated.text.find(key).expect("the front door's thing");
@@ -2048,7 +2039,109 @@ fn i8563_a_door_at_the_root_with_its_point_in_its_doorway_is_approached_clear_of
         &generated.text[..parent],
         &generated.text[end..]
     );
-    let imported = import_eden::load(&text).expect("the world with its front door at the top");
+    import_eden::load(&text).expect("the world with its front door at the top")
+}
+
+/// #8563 (review): a reach from a building's floor through the tree's root goes only to a point in a doorway or stair
+/// joined to that floor. From inside, the door's handle in its doorway is measured; a point of the same thing past the
+/// shut wall beside the doorway, within 1.5 m of the building's floors, is not: the hand does not reach through a wall.
+#[test]
+fn i8563_a_reach_through_the_root_never_goes_through_a_shut_wall() {
+    let imported = root_door_world(900_000);
+    let ground = imported.nodes["ground"];
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut town =
+        Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).expect("the town");
+    let nodes = imported.nodes;
+    let floor0 = nodes["building/floor-0"];
+    let door = nodes["door-building-front"];
+    let kind = plain(
+        town.tree
+            .node(town.tree.handle(door).unwrap())
+            .unwrap()
+            .kind(),
+    )
+    .to_owned();
+    // In the door's frame (the room behind it, +z; its wall 0.9 m in): a body 0.5 m inside the wall, 1.9 m along it.
+    let inside =
+        crate::swing::into_frame(&town.tree, door, Vec3::new(1_900_000, 0, 1_400_000), floor0)
+            .unwrap();
+    let body = Id::new(Scope([0xcd; 16]), 1).unwrap();
+    let frame = Frame {
+        node: floor0,
+        slot: None,
+    };
+    let me = town.surfaces[&floor0]
+        .place(body, frame, inside, Quat::IDENTITY)
+        .expect("a place inside, by the wall");
+    // Points only, no box: the handle in the doorway, and a point 1.9 m along, just past the wall's outer face.
+    let entry = replica::rules::json::parse(
+        r#"{"kind":"t:door","points":{"handle":{"at_mm":[600,1000,-100]},"past_wall":{"at_mm":[1900,1000,700]}}}"#,
+    )
+    .unwrap();
+    let kinds = Json::Obj(vec![(kind, entry)]);
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let split = town.split(1);
+    let sight = Sight {
+        bodies: Arc::new(BTreeMap::from([(body, me)])),
+        carrying: Arc::new(BTreeSet::new()),
+        tree: split.shared.tree,
+        split: Some(RefCell::new(split)),
+        builds: Arc::new(BTreeMap::from([(body, Build::STANDARD)])),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::new(),
+        sit_walks: BTreeMap::new(),
+        approaches: Default::default(),
+        swing_sets: BTreeMap::new(),
+        goals: BTreeSet::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
+        map: Arc::new(Versions::default()),
+    };
+    let past = crate::swing::into_frame(sight.tree, door, Vec3::new(1_900_000, 0, 700_000), floor0)
+        .unwrap();
+    assert!(
+        sight
+            .through_root(door, Vec3::new(1_900_000, 1_000_000, 700_000), floor0)
+            .is_some(),
+        "the point past the wall lies within 1.5 m of the building's floors: {past:?}"
+    );
+    let name = |n: &str| Name::new(n).unwrap();
+    let handle = sight.to_thing(body, floor0, inside, door, &name("handle"));
+    let wall = sight.to_thing(body, floor0, inside, door, &name("past_wall"));
+    println!("#8563 from inside: the handle {handle:?}, the point past the wall {wall:?}");
+    assert!(
+        handle.is_some(),
+        "the handle in the doorway is measured from inside"
+    );
+    assert_eq!(
+        wall, None,
+        "a point past the shut wall is not reached from inside"
+    );
+}
+
+/// #8563: a door at the world's top (as Eden places its outer doors, `parent: null`), standing 0.9 m out of its wall
+/// past the building's floor (Eden's library and café doors lie about 1 m past theirs), its point on the open ground in
+/// its own doorway, its leaf swinging out over the ground, the opener outside in the swing. The point is no place
+/// [`View::stand_reached`] allows (it is in the doorway's passage) and is one the door's own walk may end at; the
+/// leaf's sweep is measured from the building's floor through the tree's root (before, a door under the open ground
+/// was never carried onto the building's floor, so a body inside was never found in its swing); and the approach's
+/// aim is a place clear of the swing, on the floor it lies on, that the opener can stand on and reach, within a hand
+/// of the point. On Eden every clear place on the ground there is in the doorway's passage, which this world does not
+/// reproduce; `c25_doors_from_either_side` covers that on Eden itself.
+#[test]
+fn i8563_a_door_at_the_root_with_its_point_in_its_doorway_is_approached_clear_of_its_swing() {
+    const OUT: i64 = 900_000;
+    let imported = root_door_world(OUT);
     let ground = imported.nodes["ground"];
     let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
     let mut town =
