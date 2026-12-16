@@ -719,7 +719,7 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     walk_all(
         &mut hands,
         g,
-        &[(0, at(-1_750, -1_750)), (3, at(-1_750, 1_750))],
+        &[(0, at(-1_750, -1_920)), (3, at(-1_750, 1_920))],
         "the rail crew 0.9 m outside rail 1's posts",
     );
     done(
@@ -750,7 +750,7 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     walk_all(
         &mut hands,
         g,
-        &[(0, at(-2_850, -1_750)), (3, at(-2_850, 1_750))],
+        &[(0, at(-2_850, -1_920)), (3, at(-2_850, 1_920))],
         "rail 1 carried 1.1 m on west",
     );
     let set_down = set_downs(&w);

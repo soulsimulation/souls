@@ -1190,7 +1190,7 @@ const KBEAM: [(&str, i64, i64); 4] = [
     ("beam_high_r", 1_072, 1_572),
 ];
 /// Where a beam's carriers stand along z, at its ends outside the frames.
-const KBEAM_END: i64 = 1_547;
+const KBEAM_END: i64 = 1_740;
 /// Where a frame's holders stand beside its edges, mm along x from the bay's middle (`deck_kinds.rs`'s stance).
 const KBESIDE: i64 = 1_060;
 
@@ -1535,9 +1535,13 @@ impl Kinds {
     /// Two holders for frame `f`, Souls `a` and `b` beside its edges outside the bay: a crew offered on the frame
     /// (`carry offer <b> --on <frame>`), accepted.
     fn offer_holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
+        self.offer_at(f, (a, b), KBESIDE)
+    }
+
+    fn offer_at(&mut self, f: usize, (a, b): (usize, usize), offset: i64) -> Id {
         let z = outside(FRAME_Z[f]);
         self.walk(
-            &[(a, (KBESIDE, z)), (b, (-KBESIDE, z))],
+            &[(a, (offset, z)), (b, (-offset, z))],
             "two holders beside a frame",
         );
         let (frame, activity) = (
@@ -1560,7 +1564,9 @@ impl Kinds {
     }
 
     fn holders(&mut self, f: usize, (a, b): (usize, usize)) -> Id {
-        let made = self.offer_holders(f, (a, b));
+        // Stay outside the frame and leave a lane on either side
+        // for the pair walking beyond the ends of the long stock.
+        let made = self.offer_at(f, (a, b), 370);
         let got = self.hands[b].act("activity:accept", made, BTreeMap::new());
         self.ok(got, "the other holder accepts");
         made
@@ -1887,6 +1893,18 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
 
     // (3) The beams, the 1.8 m ones first, each to its pile.
     for (slot, dx, pile) in [KBEAM[2], KBEAM[3], KBEAM[0], KBEAM[1]] {
+        // Cross outside the holders before approaching the other side.
+        let paths = [0, 5].map(|s| body_at(&k.w, body_of(&k.w, k.w.souls[s])).x - Bay::at(0, 0).x);
+        if paths[0].signum() != dx.signum() {
+            k.walk(
+                &[(0, (paths[0] / 1000, -2900)), (5, (paths[1] / 1000, 2900))],
+                "walk out beyond the holders",
+            );
+            k.walk(
+                &[(0, (dx, -2900)), (5, (dx, 2900))],
+                "cross outside the holders",
+            );
+        }
         k.walk(
             &[(0, (dx, -KBEAM_END)), (5, (dx, KBEAM_END))],
             "Souls 1 and 6 to a beam's ends",
@@ -1907,6 +1925,14 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         assert_eq!(origin_at(&k.w, beam), None, "{slot} laid back: no origin");
         k.leave(0, c);
         k.leave(5, c);
+    }
+
+    // The carriers are finished. Clear the swing before either frame comes down.
+    for (z, a, b) in [(outside(FRAME_Z[0]), 1, 2), (outside(FRAME_Z[1]), 3, 4)] {
+        k.walk(
+            &[(a, (KBESIDE, z)), (b, (-KBESIDE, z))],
+            "holders beside the frame for lowering",
+        );
     }
 
     // (A holder's leave of frame 1, braced by nothing now, would be kept and frame 1 taken down first: the fifth order,
