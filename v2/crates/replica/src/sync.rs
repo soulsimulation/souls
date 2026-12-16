@@ -411,6 +411,21 @@ fn size(v: &Value) -> u64 {
     encode(v).map_or(0, |b| b.len() as u64)
 }
 
+/// The hash of the record that holds field `n` of a node whose record is `record` as a big field (key 0,
+/// `tree::BIG_FIELD`), if it names one; [`Copy::field`] reads it when its field 6 has no field `n`.
+pub fn big_field(record: &BTreeMap<u64, Value>, n: u64) -> Option<&[u8]> {
+    let Some(Value::Array(bigs)) = record.get(&0) else {
+        return None;
+    };
+    bigs.iter().find_map(|p| match p {
+        Value::Array(p) => match p.as_slice() {
+            [Value::Uint(f), Value::Bytes(h)] if *f == n => Some(h.as_slice()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 impl Copy {
     /// Each scope node's hash.
     pub fn roots(&self) -> &BTreeMap<Id, Vec<u8>> {
@@ -682,17 +697,7 @@ impl Copy {
         {
             return Some(v.clone());
         }
-        let Some(Value::Array(bigs)) = record.get(&0) else {
-            return None;
-        };
-        let h = bigs.iter().find_map(|p| match p {
-            Value::Array(p) => match p.as_slice() {
-                [Value::Uint(f), Value::Bytes(h)] if *f == n => Some(h),
-                _ => None,
-            },
-            _ => None,
-        })?;
-        match decode(self.record(h)?).ok()?.value {
+        match decode(self.record(big_field(record, n)?)?).ok()?.value {
             Value::Map(mut r) => match r.remove(&6) {
                 Some(Value::Map(mut f)) => f.remove(&n),
                 _ => None,

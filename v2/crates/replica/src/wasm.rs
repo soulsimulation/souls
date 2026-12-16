@@ -27,8 +27,13 @@ use crate::pose::{Quat, Support, Vec3};
 use crate::rules::json;
 use crate::sync::{Copy, Descent, read_hashes, read_records, wire};
 use crate::world_model::{Audience, Kind, plain, takes};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
+
+#[cfg(feature = "vectors")]
+mod resyncs;
 
 fn js(r: impl std::fmt::Display) -> JsError {
     JsError::new(&r.to_string())
@@ -1172,7 +1177,7 @@ fn kinds_json(
 
 /// A node on the copy: its kind's full name and its parent.
 struct Held {
-    kind: String,
+    kind: Rc<str>,
     parent: Option<Id>,
     doorway: bool,
     /// The fields asked for by number, as the copy holds them (the fields a rows operation merges into).
@@ -1181,87 +1186,187 @@ struct Held {
     definition: Option<(String, Vec<u8>)>,
 }
 
+/// What [`held`] reads of one record, kept by the record's hash: a hash names its bytes, so what they say never
+/// changes under it.
+enum Seen {
+    /// A chunk's record (no id, `tree::CHUNK`): the hashes it continues its node's children with.
+    Chunk(Vec<Rc<[u8]>>),
+    Node(Box<SeenNode>),
+}
+
+struct SeenNode {
+    id: Id,
+    kind: Rc<str>,
+    parent: Option<Id>,
+    /// Its children's hashes (field 10).
+    below: Vec<Rc<[u8]>>,
+    /// The links it owns (field 9's first ends).
+    owned: Vec<Id>,
+    /// The link its field 7 names.
+    link: Option<Id>,
+    definition: Option<(String, Vec<u8>)>,
+    /// The record the definition's entry was read from, when it is a big field: the definition counts while that
+    /// record is held, as [`Copy::field`] reads it.
+    entry_record: Option<Vec<u8>>,
+}
+
+/// [`held`]'s records from its last walk, by hash, each with the walk that last visited it (#8471): Eden's copy is
+/// about 10,400 records, and decoding each of them again at every `editCheck` was most of its time.
+#[derive(Default)]
+struct HeldCache {
+    seen: BTreeMap<Rc<[u8]>, (u64, Seen)>,
+    walk: u64,
+}
+
+/// What a record says for [`held`], and whether that may be kept by its hash: not while a definition's entry is
+/// in a record the copy does not hold (yet), since it is read again once held.
+fn seen_of(copy: &Copy, m: &BTreeMap<u64, Value>) -> Result<(Seen, bool), String> {
+    let hashes = |v: Option<&Value>| match v {
+        Some(Value::Array(cs)) => cs
+            .iter()
+            .filter_map(|c| match c {
+                Value::Bytes(b) => Some(Rc::from(b.as_slice())),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    if !m.contains_key(&1) {
+        return Ok((Seen::Chunk(hashes(m.get(&10))), true));
+    }
+    let id = read_id(m.get(&1).ok_or("a record's id")?).map_err(|e| e.to_string())?;
+    let kind: Rc<str> = match m.get(&2) {
+        Some(Value::Text(k)) => Rc::from(k.as_str()),
+        _ => return Err("a record's kind".into()),
+    };
+    let parent = m
+        .get(&3)
+        .map(read_id)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let owned = match m.get(&9) {
+        Some(Value::Array(owned)) => owned
+            .iter()
+            .filter_map(|p| match p {
+                Value::Array(p) => p.first().and_then(|l| read_id(l).ok()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let link = match m.get(&6) {
+        Some(Value::Map(fields)) => fields.get(&7).and_then(|v| read_id(v).ok()),
+        _ => None,
+    };
+    let (mut definition, mut entry_record, mut keep) = (None, None, true);
+    if let Some(Value::Map(fields)) = m.get(&6)
+        && defined::is_definition(&kind)
+        && let Some(full) = defined::named(fields)
+    {
+        if !fields.contains_key(&defined::ENTRY)
+            && let Some(h) = crate::sync::big_field(m, defined::ENTRY)
+        {
+            entry_record = Some(h.to_vec());
+            keep = copy.record(h).is_some();
+        }
+        if let Some(Value::Bytes(b)) = copy.field(m, defined::ENTRY) {
+            definition = Some((full.to_owned(), b));
+        }
+    }
+    let node = SeenNode {
+        id,
+        kind,
+        parent,
+        below: hashes(m.get(&10)),
+        owned,
+        link,
+        definition,
+        entry_record,
+    };
+    Ok((Seen::Node(Box::new(node)), keep))
+}
+
 /// The copy's nodes, read from its roots down by the records' hashes, each with the fields `wanted` names for it.
-fn held(copy: &Copy, wanted: &BTreeSet<(Id, u64)>) -> Result<BTreeMap<Id, Held>, String> {
+/// What each record says is kept in `cache` by its hash, and the cache keeps only the records this walk visited.
+fn held(
+    copy: &Copy,
+    cache: &mut HeldCache,
+    wanted: &BTreeSet<(Id, u64)>,
+) -> Result<BTreeMap<Id, Held>, String> {
     let mut out = BTreeMap::new();
     // A door is in a doorway while the link its field 7 names is there (`edit::check` asks the tree the same): a door
     // whose room was removed keeps a field naming a link that is gone (#3728).
     let (mut live, mut names_link) = (BTreeSet::new(), BTreeMap::new());
-    let mut todo: Vec<Vec<u8>> = copy.roots().values().cloned().collect();
+    let mut todo: Vec<Rc<[u8]>> = copy
+        .roots()
+        .values()
+        .map(|h| Rc::from(h.as_slice()))
+        .collect();
+    cache.walk += 1;
+    let walk = cache.walk;
+    let record = |bytes: &[u8]| match decode(bytes).map_err(|e| e.to_string())?.value {
+        Value::Map(m) => Ok(m),
+        _ => Err("a record is a map".to_owned()),
+    };
     while let Some(h) = todo.pop() {
         let Some(bytes) = copy.record(&h) else {
             continue;
         };
-        let Value::Map(m) = decode(bytes).map_err(|e| e.to_string())?.value else {
-            return Err("a record is a map".into());
-        };
-        // A chunk's record (no id, `tree::CHUNK`) continues its node's children: its hashes are walked as theirs.
-        if !m.contains_key(&1) {
-            if let Some(Value::Array(cs)) = m.get(&10) {
-                todo.extend(cs.iter().filter_map(|c| match c {
-                    Value::Bytes(b) => Some(b.clone()),
-                    _ => None,
-                }));
+        // A record read now is kept, once walked from, if what it says stays so.
+        let (fresh, keep);
+        let seen = match cache.seen.get_mut(&h) {
+            Some((at, seen)) => {
+                *at = walk;
+                (fresh, keep) = (None, false);
+                &*seen
             }
-            continue;
-        }
-        let id = read_id(m.get(&1).ok_or("a record's id")?).map_err(|e| e.to_string())?;
-        let kind = match m.get(&2) {
-            Some(Value::Text(k)) => k.as_str().to_owned(),
-            _ => return Err("a record's kind".into()),
+            None => {
+                let (seen, k) = seen_of(copy, &record(bytes)?)?;
+                (fresh, keep) = (Some(seen), k);
+                fresh.as_ref().expect("just read")
+            }
         };
-        let parent = m
-            .get(&3)
-            .map(read_id)
-            .transpose()
-            .map_err(|e| e.to_string())?;
-        if let Some(Value::Array(cs)) = m.get(&10) {
-            todo.extend(cs.iter().filter_map(|c| match c {
-                Value::Bytes(b) => Some(b.clone()),
-                _ => None,
-            }));
-        }
-        if let Some(Value::Array(owned)) = m.get(&9) {
-            live.extend(owned.iter().filter_map(|p| match p {
-                Value::Array(p) => p.first().and_then(|l| read_id(l).ok()),
-                _ => None,
-            }));
-        }
-        if let Some(Value::Map(fields)) = m.get(&6)
-            && let Some(link) = fields.get(&7).and_then(|v| read_id(v).ok())
-        {
-            names_link.insert(id, link);
-        }
-        // A wanted field may be a big field, in a record of its own (#4713): `Copy::field` reads either.
-        let kept: BTreeMap<u64, Value> = wanted
-            .range((id, 0)..=(id, u64::MAX))
-            .filter_map(|(_, f)| copy.field(&m, *f).map(|v| (*f, v)))
-            .collect();
-        let definition = match m.get(&6) {
-            Some(Value::Map(fields)) if defined::is_definition(&kind) => {
-                match (defined::named(fields), copy.field(&m, defined::ENTRY)) {
-                    (Some(full), Some(Value::Bytes(b))) => Some((full.to_owned(), b)),
-                    _ => None,
+        match seen {
+            Seen::Chunk(cs) => todo.extend(cs.iter().cloned()),
+            Seen::Node(n) => {
+                todo.extend(n.below.iter().cloned());
+                live.extend(n.owned.iter().copied());
+                if let Some(link) = n.link {
+                    names_link.insert(n.id, link);
                 }
+                // A wanted field may be a big field, in a record of its own (#4713): `Copy::field` reads either.
+                let mut want = wanted.range((n.id, 0)..=(n.id, u64::MAX)).peekable();
+                let fields: BTreeMap<u64, Value> = if want.peek().is_none() {
+                    BTreeMap::new()
+                } else {
+                    let m = record(bytes)?;
+                    want.filter_map(|(_, f)| copy.field(&m, *f).map(|v| (*f, v)))
+                        .collect()
+                };
+                let definition = match &n.entry_record {
+                    Some(r) if copy.record(r).is_none() => None,
+                    _ => n.definition.clone(),
+                };
+                let node = Held {
+                    kind: n.kind.clone(),
+                    parent: n.parent,
+                    doorway: false,
+                    fields,
+                    definition,
+                };
+                out.insert(n.id, node);
             }
-            _ => None,
-        };
-        out.insert(
-            id,
-            Held {
-                kind,
-                parent,
-                doorway: false,
-                fields: kept,
-                definition,
-            },
-        );
+        }
+        if keep && let Some(seen) = fresh {
+            cache.seen.insert(h, (walk, seen));
+        }
     }
     for (id, link) in names_link {
         if let Some(h) = out.get_mut(&id) {
             h.doorway = live.contains(&link);
         }
     }
+    cache.seen.retain(|_, (at, _)| *at == walk);
     Ok(out)
 }
 
@@ -1303,7 +1408,8 @@ fn defined_covers(
 /// beside the boot kinds, and what a place may name.
 #[wasm_bindgen(js_name = definedKinds)]
 pub fn defined_kinds(copy: &WasmCopy) -> Result<String, JsError> {
-    let nodes = held(&copy.copy, &BTreeSet::new()).map_err(|e| JsError::new(&e))?;
+    let nodes = held(&copy.copy, &mut copy.held.borrow_mut(), &BTreeSet::new())
+        .map_err(|e| JsError::new(&e))?;
     let mut own = copy_defined(&nodes);
     own.remove(&defined::kind().0);
     // #8371: what each is as ground cover, from its record, as a boot kind's is from its line.
@@ -1368,9 +1474,17 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     let mut kinds: Option<BTreeMap<String, Kind>> = if kinds.trim().is_empty() {
         None
     } else {
-        match creator_kinds(kinds) {
-            Ok(k) => Some(k),
-            Err(e) => return no(None, "edit.kinds-text", &format!("{e:?}")),
+        // The daemon checks each batch with the same kinds text: it is read once, while it stays the same.
+        let mut last = copy.kinds.borrow_mut();
+        match last.as_ref().filter(|(text, _)| text == kinds) {
+            Some((_, k)) => Some(k.clone()),
+            None => match creator_kinds(kinds) {
+                Ok(k) => {
+                    *last = Some((kinds.to_owned(), k.clone()));
+                    Some(k)
+                }
+                Err(e) => return no(None, "edit.kinds-text", &format!("{e:?}")),
+            },
         }
     };
     // The fields a rows operation merges into, read as the copy holds them and as the batch leaves them (`edit::check`).
@@ -1388,7 +1502,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
             Ref::New(_) => None,
         })
         .collect();
-    let nodes = match held(&copy.copy, &wanted) {
+    let nodes = match held(&copy.copy, &mut copy.held.borrow_mut(), &wanted) {
         Ok(n) => n,
         Err(e) => return no(None, "edit.copy", &e),
     };
@@ -1418,6 +1532,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     let mut gone: BTreeSet<Ref> = BTreeSet::new();
     let mut fields: BTreeMap<(Ref, u64), Value> = BTreeMap::new();
     let mut written = 0usize;
+    // Each held node's children, made at the batch's first remove.
+    let mut below: Option<BTreeMap<Id, Vec<Id>>> = None;
     for (i, op) in ops.iter().enumerate() {
         let named = |r: Ref| -> Result<(String, Option<Ref>), Why> {
             if gone.contains(&r) {
@@ -1431,7 +1547,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     .ok_or(("edit.name-unknown", format!("no place names {n}"))),
                 Ref::Node(id) => nodes
                     .get(&id)
-                    .map(|h| (h.kind.clone(), h.parent.map(Ref::Node)))
+                    .map(|h| (h.kind.to_string(), h.parent.map(Ref::Node)))
                     .ok_or_else(|| ("edit.node-missing", format!("{} is not here", id_text(id)))),
             }
         };
@@ -1779,15 +1895,21 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
             }
             Op::Remove { node } => {
                 // Its subtree goes with it: every held node and placed name below it.
+                let below = below.get_or_insert_with(|| {
+                    let mut below: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+                    for (id, h) in &nodes {
+                        if let Some(p) = h.parent {
+                            below.entry(p).or_default().push(*id);
+                        }
+                    }
+                    below
+                });
                 let mut stack = vec![*node];
                 while let Some(r) = stack.pop() {
                     gone.insert(r);
-                    stack.extend(
-                        nodes
-                            .iter()
-                            .filter(|(_, h)| h.parent.map(Ref::Node) == Some(r))
-                            .map(|(id, _)| Ref::Node(*id)),
-                    );
+                    if let Ref::Node(id) = r {
+                        stack.extend(below.get(&id).into_iter().flatten().map(|c| Ref::Node(*c)));
+                    }
                     stack.extend(
                         new.iter()
                             .filter(|(_, (_, p))| *p == r)
@@ -1816,7 +1938,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         };
         let users = nodes
             .iter()
-            .filter(|(_, h)| h.kind == *full)
+            .filter(|(_, h)| *h.kind == **full)
             .map(|(id, _)| Ref::Node(*id))
             .chain(
                 new.iter()
@@ -1966,6 +2088,10 @@ pub struct WasmCopy {
     copy: Copy,
     descent: Option<Descent>,
     asked: BTreeMap<u64, Vec<Vec<u8>>>,
+    /// What [`held`] last read of the copy's records, by hash.
+    held: RefCell<HeldCache>,
+    /// The kinds text [`edit_check`] last read, as read.
+    kinds: RefCell<Option<(String, BTreeMap<String, Kind>)>>,
 }
 
 #[wasm_bindgen(js_class = Copy)]
