@@ -155,6 +155,14 @@ until_up() {
     sleep 0.1
   done
 }
+# said <log> <text>: whether a line of the log ends with the text. A program's ready line is one write of its own, but
+# its other output (its stderr, written in pieces) can land just before it in the shared log, so the line need not
+# start with it: matching from the start of a line once missed a gateway that was listening.
+said() { [ "$(heard "$@")" -gt 0 ]; }
+# heard <log> <text>: how many lines of the log end with the text (0 when there is no log).
+heard() {
+  awk -v t="$2" 'length($0) >= length(t) && substr($0, length($0) - length(t) + 1) == t { n++ } END { print n + 0 }' "$1" 2> /dev/null || echo 0
+}
 # until_ready <name> <test command...>: waits up to 60 s; a program that ended is reported with its last lines.
 until_ready() {
   local name=$1 pid=${PIDS[${#PIDS[@]} - 1]}
@@ -176,7 +184,7 @@ if [ ! -f world/world.json ]; then
   od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > view.key
   start directoryd "$BIN/directoryd" --listen "$DIRECTORY" --public-url "$PUBLIC" --store "$DIR/accounts.sqlite" \
     --pairing "$DIR/pairing.sqlite" --gateway-tokens "$DIR/seed/tokens" --view-key "$DIR/view.key" --test-sign-in
-  until_ready directoryd grep -q '^listening' logs/directoryd.log
+  until_ready directoryd said logs/directoryd.log "listening on $DIRECTORY"
   node -e 'fetch(process.argv[1], { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: process.argv[2] }) })
     .then((r) => r.json()).then((b) => console.log(b.principal.replace(":", "-")))' "http://$DIRECTORY/v1/account/test-sign-in" "$CREATOR_NAME" > creator
   printf '%s\n' "$CREATOR_NAME" > creator-name
@@ -203,7 +211,7 @@ CREATOR_NAME=$(cat creator-name 2> /dev/null || echo Ada)
 start directoryd "$BIN/directoryd" --listen "$DIRECTORY" --public-url "$PUBLIC" --store "$DIR/accounts.sqlite" \
   --pairing "$DIR/pairing.sqlite" --gateway-tokens "$DIR/world/tokens" --view-key "$DIR/view.key" \
   --test-sign-in --test-own "$CREATOR_NAME=creator-$CREATOR" --mailbox-key "$DIR/mailbox.key"
-until_ready directoryd grep -q '^listening' logs/directoryd.log
+until_ready directoryd said logs/directoryd.log "listening on $DIRECTORY"
 
 # The world's folder and socket by their full paths: a `pkill -f` aimed at another run's world then cannot match this
 # one (the same relative words in every run's command line let one run's cleanup stop every local world).
@@ -211,11 +219,11 @@ rm -f w.sock
 start worldd "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock"
 WORLDD=$((${#PIDS[@]} - 1))
 # its ready signal: the "listening <socket>" line it prints once it serves (views/world.json can come after it, below)
-until_up worldd grep -q '^listening ' logs/worldd.log
+until_up worldd said logs/worldd.log "listening $DIR/w.sock"
 start gatewayd "$BIN/gatewayd" --listen "$GATEWAY" --world "$DIR/w.sock" --tokens world/tokens --build "1220$(printf '%064d' 0)" \
   --entries world/entries --view-key view.key --creator "$CREATOR" --directory "$DIRECTORY" --mailbox "$DIRECTORY" --mailbox-key mailbox.key \
   --uploads world/uploads --inbox-dir world/inbox
-until_ready gatewayd grep -Fqx -e "listening $GATEWAY" -e "gatewayd: listening $GATEWAY" logs/gatewayd.log
+until_ready gatewayd said logs/gatewayd.log "listening $GATEWAY"
 
 # The origin serves the world's stream and history as a placed world's (place-world.sh's links), and routes the
 # world's name to its gateway (world-routes.mjs). No provider is configured, so the page signs in with `as=`.
@@ -266,11 +274,11 @@ restart_world() {
   rm -f w.sock
   # #8388: ready at its next "listening" line, for as long as it runs
   local before
-  before=$(grep -c '^listening ' logs/worldd.log || true)
+  before=$(heard logs/worldd.log "listening $DIR/w.sock")
   "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" >> logs/worldd.log 2>&1 &
   PIDS[$WORLDD]=$!
   while kill -0 "${PIDS[$WORLDD]}" 2> /dev/null; do
-    [ "$(grep -c '^listening ' logs/worldd.log || true)" -gt "$before" ] && echo "restarted worldd" && return 0
+    [ "$(heard logs/worldd.log "listening $DIR/w.sock")" -gt "$before" ] && echo "restarted worldd" && return 0
     sleep 0.1
   done
   echo "restart-failed worldd: $(tail -n 3 logs/worldd.log | tr '\n' ' ')"
