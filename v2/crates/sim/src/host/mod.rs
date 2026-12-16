@@ -1736,7 +1736,7 @@ impl Runner {
     /// (a rise's step off its seat, a climb out), from where no walk can start until it has landed.
     fn waits_for_place(&self, who: Id) -> bool {
         let world_carried = self.controller.carried(who) && self.controller.carrying(who).is_none();
-        !(self.granted.contains_key(&who) || world_carried)
+        !(self.granted.contains_key(&who) || world_carried || self.controller.returning(who))
     }
 
     /// The place questions of walks sent in this tick, asked now rather than with the next tick's wants (#4974): for
@@ -2359,7 +2359,7 @@ impl Runner {
         // Wading ground and water, the standard class's only (#3225).
         let wet = [crate::gaits::Ground::Wading, crate::gaits::Ground::Water]
             .map(|g| town.surfaces_on(replica::kinds::sizes::Size::Standard, g));
-        let stepped = self.controller.step_jointly(
+        let stepped = self.controller.step_in(
             move |_, size, ground| {
                 if ground != crate::gaits::Ground::Dry {
                     return wet[usize::from(ground == crate::gaits::Ground::Water)]
@@ -2377,8 +2377,20 @@ impl Runner {
             at,
             self.threads,
             joint,
+            Some(&town.tree),
         );
         refused.extend(stepped.refused);
+        for (&who, &(_, order)) in &self.asks {
+            if !self.granted.contains_key(&who) && self.controller.return_timed_out(who, order) {
+                refused.push((
+                    who,
+                    Refusal {
+                        name: "goal-unreachable",
+                        detail: "the way back from the crossing is still occupied".into(),
+                    },
+                ));
+            }
+        }
         // Read again for whatever plans before the next tick (#3225): a body that landed across a shore stands there.
         town.water.grounds = self.controller.grounds();
         // Each refused body's run ends by its first refusal's name; the others' ticks are done already.
