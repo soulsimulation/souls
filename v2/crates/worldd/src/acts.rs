@@ -984,6 +984,10 @@ fn areas_span(entry: &Json) -> Option<[[i64; 2]; 3]> {
     span
 }
 
+/// #8563: how far past its building's floors on the plan a point may lie and still be approached from them, µm: a door
+/// in an outer wall and its handles stand at, or a hand past, the floors' edge.
+const OVER_FLOOR: i64 = 1_500_000;
+
 /// The span on each axis of a thing's floors' surfaces and stairs (the floors `floors`, `F_SURFACES` and `F_STAIRS`),
 /// µm in the thing's frame (its floors stand at its origin).
 fn extent(tree: &replica::tree::Tree, floors: &[Id]) -> Option<[[i64; 2]; 3]> {
@@ -1553,16 +1557,13 @@ impl Geometry for Sight<'_> {
             .flatten();
         let (node, at, aim) = if self.approaches.contains(&body) {
             let (node, at) = self.floor_of(node, at).unwrap_or((node, at));
-            self.with_view(body, |v| {
-                let (floor, p, _) = v.on_floor(node, at)?;
-                (floor == sim::walk::node_of(me)).then(|| {
+            self.approach_on(body, me, node, at)
+                .map(|(floor, p)| {
                     let short = skills::form_runner::APPROACH_SHORT;
                     let aim = skills::form_runner::short_of(p, me.pose.position, short);
                     (floor, p, Some(aim))
                 })
-            })
-            .flatten()
-            .unwrap_or((node, at, None))
+                .unwrap_or((node, at, None))
         } else {
             (node, at, None)
         };
@@ -1720,6 +1721,7 @@ impl Sight<'_> {
             }
             self.carry(view, target, p, &|f| self.same_frame(f, floor))
                 .map(|(_, p)| p)
+                .or_else(|| self.through_root(target, p, floor))
         };
         if !drawn_in_parent(n) {
             return sim::reach::to_thing(entry, build, from, point.as_str(), on);
@@ -1810,6 +1812,48 @@ impl Sight<'_> {
 }
 
 impl Sight<'_> {
+    /// #8563: point `at` of node `node`'s frame on the floor body `me` stands on, in that floor's frame, when it lies
+    /// over that floor. Found by place, never by which node holds the point: carried up the tree ([`Sight::carry`]),
+    /// else, for a body on a building's floor, carried through the tree's root into the building's frame
+    /// ([`crate::swing::into_frame`]) and onto its floor nearest the point's height ([`Sight::floor_of`]), when that is
+    /// the body's and the point is within [`OVER_FLOOR`] of the building's floors on the plan. An outer door's point
+    /// carried up the tree lands on the open ground (a door Eden places at the world's top, in a library's wall); a
+    /// body inside stands on the building's floor, the same place in the world, so its approach is aimed, and moved
+    /// clear of the door's swing, as one outside is. `None` when the point is on another storey or another building.
+    fn approach_on(&self, body: Id, me: &Moved, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
+        let mine = sim::walk::node_of(me);
+        let carried = self
+            .with_view(body, |v| self.carry(v, node, at, &|f| f == mine))
+            .flatten();
+        if carried.is_some() {
+            return carried;
+        }
+        self.through_root(node, at, mine).map(|q| (mine, q))
+    }
+
+    /// #8563: point `p` of node `target`'s frame on building floor `floor`, in that floor's frame, carried through the
+    /// tree's root into the floor's building ([`crate::swing::into_frame`]): when the building's floor nearest the
+    /// point's height ([`Sight::floor_of`]) is `floor` and the point is within [`OVER_FLOOR`] of the building's floors
+    /// on the plan. A point held anywhere in the tree (a door Eden places at the world's top, in a library's wall) is
+    /// found by where it is, not by which node holds it. `None` for a floor of no building, another storey, or a
+    /// point off the building.
+    fn through_root(&self, target: Id, p: Vec3, floor: Id) -> Option<Vec3> {
+        let building = self.tree.node(self.tree.handle(floor)?)?.parent()?;
+        let p = crate::swing::into_frame(self.tree, target, p, building)?;
+        let (_, q) = self.floor_of(building, p).filter(|(f, _)| *f == floor)?;
+        let floors: Vec<Id> = self
+            .tree
+            .children(self.tree.handle(building)?)?
+            .iter()
+            .filter_map(|&c| self.tree.node(c))
+            .filter(|f| plain(f.kind()) == import_eden::FLOOR)
+            .map(|f| f.id())
+            .collect();
+        let [x, _, z] = extent(self.tree, &floors)?;
+        let near = |v: i64, [lo, hi]: [i64; 2]| lo - OVER_FLOOR <= v && v <= hi + OVER_FLOOR;
+        (near(p.x, x) && near(p.z, z)).then_some(q)
+    }
+
     /// How far a body in slot `slot` of `thing` (numbered from 1 in its entry's order, as the places register them) is
     /// from the thing's point `point`, µm: from the body's edge at the seat to the point across x and z, and in height
     /// how far the point lies outside the body's reach above and below its feet, at the seat's stand point's height
@@ -1894,6 +1938,7 @@ impl Sight<'_> {
             })
             .flatten()
             .map(|(_, q)| q)
+            .or_else(|| self.through_root(target, p, floor))
         };
         found
             .iter()

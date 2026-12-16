@@ -1995,6 +1995,127 @@ fn i8354_the_place_clear_of_a_walled_doors_swing_has_room_and_is_reached() {
     );
 }
 
+/// #8563: a Soul inside a building, asked to open its front door, has its approach carried onto the building's floor
+/// it stands on and moved clear of the leaf's swing. The door's point, carried up the tree, lands on the open ground,
+/// another floor than the body's; before, the approach was aimed (and kept clear of the swing) only when those two
+/// floors were the same node, so from inside the walk went to the point itself and ended in the swing.
+#[test]
+fn i8563_an_approach_from_inside_a_building_is_on_its_floor_and_clear_of_the_swing() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let ground = imported.nodes["ground"];
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut town = Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0))
+        .expect("the town");
+    let nodes = imported.nodes;
+    let floor0 = nodes["building/floor-0"];
+    let door = nodes["door-building-front"];
+    let r0 = nodes["building/r0a"];
+    let node = |id: Id| town.tree.node(town.tree.handle(id).unwrap()).unwrap();
+    let kind = plain(node(door).kind()).to_owned();
+    let y0 = node(r0).place().unwrap().position.y;
+    // As in the #8354 test: the door's middle 5 m west of the building's, in its front wall at z -6 m; the opener
+    // 0.6 m into the room, 0.15 m west of the middle, in the leaf's swing into the room.
+    let (dx, dz) = (-5_000_000, -6_000_000);
+    let frame = Frame {
+        node: floor0,
+        slot: None,
+    };
+    let opener = Id::new(Scope([0xcb; 16]), 1).unwrap();
+    let me = town.surfaces[&floor0]
+        .place(
+            opener,
+            frame,
+            Vec3::new(dx - 150_000, y0, dz + 600_000),
+            Quat::IDENTITY,
+        )
+        .unwrap();
+    let entry = replica::rules::json::parse(
+        r#"{"kind":"t:door","state":{"open":{"n":6,"type":"bool","default":false}},
+        "geometry":{"bounds_mm":[1500,2100,100],"parts":{"leaf":{"field":"open","axis":"y",
+          "pivot_mm":[-750,0,0],"edge_mm":[740,0,0],"turn_mdeg":{"true":-90000,"false":0}}}}}"#,
+    )
+    .unwrap();
+    let kinds = Json::Obj(vec![(kind, entry)]);
+    let toward = BTreeMap::new();
+    let planning = RefCell::new(Planning::default());
+    let makes = RefCell::new(Makes::default());
+    let split = town.split(1);
+    let sight = Sight {
+        bodies: Arc::new(BTreeMap::from([(opener, me)])),
+        carrying: Arc::new(BTreeSet::new()),
+        tree: split.shared.tree,
+        split: Some(RefCell::new(split)),
+        builds: Arc::new(BTreeMap::from([(opener, Build::STANDARD)])),
+        kind: Name::new("souls:body").unwrap(),
+        kinds: &kinds,
+        toward: &toward,
+        asked: RefCell::new(BTreeMap::new()),
+        context: BTreeMap::new(),
+        walks: BTreeMap::new(),
+        sit_walks: BTreeMap::new(),
+        approaches: Default::default(),
+        swing_sets: BTreeMap::from([(opener, (door, vec![(6, replica::encode::Value::Uint(1))]))]),
+        goals: BTreeSet::new(),
+        walk_moves: BTreeMap::new(),
+        planning: &planning,
+        makes: &makes,
+        near: BTreeMap::new(),
+        marks: BTreeMap::new(),
+        map: Arc::new(Versions::default()),
+    };
+    // The handle in the door's own frame, 0.6 m east of its middle, just inside the room.
+    let handle = Vec3::new(600_000, 0, 100_000);
+    let up = sight
+        .with_view(opener, |v| v.on_floor(door, handle).map(|(f, p, _)| (f, p)))
+        .flatten();
+    println!("#8563 the handle up the tree: {up:?} (the opener on {floor0:?})");
+    assert!(
+        up.is_some_and(|(f, _)| f != floor0),
+        "the handle carried up the tree is on another floor than the opener's: {up:?}"
+    );
+    let (floor, p) = sight
+        .approach_on(opener, &me, door, handle)
+        .expect("the handle on the opener's floor");
+    println!("#8563 the handle on the opener's floor: {p:?}");
+    assert_eq!(floor, floor0, "on the building's floor the opener stands on");
+    assert!(
+        (p.x - (dx + 600_000)).abs() < 50_000 && (p.z - (dz + 100_000)).abs() < 50_000,
+        "the handle where it is in the building: {p:?}"
+    );
+    // The same handle held at the world's top, as Eden places its doors (parent null): carried through the root.
+    let top = crate::swing::into_frame(sight.tree, door, handle, ground).expect("the handle on the ground");
+    let (floor_top, p_top) = sight
+        .approach_on(opener, &me, ground, top)
+        .expect("a handle held at the top on the opener's floor");
+    println!("#8563 the handle held at the top, on the opener's floor: {p_top:?}");
+    assert_eq!((floor_top, p_top), (floor, p), "the same place, whichever node holds it");
+    let far = Vec3::new(top.x + 60_000_000, top.y, top.z);
+    assert_eq!(
+        sight.approach_on(opener, &me, ground, far),
+        None,
+        "a point 60 m off is on no floor of the opener's building"
+    );
+    let aim = skills::form_runner::short_of(
+        p,
+        me.pose.position,
+        skills::form_runner::APPROACH_SHORT,
+    );
+    let q = sight.clear_of_swing(opener, aim, floor, p);
+    println!("#8563 the aim {aim:?} moved clear of the swing: {q:?}");
+    assert_ne!(q, aim, "the aim starts in the swing and is moved");
+    let sweeps = sight.sweeps_of(door, &[(6, replica::encode::Value::Uint(1))]).unwrap();
+    let clear = sight.radius_of(opener) + skills::route::AT_GOAL;
+    assert!(
+        sight
+            .sweeps_onto(opener, door, floor0, (&sweeps.0, sweeps.1))
+            .iter()
+            .all(|(s, _)| !s.holds([q.x, q.z], clear)),
+        "the aim is clear of the swing: {q:?}"
+    );
+    assert!(q.z > dz + 300_000, "inside, on the opener's side of the wall: {q:?}");
+}
+
 /// #4330, #4339: a move at a thing argument names that thing for viewers, unless it is in a closed container: the
 /// record is seen by everyone, so a hidden thing's id stays out of it (the record keeps the form's own node).
 #[test]
