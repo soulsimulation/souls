@@ -3677,8 +3677,8 @@ fn entry_of<'a>(n: &'a replica::tree::NodeRef<'_>) -> &'a str {
 }
 
 /// #8567: the `grip` points of each thing a form's bound `effects` put or take, read from its kind's entry
-/// ([`entry_in`]), µm in its own frame: a hand holds what it puts or takes by them
-/// (`sim::slots::hand_places::Grips`).
+/// ([`entry_in`]), µm in its own frame, scaled as the thing is (`import_eden::F_SCALE`, parts per million): a hand
+/// holds what it puts or takes by them (`sim::slots::hand_places::Grips`).
 fn held_grips(
     kinds: &Json,
     tree: &Tree,
@@ -3697,7 +3697,16 @@ fn held_grips(
         .filter_map(|t| {
             let n = tree.node(tree.handle(t)?)?;
             let entry = entry_in(kinds, tree, &n)?;
-            Some((t, sim::slots::hand_places::grips_of(&entry)))
+            let ppm = match n.fields().get(&import_eden::F_SCALE) {
+                Some(replica::encode::Value::Uint(u)) => i64::try_from(*u).unwrap_or(1_000_000),
+                _ => 1_000_000,
+            };
+            let scaled = |v: i64| i64::try_from(i128::from(v) * i128::from(ppm) / 1_000_000).ok();
+            let grips = sim::slots::hand_places::grips_of(&entry)
+                .into_iter()
+                .filter_map(|g| Some(Vec3::new(scaled(g.x)?, scaled(g.y)?, scaled(g.z)?)))
+                .collect();
+            Some((t, grips))
         })
         .collect()
 }
