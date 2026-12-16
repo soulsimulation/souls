@@ -257,6 +257,16 @@ impl<G: Reach> Reach for Own<'_, G> {
     fn stand_within(&self, body: Id, target: Id, point: &Name, reach: i64) -> Option<[i64; 2]> {
         self.geo.stand_within(body, target, point, reach)
     }
+
+    fn no_stand(
+        &self,
+        body: Id,
+        target: Id,
+        point: &Name,
+        reach: i64,
+    ) -> Option<crate::moves::NoStand> {
+        self.geo.no_stand(body, target, point, reach)
+    }
 }
 
 struct Said {
