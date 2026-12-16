@@ -3934,3 +3934,97 @@ fn i8297_a_leave_takes_nothing_back_that_is_in_use_or_once_its_write_was_refused
         );
     }
 }
+
+#[test]
+/// #8585: `has` keeps only things whose entry declares a state field of that name, as the TypeScript rules' (form-rules)
+/// `selectThing` and `replica::rules` read it (a pitcher's pour into the nearest thing that holds water, past a nearer
+/// one that holds none: the pitcher's case file plays the same scene through both rules).
+fn a_thing_selector_with_has_takes_only_things_with_the_field() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let tree = &imported.tree;
+    let ground = imported.nodes["ground"];
+    let kids: Vec<Id> = tree
+        .children(tree.handle(ground).unwrap())
+        .unwrap()
+        .iter()
+        .filter_map(|&h| tree.node(h))
+        .filter(|n| n.place().is_some())
+        .map(|n| n.id())
+        .collect();
+    let this = kids[0];
+    let nobody = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let kind_of = |id: Id| plain(tree.node(tree.handle(id).unwrap()).unwrap().kind()).to_owned();
+    let sel = |has: Option<Json>| {
+        let mut o = vec![
+            ("of".into(), Json::Str("things".into())),
+            ("in".into(), Json::Str("parent".into())),
+            ("anchor".into(), Json::Str("this".into())),
+            ("order".into(), Json::Str("nearest".into())),
+            ("rank".into(), Json::Int(1)),
+        ];
+        if let Some(h) = has {
+            o.push(("has".into(), h));
+        }
+        Json::Obj(o)
+    };
+    let pick = |kinds: &Json, select: &Json| {
+        select_thing(tree, kinds, &OnceLock::new(), select, this, nobody, None)
+    };
+    let Ok(Some(nearest)) = pick(&Json::Null, &sel(None)) else {
+        panic!("a nearest thing")
+    };
+    // The nearest thing of another kind than the nearest's: the one that holds water.
+    let (ranked, _) = ranked_things(
+        tree,
+        &Json::Null,
+        &OnceLock::new(),
+        &sel(None),
+        this,
+        nobody,
+        None,
+    )
+    .expect("a selector read");
+    let wet = ranked
+        .iter()
+        .map(|(_, id)| *id)
+        .find(|&id| kind_of(id) != kind_of(nearest))
+        .expect("a thing of another kind");
+    let entry = |state: Json| Json::Obj(vec![("state".into(), state)]);
+    let water = Json::Obj(vec![(
+        "water".into(),
+        Json::Obj(vec![("n".into(), Json::Int(1))]),
+    )]);
+    let kinds = Json::Obj(vec![
+        (kind_of(nearest), entry(Json::Obj(Vec::new()))),
+        (kind_of(wet), entry(water)),
+    ]);
+    let has = sel(Some(Json::Str("water".into())));
+    assert_eq!(
+        pick(&kinds, &has),
+        Ok(Some(wet)),
+        "past the nearer thing with no water"
+    );
+    assert_eq!(
+        pick(&kinds, &sel(None)),
+        Ok(Some(nearest)),
+        "without has: the nearest"
+    );
+    assert_eq!(
+        pick(&kinds, &sel(Some(Json::Str("sand".into())))),
+        Ok(None),
+        "a field no thing has: nothing selected"
+    );
+    assert_eq!(pick(&Json::Null, &has), Ok(None), "no entry: no field");
+    assert_eq!(
+        pick(&kinds, &sel(Some(Json::Int(1)))),
+        Err(()),
+        "a has that is not a name is not read"
+    );
+    // The refusal's words name the field.
+    let words = sought("into", &has, &kinds, false);
+    assert!(
+        words.starts_with("into: nothing that holds water "),
+        "{words}"
+    );
+}

@@ -175,3 +175,14 @@ test('#8533: an act\'s count, thing or slot argument needs a published value: a 
   bench.forms.sit.takes.seat.of = Object.keys(bench.slots).filter(s => bench.slots[s].admits === 'body').slice(0, 1);
   assert.deepEqual(targets(bench), [], 'a slot with its choices listed passes');
 });
+
+test('#8585: a selector may ask for a thing that has a state field, by its name', () => {
+  const findings = e => C.checkText(JSON.stringify(e)).findings.map(f => `${f.rule} ${f.path}`);
+  const pitcher = JSON.parse(readFileSync(`${root}content/kinds/water/pitcher.json`, 'utf8'));
+  assert.equal(pitcher.forms.pour.takes.into.select.has, 'water');
+  assert.deepEqual(findings(pitcher), [], 'the pitcher pours into a thing that has water');
+  for (const bad of [7, 'Water', '', ['water']]) {
+    const e = structuredClone(pitcher); e.forms.pour.takes.into.select.has = bad;
+    assert.ok(findings(e).some(f => f.endsWith('forms.pour.takes.into.select.has')), `has ${JSON.stringify(bad)} is refused`);
+  }
+});

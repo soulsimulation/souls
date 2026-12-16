@@ -696,7 +696,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
 - **takes**: named arguments, typed `slot`, `part`, `thing`, `text`, `duration`, `count` or `placement` (one of the
   placement words below, chosen when the form is done; a `put` step's `place.at` may be such an argument). A `slot` or `thing` may
   be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, one kind or a list of
-  them, `in`: `this`, `here`, `parent` or `held`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
+  them, optional `has`, a state field name: only things whose entry declares that field, such as a pitcher's pour
+  `into` with `"has": "water"` (#8585), `in`: `this`, `here`, `parent` or `held`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
   `last`), the same closed list as Engine v2 E2 ([#2709](https://github.com/soulsimulation/soulsimulation/issues/2709)).
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second

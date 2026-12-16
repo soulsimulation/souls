@@ -23,7 +23,7 @@
       "who": "holder",
       "starts": "act",
       "takes": {
-        "into": { "type": "thing", "select": { "of": "things", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } },
+        "into": { "type": "thing", "select": { "of": "things", "has": "water", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } },
         "amount": { "type": "count" }
       },
       "needs": [

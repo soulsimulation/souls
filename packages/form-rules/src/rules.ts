@@ -80,8 +80,8 @@ export type Need = {
 };
 /** An argument's type. A `field` or `value` argument is a choice from the form's own closed list, `of`. */
 export type Takes = Record<string, { type: string; of?: string[]; select?: Select }>;
-/** A selector (E2's closed list): the candidate set, an anchor, an order and a rank. */
-export type Select = { of?: string; kind?: string | string[]; in?: string; anchor?: string; order?: string; rank?: number | string };
+/** A selector (E2's closed list): the candidate set, an anchor, an order and a rank; `has` keeps only things with that field (#8585). */
+export type Select = { of?: string; kind?: string | string[]; has?: string; in?: string; anchor?: string; order?: string; rank?: number | string };
 export type Form = {
   who?: unknown;
   starts?: string;
@@ -1123,6 +1123,10 @@ export function heldAsAsked(form: Form | undefined, def: { posture?: string } | 
   return held === (step === 'lie' || def.posture === 'lie' ? 'lie' : 'sit');
 }
 
+/** A selector's `has` (#8585): whether node `n` has state field `field`, by its kind's entry or a value it states. */
+export const hasField = (n: Node, field: string, kinds: Input['kinds']): boolean =>
+  has(n.fields, field) || (typeof n.kind === 'string' && has(kinds, n.kind) && has(kinds[n.kind].state, field));
+
 // who:begin. Who may do a form (SA-F7a, #2848): one closed list, shared with Engine v2 F6 (#2771). A form's `who` is a
 // test on links, never on a field: `anyone` (the default: owning does not lock); `holder`, the thing is in one of the
 // actor's hands (holding is a parent), or the actor sits in the slot its `vehicle.drive` names while it is in nobody's
@@ -1195,7 +1199,7 @@ export function chosenSlots(kinds: Record<string, Entry>, act: Input['act'], sta
     // What a closed container the asker may not see into holds is not in its copy: the choice is the world's.
     const closed = t.select.in === 'this' ? entry.closed : undefined;
     if (closed && !seesAudience(sees, closed.audience)) return { unknown: act.this };
-    const picked = selectThing(t.select, act.this, state);
+    const picked = selectThing(t.select, act.this, state, kinds);
     if (picked === undefined) continue;
     if (picked === null) return { none: key, thing: true };
     args[key] = picked;
@@ -1233,12 +1237,13 @@ const held = (n: Node | undefined): string[] => n ? [...(n.children ?? []), ...(
 /**
  * A thing selector bound as worldd binds it (`select_thing`, #3914): `in` `this` the act's node's things, `here` those
  * of the node holding the actor, `parent` those of the node holding the act's node, `held` what the actor holds
- * (#7638); never the act's node, the actor or a body (a node with hands); `kind` only that kind, or one of a list. Ordered by squared distance between `at_mm` (x, y, z) from the
+ * (#7638); never the act's node, the actor or a body (a node with hands); `kind` only that kind, or one of a list; `has`
+ * only a thing that has that state field (`hasField`, #8585). Ordered by squared distance between `at_mm` (x, y, z) from the
  * anchor (`me` the actor, `this` the act's node), `nearest` or `furthest` first, ties by id, one without a place after
  * every placed one; then the rank (1, 2, ... or `last`). The id, null when none qualifies, undefined for a selector
  * this does not read or a set the input does not state.
  */
-export function selectThing(select: Select, self: string, state: Input['state']): string | null | undefined {
+export function selectThing(select: Select, self: string, state: Input['state'], kinds: Input['kinds'] = {}): string | null | undefined {
   const nodes = state?.nodes ?? {};
   if (select.of !== 'things') return undefined;
   const holder = (id: string) => Object.keys(nodes).sort().find((k) => held(nodes[k]).includes(id));
@@ -1254,10 +1259,13 @@ export function selectThing(select: Select, self: string, state: Input['state'])
   // `here` is also what the actor holds, and only within today's reach of a thing used nearby (20 m).
   const inHand = here || select.in === 'held' ? Object.values(nodes[state.actor]?.hands ?? {}).filter((h): h is string => typeof h === 'string') : [];
   const body = (id: string) => !!nodes[id].hands || has(nodes[id].links, 'souls:body-of');
-  const kinds = select.kind === undefined ? undefined : ([] as string[]).concat(select.kind);
+  const wanted = select.kind === undefined ? undefined : ([] as string[]).concat(select.kind);
+  if (select.has !== undefined && typeof select.has !== 'string') return undefined;
+  const field = select.has;
   const ranked = [...new Set([...(select.in === 'held' ? [] : held(nodes[set])), ...inHand])]
     .filter((id) => id !== self && id !== state.actor && has(nodes, id) && !body(id))
-    .filter((id) => kinds === undefined || kinds.includes(nodes[id].kind as string))
+    .filter((id) => wanted === undefined || wanted.includes(nodes[id].kind as string))
+    .filter((id) => field === undefined || hasField(nodes[id], field, kinds))
     .map((id) => ({ id, d: Array.isArray(from) && Array.isArray(nodes[id].at_mm) ? sq(from, nodes[id].at_mm!) : null }))
     .filter((r) => !here || r.d === null || r.d <= HERE_REACH_MM * HERE_REACH_MM)
     .sort((a, b) => {

@@ -79,7 +79,8 @@ export const STARTS = Object.freeze(['act', 'timer']);
  *  the placement words (packages/form-rules/placements.json), chosen when the form is done. */
 export const ARG_TYPES = Object.freeze(['slot', 'part', 'thing', 'text', 'duration', 'count', 'field', 'value', 'placement']);
 export const CHOICE_TYPES = Object.freeze(['field', 'value']);
-/** A described target: one closed list with Engine v2 E2 (#2709): a candidate set, an anchor, an order and a rank. */
+/** A described target: one closed list with Engine v2 E2 (#2709): a candidate set, an anchor, an order and a rank;
+ *  optional `kind` and `has` (a state field the thing must have, #8585) narrow the set. */
 export const SELECT = Object.freeze({of: ['things', 'free_slots'], in: ['this', 'here', 'parent', 'held'], anchor: ['me', 'this'], order: ['nearest', 'furthest']});
 /** The closed lists. Each grows only with the task that first needs a new member. */
 /** `sum`: the sum of two or more int fields of this kind, such as a well whose portions are kept in two fields. `any`: at
@@ -1540,11 +1541,13 @@ export function place(thing, pl, {anchor, facingAnchor, node, anchorNode} = {}) 
 
 function select(s, path, err) {
   if (!isObj(s)) { err(path, 'a selector is an object'); return; }
-  only(s, ['of', 'kind', 'in', 'anchor', 'order', 'rank'], path, err);
+  only(s, ['of', 'kind', 'has', 'in', 'anchor', 'order', 'rank'], path, err);
   for (const k of Object.keys(SELECT)) if (!SELECT[k].includes(s[k])) err(`${path}.${k}`, `one of ${SELECT[k].join(', ')}`);
   const kinds = Array.isArray(s.kind) ? s.kind : [s.kind];
   if (s.kind !== undefined && !(kinds.length > 0 && kinds.every((k) => typeof k === 'string' && KIND.test(k)) && new Set(kinds).size === kinds.length)) err(`${path}.kind`, 'a kind, "namespace:name", or a list of different kinds');
   if (!(s.rank === 'last' || (isInt(s.rank) && s.rank > 0))) err(`${path}.rank`, 'a whole number from 1, or "last"');
+  // `has` (#8585): only things with a state field of this name, whatever their kind (a pour into what holds water).
+  if (s.has !== undefined && !(typeof s.has === 'string' && IDENT.test(s.has))) err(`${path}.has`, 'a state field name: lower case, digits and _');
 }
 
 // ---- The provisional hash ---------------------------------------------------------------------------------------
