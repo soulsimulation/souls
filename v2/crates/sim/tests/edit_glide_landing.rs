@@ -269,3 +269,42 @@ fn i8572_a_body_that_landed_after_the_edit_was_placed_is_certified_where_it_land
         Certified::WalkedOn => panic!("it stands where it was placed for the edit"),
     }
 }
+
+#[test]
+fn i8572_an_edit_that_covers_the_landing_is_refused_at_prepare_and_at_commit() {
+    let (t, crates, mut ctl, body, to) = gliding();
+    let g = t.ground;
+    let surfaces = t.surfaces_for(Size::Standard).unwrap().clone();
+    ctl.step(&surfaces, 50_000, 50_000);
+    assert!(ctl.glide_ends(body).is_some(), "it glides to land");
+    let basis = ctl.build_basis(body).unwrap();
+    // The other crate moved onto where the glide lands: its box covers the landing point.
+    let p = part(&t, vec![moved_to(&t, crates[1], to.x + 300_000, to.z)]);
+    let known = Known::of(&t);
+    let (_, _, r) = guard_kept_classes(
+        &t.tree,
+        &t.doors.header.clone(),
+        &p,
+        &known,
+        [Size::Standard],
+    )
+    .unwrap();
+    drop(known);
+    assert!(r.affects(&basis, g), "the edit cuts its square again");
+    // Prepared: the body is placed where it lands, which the changed ground no longer holds.
+    let prepared = r.prepare_rebind_surfaces(std::slice::from_ref(&basis), g);
+    assert!(
+        prepared.as_ref().is_err_and(|e| e.name == "off-surface"),
+        "refused at prepare: {:?}",
+        prepared.err().map(|e| e.name)
+    );
+    // Held past prepare all the same, the commit's landing check refuses it.
+    let landed = t.check_landings(&r, &ctl);
+    assert!(
+        landed
+            .as_ref()
+            .is_err_and(|e| e.name == "edit.body-support-changed"),
+        "refused at commit: {:?}",
+        landed.err().map(|e| e.name)
+    );
+}
