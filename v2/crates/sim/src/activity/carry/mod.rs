@@ -575,25 +575,31 @@ impl Load {
         Ok(l)
     }
 
-    /// How high above its carriers' feet its carry's node is, held turned [`Load::turn`] (E210, #5462, E103 D4): its
-    /// chosen height [`Load::grip`] minus how far its two end grips are above its middle as it
-    /// is held (their mean). Never so low its lowest side is under [`LOW_CLEAR`]; a load whose top would then be above
-    /// [`TOP_CLEAR`] is carried with its node at [`HEIGHT`] (a stair flight, gripped at its foot, 2 m tall). The node is
-    /// the middle only of a load held by its middle: a part taken where its origin is ([`Load::held_at`], a beam whose
-    /// origin is its underside) has its middle, and so its grips, [`Load::above`] higher, as before (E103 D4 measures
-    /// from the node).
+    /// Height of the carry node above the carriers' feet (#5462). Subtract the turned grips' mean
+    /// height above the middle from the chosen [`Load::grip`], allowing [`LOW_CLEAR`] under the load.
+    /// A slot at the underside also raises the grips by [`Load::above`] (51 mm on a beam). If that
+    /// would put the top above [`TOP_CLEAR`], try the same grip height measured from the middle,
+    /// correcting for the slot offset. Keep the [`HEIGHT`] fallback for grips too low to fit.
     pub fn carried_at(&self) -> R<i64> {
         let g = self.turn.rotate(self.grip_mid).map_err(pose_refusal)?.y;
         let e = self.held_half()?.y;
         let node = (i128::from(self.grip) - i128::from(g))
             .max(i128::from(LOW_CLEAR) + i128::from(e) - i128::from(self.above));
-        Ok(
-            if node + i128::from(self.above) + i128::from(e) > i128::from(TOP_CLEAR) {
-                HEIGHT
-            } else {
-                node as i64
-            },
-        )
+        if node + i128::from(self.above) + i128::from(e) <= i128::from(TOP_CLEAR) {
+            return Ok(node as i64);
+        }
+        // An off-centre slot may raise a load twice. If the same grip height
+        // fits with its middle over the node, place the material there and
+        // express that height back in this slot's frame.
+        let centre =
+            (i128::from(self.grip) - i128::from(g)).max(i128::from(LOW_CLEAR) + i128::from(e));
+        if centre + i128::from(e) <= i128::from(TOP_CLEAR) {
+            return i64::try_from(centre - i128::from(self.above)).map_err(|_| Refusal {
+                name: "carry-grip-out-of-reach",
+                detail: "the height of the held part is outside its frame".into(),
+            });
+        }
+        Ok(HEIGHT)
     }
 
     /// Where the load rests when set down (0.135 C4): its middle over `c` (on the floor, in the floor's frame, µm)

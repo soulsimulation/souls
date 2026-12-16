@@ -922,6 +922,34 @@ mod from_entry {
         assert!(loads >= 12, "the library's loads: {loads}");
     }
 
+    #[test]
+    fn taking_a_tall_load_at_its_foot_keeps_the_same_grip_height_as_a_centred_lift() {
+        use super::super::HEIGHT;
+        use replica::pose::Vec3;
+        let entry = replica::rules::json::parse(
+            r#"{
+            "geometry":{"bounds_mm":[2600,1980,900]},
+            "points":{
+                "a":{"role":"grip","at_mm":[-1245,990,0]},
+                "b":{"role":"grip","at_mm":[1245,990,0]}
+            }
+        }"#,
+        )
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        for lifted in [load, load.reversed().unwrap()] {
+            let foot = lifted.held_at(Vec3::ZERO, lifted.turn).unwrap();
+            assert_eq!(lifted.carried, HEIGHT);
+            assert_eq!(foot.above, 990_000);
+            for held in [lifted, foot] {
+                let (_, band) = held.as_held().unwrap();
+                assert_eq!(band, [60_000, 2_040_000]);
+                let contact = held.turn.rotate(held.grip_mid).unwrap().y;
+                assert_eq!(held.carried + held.above + contact, HEIGHT);
+            }
+        }
+    }
+
     /// E210 (#5462, E103 D4): a load is carried with its two end grips 1.05 m above its carriers' feet, its node
     /// [`HEIGHT`] less how far they are above its middle as it is held. The issue's values within 1 mm: the generator
     /// rises to 1.54 m; the beam, the 2x4, the sheet and the lying frames stay; the stair flight, whose top would be
