@@ -99,9 +99,13 @@ use token::{Grant, Tokens};
 /// Where log lines go. A line never holds a token ([`token::Token`] formats without its secret).
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Log lines to standard error.
+/// Log lines to standard error, each in one write: `eprintln!` writes a line in pieces on the unbuffered stderr, and
+/// the "listening" line on stdout, sharing the log a starter reads, once landed between them.
 pub fn stderr_log() -> Log {
-    Arc::new(|line| eprintln!("gatewayd: {line}"))
+    Arc::new(|line| {
+        use std::io::Write as _;
+        let _ = std::io::stderr().write_all(format!("gatewayd: {line}\n").as_bytes());
+    })
 }
 
 /// The wall clock in ms since 1970: a view token's expiry is a wall-clock time the directory set, not world time.
