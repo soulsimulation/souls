@@ -1484,3 +1484,83 @@ fn a_ground_changed_only_in_its_tiles_fills_the_seats_reading_every_box_fills() 
     }
     assert!(places.contains_key(&chair), "the chair is a place");
 }
+
+/// #8464, the edge the read in part admits: a box placed or moved exactly onto an identical box another thing already
+/// has (same corners and heights). Compared with every box the ground held, that box was there before; compared with
+/// what the change names, it is new. So the read in part may fill more seats than the whole read, never fewer (fast ⊇
+/// slow): here a crate made, and a crate moved, onto a twin standing through an occupied chair fill its slot.
+#[test]
+fn a_box_onto_an_identical_box_fills_at_least_the_seats_reading_every_box_fills() {
+    let mut w = world();
+    let g = w.ground;
+    let at = Vec3::new(-5 * M, 0, -10 * M);
+    let (chair, c) = w.new_holder(on(g, at, surface(g)));
+    let Change::Create {
+        node,
+        kind,
+        pose,
+        audience,
+        mut fields,
+    } = c
+    else {
+        unreachable!()
+    };
+    let slot = Value::Array([1, 0, 450, 0].into_iter().map(int).collect());
+    fields.insert(F_SLOTS, Value::Array(vec![slot]));
+    let crate_box = solid(0, 0, 300, 300, 1_500);
+    let crate_at = |w: &mut W, dx: i64| {
+        let p = Vec3::new(at.x + dx * MM, 0, at.z);
+        w.new_box(on(g, p, surface(g)), &[crate_box])
+    };
+    let (_, twin) = crate_at(&mut w, 0);
+    let (off, off_made) = crate_at(&mut w, 1_500);
+    w.setup(vec![
+        Change::Create {
+            node,
+            kind,
+            pose,
+            audience,
+            fields,
+        },
+        twin,
+        off_made,
+    ]);
+    let tiles = || Change::Set {
+        node: g,
+        field: F_TILES,
+        to: Value::Array(Vec::new()),
+        by: None,
+    };
+    let made = crate_at(&mut w, 0).1;
+    let moved = w.moved(off, on(g, at, surface(g)));
+    let places = guard(
+        &w.tree,
+        &w.header,
+        Some(g),
+        &w.part(creator(), vec![made.clone()]),
+    )
+    .expect("guarded")
+    .sides
+    .expect("a ground")
+    .places;
+    assert!(places.contains_key(&chair), "the chair is a place");
+    for (what, change) in [("made", made), ("moved", moved)] {
+        let p = w.part(creator(), vec![change, tiles()]);
+        let mut after = w.tree.frozen();
+        after.apply(&w.header, &p).expect("the change applies");
+        assert!(
+            super::overlap::untouched(&w.tree, &after, g, &p).is_some(),
+            "{what}: read in part"
+        );
+        let read = |skip| super::filled_read(&w.tree, &after, &p, g, &places, skip);
+        let (fast, slow) = (read(true), read(false));
+        assert!(
+            fast.is_superset(&slow),
+            "{what}: fast {fast:?} holds slow {slow:?}"
+        );
+        assert!(
+            fast.contains(&(chair, 1)),
+            "{what}: the chair's slot is filled"
+        );
+    }
+}

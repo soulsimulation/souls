@@ -13,7 +13,7 @@ use crate::edit::safety::Who;
 use crate::edit::{commit, plan};
 use crate::gaits::Ground;
 use crate::ground::exits::piece_of;
-use crate::ground::scene::{F_OUTLINE, F_PLACE_OF, F_TILE_SIZE, F_TILES, F_WATER_LEVEL};
+use crate::ground::scene::{F_OUTLINE, F_PLACE_OF, F_SLOTS, F_TILE_SIZE, F_TILES, F_WATER_LEVEL};
 use crate::ground::{STEEP, Terrain};
 use crate::host::Runner;
 use crate::links::Doors;
@@ -920,13 +920,40 @@ fn a_hill_and_a_pond_find_the_same_overlaps_read_in_part_as_read_whole() {
 }
 
 /// #8464: the hill (with the box it lifts) and the pond, each as committed, fill the same seats when the ground, changed
-/// only in its tiles, compares only what the change names as when it compares every box it holds.
+/// only in its tiles, compares only what the change names as when it compares every box it holds. A seat's place is
+/// over the box, 0.45 m up: the box before (0 to 0.3 m) leaves it free, the box the hill lifts fills it, so the hill's
+/// sets are not empty. The pond lifts no box and fills nothing either way.
 #[test]
 fn a_hill_and_a_pond_fill_the_same_seats_read_in_part_as_read_whole() {
     let im = field();
     let box_id = im.nodes["box"];
     for (what, hill) in [("hill", true), ("pond", false)] {
         let mut e = Edits::of(&im);
+        let perch = {
+            let t = e.live.tree();
+            let n = t.node(t.handle(box_id).unwrap()).unwrap();
+            let p = n.place().unwrap();
+            // Its origin a metre past the box, where the hill ends (flat before and after); its place reaches back over
+            // the box.
+            let slot = Value::Array([1, 0, 450, -1_000].into_iter().map(int).collect());
+            Op::Place {
+                name: 1,
+                kind: n.kind().clone(),
+                parent: Ref::Node(e.ground),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new(p.position.x, p.position.y, p.position.z + 1_000_000),
+                    orientation: p.orientation,
+                    support: p.support,
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(F_SLOTS, Value::Array(vec![slot]))]),
+            }
+        };
+        let perch = e
+            .run(vec![perch], &[], 500)
+            .unwrap_or_else(|r| panic!("{what}: the perch: {}: {}", r.name, r.detail))
+            .names[&1];
         let ops = match hill {
             true => hill_ops(&e, box_id, true),
             false => pond_ops(&e),
@@ -940,5 +967,11 @@ fn a_hill_and_a_pond_fill_the_same_seats_read_in_part_as_read_whole() {
                 .unwrap_or_else(|r| panic!("{what}: {r}"));
         assert!(in_part, "{what}: read in part");
         assert_eq!(fast, whole, "{what}: the same slots");
+        let fills = BTreeSet::from([(perch, 1)]);
+        assert_eq!(
+            whole,
+            if hill { fills } else { BTreeSet::new() },
+            "{what}: the slots filled"
+        );
     }
 }
