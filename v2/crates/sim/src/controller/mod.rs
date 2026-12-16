@@ -45,6 +45,8 @@
 //! Not here: moves themselves and cancel rules (B2), gateway intents (lane I), drawing (lane V), and the transfer
 //! records of a crossing (N6's `mover::cross`).
 
+mod returning;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::gaits::Ground;
@@ -476,6 +478,10 @@ impl Track {
     /// steps. Consumes reached points, without changing a body or admitting its landing.
     /// Admission may step a cloned track to check the positions the controller will execute.
     pub fn step_position(&mut self, from: Vec3, dt: Micros) -> R<Vec3> {
+        self.step_line(from, dt, false)
+    }
+
+    fn step_line(&mut self, from: Vec3, dt: Micros, stop_at_turn: bool) -> R<Vec3> {
         if dt <= 0 {
             return refuse("tick-not-positive", format!("{dt} µs"));
         }
@@ -487,6 +493,9 @@ impl Track {
                 reach -= d;
                 p = next;
                 self.line.remove(0);
+                if stop_at_turn && p != from {
+                    break;
+                }
                 continue;
             }
             let part = |a: i64, b: i64| a + (i128::from(b - a) * reach / d) as i64;
@@ -502,6 +511,7 @@ impl Track {
         body: &mut Moved,
         surfaces: &BTreeMap<Id, Surface>,
         dt: Micros,
+        returning: bool,
     ) -> R<bool> {
         // Check the actual destination before consuming even the first
         // waypoint. The line and the landing can be in different frames.
@@ -510,7 +520,7 @@ impl Track {
             .or_else(|| self.line.last().copied())
             .unwrap_or(body.pose.position);
         let mut landed = landing(surfaces, self.to, body, end)?;
-        let p = self.step_position(body.pose.position, dt)?;
+        let p = self.step_line(body.pose.position, dt, returning)?;
         let old = body.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         body.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));
@@ -536,6 +546,7 @@ struct Slot {
     track: Option<Track>,
     /// A recut in mid-crossing must not strand the body off its support.
     track_started: bool,
+    trip: Option<Box<returning::Trip>>,
     /// The activity that installed the current stance track; ordinary replacements are unowned.
     track_activity: Option<Id>,
     /// Identity of this activity-owned installation, including identical replacements.
@@ -779,6 +790,9 @@ impl Slot {
         if Self::covers(family, Class::Voice, held) {
             self.voice = Voice::default();
         }
+        if locomotion {
+            self.release_crossing();
+        }
         for r in held {
             self.input.moves.remove(r);
         }
@@ -889,6 +903,7 @@ impl Controller {
                 track_generation: 0,
                 track_len: 0,
                 track_started: false,
+                trip: None,
                 landing: 0,
                 along: None,
                 ends: Vec::new(),
@@ -1315,7 +1330,11 @@ impl Controller {
     /// still. `crossing-under-way` when it is already carried.
     pub fn cross(&mut self, body: Id, driver: Driver, track: Track) -> R<()> {
         self.slot(body)?.steers(driver)?;
-        self.carry(body, track)
+        self.carry(body, track)?;
+        if let Some(trip) = &mut self.slot(body)?.trip {
+            trip.driver = Some(driver);
+        }
+        Ok(())
     }
 
     /// The world turns `body` to `facing` by its own rule, with no driver (#5067: a carrier faces where it holds its
@@ -1340,6 +1359,7 @@ impl Controller {
         s.input.velocity = Vec3::ZERO;
         s.touched = true;
         let across = track.link.is_some();
+        s.trip = track.link.map(|_| returning::Trip::new(&s.moved, &track));
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
         s.track_started = false;
@@ -1460,6 +1480,8 @@ impl Controller {
             s.landing = HOLD_MAX;
             return Ok(false);
         };
+        // The landing ladder owns this reversal. Never reverse it a second time.
+        s.trip = None;
         t.to = node;
         t.line = line;
         t.hold = true;
@@ -2056,6 +2078,18 @@ impl Controller {
         threads: usize,
         joint: &mut dyn Joint,
     ) -> Stepped {
+        self.step_in(surfaces, dt, at, threads, joint, None)
+    }
+
+    pub(crate) fn step_in<'a>(
+        &mut self,
+        surfaces: impl Fn(Id, Size, Ground) -> Option<&'a BTreeMap<Id, Surface>> + Sync,
+        dt: Micros,
+        at: Micros,
+        threads: usize,
+        joint: &mut dyn Joint,
+        tree: Option<&replica::tree::Tree>,
+    ) -> Stepped {
         let mut out = Stepped::default();
         for id in std::mem::take(&mut self.woken) {
             if let Some(s) = self.rested.get_mut(&id) {
@@ -2211,6 +2245,9 @@ impl Controller {
         // One body's step of this tick, into what it gives: the same for a crew's copy and for every other body.
         let step_body = |id: Id, s: &mut Slot, o: &mut Gave| {
             match surfaces(id, s.build.size, s.stands_on()) {
+                on if s.returning() && !s.can_land_back(on, dt) => {
+                    s.stand_held(id, at, o);
+                }
                 Some(_) if hold.contains(&id) => {
                     // Held at its track's end: it stands there, still carried, out of "who is near".
                     s.stand_held(id, at, o);
@@ -2234,8 +2271,10 @@ impl Controller {
         // #6300: each crew's bodies stepped on copies, and kept together or not at all. What each gave waits for its
         // place in body order. No crew or obstacle, no map: every body steps in its run as on its own.
         let crews = joint.crews(at);
-        let joined = (!crews.is_empty() || joint.has_obstacles())
-            .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, at)));
+        let joined = (!crews.is_empty()
+            || joint.has_obstacles()
+            || self.crossing.iter().any(|&id| self.guarded_link(id)))
+        .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, at, tree)));
         let mut slots: Vec<(Id, &mut Slot)> =
             self.bodies.iter_mut().map(|(&id, s)| (id, s)).collect();
         let step_run = |run: &mut [(Id, &mut Slot)]| {
@@ -2305,6 +2344,7 @@ impl Controller {
         joint: &mut dyn Joint,
         step_body: &dyn Fn(Id, &mut Slot, &mut Gave),
         at: Micros,
+        tree: Option<&replica::tree::Tree>,
     ) -> BTreeMap<Id, Gave> {
         let mut joined: BTreeMap<Id, Gave> = BTreeMap::new();
         // Probe only moving non-crew bodies on copies. Retain the ordinary output order.
@@ -2338,12 +2378,14 @@ impl Controller {
                 }
             }
         }
+        self.reserve_crossings(tree, &mut paths, &mut blocked);
         // The step was tried on a copy. Stand at the original supported point and
         // retain the order. No rejected sample reaches the index or the log.
         for id in blocked {
             if let Some(slot) = self.bodies.get_mut(&id) {
                 let mut out = Gave::default();
                 slot.stand_held(id, at, &mut out);
+                slot.blocked_link(id, &mut out);
                 joined.insert(id, out);
             }
         }
@@ -2536,12 +2578,14 @@ impl Slot {
             return true;
         }
         if let Some(t) = self.track.as_mut() {
-            let result = t.advance(&mut self.moved, surfaces, dt);
+            let returning = self.trip.as_ref().is_some_and(|r| r.returning);
+            let result = t.advance(&mut self.moved, surfaces, dt, returning);
             if result.is_ok() {
                 self.moved.pose.orientation = self.input.facing;
             }
             match result {
                 Ok(true) => {
+                    self.trip = None;
                     self.track = None;
                     self.track_activity = None;
                     self.ground = self.lands.take().unwrap_or(Ground::Dry);
@@ -2549,9 +2593,15 @@ impl Slot {
                     // A changed input: logged at the next step (B2's `touched`).
                     self.touched = true;
                 }
-                Ok(false) => self.track_started = true,
+                Ok(false) => {
+                    self.track_started = true;
+                    if let Some(trip) = self.trip.as_mut() {
+                        trip.wait = 0;
+                    }
+                }
                 Err(r) => {
                     if !self.track_started {
+                        self.trip = None;
                         self.track = None;
                         self.track_activity = None;
                         self.lands = None;

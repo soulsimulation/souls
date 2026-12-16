@@ -1699,8 +1699,7 @@ impl Bodies {
                 }
                 continue;
             }
-            self.crossed.remove(&id);
-            if self.logged.get(&id) != Some(&pose) {
+            if self.crossed.remove(&id).is_some() || self.logged.get(&id) != Some(&pose) {
                 self.logged.insert(id, pose);
                 out.push((
                     id,
@@ -3052,6 +3051,7 @@ impl Bodies {
                 // floor's, #5596).
                 let mut held = false;
                 if matches!(&how, Err(n) if n == "goal-unreachable")
+                    && self.runner.controller.carrying(body).is_none()
                     && let Some(&(t, Some(p))) = self.walked_to.get(&id)
                     && let Ok(to) = self.goal(body, t, Some(p))
                     && let Some(holder) = self.taken_by(body, to.node, to.point())
