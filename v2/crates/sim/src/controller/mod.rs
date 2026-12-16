@@ -587,6 +587,20 @@ pub struct BuildBasis {
     input: Input,
     track: Option<Track>,
     gliding: bool,
+    /// Where the world's own glide under way lands it on dry ground (a step off a seat), as
+    /// [`Controller::dry_landings`] names it: the node and the point. None for a body not gliding, or gliding to land
+    /// nowhere.
+    lands_dry: Option<(Id, Vec3)>,
+}
+
+impl BuildBasis {
+    /// Where a glide under way lands this body on dry ground (#8572): the node and the point. Such a body stands on no
+    /// triangle while it glides (a step off a seat starts inside the clearance round its thing), and is placed on that
+    /// node's surface, as it is then, when it lands. So an edit places it at its landing, never at its point under way
+    /// ([`crate::walk::town::RebindSurfaces::place`]).
+    pub fn lands_dry(&self) -> Option<(Id, Vec3)> {
+        self.lands_dry
+    }
 }
 
 /// A captured admission basis and one opaque off-clock target-triangle certificate.
@@ -1010,6 +1024,10 @@ impl Controller {
             input: s.input.clone(),
             track: s.track.clone(),
             gliding: s.glide.is_some(),
+            lands_dry: s
+                .glide
+                .and_then(|(g, _)| Some((g.land?, g.to)))
+                .filter(|_| s.stands_on() == Ground::Dry),
         })
     }
 
@@ -1085,17 +1103,24 @@ impl Controller {
             let Some(current) = self.build_basis(before.moved.id) else {
                 return refuse("edit.body-stale", "prepared body missing");
             };
+            // #8572: a body still gliding to the landing it was prepared at stands on no triangle: it is placed on the
+            // surface as it is then when it lands, and the commit checks that landing (`Town::check_landings`). One that
+            // has landed since is certified at its landing, where it was prepared.
+            let landing = before.lands_dry.is_some() && current.lands_dry == before.lands_dry;
             if current.build != before.build
                 || current.claims != before.claims
                 || current.track != before.track
                 || current.track.is_some()
-                || current.gliding
+                || (current.gliding && !landing)
                 || current.moved.pose.frame != before.moved.pose.frame
                 || current.moved.pose.support != before.moved.pose.support
                 || !self.bodies.contains_key(&before.moved.id)
                 || !seen.insert(before.moved.id)
             {
                 return refuse("edit.body-stale", "prepared body changed");
+            }
+            if current.gliding {
+                continue;
             }
             match target.triangle.rebind(&current.moved) {
                 Some(after) => out.push((current, after)),
