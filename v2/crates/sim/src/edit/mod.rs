@@ -98,7 +98,9 @@ pub struct Committed {
 /// An edit checked and guarded off the clock, ready for its commit tick.
 pub struct Planned {
     pub checked: Checked,
-    guard: Guard,
+    /// Shared with the places the edit registers again (#8544): their commit-tick check judges the free places near
+    /// the edit on this guard's ground.
+    guard: Arc<Guard>,
     classes: BTreeMap<Size, Guard>,
     terrain: Option<terrain::Guard>,
     map: Option<PlannedMap>,
@@ -142,6 +144,12 @@ impl Planned {
     /// The ground the guard built, taken out to be reused or dropped off the clock (#3743).
     pub fn take_map(&mut self) -> Option<PlannedMap> {
         self.map.take()
+    }
+
+    /// The standard body class's guard (#8544): a free place's stand point near the edit is judged on it
+    /// ([`Guard::near`], [`Guard::stand_blocked`]).
+    pub fn guard(&self) -> Arc<Guard> {
+        Arc::clone(&self.guard)
     }
 }
 
@@ -290,7 +298,7 @@ fn plan_with(
     let (guard, map) = guard(&part).map_err(|e| refused("edit.unchecked", e))?;
     Ok(Planned {
         checked,
-        guard,
+        guard: Arc::new(guard),
         classes: BTreeMap::new(),
         terrain,
         map,

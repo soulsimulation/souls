@@ -93,6 +93,10 @@ pub const REACH: i64 = 1_200;
 /// How high above its slot's point a seated or lying body reaches, mm: a new box that meets this span over the slot
 /// fills what it sits or lies in.
 pub const SEATED: i64 = 1_000;
+/// How far from a box the change newly stands a thing's origin may lie and still have its free places' stand points
+/// judged, mm (#8544): a stand point lies within about a metre of its thing, and a box covers or closes off ground
+/// within a body's width of it. Bounds the work: only the things near the change are read.
+pub const FREE_NEAR: i64 = 2_500;
 
 /// A Soul's body as the rule judges it: the Soul, its body's node, its pose, its abilities (N5's bits), and the link
 /// it is partway across, if it is crossing one.
@@ -129,6 +133,9 @@ struct Sides {
     /// Where the rise of each held body judged ends after the change: found once, when the change is checked, and read
     /// again on its commit tick.
     rises: Rises,
+    /// The things whose origin lies within [`FREE_NEAR`] of a box the change newly stands (#8544): the ones whose free
+    /// places' stand points are judged ([`Guard::stand_blocked`]).
+    near: BTreeSet<Id>,
 }
 
 /// The height a body on the open ground stands at, none on flat ground (`crate::walk::town::Basis::tops`).
@@ -537,8 +544,10 @@ impl Sides {
     ) -> Sides {
         let b = Side::of(b, b_tops);
         let places = places(before, zone, ground, &b.map);
+        let (filled, near) = filled_near(before, after, part, ground, &places, true);
         Sides {
-            filled: filled(before, after, part, ground, &places),
+            filled,
+            near,
             places,
             before: b,
             after: Side::of(a, a_tops),
@@ -552,20 +561,7 @@ fn key(s: &Solid) -> ([[i64; 2]; 4], i64, i64) {
     (s.ring, s.y0, s.y1)
 }
 
-/// The slots a box the change `part` newly stands meets where a body sits or lies (see the module's notes), each
-/// read in the open ground's frame: the boxes of what it places, moves or reshapes in `after` that `before` did not
-/// have, and the slots of the things in `places` near them. A node that cannot be read is passed over.
-fn filled(
-    before: &Tree,
-    after: &Tree,
-    part: &Part,
-    ground: Id,
-    places: &BTreeMap<Id, (Id, Vec3)>,
-) -> BTreeSet<(Id, u64)> {
-    filled_read(before, after, part, ground, places, true)
-}
-
-/// The slots a change fills ([`filled`]), each by its thing and number.
+/// The slots a change fills ([`filled_near`]), each by its thing and number.
 #[cfg(test)]
 type Filled = BTreeSet<(Id, u64)>;
 
@@ -589,8 +585,9 @@ pub(crate) fn filled_both(
     Ok((read(true), read(false), fast))
 }
 
-/// [`filled`], comparing under a ground changed only in its tiles only what the change names (`skip`, #8464) or every
-/// box the ground holds.
+/// The slots a change fills ([`filled_near`]), comparing under a ground changed only in its tiles only what the change
+/// names (`skip`, #8464) or every box the ground holds.
+#[cfg(test)]
 pub(crate) fn filled_read(
     before: &Tree,
     after: &Tree,
@@ -599,9 +596,24 @@ pub(crate) fn filled_read(
     places: &BTreeMap<Id, (Id, Vec3)>,
     skip: bool,
 ) -> BTreeSet<(Id, u64)> {
-    let mut out = BTreeSet::new();
+    filled_near(before, after, part, ground, places, skip).0
+}
+
+/// The slots a box the change `part` newly stands meets where a body sits or lies (see the module's notes), each
+/// read in the open ground's frame: the boxes of what it places, moves or reshapes in `after` that `before` did not
+/// have, and the slots of the things in `places` near them. A node that cannot be read is passed over. With them, the
+/// things whose origin lies within [`FREE_NEAR`] of those boxes (#8544), whose free places' stand points are judged.
+fn filled_near(
+    before: &Tree,
+    after: &Tree,
+    part: &Part,
+    ground: Id,
+    places: &BTreeMap<Id, (Id, Vec3)>,
+    skip: bool,
+) -> (BTreeSet<(Id, u64)>, BTreeSet<Id>) {
+    let (mut out, mut near) = (BTreeSet::new(), BTreeSet::new());
     let (Some(gb), Some(ga)) = (before.handle(ground), after.handle(ground)) else {
-        return out;
+        return (out, near);
     };
     let mut new: Vec<Solid> = Vec::new();
     // Under a ground the change names only for its tiles, only what it names can have a box it did not (#8464, as
@@ -638,11 +650,12 @@ pub(crate) fn filled_read(
         new.extend(now.into_iter().filter(|s| !was.contains(&key(s))));
     }
     if new.is_empty() {
-        return out;
+        return (out, near);
     }
     // Only things within reach of a new box are read for their slots.
     let r = Size::Standard.radius_mm() * 1000;
     let far = REACH * 1000;
+    let free = FREE_NEAR * 1000;
     let mut bb = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
     for p in new.iter().flat_map(|s| s.ring) {
         bb = [
@@ -652,6 +665,22 @@ pub(crate) fn filled_read(
             bb[3].max(p[1]),
         ];
     }
+    // Each new box's extent, x and z, for the things near it (#8544).
+    let boxes: Vec<[i64; 4]> = new
+        .iter()
+        .map(|s| {
+            s.ring
+                .iter()
+                .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |e, p| {
+                    [
+                        e[0].min(p[0]),
+                        e[1].min(p[1]),
+                        e[2].max(p[0]),
+                        e[3].max(p[1]),
+                    ]
+                })
+        })
+        .collect();
     let mut frames = BTreeMap::new();
     for (&thing, &(patch, origin)) in places {
         let x = frames.entry(patch).or_insert_with(|| {
@@ -662,7 +691,13 @@ pub(crate) fn filled_read(
         let Some(o) = x.as_ref().and_then(|x| x.point(origin).ok()) else {
             continue;
         };
-        if o.x < bb[0] - far || o.x > bb[2] + far || o.z < bb[1] - far || o.z > bb[3] + far {
+        let off = |d: i64| o.x < bb[0] - d || o.x > bb[2] + d || o.z < bb[1] - d || o.z > bb[3] + d;
+        // Near one of the new boxes itself, not only their joint extent: an edit's boxes far apart judge only what is
+        // near each.
+        if !off(free) && boxes.iter().any(|b| within_box(b, o, free)) {
+            near.insert(thing);
+        }
+        if off(far) {
             continue;
         }
         let Some(slots) = before
@@ -680,7 +715,12 @@ pub(crate) fn filled_read(
             }
         }
     }
-    out
+    (out, near)
+}
+
+/// Whether `o` lies within `d` of the extent `e` (x and z: least x, least z, most x, most z).
+fn within_box(e: &[i64; 4], o: Vec3, d: i64) -> bool {
+    o.x >= e[0] - d && o.x <= e[2] + d && o.z >= e[1] - d && o.z <= e[3] + d
 }
 
 impl Guard {
@@ -791,6 +831,26 @@ impl Guard {
             held,
             by,
         }
+    }
+
+    /// The things near the boxes the change newly stands (#8544, [`FREE_NEAR`]), whose free places' stand points the
+    /// commit judges with [`Guard::stand_blocked`]. Empty in a zone with no open ground, or for a change that stands no
+    /// new box.
+    pub fn near(&self) -> impl Iterator<Item = Id> + '_ {
+        self.sides.iter().flat_map(|s| s.near.iter().copied())
+    }
+
+    /// A free place's stand point (#8544), `at` on `floor`'s frame, judged as a body standing there with abilities
+    /// `has` would be: [`BURIES`] when it was on ground before the change and is on none after it (a box now covers
+    /// it), [`CUTS_OFF`] when it had a way out to the open ground and has none after. None when the change leaves it
+    /// as it was, or it was on no ground before (nothing to keep). Lookups only.
+    pub fn stand_blocked(&self, floor: Id, at: Vec3, has: Mask) -> Option<&'static str> {
+        let s = self.sides.as_ref()?;
+        let b = s.before.map.spot_near(floor, at, AT_EDGE)?;
+        let Some(a) = s.after.map.spot_near(floor, at, AT_EDGE) else {
+            return Some(BURIES);
+        };
+        (s.before.out(b, has) && !s.after.out(a, has)).then_some(CUTS_OFF)
     }
 
     /// The verdict for `bodies` as they stand now: each body the change would leave unsafe, in the order given (see
