@@ -942,6 +942,229 @@ pub(crate) mod support_tests {
         assert!(e.out.is_empty());
     }
 
+    fn walk_driver(c: &mut Controller, start: Vec3) -> (Id, sim::controller::Driver) {
+        use replica::bodies::{SkillShape, Want};
+        let who = c
+            .ids()
+            .find(|&id| c.body(id).unwrap().pose.position == start)
+            .unwrap();
+        let driver = c
+            .claim(
+                who,
+                &SkillShape {
+                    name: n("souls:walk"),
+                    claims: vec![Want::All(Class::Locomotion)],
+                    blocks: vec![],
+                    cancelled_by: vec![],
+                },
+            )
+            .unwrap();
+        (who, driver)
+    }
+
+    #[test]
+    fn a_set_down_reserves_the_remaining_descent_after_the_first_sample() {
+        descent(0);
+    }
+    #[test]
+    fn a_release_aside_reserves_the_remaining_descent_before_the_turn_down() {
+        descent(1_200_000);
+    }
+
+    fn descent(aside: i64) {
+        use replica::pose::Mode;
+        use sim::controller::Part as Control;
+        let side = if aside == 0 { -1 } else { 1 };
+        let start = Vec3::new(0, 0, aside + side * 435_000);
+        let (mut e, mut tree, mut c, act) = fixture(Some(start), 400_000);
+        let key = act.target.unwrap();
+        let town = town(&e, &tree, &act);
+        let (who, driver) = walk_driver(&mut c, start);
+        use replica::kinds::sizes::Build;
+        let short = Build {
+            height_mm: 700,
+            ..c.build(who).unwrap()
+        };
+        c.admit_height(who, short).unwrap();
+        let held = e.carries.get_mut(&key).unwrap();
+        // The held part's underside starts at 750 mm. A 700 mm body can
+        // stand beneath it before lowering begins.
+        held.load.half.y = 300_000;
+        held.load.rest = 300_000;
+        let t0 = 6_020_000;
+        let ground = held.ground;
+        if aside == 0 {
+            let front = Vec3::new(1_500_000, 0, 0);
+            let back = Vec3::new(-1_500_000, 0, 0);
+            held.set_down(&tree, t0, ground, front, back, None, mint_id(300))
+                .unwrap();
+        } else {
+            held.aside = Some([0, aside]);
+            held.release(&tree, t0, ground, None, "souls:carry-blocked")
+                .unwrap()
+                .unwrap();
+        }
+        let t = t0 + 30_000;
+        assert!(!held.lower(&mut tree, t, || unreachable!()).unwrap());
+        let h = held.hoist.unwrap();
+        let low = held.low(h.at).unwrap();
+        assert!(low > short.height_mm * 1000);
+        assert_eq!(h.to.0.z, aside);
+        let edge = held.load.half.z + short.size.radius_mm() * 1000;
+        assert!(side * (start.z - aside) > edge);
+        let (_, band) = e.carried_loads(&tree, &c)[0].outline.unwrap();
+        if aside == 0 {
+            assert_eq!(low, 720_000);
+            assert_eq!(band[0], h.floor);
+        } else {
+            use sim::controller::Joint;
+            // Midway across, outside both endpoint footprints, the part
+            // is still high. Only the shorter walker can go underneath it.
+            assert!(band[0] > short.height_mm * 1000);
+            let mut joint = e.joint(&tree, &town.versions);
+            assert!(joint.crews(t + 50_000).is_empty());
+            for (build, passes) in [(Build::STANDARD, false), (short, true)] {
+                c.admit_height(who, build).unwrap();
+                let step = [1_285_000, 1_255_000].map(|x| {
+                    let mut m = *c.body(who).unwrap();
+                    m.pose.position = Vec3::new(x, 0, aside / 2);
+                    m
+                });
+                assert_eq!(joint.passes(&c, step), passes);
+            }
+        }
+        let walk = |c: &mut Controller, e: &mut Engine, tree: &Tree, at, direction| {
+            let v = Vec3::new(0, 0, direction * 600_000_i64);
+            c.set(who, driver, Control::Velocity(v, Mode::Surface))
+                .unwrap();
+            let mut joint = e.joint(tree, &town.versions);
+            let out = c.step_jointly(|_, _, _| Some(&town.surfaces), 50_000, at, 1, &mut joint);
+            assert!(out.refused.is_empty());
+            c.body(who).unwrap().pose.position
+        };
+        let at = t + 50_000;
+        let entered = walk(&mut c, &mut e, &tree, at, -side);
+        let held = e.carries.get_mut(&key).unwrap();
+        assert!(!held.lower(&mut tree, at, || unreachable!()).unwrap());
+        let next = held.low(held.hoist.unwrap().at).unwrap();
+        if aside == 0 {
+            assert!(next < short.height_mm * 1000);
+        }
+        assert_eq!(entered, start);
+        let clear = walk(&mut c, &mut e, &tree, t + 100_000, side);
+        assert!(side * (clear.z - start.z) > 0, "walker can go back out");
+    }
+
+    #[test]
+    fn a_departed_side_cannot_cross_the_load_or_freeze_unrelated_walkers() {
+        use replica::pose::Mode;
+        use sim::controller::Part as Control;
+        let mut results = Vec::new();
+        for lowering in [false, true] {
+            for near in [false, true] {
+                let start = Vec3::new(if near { 0 } else { 3_000_000 }, 0, -435_000);
+                let (mut e, tree, mut c, act) = fixture(Some(start), 400_000);
+                let key = act.target.unwrap();
+                let town = town(&e, &tree, &act);
+                let (who, driver) = walk_driver(&mut c, start);
+                let held = e.carries.get_mut(&key).unwrap();
+                // A required side stays on the load's record across departure.
+                // One is retired. The other may still walk after leaving.
+                held.load.crew = 4;
+                held.sides = vec![
+                    (mint_id(301), [0, 600_000]),
+                    (if near { who } else { mint_id(302) }, [0, -600_000]),
+                ];
+                let t = 6_000_000;
+                if lowering {
+                    held.release(&tree, t, held.ground, None, "souls:partner-left")
+                        .unwrap()
+                        .unwrap();
+                } else {
+                    e.kept.insert(key, ("souls:partner-left", None));
+                }
+                let v = Vec3::new(0, 0, 600_000);
+                c.set(who, driver, Control::Velocity(v, Mode::Surface))
+                    .unwrap();
+                let mut joint = e.joint(&tree, &town.versions);
+                let at = t + 50_000;
+                let out = c.step_jointly(|_, _, _| Some(&town.surfaces), 50_000, at, 1, &mut joint);
+                assert!(out.refused.is_empty());
+                let after = c.body(who).unwrap().pose.position;
+                results.push((
+                    after.z - start.z,
+                    e.carried_loads(&tree, &c)[0].carriers.len(),
+                ));
+            }
+        }
+        assert_eq!(results, [(30_000, 2), (0, 2), (30_000, 2), (0, 2)]);
+    }
+
+    #[test]
+    fn a_walker_cannot_cross_a_waiting_load_when_no_crew_is_stepping() {
+        for landing in [false, true] {
+            for (x, clear) in [(0, false), (3_000_000, true)] {
+                let at = Vec3::new(x, 0, -1_100_000);
+                let goal = Vec3::new(x, 0, 1_100_000);
+                let (mut e, mut tree, mut c, act) = fixture(Some(at), 400_000);
+                let key = act.target.unwrap();
+                let town = town(&e, &tree, &act);
+                let who = c
+                    .ids()
+                    .find(|&id| c.body(id).unwrap().pose.position == at)
+                    .unwrap();
+                let ground = e.carries[&key].ground;
+                if landing {
+                    let mut held = e.carries.remove(&key).unwrap();
+                    let (_, end) = held
+                        .release(&tree, 6_000_000, ground, None, "souls:carry-blocked")
+                        .unwrap()
+                        .unwrap();
+                    assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+                    e.activities.next = tree.next();
+                    e.prepare_landing(&tree, key, held, end).unwrap();
+                } else {
+                    let held = e.carries.get_mut(&key).unwrap();
+                    let (t, p, q) = *held.track.last().unwrap();
+                    let mut earlier = p;
+                    earlier.x -= 10_000;
+                    held.track = vec![(t - 50_000, earlier, q), (t, p, q)];
+                    let before = e.carried_loads(&tree, &c);
+                    assert_eq!(before.len(), 1);
+                    assert!(before[0].outline.is_some());
+                    assert_ne!(before[0].velocity, Vec3::ZERO);
+                    e.kept
+                        .insert(key, ("souls:world-restarted", Some(((p, q), Some(0)))));
+                    assert_eq!(e.carried_loads(&tree, &c)[0].velocity, Vec3::ZERO);
+                    let held = e.carries.get_mut(&key).unwrap();
+                    held.track.clear();
+                    held.span = 0;
+                    let after = e.carried_loads(&tree, &c);
+                    assert_eq!(after.len(), 1);
+                    assert_eq!(after[0].outline, before[0].outline);
+                    assert_eq!(after[0].points, before[0].points);
+                    assert_eq!(after[0].velocity, Vec3::ZERO);
+                }
+                c.carry(who, track(vec![at, goal], ground, 2_200_000))
+                    .unwrap();
+                let mut joint = e.joint(&tree, &town.versions);
+                let out = c.step_jointly(
+                    |_, _, _| Some(&town.surfaces),
+                    1_000_000,
+                    12_000_000,
+                    1,
+                    &mut joint,
+                );
+                assert!(out.refused.is_empty());
+                assert_eq!(
+                    c.body(who).unwrap().pose.position,
+                    if clear { goal } else { at },
+                    "landing={landing}, x={x}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_second_crew_cannot_step_under_a_set_down_or_into_a_release_aside() {
         use sim::controller::Joint;

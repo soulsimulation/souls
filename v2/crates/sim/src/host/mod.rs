@@ -51,6 +51,7 @@
 //! Not here: entries to the log, timers (K9).
 
 mod beside;
+mod held_route;
 pub mod restart;
 
 pub use beside::{BESIDE_ORDERED, CHUNK, UNIT_PANICKED};
@@ -879,6 +880,8 @@ pub struct Carried {
     pub points: Vec<Vec3>,
     pub velocity: Vec3,
     pub carriers: Vec<Id>,
+    /// The material outline and vertical band in the carried node frame, µm.
+    pub outline: Option<([[i64; 2]; 4], [i64; 2])>,
 }
 
 /// The most apart two points that stand for a carried load are, µm: a walker's two radii and their slack (the route
@@ -934,6 +937,7 @@ impl Carried {
             points,
             velocity,
             carriers,
+            outline: None,
         }
     }
 }
@@ -1128,6 +1132,7 @@ struct Here<'a> {
     fields: &'a BTreeMap<Id, BTreeMap<u64, Value>>,
     settled: &'a BTreeSet<Id>,
     place_partner: Option<Id>,
+    walk: bool,
     /// The loads being carried ([`Carried`]).
     carried: &'a [Carried],
     /// A body's kind, named once a tick, not at each read (#3213).
@@ -1140,7 +1145,7 @@ struct Here<'a> {
 impl Here<'_> {
     /// Where `me` aims next on its way to `to`, x and z µm.
     fn toward(&self, me: &Moved, to: Vec3) -> Result<[i64; 2], Refusal> {
-        match &self.planned {
+        let corner = match &self.planned {
             None => self.town.corner(me, to),
             Some((planned, asked)) => self.town.corner_planned(
                 me,
@@ -1150,7 +1155,14 @@ impl Here<'_> {
                     asked,
                 },
             ),
+        }?;
+        if self.walk && self.place_partner.is_none() && !self.carried.is_empty() {
+            return Ok(
+                held_route::corner(self.controller, &self.town, me, self.carried, corner)
+                    .unwrap_or(corner),
+            );
         }
+        Ok(corner)
     }
 }
 
@@ -1281,6 +1293,14 @@ fn near(
     for c in carried {
         if c.node != node || c.carriers.contains(&body) {
             continue;
+        }
+        // The point samples flatten the material to foot level. A walker with
+        // real clearance below or above it still sees the carriers themselves.
+        if let Some((_, [low, high])) = c.outline {
+            let feet = me.pose.position.y;
+            if high <= feet || low >= feet + me.height_mm * 1000 {
+                continue;
+            }
         }
         for q in &c.points {
             if i128::from(q.x - p[0]).pow(2) + i128::from(q.z - p[1]).pow(2) <= r {
