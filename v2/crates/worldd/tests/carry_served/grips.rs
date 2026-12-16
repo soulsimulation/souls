@@ -329,6 +329,9 @@ async fn grips_crews_of_two_four_and_six_keep_their_grips_through_a_leave_and_a_
             assert_eq!(after.phase, grips::CARRY, "{what}: carried on");
         }
         souls[0].answer().await.expect("the front walks on");
+        if let Some(k) = leaves {
+            clear_after_leave(&dir, carry, &l, &kept, bodies[k]);
+        }
         tokio::time::sleep(Duration::from_secs(2)).await;
         assert_eq!(
             field(&dir, carry).map(|h| h.holds),
@@ -1009,4 +1012,82 @@ fn facings(dir: &Path) -> BTreeMap<Id, replica::pose::Quat> {
         }
     }
     at
+}
+
+/// #8406: from the actual grip release, the leaver stays put and the loaded crew passes clear.
+/// The samples here check the served log. Within-tick crossings are tested at joint admission.
+fn clear_after_leave(dir: &Path, carry: Id, load: &Load, kept: &Holds, leaver: Id) {
+    let mut feet = BTreeMap::new();
+    let mut anchor = None;
+    let mut closest = None;
+    let mut near = None;
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    for record in sim::log::recover(&bytes).unwrap().records {
+        let Ok(part) = Part::read(&record) else {
+            continue;
+        };
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.insert(id, pose.position);
+            }
+        }
+        for e in &part.effects {
+            if anchor.is_none()
+                && e.events.iter().flatten().any(|ev| {
+                    ev.name.as_str() == grips::GRIPS
+                        && ev
+                            .fields
+                            .get(&1)
+                            .and_then(|v| replica::effects::read_id(v).ok())
+                            == Some(carry)
+                        && Holds::read(&Value::Map(ev.fields.clone()))
+                            .is_some_and(|h| h.phase == grips::CARRY && h.holds == kept.holds)
+                })
+            {
+                anchor = Some(feet[&leaver]);
+            }
+            let Some(p) = anchor else { continue };
+            if let Body::Changes(cs) = &e.body {
+                for c in cs {
+                    if let Change::Motion(h) = &c.change
+                        && h.node == carry
+                    {
+                        let sample = (h.pose.position, h.pose.orientation);
+                        let (outline, _) =
+                            sim::activity::carry::outline_at(load, sample, 0).unwrap();
+                        let mut a = 0;
+                        let mut b = 10 * M;
+                        while b - a > 1 {
+                            let r = (a + b) / 2;
+                            if sim::ground::scene::within(&outline, [p.x, p.z], r) {
+                                b = r;
+                            } else {
+                                a = r;
+                            }
+                        }
+                        closest = Some(closest.map_or((b, sample), |v: (i64, _)| {
+                            if v.0 < b { v } else { (b, sample) }
+                        }));
+                    }
+                }
+            }
+        }
+        if let Some(p) = anchor {
+            assert_eq!(
+                feet[&leaver], p,
+                "the former carrier is stationary at every sample"
+            );
+            for h in &kept.holds {
+                let q = feet[&h.body];
+                let gap = (i128::from(q.x - p.x).pow(2) + i128::from(q.z - p.z).pow(2)).isqrt();
+                near = Some(near.map_or(
+                    (gap, q),
+                    |v: (i128, _)| if v.0 < gap { v } else { (gap, q) },
+                ));
+            }
+        }
+    }
+    println!("released at {anchor:?}, nearest carrier {near:?}, load {closest:?}");
+    assert!(near.unwrap().0 >= 560_000);
+    assert!(closest.unwrap().0 >= 280_000);
 }

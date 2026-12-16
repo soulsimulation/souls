@@ -95,6 +95,32 @@ fn facts(d: &Path) -> String {
     f.to_json()
 }
 
+const SHORT_MM: i64 = 700;
+/// The carried crate is 600 mm high, held at its middle 1,050 mm above
+/// the floor. Only the third walker is shorter than the 750 mm underside.
+/// A set-down would still bury this body. Use the ordinary body catalogue.
+fn short_walker(w: &Seeded) {
+    let bodies = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":{SHORT_MM},"hover":0}}]}}"#,
+        "31".repeat(32)
+    );
+    std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    let file = w.dir.join("world.json");
+    let mut meta = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut meta else {
+        panic!("world")
+    };
+    let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
+        panic!("souls")
+    };
+    let json::Value::Arr(third) = &mut rows[2] else {
+        panic!("third walker")
+    };
+    assert_eq!(third.len(), 3);
+    third.push(json::Value::s("short"));
+    std::fs::write(file, meta.to_json()).unwrap();
+}
+
 struct Case {
     w: Seeded,
     process: Option<Served>,
@@ -110,6 +136,16 @@ impl Case {
 
     /// [`Case::new`] on the facts `more` makes of N2's test world with the crate (in the scratch folder).
     fn new_with(tag: &str, more: impl FnOnce(&Path, String) -> String) -> Self {
+        Self::setup(tag, more, false)
+    }
+
+    // #8418: the obstacle to lowering must first be able to walk under the
+    // held load. Keep the walking radius, ground and all three routes intact.
+    fn under_load(tag: &str) -> Self {
+        Self::setup(tag, |_, text| text, true)
+    }
+
+    fn setup(tag: &str, more: impl FnOnce(&Path, String) -> String, short: bool) -> Self {
         let d = scratch(tag);
         let text = more(&d, facts(&d));
         let nodes = import_eden::load(&text)
@@ -118,6 +154,9 @@ impl Case {
             .into_iter()
             .collect();
         let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
+        if short {
+            short_walker(&w);
+        }
         // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
         let process = serve_with(&w, &socket, None);
@@ -253,7 +292,7 @@ fn under(body: Vec3, at: Vec3) -> bool {
 
 #[test]
 fn a_set_down_onto_a_stranger_is_refused_and_the_crew_keeps_holding() {
-    let mut c = Case::new("onto-stranger");
+    let mut c = Case::under_load("onto-stranger");
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let (a, b) = (c.at(0), c.at(1));
@@ -384,7 +423,7 @@ fn restarts_after_a_set_down_move_nobody() {
 /// through at once and the load came down on the stranger.
 #[test]
 fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
-    let mut c = Case::new("clock-set-down");
+    let mut c = Case::under_load("clock-set-down");
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let (a, b) = (c.at(0), c.at(1));
@@ -565,9 +604,14 @@ fn a_load_its_carriers_walk_apart_from_never_lands_on_a_stranger() {
     // it, toward the front: going round means leaving its crew. It is 300 mm thick and 500 mm tall: the load, carried
     // at the hands, passes over it.
     let wall = Vec3::new(at.x + M, 0, at.z + back - 3 * M / 2);
-    let mut c = Case::new_with("walk-apart", |d, text| {
-        with_boxes(d, text, &[("wall", wall, [150, 2500], 500)])
-    });
+    // A full-height walker inside the carried crate stops the crew before
+    // its ends can separate. Keep the same horizontal radius and the same
+    // walk. A shorter body clears the raised load but blocks its descent.
+    let mut c = Case::setup(
+        "walk-apart",
+        |d, text| with_boxes(d, text, &[("wall", wall, [150, 2500], 500)]),
+        true,
+    );
     let crew = c.crew("crate", at, &crate_entry());
     let stranger = body_of(&c.w, c.w.souls[2]);
     let first = logged(&c.w).len();
@@ -704,7 +748,7 @@ fn waiting_words(c: &Case, first: usize) -> Vec<replica::effects::Event> {
 /// of every body, and the stranger is not moved. Before #7270 it came down on the stranger.
 #[test]
 fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
-    let mut c = Case::new("gone-beside");
+    let mut c = Case::under_load("gone-beside");
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let middle = middle_of(c.at(0), c.at(1));
@@ -804,13 +848,17 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
         ("end_back", (p(0, at + lo - 50_000), [650, 50], 2000)),
         ("end_front", (p(0, at + hi + 50_000), [650, 50], 2000)),
     ];
-    let mut c = Case::new_with("no-clear", |d, text| {
-        let boxes: Vec<_> = walls
-            .iter()
-            .map(|(n, (at, half, high))| (*n, *at, *half, *high))
-            .collect();
-        with_boxes(d, text, &boxes)
-    });
+    let mut c = Case::setup(
+        "no-clear",
+        |d, text| {
+            let boxes: Vec<_> = walls
+                .iter()
+                .map(|(n, (at, half, high))| (*n, *at, *half, *high))
+                .collect();
+            with_boxes(d, text, &boxes)
+        },
+        true,
+    );
     c.crew("crate", p(0, at), &crate_entry());
     c.carry(Vec3::new(100_000, 0, 0));
     let middle = middle_of(c.at(0), c.at(1));
@@ -1254,7 +1302,7 @@ fn carriers_apart_at_a_pen_mouth_never_rest_the_load_across_it() {
 /// body.
 #[test]
 fn a_refused_landing_is_kept_across_a_restart() {
-    let mut c = Case::new("refused-restart");
+    let mut c = Case::under_load("refused-restart");
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let (a, b) = (c.at(0), c.at(1));
@@ -1379,7 +1427,7 @@ fn final_answers(w: &Seeded, intent: Id) -> Vec<Got> {
 /// deadline, outlives a restart, and is answered once, a receipt, at the safe moment after it.
 #[test]
 fn a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once() {
-    let mut c = Case::new("kept-leave");
+    let mut c = Case::under_load("kept-leave");
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let (a, b) = (c.at(0), c.at(1));
@@ -1568,7 +1616,7 @@ fn kept_intents(c: &Case, crew: Id, n: usize) -> Vec<Id> {
 #[test]
 fn a_kept_leave_ended_any_way_is_cleared_with_its_answer_and_never_answered_again() {
     for twice in [false, true] {
-        let mut c = Case::new(if twice {
+        let mut c = Case::under_load(if twice {
             "kept-leave-twice"
         } else {
             "kept-leave-cancel"
@@ -1648,4 +1696,48 @@ fn a_kept_leave_ended_any_way_is_cleared_with_its_answer_and_never_answered_agai
             );
         }
     }
+}
+
+/// #8418: the same walk with the default height stops outside the held
+/// material. The crew stands still. Every pair of consecutive observed
+/// positions must stay on the approach side of the same face by a radius.
+#[test]
+fn a_standard_walker_cannot_enter_the_held_crate() {
+    let mut c = Case::new("held-headroom");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    let (held, _, across) = axes_of(&c.w, crew);
+    let load = sim::activity::carry::Load::of(&crate_entry()).unwrap();
+    let underside = held.y + load.above - load.half.y;
+    let ordinary = replica::kinds::sizes::Build::STANDARD;
+    assert!(SHORT_MM * 1000 < underside && underside < ordinary.height_mm * 1000);
+    let projection = |p: Vec3| ((p.x - held.x) * across.x + (p.z - held.z) * across.z) / M;
+    let start = projection(c.at(2));
+    let radius = ordinary.size.radius_mm() * 1000;
+    let gap = |p| projection(p) * start.signum() - load.half.x;
+    let stranger = body_of(&c.w, c.w.souls[2]);
+    let first = logged(&c.w).len();
+    let got = c.aim(2, center);
+    assert_eq!(got.kind, 2, "{got:?}");
+    assert_eq!(got.why.trim(), "goal-unreachable");
+    assert_eq!([c.at(0), c.at(1)], [a, b]);
+    assert_eq!(where_is(&c.w, crew).2, held);
+    assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(crew));
+    let mut nearest = gap(c.at(2));
+    for part in &logged(&c.w)[first..] {
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if id == stranger {
+                    nearest = nearest.min(gap(pose.position));
+                }
+            }
+        }
+    }
+    println!("held underside {underside}, ordinary walker kept {nearest} µm from the face");
+    assert!(
+        nearest >= radius,
+        "{nearest} µm from the crate, radius {radius}"
+    );
 }
