@@ -188,3 +188,14 @@ test('#8123: a refusal is by a stated rule only when it names a way; today\'s `t
   assert.equal(refused('resource-held', 'souls:leg-left is held by souls:seated; try again once that ends: a stop, a leave or a rise ends it').result, 'refused');
   assert.equal(refused('held-by-another', "cup (a-1) is in Bea (b-6)'s hand; next: ask Bea (b-6) to give it", { act: 'sip:a-1' }).result, 'refused');
 });
+
+test('#8531: an amount refused, and a thing gone, are stated rules when their words name the way or that none is', () => {
+  const refused = (code, detail, t) => judge({ phase: 'refused', code, detail, ...(t ? { try: t } : {}) });
+  assert.equal(refused('no_room', "Creel (c-1)'s fish has room for 0; the act puts in 1: This creel already holds one fish; release it before catching again.; next: release").result, 'refused');
+  assert.equal(refused('not_enough', "Drill press (d-1)'s cutter uses is 0; the act takes 1, and no act here refills it", { act: 'bore_cell_5:p-1' }).result, 'refused');
+  assert.equal(refused('thing-missing', 'cd:11402 is gone: it is no longer in the world (used up, cut up or removed since it was seen); next: find another like it, then ask again').result, 'refused');
+  // the raw words before #8531 are still no way, and a gone thing's id alone is no reason
+  assert.equal(refused('not_enough', 'not enough: node Drill press (d-1), field cutter_uses, has 0, amount 1', { act: 'bore_cell_5:p-1' }).result, 'refused', 'a try alone was always a way');
+  assert.equal(refused('no_room', 'no room: node Creel (c-1), field fish, room 0, amount 1').why, 'no-way-named');
+  assert.equal(refused('thing-missing', 'cd:11402').why, 'no-usable-reason');
+});

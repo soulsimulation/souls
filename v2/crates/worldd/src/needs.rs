@@ -783,6 +783,79 @@ impl Asked<'_> {
         }
     }
 
+    /// #8531: the act offered here that moves field `field` of thing `node` up (`up`: refills it) or down (empties
+    /// it), as the step to take next. A form of this thing first: one that moves an amount into or out of `node`
+    /// (itself, or the thing an argument names, as this act gives that argument or the form selects one of its kind),
+    /// or sets its own field by a step that way. Else a form of `node` itself, said with the thing it is done on. Never
+    /// the form asked, and only forms an actor starts. `None`: no act here does.
+    fn moves_field(&self, node: &Value, field: &str, up: bool) -> Option<String> {
+        let this = self.act.get("this")?;
+        let asked = self.act.get("form").and_then(Value::str);
+        let given = self.act.get("args");
+        let kind = self
+            .node(Some(node))
+            .and_then(|n| n.get("kind"))
+            .and_then(Value::str);
+        // The thing an effect's end names: this thing, or an argument's.
+        let end = |e: Option<&Value>, me: &Value, f: &Value| -> Option<Value> {
+            match e? {
+                Value::Str(s) if s == "this" => Some(me.clone()),
+                v => {
+                    let arg = v.get("arg").and_then(Value::str)?;
+                    if let Some(g) = given.and_then(|g| g.get(arg)) {
+                        return Some(g.clone());
+                    }
+                    let select = f.get("takes")?.get(arg)?.get("select")?;
+                    (kind.is_some() && select.get("kind").and_then(Value::str) == kind)
+                        .then(|| node.clone())
+                }
+            }
+        };
+        let moves = |f: &Value, me: &Value| {
+            f.get("effects")
+                .and_then(Value::arr)
+                .unwrap_or(&[])
+                .iter()
+                .any(|e| match e.get("change").and_then(Value::str) {
+                    Some("transfer") => {
+                        let from = e.get("field").and_then(Value::str);
+                        let into = e.get("into_field").and_then(Value::str).or(from);
+                        let (at, f_at) = if up {
+                            (e.get("into"), into)
+                        } else {
+                            (e.get("from"), from)
+                        };
+                        f_at == Some(field) && end(at, me, f).as_ref() == Some(node)
+                    }
+                    Some("set") => {
+                        me == node
+                            && e.get("field").and_then(Value::str) == Some(field)
+                            && matches!(e.get("by"), Some(Value::Int(b)) if (*b > 0) == up && *b != 0)
+                    }
+                    _ => false,
+                })
+        };
+        let offered = |entry: &Value, me: &Value, own: bool| -> Option<String> {
+            let forms = entry.get("forms").and_then(Value::obj)?;
+            let mut names: Vec<&(String, Value)> = forms.iter().collect();
+            names.sort_by(|a, b| a.0.cmp(&b.0));
+            names.into_iter().find_map(|(name, f)| {
+                (!(own && Some(name.as_str()) == asked)
+                    && f.get("starts").and_then(Value::str) == Some("act")
+                    && moves(f, me))
+                .then(|| name.clone())
+            })
+        };
+        if let Some(name) = offered(self.entry, this, true) {
+            return Some(name);
+        }
+        if node == this {
+            return None;
+        }
+        let entry = self.kinds.iter().find_map(|k| k.get(kind?))?;
+        offered(entry, node, false).map(|name| format!("{name} on {}", said(node)))
+    }
+
     /// What R2's fix for a refusal says to do next, as words: the same form with the arguments that differ, another
     /// form with the arguments it needs given (R2's `takes`, their names), or a hand or walk step by the client's own
     /// command for it (`pick_up`, as the client's `take` step is asked). None where that step would be refused in
@@ -870,6 +943,8 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
     // The place a slot need wants is the actor's own already: no other place is its next step.
     let own_slot =
         reason == "slot_taken" && asked.is_among(asked.ends(get("node"), "slots", &text("slot")));
+    // The act that refills or empties an amount (#8531), when the reason is one.
+    let mut way = None;
     let mut out = match reason {
         // Several fields of the thing read together (a `sum`, whose `found` is the total, or an `any`).
         "field_differs" if get("fields").is_some() => {
@@ -1006,6 +1081,41 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             format!("{what} takes {takes}; you have {free}")
         }
         "hand_not_empty" => "your hands must be empty".to_owned(),
+        // An amount the act moves (#8531): what the thing has, or has room for, what the act asks, and the act that
+        // refills or empties it when one here does (said as the next step, below), else that none does.
+        "not_enough" | "no_room" if get("node").is_some() => {
+            let node = get("node").unwrap_or(&Value::Null);
+            let whose = if asked.is_this(node) {
+                "its".to_owned()
+            } else {
+                format!("{}'s", said(node))
+            };
+            let field = text("field");
+            let up = reason == "not_enough";
+            way = asked.moves_field(node, &field, up);
+            let field = field.replace('_', " ");
+            let mut out = if up {
+                format!(
+                    "{whose} {field} is {}; the act takes {}",
+                    text("has"),
+                    text("amount")
+                )
+            } else {
+                format!(
+                    "{whose} {field} has room for {}; the act puts in {}",
+                    text("room"),
+                    text("amount")
+                )
+            };
+            if way.is_none() {
+                out.push_str(if up {
+                    ", and no act here refills it"
+                } else {
+                    ", and no act here empties it"
+                });
+            }
+            out
+        }
         _ => {
             let what = reason.replace('_', " ");
             match d.map(said).filter(|s| !s.is_empty()) {
@@ -1030,7 +1140,7 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             .unwrap_or(key);
         out.push_str(&format!(": {says}"));
     }
-    if let Some(step) = asked.next(verdict.get("fix"))
+    if let Some(step) = way.or_else(|| asked.next(verdict.get("fix")))
         && !own_slot
     {
         out.push_str(&format!("; next: {step}"));
@@ -1302,7 +1412,11 @@ mod tests {
         let p = |s: &str| replica::rules::json::parse(s).unwrap();
         let kinds = Value::Obj(
             [
+                include_str!("../../../../content/kinds/field/angling_pool.json"),
+                include_str!("../../../../content/kinds/field/creel.json"),
                 include_str!("../../../../content/kinds/food/marshmallow_skewer.json"),
+                include_str!("../../../../content/kinds/panel_drilling/camp_drill_press.json"),
+                include_str!("../../../../content/kinds/panel_drilling/drilling_panel.json"),
                 include_str!("../../../../content/kinds/food/tea_caddy.json"),
                 include_str!("../../../../content/kinds/games/chess_table.json"),
                 include_str!("../../../../content/kinds/gathering/lecture.json"),

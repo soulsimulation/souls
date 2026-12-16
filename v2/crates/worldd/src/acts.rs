@@ -433,6 +433,16 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     }
 }
 
+/// A `thing-missing` refusal's words (#8531): the thing the act named is no longer in the world (eaten, cut up, taken
+/// apart or removed since it was seen), by its short id, which the client names, and the way on.
+fn gone_words(node: Id) -> String {
+    format!(
+        "{} is gone: it is no longer in the world (used up, cut up or removed since it was seen); next: find another \
+         like it, then ask again",
+        replica::world_model::show(node)
+    )
+}
+
 /// `place.none-free` for the places `key` names, with its next step (E16): the only seat, taken, is not a dead end.
 fn none_free_refusal(key: &str) -> Refusal {
     refusal(
@@ -4687,9 +4697,10 @@ impl Acts {
                 .handle(*node)
                 .and_then(|h| tree.node(h))
                 .map(|n| (entry_of(&n).to_owned(), entry_in(&self.kinds, tree, &n)));
-            // A thing already gone is refused by name here, never handed to the runner (F4's known gap).
+            // A thing already gone is refused by name here, never handed to the runner (F4's known gap): what is
+            // missing and the way on (#8531), not its id alone.
             let Some((kind, entry)) = found else {
-                first.get_or_insert(refusal("thing-missing", replica::world_model::show(*node)));
+                first.get_or_insert(refusal("thing-missing", gone_words(*node)));
                 continue;
             };
             let Some(entry) = entry else {
