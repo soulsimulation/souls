@@ -42,6 +42,20 @@ fn window((i, j): Square) -> [i64; 4] {
     [x - 4000, z - 4000, x + side + 4000, z + side + 4000]
 }
 
+/// The parts of a solid's outline over a top. At a half-open top edge even a
+/// path on the grid boundary must miss the support: each edge is grown to
+/// allow for both projections' mm rounding.
+fn over(ring: &[P], face: &[P]) -> Vec<Vec<P>> {
+    let mut on = vec![face.to_vec()];
+    for i in 0..face.len() {
+        on.push(grow(&[face[i], face[(i + 1) % face.len()]], 4));
+    }
+    op(&[ring.to_vec()], &on, OverlayRule::Intersect)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 impl Headroom {
     pub(super) fn prepare(s: &Scene, boxes: &[GrownBox]) -> Result<Self, String> {
         let mut out = Self::default();
@@ -80,6 +94,12 @@ impl Headroom {
                 Arc::make_mut(out.0.entry(sq).or_default()).push(Arc::clone(&limit));
             }
         };
+        // Many solids share one outline, and a prepare meets the same outline over
+        // the same top again and again: each such overlay is worked out once
+        // (#8619). It is the same call on the same input, so the limits are the
+        // same, in the same order.
+        let mut done: HashMap<(usize, usize), Vec<Vec<P>>> = HashMap::new();
+        let mut outlines: HashMap<&[P], usize> = HashMap::new();
         for ((ring, _, _, bb, _, contour), solid) in boxes.iter().zip(&s.solids) {
             if !*contour {
                 continue;
@@ -90,22 +110,16 @@ impl Headroom {
                 .flatten()
                 .copied()
                 .collect();
+            let n = outlines.len();
+            let outline = *outlines.entry(ring.as_slice()).or_insert(n);
             for k in candidates {
                 let (y, face, b) = &faces[k];
                 if !meets_box(bb, b) || solid.y1 <= *y {
                     continue;
                 }
-                // At a half-open top edge even a path on the grid boundary must
-                // miss the support. Allow for both projections' mm rounding.
-                let mut on = vec![face.clone()];
-                for i in 0..face.len() {
-                    on.push(grow(&[face[i], face[(i + 1) % face.len()]], 4));
-                }
-                for overlap in op(std::slice::from_ref(ring), &on, OverlayRule::Intersect)
-                    .into_iter()
-                    .flatten()
-                {
-                    add(overlap, solid.y0 - y, false);
+                let overlaps = done.entry((outline, k)).or_insert_with(|| over(ring, face));
+                for overlap in overlaps.iter() {
+                    add(overlap.clone(), solid.y0 - y, false);
                 }
             }
         }
