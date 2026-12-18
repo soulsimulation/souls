@@ -890,13 +890,13 @@ cp -a "$2" "$1/w" || exit 98
 }
 
 /// O10 (#2806): a start whose disk has no room says so by name with the shortfall (on stderr, and as a start-up stamp
-/// on stdout), waits at most its bound, then is refused by name (exit 1) without listening and without writing or
-/// removing anything in the world's folder. The low room is forced (`$WORLDD_START_ROOM_BYTES` beyond any disk), never
-/// made by filling one; the control, the same world with no room asked for, listens.
-// A real process on the real clock: the bounded wait is real time.
+/// on stdout), says it again each 10 s on both, and waits without listening and without writing or removing anything
+/// in the world's folder. The low room is forced (`$WORLDD_START_ROOM_BYTES` beyond any disk), never made by filling
+/// one; the control, the same world with no room asked for, listens.
+// A real process on the real clock: the wait is real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
-fn o10_c_a_start_without_room_is_said_and_refused() {
+fn o10_c_a_start_without_room_is_said_while_it_waits() {
     fn listing(dir: &Path) -> BTreeMap<PathBuf, u64> {
         let mut out = BTreeMap::new();
         let mut todo = vec![dir.to_path_buf()];
@@ -921,30 +921,20 @@ fn o10_c_a_start_without_room_is_said_and_refused() {
         .arg(&dir)
         .arg("--socket")
         .arg(&socket)
-        .env("WORLDD_START_ROOM_BYTES", (u64::MAX / 4).to_string())
-        .env("WORLDD_START_ROOM_WAIT_S", "1");
+        .env("WORLDD_START_ROOM_BYTES", (u64::MAX / 4).to_string());
     let mut world = run(c);
     let said = world.line("worldd: disk.full:");
-    assert!(
-        said.contains("short") && said.contains("at most 1 s"),
-        "the shortfall and the bound: {said}"
-    );
+    assert!(said.contains("short"), "the shortfall: {said}");
     world.line("start-up: disk.full, waiting for room");
-    let refused = world.line("worldd serve: disk.full:");
+    let again = world.line("worldd: disk.full: still");
+    assert!(again.contains("short"), "the shortfall again: {again}");
+    world.line("start-up: disk.full: still");
     assert!(
-        refused.contains("the start is refused"),
-        "refused by name: {refused}"
+        world.child.try_wait().expect("its status").is_none(),
+        "it still waits: {}",
+        world.said()
     );
-    let end = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(s) = world.child.try_wait().expect("its status") {
-            break s;
-        }
-        assert!(Instant::now() < end, "it ends: {}", world.said());
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    println!("C: refused, {status}; it printed:\n{}", world.said());
-    assert_eq!(status.code(), Some(1), "exit 1: {}", world.said());
+    println!("C: waiting; it printed:\n{}", world.said());
     assert!(
         !world.said().contains("listening"),
         "never listens without room"
@@ -958,8 +948,7 @@ fn o10_c_a_start_without_room_is_said_and_refused() {
         .arg(&dir)
         .arg("--socket")
         .arg(&socket)
-        .env("WORLDD_START_ROOM_BYTES", "0")
-        .env("WORLDD_START_ROOM_WAIT_S", "1");
+        .env("WORLDD_START_ROOM_BYTES", "0");
     let world = run(c);
     world.line("listening");
     assert!(

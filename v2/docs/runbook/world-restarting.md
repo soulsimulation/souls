@@ -48,14 +48,13 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   nothing is shed and the line says so. What to do: [operations](../../../docs/operations.md) (low disk).
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
-  the world, <need> to start (<short> short); the start waits for room, at most 300 s` (`need` is 4 MiB and the
-  largest checkpoint's size; stdout has `start-up: disk.full, waiting for room`), says the shortfall again each 10 s,
-  and says progress to systemd meanwhile, so the unit does not loop on it. Within half a second of room coming back it
-  says `worldd: disk.full cleared` and starts; its time owed is paid at its first ticks, exactly. After 300 s
-  (`$WORLDD_START_ROOM_WAIT_S`) without room the start is refused, `worldd serve: disk.full: … the start is refused`,
-  exit 1, having written and removed nothing, and the unit starts it again to wait once more. While it waits it does not listen: its gateway keeps intents and sends them once it does, or answers
-  one `act.timed-out` at its deadline (`world.restarting` for a sync). Free space; nothing
-  else is needed.
+  the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's
+  size; stdout has `start-up: disk.full, waiting for room`), says the shortfall again each 10 s on stderr and stdout,
+  and says progress to systemd meanwhile, so the unit never loops on it and the world is restarted once. The wait has
+  no bound. Within half a second of room coming back it says `worldd: disk.full cleared` and starts; its time owed is
+  paid at its first ticks, exactly. While it waits it does not listen: its gateway keeps intents and sends them once
+  it does, or answers one `act.timed-out` at its deadline (`world.restarting` for a sync). Free space; nothing else is
+  needed.
 - **A clock that steps** (O10, #2806). A running world reads the wall clock once and then the steady clock, so a
   step moves nothing; the watchdog says it within a second (`worldd: clock.stepped: the machine's clock moved <ms>
   ms while the world ran …`) and `health.json` has `"clock":{"state":"stepped","ahead_ms":<ms>}` (how far the
