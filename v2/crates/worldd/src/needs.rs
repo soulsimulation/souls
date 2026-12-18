@@ -787,8 +787,8 @@ impl Asked<'_> {
     /// it), as the step to take next. A form of this thing first: one that moves an amount into or out of `node`
     /// (itself, or the thing an argument names, as this act gives that argument or the form selects one of its kind),
     /// or sets its own field by a step that way. Else a form of `node` itself, said with the thing it is done on. Never
-    /// the form asked, and only forms an actor starts. `None`: none of these does (a third thing, a fire or a tap,
-    /// is not searched, so nothing is claimed of it).
+    /// the form asked, and only forms an actor starts. `None`: none of these does (another kind's act, a fire's or a
+    /// tap's, is [`Self::moved_elsewhere`]'s to find).
     fn moves_field(&self, node: &Value, field: &str, up: bool) -> Option<String> {
         let this = self.act.get("this")?;
         let asked = self.act.get("form").and_then(Value::str);
@@ -878,6 +878,115 @@ impl Asked<'_> {
         }
         let entry = self.kinds.iter().find_map(|k| k.get(kind?))?;
         offered(entry, node, false).map(|name| format!("{name} on {}", said(node)))
+    }
+
+    /// #8531: where neither this thing nor `node` offers the act that moves `node`'s field `field` up or down
+    /// ([`Self::moves_field`]), the act of another kind that does: one that takes a thing of `node`'s kind by an
+    /// argument it selects by kind, and moves the amount into or out of it (a fire's toast of a skewer), said with the
+    /// kind that offers it. `Err(open)` when none is found: `open` is whether some form of the kinds may still change
+    /// that field of such a thing in a way not judged here (an end no kind is selected for, a rate, a field or value an
+    /// argument gives, a form no actor starts), or the kinds are not known; only `false` lets the words say that no
+    /// act does.
+    fn moved_elsewhere(&self, node: &Value, field: &str, up: bool) -> Result<String, bool> {
+        let kind = self
+            .node(Some(node))
+            .and_then(|n| n.get("kind"))
+            .and_then(Value::str);
+        let (Some(kind), Some(_)) = (kind, self.kinds[1].obj()) else {
+            return Err(true);
+        };
+        let mut all: Vec<&(String, Value)> = self
+            .kinds
+            .iter()
+            .flat_map(|k| k.obj().unwrap_or(&[]))
+            .collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all.dedup_by(|a, b| a.0 == b.0);
+        // Whether the end `e` of an effect of form `f` of kind `of` is a thing of `kind`, and is an argument's:
+        // `None` where the entry does not say which kinds the end may be.
+        let at = |e: Option<&Value>, of: &str, f: &Value| -> Option<(bool, bool)> {
+            match e {
+                None => Some((of == kind, false)),
+                Some(Value::Str(s)) if s == "this" => Some((of == kind, false)),
+                Some(v) => {
+                    let arg = v.get("arg").and_then(Value::str)?;
+                    let kinds = f.get("takes")?.get(arg)?.get("select")?.get("kind")?;
+                    let is = match kinds {
+                        Value::Str(s) => s == kind,
+                        Value::Arr(a) => a.iter().any(|k| k.str() == Some(kind)),
+                        _ => return None,
+                    };
+                    Some((is, true))
+                }
+            }
+        };
+        // The form asked is never its own way out.
+        let asked = (
+            self.node(self.act.get("this"))
+                .and_then(|n| n.get("kind"))
+                .and_then(Value::str),
+            self.act.get("form").and_then(Value::str),
+        );
+        let mut open = false;
+        for (of, entry) in all {
+            let forms = entry.get("forms").and_then(Value::obj).unwrap_or(&[]);
+            let mut forms: Vec<&(String, Value)> = forms.iter().collect();
+            forms.sort_by(|a, b| a.0.cmp(&b.0));
+            for (name, f) in forms {
+                let by_actor = f.get("starts").and_then(Value::str) == Some("act");
+                for e in f.get("effects").and_then(Value::arr).unwrap_or(&[]) {
+                    // (the end the amount arrives at or leaves, whether the effect surely moves it that way)
+                    let (end, sure) = match e.get("change").and_then(Value::str) {
+                        Some("transfer") => {
+                            let from = e.get("field").and_then(Value::str);
+                            let into = e.get("into_field").and_then(Value::str).or(from);
+                            let (end, moved) = if up {
+                                (e.get("into"), into)
+                            } else {
+                                (e.get("from"), from)
+                            };
+                            if moved != Some(field) {
+                                continue;
+                            }
+                            (end, true)
+                        }
+                        Some("set") => {
+                            let named = match e.get("field") {
+                                Some(Value::Str(s)) if s == field => true,
+                                Some(Value::Str(_)) | None => continue,
+                                Some(_) => false,
+                            };
+                            let way = match (e.get("by"), e.get("to")) {
+                                (Some(Value::Int(b)), _) => {
+                                    (*b != 0 && (*b > 0) == up).then_some(true)
+                                }
+                                (_, Some(Value::Int(t))) => {
+                                    (if up { *t > 0 } else { *t == 0 }).then_some(true)
+                                }
+                                (_, Some(Value::Bool(_) | Value::Str(_))) => None,
+                                _ => Some(false),
+                            };
+                            let Some(way) = way else { continue };
+                            let end = ["of", "node", "on"].iter().find_map(|k| e.get(k));
+                            (end, named && way && e.get("rate").is_none())
+                        }
+                        _ => continue,
+                    };
+                    match at(end, of, f) {
+                        Some((false, _)) => {}
+                        Some((true, true))
+                            if sure
+                                && by_actor
+                                && (Some(of.as_str()), Some(name.as_str())) != asked =>
+                        {
+                            return Ok(format!("{name}, an act of {of}"));
+                        }
+                        _ => open = true,
+                    }
+                }
+            }
+        }
+        Err(open)
     }
 
     /// What R2's fix for a refusal says to do next, as words: the same form with the arguments that differ, another
@@ -1116,18 +1225,45 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             };
             let field = text("field");
             let up = reason == "not_enough";
-            way = asked.moves_field(node, &field, up);
+            // The act that moves it: of this thing or of that one, else of another kind that takes such a thing. With
+            // none, the way on is another thing like it, by its own published field; and that no act does is said
+            // only when every form of the kinds was judged and none may (`moved_elsewhere`).
+            let found = asked
+                .moves_field(node, &field, up)
+                .map_or_else(|| asked.moved_elsewhere(node, &field, up), Ok);
             let field = field.replace('_', " ");
-            // With none found, nothing more is said: a refill another thing offers (a fire, a tap) is not searched.
+            let like = if asked.is_this(node) {
+                "it".to_owned()
+            } else {
+                said(node)
+            };
+            let none = match found {
+                Ok(step) => {
+                    way = Some(step);
+                    ""
+                }
+                Err(open) => {
+                    way = Some(if up {
+                        format!("find another like {like} that has {field} left")
+                    } else {
+                        format!("find another like {like} with room for {field}")
+                    });
+                    match (open, up) {
+                        (true, _) => "",
+                        (false, true) => ", and no act the world's kinds offer refills it",
+                        (false, false) => ", and no act the world's kinds offer empties it",
+                    }
+                }
+            };
             if up {
                 format!(
-                    "{whose} {field} is {}; the act takes {}",
+                    "{whose} {field} is {}; the act takes {}{none}",
                     text("has"),
                     text("amount")
                 )
             } else {
                 format!(
-                    "{whose} {field} has room for {}; the act puts in {}",
+                    "{whose} {field} has room for {}; the act puts in {}{none}",
                     text("room"),
                     text("amount")
                 )
@@ -1423,8 +1559,9 @@ mod tests {
         assert_eq!(w, "its page is already empty; nothing needs doing");
     }
 
-    /// #8531: a set is a way out too: one to a value (`to`), and one on the thing an argument names; with none found,
-    /// no claim that none is offered (a third thing, a fire or a tap, is not searched).
+    /// #8531: a set is a way out too: one to a value (`to`), and one on the thing an argument names. With none of
+    /// these two things' acts, the act of another kind that takes such a thing; with none at all, another thing like
+    /// it, and the word that no act does only when the kinds are known and none may.
     #[test]
     fn i8531_a_set_to_a_value_or_on_an_argument_is_the_way() {
         let p = |s: &str| replica::rules::json::parse(s).unwrap();
@@ -1481,10 +1618,49 @@ mod tests {
             say_with(&tap, &none, &input, &short),
             "v1's water is 0; the act takes 1; next: fill"
         );
-        // Nothing of these two things refills it: what is wrong, and no claim that nothing anywhere does.
+        // Nothing of these two things refills it, and the world's kinds are not known: another like it is the way,
+        // with no claim that no act does.
         let dry = p(r#"{"forms": {"rinse": {"starts": "act", "effects": []}}}"#);
         let w = say_with(&dry, &none, &input, &short);
-        assert_eq!(w, "v1's water is 0; the act takes 1");
+        assert_eq!(
+            w,
+            "v1's water is 0; the act takes 1; next: find another like v1 that has water left"
+        );
+        // Another kind's act that takes a jug by an argument refills it (a well's `draw`, the kinds it selects a list).
+        let well = r#""t:well": {"forms": {"draw": {"starts": "act",
+            "takes": {"into": {"type": "thing", "select": {"of": "things", "kind": ["t:jug"]}}},
+            "effects": [{"change": "transfer", "field": "water", "from": "this", "into": {"arg": "into"}, "amount": 1}]}}}"#;
+        let kinds = p(&format!(r#"{{"t:tap": {{"forms": {{}}}}, {well}}}"#));
+        assert_eq!(
+            say_with(&dry, &kinds, &input, &short),
+            "v1's water is 0; the act takes 1; next: draw, an act of t:well"
+        );
+        // The kinds known and none of their acts refills a jug (the well's fills another kind): said, with the way on.
+        let kinds = p(&format!(
+            r#"{{"t:jug": {{"forms": {{}}}}, {}}}"#,
+            well.replace("t:jug", "t:pail")
+        ));
+        assert_eq!(
+            say_with(&dry, &kinds, &input, &short),
+            "v1's water is 0; the act takes 1, and no act the world's kinds offer refills it; next: find another like v1 that has water left"
+        );
+        let full = p(
+            r#"{"reason": "no_room", "detail": {"node": "v1", "field": "water", "room": 0, "amount": 1}}"#,
+        );
+        assert_eq!(
+            say_with(&dry, &kinds, &input, &full),
+            "v1's water has room for 0; the act puts in 1, and no act the world's kinds offer empties it; next: find another like v1 with room for water"
+        );
+        // An act that may refill it in a way not judged (a rain barrel's rate, on a thing it takes of any kind): no
+        // claim that none does.
+        let kinds = p(
+            r#"{"t:rain": {"forms": {"fall": {"starts": "timer", "takes": {"under": {"type": "thing"}},
+            "effects": [{"change": "set", "of": {"arg": "under"}, "field": "water", "rate": 1}]}}}}"#,
+        );
+        assert_eq!(
+            say_with(&dry, &kinds, &input, &short),
+            "v1's water is 0; the act takes 1; next: find another like v1 that has water left"
+        );
     }
 
     /// #8188: R2's own verdict on real kinds, said as the agent reads it (`says` of each case, its `about` the rule).
@@ -1495,6 +1671,7 @@ mod tests {
             [
                 include_str!("../../../../content/kinds/field/angling_pool.json"),
                 include_str!("../../../../content/kinds/field/creel.json"),
+                include_str!("../../../../content/kinds/food/marshmallow_fire.json"),
                 include_str!("../../../../content/kinds/food/marshmallow_skewer.json"),
                 include_str!("../../../../content/kinds/panel_drilling/camp_drill_press.json"),
                 include_str!("../../../../content/kinds/panel_drilling/drilling_panel.json"),

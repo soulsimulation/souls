@@ -191,14 +191,21 @@ test('#8123: a refusal is by a stated rule only when it names a way; today\'s `t
   assert.equal(refused('held-by-another', "cup (a-1) is in Bea (b-6)'s hand; next: ask Bea (b-6) to give it", { act: 'sip:a-1' }).result, 'refused');
 });
 
-test('#8531: an amount refused, and a thing gone, are stated rules when they name a way', () => {
+test('#8531: an amount refused, and a thing gone, are stated rules only by the next step in the world\'s own words', () => {
   const refused = (code, detail, t) => judge({ phase: 'refused', code, detail, ...(t ? { try: t } : {}) });
   assert.equal(refused('no_room', "Creel (c-1)'s fish has room for 0; the act puts in 1: This creel already holds one fish; release it before catching again.; next: release").result, 'refused');
-  assert.equal(refused('not_enough', "Drill press (d-1)'s cutter uses is 0; the act takes 1", { act: 'bore_cell_5:p-1' }).result, 'refused');
-  assert.equal(refused('not_enough', "Drill press (d-1)'s cutter uses is 0; the act takes 1").why, 'no-way-named');
+  assert.equal(refused('not_enough', "Drill press (d-1)'s cutter uses is 0; the act takes 1, and no act the world's kinds offer refills it; next: find another like Drill press (d-1) that has cutter uses left").result, 'refused');
+  assert.equal(refused('not_enough', 'its heat is 0; the act takes 1: Toast the side facing the fire before turning the skewer.; next: toast, an act of eden:marshmallow_fire').result, 'refused');
   assert.equal(refused('thing-missing', 'cd:11402 is not in the world (gone since it was seen, or never was); next: find one like it, then ask again').result, 'refused');
-  // the raw words before #8531 are still no way, and a gone thing's id alone is no reason
-  assert.equal(refused('not_enough', 'not enough: node Drill press (d-1), field cutter_uses, has 0, amount 1', { act: 'bore_cell_5:p-1' }).result, 'refused', 'a try alone was always a way');
-  assert.equal(refused('no_room', 'no room: node Creel (c-1), field fish, room 0, amount 1').why, 'no-way-named');
+  // words with no next step are no way, whatever the client's `try`: it named another cell of the same spent press
+  assert.equal(refused('not_enough', "Drill press (d-1)'s cutter uses is 0; the act takes 1", { act: 'bore_cell_5:p-1' }).why, 'no-way-named');
+  // the answers before #8531, each with the `try` it had, are defects still: the words move a try, not this list
+  assert.equal(refused('not_enough', 'not enough: node Drill press (d-1), field cutter_uses, has 0, amount 1', { act: 'bore_cell_5:p-1' }).why, 'no-way-named');
+  assert.equal(refused('not_enough', 'not enough: node marshmallow_skewer 11919 (m-1), field heat, has 0, amount 1: Toast the side facing the fire before turning the skewer.', { act: 'take:m-1' }).why, 'no-way-named');
+  assert.equal(refused('no_room', 'no room: node Creel (c-1), field fish, room 0, amount 1: This creel already holds one fish; release it before catching again.', { act: 'release:p-1' }).why, 'no-way-named');
   assert.equal(refused('thing-missing', 'cd:11402').why, 'no-usable-reason');
+  // stopped on the Soul's machine: the words it shows carry the next step, R2's facts beside them
+  const local = (detail) => judge({ ok: false, code: 'stopped-locally', sent: false, dropped: [{ reason: 'no_room', detail, facts: { node: 'c-1', field: 'fish', room: 0, amount: 1 } }], try: { act: 'release:p-1' } });
+  assert.equal(local("Creel (c-1)'s fish has room for 0; the act puts in 1; next: release").result, 'refused');
+  assert.equal(local("Creel (c-1)'s fish has room for 0; the act puts in 1").why, 'no-way-named');
 });

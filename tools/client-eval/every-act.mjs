@@ -61,13 +61,16 @@ export const RULES = {
   'no-place-to-stand': 'the world found at its start that no body can stand where the act walks to (a boat moored out on open water), so it is refused before any walk',
   'arg-missing': 'the act needs an argument its offer\'s usage names (`thing=<id>`), and the sweep had none to give',
   'held-by-another': 'the thing is in another Soul\'s hand, with who and what to ask (`next: ask <them> to give it`)',
-  not_enough: 'an amount the act takes is not there (a drill press out of cutter uses), with what it has, what the act takes, and the act that refills it when one is found (#8531)',
-  no_room: 'an amount the act puts in has no room (a creel already holding its fish), with the room, the amount, and the act that empties it when one is found (#8531)',
-  'thing-missing': 'the thing is not in the world (gone since it was seen, a loaf cut up, or never was), with the way on: find one like it (#8531)',
+  not_enough: 'an amount the act takes is not there (a drill press out of cutter uses), with what it has, what the act takes, and the world\'s own next step: the act that refills it, else another thing like it (#8531)',
+  no_room: 'an amount the act puts in has no room (a creel already holding its fish), with the room, the amount, and the world\'s own next step: the act that empties it, else another thing like it (#8531)',
+  'thing-missing': 'the thing is not in the world (gone since it was seen, a loaf cut up, or never was), with the world\'s own next step: find one like it (#8531)',
 };
 
 /** Codes whose stated reason is itself what to do (go round the thing named, board elsewhere): no `try` is needed. */
 const SAID_ENOUGH = new Set(['round-blocked', 'no-place-to-stand']);
+/** #8531: codes that state a rule only by the next step in the world's own words. The client's `try` is no way for
+ *  them: before the world said one, it named another cell of the same spent press, refused the same way. */
+const NEXT_IN_WORDS = new Set(['not_enough', 'no_room', 'thing-missing']);
 /** A refusal's `try` as words: the client gives a string (`plan 'wait 9s' 'act board:<id>'`) or {act} / {command}. */
 export const tryOf = (a) => { const t = a?.try ?? a?.receipt?.try; return t == null ? null : typeof t === 'string' ? t : t.act ?? t.command ?? null; };
 const formOf = (t) => (t ? String(t).replace(/^plan '/, '').split(/[: ']/)[0] : null);
@@ -75,11 +78,13 @@ const IN_HAND = /^(take|pick_up|get|find)$/;
 /** #8123: a refusal is by a stated rule only when it says what is wrong AND names a way an agent can take: a `fix`, a
  *  `try` that addresses what it refused (a thing to take for a hand rule, a wait for a ride away), or the next step in
  *  its words. → null, or the defect's why */
-export function wayOut(code, said, { fix = null, tried = null, final = false } = {}) {
+export function wayOut(code, said, { fix = null, tried = null, final = false, shown = null } = {}) {
   const words = typeof said === 'string' ? said : '', form = formOf(tried);
   // words no agent reads (`need 0 (unlinked) {...}`, a body's short id `a2:0`) count only when a way is named anyway
   const raw = /^need \d+ \(/.test(words) || /(^|[\s,])[0-9a-f]{2}:\d+\b/.test(words);
   if (SAID_ENOUGH.has(code) || /\bnext: |ends it|try again/.test(words)) return null;
+  // (`shown`: the words of an act the client stopped itself, whose `said` is R2's facts)
+  if (NEXT_IN_WORDS.has(code)) return /\bnext: /.test(String(shown ?? '')) ? null : 'no-way-named';
   if (code === 'boarding-frame-away') return /wait/.test(String(tried ?? '')) ? null : 'no-way-named';
   // a state the world itself brings in time names waiting as the way out (`changes.met_in_s`, #8184); one it will not
   // bring names the field that will be lacking and what it must be (`changes.stops`), the world's rule: as data, or in
@@ -125,7 +130,7 @@ export function judge(a, rules = RULES, { actor = null } = {}) {
   // offered, but no Soul may ever do it (`who: nobody`, it happens on its own): an offer an agent cannot take
   if (/^who may: nobody/.test(detail)) return { result: 'defect', why: 'offered-to-nobody', code, reason };
   if (!Object.hasOwn(rules, code)) return { result: 'defect', why: 'unruled-refusal', code, reason };
-  const no = wayOut(code, said, { fix: local?.fix?.form ?? null, tried, final: local?.final === true });
+  const no = wayOut(code, said, { fix: local?.fix?.form ?? null, tried, final: local?.final === true, shown: detail });
   return no ? { result: 'defect', why: no, code, reason } : { result: 'refused', code, reason };
 }
 
