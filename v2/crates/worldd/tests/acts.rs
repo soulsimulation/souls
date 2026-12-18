@@ -2001,6 +2001,8 @@ mod held_by_another;
 mod held_select;
 #[path = "acts/hemmed_in_swing.rs"]
 mod hemmed_in_swing;
+#[path = "acts/hosted_stand.rs"]
+mod hosted_stand;
 #[path = "acts/kept_timers.rs"]
 mod kept_timers;
 #[path = "acts/listed.rs"]
