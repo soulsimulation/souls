@@ -4,7 +4,7 @@
  * is part of arriving, and a quick drop-and-reconnect (the browser was busy, the network blinked) is invisible
  * because playback runs a moment behind the server on frames it already holds. */
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
-import { STREAM_CATCHING, STREAM_NOTICE } from './v2-engine/stream-health.ts';
+import { STREAM_CATCHING, STREAM_NOTICE, STREAM_RELOADING } from './v2-engine/stream-health.ts';
 
 export const RECONNECT_GRACE_MS = 3000;
 
@@ -37,6 +37,17 @@ export function heldLabel(reason: string | null | undefined): string {
   if (/graphics|3D/i.test(reason)) return 'View paused';
   if (/covered by controls/i.test(reason)) return 'View hidden';
   return 'Catching up';
+}
+
+/** #8082: the stream's own notices (stream-health.ts streamNotice). */
+const STREAM_NOTICES: ReadonlySet<string> = new Set([STREAM_NOTICE, STREAM_RELOADING, STREAM_CATCHING]);
+
+/** #8082 (decided 13 Dec): what the status row shows, the pill and the settled reason beside it. While a stream notice
+ *  shows, the pill shows nothing: the notice is the one message (no "Catching up" or "View unavailable" run into it).
+ *  A lost connection's pill speaks alone, as before. */
+export function statusMessages(pill: string, reason: string | null, lost: boolean): { pill: string | null; reason: string | null } {
+  const shown = reason && !lost ? reason : null;
+  return { pill: shown && STREAM_NOTICES.has(shown) ? null : pill, reason: shown };
 }
 
 /** How long a reason must last before the status line shows it: at once for one that blocks the view, the controls

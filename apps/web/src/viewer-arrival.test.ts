@@ -1,9 +1,9 @@
 // node --test apps/web/src/viewer-arrival.test.ts — #1266: one arrival progress for the bar and the light.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BYTES_SHARE, FIRST_FRAME, STARTED, WORLD_DATA, arrivalFraction, reasonDelayMs } from './viewer-arrival.ts';
+import { BYTES_SHARE, FIRST_FRAME, STARTED, WORLD_DATA, arrivalFraction, heldLabel, reasonDelayMs, statusMessages } from './viewer-arrival.ts';
 import { ARRIVAL_AT_MS, ARRIVAL_CATCH_MS, ARRIVAL_NOW_MS, ARRIVAL_SPAN_MS, ARRIVAL_STALE_MS, ArrivalLag, arrivalCatching } from './arrival-catching.ts';
-import { STREAM_CATCHING, STREAM_NOTICE } from './v2-engine/stream-health.ts';
+import { STREAM_CATCHING, STREAM_NOTICE, STREAM_RELOADING } from './v2-engine/stream-health.ts';
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
 
 const bytes = (loaded: number, total: number, known = true) => ({ loaded, total, known });
@@ -59,6 +59,23 @@ test('#4691: a reader catching up replaces a showing "not available" at once; ot
   assert.deepEqual(run([[1000, STREAM_CATCHING], [9000, null]]), [[0, null], [5000, STREAM_CATCHING], [9000, null]]);
   assert.equal(reasonDelayMs(STREAM_NOTICE, null, true), 0);
   assert.equal(reasonDelayMs('Reconnecting; displaying the last recorded frame.', STREAM_NOTICE, false), 4000);
+});
+
+test('#8082: with the stream notice showing, the status row reads as one message, never "Catching up" run into it', () => {
+  // the row as ViewerFrame draws it: the pill, then the settled reason beside it
+  const row = (pill: string, reason: string | null, lost = false) => { const m = statusMessages(pill, reason, lost); return [m.pill, m.reason].filter((x) => x !== null); };
+  // a stopped world drawn from its checkpoint: the pill's word for the notice was "Catching up"
+  assert.equal(heldLabel(STREAM_NOTICE), 'Catching up');
+  assert.deepEqual(row(heldLabel(STREAM_NOTICE), STREAM_NOTICE), [STREAM_NOTICE]);
+  // nothing drawn yet: "View unavailable" beside the notice said the same thing twice
+  assert.deepEqual(row('View unavailable', STREAM_NOTICE), [STREAM_NOTICE]);
+  // the stream's other notices are the one message too
+  for (const n of [STREAM_CATCHING, STREAM_RELOADING]) assert.deepEqual(row(heldLabel(n), n), [n]);
+  // no notice: the pill alone; another reason keeps its pill; a lost connection's pill speaks alone, as before
+  assert.deepEqual(row('Live', null), ['Live']);
+  const gap = 'No recording covers that moment; displaying the nearest recorded frame.';
+  assert.deepEqual(row(heldLabel(gap), gap), ['Catching up', gap]);
+  assert.deepEqual(row('Reconnecting…', STREAM_NOTICE, true), ['Reconnecting…']);
 });
 
 test('27 Nov: a cold arrival over an old checkpoint is catching up until it is within a few seconds of now, never for good', () => {
