@@ -22,7 +22,7 @@
 //        merge:ready was removed: takes the PR out of the merge queue, or disables its auto-merge
 //   node .github/scripts/merge-train.mjs dequeued --repo o/r --pr <n> [--reason r]
 //        the queue dropped the PR: unless it merged or re-entered, ejects it with queue:dropped and one comment naming
-//        the reason and the failed merge-group run
+//        the reason and the failed merge-group run, or, when none failed, the runs it found (or that it found none)
 //   node .github/scripts/merge-train.mjs eject --repo o/r --pr <n> [--label needs:rebase] --message-file <file>
 //        takes the PR off the train (removes merge:ready), adds the label, comments why
 //
@@ -114,6 +114,25 @@ export function failingGroupRun(runs, pr, base) {
   const prefix = `gh-readonly-queue/${base}/pr-${pr}-`;
   return runs.filter(r => String(r.head_branch).startsWith(prefix) && ['failure', 'timed_out'].includes(r.conclusion))
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0] ?? null;
+}
+
+/** The PR's newest merge group's runs, whatever they concluded: its newest group branch, the newest run per workflow. */
+export function groupRuns(runs, pr, base) {
+  const prefix = `gh-readonly-queue/${base}/pr-${pr}-`;
+  const mine = runs.filter(r => String(r.head_branch).startsWith(prefix))
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id);
+  const seen = new Set();
+  return mine.filter(r => r.head_branch === mine[0].head_branch && !seen.has(r.name) && seen.add(r.name))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+}
+
+/** What the drop comment says about the merge-group runs: the failed one, else what was found, else that none was. */
+export function dropRunNote({ failed, found, read, scanned = 100 }) {
+  if (failed) return `The failed merge-group run: ${failed.html_url}`;
+  if (!read) return 'The merge-group runs could not be read; look for its `gh-readonly-queue` branch in the Actions tab.';
+  if (!found.length) return `No merge-group run for it was found among the newest ${scanned}; look for its \`gh-readonly-queue\` branch in the Actions tab.`;
+  const list = found.map(r => `- \`${r.name}\` run [${r.id}](${r.html_url}): ${r.conclusion ?? r.status}`).join('\n');
+  return `None of its merge-group runs failed. Its newest merge group (\`${found[0].head_branch}\`) ran:\n${list}`;
 }
 
 /**
@@ -430,22 +449,26 @@ export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh,
 /**
  * The queue dropped a PR (the `dequeued` relay, read after a short wait). Unless it merged, re-entered, was held or a
  * release freeze is on, it leaves the train: merge:ready off, queue:dropped on, and one comment with the reason and
- * the failed merge-group run. The comment carries a marker (PR, head, run), so a second relay of the same drop
- * adds nothing.
+ * the failed merge-group run, or, when none failed, the newest group's runs and their conclusions (or that none was
+ * found). The comment carries a marker (PR, head, failed run), so a second relay of the same drop adds nothing.
  */
 export function reportDrop({ repo, pr, reason, freeze = null, api = { gh, ghAll, queueState, hold, eject } }) {
   const state = api.queueState(repo, pr);
   if (!dropped(state)) return `#${pr} merged, re-entered or was held: nothing to do`;
   if (freeze) return `#${pr} left the queue during the release freeze at ${freeze.sha}: kept merge:ready, the train re-enqueues it after the freeze`;
   api.hold(state); // auto-merge left on would make the next merge:ready look already queued
-  let run = null; // best effort: without it the comment still goes, pointing at the Actions tab
-  try { run = failingGroupRun(api.gh(`repos/${repo}/actions/runs?event=merge_group&per_page=100`)?.workflow_runs ?? [], pr, state.baseRefName ?? 'main'); }
-  catch (e) { console.error(`merge-train: could not read the merge-group runs: ${e.message}`); }
+  let run = null, found = [], read = false; // best effort: without the runs the comment still goes, pointing at the Actions tab
+  try {
+    const runs = api.gh(`repos/${repo}/actions/runs?event=merge_group&per_page=100`)?.workflow_runs ?? [];
+    run = failingGroupRun(runs, pr, state.baseRefName ?? 'main');
+    found = groupRuns(runs, pr, state.baseRefName ?? 'main');
+    read = true;
+  } catch (e) { console.error(`merge-train: could not read the merge-group runs: ${e.message}`); }
   const marker = `<!-- merge-train-dropped ${pr} ${state.headRefOid ?? ''} ${run?.id ?? 'no-run'} -->`;
   const posted = api.ghAll(`repos/${repo}/issues/${pr}/comments?per_page=100`).some(c => String(c.body).startsWith(marker));
-  const where = run ? `The failed merge-group run: ${run.html_url}` : 'No failed merge-group run was found for it; look for its `gh-readonly-queue` branch in the Actions tab.';
+  const where = dropRunNote({ failed: run, found, read });
   api.eject({ repo, pr, label: DROPPED, message: posted ? null : `${marker}\nMerge queue: this PR left the queue without merging (reason: \`${reason || 'not given'}\`), so it left the train and has the \`${DROPPED}\` label. ${where}\n\nFix it and add \`merge:ready\` again; re-entering the queue removes \`${DROPPED}\`.` });
-  return `#${pr} dropped from the queue (${reason || 'no reason'}): ejected with ${DROPPED}${posted ? ', comment already there' : ''}${run ? `, run ${run.id}` : ''}`;
+  return `#${pr} dropped from the queue (${reason || 'no reason'}): ejected with ${DROPPED}${posted ? ', comment already there' : ''}${run ? `, failed run ${run.id}` : found.length ? `, no failed run (${found.map(r => `${r.name} ${r.conclusion ?? r.status}`).join(', ')})` : read ? ', no merge-group run found' : ', runs unreadable'}`;
 }
 
 function pickMode({ repo, pr, tier, files, defaultBranch, notifyIssue, api }) {
