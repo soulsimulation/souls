@@ -161,18 +161,7 @@ impl Sweep {
             return None;
         }
         let radius = dot(h, h).isqrt() + dot(offset, offset).isqrt() + 2;
-        let cos: i128 = a
-            .parts()
-            .into_iter()
-            .zip(b.parts())
-            .map(|(u, v)| i128::from(u) * i128::from(v))
-            .sum();
-        let norm = i128::from(UNIT).pow(2) + NORM_TOLERANCE;
-        let swing = if a == b {
-            0
-        } else {
-            (radius * (norm - cos.abs() + 16 * i128::from(UNIT)) + norm - 1) / norm
-        };
+        let swing = arc_excess(a, b, radius);
         let sides = |frame: Quat| {
             let o = frame.then(turn).ok()?;
             Some([
@@ -354,6 +343,116 @@ pub(super) fn walk_clearance(
     Some(material.clear(walking))
 }
 
+type Entries<'a> = (
+    &'a std::collections::BTreeMap<String, Load>,
+    &'a std::collections::BTreeMap<String, Vec<sim::activity::carry::grips::Grip>>,
+);
+
+// Like the material sweep, allow for the arc between the two samples. Relative
+// translation is linear, so a bound at both ends covers the whole chord.
+fn arc_excess(a: Quat, b: Quat, radius: i128) -> i128 {
+    if a == b {
+        return 0;
+    }
+    let cos: i128 = a
+        .parts()
+        .into_iter()
+        .zip(b.parts())
+        .map(|(u, v)| i128::from(u) * i128::from(v))
+        .sum();
+    let norm = i128::from(UNIT).pow(2) + NORM_TOLERANCE;
+    (radius * (norm - cos.abs() + 16 * i128::from(UNIT)) + norm - 1) / norm
+}
+
+fn contact_clear(
+    sweep: &Sweep,
+    path: Path,
+    support: [Vec3; 2],
+    height: i64,
+    hands: [Vec3; 2],
+    samples: [Sample; 2],
+) -> Option<bool> {
+    use sim::activity::carry::GRIP_REACH;
+    if !sweep.clear(path) {
+        return Some(false);
+    }
+    for hand in hands {
+        if [hand.x, hand.y, hand.z]
+            .into_iter()
+            .any(|v| v.unsigned_abs() > 1 << 50)
+        {
+            return None;
+        }
+        let radius = dot(hand, hand).isqrt() + 1;
+        let pad = arc_excess(samples[0].1, samples[1].1, radius)
+            + if samples[0].1 == samples[1].1 { 0 } else { 4 };
+        let available = i128::from(GRIP_REACH) - pad;
+        for ((p, q), feet) in samples.into_iter().zip(support) {
+            let d = p.plus(q.rotate(hand).ok()?).ok()?.minus(feet).ok()?;
+            let v = Vec3::new(d.x, 0, d.z);
+            if i128::from(v.x).abs() > available
+                || i128::from(v.z).abs() > available
+                || dot(v, v) > available * available
+                || i128::from(d.y) + pad > i128::from(height)
+            {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
+// Only the pair with two explicitly opposed contacts uses this lift. Read
+// the entry in its own frame and the actual assigned hands in the held frame.
+fn side_contacts(
+    tree: &Tree,
+    stance: impl Fn(Id) -> Option<([Vec3; 2], i64)>,
+    carry: &Carry,
+    entries: Entries<'_>,
+    crew: &[(Id, Path)],
+    sweep: &Sweep,
+    samples: [Sample; 2],
+) -> Option<bool> {
+    use super::ByRevision;
+    let n = tree.node(tree.handle(carry.board)?)?;
+    let kind = n.kind().as_str();
+    let Some(grips) = entries.1.for_kind(kind) else {
+        return Some(true);
+    };
+    if grips.len() != 2 || grips.iter().any(|g| g.hand_offsets.is_none()) {
+        return Some(true);
+    }
+    let load = entries.0.for_kind(kind)?;
+    let inside = n.place()?;
+    // A standing take uses the edges at hand height instead of the
+    // authored offsets for a load held along its length.
+    if !load.has_side_pair(grips).ok()? || load.lies_along(inside.orientation).ok()?.is_none() {
+        return Some(true);
+    }
+    let holds = super::holds_on(tree, carry.activity)?;
+    if holds.load != carry.board || crew.len() != 2 {
+        return Some(false);
+    }
+    let local = |p| {
+        inside
+            .position
+            .plus(inside.orientation.rotate(p).ok()?)
+            .ok()
+    };
+    for &(id, path) in crew {
+        let hold = holds.of(id)?;
+        if !crate::assembly::authored_hands(grips, hold) {
+            return Some(false);
+        }
+        let (support, reach) = stance(id)?;
+        let hands = [local(hold.hands[0])?, local(hold.hands[1])?];
+        if !contact_clear(sweep, path, support, reach, hands, samples)? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 pub(super) fn clear(
     tree: &Tree,
     controller: &Controller,
@@ -361,6 +460,7 @@ pub(super) fn clear(
     carry: &Carry,
     ends: [Id; 2],
     sample: Option<&[Sample; 2]>,
+    entries: Entries<'_>,
 ) -> bool {
     let body = |id| body_path(tree, carry.ground, controller, path, id);
     let mut crew = Vec::new();
@@ -373,6 +473,22 @@ pub(super) fn clear(
             let Some(sweep) = Sweep::held(tree, carry, *s) else {
                 return false;
             };
+            // Judge reach from the supporting surface in the crew frame.
+            // Collision tests use the actual root, including any hover.
+            let stance = |id| {
+                let at = |mut m: Body| {
+                    m.pose.position = super::feet(&m)?;
+                    point(tree, carry.ground, m)
+                };
+                let [a, b] = path(id)?;
+                Some((
+                    [at(a)?, at(b)?],
+                    sim::slots::standing_reach(controller.build(id)?),
+                ))
+            };
+            if side_contacts(tree, stance, carry, entries, &crew, &sweep, *s) != Some(true) {
+                return false;
+            }
             Some(sweep)
         }
         None => None,
@@ -505,6 +621,58 @@ mod tests {
             size: Size::Standard,
             height: 1_750_000,
             length: 0,
+        }
+    }
+
+    #[test]
+    fn opposite_side_holds_need_room_and_both_hands_through_each_step() {
+        let load = Load {
+            half: Vec3::new(1_300_000, 990_000, 450_000),
+            middle: Vec3::ZERO,
+            ..Load::board()
+        };
+        let p = (Vec3::new(0, 1_050_000, 0), Quat::IDENTITY);
+        let origin = (Vec3::ZERO, Quat::IDENTITY);
+        let samples = [p, p];
+        let sweep = Sweep::new(&load, origin, samples).unwrap();
+        for sign in [-1, 1] {
+            let at = |x, z| Vec3::new(sign * x, 0, sign * z);
+            let hands = [at(770_000, 431_000), at(1_130_000, 431_000)];
+            let feet = at(950_000, 915_000);
+            let allowed = |path, height, hands| {
+                contact_clear(&sweep, path, path.feet, height, hands, samples).unwrap()
+            };
+            let reach = 2_000_000;
+            let clear = path(feet, at(970_000, 935_000));
+            assert!(allowed(clear, reach, hands));
+            assert!(!allowed(clear, 1_049_999, hands));
+            // A floating root clears the material but cannot add its hover to reach.
+            let root = Vec3::new(feet.x, 1_450_000, feet.z);
+            let high = [(Vec3::new(0, 2_100_000, 0), p.1); 2];
+            let raised = Sweep::new(&load, origin, high).unwrap();
+            let floating = path(root, root);
+            assert!(raised.clear(floating));
+            let check = |floor| contact_clear(&raised, floating, floor, 2_060_000, hands, high);
+            assert_eq!(check([feet; 2]), Some(false));
+            let on = Vec3::new(feet.x, 40_000, feet.z);
+            assert_eq!(check([on, feet]), Some(false));
+            assert_eq!(check([on; 2]), Some(true));
+            // Growing the separation by half a metre puts just the far hand beyond reach.
+            let lag = path(feet, at(1_130_000, 1_088_000));
+            assert!(allowed(lag, reach, [hands[1]; 2]));
+            assert!(!allowed(lag, reach, hands));
+            assert!(!allowed(lag, reach, [hands[1], hands[0]]));
+            // Closing up by 800 mm instead takes the body inside the load.
+            let close = path(feet, at(662_000, 637_000));
+            assert!(!allowed(close, reach, hands));
+            let turn = Quat::from_yaw_mdeg(sign * 2_000).unwrap();
+            let samples = [p, (p.0, turn)];
+            let arc = Sweep::new(&load, origin, samples).unwrap();
+            let step = path(feet, turn.rotate(feet).unwrap());
+            assert_eq!(
+                contact_clear(&arc, step, step.feet, reach, hands, samples),
+                Some(true)
+            );
         }
     }
 

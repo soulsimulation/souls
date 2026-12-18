@@ -625,6 +625,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             carry,
             ends,
             sample.as_ref().and_then(|r| r.as_ref().ok()),
+            (&e.loads, &e.grips),
         ) {
             carry.hold_lift(at);
             return false;
@@ -5307,6 +5308,7 @@ impl Engine {
                                         carry,
                                         ends,
                                         Some(&s),
+                                        (&self.loads, &self.grips),
                                     )
                                 }) =>
                         {

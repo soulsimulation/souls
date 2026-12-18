@@ -840,3 +840,119 @@ async fn walk_a_walk_short_of_its_goal_says_so_and_two_crews_walk_past_each_othe
     }
     drop(served);
 }
+
+/// An entry's opposed lying grips do not replace its real standing edge contacts.
+#[tokio::test(flavor = "multi_thread")]
+async fn authored_side_pair_still_takes_and_carries_the_part_standing() {
+    let d = scratch("standing-side-pair");
+    let facts = world(&d);
+    let mut entry = construction("rack_upright.json");
+    let json::Value::Obj(fields) = &mut entry else {
+        panic!("entry");
+    };
+    let (_, json::Value::Obj(points)) = fields.iter_mut().find(|(k, _)| k == "points").unwrap()
+    else {
+        panic!("points");
+    };
+    for (name, point) in points {
+        let x = match name.as_str() {
+            "grip_low" => -500,
+            "grip_high" => 500,
+            _ => continue,
+        };
+        let json::Value::Obj(fields) = point else {
+            panic!("grip")
+        };
+        let (_, json::Value::Arr(at)) = fields.iter_mut().find(|(k, _)| k == "at_mm").unwrap()
+        else {
+            panic!("grip position");
+        };
+        at[0] = json::Value::Int(x);
+    }
+    let entry_grips = grips::grips_of(&entry).unwrap();
+    assert!(
+        Load::of(&entry)
+            .unwrap()
+            .has_side_pair(&entry_grips)
+            .unwrap()
+    );
+    std::fs::write(d.join("entries/rack_upright.json"), entry.to_json()).unwrap();
+
+    let socket = d.join("s");
+    let (dir, ids, served) = seed_and_serve(&d, &facts, (36, -18), &socket, 2);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (ground, stock) = (im.nodes["ground"], im.nodes["loose-upright"]);
+    let at = upright_at();
+    let (url, tokens) = gateway(&socket, &ids).await;
+    let lineage = im.nodes["world"].scope();
+    let mut souls = [
+        Soul::connect(&url, ids[0], lineage, &tokens[0]).await,
+        Soul::connect(&url, ids[1], lineage, &tokens[1]).await,
+    ];
+    for (k, soul) in souls.iter_mut().enumerate() {
+        soul.act(
+            "eden:walk",
+            ground,
+            point(Vec3::new((36 + 2 * k as i64) * M, 0, -18 * M)),
+        )
+        .await
+        .unwrap();
+    }
+    let bodies = [body_of(&dir, ids[0]), body_of(&dir, ids[1])];
+    let stations = [950_000, -950_000].map(|x| Vec3::new(at.x + x, 0, at.z));
+    let carry = super::grips::crew_at(&mut souls, &dir, ground, &bodies, &[0, 1], &stations).await;
+    still(&dir, &bodies).await;
+    souls[0]
+        .act("part:take", carry, BTreeMap::from([(1, stock.to_value())]))
+        .await
+        .expect("ordinary standing take");
+    let grips = super::grips::word_that(&dir, carry, "standing edge contacts", |h| {
+        h.phase == grips::LIFT
+    })
+    .await;
+    assert_eq!(grips.load, stock);
+    assert_eq!(grips.holds.len(), 2);
+    for (body, sign) in bodies.into_iter().zip([1, -1]) {
+        let hold = grips.of(body).unwrap();
+        assert_eq!(hold.hands.map(|p| p.y), [900_000, 1_200_000]);
+        assert!(
+            hold.hands
+                .iter()
+                .all(|p| (p.x - sign * 609_500).abs() < 5_000)
+        );
+        assert_eq!(hold.hands[0].z, hold.hands[1].z);
+        assert!(
+            hold.hands
+                .iter()
+                .all(|p| p.z.abs() <= Load::of(&entry).unwrap().half.z),
+            "{hold:?}"
+        );
+        assert!(!worldd::assembly::authored_hands(&entry_grips, hold));
+    }
+    said(&dir, &served, carry, "souls:lifted", 1, 15).await;
+    let transfers = moves_of(&dir, stock);
+    let &[rider] = transfers.as_slice() else {
+        panic!("one pickup transfer");
+    };
+    assert_eq!(rider.frame.node, carry);
+    let (node, turn) = *samples(&dir, carry).last().unwrap();
+    assert_eq!(node.y, sim::activity::carry::STAND_LIFT);
+    assert_eq!(
+        turn.then(rider.orientation)
+            .unwrap()
+            .rotate(Vec3::new(0, M, 0))
+            .unwrap(),
+        Vec3::new(0, M, 0),
+        "the load remains standing"
+    );
+    let feet = stood(&dir);
+    let ahead = bodies.map(|body| feet[&body].plus(Vec3::new(1_500_000, 0, 0)).unwrap());
+    souls[0]
+        .act("eden:walk", ground, point(ahead[0]))
+        .await
+        .expect("front leads the standing load");
+    together(&dir, &bodies, &ahead, 3).await;
+    let (moved, _) = *samples(&dir, carry).last().unwrap();
+    assert!(moved.x >= node.x + M, "actual carried load moved");
+}

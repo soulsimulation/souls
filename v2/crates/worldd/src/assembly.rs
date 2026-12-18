@@ -483,9 +483,15 @@ pub fn out_of_reach(carriers: &[Carrier], node: (Vec3, Quat)) -> R<()> {
                 .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
             let at = Vec3::new(node.0.x + g.x, node.0.y + g.y, node.0.z + g.z);
             let (dx, dz) = (i128::from(at.x - c.feet.x), i128::from(at.z - c.feet.z));
-            let off = (dx * dx + dz * dz).isqrt();
+            let squared = dx * dx + dz * dz;
+            let off = squared.isqrt();
             let up = at.y - c.feet.y;
-            if off > i128::from(GRIP_REACH) || up > c.reach {
+            let beyond = if c.hands.is_some() {
+                squared > i128::from(GRIP_REACH).pow(2)
+            } else {
+                off > i128::from(GRIP_REACH)
+            };
+            if beyond || up > c.reach {
                 return Err(refusal(
                     "part.grip-out-of-reach",
                     format!(
@@ -7218,6 +7224,15 @@ mod tests {
         };
         let node = (Vec3::ZERO, Quat::IDENTITY);
         assert!(out_of_reach(&[c], node).is_ok());
+        // The first pose is exactly at reach. The second is outside it
+        // by less than a micrometre and must agree with a stationary step.
+        for z in [0, 1_000] {
+            c.hands = Some([
+                Vec3::new(600_000, 1_900_000, 0),
+                Vec3::new(GRIP_REACH, 1_900_000, z),
+            ]);
+            assert_eq!(out_of_reach(&[c], node).is_ok(), z == 0);
+        }
         c.hands = Some([
             Vec3::new(550_000, 1_900_000, 0),
             Vec3::new(750_000, 1_900_000, 0),
