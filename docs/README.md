@@ -87,7 +87,7 @@ Ownership rules for each directory: [repository layout](development/repository-l
   - the engine's own: [`v2/docs`](../v2/docs/TRUNK.md) and its [runbook](../v2/docs/runbook/README.md)
 - [glossary.md](glossary.md)
 - [development.md](development.md): setup, environment variables, local worlds, media
-- [testing.md](testing.md): unit tests, gates, e2e, playtests, proof tiers
+- [testing.md](testing.md): unit tests, gates, e2e, playtests, what a PR shows
   - [testing/](testing/): [e2e](testing/e2e.md), [remote gate](testing/remote-gate.md),
     [playtests](testing/playtests.md), [cloud playtests](testing/playtests-cloud.md),
     [swarm director](testing/swarm-director.md)

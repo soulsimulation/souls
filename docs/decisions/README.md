@@ -5,7 +5,7 @@ hard to reverse or easy to forget. They record why, so a later contributor (or a
 without knowing what it was protecting.
 
 Write one when a change picks between real alternatives that others would reasonably question. Examples: a
-protocol or storage format, a dependency or engine choice, a process rule such as a proof tier or the merge
+protocol or storage format, a dependency or engine choice, a process rule such as a required check or the merge
 train. Bug fixes, refactors and ordinary features don't need one; their issue and PR are the record.
 
 ## How

@@ -36,16 +36,6 @@ body:
         - [ ] **A3** Long tail: the combined cost when the features are absent, distant and in use is measured and bounded
     validations: { required: true }
   - type: dropdown
-    id: tier
-    attributes:
-      label: Highest tier
-      description: The highest tier any milestone needs (docs/process/PROOF-POLICY.yml); each milestone PR is checked at its own tier.
-      options:
-        - "T1: logic with no visible change"
-        - "T2: visible UI or behaviour"
-        - "T3: Soul behaviour, navigation, engine, shared or brittle code"
-    validations: { required: true }
-  - type: dropdown
     id: cadence
     attributes:
       label: Review cadence

@@ -36,7 +36,7 @@ Two PRs that both append to one shared file conflict every time. So nothing a PR
 | editing `CHANGELOG.md` | add one fragment, `changes/<pr-or-slug>.md` ([format](../../changes/README.md)); the `release` workflow compiles the fragments into `CHANGELOG.md` |
 | editing an existing conformance record | add a new supplement for your change in `packages/conformance/conformance/` ([conformance](../../packages/conformance/conformance/README.md)); older supplements are never edited |
 | committing generated output | let CI build it: the changelog, the web build and gate receipts are produced by workflows, not committed by PRs; `tools/world-launcher/soul/eden.mjs` is built in CI and synced on main by a bot PR, so PRs don't commit its rebuilt blocks (#3118) |
-| re-pinning a baseline inside a feature commit | regenerate the walk or bundle baseline (`--write`) in its own commit, with the reason in the message, after rebasing |
+| re-pinning a baseline unexplained | regenerate the walk or bundle baseline (`--write`) in the same PR as the change that moves it, with one line in the PR saying why |
 
 ## The merge train
 
@@ -56,8 +56,8 @@ at its head, and the queue compiles the combination with what is ahead of it (`m
 Only a real conflict with `main` stays out: the train names the conflicted files (a trial merge, nothing pushed), labels
 the PR `needs:rebase` and comments once. `needs:rebase` means a conflict and nothing else: once GitHub reports a
 labelled PR free of conflict, the train takes the label off and enqueues it.
-`proof-ok` and `fragment` always pass since 0.132 (F1); the train itself still holds T3–T4 for approval, a direct
-`gh pr merge` does not. Removing `merge:ready` takes a PR out; a PR the
+`proof-ok` and `fragment` always pass since 0.132 (F1). The train itself still holds a few PRs for approval (step 3
+below); a direct `gh pr merge` does not. Removing `merge:ready` takes a PR out; a PR the
 queue drops loses the label, gets `queue:dropped` (removed when it is enqueued again) and one comment giving the
 reason and the failed merge-group run. A PR whose auto-merge is on and checks green but that GitHub has not put in the
 queue after 10 minutes counts as not queued: the train disables its auto-merge and enqueues it again. A PR with any file outside the low-risk paths (`LOW_RISK`
@@ -65,13 +65,15 @@ in `.github/scripts/ci-scope.mjs`) waits, keeping its label, while eight such PR
 (`MIXED_CAP`); low-risk PRs enqueue up to the queue's own limit, and every queue exit starts the train again. The
 non-strict and strict landing below apply only when the ruleset does not require the queue.
 
-- **Non-strict**: a T0–T2 PR that touches no strict path, whose required checks are green on its current head, which
+- **Non-strict**: a PR the train does not hold for approval and that touches no strict path, whose required checks
+  are green on its current head, which
   GitHub reports mergeable without conflict, and while `main`'s CI is green, is squash-merged as is, even when it is
   behind `main`: steps 1 and 2 are skipped. `main`'s own CI is the safety net for the combination. Adding
   `merge:ready` re-runs label-triggered required checks (`proof-ok`, `fragment`), so while the head's checks are
   pending and could still land it non-strict, the train waits up to 15 minutes before choosing; still pending, it is
   strict.
-- **Strict**: everything else goes through the steps below: T3–T4, a head that is not green yet, a conflict or
+- **Strict**: everything else goes through the steps below: a PR held for approval, a head that is not green yet, a
+  conflict or
   unknown mergeability, and the strict paths (`STRICT_PATHS`): the engine (`mars/`, `packages/engine-*`,
   `packages/kernel`, `packages/world-compiler`), `packages/conformance`, `pnpm-lock.yaml`, the walk and bundle
   baselines and `.github/workflows/`.
@@ -94,30 +96,19 @@ The strict steps:
    a newer run of the same workflow replaced, or that predates a re-run in progress is ignored, and a `cancelled`
    conclusion counts as pending, never as a failure. Until the replacing run reports, the check is pending within the
    train's bounded waits.
-3. **Merge**, by tier ([PROOF-POLICY.yml](PROOF-POLICY.yml), `node tools/proof/tier.mjs`):
-   - **T0–T2** merge automatically once every required check is green.
-   - **T3** requires coordinator sign-off after the repo steward posts the bar at the current head, except for
-     the maintainer-reserved decisions below.
-   - **T4 and maintainer-reserved decisions** require Gene's approval.
+3. **Merge.** Most PRs merge once every required check is green. The train holds a PR for approval when
+   `tools/proof/tier.mjs` ranks it T3 or T4: it changes the old engine's core packages (`packages/kernel`,
+   `packages/protocol`, `packages/engine-*`) or `docs/process/PROOF-POLICY.yml`, the file that lists those paths, or
+   it carries a `tier:T3` or `tier:T4` label. The new engine (`v2/`) is not held. A held PR goes once the maintainer
+   has approved it: an approving review, or the `approved:maintainer` label (`tools/proof/gate.mjs`). No required
+   check asks for this, since `proof-ok` always passes (`.github/workflows/proof-check.yml`).
 
-   Since 0.132 no check asks for a sign-off: `proof-ok` always passes (`.github/workflows/proof-check.yml`), and the
-   approval matrix below is what the coordinator applies. Before 0.132 the maintainer gate lived in the required
-   `proof-ok` check, not only in the train: for a T3 or T4 PR, `proof-ok`
-   failed until the maintainer's latest decisive review was an approval or, on a PR the maintainer authored (GitHub
-   forbids self-approval), until they add `approved:maintainer` themselves (the label's actor is read from the PR's
-   events; a label someone else added does not count). Approvals and labels re-run the check. The `main` ruleset
-   requires no approving review, so that T0–T2 merge on green; without the gate in `proof-ok`, `gh pr merge --auto`
-   would land a T3/T4 PR around the train. The rule is `tools/proof/gate.mjs`; the train reads the same rule only to
-   leave unapproved PRs queued.
+   Who approves follows [AGENTS.md](../../AGENTS.md): a change to the engine's core, and a task that asks for it, get
+   one independent read first; nothing else needs a sign-off. The development coordinator adds `approved:maintainer`
+   to a held PR after that read, outside the reserved decisions below, and records the head SHA it approved in a PR
+   comment. Other agents do not grant it.
 
-   **Approval matrix (maintainer decision, 2026-11-06).** The development coordinator may sign T3 PRs once the
-   repo steward posts the bar at the current head: independent approval, required proof and green required checks.
-   This delegation covers all T3 work outside the reserved decisions, not only flag-gated, test-only or low-risk
-   changes. The coordinator records the head SHA and the steward's bar in a PR comment when adding
-   `approved:maintainer`. Other agents do not grant sign-off; approving reviews and `proof:waived` are not
-   delegated by this rule.
-
-   Gene signs T4 and retains these six decision categories:
+   Gene retains these six decision categories:
    1. Production data deletes or restores.
    2. Money: raising model budgets, Modal caps or paid plans, or adding a paid service.
    3. Policy: `AGENTS.md`, `docs/process/PROOF-POLICY.yml`, `docs/process/agent-workflow.md`,
@@ -131,10 +122,10 @@ The strict steps:
    The coordinator owns routine gates, ships, tags, GitHub Releases, changelog PRs, runner variables, worktree pruning,
    label hygiene, stale issue/PR closure and CI triage within the authorized agenda and existing budgets; Gene is
    notified rather than asked. Release execution follows [release owner](../release.md#release-owner).
-   T4 approval remains reserved to Gene; it is distinct from executing an approved release.
+   Approving a PR labelled `tier:T4` remains Gene's.
 
    **Enforcement limitation:** the current `tools/proof/gate.mjs` still recognizes only the maintainer's GitHub
-   identity. This policy does not implement separate coordinator identity support or steward-bar validation.
+   identity. This policy does not implement separate coordinator identity support.
    A coordinator label from a separate identity will not satisfy that check until the gate and identity setup
    support it; do not bypass a failing required check. Policy PRs remain for Gene to merge.
 4. **On a conflict** (without the queue rule), a Claude step tries to resolve it on the branch and re-runs the checks.
@@ -160,36 +151,22 @@ and logs why, since a merge-forward would empty it. To redo one by hand, run
 
 ## PR body
 
-A green, reviewed PR is never blocked by its description. The required minimum is:
-
-- the issue link (`Closes #n`, a bare `#n` or the issue's URL);
-- a one-line summary of the change;
-- the CI run link, which the proof bot adds to its comment from the newest `ci` run at the head.
-
-Since 0.132 (F1) the `proof-ok` check always passes; the rest of this section describes `tools/proof/acceptance.mjs`,
-which still gives the same advice locally. It used to fail (`.github/workflows/proof-check.yml`) only when the minimum was missing,
-when it finds device details anywhere it reads (the [publication privacy](publication-privacy.md) scan), or, at
-T3–T4, until the maintainer signs off. Everything else it reads (the Problem, Acceptance and Self-audit sections,
-evidence syntax, clips, `proof.json`) is advisory: its comment lists the advice and the workflow logs a warning.
-Rich proof is optional, and real-run evidence counts as it is. `node tools/proof/acceptance.mjs check --strict` still
-reports a full journal entry as pass or fail for anyone who wants it.
+A green, reviewed PR is never blocked by its description. A PR says three things ([AGENTS.md](../../AGENTS.md)): the
+issue, one line on what changed, and how it was checked. Add one short clip, taken on the old page, only when a viewer
+would see the change; upload it (`node tools/proof/upload.mjs`), never commit it. `proof-ok` always passes (since
+0.132, F1). `node tools/proof/acceptance.mjs check` still gives advice on a fuller entry locally, for anyone who wants it.
 
 ## Review
 
-- **A qualified agent reviews every PR.** The current default `claude-review` workflow reviews each non-draft PR against [AGENTS.md](../../AGENTS.md)
-  and [PROOF-POLICY.yml](PROOF-POLICY.yml), states the PR's proof tier, and keeps one review comment up to date on
-  later pushes. Answer each finding with a fix or a reason.
-- **Provider-neutral review.** If the default provider cannot run, an independent Claude or Codex reviewer may
-  apply the same [review contract](review.md). Record the exact source SHA, reviewer/model, findings and their
-  disposition in the PR. The change's author cannot supply its only review. Preserve the failed provider run;
-  a separate review does not turn it into a pass. Do not require duplicate provider reviews. All required status
-  checks and sign-offs under the approval matrix still apply; a required failed status cannot be bypassed by a comment.
+- **An independent read where it counts.** A change to the engine's core, and a task that asks for a second read, get
+  one independent read before merging: the `reviewer` agent (`.claude/agents/reviewer.md`), or a Claude or Codex
+  reviewer that applies the [review contract](review.md), given the diff and the code, not the author's conclusions.
+  Record the source SHA, the reviewer and its findings in the PR. The change's author cannot supply its only review,
+  and a comment never stands in for a failed required check. The `claude-review` workflow, which once read every PR,
+  is switched off.
 - **`@claude` for follow-ups.** Mention `@claude` in a PR review or review comment (the `claude` workflow; issues and
   issue comments no longer trigger it) to ask a question, iterate on review feedback or have it push a fix to the PR
-  branch. Only the owner, members and collaborators can trigger it.
-- **Proof tiers.** The PR states its tier and links its proof: lint (T0); focused tests and typecheck (T1); an uncut,
-  real-speed clip of the changed journey (T2, the `proof` skill records it); a scenario playtest, a reviewer-agent
-  pass and sign-off under the approval matrix (T3). T4 is the release head. What a reviewer checks: [review](review.md).
+  branch. Only the owner, members and collaborators can trigger it. What a reviewer checks: [review](review.md).
 
 ## Who starts agents
 
@@ -197,16 +174,16 @@ There are no scheduled agents. Nothing wakes up on a timer to pick issues, open 
 bounded, expiring in-session watch is a wait, not a scheduled agent
 ([development coordinator](development-coordinator.md#dispatch)). The maintainer
 sets priorities and may authorize a development owner to select and start bounded workers within that agenda.
-Sign-off follows the [approval matrix](#the-merge-train): the coordinator signs eligible T3 work; Gene retains
-T4, policy and the six reserved decision categories. The development coordinator runs releases end to end as
+Approval follows [the merge train](#the-merge-train): the coordinator approves a held PR after its independent read;
+Gene keeps the six reserved decision categories. The development coordinator runs releases end to end as
 release owner ([release owner](../release.md#release-owner)); production deletes still need the maintainer's explicit yes. Delegation does not
 waive proof, budget or production safeguards. The only automation
-that runs on its own is CI (`ci`, `security`, `changelog`, `claude-review`, label sync), which checks work and never
+that runs on its own is CI (`ci`, `security`, `changelog`, `proof`, label sync), which checks work and never
 starts it.
 
 ## Repository skills and agents
 
-`.claude/skills/` holds the repo's skills as plain Markdown that any agent can read: `triage` (label and reproduce new
-issues), `finish` (turn a working change into a finished PR), `proof` (record the tier clip), `e2e` (browser
-scenarios) and `souls-director` (direct live Souls). `.claude/agents/` defines the `lane` implementer (one issue, end
+`.claude/skills/` holds the repo's skills as plain Markdown that any agent can read, among them `first-day` (a new
+person's first Soul, on the real address), `e2e` (browser scenarios), `souls-director` (direct live Souls), `entry`
+and `activity` (kinds and activities), `proof` (record a clip) and `coordinator-handoff`. `.claude/agents/` defines the `lane` implementer (one issue, end
 to end, to a draft PR) and the `reviewer`.

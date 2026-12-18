@@ -50,15 +50,10 @@ model locally; never point a test at production data.
 
 ## 4. Proof
 
-[PROOF-POLICY.yml](PROOF-POLICY.yml) maps changed paths to a tier, and `node tools/proof/tier.mjs` prints yours.
-
-| Tier | Typical change | Proof |
-|---|---|---|
-| T0 | docs, tools, process, CI | lint |
-| T1 | server or package logic, nothing visible | focused tests and typecheck |
-| T2 | visible UI or behaviour | T1 plus one uncut, real-speed clip of the changed journey on a fake-mind world (phone too when layout changed) |
-| T3 | Soul behaviour, navigation, engines, shared or brittle code | T2 plus a scenario playtest with two repeats per arm and one independent read (a second model's where the task says so) |
-| T4 | the release head | the remote gate, live walks, cdn-walk, changelog |
+Show that the change works, at the size of the change ([AGENTS.md](../../AGENTS.md)): focused tests and typecheck for
+logic; the walk, bundle or conformance check when the change can affect them; one short clip on the old page when a
+viewer would see the change. A change to the engine's core, and a task that asks for it, also get one independent
+read. A release head has the release's own checks and a look on the real address ([release](../release.md)).
 
 **Proof levels are not equal.** A unit test proves the code does what the test says. A scripted e2e proves a script
 can drive the page. Only a walk on the real URL with real input proves a person can do it. Don't call a visible change
@@ -67,20 +62,9 @@ unverified rather than passing.
 
 ## 5. Pull request
 
-The issue's acceptance criteria are written before any code. The PR is the journal entry for the work. Open a draft
-from the template:
-- **Problem**, linking the issue.
-- **Acceptance**: every criterion from the issue, each marked met (with evidence), `unmet:` or `deferred: #n`.
-- **Proof**: clips, images and a `proof.json`, uploaded with `node tools/proof/upload.mjs`. Proof never goes in the tree.
-- **Self-audit**: commands run and their results, failed attempts kept, a side-effects check (for example, the
-  context a Soul sees for absent, distant and nearby objects), known limits.
-- **Docs touched**, and the **changelog**.
-
-The required minimum is the issue link, a one-line summary and the CI run link (the proof bot adds it); everything
-else here is a fuller journal entry, welcome and advisory ([PR body](agent-workflow.md#pr-body)).
-`node tools/proof/acceptance.mjs check` reports the checklist and `proof.json` locally. The `journal` skill walks an
-agent through one milestone; the `epic` skill runs a bounded tranche with review stops only when requested. Add a
-fragment in
+The issue says how we will know the task is done before any code is written. The PR says the issue, one line on what
+changed and how it was checked, with one short clip when a viewer would see the change, uploaded with
+`node tools/proof/upload.mjs` (proof never goes in the tree; [PR body](agent-workflow.md#pr-body)). Add a fragment in
 [`changes/`](../../changes/README.md) for anything users notice, or the `no-changelog` label. A change in behaviour
 updates its doc in the same PR.
 
@@ -94,26 +78,14 @@ tests (`V3-launcher-unit`) and the `tools/client-eval` tests (`V3-client-cli`). 
 `main` and manual runs run every job, which is the evidence the merge train needs for non-strict landing. The browser
 walks and the full gate stay with the release. Launcher test files take free ports from
 `tools/lib/test-port.ts`, so they can run beside other jobs and local processes on one host.
-The `proof-check` bot keeps one comment
-up to date with the tier, the CI run at the head, and its advice on the journal entry; `proof-ok` itself never
-fails ([PR body](agent-workflow.md#pr-body)). The `claude-review`
-workflow is the default reviewer on every push, including whether the evidence supports each acceptance claim.
-An independent provider fallback follows the same [review contract and required checks](agent-workflow.md#review),
-with its source, reviewer and findings recorded explicitly. `@claude` in a PR review answers
-follow-ups, and the author answers each comment with a fix or a reason. A T3 change gets one independent read
-before it merges; the coordinator signs it under the [approval matrix](agent-workflow.md#the-merge-train). Gene
-signs T4 and the reserved decisions only. See [review](review.md).
-
-Since 0.132 `proof-ok` always passes and no check asks for a sign-off
-([agent workflow](agent-workflow.md#the-merge-train)); check a PR body locally with
-`node tools/proof/acceptance.mjs check`.
+`proof-ok` and `fragment` always pass. A change to the engine's core, and a task that asks for it, get one independent
+read before merging ([review](agent-workflow.md#review)); `@claude` in a PR review answers follow-ups, and the author
+answers each comment with a fix or a reason. See [review](review.md).
 
 ## 7. Merge
 
-Label the PR `merge:ready`. The merge train merges it: T0–T2 automatically on green (as is when it merges cleanly and
-touches no engine or other strict path, otherwise rebased onto `main` and re-checked first), T3–T4 rebased,
-re-checked and after the sign-off the approval matrix names (the coordinator for T3, Gene for T4). A conflict it cannot resolve gets
-`needs:rebase`. See [the merge train](agent-workflow.md#the-merge-train). `main` is always releasable.
+Label the PR `merge:ready`. The merge train puts it in `main`'s merge queue once its required checks are green; a PR it
+holds for approval waits for that first. A conflict with `main` gets `needs:rebase`. See [the merge train](agent-workflow.md#the-merge-train). `main` is always releasable.
 
 ## 8. Release
 
@@ -125,6 +97,6 @@ Root-only workflow automation remains under qualification; use the current topol
 ## Authority
 
 - Bug fixes need no approval. Neither do test expectation updates, baseline re-pins or skill version bumps that come
-  with a reviewed change; record the reason in the commit.
+  with a reviewed change; record the reason in the PR.
 - Destructive production actions (deleting worlds, data, releases or backups) need the maintainer's explicit yes.
 - Agents never change permission settings, secrets or other projects' services.
