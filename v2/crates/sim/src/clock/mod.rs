@@ -160,6 +160,16 @@ impl Ticker {
         .x_of(t)
     }
 
+    /// The start of the newest tick due by the clock now, read without carrying the loop forward: the next tick's
+    /// start when the loop is on time, a later tick's when it is behind, an earlier one's when none is due yet.
+    pub fn newest_due(&self, clock: &mut dyn Clock) -> Result<Micros, TimeRefusal> {
+        let world = self
+            .line
+            .world_at(clock.now().max(self.real))?
+            .max(self.world);
+        self.line.tick_start(self.line.tick_of(world)?)
+    }
+
     /// Reads the clock, never backwards, and carries world time forward to it.
     fn read(&mut self, clock: &mut dyn Clock) -> Result<Micros, TimeRefusal> {
         self.real = clock.now().max(self.real);
