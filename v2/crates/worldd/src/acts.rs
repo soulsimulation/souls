@@ -433,6 +433,15 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
     }
 }
 
+/// A `thing-missing` refusal's words (#8531): the thing the act named is not in the world (eaten, cut up or removed
+/// since it was seen, or an id that never was), by its short id, which the client names, and the way on.
+fn gone_words(node: Id) -> String {
+    format!(
+        "{} is not in the world (gone since it was seen, or never was); next: find one like it, then ask again",
+        replica::world_model::show(node)
+    )
+}
+
 /// `place.none-free` for the places `key` names, with its next step (E16): the only seat, taken, is not a dead end.
 fn none_free_refusal(key: &str) -> Refusal {
     refusal(
@@ -1541,6 +1550,13 @@ impl Geometry for Sight<'_> {
         let (node, at) = self
             .area_floor(body, step, node, at, reach, shape.is_some())
             .unwrap_or((node, at));
+        // A point of a thing placed in or on another thing, or held, is resolved through that host to the floor the
+        // host stands on (#8529). An approach's point is left as it is: with no way to it, its move is tried from
+        // where the body stands.
+        let (node, at) = (!self.approaches.contains(&body))
+            .then(|| self.through_host(body, node, at))
+            .flatten()
+            .unwrap_or((node, at));
         // An approach to a move's point (#3688): a point of a thing on a building with floors (an inner door) is on
         // the building's floor nearest its height, so the walk goes in to it, and once in through a link the runner
         // approaches again from that floor; on the floor the body stands on, it is aimed short of the point, on the
@@ -1799,6 +1815,47 @@ impl Sight<'_> {
             (on, p) = up_one(self.tree, &n, p)?;
         }
         view.on_floor(node, at).map(|(f, p, _)| (f, p))
+    }
+
+    /// Where a walk to point `at` of node `node`'s frame goes when `node` is no floor but a host (#8529): a thing
+    /// another thing is placed in or on, or a body that holds one. The point is resolved through the host to the floor
+    /// the host stands on:
+    /// - up the world's own tree, each slot's point included ([`up_one`]), to the first node the view has a surface
+    ///   for. The world's tree, not the town's (#4120): the town's holds only what changes its ground, so a host set
+    ///   down since the start, and every body, has no place in it, and the planner found the point on no floor;
+    /// - a body on the way up (the holder of the thing, or of what the thing is in) stands where the controller has
+    ///   it, not where the tree placed it at its birth: the walk is to where that body stands on its floor
+    ///   ([`Sight::body_on_floor`]), within the walk's reach of it as of any point.
+    ///
+    /// `None` when `node` is itself such a floor or is not in the world's tree (nothing to resolve), or no floor is
+    /// found above it (the planner says so, as before).
+    fn through_host(&self, body: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
+        enum Host {
+            Floor(Id, Vec3),
+            Holder(Id),
+        }
+        let found = self.with_view(body, |view| {
+            let surfaces = view.surfaces();
+            if surfaces.contains_key(&node) {
+                return None;
+            }
+            let (mut on, mut p) = (node, at);
+            for _ in 0..64 {
+                if self.bodies.contains_key(&on) {
+                    return Some(Host::Holder(on));
+                }
+                if surfaces.contains_key(&on) {
+                    return Some(Host::Floor(on, p));
+                }
+                let n = self.tree.node(self.tree.handle(on)?)?;
+                (on, p) = up_one(self.tree, &n, p)?;
+            }
+            None
+        })??;
+        match found {
+            Host::Floor(floor, p) => Some((floor, p)),
+            Host::Holder(holder) => Some(self.body_on_floor(body, self.bodies.get(&holder)?)),
+        }
     }
 
     /// The entry of the thing `node` is.
@@ -4897,9 +4954,10 @@ impl Acts {
                 .handle(*node)
                 .and_then(|h| tree.node(h))
                 .map(|n| (entry_of(&n).to_owned(), entry_in(&self.kinds, tree, &n)));
-            // A thing already gone is refused by name here, never handed to the runner (F4's known gap).
+            // A thing already gone is refused by name here, never handed to the runner (F4's known gap): what is
+            // missing and the way on (#8531), not its id alone.
             let Some((kind, entry)) = found else {
-                first.get_or_insert(refusal("thing-missing", replica::world_model::show(*node)));
+                first.get_or_insert(refusal("thing-missing", gone_words(*node)));
                 continue;
             };
             let Some(entry) = entry else {

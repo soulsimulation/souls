@@ -2001,6 +2001,8 @@ mod held_by_another;
 mod held_select;
 #[path = "acts/hemmed_in_swing.rs"]
 mod hemmed_in_swing;
+#[path = "acts/hosted_stand.rs"]
+mod hosted_stand;
 #[path = "acts/kept_timers.rs"]
 mod kept_timers;
 #[path = "acts/listed.rs"]
@@ -4994,3 +4996,20 @@ fn motion_start_after_recorded_stop_matches_restored_body_state() {
 }
 #[path = "acts/blocked_carry.rs"]
 mod blocked_carry;
+
+/// #8531 (Eden's second every-act sweep): an act on a thing not in the world (gone since it was seen (a loaf quartered, then
+/// asked to be bitten) is refused `thing-missing` in words: what is missing and the way on, not its short id alone.
+#[test]
+fn i8531_an_act_on_a_thing_gone_says_so_and_the_way_on() {
+    let (run, mut a, _) = serve("i8531");
+    let refused = a.act("test:press_here", Some(id(987_654)), BTreeMap::new());
+    let words = a.detail().unwrap_or_default();
+    println!("#8531 an act on a thing gone: {refused:?}: {words}");
+    assert_eq!(refused, Err("thing-missing".to_owned()));
+    assert!(
+        words.contains(" is not in the world (gone since it was seen, or never was)")
+            && words.contains("; next: find one like it"),
+        "what is missing and the way on: {words}"
+    );
+    run.stop();
+}

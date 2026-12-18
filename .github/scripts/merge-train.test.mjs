@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { awaitHead, blocker, conflicts, releaseFreeze, dropped, DROPPED, failingGroupRun, reportDrop, staleAutoMerge, STALE_AUTO_MERGE_MS, enqueueArgs, fullScope, HEAD_WAIT_MS, holdAction, landingMode, mainCiState, maintainerApproved, MIXED_CAP, next, parseChecks, queued, queueRequired, summarizeChecks, wait, DEFAULT_CHECKS } from './merge-train.mjs';
+import { awaitHead, blocker, conflicts, releaseFreeze, dropped, DROPPED, dropRunNote, failingGroupRun, groupRuns, reportDrop, staleAutoMerge, STALE_AUTO_MERGE_MS, enqueueArgs, fullScope, HEAD_WAIT_MS, holdAction, landingMode, mainCiState, maintainerApproved, MIXED_CAP, next, parseChecks, queued, queueRequired, summarizeChecks, wait, DEFAULT_CHECKS } from './merge-train.mjs';
 import { JOBS } from './ci-scope.mjs';
 
 const M = 'owner';
@@ -706,12 +706,54 @@ test('queue: a drop ejects with queue:dropped and one comment linking the failed
   const again = drop({}, { comments: first.comments });
   assert.equal(again.did.ejects[0].message, null);
   assert.equal(again.comments.length, 1);
-  // Runs unreadable: the comment still goes, pointing at the Actions tab.
+  // Runs unreadable: the comment still goes, says so and points at the Actions tab.
   const blind = drop({}, { runsRead: () => { throw new Error('HTTP 403'); } });
-  assert.match(blind.did.ejects[0].message, /No failed merge-group run was found/);
+  assert.match(blind.did.ejects[0].message, /merge-group runs could not be read; look for its `gh-readonly-queue` branch/);
   // Merged, back in the queue, unlabelled, or a release freeze: nothing is posted or labelled.
   for (const s of [{ merged: true }, { isInMergeQueue: true }, { labels: { nodes: [] } }]) assert.deepEqual(drop(s).did, { held: 0, ejects: [] });
   assert.deepEqual(drop({}, { freeze: { sha: 'abc' } }).did, { held: 0, ejects: [] });
+});
+
+// #8536 left the queue for BRANCH_PROTECTIONS with every merge-group run green, and the drop comment said no failed run
+// was found, as if there had been no run. Recorded: #8536's four merge-group runs, and one of #8538's from the same minutes.
+test('queue: a drop whose merge-group runs passed names them, not "no run"; none found says so', () => {
+  const g = 'gh-readonly-queue/main/pr-8536-0ecb6f59a4d3d28eebd344ebbd5c2e97a31fd8f5', at = '2026-12-16T01:37:04Z';
+  const url = id => `https://github.com/soulsimulation/soulsimulation/actions/runs/${id}`;
+  const recorded = [
+    { id: 49694306663, name: 'changelog', head_branch: g, status: 'completed', conclusion: 'success', created_at: at, html_url: url(49694306663) },
+    { id: 49694306656, name: 'proof', head_branch: g, status: 'completed', conclusion: 'success', created_at: at, html_url: url(49694306656) },
+    { id: 49694306658, name: 'security', head_branch: g, status: 'completed', conclusion: 'success', created_at: at, html_url: url(49694306658) },
+    { id: 49694306666, name: 'ci', head_branch: g, status: 'completed', conclusion: 'success', created_at: at, html_url: url(49694306666) },
+    { id: 49694615000, name: 'proof', head_branch: 'gh-readonly-queue/main/pr-8538-0ecb6f59a4d3d28eebd344ebbd5c2e97a31fd8f5', status: 'completed', conclusion: 'success', created_at: '2026-12-16T01:39:11Z', html_url: url(49694615000) },
+  ];
+  assert.equal(failingGroupRun(recorded, 8536, 'main'), null, 'the old lookup: no failed run');
+  assert.deepEqual(groupRuns(recorded, 8536, 'main').map(r => [r.name, r.id, r.conclusion]),
+    [['changelog', 49694306663, 'success'], ['ci', 49694306666, 'success'], ['proof', 49694306656, 'success'], ['security', 49694306658, 'success']]);
+  const comments = [], ejects = [];
+  const api = {
+    queueState: () => ({ id: 'P', headRefOid: '6375ff09aa2c02d9a962a065e319d163baea6928', baseRefName: 'main', labels: { nodes: [{ name: 'merge:ready' }] } }),
+    hold: () => {}, gh: () => ({ workflow_runs: recorded }), ghAll: () => comments,
+    eject: e => { ejects.push(e); if (e.message) comments.push({ body: e.message }); },
+  };
+  const line = reportDrop({ repo: 'soulsimulation/soulsimulation', pr: 8536, reason: 'BRANCH_PROTECTIONS', api });
+  const msg = ejects[0].message;
+  assert.ok(msg.startsWith('<!-- merge-train-dropped 8536 6375ff09aa2c02d9a962a065e319d163baea6928 no-run -->'), 'marker unchanged');
+  assert.doesNotMatch(msg, /No failed merge-group run was found/);
+  assert.match(msg, /None of its merge-group runs failed\. Its newest merge group \(`gh-readonly-queue\/main\/pr-8536-0ecb6f5/);
+  assert.match(msg, /- `ci` run \[49694306666\]\(https:\/\/github\.com\/soulsimulation\/soulsimulation\/actions\/runs\/49694306666\): success/);
+  assert.equal((msg.match(/^- `/gm) ?? []).length, 4, 'one line per workflow, not #8538\'s run');
+  assert.match(line, /no failed run \(changelog success, ci success, proof success, security success\)/);
+  // Re-run in one group: the newest run per workflow; a still-running one shows its status; an older group is not listed.
+  const old = { id: 1, name: 'ci', head_branch: 'gh-readonly-queue/main/pr-9-aaa', status: 'completed', conclusion: 'cancelled', created_at: '2026-12-16T01:00:00Z', html_url: 'u1' };
+  const ran = { id: 2, name: 'ci', head_branch: 'gh-readonly-queue/main/pr-9-bbb', status: 'completed', conclusion: 'cancelled', created_at: '2026-12-16T01:10:00Z', html_url: 'u2' };
+  const rerun = { id: 3, name: 'ci', head_branch: 'gh-readonly-queue/main/pr-9-bbb', status: 'in_progress', conclusion: null, created_at: '2026-12-16T01:20:00Z', html_url: 'u3' };
+  const found = groupRuns([old, ran, rerun], 9, 'main');
+  assert.deepEqual(found.map(r => r.id), [3]);
+  assert.match(dropRunNote({ failed: null, found, read: true }), /- `ci` run \[3\]\(u3\): in_progress/);
+  // Genuinely none (read, nothing for this PR), and a failed run still wins.
+  assert.equal(dropRunNote({ failed: null, found: groupRuns(recorded, 8537, 'main'), read: true }),
+    'No merge-group run for it was found among the newest 100; look for its `gh-readonly-queue` branch in the Actions tab.');
+  assert.equal(dropRunNote({ failed: ran, found, read: true }), 'The failed merge-group run: u2');
 });
 
 test('workflow (#7400): a queue-mode conflict is named by a trial merge and ejected; nothing rebased, pushed or waited on', async () => {
