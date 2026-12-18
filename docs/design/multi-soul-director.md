@@ -147,7 +147,7 @@ next            again, as the turn's last step
 ## 5. Separation: who knows what
 
 - A Soul's identity (`SOUL.md`), memory, journal, plan and wishes are in `souls/<id>/`, as the
-  [home's layout](../../v2/docs/home-layout.md) has them. A turn reads only its own Soul's folder.
+  [home's layout](https://github.com/soulsimulation/soul/blob/main/docs/home-layout.md) has them. A turn reads only its own Soul's folder.
 - The director's notes hold the cast (name, id, one line of character), the owner's standing directions, the story
   so far in a few lines, and the moments list. They hold no Soul's private memory.
 - What one Soul heard is not another Soul's knowledge until it is said in the world. A helper per turn keeps this by
