@@ -554,6 +554,230 @@ fn a_subtree_settled_elsewhere_ends_its_timers_here() {
     assert_eq!(t.to_state(), s, "the tree's state is the harness's");
 }
 
+/// T6's fixture header, for another zone of the same world: where a carried subtree lands.
+fn header_of_zone(zone: Id) -> Header {
+    let Value::Map(mut m) = replica::encode::decode(&fixture_bytes(FIXTURE_HEADER).unwrap())
+        .unwrap()
+        .value
+    else {
+        panic!("a header")
+    };
+    m.insert(4, zone.to_value());
+    Header::read(&encode(&Value::Map(m)).unwrap()).unwrap()
+}
+
+/// souls#7987: a thing carried to another zone takes its pending timers with it. While in flight its flight names
+/// them, a restart in flight included; the zone it lands in files them again with the same ids and due times, so
+/// they fall due on the tick they would have at home; the zone it left drops them when it settles, and one taken
+/// back keeps them. The reference state agrees with the tree throughout.
+#[test]
+fn a_carried_things_timers_travel_with_it_and_fall_due_as_at_home() {
+    let (h, mut t) = base();
+    let mut s = State::start(h.zone, kind(&h, "souls:place"));
+    s.apply(&h, &part("0-base")).unwrap();
+    let (room, cup) = (ee(1), ee(4));
+    let due = 7_000_000;
+    let next = t.to_state().next;
+    let ring = Name::new("souls:ring").unwrap();
+    let set = |sequence, node, timer| {
+        let mut e = effect(sequence, node, vec![]);
+        e.body = Body::Timers(vec![TimerRec::Set {
+            timer,
+            due,
+            name: ring.clone(),
+        }]);
+        e
+    };
+    let commit = |t: &mut Tree, s: &mut State, effects: Vec<Effect>| {
+        let p = part_of(&h, effects);
+        t.commit(&h, &p, &rules()).unwrap();
+        s.apply(&h, &p).unwrap();
+        assert_eq!(t.to_state(), *s, "the tree's state is the reference's");
+    };
+    commit(
+        &mut t,
+        &mut s,
+        vec![set(next, cup, ee(51)), set(next + 1, room, ee(52))],
+    );
+    let elsewhere = header_of_zone(ee(200));
+    let leave = |sequence, transfer| {
+        let mut e = effect(sequence, cup, vec![]);
+        e.body = Body::Transfer(TransferRec::Leave {
+            transfer,
+            node: cup,
+            lineage: elsewhere.lineage,
+            zone: elsewhere.zone,
+            pose: pose(elsewhere.zone, None),
+        });
+        e
+    };
+    let after = |sequence, transfer, rec: TransferRec| {
+        let _ = transfer;
+        let mut e = effect(sequence, ee(2), vec![]);
+        e.body = Body::Transfer(rec);
+        e
+    };
+
+    // Taken back: it lands with its timer, due as it was.
+    commit(&mut t, &mut s, vec![leave(next + 2, ee(60))]);
+    assert_eq!(
+        t.flight(ee(60))
+            .unwrap()
+            .timers
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        [ee(51)],
+        "in flight, the flight names its timer"
+    );
+    commit(
+        &mut t,
+        &mut s,
+        vec![after(
+            next + 3,
+            ee(60),
+            TransferRec::Return {
+                transfer: ee(60),
+                reason: Name::new("souls:refused").unwrap(),
+            },
+        )],
+    );
+    assert_eq!(t.timers()[&ee(51)].due, due, "back, the timer is as it was");
+
+    // Carried for good: the flight names its timer, across a restart in flight too.
+    commit(&mut t, &mut s, vec![leave(next + 4, ee(61))]);
+    let flight = t.flight(ee(61)).unwrap();
+    assert_eq!(flight, s.in_flight[&ee(61)], "the reference's flight");
+    let whole = t.seal_whole().unwrap();
+    let mut all = BTreeMap::new();
+    for (hash, b) in &whole.nodes {
+        all.insert(hash.to_bytes(), b.clone());
+    }
+    for (_, hash, b) in &whole.audiences {
+        all.insert(hash.to_bytes(), b.clone());
+    }
+    let audiences: Vec<_> = whole
+        .audiences
+        .iter()
+        .map(|(a, hash, _)| (*a, hash.to_bytes()))
+        .collect();
+    let mut back = Tree::unseal(&audiences, &mut |hash| {
+        all.get(hash).cloned().ok_or(replica::effects::Refusal {
+            name: "checkpoint-missing",
+            detail: String::new(),
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        back.flight(ee(61)),
+        Some(flight.clone()),
+        "restarted in flight"
+    );
+
+    // It lands in the other zone, which files its timer again: the same id, node and due time.
+    let mut there = Tree::start(elsewhere.zone, kind(&elsewhere, "souls:place"));
+    let mut there_s = State::start(elsewhere.zone, kind(&elsewhere, "souls:place"));
+    let n = &flight.nodes[&cup];
+    let first = there.to_state().next;
+    let mut arrive = effect(first, elsewhere.zone, vec![]);
+    arrive.body = Body::Transfer(TransferRec::Arrive {
+        transfer: ee(61),
+        carried: vec![ChangeRec {
+            change: Change::Create {
+                node: cup,
+                kind: n.kind.clone(),
+                pose: flight.pose,
+                audience: n.audience,
+                fields: n.fields.clone(),
+            },
+            rest: Rest::new(),
+        }],
+    });
+    let mut entries = vec![arrive];
+    for (node, audience, body) in flight.timers_again() {
+        let mut e = effect(first + entries.len() as u64, node, vec![]);
+        e.envelope.audience = audience;
+        e.body = body;
+        entries.push(e);
+    }
+    let p = part_of(&elsewhere, entries);
+    there.commit(&elsewhere, &p, &rules()).unwrap();
+    there_s.apply(&elsewhere, &p).unwrap();
+    assert_eq!(
+        there.to_state(),
+        there_s,
+        "there, the tree's state is the reference's"
+    );
+    assert_eq!(
+        there
+            .timers()
+            .iter()
+            .map(|(i, t)| (*i, t.node, t.due))
+            .collect::<Vec<_>>(),
+        [(ee(51), cup, due)],
+        "filed again there, due when it was due at home"
+    );
+
+    // The zone it left settles it, restarted or not: its timer is gone from there, the room's stays.
+    let settle = after(next + 5, ee(61), TransferRec::Settle { transfer: ee(61) });
+    back.commit(&h, &part_of(&h, vec![settle.clone()]), &rules())
+        .unwrap();
+    commit(&mut t, &mut s, vec![settle]);
+    assert_eq!(back.to_state(), t.to_state(), "restarted or not, the same");
+    assert_eq!(t.timers().keys().copied().collect::<Vec<_>>(), [ee(52)]);
+}
+
+/// souls#7987: a view that did not hold a thing's leave (nor its timer's set) is handed the subtree as it was in
+/// flight; it lands with its pending timer, and the view holds what the world holds.
+#[test]
+fn a_subtree_a_view_carries_in_lands_with_its_timers() {
+    let (h, mut world) = base();
+    let (_, mut view) = base();
+    let mut s = State::start(h.zone, kind(&h, "souls:place"));
+    s.apply(&h, &part("0-base")).unwrap();
+    let (room, cup) = (ee(1), ee(4));
+    let next = world.to_state().next;
+    let mut set = effect(next, cup, vec![]);
+    set.body = Body::Timers(vec![TimerRec::Set {
+        timer: ee(51),
+        due: 9_000_000,
+        name: Name::new("souls:ring").unwrap(),
+    }]);
+    let mut leave = effect(next + 1, cup, vec![]);
+    leave.body = Body::Transfer(TransferRec::Leave {
+        transfer: ee(60),
+        node: cup,
+        lineage: h.lineage,
+        zone: h.zone,
+        pose: pose(room, None),
+    });
+    let mut arrive = effect(next + 2, room, vec![]);
+    arrive.body = Body::Transfer(TransferRec::Arrive {
+        transfer: ee(60),
+        carried: Vec::new(),
+    });
+    s.apply(&h, &part_of(&h, vec![set.clone(), leave.clone()]))
+        .unwrap();
+    let flight = s.in_flight[&ee(60)].clone();
+    assert_eq!(flight.timers.len(), 1, "the flight holds the cup's timer");
+    world
+        .commit(&h, &part_of(&h, vec![set, leave, arrive.clone()]), &rules())
+        .unwrap();
+    view.apply_view(
+        &h,
+        &part_of(&h, vec![arrive]),
+        &[(next, 2)],
+        &[(next + 2, flight)],
+    )
+    .unwrap();
+    assert_eq!(
+        view.timers(),
+        world.timers(),
+        "the view holds the timer the world holds"
+    );
+    assert_eq!(view.to_state(), world.to_state());
+}
+
 #[test]
 fn k18d_paired_transaction_refusals_keep_both_writers_and_prior_fields_unchanged() {
     use std::cell::Cell;

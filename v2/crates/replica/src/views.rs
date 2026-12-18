@@ -726,10 +726,11 @@ impl View {
 }
 
 /// The record a `full` or `sampled` view writes before an arrival whose leave it did not hold (rule 4): `{0: {1:
-/// sequence, 2: [[id, node], ...], 3: [[id, link], ...], 4: pose}}` (field 0, which no entry has), the subtree as it
-/// was in flight, in T6's state layout, and where it lands: the flight's pose, whose frame is the new parent and slot
-/// (from revision 2). It holds only the nodes of the view's audience, and the links of that audience whose ends in the
-/// flight are seen by it (T2 rule 9); none, when the flight holds nothing of that audience.
+/// sequence, 2: [[id, node], ...], 3: [[id, link], ...], 4: pose, 5: [[id, timer], ...]}}` (field 0, which no entry
+/// has), the subtree as it was in flight, in T6's state layout, and where it lands: the flight's pose, whose frame is
+/// the new parent and slot (from revision 2). It holds only the nodes of the view's audience, and the links of that
+/// audience whose ends in the flight are seen by it (T2 rule 9); none, when the flight holds nothing of that audience.
+/// Field 5 (souls#7987), present when there are any, is the pending timers of the nodes it holds: they land with it.
 fn carried(seq: &Value, f: &crate::effects::Flight, aud: Audience) -> Option<Value> {
     let sees = |a: Audience| a == Audience::Everyone || a == aud;
     let pairs = |m: Vec<(Id, Value)>| {
@@ -784,13 +785,22 @@ fn carried(seq: &Value, f: &crate::effects::Flight, aud: Audience) -> Option<Val
             (*i, map(m))
         })
         .collect();
-    let inner = map(vec![
+    let timers: Vec<(Id, Value)> = f
+        .timers
+        .iter()
+        .filter(|(_, t)| f.nodes.get(&t.node).is_some_and(|n| n.audience == aud))
+        .map(|(i, t)| (*i, t.to_value()))
+        .collect();
+    let mut inner = vec![
         (1, seq.clone()),
         (2, pairs(nodes)),
         (3, pairs(links)),
         (4, f.pose.to_value()),
-    ]);
-    Some(map(vec![(0, inner)]))
+    ];
+    if !timers.is_empty() {
+        inner.push((5, pairs(timers)));
+    }
+    Some(map(vec![(0, map(inner))]))
 }
 
 /// A carried record read back (rule 4): the arrival's sequence, the subtree's nodes and links in T6's state layout,
@@ -801,6 +811,8 @@ pub struct Carried {
     pub nodes: BTreeMap<Id, NodeState>,
     pub links: BTreeMap<Id, LinkState>,
     pub pose: Option<Pose>,
+    /// souls#7987: the pending timers of its nodes (field 5).
+    pub timers: BTreeMap<Id, crate::effects::TimerState>,
 }
 
 impl Carried {
@@ -840,6 +852,14 @@ impl Carried {
                 .map(|(i, v)| Ok((i, LinkState::read(v)?)))
                 .collect::<R<_>>()?,
             pose: c.get(&4).map(read_pose).transpose()?,
+            timers: if c.contains_key(&5) {
+                pairs(5)?
+                    .into_iter()
+                    .map(|(i, v)| Ok((i, crate::effects::TimerState::read(v)?)))
+                    .collect::<R<_>>()?
+            } else {
+                BTreeMap::new()
+            },
         }))
     }
 
@@ -875,6 +895,7 @@ impl Carried {
             pose,
             nodes: self.nodes.clone(),
             links: self.links.clone(),
+            timers: self.timers.clone(),
         })
     }
 }

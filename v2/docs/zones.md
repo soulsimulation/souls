@@ -60,7 +60,11 @@ transfers: the type `Transfer`, the log records `Leave`, `Arrive`, `Settle` and 
    a stop anywhere between leave and settle neither loses the subtree nor doubles it. **A refused arrive** is not
    logged at the destination and is answered with its reason. The leaving zone then writes `Return` under the same
    transfer id and puts the subtree back where it stood, or at the zone's root if that node is gone. One refused
-   transfer holds up no other: the rest of the tick's arrivals go on.
+   transfer holds up no other: the rest of the tick's arrivals go on. **Its pending timers travel with it**
+   (souls#7987): the leaving zone keeps them filed, and its flight names them (`Flight::timers`), through a restart
+   too; landing in its own zone or taken back, they stand as they were; settled, they are gone from the zone it left.
+   The zone it arrives in from another writes them again right after the arrive, as timer records with the same
+   ids, due times and names (`Flight::timers_again`), so each falls due on the tick it would have at home.
 7. **Arrivals in one tick are applied one after another, in transfer id order,** whatever order they were
    delivered in. A move within one world is not an arrival in T3's sense: every id is kept, so a thing crossing
    back is not renamed. From another lineage (travel, a fork's copy), each id, links' ids included, goes through T3
