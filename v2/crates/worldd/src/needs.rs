@@ -577,6 +577,20 @@ pub fn check(
             sim::slots::hands::holder_other_than(&bodies?.runner.controller, at, body)
         })
         .map(replica::world_model::show);
+    // The kinds the world itself defines (#7636), read only for a refused amount: its way out may be their act.
+    let own = if matches!(reason, "not_enough" | "no_room") {
+        Value::Obj(
+            replica::kinds::defined::nodes(tree)
+                .into_iter()
+                .filter_map(|(_, full, bytes)| {
+                    let d = replica::kinds::defined::stored(&full, &bytes)?;
+                    Some((plain(&full).to_owned(), d.entry.clone()))
+                })
+                .collect(),
+        )
+    } else {
+        Value::Null
+    };
     let words = words(
         i.and_then(|i| needs.get(i)),
         reason,
@@ -585,7 +599,7 @@ pub fn check(
             entry,
             act: &act,
             state: &state,
-            kinds: [&by_kind, kinds],
+            kinds: [&by_kind, kinds, &own],
             holder,
         },
     );
@@ -719,8 +733,9 @@ struct Asked<'a> {
     entry: &'a Value,
     act: &'a Value,
     state: &'a Value,
-    /// The kinds by name: those R2 was given, then every one the world has.
-    kinds: [&'a Value; 2],
+    /// The kinds by name: those R2 was given, every one the world is built with, and those the world itself defines
+    /// (#7636; read only for a refused amount, which looks for an act among them all).
+    kinds: [&'a Value; 3],
     /// The other body holding the thing R2's `take` fix names, by its short id.
     holder: Option<String>,
 }
@@ -783,6 +798,36 @@ impl Asked<'_> {
         }
     }
 
+    /// Whether form `form` of this thing, asked now with the same arguments, is refused on what R2 was given for the act
+    /// asked (#8531): a step refused at once is no way out. Not refused where R2 cannot say (no kinds, an argument or
+    /// a thing the other form reads that this input lacks).
+    fn refused_now(&self, form: &str) -> bool {
+        let (Some(_), Some(act)) = (self.kinds[0].obj(), self.act.obj()) else {
+            return false;
+        };
+        let act = Value::Obj(
+            act.iter()
+                .map(|(k, v)| {
+                    let v = if k == "form" {
+                        Value::s(form)
+                    } else {
+                        v.clone()
+                    };
+                    (k.clone(), v)
+                })
+                .collect(),
+        );
+        let asker = Value::object([("sees", Value::s("all"))]);
+        let v = decide_parts(
+            Some(self.kinds[0]),
+            Some(&act),
+            Some(self.state),
+            Some(&asker),
+        );
+        v.get("verdict").and_then(Value::str) == Some("no")
+            && v.get("reason").and_then(Value::str) != Some("bad_input")
+    }
+
     /// #8531: the act offered here that moves field `field` of thing `node` up (`up`: refills it) or down (empties
     /// it), as the step to take next. A form of this thing first: one that moves an amount into or out of `node`
     /// (itself, or the thing an argument names, as this act gives that argument or the form selects one of its kind),
@@ -806,9 +851,12 @@ impl Asked<'_> {
                     if let Some(g) = given.and_then(|g| g.get(arg)) {
                         return Some(g.clone());
                     }
-                    let select = f.get("takes")?.get(arg)?.get("select")?;
-                    (kind.is_some() && select.get("kind").and_then(Value::str) == kind)
-                        .then(|| node.clone())
+                    let of = f.get("takes")?.get(arg)?.get("select")?.get("kind")?;
+                    let is = match of {
+                        Value::Arr(a) => a.iter().any(|k| k.str() == kind),
+                        one => one.str() == kind,
+                    };
+                    (kind.is_some() && is).then(|| node.clone())
                 }
             }
         };
@@ -866,7 +914,8 @@ impl Asked<'_> {
             names.into_iter().find_map(|(name, f)| {
                 (!(own && Some(name.as_str()) == asked)
                     && f.get("starts").and_then(Value::str) == Some("act")
-                    && moves(f, me))
+                    && moves(f, me)
+                    && !(own && self.refused_now(name)))
                 .then(|| name.clone())
             })
         };
@@ -892,7 +941,9 @@ impl Asked<'_> {
             .node(Some(node))
             .and_then(|n| n.get("kind"))
             .and_then(Value::str);
-        let (Some(kind), Some(_)) = (kind, self.kinds[1].obj()) else {
+        // The world's own kinds are read when given (an object, empty for a world that defines none).
+        let (Some(kind), Some(_), Some(_)) = (kind, self.kinds[1].obj(), self.kinds[2].obj())
+        else {
             return Err(true);
         };
         let mut all: Vec<&(String, Value)> = self
@@ -920,13 +971,12 @@ impl Asked<'_> {
                 }
             }
         };
-        // The form asked is never its own way out.
-        let asked = (
-            self.node(self.act.get("this"))
-                .and_then(|n| n.get("kind"))
-                .and_then(Value::str),
-            self.act.get("form").and_then(Value::str),
-        );
+        // This thing's own forms were [`Self::moves_field`]'s to name: one found here was passed over there (the form
+        // asked, or one refused now), so it is no step, and no ground to say that no act does.
+        let this = self
+            .node(self.act.get("this"))
+            .and_then(|n| n.get("kind"))
+            .and_then(Value::str);
         let mut open = false;
         for (of, entry) in all {
             let forms = entry.get("forms").and_then(Value::obj).unwrap_or(&[]);
@@ -974,12 +1024,9 @@ impl Asked<'_> {
                     };
                     match at(end, of, f) {
                         Some((false, _)) => {}
-                        Some((true, true))
-                            if sure
-                                && by_actor
-                                && (Some(of.as_str()), Some(name.as_str())) != asked =>
-                        {
-                            return Ok(format!("{name}, an act of {of}"));
+                        Some((true, true)) if sure && by_actor && Some(of.as_str()) != this => {
+                            // Whether the world holds a thing of that kind is not read here: said as it is.
+                            return Ok(format!("{name}, an act of {of} (find one)"));
                         }
                         _ => open = true,
                     }
@@ -1450,7 +1497,7 @@ mod tests {
             entry,
             act: input.get("act").unwrap_or(&none),
             state: input.get("state").unwrap_or(&none),
-            kinds: [&none, &none],
+            kinds: [&none, &none, &none],
             holder: None,
         };
         words(need, reason, verdict, &asked)
@@ -1565,13 +1612,18 @@ mod tests {
     #[test]
     fn i8531_a_set_to_a_value_or_on_an_argument_is_the_way() {
         let p = |s: &str| replica::rules::json::parse(s).unwrap();
-        let none = Value::Null;
+        let (none, empty) = (Value::Null, Value::Obj(Vec::new()));
         let say_with = |entry: &Value, kinds: &Value, input: &Value, verdict: &Value| {
             let asked = Asked {
                 entry,
                 act: input.get("act").unwrap_or(&none),
                 state: input.get("state").unwrap_or(&none),
-                kinds: [kinds, kinds],
+                // the world's own kinds: none defined where its kinds are known, else not known either
+                kinds: [
+                    kinds,
+                    kinds,
+                    if kinds.obj().is_some() { &empty } else { &none },
+                ],
                 holder: None,
             };
             let reason = verdict
@@ -1633,7 +1685,7 @@ mod tests {
         let kinds = p(&format!(r#"{{"t:tap": {{"forms": {{}}}}, {well}}}"#));
         assert_eq!(
             say_with(&dry, &kinds, &input, &short),
-            "v1's water is 0; the act takes 1; next: draw, an act of t:well"
+            "v1's water is 0; the act takes 1; next: draw, an act of t:well (find one)"
         );
         // The kinds known and none of their acts refills a jug (the well's fills another kind): said, with the way on.
         let kinds = p(&format!(
@@ -1643,6 +1695,28 @@ mod tests {
         assert_eq!(
             say_with(&dry, &kinds, &input, &short),
             "v1's water is 0; the act takes 1, and no act the world's kinds offer refills it; next: find another like v1 that has water left"
+        );
+        // A kind the world itself defines that refills a jug is searched with the rest (#7636): its act is the step.
+        let own = p(&format!("{{{}}}", well.replace("t:well", "w:well")));
+        let asked = Asked {
+            entry: &dry,
+            act: input.get("act").unwrap(),
+            state: input.get("state").unwrap(),
+            kinds: [&kinds, &kinds, &own],
+            holder: None,
+        };
+        assert_eq!(
+            words(None, "not_enough", &short, &asked),
+            "v1's water is 0; the act takes 1; next: draw, an act of w:well (find one)"
+        );
+        // The world's own kinds not read: no claim that none does.
+        let asked = Asked {
+            kinds: [&kinds, &kinds, &none],
+            ..asked
+        };
+        assert_eq!(
+            words(None, "not_enough", &short, &asked),
+            "v1's water is 0; the act takes 1; next: find another like v1 that has water left"
         );
         let full = p(
             r#"{"reason": "no_room", "detail": {"node": "v1", "field": "water", "room": 0, "amount": 1}}"#,
@@ -1720,7 +1794,7 @@ mod tests {
                     entry,
                     act,
                     state,
-                    kinds: [&kinds, &kinds],
+                    kinds: [&kinds, &kinds, &Value::Obj(Vec::new())],
                     holder: case.get("holder").map(said),
                 },
             );
