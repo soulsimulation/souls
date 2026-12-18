@@ -347,6 +347,9 @@ mod tests {
                 within += 1;
             }
         }
-        assert!(beside > 400 && across > 40 && within > 400, "{beside} {across} {within}");
+        assert!(
+            beside > 400 && across > 40 && within > 400,
+            "{beside} {across} {within}"
+        );
     }
 }
