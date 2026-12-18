@@ -41,7 +41,7 @@ Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/s
   intent is refused (#6304).
 - **Where it is kept.** In the person's Souls folder, `~/.souls/` (#8099): the program `soul.mjs` in its home,
   where the creator is a principal beside any Souls (`souls/c_…/`, a pairing waiting as `pairing-god-<world>.json`,
-  build sessions in `builds.json`; [home layout](../../v2/docs/home-layout.md)).
+  build sessions in `builds.json`; [home layout](https://github.com/soulsimulation/soul/blob/main/docs/home-layout.md)).
 - **The page's own seat.** The owner's signed-in page exchanges its session for a 15-minute creator token
   (`POST /v2/creator-token`, `v2/crates/gatewayd/src/creator.rs`), so God Mode's own tools (build, undo, weather) edit
   on a creator socket of their own, with or without the agent (`apps/web/src/v2-engine/creator-socket.ts`).
