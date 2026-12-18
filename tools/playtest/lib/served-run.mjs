@@ -73,9 +73,10 @@ async function endHome(home, quit, quitMs) {
 
 /** A client command (`souls.mjs`, `souls-god.mjs`, `soul.mjs`) this process started, still being answered. */
 const COMMAND = /\/(?:souls|souls-god|soul)\.mjs(?:\s|$)/;
-/** What a process can still do as it exits, at once: end each client command it started that is still being answered
- *  (one would start its client again to answer, after the process has gone), then send SIGTERM to each client of the
- *  homes, recorded or still starting (its command line names the home). */
+/** What a process can still do as it exits, synchronously: end each client command it started that is still being
+ *  answered (one would start its client again to answer, after the process has gone), then end each client of the
+ *  homes, recorded or still starting (its command line names the home), as `endHome` does: SIGTERM, up to 5 s to end
+ *  (its save), then SIGKILL. The process ends only after them, so whoever waits on its exit finds none (#8619). */
 function endAtExit(homes) {
   let rows = [];
   try { rows = execFileSync('ps', ['-axww', '-o', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 64_000_000 }).split('\n'); } catch { /* none to read */ }
@@ -83,9 +84,24 @@ function endAtExit(homes) {
     const [pid, ppid] = row.trim().split(/\s+/, 2).map(Number);
     if (ppid === process.pid && COMMAND.test(row)) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
   }
+  const ending = new Map();  // pid → its home
   for (const dir of homes) {
     const starting = processesNaming(`--home ${dir} `).filter((p) => p.command.includes('daemon.mjs')).map((p) => p.pid);
-    for (const pid of new Set([...clientsOf(dir), ...starting])) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
+    for (const pid of new Set([...clientsOf(dir), ...starting])) { try { process.kill(pid, 'SIGTERM'); ending.set(pid, dir); } catch { /* gone */ } }
+  }
+  // Still running: alive, and its command line still names its home (a pid can be another program's by now).
+  const left = () => {
+    const pids = [...ending.keys()].filter(alive);
+    if (!pids.length) return [];
+    let running = [];
+    try { running = processesNaming('daemon.mjs'); } catch { return []; }
+    return pids.filter((pid) => running.some((p) => p.pid === pid && p.command.includes(`--home ${ending.get(pid)} `)));
+  };
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  for (const then of ['SIGKILL', null]) {
+    for (const until = Date.now() + 5000; left().length && Date.now() < until;) Atomics.wait(nap, 0, 0, 50);
+    if (!then) break;
+    for (const pid of left()) { try { process.kill(pid, then); } catch { /* gone */ } }
   }
 }
 
