@@ -28,8 +28,12 @@ WP=$!
 for _ in $(seq 1 120); do [ -S "$OUT/w.sock" ] && [ -f "$W/views/world.json" ] && [ -f "$W/health.json" ] && break; sleep 1; done
 "$B/gatewayd" --listen 127.0.0.1:0 --world "$OUT/w.sock" --tokens "$W/tokens" --build 1220 --entries "$W/entries" > "$OUT/gw.log" 2>&1 &
 GP=$!
-for _ in $(seq 1 60); do grep -q '^listening' "$OUT/gw.log" && break; sleep 1; done
-ADDR=$(sed -n 's/^listening //p' "$OUT/gw.log" | head -1)
+# Its address is waited for and read by one match, at the end of its line: gatewayd's diagnostics share the log
+# and can begin the line its announcement ends (#8586).
+for _ in $(seq 1 60); do
+  ADDR=$(sed -nE 's/.*listening (127\.0\.0\.1:[1-9][0-9]{0,4})$/\1/p' "$OUT/gw.log" | head -1)
+  [ -n "$ADDR" ] && break; sleep 1
+done
 ORIGIN_PROCESSES=1 node "$V2/tools/origin/origin.mjs" "$W" 0 127.0.0.1 > "$OUT/origin.log" 2>&1 &
 OP=$!
 for _ in $(seq 1 60); do grep -q '^origin' "$OUT/origin.log" && break; sleep 1; done
