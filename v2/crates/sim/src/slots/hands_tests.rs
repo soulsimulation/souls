@@ -671,6 +671,7 @@ fn i5275_a_thing_in_another_bodys_hand_is_refused_held_by_another_naming_the_hol
             timed: &Default::default(),
             within_reach: &|_| None,
             body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
         }
         .entries(
             &mut Minter::new(Scope([0x52; 16])),
@@ -744,4 +745,109 @@ fn i5608_a_one_hand_move_is_given_the_hand_free_hands_reads_empty() {
         assert_eq!(limbs.len(), 1);
         assert_eq!(limbs[0].as_str(), want, "{what} in the left hand");
     }
+}
+
+/// #8632: a thing gone between a take's start and its contact (removed by another writer) is refused `thing-missing`
+/// in words that name it by its kind, which the take kept from its start: the tree holds no node to read it from. A
+/// put whose thing goes while the hand travels reads the same. A take or a put of an id the world never held has no
+/// name to give: its short id, and the words say so. No kind's name is in the engine: the words are the kind's own.
+#[test]
+fn i8632_a_thing_gone_by_contact_is_named_by_its_kind_and_one_never_there_by_its_id() {
+    use replica::world_model::show;
+    let remove = |w: &mut World, thing: Id, at: Micros| {
+        let gone = Body::Changes(vec![ChangeRec {
+            change: Change::Remove { node: thing },
+            rest: Rest::new(),
+        }]);
+        w.log
+            .write(&mut w.tree, at, vec![(thing, Audience::Everyone, gone)])
+            .expect("removed");
+        assert!(w.tree.handle(thing).is_none(), "the tree holds it no more");
+    };
+    // Every timer run to the end: each contact's refusal, whole.
+    let contacts = |w: &mut World| {
+        let mut refused = Vec::new();
+        while let Some(t) = w.due.fire(Micros::MAX) {
+            let Some(f) = w.moves.fire(&mut w.c, &mut w.due, &mut w.mint, &w.geo, &t) else {
+                continue;
+            };
+            if let Some(Err(r)) = w.holding.fired(&mut cx!(w), &f) {
+                refused.push((r.name, r.detail));
+            }
+            w.sync();
+        }
+        refused
+    };
+    let words = |kind: &str, thing: Id| {
+        format!(
+            "the {kind} {} is not in the world (gone while the act ran); next: find one like it, then ask again",
+            show(thing)
+        )
+    };
+    let (walker, table, mug, pole) = (id(2), id(5), id(6), id(7));
+
+    // A take: the mug goes before the hand reaches it.
+    let mut w = world();
+    w.holding
+        .take(&mut cx!(w), walker, &read_move(TAKE), mug, 0)
+        .expect("take");
+    remove(&mut w, mug, 100_000);
+    assert_eq!(contacts(&mut w), vec![("thing-missing", words("mug", mug))]);
+    assert!(w.moves.is_empty(), "the take is cancelled");
+
+    // A put: the pole in the hand goes before it reaches the table.
+    let mut w = world();
+    w.holding
+        .take(&mut cx!(w), walker, &read_move(TAKE), pole, 0)
+        .expect("take");
+    assert_eq!(contacts(&mut w), vec![]);
+    let onto = Frame {
+        node: table,
+        slot: Some(1),
+    };
+    w.holding
+        .put(&mut cx!(w), walker, &read_move(PUT), pole, onto, 1_000_000)
+        .expect("put");
+    remove(&mut w, pole, 1_100_000);
+    assert_eq!(
+        contacts(&mut w),
+        vec![("thing-missing", words("pole", pole))]
+    );
+
+    // An id the world never held: nothing to name it by, at a take's start and at a put's.
+    let mut w = world();
+    let never = id(99);
+    let unknown = format!(
+        "{} is not in the world (gone since it was seen, or never was); next: find one like it, then ask again",
+        show(never)
+    );
+    let r = w
+        .holding
+        .take(&mut cx!(w), walker, &read_move(TAKE), never, 0)
+        .expect_err("refused");
+    assert_eq!((r.name, r.detail), ("thing-missing", unknown.clone()));
+    let r = w
+        .holding
+        .put(&mut cx!(w), walker, &read_move(PUT), never, onto, 0)
+        .expect_err("refused");
+    assert_eq!((r.name, r.detail), ("thing-missing", unknown));
+    assert!(w.moves.is_empty() && w.holding.is_empty() && w.log.parts.is_empty());
+}
+
+/// #8632: a kind as a person reads it: no namespace, no revision, its underscores as spaces.
+#[test]
+fn i8632_a_kind_reads_without_namespace_and_revision() {
+    assert_eq!(super::kind_words("ns:garden_bench@1220ab"), "garden bench");
+    assert_eq!(super::kind_words("ns:bench"), "bench");
+    assert_eq!(super::kind_words("stool"), "stool");
+    let named = super::gone(id(6), Some("test:mug@12"));
+    assert!(named.detail.starts_with("the mug "), "{}", named.detail);
+    let unnamed = super::gone(id(6), Some("test:"));
+    assert!(
+        unnamed
+            .detail
+            .starts_with(&replica::world_model::show(id(6))),
+        "a kind with no name of its own names nothing: {}",
+        unnamed.detail
+    );
 }

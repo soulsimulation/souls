@@ -1825,6 +1825,7 @@ fn e5_transfer(at: usize, form: &str, args: &[(&str, u64)]) -> Result<Vec<E5Set>
         timed: &Default::default(),
         within_reach: &|_| None,
         body_place: &|_, _| false,
+        kinds: &BTreeMap::new(),
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .map_err(|r| r.name)?;
@@ -1902,6 +1903,7 @@ fn e5_a_transfer_between_kinds_that_number_the_field_differently_moves_the_amoun
         timed: &Default::default(),
         within_reach: &|_| None,
         body_place: &|_, _| false,
+        kinds: &BTreeMap::new(),
     }
     .entries(&mut Minter::new(Scope([0xe5; 16])), &effects[0])
     .expect("the transfer is not refused");
@@ -2070,6 +2072,7 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             timed: &Default::default(),
             within_reach: &|_| None,
             body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
         }
         .entries(
             &mut Minter::new(Scope([0x48; 16])),
@@ -2176,6 +2179,7 @@ fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
             timed: &timed,
             within_reach: &|_| None,
             body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
         }
         .entries(
             &mut Minter::new(Scope([0x63; 16])),
@@ -2307,6 +2311,7 @@ fn a_transfer_lands_in_a_timed_field_in_a_finer_unit() {
             timed: &timed,
             within_reach: &|_| None,
             body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
         }
         .entries(
             &mut Minter::new(Scope([0x63; 16])),
@@ -2736,4 +2741,175 @@ fn i8219_remove_held_takes_its_own_and_holding_none_changes_nothing() {
             .name,
         "step-malformed"
     );
+}
+
+/// The world's own removal of `node`, as one entry.
+fn world_remove(node: Id) -> Effect {
+    let mut e = world_set(node, 0);
+    e.body = Body::Changes(vec![replica::effects::ChangeRec {
+        change: Change::Remove { node },
+        rest: replica::effects::Rest::new(),
+    }]);
+    e
+}
+
+/// The words of `thing-missing` for a thing of the bench's kind (`f4:vessel`), named by that kind.
+fn gone_vessel(short: &str) -> String {
+    format!(
+        "the vessel {short} is not in the world (gone while the act ran); next: find one like it, then ask again"
+    )
+}
+
+/// #8632: a thing an act names (the vessel poured into) removed while the act runs, in a part of its own, so the tree
+/// no longer holds it when the effect is worked out: refused `thing-missing` in words that name it by its kind, kept
+/// by the run from its start, never by its short id alone, with the way on. Nothing is poured.
+#[test]
+fn i8632_a_thing_gone_while_an_act_runs_is_named_by_the_kind_the_run_kept() {
+    let mut b = Bench::new(1, 2, &[500, 0]);
+    let entry = b.entry.clone();
+    start(&mut b, &entry, id(2), id(100), "pour_some", id(101), &[], 1).expect("starts");
+    b.commit(vec![world_remove(id(101))]);
+    assert!(
+        b.tree.handle(id(101)).is_none(),
+        "the tree holds it no more"
+    );
+    let now = b.now;
+    {
+        let (mut w, forms) = b.world();
+        forms.gone(&mut w, id(101), now);
+    }
+    assert!(!b.p.forms.is_empty(), "the run is on the other vessel");
+    while !b.p.forms.is_empty() {
+        b.tick();
+        b.flush();
+    }
+    let ended = b.p.forms.ended.pop().expect("ended");
+    let short = replica::world_model::show(id(101));
+    assert_eq!(ended.how.as_str(), "thing-missing");
+    assert_eq!(ended.why, Some(gone_vessel(&short)));
+    assert_eq!(b.things()[&id(100)], 500, "nothing was poured");
+}
+
+/// #8632: each `thing-missing` of an effect, worked out directly. A thing removed by this tick's entries is still on
+/// the tree as of the tick's start, so its kind is read there with nothing kept: a transfer's end, the act's own thing
+/// (a set), and the parent planned for a thing made where the body stands. A thing the tree does not hold is named by
+/// the kind kept for it; with none kept (an id that never was) the short id stays and the words say so.
+#[test]
+fn i8632_each_effect_names_a_thing_gone_by_its_kind_or_says_it_never_was() {
+    let b = Bench::new(1, 2, &[500, 0]);
+    let limits = super::amounts::limits(&b.kinds);
+    let bound = |form: &str, other: Id| {
+        let args = BTreeMap::from([("other".to_owned(), other)]);
+        bind_effects_with(&b.entry, form, &args).expect("bound")[0].clone()
+    };
+    let kind = replica::encode::Name::new(&b.full).expect("a name");
+    let made = |parent: Id| replica::host::Made {
+        node: id(900),
+        kind: kind.clone(),
+        parent,
+        pose: replica::pose::Pose {
+            frame: Frame {
+                node: parent,
+                slot: None,
+            },
+            position: Vec3::new(0, 0, 0),
+            orientation: Quat::IDENTITY,
+            support: replica::pose::Support::Surface {
+                surface: parent,
+                height: 0,
+            },
+        },
+        fields: BTreeMap::new(),
+    };
+    enum Ask {
+        Effect(skills::form_runner::Effect),
+        MadeIn(Id),
+    }
+    let refused = |out: &[Effect], kept: &BTreeMap<Id, replica::encode::Name>, ask: Ask| {
+        let reserved: Vec<Id> = Vec::new();
+        let cx = super::amounts::Cx {
+            view: View { tree: &b.tree, out },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&b.header),
+            body: id(2),
+            soul: id(2),
+            hands: &[],
+            controller: &crate::controller::Controller::new(),
+            node: id(100),
+            reserved: &reserved,
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
+            body_place: &|_, _| false,
+            kinds: kept,
+        };
+        let r = match ask {
+            Ask::Effect(e) => cx.entries(&mut Minter::new(Scope([0xe5; 16])), &e),
+            Ask::MadeIn(parent) => cx.made_here(&kind, &[], made(parent)),
+        }
+        .expect_err("refused");
+        assert_eq!(r.name, "thing-missing");
+        r.detail
+    };
+    let none = BTreeMap::new();
+    let show = replica::world_model::show;
+    let (this, other, never) = (id(100), id(101), id(999));
+
+    // Removed by this tick's entries: the tree as of the tick's start still names each.
+    let gone_other = [world_remove(other)];
+    let gone_this = [world_remove(this)];
+    assert_eq!(
+        refused(&gone_other, &none, Ask::Effect(bound("pour_some", other))),
+        gone_vessel(&show(other)),
+        "a transfer's end"
+    );
+    assert_eq!(
+        refused(&gone_this, &none, Ask::Effect(bound("wipe", other))),
+        gone_vessel(&show(this)),
+        "the act's own thing, which the effect does not name"
+    );
+    assert_eq!(
+        refused(&gone_this, &none, Ask::Effect(bound("make_set", other))),
+        gone_vessel(&show(this)),
+        "the thing a make is made at"
+    );
+    assert_eq!(
+        refused(&gone_other, &none, Ask::MadeIn(other)),
+        gone_vessel(&show(other)),
+        "the parent planned for a thing made here"
+    );
+
+    // Not on the tree: by the kind the run kept from its start, as [`kinds_named`] reads it.
+    let kept = super::amounts::kinds_named(
+        &b.tree,
+        this,
+        &[bound("pour_some", other), bound("remove", never)],
+    );
+    assert_eq!(
+        kept.keys().copied().collect::<Vec<_>>(),
+        vec![this, other],
+        "the run's thing and each thing an effect names that is there"
+    );
+    let elsewhere = BTreeMap::from([(never, kind.clone())]);
+    assert_eq!(
+        refused(&[], &elsewhere, Ask::Effect(bound("pour_some", never))),
+        gone_vessel(&show(never))
+    );
+    assert_eq!(
+        refused(&[], &elsewhere, Ask::MadeIn(never)),
+        gone_vessel(&show(never))
+    );
+
+    // Never there and nothing kept: the short id, and the words say so.
+    let unknown = format!(
+        "{} is not in the world (gone since it was seen, or never was); next: find one like it, then ask again",
+        show(never)
+    );
+    assert_eq!(
+        refused(&[], &none, Ask::Effect(bound("pour_some", never))),
+        unknown
+    );
+    assert_eq!(refused(&[], &none, Ask::MadeIn(never)), unknown);
 }

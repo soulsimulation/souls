@@ -283,9 +283,11 @@ pub struct Cx<'a, G: Reach> {
     pub geo: &'a G,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Pending {
     thing: Id,
+    /// The thing's kind when the take or put started, for its words should the thing be gone by contact (#8632).
+    kind: Name,
     to: Frame,
     /// A take (into a hand), not a put: at contact it is refused when a body has sat in the thing since.
     take: bool,
@@ -297,14 +299,46 @@ pub struct Holding {
     pending: BTreeMap<Instance, Pending>,
 }
 
-fn node_of(tree: &Tree, id: Id) -> R<(Name, Audience, Option<Id>, Option<u64>)> {
+/// A kind as a person reads it (#8632): its name without its namespace and its revision, its underscores as spaces
+/// (`ns:garden_bench@1220ab` reads `garden bench`). Empty for a kind with no name of its own.
+pub fn kind_words(kind: &str) -> String {
+    let plain = replica::world_model::plain(kind);
+    plain.rsplit(':').next().unwrap_or(plain).replace('_', " ")
+}
+
+/// `thing-missing` (#8531, #8632): `thing` is not in the world, in words, with the way on. A thing gone has no row in
+/// an agent's copy of the world, so its short id alone names nothing: it is named by its kind, the one name the world
+/// still has for it, read off its node while the tree as of the tick's start holds it (a thing removed this tick) or
+/// kept by the act from its start (`kind`). With neither (an id that never was), the short id stays, and the words
+/// say so.
+pub fn gone(thing: Id, kind: Option<&str>) -> Refusal {
+    let named = kind.map(kind_words).filter(|k| !k.is_empty());
+    let detail = match named {
+        Some(k) => format!(
+            "the {k} {} is not in the world (gone while the act ran); next: find one like it, then ask again",
+            show(thing)
+        ),
+        None => format!(
+            "{} is not in the world (gone since it was seen, or never was); next: find one like it, then ask again",
+            show(thing)
+        ),
+    };
+    Refusal {
+        name: "thing-missing",
+        detail,
+    }
+}
+
+/// `thing`'s node, or `thing-missing` in [`gone`]'s words, by the kind `kept` from when it was there.
+fn node_of(
+    tree: &Tree,
+    thing: Id,
+    kept: Option<&Name>,
+) -> R<(Name, Audience, Option<Id>, Option<u64>)> {
     let n = tree
-        .handle(id)
+        .handle(thing)
         .and_then(|h| tree.node(h))
-        .ok_or_else(|| Refusal {
-            name: "thing-missing",
-            detail: show(id),
-        })?;
+        .ok_or_else(|| gone(thing, kept.map(Name::as_str)))?;
     Ok((n.kind().clone(), n.audience(), n.parent(), n.slot()))
 }
 
@@ -357,7 +391,7 @@ impl Holding {
         if all.is_empty() {
             return refuse("take-needs-hands", format!("{} has no hands", show(body)));
         }
-        let (kind, ..) = node_of(cx.tree, thing)?;
+        let (kind, ..) = node_of(cx.tree, thing, None)?;
         let Some(need) = occupies(&cx.log.rules, kind.as_str()) else {
             return refuse(
                 "thing-not-carried",
@@ -395,6 +429,7 @@ impl Holding {
             n,
             Pending {
                 thing,
+                kind,
                 to,
                 take: true,
             },
@@ -413,7 +448,7 @@ impl Holding {
         to: Frame,
         now: Micros,
     ) -> R<Instance> {
-        let (_, _, parent, slot) = node_of(cx.tree, thing)?;
+        let (kind, _, parent, slot) = node_of(cx.tree, thing, None)?;
         let hand = hands(&family(cx.c, body)?)
             .into_iter()
             .find(|h| parent == Some(body) && slot == Some(h.slot));
@@ -438,6 +473,7 @@ impl Holding {
             n,
             Pending {
                 thing,
+                kind,
                 to,
                 take: false,
             },
@@ -472,7 +508,7 @@ impl Holding {
     }
 
     fn contact<G: Reach>(&mut self, cx: &mut Cx<'_, G>, p: Pending, at: Micros) -> R<()> {
-        let (_, audience, ..) = node_of(cx.tree, p.thing)?;
+        let (_, audience, ..) = node_of(cx.tree, p.thing, Some(&p.kind))?;
         if p.take {
             seated_in(cx, p.thing)?;
             not_held_by_another(cx.c, frame_of(cx.tree, p.thing), p.to.node, p.thing)?;
@@ -518,7 +554,7 @@ impl Holding {
                 );
             };
             used.insert(i);
-            let (_, audience, ..) = node_of(cx.tree, thing)?;
+            let (_, audience, ..) = node_of(cx.tree, thing, None)?;
             let id = cx.mint.mint().map_err(|e| Refusal {
                 name: "id-counter-exhausted",
                 detail: e.to_string(),

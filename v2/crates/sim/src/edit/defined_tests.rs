@@ -704,6 +704,7 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
             timed: &Default::default(),
             within_reach: &|_| None,
             body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
         };
         cx.entries(
             minter,
@@ -950,6 +951,7 @@ fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
         timed: &table,
         within_reach: &|_| None,
         body_place: &|_, _| false,
+        kinds: &BTreeMap::new(),
     }
     .entries(
         &mut Minter::new(Scope([0x63; 16])),
@@ -1063,6 +1065,7 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
             timed: &Default::default(),
             within_reach: &|_| None,
             body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
         };
         cx.entries(
             minter,
@@ -1198,6 +1201,7 @@ fn a_slot_with_no_places_holds_its_rows_most() {
             timed: &Default::default(),
             within_reach: &|_| None,
             body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
         };
         cx.entries(
             minter,
@@ -1306,6 +1310,7 @@ fn a_body_place_of_several_takes_no_thing_before_commit() {
             timed: &Default::default(),
             within_reach: &|_| None,
             body_place,
+            kinds: &BTreeMap::new(),
         }
         .entries(
             minter,
@@ -1363,6 +1368,7 @@ fn a_thing_made_into_a_slot_of_places_stands_at_a_free_place() {
             timed: &Default::default(),
             within_reach: &|_| None,
             body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
         }
         .entries(
             minter,

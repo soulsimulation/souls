@@ -63,7 +63,7 @@ use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
 use skills::form_runner::{Amount, Effect as Bound, Init, Of, Place};
 
-use crate::slots::{Entry, in_slot, transfer, transfer_at};
+use crate::slots::{Entry, gone, in_slot, transfer, transfer_at};
 
 type R<T> = Result<T, Refusal>;
 
@@ -493,6 +493,44 @@ pub(crate) struct Cx<'a> {
     /// Whether the world holds slot `slot` of a thing as a seat (#7898: a body's place, [`crate::slots::Slots`]): no
     /// thing is put or made into one.
     pub body_place: &'a dyn Fn(Id, u64) -> bool,
+    /// The kinds of the things the run names, as they were when it started ([`kinds_named`], #8632): how one of them
+    /// gone since, which the tree no longer holds, is still named in its refusal.
+    pub kinds: &'a BTreeMap<Id, Name>,
+}
+
+/// The things effect `e` of a run on `this` names: each must be in the world when the effect is worked out.
+fn things(e: &Bound, this: Id) -> Vec<Id> {
+    let of = |o: &Of| match o {
+        Of::This => this,
+        Of::Node(id) => *id,
+    };
+    match e {
+        Bound::Set { .. }
+        | Bound::Add { .. }
+        | Bound::Link { .. }
+        | Bound::Unlink { .. }
+        | Bound::Timer { .. }
+        | Bound::Timed { .. }
+        | Bound::End { .. }
+        | Bound::RemoveHeld { .. }
+        | Bound::Here => Vec::new(),
+        Bound::Transfer { from, into, .. } => vec![of(from), of(into)],
+        Bound::Make { .. } => vec![this],
+        Bound::Remove { what } | Bound::Take { what } => vec![of(what)],
+        Bound::Put { what, on, .. } => vec![of(what), on.unwrap_or(this)],
+    }
+}
+
+/// The kind of the thing a run is on and of each thing its effects name, read off the tree as the run starts (#8632):
+/// what the world still knows of one of them once it is gone, for [`gone`]'s words.
+pub(crate) fn kinds_named(tree: &Tree, node: Id, effects: &[Bound]) -> BTreeMap<Id, Name> {
+    std::iter::once(node)
+        .chain(effects.iter().flat_map(|e| things(e, node)))
+        .filter_map(|t| {
+            let n = tree.node(tree.handle(t)?)?;
+            Some((t, n.kind().clone()))
+        })
+        .collect()
 }
 
 fn set(node: Id, field: u64, to: i64, by: Option<i64>) -> Entry {
@@ -524,6 +562,16 @@ impl Cx<'_> {
             Of::This => self.node,
             Of::Node(id) => id,
         }
+    }
+
+    /// `thing-missing` for `thing` ([`gone`], #8632), named by its kind: the one its node has, while the tree as of the
+    /// tick's start holds it or this tick's entries made it, else the one the run kept from its start.
+    fn gone<T>(&self, thing: Id) -> R<T> {
+        let kind = self
+            .view
+            .kind(thing)
+            .or_else(|| self.kinds.get(&thing).cloned());
+        Err(gone(thing, kind.as_ref().map(Name::as_str)))
     }
 
     /// The amount fields of `node`: those of the entry its map row borrows ([`F_ENTRY`]; W14, #4090), as its needs and
@@ -787,7 +835,7 @@ impl Cx<'_> {
         }
         let root = self.view.tree.handle(place.parent) == Some(self.view.tree.root());
         if self.view.at(place.parent).is_none() && !root {
-            return refuse("thing-missing", show(place.parent));
+            return self.gone(place.parent);
         }
         let inits = inits
             .iter()
@@ -815,27 +863,13 @@ impl Cx<'_> {
     /// The entries effect `e` writes, in order, as one part: refused by name when it cannot be done. A thing it names
     /// that is gone (removed, or under a thing removed, this tick or before) is refused `thing-missing`.
     pub fn entries(&self, m: &mut Minter, e: &Bound) -> R<Vec<Entry>> {
-        let named = match e {
-            Bound::Set { .. }
-            | Bound::Add { .. }
-            | Bound::Link { .. }
-            | Bound::Unlink { .. }
-            | Bound::Timer { .. }
-            | Bound::Timed { .. }
-            | Bound::End { .. }
-            | Bound::RemoveHeld { .. }
-            | Bound::Here => Vec::new(),
-            Bound::Transfer { from, into, .. } => vec![self.of(*from), self.of(*into)],
-            Bound::Make { .. } => vec![self.node],
-            Bound::Remove { what } | Bound::Take { what } => vec![self.of(*what)],
-            Bound::Put { what, on, .. } => vec![self.of(*what), on.unwrap_or(self.node)],
-        };
+        let named = things(e, self.node);
         let missing = |t: &Id| self.view.at(*t).is_none() || self.view.removed(*t);
         if let Some(t) = named.iter().find(|t| missing(t)) {
-            return refuse("thing-missing", show(*t));
+            return self.gone(*t);
         }
         if self.view.removed(self.node) {
-            return refuse("thing-missing", show(self.node));
+            return self.gone(self.node);
         }
         match e {
             Bound::Set { field, to } => Ok(vec![(
