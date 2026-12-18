@@ -195,7 +195,7 @@ test('#8531: an amount refused, and a thing gone, are stated rules only by the n
   const refused = (code, detail, t) => judge({ phase: 'refused', code, detail, ...(t ? { try: t } : {}) });
   assert.equal(refused('no_room', "Creel (c-1)'s fish has room for 0; the act puts in 1: This creel already holds one fish; release it before catching again.; next: release").result, 'refused');
   assert.equal(refused('not_enough', "Drill press (d-1)'s cutter uses is 0; the act takes 1, and no act the world's kinds offer refills it; next: find another like Drill press (d-1) that has cutter uses left").result, 'refused');
-  assert.equal(refused('not_enough', 'its heat is 0; the act takes 1: Toast the side facing the fire before turning the skewer.; next: toast, an act of eden:marshmallow_fire').result, 'refused');
+  assert.equal(refused('not_enough', 'its heat is 0; the act takes 1: Toast the side facing the fire before turning the skewer.; next: toast, an act of eden:marshmallow_fire (find one)').result, 'refused');
   assert.equal(refused('thing-missing', 'cd:11402 is not in the world (gone since it was seen, or never was); next: find one like it, then ask again').result, 'refused');
   // words with no next step are no way, whatever the client's `try`: it named another cell of the same spent press
   assert.equal(refused('not_enough', "Drill press (d-1)'s cutter uses is 0; the act takes 1", { act: 'bore_cell_5:p-1' }).why, 'no-way-named');
