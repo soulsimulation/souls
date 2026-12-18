@@ -86,6 +86,6 @@ test('automatic multi-performance crossfades advance playlist state, prefetch th
   assert.ok(musicState().playlist.includes(musicState().playing!));
   assert.equal(musicState().source,'file');
   syncMusic({...on,on:false,station:'all'});
-  assert.equal(musicState().playlist.length,44,'All restores every original piece');
+  assert.equal(musicState().playlist.length,45,'All restores every original piece');
 
 });

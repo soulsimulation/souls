@@ -31,7 +31,7 @@ export const PLAYLIST = [
   'cloud-street', 'lamplighter', 'frost-fair', 'heat-lightning', 'under-glass', 'flying-junction', 'coin-laundry',
   'clock-tower', 'milonga-terrace', 'ridge-road', 'riverboat',
   'pixel-town', 'downtown-rush', 'neon-shibuya', 'departure-lounge', 'line-clear', 'mirror-ball',
-  'night-drive', 'plaza-mall', 'grand-prix', 'magic-orbit', 'montage', 'night-patrol',
+  'night-drive', 'plaza-mall', 'grand-prix', 'magic-orbit', 'montage', 'night-patrol', 'disco',
 ];
 export const ENGINE = ['theory', 'compose', 'instruments', 'more-instruments', 'conductor', 'phrasing', 'spc', 'dialogue', 'groove'];
 const ROOT = '(typeof window !== "undefined" ? window : globalThis)';

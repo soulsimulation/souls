@@ -60,11 +60,12 @@
     "grand-prix",
     "magic-orbit",
     "montage",
-    "night-patrol"
+    "night-patrol",
+    "disco"
   ],
   "outputs": {
-    "engine.mjs": "a5f782712493b973b296aaff68cdfa8c3ad008536bb034e6d7bb94a699d1183c",
-    "order.mjs": "19bf2deeeabffa6e032807dfcca98cf179f2e7de98d26833d2a9e305bd3a6354",
+    "engine.mjs": "6d5694171cd3ac1747bb872df29dedeb991b5598d7aff2a19501b4d8de33ebf0",
+    "order.mjs": "3ceb7211f78134b5950ee80fcadba4d9c91b7b05d6f91fef3f3a4fd82b0e728e",
     "pieces/skylight-rain.mjs": "cd1c5e8811594d6e4837eea076cd14dfac2380061f6565abf602faa464b734cc",
     "pieces/harbour-mouth.mjs": "6b1467bf864e11ad154a4fb4f0aa3acfbb5448755f85b1f7fddf0007e0e02200",
     "pieces/branch-line.mjs": "4abfb6fad7f3e2e3b3b7e49994351e4e850ab5d0455e9860ec8abb71755f3c13",
@@ -108,6 +109,7 @@
     "pieces/grand-prix.mjs": "be156467fb0c250862e058a19772cfa4cc892404fc6c18a0e9b31929f1a452ef",
     "pieces/magic-orbit.mjs": "d5e979125e2abd24ea339bfca2e0a0bfbd89e7899480ba80bf0e03a2b198feec",
     "pieces/montage.mjs": "f5d653dc559f64faa8a3478da449c79cec55caef8fe0cf1f01953f7cfef808fe",
-    "pieces/night-patrol.mjs": "adcb46c27492dd122f3ca9179fd78eaf73ab930bf025b018b283cf4f8ff86276"
+    "pieces/night-patrol.mjs": "adcb46c27492dd122f3ca9179fd78eaf73ab930bf025b018b283cf4f8ff86276",
+    "pieces/disco.mjs": "eb6fdfd6b338d11666c49e13ad39db9943ce1acbb14c4cd836cc3c4054bf4647"
   }
 }
