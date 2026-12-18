@@ -35,7 +35,8 @@ pub enum Verdict {
     Some(u32, u32),
     /// Let out of none: every hand in is refused `place-no-stand-point`.
     None,
-    /// The class has no surface of the slot's floor: the world judges no rise there, and lets it in.
+    /// The class has no surface of the slot's floor: the world judges no rise there, and lets it in. Reported on its
+    /// own, never as a pass ([`Verdict::takes`]).
     NoFloor,
 }
 
@@ -48,9 +49,10 @@ impl Verdict {
             Verdict::NoFloor => "no floor".into(),
         }
     }
-    /// Whether a body of this class can take the slot at all.
+    /// Whether a body of this class can take the slot at all. A class with no floor there is not one: the hand-in
+    /// judges no rise for it, so the sweep cannot say it is let out, and never counts it a pass.
     pub fn takes(self) -> bool {
-        !matches!(self, Verdict::None)
+        matches!(self, Verdict::Takes | Verdict::Some(..))
     }
 }
 
@@ -99,13 +101,12 @@ impl Report {
             .iter()
             .filter(|r| r.classes.iter().all(|v| !v.takes()))
     }
-    /// The slots some classes take and others do not, or some take in only some of their places.
+    /// The slots some classes take and others do not (refused, or with no floor), or some take in only some of their
+    /// places.
     pub fn some_take(&self) -> impl Iterator<Item = &Row> {
         self.rows.iter().filter(|r| {
             r.classes.iter().any(|v| v.takes())
-                && r.classes
-                    .iter()
-                    .any(|v| matches!(v, Verdict::None | Verdict::Some(..)))
+                && r.classes.iter().any(|v| !matches!(v, Verdict::Takes))
         })
     }
 

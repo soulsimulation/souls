@@ -84,3 +84,9 @@ fn every_class_takes_the_open_place_and_none_the_hemmed_one() {
         assert_eq!(c.get("none"), Some(&Json::Int(1)), "{}", size.name());
     }
 }
+
+#[test]
+fn a_class_with_no_floor_is_never_a_pass() {
+    assert!(Verdict::Takes.takes() && Verdict::Some(1, 2).takes());
+    assert!(!Verdict::None.takes() && !Verdict::NoFloor.takes());
+}
