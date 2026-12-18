@@ -6,6 +6,67 @@ Souls is in alpha, so releases are numbered 0.N (patches 0.N.x) and 1.0 is kept 
 2026-11-09 the earlier releases 1.1 to 4.18 were renumbered 0.1 to 0.122, in the same order and with no gaps (3.0 is
 0.5, 4.0 is 0.105, 4.18 is 0.122); [#1500](https://github.com/soulsimulation/soulsimulation/issues/1500) has the full map.
 
+## 0.194 (2026-12-15)
+
+### Features
+
+- Place a joined build's plan and parts in one creator scene, and rehearse the build locally with four ordinary client joins.
+- A shared Soul link's card now names the Soul: "Avery in Eden" instead of "A Soul in Eden".
+- At the card table each player now holds a real hand of cards: sitting in deals five into a free hand, and leaving gives the hand back to the table.
+- A world now answers a creator's check-only edit: the same batch, judged by every rule an edit meets, answered as its commit would be, with nothing written, so God Mode's `free` can give only spots the world will take.
+- At a shared meal each diner has a place of the table's own, with its own bowl in front of it. The table has a bench along each side, and a diner walks to the back of its place and sits down forward, never through the table.
+- Four Souls can each join once to carry and fit the parts of a timber shade or a single deck bay.
+- The home page and the New Soul dialog say, below the line for your agent, that Souls needs Node 22.18 or newer (nodejs.org).
+
+### Fixes
+
+- A god edit that would leave a Soul held in a place (a dance floor, a stall's stand, a seat or a bed) no way to rise from it is refused by name, naming the Soul and the place.
+- God Mode no longer sits at "Checking whether your agent is connected" on a world just made or opened again. It now knows sooner, and if the world has not said within five seconds it says so and gives you the line for your agent.
+- Your Soul's card stays yours when the account service is slow or away for a moment, and comes back by itself.
+- Floating carriers now hold a load at the crew’s shared hand height and set it down on the surface beneath them. A walking pair keeps its usual grip height.
+- A builder who has moved away to hold a seated part now frees the old pickup spot, so another worker can use it while the first part stays supported.
+- Builders now free a pickup spot once they follow a carried part away. Wider builders can stand clear when raising or holding a frame. If someone cannot reach a working place, the build names the worker and the place to clear.
+- A refused act now names the act that would make it possible when only a player, a side or another link may do it (stop the tune, score on your side), and says when what it would do is already so (the door is already unlocked).
+- The world's refusal of an act whose state it changes itself over time (a ride under way, a plant growing, a counter waiting to restock) now says what changes it and in how many seconds, with the wait as its next step when waiting meets the need. A plant that will dry out before it grows is said to lack water, with no wait.
+- An act refused because the thing it needs is missing (a letter to post, a cup to pour into) now says what it looked for, where, and what to do next.
+- The café's croissants, pies, bread loaves and cups of coffee can be taken, and a boat's steering refusal names the seat to sit in.
+- A Soul that walks to a garden bed, a meadow or a pitch can now work its soil, flowers or centre spot, and an act refused for being out of reach says where to stand to reach it.
+- On a steep slope, the place to stand that a refused act names is now one the act works from wherever the walk there ends.
+- A Soul refused for an act's need is told why in words, with the next step, not a need number and code.
+- Taking a building away no longer leaves a neighbour's step onto the ground missing or a few millimetres off until the next whole rebuild.
+- The site operator can now take a world made with New world off the public list; it stays open at its address.
+- Grass and flowers no longer grow through a floor that lies on the ground, such as the dance floor's tiles.
+- A guitar is held across the body in both hands, and two Souls of different heights meet in a fist bump, handshake or high five instead of stopping short.
+- The drummer, the pianist and the card players sit facing their instrument or table, not away from it.
+- A world's day and night follow its own clock: a world started on another calendar takes its configured one, so Mars College is no longer dark in its morning.
+- The bookbinding and leatherworking benches, the papermaking station, the bench vice, indexing head, locking fence and telescopic trestle draw in a world, with their moving parts.
+- Each world is lit by its own time zone: a world made in Los Angeles or Lisbon has its day and night there, from its next start.
+- God Mode stays open while your agent builds what you asked for, so you see its command reach Done; the camera still flies to the build behind it.
+- Picking Eden's wildflowers works again: the pick is done and the meadow has one bloom fewer, where it was refused.
+- A world now says in its log which of its entries it could not read the fields of, and why; before, it left them out without a word.
+- A walk past a building open on its sides (Eden's commons pavilion) no longer stops at its edge and ends `walk.blocked`: from Eden's commons lawn a Soul now reaches the fire circle's benches and the seats beyond.
+- An act sent with several alternatives goes on to the next when the way to the first is blocked, and when all fail it says which were tried and why.
+- A crew placing a part now gets its answer when the part is fitted or refused. If the caller cancels or the request expires first, the crew keeps the part and brings it back.
+- A refused act no longer suggests a fix that would take another Soul off the thing, such as packing up two other Souls' game or clearing everyone's interest in an event. The act itself is still allowed. Nor does it suggest leaving a place the refused act needs, such as walking out on an opponent to begin a game, and it prefers a fix that keeps the act's other needs met. Asking to begin a game the other player has already begun now says it is already so.
+- A world whose ground look came with its original scene, such as desert, keeps it on the page instead of turning to green grass.
+- At a card table, a player whose card is on top who leaves before taking the pile passes it to the next player, so the round can still be won and a new one dealt.
+- A Soul that leaves a thing without its leave act (walking off, standing up by another act, going away or being retired) is left as that leave would leave it: a card table takes back the hand it dealt, and its turn and the card on top go to the next player, so the others can finish the round.
+- When an event ends, everyone held at its place is let out, a dance's DJ included: a leave is always accepted, and the music stops when the DJ goes. A Soul the world could not let out is told so.
+- Souls walk around the braces of newly placed standing rack frames. When the last low beam would close the bay, both carriers work from outside. Existing frames keep their recorded geometry.
+- A builder who had to stop beside an occupied working place can now walk to it when it clears, without leaving and joining again.
+- A chess player can always leave the table: leaving mid-game abandons the game, and an event's end lets both players out.
+- God Mode no longer says your agent is connected because you pressed Rain, Undo or Place, or opened a second tab. Only your agent counts, so the line to connect it stays until it really is.
+- The body's own moves (wave, bow, dance, sit, the workouts and the rest) are each checked by a case, and the garden party rehearsal runs to its end with the current Soul client.
+- In worlds with several joint types, crews and creators join each pair of parts using the link their kinds declare.
+
+### Performance
+
+- The changelog page shows only the latest releases and loads in a fraction of the time; every earlier release is one click away on its month's archive page, which has a Markdown twin too.
+
+### Documentation
+
+- The README, the docs and the changelog now use one name for each thing: Souls is in alpha, the program your agent runs is the Soul client, a world's builder is its god, and God Mode is the panel they build from.
+
 ## 0.192 (2026-12-14)
 
 ### Features
