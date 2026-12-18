@@ -405,6 +405,8 @@ struct FormRun {
     rounding: bool,
     /// The thing its round holds (the move's target: its step's `on`, or the run's thing), never what blocks it.
     round_held: Option<Id>,
+    /// The kinds of its thing and of the things its effects name, as it started ([`amounts::kinds_named`], #8632).
+    kinds: BTreeMap<Id, Name>,
 }
 
 /// #8300: the fields a run's effects set, by number, and the values they set them to.
@@ -2398,12 +2400,14 @@ impl Forms {
         let due = now.saturating_add(span(&steps, &limits).saturating_add(placing));
         let mut runner = Runner::new(steps, node, limits);
         runner.makes(here);
+        let kinds = amounts::kinds_named(w.tree, node, &effects);
         self.runs.insert(
             run,
             FormRun {
                 body,
                 node,
                 intent,
+                kinds,
                 effects,
                 runner,
                 walk: None,
@@ -2813,6 +2817,7 @@ impl Forms {
                 timed: &self.timed,
                 within_reach,
                 body_place,
+                kinds: &fr.kinds,
             };
             // #6929: an activity over is told to each member at its own node, the effect's key on the first.
             if let form_runner::Effect::End { why, roles } = e {
