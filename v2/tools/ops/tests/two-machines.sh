@@ -28,7 +28,10 @@ node -e 's=require("net").createServer().on("error",()=>process.exit(1)).listen(
   || { echo "two-machines: skipped (no second loopback address, $A2, on this system)"; exit 0; }
 # A short folder: a socket's path has at most 107 bytes.
 R=$(mktemp -d /tmp/tmXXXXXX); R=$(cd "$R" && pwd)
-free() { node -e 's=require("net").createServer().listen(0,process.argv[1],()=>{console.log(s.address().port);s.close()})' "$1"; }
+# ports <address> <n>: n ports free on one address, chosen together. A port chosen and let go is free again: the next
+# port-0 bind on that address can be given it (Linux picks at random among about 7,000), and one listener of this run
+# then cannot start (EADDRINUSE). So every port a run listens on is chosen in one call per address, all held at once.
+ports() { node -e 'const n=+process.argv[2],h=process.argv[1],s=[];for(let i=0;i<n;i++)s.push(require("net").createServer().listen(0,h,()=>{if(s.every(x=>x.listening)){console.log(s.map(x=>x.address().port).join(" "));for(const x of s)x.close()}}))' "$1" "$2"; }
 PIDS=()
 finish() {
   status=$?
@@ -45,15 +48,19 @@ until_ready() {
   local what=$1 log=$2 pid=${PIDS[${#PIDS[@]} - 1]}; shift 2
   for _ in $(seq 600); do
     "$@" > /dev/null 2>&1 && return 0
-    kill -0 "$pid" 2> /dev/null || die "$what did not start: $(tail -n 3 "$log")"
+    kill -0 "$pid" 2> /dev/null || die "$what did not start: $(grep -m 1 -oE "code: '[A-Z0-9_]+'" "$log" || true) $(tail -n 3 "$log")"
     sleep 0.1
   done
   die "$what was not ready in 60 s: $(tail -n 3 "$log")"
 }
 
-# machine <n> <address> <world>: a seeded world with one Soul, served, its gateway and its folder of public files
+# Machine 1's ports (its gateway, the front origin, the relay) and machine 2's (its origin, host agent and gateway).
+read -r GP1 O1 AG < <(ports "$A1" 3) && [ -n "$AG" ] || die "no three free ports on machine 1's address"
+read -r O2 HP2 GP2 < <(ports "$A2" 3) && [ -n "$GP2" ] || die "no three free ports on machine 2's address"
+
+# machine <n> <address> <world> <gateway port>: a seeded world with one Soul, served, its gateway and its public files
 machine() {
-  local n=$1 at=$2 world=$3 D=$R/m$1
+  local n=$1 at=$2 world=$3 gp=$4 D=$R/m$1
   mkdir -p "$D/seed/entries" "$D/public/w/$world"
   "$B/testworld" --seed "$n" --things 0 --out "$D/seed" > "$D/seed.log"
   cp "$V2/../content/kinds/body/humanoid.json" "$D/seed/entries/"
@@ -62,7 +69,6 @@ machine() {
   "$B/worldd" serve --dir "$D/world" --socket "$D/w.sock" > "$D/worldd.log" 2>&1 &
   PIDS+=($!)
   until_ready "machine $n's worldd" "$D/worldd.log" test -S "$D/w.sock" -a -f "$D/world/views/world.json" -a -f "$D/world/world.kinds"
-  local gp; gp=$(free "$at")
   "$B/gatewayd" --listen "$at:$gp" --world "$D/w.sock" --tokens "$D/world/tokens" --build "1220$(printf '%064d' 0)" --entries "$D/world/entries" > "$D/gatewayd.log" 2>&1 &
   PIDS+=($!)
   until_ready "machine $n's gatewayd" "$D/gatewayd.log" grep -Fq "listening $at:$gp" "$D/gatewayd.log"
@@ -71,10 +77,9 @@ machine() {
   echo "$gp" > "$D/gateway.port"
   node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).stream.replace(/\/$/, "")' "$D/world/views/world.json" > "$D/stream"
 }
-machine 1 "$A1" one
+machine 1 "$A1" one "$GP1"
 
 # The two root-owned files, before machine 2's world is placed: its gateway listens for the listed machines (#7348).
-O1=$(free "$A1") AG=$(free "$A1") O2=$(free "$A2")
 cat > "$R/machines.json" << JSON
 {"schema": "souls/machines/1", "machines": {
   "m1": {"address": "$A1", "memory_bytes": 68719476736, "accepts": false, "origin_port": $O1},
@@ -95,8 +100,8 @@ placed() {
   node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))' > "$R/host.key"
   mkdir -p "$R/directory"
   read -r request lineage < <(node "$HOST/stand-in.mjs" create "$D" "$world" "$R/directory/create-$world.json")
-  free "$at" > "$D/host.port"
-  gp=$(free "$at")
+  echo "$HP2" > "$D/host.port"
+  gp=$GP2
   SOULS_MACHINE=m2 node "$HOST/stand-in.mjs" serve "$D" "$B" "$at" "$(cat "$D/host.port")" "$gp" "$D/seed/testworld-s$n-t0.facts.json" "$D/seed/entries" "$R/host.key" > "$D/host.log" 2>&1 &
   PIDS+=($!)
   until_ready "machine 2's host agent" "$D/host.log" grep -q "^host: listening $at:" "$D/host.log"
