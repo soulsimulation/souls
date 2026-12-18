@@ -1230,6 +1230,9 @@ pub struct Config {
     pub planner_wait: Option<Duration>,
     /// A replay's planner batches (K18b): the recorder's `Planned` inputs, body time µs and batches taken there.
     pub planned: BTreeMap<u64, u64>,
+    /// A replay's late ticks (#8614): the recorder's `Late` inputs, each tick and the world time µs the acts it took
+    /// had their open time counted from.
+    pub late: BTreeMap<u64, u64>,
     /// The most bytes of waiting ticks one batch takes to the disk ([`BATCH_BYTES`]; a test sets fewer).
     pub batch_bytes: u64,
     /// The world's rules and its activity kinds, for the engine's own acts (C2: activities, offers, carrying);
@@ -1520,6 +1523,7 @@ impl Config {
             synced_to: None,
             planner_wait: None,
             planned: BTreeMap::new(),
+            late: BTreeMap::new(),
             batch_bytes: BATCH_BYTES,
             sky: None,
             sky_stand_in: false,
@@ -2026,8 +2030,13 @@ struct Clock {
     /// Acts on the checkers' queue, not yet back (lockstep waits for none).
     outstanding: usize,
     /// #8614: the start of the newest tick due by the clock as this tick began, on a free-running clock: later than
-    /// this tick's own start when the loop runs behind. `None` in lockstep, whose ticks are the test's.
+    /// this tick's own start when the loop runs behind. In lockstep, what the recording says of this tick
+    /// ([`Config::late`]), else `None`.
     newest_due: Option<Micros>,
+    /// A replay's late ticks ([`Config::late`]), until each is run.
+    late_at: BTreeMap<i64, Micros>,
+    /// Whether this tick's `Late` input is recorded already: one a tick, at the first act counted from past its start.
+    late_said: bool,
     auditor: Auditor,
     /// souls#7956: this pass's faults, counted by name, said once when the pass ends.
     tally: Tally,
@@ -4030,6 +4039,7 @@ impl Clock {
             self.opened(now)
                 .saturating_add(open_for(edit, self.deadline)),
         );
+        // (`opened` may record this tick's `Late` input: after the intent's own, in a live run and its replay alike.)
         self.deadlines.open(body, id, due);
         self.in_flight.insert((key.clone(), sequence), id);
         if matches!(&taken, Taken::Engine(a) if matches!(a.verb, engine::Verb::SetDown | engine::Verb::Put))
@@ -9133,9 +9143,20 @@ impl Clock {
     /// due by the clock, when this one runs late. A clock behind (a slow start, a held clock thread) runs its owed
     /// ticks back to back, each at its own past start: counted from there, the act's deadline was already behind the
     /// machine's clock, the catch-up passed it in milliseconds, and an act that waits on a check off the clock (a
-    /// creator's edit) ended `act.timed-out` before its check could come back. On time, and in lockstep, it is `now`.
-    fn opened(&self, now: Micros) -> Micros {
-        self.newest_due.map_or(now, |due| due.max(now))
+    /// creator's edit) ended `act.timed-out` before its check could come back. On time it is `now`.
+    ///
+    /// The clock's reading is an input from outside, so a tick that counts from past its own start says so to the
+    /// recorder, once ([`Input::Late`]); a replay in lockstep is given it back ([`Config::late`]) and counts from
+    /// the same world time, so the act ends at the same tick.
+    fn opened(&mut self, now: Micros) -> Micros {
+        let from = self.newest_due.map_or(now, |due| due.max(now));
+        if from > now && !self.late_said {
+            self.late_said = true;
+            self.inputs.push(Input::Late {
+                due: u64::try_from(from).unwrap_or(0),
+            });
+        }
+        from
     }
 
     fn tick(&mut self, n: i64, now: Micros) {
@@ -9149,6 +9170,11 @@ impl Clock {
         self.checkpoint();
         at[1] = mark();
         self.tick = n;
+        // #8614: a replay's tick that ran late live counts its acts' open time from where the live run did.
+        self.late_said = false;
+        if let Some(due) = self.late_at.remove(&n) {
+            self.newest_due = Some(due);
+        }
         // A restart finishes prior acceptance, never replays its action or infers physical success (#5911).
         // This follows checkpoint capture and precedes arrivals; replies use the normal tick sync.
         for context in std::mem::take(&mut self.interrupted_setdowns) {
@@ -10877,6 +10903,15 @@ pub fn start<S: Storage + 'static>(
     }
     let tick = cfg.tick;
     let planner_wait = cfg.planner_wait;
+    let late_at: BTreeMap<i64, Micros> = std::mem::take(&mut cfg.late)
+        .into_iter()
+        .map(|(tick, due)| {
+            (
+                i64::try_from(tick).unwrap_or(i64::MAX),
+                i64::try_from(due).unwrap_or(i64::MAX),
+            )
+        })
+        .collect();
     let planned_at: BTreeMap<Micros, u64> = std::mem::take(&mut cfg.planned)
         .into_iter()
         .map(|(at, n)| (i64::try_from(at).unwrap_or(i64::MAX), n))
@@ -11270,6 +11305,8 @@ pub fn start<S: Storage + 'static>(
         inputs: Vec::new(),
         outstanding: 0,
         newest_due: None,
+        late_at,
+        late_said: false,
         auditor: Auditor::new(),
         tally: Tally::default(),
         audit: cfg.audit,
