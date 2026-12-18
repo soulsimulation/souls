@@ -48,44 +48,12 @@ fn window((i, j): Square) -> [i64; 4] {
 fn over(ring: &[P], face: &[P]) -> Vec<Vec<P>> {
     let mut on = vec![face.to_vec()];
     for i in 0..face.len() {
-        on.push(grow(&[face[i], face[(i + 1) % face.len()]], REACH));
+        on.push(grow(&[face[i], face[(i + 1) % face.len()]], 4));
     }
     op(&[ring.to_vec()], &on, OverlayRule::Intersect)
         .into_iter()
         .flatten()
         .collect()
-}
-
-// How far a top's edge is grown, and how far off the overlay is taken to end, mm.
-const REACH: i64 = 4;
-const CLEAR: i32 = REACH as i32 + 16;
-
-/// Whether an outline lies wholly beside a top: no edge of the top comes
-/// within `CLEAR` of the outline's bounds, and the outline is not inside it.
-/// (A grown edge reaches `REACH` at most on either axis.)
-/// Then [`over`] is empty, and this says so without the overlay.
-fn apart(ring: &[P], bb: &[i32; 4], face: &[P]) -> bool {
-    let Some(&at) = ring.first() else {
-        return false;
-    };
-    let near = [bb[0] - CLEAR, bb[1] - CLEAR, bb[2] + CLEAR, bb[3] + CLEAR];
-    // The overlay fills by the non-zero rule: count the turns round the point.
-    let mut turns = 0;
-    for i in 0..face.len() {
-        let (p, q) = (face[i], face[(i + 1) % face.len()]);
-        if meets_box(&near, &bounds(&[p, q])) {
-            return false;
-        }
-        // No edge is near, so the point is strictly inside or outside.
-        if (p.y > at.y) != (q.y > at.y) {
-            let side = i64::from(q.x - p.x) * i64::from(at.y - p.y)
-                - i64::from(q.y - p.y) * i64::from(at.x - p.x);
-            if (side > 0) == (q.y > p.y) {
-                turns += if q.y > p.y { 1 } else { -1 };
-            }
-        }
-    }
-    turns == 0
 }
 
 impl Headroom {
@@ -126,9 +94,10 @@ impl Headroom {
                 Arc::make_mut(out.0.entry(sq).or_default()).push(Arc::clone(&limit));
             }
         };
-        // Many solids share one outline, and most lie beside a top whose bounds
-        // they meet: neither needs its own overlay (#8619). The answers are the
-        // overlay's own, so the limits are the same, in the same order.
+        // Many solids share one outline, and a prepare meets the same outline over
+        // the same top again and again: each such overlay is worked out once
+        // (#8619). It is the same call on the same input, so the limits are the
+        // same, in the same order.
         let mut done: HashMap<(usize, usize), Vec<Vec<P>>> = HashMap::new();
         let mut outlines: HashMap<&[P], usize> = HashMap::new();
         for ((ring, _, _, bb, _, contour), solid) in boxes.iter().zip(&s.solids) {
@@ -148,13 +117,7 @@ impl Headroom {
                 if !meets_box(bb, b) || solid.y1 <= *y {
                     continue;
                 }
-                let overlaps = done.entry((outline, k)).or_insert_with(|| {
-                    if apart(ring, bb, face) {
-                        Vec::new()
-                    } else {
-                        over(ring, face)
-                    }
-                });
+                let overlaps = done.entry((outline, k)).or_insert_with(|| over(ring, face));
                 for overlap in overlaps.iter() {
                     add(overlap.clone(), solid.y0 - y, false);
                 }
@@ -294,62 +257,4 @@ fn crosses(ring: &[P], a: [i64; 2], b: [i64; 2]) -> bool {
         }
     }
     inside
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// #8619: wherever an outline is taken to lie beside a top, the overlay itself gives nothing; and the short
-    /// answer is used (some outlines here are beside, some inside, some across an edge or a notch).
-    #[test]
-    fn an_outline_beside_a_top_has_no_overlay() {
-        let mut seed = 0x8619_u64;
-        let mut next = |n: i32| {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            ((seed >> 33) % n as u64) as i32
-        };
-        let (mut beside, mut across, mut within) = (0, 0, 0);
-        for round in 0..4000 {
-            // A top with a notch in it, sometimes written the other way round; one in eight crosses itself.
-            let (w, h) = (200 + next(3000), 200 + next(3000));
-            let (a, b) = (next(w), next(h));
-            let mut face = vec![
-                P::new(0, 0),
-                P::new(w, 0),
-                P::new(w, h),
-                P::new(a, h),
-                P::new(a, b),
-                P::new(0, b + next(40) - 20),
-            ];
-            if round % 8 == 0 {
-                face.swap(1, 4);
-            }
-            if round % 3 == 0 {
-                face.reverse();
-            }
-            let at = P::new(next(w + 600) - 300, next(h + 600) - 300);
-            let (dx, dy) = (1 + next(250), 1 + next(250));
-            let ring = grow(
-                &[P::new(at.x, at.y), P::new(at.x + dx, at.y + next(dy))],
-                i64::from(1 + next(60)),
-            );
-            let bb = bounds(&ring);
-            let overlay = over(&ring, &face);
-            if apart(&ring, &bb, &face) {
-                assert!(overlay.is_empty(), "{face:?} {ring:?}: {overlay:?}");
-                beside += 1;
-            } else if overlay.is_empty() {
-                across += 1;
-            } else {
-                within += 1;
-            }
-        }
-        assert!(
-            beside > 400 && across > 40 && within > 400,
-            "{beside} {across} {within}"
-        );
-    }
 }
