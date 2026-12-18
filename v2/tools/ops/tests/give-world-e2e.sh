@@ -12,8 +12,11 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 # Short folders: the gateway's control socket sits beside the world's tokens file, and a socket's path has at most 107
 # bytes, so the map's worldsRoot here is /w (production's /var/lib/souls/worlds leaves no room for a prefix).
 R=$(mktemp -d /tmp/gwXXXXXX); R=$(cd "$R" && pwd)
-free() { node -e 's=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
-DP=$(free) GP=$(free)
+# ports <address> <n>: n ports free on one address, chosen together (as two-machines.sh, #8600). A port chosen and let
+# go is free again, so the directory's and the gateway's ports chosen one after the other could be the same one, and
+# the gateway then could not start. Both are chosen in one call, held at once.
+ports() { node -e 'const n=+process.argv[2],h=process.argv[1],s=[];for(let i=0;i<n;i++)s.push(require("net").createServer().listen(0,h,()=>{if(s.every(x=>x.listening)){console.log(s.map(x=>x.address().port).join(" "));for(const x of s)x.close()}}))' "$1" "$2"; }
+read -r DP GP < <(ports 127.0.0.1 2) && [ -n "$GP" ] || { echo "give-world-e2e: no two free ports on 127.0.0.1" >&2; exit 1; }
 X=$(printf '9%.0s' {1..32}) I=$(printf 'a%.0s' {1..32})-$(printf 'a%.0s' {1..32})-0
 ETC=$R/etc/souls W=$R/w/worlds/$I STORE=/var/lib/souls/directory/accounts.sqlite
 mkdir -p "$ETC/placement-data" "$W" "$R/var/lib/souls/directory" "$R/pids"
