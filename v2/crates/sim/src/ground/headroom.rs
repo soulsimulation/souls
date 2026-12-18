@@ -80,6 +80,7 @@ impl Headroom {
                 Arc::make_mut(out.0.entry(sq).or_default()).push(Arc::clone(&limit));
             }
         };
+        let mut outlines: Vec<Option<Vec<Vec<P>>>> = vec![None; faces.len()];
         for ((ring, _, _, bb, _, contour), solid) in boxes.iter().zip(&s.solids) {
             if !*contour {
                 continue;
@@ -97,11 +98,15 @@ impl Headroom {
                 }
                 // At a half-open top edge even a path on the grid boundary must
                 // miss the support. Allow for both projections' mm rounding.
-                let mut on = vec![face.clone()];
-                for i in 0..face.len() {
-                    on.push(grow(&[face[i], face[(i + 1) % face.len()]], 4));
-                }
-                for overlap in op(std::slice::from_ref(ring), &on, OverlayRule::Intersect)
+                // The top and its grown edges, joined once per top (#8619).
+                let on = outlines[k].get_or_insert_with(|| {
+                    let mut on = vec![face.clone()];
+                    for i in 0..face.len() {
+                        on.push(grow(&[face[i], face[(i + 1) % face.len()]], 4));
+                    }
+                    op(&on, &[], OverlayRule::Union).into_iter().flatten().collect()
+                });
+                for overlap in op(std::slice::from_ref(ring), on, OverlayRule::Intersect)
                     .into_iter()
                     .flatten()
                 {
