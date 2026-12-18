@@ -4,10 +4,10 @@ Give the development owner the outcome and priority in chat, or open a GitHub is
 agent or choose a branch. The owner finds related work, records acceptance, selects independent tasks and reviews
 their integration. [Planning and intake](planning.md) describes the underlying records.
 
-V1 launches work only on an explicit request. Opening an issue or marking it ready starts no worker; there is no
-scheduled planner or automatic backlog consumption. CI and required PR checks still run normally. The plan
-([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) is such a request: once you start its coordinator,
-each lane takes the next unchecked task of its tracker without a new prompt.
+Opening an issue, marking it ready or updating [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)
+starts no workers. The [constitution](../design/constitution.md) guides the choices within the agenda
+you authorize. Planning, starting implementation, adopting an outside contribution and approving a
+release are separate decisions.
 
 A launch records **scope, worker ceiling, budget/resource policy, stopping point, and merge/release authority**.
 For example: “One worker on issue X; prepare a reviewed PR and stop,” or “One serial lane on navbar issues;
@@ -23,14 +23,11 @@ you what it decided in the daily update. It persists changes so another session 
 require a separate supervisor service, and docs alone cannot supply an unavailable task-launch capability. Your
 coordinator stays engaged while the authorized agenda is running, using bounded waits and worker events; you can
 plan or ask questions while its lanes continue. Its [private state file](development-coordinator.md#state), the
-plan issue with its lane trackers, and the board let a fresh session resume.
+plan issue with its outcome trackers, and the board let a fresh session resume.
 
-The first session reads the rules, the plan, the current release position and existing activity. Before any
-implementer starts it sends you one preflight message: every decision you must make and everything it can foresee
-needing from you later (sign-ins, accounts, payments, a yes for production), each with context and a
-recommendation, so that you can do it all while you are there. Then it starts the lanes; the plan is the agenda
-and it does not wait to be given one. Only the work that needs an answer of yours waits for it. Existing workers
-and jobs remain undisturbed.
+Before the first implementation assignment the coordinator sends one preflight with decisions,
+anticipated needs and recommendations. A paused handoff stays paused. Once implementation is authorized,
+only work that needs an outstanding answer waits for it.
 
 ## Requests and priorities
 
@@ -50,7 +47,7 @@ sequential integration. A claim is not a filesystem lock: each writer gets its o
 
 The board (the master view) is where you follow progress: Messages, Lanes and Summary. The coordinator keeps all
 of it current after every wave, and the Messages tab is how you and it talk
-([the board](development-coordinator.md#the-board)). The plan issue and the lane trackers say what the tasks are;
+([the board](development-coordinator.md#the-board)). The plan issue and the outcome trackers say what the tasks are;
 GitHub issues, PRs and releases hold the detail. The [private overview design](../design/project-visibility.md)
 (**Now**, **Next**, **Needs you**, **Recently shipped**) is a separate, read-only view that is not deployed.
 
@@ -65,9 +62,8 @@ is running. See the [lifecycle](agent-lifecycle.md), [proof policy](PROOF-POLICY
 
 ## Change the pace
 
-The standing pace (Gene, 6 December 2026) is at least six lanes running, more as far as processor, memory, `ci`
-and testing allow, as fast as is productive and without regard for the weekly usage quota. A number you give
-(“use up to four workers”) replaces it until you lift it. The owner reports actual
+There is no minimum worker count. The coordinator fits useful work and independent review to actual
+capacity and the limits you set. The coordinator reports
 active workers and available executor capacity, starts independent work, and keeps shared release/measurement
 resources serialized. Count separately owned work, including performance investigations, when judging contention.
 Do not silently interrupt another owner to free capacity.
@@ -77,9 +73,7 @@ existing work reach a recoverable checkpoint. “Stop now” interrupts executio
 leaves exact resume instructions; a production activation still needs a safe recovery decision. None of these
 instructions authorizes deleting unfinished work, skipping checks or abandoning an active deployment unsafely.
 
-Run the coordinator on a top frontier model. Implementers are Opus. Fable delegates are the exception: design, a
-consequential decision, judgment or taste, tranche design, and the review of a change where a mistake is
-expensive. Report provider usage independently: source, observation time,
+Choose models within your approved limits. Report provider usage independently with source, observation time,
 quota/reset if available, and unknown fields. Unknown usage is not zero; one provider's meter cannot measure another.
 Do not silently switch to paid APIs. Preserve the agreed gate/spend limits and start no scheduled agents.
 

@@ -14,21 +14,12 @@ tier, tries a reproduction on a fake-mind world, and marks it ready for an agent
 Plans for individual tasks, briefs and status notes live in the issue and its comments, never in the tree.
 Durable product direction belongs in design docs; see [planning and intake](planning.md).
 
-Apply [bounded execution](planning.md#bounded-execution): keep a task within its ceiling (at most 4 hours; larger
-work is split), finish the authorized outcome without routine milestone pauses, and get the coordinator's yes for
-substantial scope expansion. Use a supported
-goal for sustained execution or a durable checkpoint when unavailable; neither changes proof or approval requirements.
-
-Under the plan ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)), work is cut into **task issues**
-([template](../../.github/ISSUE_TEMPLATE/task.yml)), listed in order on each lane's tracker.
-Each is written before dispatch: what is decided (binding), acceptance items, the files it expects to touch,
-what is not in it, and a ceiling in agent-hours. One lane works one task and stops.
-The ceiling is the hour at which the task stops and reports on its issue, finished or not; it comes from the
-measured ladder in the plan, and the work usually takes about half
-([ceilings](development-coordinator.md#ceilings)). A defect found on the way is fixed in the same pull request, listed under "Also fixed", when the fix is
-small (about 30 minutes or 50 lines), keeps the tier and stays in the area; otherwise it gets its own small pull
-request, with no issue. An issue is filed only for work that will not start today, needs Gene's decision or is larger
-than about 2 hours. With each release the coordinator posts a table of the
+Apply [bounded execution](planning.md#bounded-execution) to one task issue
+([template](../../.github/ISSUE_TEMPLATE/task.yml)) under [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385).
+Before dispatch name the journey, binding choices, acceptance, exclusions, affected files, proof and
+[ceiling](development-coordinator.md#ceilings). The worker stops and reports at that limit. An issue does
+not grant implementation or release authority. Report new discoveries for [triage](development-coordinator.md#scope-and-discoveries)
+instead of silently taking on another task. With each release the coordinator posts a table of the
 tasks merged since the last one: ceiling, hours taken, and how each ended (done, stopped at the ceiling,
 stopped on scope).
 
@@ -100,31 +91,31 @@ fails ([PR body](agent-workflow.md#pr-body)). The `claude-review`
 workflow is the default reviewer on every push, including whether the evidence supports each acceptance claim.
 An independent provider fallback follows the same [review contract and required checks](agent-workflow.md#review),
 with its source, reviewer and findings recorded explicitly. `@claude` in a PR review answers
-follow-ups, and the author answers each comment with a fix or a reason. A T3 change gets one independent read
-before it merges; the coordinator signs it under the [approval matrix](agent-workflow.md#the-merge-train). Gene
-signs T4 and the reserved decisions only. See [review](review.md).
+follow-ups, and the author answers each comment with a fix or a reason. Every engine-core change, consequential scope or contract change,
+T3 change or task requiring a read needs independent review covering the final patch.
+The [approval matrix](agent-workflow.md#the-merge-train) governs sign-off. The project owner retains
+T4, reserved decisions and adoption of external contributions. See [review](review.md).
 
-Since 0.132 `proof-ok` always passes and no check asks for a sign-off
-([agent workflow](agent-workflow.md#the-merge-train)); check a PR body locally with
+A passing status alone does not confer approval. Check a PR body locally with
 `node tools/proof/acceptance.mjs check`.
 
 ## 7. Merge
 
-Label the PR `merge:ready`. The merge train merges it: T0–T2 automatically on green (as is when it merges cleanly and
+After required review, authority and checks, the coordinator may label an eligible PR `merge:ready`. The merge train merges it: T0–T2 automatically on green (as is when it merges cleanly and
 touches no engine or other strict path, otherwise rebased onto `main` and re-checked first), T3–T4 rebased,
 re-checked and after the sign-off the approval matrix names (the coordinator for T3, Gene for T4). A conflict it cannot resolve gets
 `needs:rebase`. See [the merge train](agent-workflow.md#the-merge-train). `main` is always releasable.
 
 ## 8. Release
 
-The release owner, the development coordinator ([release owner](../release.md#release-owner)), qualifies an exact `main` head: the remote gate against the cached baseline, required
+With direct maintainer approval for that release, the development coordinator ([release owner](../release.md#release-owner)), qualifies an exact `main` head: the remote gate against the cached baseline, required
 approval, staged activation with healthz, walks and cdn-walk, then the changelog and a GitHub Release.
 Root-only workflow automation remains under qualification; use the current topology in the release doc. See
 [release](../release.md).
 
 ## Authority
 
-- Bug fixes need no approval. Neither do test expectation updates, baseline re-pins or skill version bumps that come
-  with a reviewed change; record the reason in the commit.
+- Routine engineering choices within scope belong to the coordinator. Record the reason for any test
+  expectation, baseline or skill version change. All review and approval requirements still apply.
 - Destructive production actions (deleting worlds, data, releases or backups) need the maintainer's explicit yes.
 - Agents never change permission settings, secrets or other projects' services.

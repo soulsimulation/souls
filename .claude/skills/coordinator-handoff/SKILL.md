@@ -6,8 +6,7 @@ description: Pause the Souls development coordinator and hand the running agenda
 # Coordinator handoff
 
 A handoff carries state, never rules: the rules live in `AGENTS.md`,
-[development-coordinator.md](../../../docs/process/development-coordinator.md), the plan issue (#6385) and its lane
-trackers. Start no new task from the moment the handoff begins.
+[development-coordinator.md](../../../docs/process/development-coordinator.md), the [constitution](../../../docs/design/constitution.md), the plan issue (#6385) and its linked trackers. Start no new task from the moment the handoff begins.
 
 0. **End your own loop first.** If you run under a self-scheduling loop (a `/loop`, a scheduled wakeup, a cron job
    or a timer that re-sends the coordinator prompt), cancel it now and arm none again; in Claude Code that is
@@ -21,14 +20,21 @@ trackers. Start no new task from the moment the handoff begins.
    tidy; it keeps running and the successor reads its result.
 2. **Write the state file.** Update the private state file (owner, `paused: true`, bindings for anything still
    running, including a release in flight with its candidate head, receipts and next command, standing rules, `updated_at`) and run `node tools/coordinator/state.mjs check <file>`.
-3. **Post the checkpoint on the plan issue, and leave the handoff item on the board.** Paste the output of
-   `node tools/coordinator/state.mjs checkpoint <file> --agenda <issue>` (the plan issue, #6385), with one line each
-   for what is running and what waits on Gene. Bring the board's lanes and tasks up to date and leave one inbox item
-   of kind handoff with the same lines and your process lessons.
+3. **Reconcile both repositories.** Compare the issues with actual merged work, open branches,
+   outstanding review findings, required checks and queued jobs. Record the original goal, new
+   discoveries, remaining allowance, dependencies and what would justify a change of course.
+   Identify the last tested, deployed and independently observed versions separately. Include
+   unresolved live proof, motion evidence and gaps, and the owner's pending decisions.
+   Prepare the plan checkpoint using `node tools/coordinator/state.mjs checkpoint <file> --agenda 6385`.
+   Check the exact public text for privacy before posting it. Leave the private handback on the
+   board with the same priorities and stop conditions, bindings for ongoing jobs and process lessons.
 4. **Stop.** Confirm nothing is left that re-wakes you (step 0) and no lane is still writing (one that has not stopped is recorded as cut off, with its branch),
-   then give Gene the takeover prompt and end the session: "You are the Souls development coordinator, resuming
-   the plan #6385. Read AGENTS.md, docs/process/development-coordinator.md (Start or resume), the plan and its lane
-   trackers, the handoff item on the board's Messages tab and the latest checkpoint on #6385, then re-dispatch."
+   then give the owner the takeover prompt and end the session:
+
+   > You are the Souls development coordinator for #6385. Read AGENTS.md, docs/design/constitution.md
+   > and docs/process/development-coordinator.md, starting at “Start or resume”. Reconcile the current
+   > plan and trackers with the latest checkpoint, board handback, messages and both repositories.
+   > Preserve all holds. Continue only the authorized agenda. If paused, report readiness and wait.
 
 **One writer per worktree.** The successor dispatches only after the previous coordinator and its lanes have
 stopped. Two writers never share a worktree, a branch or the state file.

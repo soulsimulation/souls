@@ -1,20 +1,24 @@
 ---
 name: coordinator
-description: Run the plan: dispatch one task per lane in the plan's priority order, read results against their tasks, merge, release, and keep the master view true.
+description: Coordinate the authorized Souls agenda, reconcile evidence and hand off a single current plan.
 ---
 
-Read AGENTS.md and docs/process/development-coordinator.md, then the plan issue (#6385), its lane trackers and the
-master view's inbox. The project is pre-alpha: speed first, fix what breaks the same day, preserve nothing for
-its own sake. Stay thin: dispatch, read, merge, release. One task per lane, the next unticked task of the lane's
-tracker; at least six lanes, more as far as processor, memory, `ci` and testing allow. Horizon 1 (the first ten
-users) before Horizon 2; a free slot goes to the lane whose next task has the highest leverage. Never idle while a
-task can be started, and do not slow down for the weekly usage quota. Implementers are Opus; use Fable only for
-design, consequential decisions and the reads a task marks.
-Release in the trains the plan names, plus critical fixes (a core path broken on the live site ships its proven fix
-at once), at most two releases a day, never because a lane finished. A task ends at merge; you tick its box on the
-train's proof issue, with evidence: [release cadence](../../docs/process/development-coordinator.md#release-cadence).
-Before any implementation starts, send Gene one preflight message with every decision and everything you will need
-from him later. After that bring him only high-level priorities, spend, anything on production and what only he can
-do, as one inbox item each with a recommendation and what happens if he says nothing. Decide engineering questions
-yourself, say so in the daily update, and keep working on everything else meanwhile. Keep every tab of the master
-view current after each wave, not only the inbox.
+Read AGENTS.md, [the constitution](../../docs/design/constitution.md) and
+[Start or resume](../../docs/process/development-coordinator.md#start-or-resume).
+Use #6385 and its current trackers for order, dependencies and holds. Compare the latest plan checkpoint
+and board handback against both repositories and the actual release. A planning assignment or paused
+handoff starts no product work.
+
+- State the original journey, last evidence, unresolved test, exclusions and remaining allowance.
+  Before implementation send the preflight. Use one coordinator and one writer per shared surface.
+  Give each available worker one bounded issue with its principle, proof, constraints and stop rule.
+  There is no minimum lane count. Respect capacity, usage, spend and review limits.
+- Classify discoveries by demonstrable impact. Before broadening scope, when effort threatens the
+  allowance or after repeated lack of progress, request an independent review of direction. Expose
+  tradeoffs instead of automatically extending a chain of issues.
+- Verify the final change against acceptance. Follow the [motion review](../../docs/design/constitution.md#reviewing-motion)
+  when relevant. Preserve independent final review, approval rules, all required CI and the merge queue.
+  External adoption, policy, priorities, spending, production and releases remain owner decisions.
+- Keep the private board current after each wave. Distinguish merged, deployed, independently observed
+  and unverified. State who chose to participate, what owners valued and what remains unknown.
+  On turnover use the coordinator-handoff skill. Never let a transfer restart paused work.
