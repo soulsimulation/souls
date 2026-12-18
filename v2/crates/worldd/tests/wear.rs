@@ -10,10 +10,12 @@
 //! - A4: a Soul `world.json` names a body for is born wearing it.
 //! - #7427: a look's height is the body's admitted build, from its write and again on a restart; a body wearing a hash
 //!   keeps its preset's.
+//! - #8614: a wear counts its open time from where a replay's `Late` input says its tick counted from.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -235,6 +237,43 @@ fn world() -> Replica {
     r
 }
 
+/// `soul`'s intent `verb`, its `words` in parameter 1 (a wear's body), due by `expiry`, encoded.
+fn intent(soul: Id, sequence: u64, verb: &str, words: Option<&str>, expiry: i64) -> Vec<u8> {
+    let parameters = words
+        .map(|w| {
+            (
+                1,
+                Value::Map(BTreeMap::from([(
+                    WORDS,
+                    Value::Bytes(w.as_bytes().to_vec()),
+                )])),
+            )
+        })
+        .into_iter()
+        .collect();
+    let i = Intent {
+        actor: Actor::Soul(soul),
+        verb: name(verb),
+        target: None,
+        parameters,
+        sequence,
+        basis: Version {
+            lineage: LINEAGE,
+            zone: Id::new(LINEAGE, 0).unwrap(),
+            epoch: 1,
+            sequence: 0,
+        }
+        .to_value(),
+        expiry,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    encode(&i.to_value()).unwrap()
+}
+
 /// A scripted client on the world's socket, one per Soul.
 struct Client(UnixStream, Id, u64);
 
@@ -242,39 +281,7 @@ impl Client {
     /// Sends `verb` with `words` in parameter 1 (a wear's body) and returns a receipt's entries or the refusal.
     fn act(&mut self, verb: &str, words: Option<&str>) -> Result<Vec<u64>, String> {
         self.2 += 1;
-        let parameters = words
-            .map(|w| {
-                (
-                    1,
-                    Value::Map(BTreeMap::from([(
-                        WORDS,
-                        Value::Bytes(w.as_bytes().to_vec()),
-                    )])),
-                )
-            })
-            .into_iter()
-            .collect();
-        let i = Intent {
-            actor: Actor::Soul(self.1),
-            verb: name(verb),
-            target: None,
-            parameters,
-            sequence: self.2,
-            basis: Version {
-                lineage: LINEAGE,
-                zone: Id::new(LINEAGE, 0).unwrap(),
-                epoch: 1,
-                sequence: 0,
-            }
-            .to_value(),
-            expiry: answers::now() + 60_000_000,
-            resources: Vec::new(),
-            fallbacks: Vec::new(),
-            replaces: None,
-            body: None,
-            reflex: false,
-        };
-        let bytes = encode(&i.to_value()).unwrap();
+        let bytes = intent(self.1, self.2, verb, words, answers::now() + 60_000_000);
         self.0
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
@@ -283,26 +290,31 @@ impl Client {
         self.0.read_exact(&mut len).expect("an answer");
         let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
         self.0.read_exact(&mut frame).unwrap();
-        let Value::Map(m) = decode(&frame).unwrap().value else {
-            panic!("a frame")
-        };
-        let Some(Value::Map(a)) = m.get(&2) else {
-            panic!("an answer")
-        };
-        match (a.get(&3), a.get(&5)) {
-            (Some(Value::Uint(1)), Some(Value::Array(e))) => Ok(e
-                .iter()
-                .map(|v| match v {
-                    Value::Uint(n) => *n,
-                    _ => panic!("an entry"),
-                })
-                .collect()),
-            (Some(Value::Uint(2)), _) => match a.get(&4) {
-                Some(Value::Text(t)) => Err(t.as_str().to_owned()),
-                other => panic!("a refusal: {other:?}"),
-            },
-            other => panic!("an answer: {other:?} {:?}", a.get(&4)),
-        }
+        answer_of(&frame)
+    }
+}
+
+/// An answer frame: a receipt's entries, or the refusal's reason.
+fn answer_of(frame: &[u8]) -> Result<Vec<u64>, String> {
+    let Value::Map(m) = decode(frame).unwrap().value else {
+        panic!("a frame")
+    };
+    let Some(Value::Map(a)) = m.get(&2) else {
+        panic!("an answer")
+    };
+    match (a.get(&3), a.get(&5)) {
+        (Some(Value::Uint(1)), Some(Value::Array(e))) => Ok(e
+            .iter()
+            .map(|v| match v {
+                Value::Uint(n) => *n,
+                _ => panic!("an entry"),
+            })
+            .collect()),
+        (Some(Value::Uint(2)), _) => match a.get(&4) {
+            Some(Value::Text(t)) => Err(t.as_str().to_owned()),
+            other => panic!("a refusal: {other:?}"),
+        },
+        other => panic!("an answer: {other:?} {:?}", a.get(&4)),
     }
 }
 
@@ -310,44 +322,15 @@ struct Run {
     world: answers::World,
     store: Mem,
     path: std::path::PathBuf,
-    /// The builds the world admitted its recorded bodies with when it started, by body.
-    started: Arc<Mutex<Option<BTreeMap<Id, replica::kinds::sizes::Build>>>>,
+    started: Started,
 }
 
-fn serve(tag: &str) -> (Run, Client, Client) {
-    serve_selected(
-        tag,
-        Wearing {
-            catalogue: catalogue(),
-            born: BTreeMap::from([(bo(), hash(TALL))]),
-            looks: BTreeMap::new(),
-        },
-        ada(),
-        entry(),
-        Mem::with(Vec::new()),
-    )
-}
+/// The builds the world admitted its recorded bodies with when it started, by body.
+type Started = Arc<Mutex<Option<BTreeMap<Id, replica::kinds::sizes::Build>>>>;
 
-fn serve_selected(
-    tag: &str,
-    wearing: Wearing,
-    first: Id,
-    entry_at: Vec3,
-    store: Mem,
-) -> (Run, Client, Client) {
-    serve_made(tag, wearing, first, entry_at, store, false)
-}
-
-/// [`serve_selected`]; `plain`: its bodies are made by a maker that is not class-aware (`cfg.bodies`), each at the
-/// default build, as `--testworld` and most worldd harnesses make theirs.
-fn serve_made(
-    tag: &str,
-    wearing: Wearing,
-    first: Id,
-    entry_at: Vec3,
-    store: Mem,
-    plain: bool,
-) -> (Run, Client, Client) {
+/// The world's config: its bodies (`plain`: made by a maker that is not class-aware, see [`serve_made`]), births at
+/// `entry_at` and `wearing`; and where the builds it admitted its recorded bodies with at its start are put.
+fn config(wearing: Wearing, entry_at: Vec3, plain: bool) -> (Config, Started) {
     let mut cfg = Config::new(LINEAGE, 1);
     // The same canonical world feeds fit, controller and planner geometry, prepared before the clock starts.
     let initial = world();
@@ -395,11 +378,53 @@ fn serve_made(
         per_tick: 8,
     });
     cfg.wear = Some(wearing);
-    let rules = Rules {
+    (cfg, started)
+}
+
+/// The world's rules: none.
+fn rules() -> Rules {
+    Rules {
         kinds: Json::Obj(Vec::new()).into(),
         moves: Json::Obj(Vec::new()),
-    };
-    let world = answers::start(initial, rules, store.clone(), cfg).expect("the world starts");
+    }
+}
+
+fn serve(tag: &str) -> (Run, Client, Client) {
+    serve_selected(
+        tag,
+        Wearing {
+            catalogue: catalogue(),
+            born: BTreeMap::from([(bo(), hash(TALL))]),
+            looks: BTreeMap::new(),
+        },
+        ada(),
+        entry(),
+        Mem::with(Vec::new()),
+    )
+}
+
+fn serve_selected(
+    tag: &str,
+    wearing: Wearing,
+    first: Id,
+    entry_at: Vec3,
+    store: Mem,
+) -> (Run, Client, Client) {
+    serve_made(tag, wearing, first, entry_at, store, false)
+}
+
+/// [`serve_selected`]; `plain`: its bodies are made by a maker that is not class-aware (`cfg.bodies`), each at the
+/// default build, as `--testworld` and most worldd harnesses make theirs.
+fn serve_made(
+    tag: &str,
+    wearing: Wearing,
+    first: Id,
+    entry_at: Vec3,
+    store: Mem,
+    plain: bool,
+) -> (Run, Client, Client) {
+    let (cfg, started) = config(wearing, entry_at, plain);
+    let world = answers::start(world(), rules(), store.clone(), cfg).expect("the world starts");
     let root = std::path::PathBuf::from("../../../.local");
     std::fs::create_dir_all(&root).unwrap();
     let path = root.join(format!("p3651-{tag}-{}.sock", std::process::id()));
@@ -918,4 +943,102 @@ fn b15_imported_choice_ordinary_c3() {
         "refused released model preserves the old recorded body"
     );
     tight.stop();
+}
+
+/// #8614, the second place an act's open time is counted (`Clock::wear`): in lockstep, with acts open one tick, a
+/// wear's check off the clock comes back for the next tick, which ends the acts due by its start before it reads the
+/// check, so a wear counted from its own tick ends `act.timed-out` unworn. Given a `Late` input for the wear's tick
+/// ([`Config::late`]), as the replay of a free run behind the clock is, the wear counts its open time from there: it
+/// is worn, and the replay records the same input at the same tick.
+#[test]
+fn i8614_a_wear_taken_late_counts_its_open_time_from_the_newest_tick_due() {
+    const TICK: i64 = 50_000;
+    const WEAR_AT: i64 = 20;
+    // Where the run replayed counted from: the newest tick due as it took the wear, 2 s on.
+    let due = ((WEAR_AT + 40) * TICK) as u64;
+    let wear = |late: BTreeMap<u64, u64>| {
+        let wearing = Wearing {
+            catalogue: catalogue(),
+            born: BTreeMap::new(),
+            looks: BTreeMap::new(),
+        };
+        let (mut cfg, started) = config(wearing, entry(), false);
+        assert_eq!(cfg.tick.as_micros(), TICK as u128, "the bodies' tick");
+        cfg.lockstep = true;
+        cfg.deadline = TICK;
+        cfg.late = late;
+        let store = Mem::with(Vec::new());
+        let world = answers::start(world(), rules(), store.clone(), cfg).expect("the world starts");
+        let send = |tick, sequence, verb: &str, words| {
+            let (reply, rx) = channel();
+            let bytes = intent(ada(), sequence, verb, words, i64::MAX);
+            world
+                .events
+                .send(answers::Event::ArrivalAt { tick, bytes, reply })
+                .unwrap();
+            rx
+        };
+        let joined = send(1, 1, "life:join", Some("Ada"));
+        let worn = send(WEAR_AT, 2, VERB, Some("tiny-sprite"));
+        let (done, ran) = channel();
+        world
+            .events
+            .send(answers::Event::RunTo {
+                tick: WEAR_AT + 20,
+                done,
+            })
+            .unwrap();
+        ran.recv().unwrap();
+        let last = |rx: &Receiver<Vec<u8>>| {
+            rx.try_iter()
+                .filter(|f| answers::progress_of(f).is_none())
+                .map(|f| answer_of(&f))
+                .last()
+                .expect("an answer")
+        };
+        let answers = (last(&joined), last(&worn));
+        let run = Run {
+            world,
+            store,
+            path: std::path::PathBuf::new(),
+            started,
+        };
+        let out = (answers, run.worn(ada()), recorded_late(&run.store));
+        run.stop();
+        out
+    };
+    let ((joined, on_time), body, counted) = wear(BTreeMap::new());
+    println!("#8614 the wear counted from its own tick: join {joined:?}, wear {on_time:?}");
+    assert_eq!(joined.map(|e| e.len()), Ok(1), "the birth");
+    assert_eq!(
+        on_time,
+        Err(answers::TIMED_OUT.to_owned()),
+        "timed out before its check is read"
+    );
+    assert_eq!(body, None, "unworn");
+    assert!(counted.is_empty(), "no Late input");
+    let ((_, late_wear), body, counted) = wear(BTreeMap::from([(WEAR_AT as u64, due)]));
+    println!("#8614 the wear counted from the newest tick due: {late_wear:?}");
+    assert_eq!(late_wear.map(|e| e.len()), Ok(1), "worn");
+    assert_eq!(body, Some(Value::Bytes(hash(SMALL).to_vec())));
+    assert_eq!(
+        counted,
+        BTreeMap::from([(WEAR_AT as u64, due)]),
+        "the same Late input recorded at the wear's tick"
+    );
+}
+
+/// The recorder's `Late` inputs in `store`'s log, by tick (#8614).
+fn recorded_late(store: &Mem) -> BTreeMap<u64, u64> {
+    let log = store.0.lock().unwrap().bytes.clone();
+    let records = recover(&log).unwrap().records;
+    let mut out = BTreeMap::new();
+    for (tick, inputs) in sim::recorder::inputs(&records).unwrap() {
+        for i in inputs {
+            if let sim::recorder::Input::Late { due } = i {
+                out.insert(tick, due);
+            }
+        }
+    }
+    out
 }
