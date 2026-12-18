@@ -951,8 +951,9 @@ impl Asked<'_> {
             .iter()
             .flat_map(|k| k.obj().unwrap_or(&[]))
             .collect();
+        // Every entry is judged, never one per name: the revisions of a kind the world defines share a plain name, and
+        // an act only the newer has is an act the world offers.
         all.sort_by(|a, b| a.0.cmp(&b.0));
-        all.dedup_by(|a, b| a.0 == b.0);
         // Whether the end `e` of an effect of form `f` of kind `of` is a thing of `kind`, and is an argument's:
         // `None` where the entry does not say which kinds the end may be.
         let at = |e: Option<&Value>, of: &str, f: &Value| -> Option<(bool, bool)> {
@@ -1709,6 +1710,27 @@ mod tests {
             words(None, "not_enough", &short, &asked),
             "v1's water is 0; the act takes 1; next: draw, an act of w:well (find one)"
         );
+        // Two revisions of one world kind under one plain name, only the newer with the act: it is judged too, so
+        // its act is the step and nothing says that no act refills it, whichever order they are held in.
+        let (old_rev, new_rev) = (p(r#"{"forms": {}}"#), own.get("w:well").unwrap().clone());
+        for revs in [[&old_rev, &new_rev], [&new_rev, &old_rev]] {
+            let own = Value::Obj(
+                revs.iter()
+                    .map(|e| ("w:well".to_owned(), (*e).clone()))
+                    .collect(),
+            );
+            let asked = Asked {
+                entry: &dry,
+                act: input.get("act").unwrap(),
+                state: input.get("state").unwrap(),
+                kinds: [&kinds, &kinds, &own],
+                holder: None,
+            };
+            assert_eq!(
+                words(None, "not_enough", &short, &asked),
+                "v1's water is 0; the act takes 1; next: draw, an act of w:well (find one)"
+            );
+        }
         // The world's own kinds not read: no claim that none does.
         let asked = Asked {
             kinds: [&kinds, &kinds, &none],
