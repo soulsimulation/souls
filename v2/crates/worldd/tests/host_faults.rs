@@ -888,3 +888,85 @@ cp -a "$2" "$1/w" || exit 98
     drop(world);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// O10 (#2806): a start whose disk has no room says so by name with the shortfall (on stderr, and as a start-up stamp
+/// on stdout), waits at most its bound, then is refused by name (exit 1) without listening and without writing or
+/// removing anything in the world's folder. The low room is forced (`$WORLDD_START_ROOM_BYTES` beyond any disk), never
+/// made by filling one; the control, the same world with no room asked for, listens.
+// A real process on the real clock: the bounded wait is real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn o10_c_a_start_without_room_is_said_and_refused() {
+    fn listing(dir: &Path) -> BTreeMap<PathBuf, u64> {
+        let mut out = BTreeMap::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).expect("the folder reads").flatten() {
+                let m = e.metadata().expect("its metadata");
+                if m.is_dir() {
+                    todo.push(e.path());
+                } else {
+                    out.insert(e.path(), m.len());
+                }
+            }
+        }
+        out
+    }
+    let d = scratch("o10r");
+    let (dir, ..) = seeded(&d);
+    let before = listing(&dir);
+    let socket = d.join("s");
+    let mut c = worldd();
+    c.args(["serve", "--dir"])
+        .arg(&dir)
+        .arg("--socket")
+        .arg(&socket)
+        .env("WORLDD_START_ROOM_BYTES", (u64::MAX / 4).to_string())
+        .env("WORLDD_START_ROOM_WAIT_S", "1");
+    let mut world = run(c);
+    let said = world.line("worldd: disk.full:");
+    assert!(
+        said.contains("short") && said.contains("at most 1 s"),
+        "the shortfall and the bound: {said}"
+    );
+    world.line("start-up: disk.full, waiting for room");
+    let refused = world.line("worldd serve: disk.full:");
+    assert!(
+        refused.contains("the start is refused"),
+        "refused by name: {refused}"
+    );
+    let end = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(s) = world.child.try_wait().expect("its status") {
+            break s;
+        }
+        assert!(Instant::now() < end, "it ends: {}", world.said());
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    println!("C: refused, {status}; it printed:\n{}", world.said());
+    assert_eq!(status.code(), Some(1), "exit 1: {}", world.said());
+    assert!(
+        !world.said().contains("listening"),
+        "never listens without room"
+    );
+    assert_eq!(listing(&dir), before, "nothing written or removed");
+    drop(world);
+
+    // The control: the same world, no room asked for beyond a checkpoint, listens.
+    let mut c = worldd();
+    c.args(["serve", "--dir"])
+        .arg(&dir)
+        .arg("--socket")
+        .arg(&socket)
+        .env("WORLDD_START_ROOM_BYTES", "0")
+        .env("WORLDD_START_ROOM_WAIT_S", "1");
+    let world = run(c);
+    world.line("listening");
+    assert!(
+        !world.said().contains("disk.full"),
+        "no wait with room: {}",
+        world.said()
+    );
+    drop(world);
+    let _ = std::fs::remove_dir_all(&d);
+}

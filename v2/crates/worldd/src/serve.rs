@@ -238,16 +238,32 @@ fn give_back_start_up_memory() {
 }
 
 /// O10 (#2806): the room a start needs on its world's disk beyond a checkpoint (the largest one's size): the files it
-/// writes before it listens and the log's first ticks.
+/// writes before it listens and the log's first ticks. `$WORLDD_START_ROOM_BYTES` sets it (a test's forced low room).
 const START_ROOM: u64 = 4 << 20;
+
+/// How long a start waits for room before it is refused, in seconds; `$WORLDD_START_ROOM_WAIT_S` sets it.
+const START_ROOM_WAIT_S: u64 = 300;
+/// A waiting start says its shortfall again each this many half-second waits (10 s).
+const SAY_EVERY: u64 = 20;
 
 /// O10 (#2806): a start waits until its world's disk has room. A full disk ended the running world once
 /// (`disk-failed`, exit 87: nothing unwritten is acknowledged) and then every start, at its first write (exit 1), and
 /// the unit restarted it into the same full disk: 200 restarts in 36 s at its first delay, then one each 29 s, so a
-/// world came back up to 29 s after the disk cleared. Now the one start waits, says `disk.full` by name, tells its
-/// service manager it makes progress, and goes on within half a second of the room coming back; the world's time owed
-/// meanwhile is paid at its first ticks, exactly (K7's catch-up). A disk whose room cannot be read is not waited for.
+/// world came back up to 29 s after the disk cleared. Now the one start waits, says `disk.full` by name (on stderr,
+/// and as a start-up stamp on stdout, so a harness that reads only stdout sees why it has not listened), says it again
+/// each [`SAY_EVERY`] waits with the shortfall, tells its service manager it makes progress, and goes on within half a
+/// second of the room coming back; the world's time owed meanwhile is paid at its first ticks, exactly (K7's
+/// catch-up). The wait is bounded: after [`START_ROOM_WAIT_S`] the start is refused by name (`worldd serve:
+/// disk.full: …`, exit 1, as any refused start) and the unit starts it again, so a world never sits silent before it
+/// listens. It never starts without the room and never removes anything to make it. A disk whose room cannot be read
+/// is not waited for.
 fn room_to_start(dir: &Path) {
+    let env = |k: &str, d: u64| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(d)
+    };
     let checkpoint = std::fs::read_dir(dir.join("checkpoints"))
         .into_iter()
         .flatten()
@@ -255,33 +271,53 @@ fn room_to_start(dir: &Path) {
         .map(|m| m.len())
         .max()
         .unwrap_or(0);
-    let need = START_ROOM + checkpoint;
-    let mut said = false;
+    let need = env("WORLDD_START_ROOM_BYTES", START_ROOM).saturating_add(checkpoint);
+    let bound = env("WORLDD_START_ROOM_WAIT_S", START_ROOM_WAIT_S);
+    // Each wait is half a second (five progress notices 100 ms apart): the waited time is counted, never read off
+    // a clock.
+    let mut waits: u64 = 0;
     loop {
         let Ok(s) = rustix::fs::statvfs(dir) else {
             return;
         };
         let free = s.f_bavail.saturating_mul(s.f_frsize);
+        let waited_s = waits / 2;
         if free >= need {
-            if said {
+            if waits > 0 {
                 let _ = writeln!(
                     std::io::stderr(),
-                    "worldd: disk.full cleared: {free} bytes free, the start goes on"
+                    "worldd: disk.full cleared: {free} bytes free after {waited_s} s, the start goes on"
                 );
             }
             return;
         }
-        if !said {
+        let short = need - free;
+        if waits == 0 {
             let _ = writeln!(
                 std::io::stderr(),
-                "worldd: disk.full: {free} bytes free under the world, {need} to start; the start waits for room"
+                "worldd: disk.full: {free} bytes free under the world, {need} to start ({short} short); the start \
+                 waits for room, at most {bound} s"
             );
-            said = true;
+            stamp("disk.full, waiting for room");
+        } else if waited_s >= bound {
+            let _ = writeln!(
+                std::io::stderr(),
+                "worldd serve: disk.full: {free} bytes free under the world, {need} to start ({short} short) after \
+                 {waited_s} s; the start is refused, nothing written or removed"
+            );
+            std::process::exit(1);
+        } else if waits.is_multiple_of(SAY_EVERY) {
+            let _ = writeln!(
+                std::io::stderr(),
+                "worldd: disk.full: still {free} bytes free, {need} to start ({short} short) after {waited_s} s of \
+                 {bound}"
+            );
         }
         for _ in 0..5 {
             crate::progress();
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+        waits += 1;
     }
 }
 
