@@ -9493,3 +9493,457 @@ fn i8275_a_soul_from_the_commons_lawn_sits_on_benches_past_the_pavilion() {
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// One creator edit of `ops` on the world's socket `god`, its intent numbered `sequence`; planned on version 0 first,
+/// then on the version a stale refusal names (as `souls-god.mjs` plans an edit on its copy of the world). `Ok` done,
+/// or the refusal's name and words.
+fn creator_edit(
+    god: &mut UnixStream,
+    creator: Id,
+    lineage: Scope,
+    sequence: &mut u64,
+    ops: &[replica::edit::Op],
+) -> Result<(), String> {
+    let mut planned = 0;
+    for _ in 0..3 {
+        *sequence += 1;
+        let i = Intent {
+            actor: Actor::Creator(creator),
+            verb: name(replica::edit::wire::VERB),
+            target: None,
+            parameters: replica::edit::wire::parameters(ops),
+            sequence: *sequence,
+            basis: Version {
+                lineage,
+                zone: Id::new(lineage, 0).unwrap(),
+                epoch: 1,
+                sequence: planned,
+            }
+            .to_value(),
+            expiry: answers::now() + 120_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let bytes = encode(&i.to_value()).unwrap();
+        god.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        god.write_all(&bytes).unwrap();
+        let (kind, reason, words, version) = loop {
+            let mut len = [0u8; 4];
+            god.read_exact(&mut len).expect("an answer");
+            let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+            god.read_exact(&mut frame).unwrap();
+            let Value::Map(m) = decode(&frame).unwrap().value else {
+                panic!("a frame")
+            };
+            let (Some(Value::Map(a)), Some(Value::Array(v))) = (m.get(&2), m.get(&1)) else {
+                panic!("an answer with a version")
+            };
+            let kind = match a.get(&3) {
+                Some(Value::Uint(k)) => *k,
+                other => panic!("a kind: {other:?}"),
+            };
+            if kind == 3 {
+                continue;
+            }
+            let reason = match a.get(&4) {
+                Some(Value::Text(t)) => t.as_str().to_owned(),
+                _ => String::new(),
+            };
+            let words = match a.get(&8) {
+                Some(Value::Bytes(w)) => String::from_utf8_lossy(w).into_owned(),
+                _ => String::new(),
+            };
+            let Some(Value::Uint(version)) = v.get(3) else {
+                panic!("a version")
+            };
+            break (kind, reason, words, *version);
+        };
+        if kind == 1 {
+            return Ok(());
+        }
+        if !reason.contains("stale") || planned == version {
+            return Err(format!("{reason}: {words}"));
+        }
+        planned = version;
+    }
+    Err("stale three times".into())
+}
+
+/// #8451: a Soul that leads Eden's band and leaves ends standing, walks on, and leaves the leader's place free, in a
+/// medium body (the `dark-blue` preset's class) and in the default body. Eden is served with its music plan and its
+/// band plan (`worlds/patches/eden-2026-showcase-music-20261205`, `…-music-band-20261207`) applied by its creator, op
+/// by op in file order, as `souls-god.mjs apply-batch` sends them: each place in a room of the music room's building,
+/// each move within a room and each remove. The places inside a placed thing (the instruments on the two tables, the
+/// guitar on its stand) and on the open ground (the wind chime) are left out: none stands on the hall's floor. The
+/// Soul, born outside the music room, joins the stand as its leader (`join_leader`: it walks in to the stand's place),
+/// calls a tune, counts in, ends the tune and leaves (`leave_leader`). Then it walks to its birth point, more than
+/// 2 m from the place, and no body holds the stand's place. Before #8467 (and #8475, which moved the stand to where a
+/// medium body can rise) the medium Soul was told it was free while it still held the place, and every walk was
+/// refused `off-surface` at its rise.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i8451_a_band_leader_leaves_stands_walks_on_and_the_place_is_free() {
+    use replica::edit::{Op, Ref, Spot};
+    use replica::pose::{Quat, Support, Vec3};
+    use replica::rules::json::Value as J;
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let lineage = im.nodes["world"].scope();
+    let ground = im.nodes["ground"];
+    let f = replica::rules::json::parse(&text).unwrap();
+    let things = f.get("things").and_then(J::arr).unwrap();
+    let num = |v: &J| match v {
+        J::Int(n) => *n as f64,
+        J::Num(s) => s.parse::<f64>().unwrap(),
+        other => panic!("a number: {other:?}"),
+    };
+    let um = |m: f64| (m * 1e6).round() as i64;
+    let mdeg = |r: f64| {
+        (((r * 180_000.0 / std::f64::consts::PI).round() as i64) % 360_000 + 360_000) % 360_000
+    };
+    // A thing of the facts by its name, inside the building named `building`.
+    let in_building = |building: &str, thing: &str| -> String {
+        let b = facts_id(&text, building);
+        things
+            .iter()
+            .find(|t| {
+                t.get("name").and_then(J::str) == Some(thing)
+                    && t.get("parent").and_then(J::str) == Some(b.as_str())
+            })
+            .and_then(|t| t.get("id").and_then(J::str))
+            .unwrap_or_else(|| panic!("no {building}/{thing} in the facts"))
+            .to_owned()
+    };
+    let room_of = |building: &str, room: &str| -> Id {
+        let b = facts_id(&text, building);
+        im.nodes[&format!("{b}/{}", room.to_lowercase())]
+    };
+    let plans: Vec<J> = [
+        "eden-2026-showcase-music-20261205",
+        "eden-2026-showcase-music-band-20261207",
+    ]
+    .iter()
+    .map(|p| {
+        replica::rules::json::parse(
+            &std::fs::read_to_string(format!("{root}/worlds/patches/{p}/batch.json")).unwrap(),
+        )
+        .unwrap()
+    })
+    .collect();
+    // The leader's place in the world, m: the stand's place (its entry's `at_the_stand`, 0.5 m behind it) in the
+    // hall's frame, then the hall's room and the building, as the facts pose them (x, z, yaw in mdeg).
+    let frame = |p: &[J]| (num(&p[0]) / 1e3, num(&p[2]) / 1e3, num(&p[3]) / 1e3);
+    let compose = |(fx, fz, fy): (f64, f64, f64), (lx, lz): (f64, f64)| {
+        let (s, c) = fy.to_radians().sin_cos();
+        (fx + lx * c + lz * s, fz - lx * s + lz * c)
+    };
+    let stand_op = plans[1]
+        .get("ops")
+        .and_then(J::arr)
+        .unwrap()
+        .iter()
+        .find(|o| o.get("name").and_then(J::str) == Some("showcase-band-stand"))
+        .expect("the band plan places the stand");
+    let at = stand_op.get("at").and_then(J::arr).unwrap();
+    let yaw = num(stand_op.get("yaw").unwrap()).to_degrees();
+    let in_hall = compose((num(&at[0]), num(&at[2]), yaw), (0.0, -0.5));
+    let building = things
+        .iter()
+        .find(|t| t.get("name").and_then(J::str) == Some("int-music-room"))
+        .unwrap();
+    let hall = building
+        .get("rooms")
+        .and_then(J::arr)
+        .unwrap()
+        .iter()
+        .find(|r| r.get("id").and_then(J::str) == Some("hall"))
+        .unwrap();
+    let in_building_frame = compose(frame(hall.get("pose").and_then(J::arr).unwrap()), in_hall);
+    let place_at = compose(
+        frame(building.get("world").and_then(J::arr).unwrap()),
+        in_building_frame,
+    );
+    // Born outside the music room's front door, on the open ground.
+    let born = (97.0, 59.0);
+    println!(
+        "the leader's place at ({:.2}, {:.2}) m, {:.2} m from the birth point",
+        place_at.0,
+        place_at.1,
+        (place_at.0 - born.0).hypot(place_at.1 - born.1)
+    );
+    let creator = Id::new(Scope([0xc7; 16]), 1).unwrap();
+    let mut wrong = Vec::new();
+    for preset in [Some("dark-blue"), None] {
+        let who = preset.unwrap_or("default");
+        let tag = format!("i8451-{who}");
+        let scratch = std::env::temp_dir().join(format!("eden-{tag}-b-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        // The body catalogue: the `dark-blue` preset in its class, medium (`v2/tools/import-body/presets.test.ts`).
+        let bodies = scratch.join("bodies.json");
+        std::fs::write(
+            &bodies,
+            format!(
+                r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"dark-blue","hash":"{}","size":"medium","height":1700,"hover":0}}]}}"#,
+                "66".repeat(32)
+            ),
+        )
+        .unwrap();
+        let creator_arg = format!("{}-1", replica::encode::to_hex(&creator.scope().0));
+        let (served, dir, _) = seed_and_serve(
+            &facts,
+            &format!("{root}/content/kinds"),
+            &[
+                "--creator",
+                &creator_arg,
+                "--bodies",
+                bodies.to_str().unwrap(),
+            ],
+            &format!("{},{}", born.0, born.1),
+            &tag,
+            &[],
+        );
+        let connect = || {
+            let s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(90))).unwrap();
+            s
+        };
+        let mut soul = Client(
+            connect(),
+            Id::new(Scope([0xc1; 16]), 1).unwrap(),
+            0,
+            lineage,
+        );
+        soul.act(JOIN, None, BTreeMap::new())
+            .expect("born outside the music room");
+        // The two plans, op by op. A thing a plan placed is found by its name (field 101) in the world's log.
+        let mut god = connect();
+        let mut sequence = 0;
+        let mut placed: BTreeMap<String, (Id, Spot)> = BTreeMap::new();
+        let placed_id = |dir: &Path, want: &str| -> Option<Id> {
+            let bytes = std::fs::read(dir.join("log")).unwrap();
+            let mut out = None;
+            for r in sim::log::recover(&bytes).unwrap().records {
+                if sim::recorder::is_input(&r) {
+                    continue;
+                }
+                for e in Part::read(&r).unwrap().effects {
+                    let Body::Changes(changes) = e.body else {
+                        continue;
+                    };
+                    for c in changes {
+                        if let replica::effects::Change::Create { node, fields, .. } = c.change
+                            && fields.get(&101) == Some(&Value::Bytes(want.as_bytes().to_vec()))
+                        {
+                            out = Some(node);
+                        }
+                    }
+                }
+            }
+            out
+        };
+        // A kind as the world pins it (`world.kinds`), its full name, as the creator's copy names it.
+        // One kind a line, as the served copy reads them (`edit_served.rs` `served_copy`).
+        let kinds: Vec<String> = std::fs::read_to_string(dir.join("world.kinds"))
+            .unwrap()
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .flat_map(|l| replica::world_model::parse_kinds(l).unwrap().into_keys())
+            .collect();
+        let pinned = |plain: &str| -> Name {
+            let full = kinds
+                .iter()
+                .find(|k| k.split_once('@').is_some_and(|(p, _)| p == plain))
+                .unwrap_or_else(|| panic!("the world pins {plain}"));
+            name(full)
+        };
+        let mut left_out = Vec::new();
+        // Each plan is one edit, as apply-batch sends it: a place covers no stand point of a free place that the same
+        // edit moves clear (the piano's bench, placed after the piano).
+        for plan in &plans {
+            let (mut ops, mut places) = (Vec::new(), Vec::new());
+            for op in plan.get("ops").and_then(J::arr).unwrap() {
+                let kind = op.get("op").and_then(J::str).unwrap();
+                let node = op.get("node").or(op.get("name")).and_then(J::str).unwrap();
+                let at = |op: &J| {
+                    let a = op.get("at").and_then(J::arr).unwrap();
+                    Vec3::new(um(num(&a[0])), um(num(&a[1])), um(num(&a[2])))
+                };
+                let edit = match kind {
+                    "remove" => {
+                        let (b, t) = node.split_once('/').unwrap();
+                        Op::Remove {
+                            node: Ref::Node(im.nodes[&in_building(b, t)]),
+                        }
+                    }
+                    "move" => {
+                        let (id, was) = match placed.get(node) {
+                            Some(p) => *p,
+                            None => {
+                                let (b, t) = node.split_once('/').unwrap();
+                                let id = im.nodes[&in_building(b, t)];
+                                let n = im.tree.node(im.tree.handle(id).unwrap()).unwrap();
+                                let p = n.place().unwrap();
+                                let spot = Spot {
+                                    slot: n.slot(),
+                                    position: p.position,
+                                    orientation: p.orientation,
+                                    support: p.support,
+                                };
+                                (id, spot)
+                            }
+                        };
+                        let r = op.get("r").map(num).expect("a move's yaw");
+                        let spot = Spot {
+                            position: at(op),
+                            orientation: Quat::from_yaw_mdeg(mdeg(r)).unwrap(),
+                            ..was
+                        };
+                        placed.insert(node.to_owned(), (id, spot));
+                        Op::Move {
+                            node: Ref::Node(id),
+                            at: spot,
+                        }
+                    }
+                    "place" => {
+                        let parent = op.get("in").and_then(J::str);
+                        let Some((b, room)) = parent.and_then(|p| p.split_once('/')) else {
+                            left_out.push(node.to_owned());
+                            continue;
+                        };
+                        let room = room_of(b, room);
+                        let yaw = op.get("yaw").map_or(0.0, num);
+                        let spot = Spot {
+                            slot: None,
+                            position: at(op),
+                            orientation: Quat::from_yaw_mdeg(mdeg(yaw)).unwrap(),
+                            support: Support::Surface {
+                                surface: room,
+                                height: 0,
+                            },
+                        };
+                        let mut fields =
+                            BTreeMap::from([(101, Value::Bytes(node.as_bytes().to_vec()))]);
+                        if let Some(t) = op.get("title").and_then(J::str) {
+                            fields.insert(4, Value::Bytes(t.as_bytes().to_vec()));
+                        }
+                        places.push((node.to_owned(), spot));
+                        Op::Place {
+                            name: places.len() as u64,
+                            kind: pinned(op.get("kind").and_then(J::str).unwrap()),
+                            parent: Ref::Node(room),
+                            at: spot,
+                            audience: replica::world_model::Audience::Everyone,
+                            fields,
+                        }
+                    }
+                    other => panic!("an op this test does not send: {other}"),
+                };
+                ops.push(edit);
+            }
+            let sent = creator_edit(&mut god, creator, lineage, &mut sequence, &ops);
+            let note = plan.get("note").and_then(J::str).unwrap_or("").get(..60);
+            assert!(sent.is_ok(), "{who}: the creator's edit {note:?}: {sent:?}");
+            for (node, spot) in places {
+                let id = placed_id(&dir, &node).unwrap_or_else(|| panic!("{node} placed"));
+                placed.insert(node, (id, spot));
+            }
+        }
+        println!(
+            "{who}: the plans applied; left out (in a placed thing or on the open ground): {left_out:?}"
+        );
+        let stand = placed["showcase-band-stand"].0;
+        // The Soul in its body: the medium preset, or the default body.
+        if let Some(preset) = preset {
+            let words = BTreeMap::from([(
+                worldd::words::WORDS,
+                Value::Bytes(preset.as_bytes().to_vec()),
+            )]);
+            let mut worn = Err(String::new());
+            for _ in 0..10 {
+                std::thread::sleep(Duration::from_secs(1));
+                worn = soul.act(
+                    skills::wear::VERB,
+                    None,
+                    BTreeMap::from([(1, Value::Map(words.clone()))]),
+                );
+                if !worn
+                    .as_ref()
+                    .is_err_and(|e| e.starts_with("body-change-stale"))
+                {
+                    break;
+                }
+            }
+            worn.unwrap_or_else(|e| panic!("{who}: never in its body: {e}"));
+        }
+        // The one body in the world is the Soul's (its body's id is not the Soul's).
+        let at_stand = |dir: &Path| last_frames(dir).values().any(|f| f.0 == stand);
+        let tune = args(&[("tune", Value::Text(name("waltz")))]);
+        let steps = [
+            ("eden:join_leader", BTreeMap::new()),
+            ("eden:call_tune", tune),
+            ("eden:count_in", BTreeMap::new()),
+            ("eden:end_tune", BTreeMap::new()),
+        ];
+        let mut led = Ok(());
+        for (verb, a) in steps {
+            if let Err(e) = soul.act(verb, Some(stand), a) {
+                led = Err(format!("{verb}: {e}"));
+                break;
+            }
+        }
+        let held = at_stand(&dir);
+        let left = led.clone().and_then(|()| {
+            soul.act("eden:leave_leader", Some(stand), BTreeMap::new())
+                .map_err(|e| format!("leave_leader: {e}"))
+        });
+        let still = at_stand(&dir);
+        let um_of = |m: f64| int_um(um(m));
+        let walked = soul.act(
+            "eden:walk",
+            Some(ground),
+            BTreeMap::from([(
+                1,
+                Value::Array(vec![um_of(born.0), um_of(0.0), um_of(born.1)]),
+            )]),
+        );
+        let poses = last_poses(&dir);
+        assert_eq!(poses.len(), 1, "{who}: one body in the world");
+        let end = poses.values().next().copied();
+        let from_place = end.filter(|p| p.frame.node == ground).map(|p| {
+            (p.position.x as f64 / 1e6 - place_at.0).hypot(p.position.z as f64 / 1e6 - place_at.1)
+        });
+        let anyone = at_stand(&dir);
+        println!(
+            "I8451 {who}: led {led:?}, at the stand {held}; left {left:?}, still there {still}; walked {walked:?}, \
+             ended {from_place:?} m from the place; a body at the stand: {anyone}"
+        );
+        drop(served);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&scratch);
+        if led.is_err()
+            || !held
+            || left.is_err()
+            || still
+            || walked.is_err()
+            || from_place.is_none_or(|d| d < 2.0)
+            || anyone
+        {
+            wrong.push(format!(
+                "{who}: led {led:?} (at the stand {held}), left {left:?} (still there {still}), walked {walked:?} \
+                 ({from_place:?} m from the place), a body at the stand {anyone}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// µm as a CBOR integer.
+fn int_um(v: i64) -> Value {
+    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+}
