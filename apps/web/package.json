@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@clerk/react": "^6.20.1",
+    "@clerk/react": "^6.22.1",
     "@souls/client": "workspace:*",
     "@souls/ground": "workspace:*",
     "@souls/world-compiler": "workspace:*",
@@ -30,8 +30,8 @@
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "vite": "^8.4.1",
-    "@playwright/test": "^1.65.2",
+    "vite": "^8.4.2",
+    "@playwright/test": "^1.66.0",
     "pngjs": "^7.0.0"
   }
 }
