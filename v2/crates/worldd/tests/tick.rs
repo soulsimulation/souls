@@ -920,6 +920,157 @@ fn k18b_a_free_running_world_with_its_planner_replays_in_lockstep() {
     assert_eq!(h1, h2, "and writes the same effects");
 }
 
+/// A clock the test moves: world time stands where the test last set it.
+struct Hand(Arc<std::sync::Mutex<i64>>);
+
+impl sim::clock::Clock for Hand {
+    fn now(&mut self) -> i64 {
+        *self.0.lock().unwrap()
+    }
+
+    fn sleep_until(&mut self, _: i64) {}
+}
+
+/// The recorder's `Late` inputs: each tick the live run ran late and counted its acts' open time from past its start.
+fn late(log: &[u8]) -> BTreeMap<u64, u64> {
+    let records = recover(log).unwrap().records;
+    let mut out = BTreeMap::new();
+    for (tick, inputs) in recorder::inputs(&records).unwrap() {
+        for i in inputs {
+            if let recorder::Input::Late { due } = i {
+                out.insert(tick, due);
+            }
+        }
+    }
+    out
+}
+
+/// #8614: a free-running clock that is behind counts the open time of an act it takes from the newest tick due, not
+/// from the late tick's own start, and says so to the recorder ([`recorder::Input::Late`]); the recording replayed in
+/// lockstep is given it back ([`Config::late`]) and counts from the same world time. A Soul is told to sit while it
+/// strolls, at a tick the clock passes by 2 s in one step: the recorder keeps where that tick counted from, and the
+/// replay gives the same answers, the same state and the same effects.
+///
+/// It does not show a replay without the input ending differently: here the sit and the stroll both get their
+/// deadline from their own progress once they start, and lockstep waits for every check off the clock, so no act in
+/// this world ends by the deadline it was opened with.
+#[test]
+fn i8614_an_act_taken_by_a_clock_behind_replays_in_lockstep_with_the_same_end() {
+    let p = pairs();
+    let tick_us: i64 = 10_000;
+    const OPEN: i64 = 300_000;
+    const BEHIND: i64 = 200;
+    let config = |planned: BTreeMap<u64, u64>, late: BTreeMap<u64, u64>| {
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.tick = Duration::from_micros(tick_us as u64);
+        cfg.deadline = OPEN;
+        // The live run waits for each route, as lockstep does: the walk's first deadline never depends on the machine.
+        cfg.planner_wait = Some(Duration::from_secs(20));
+        cfg.planned = planned;
+        cfg.late = late;
+        cfg.bodies = Some(Box::new(move |p: &Placed| bodies_ticked(p, false, tick_us)));
+        cfg
+    };
+    // The live run, on a clock the test moves.
+    let store = Mem::with(Vec::new());
+    let hand = Arc::new(std::sync::Mutex::new(tick_us));
+    let mut cfg = config(BTreeMap::new(), BTreeMap::new());
+    cfg.clock = Some(Box::new(Hand(hand.clone())));
+    let w = answers::start(lamp_world().replica, toggles::rules(), store.clone(), cfg).unwrap();
+    // The clock set to `tick`'s start, and every tick due by it run.
+    let reach = |tick: i64| {
+        *hand.lock().unwrap() = tick * tick_us;
+        // A failure bound only: each wait is 1 ms of the machine's time, and nothing rests on how many there are.
+        let mut waits = 0;
+        while run_to(&w, 0).tick < tick {
+            waits += 1;
+            assert!(waits < 60_000, "tick {tick} is reached");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    // A stroll of some seconds, taken on time.
+    let (_, ground) = town();
+    let stroll = at(
+        &w,
+        20,
+        intent(
+            p[2].0,
+            1,
+            "eden:walk",
+            Some(ground),
+            Some(Vec3::new(-44_000_000, 0, 38_000_000)),
+        ),
+    );
+    for tick in 1..=90 {
+        reach(tick);
+    }
+    // The same Soul told to sit while it strolls, at a tick the clock then passes by 2 s in one step: taken late, and
+    // the owed ticks run after it. It waits on the stroll, which outlasts its open time.
+    let taken = 100;
+    let sit = at(
+        &w,
+        taken,
+        intent(p[2].0, 2, "eden:sit", Some(chair()), None),
+    );
+    assert!(
+        run_to(&w, 0).tick < taken,
+        "the sit is in hand before its tick"
+    );
+    reach(taken + BEHIND);
+    for tick in taken + BEHIND + 1..=taken + BEHIND + 1_000 {
+        reach(tick);
+    }
+    let last = |rx: &Receiver<Vec<u8>>, what: &str| loop {
+        let frame = rx.recv_timeout(Duration::from_secs(20)).expect("an answer");
+        if !answers::is_progress(&frame) {
+            break answer_frame(&frame);
+        }
+        println!("#8614 {what}: progress");
+    };
+    let (strolled, sat) = (last(&stroll, "stroll"), last(&sit, "sit"));
+    w.stop();
+    let log = bytes(&store);
+    let lates = late(&log);
+    println!(
+        "#8614 free-running: stroll {strolled:?}, sit taken at tick {taken} {sat:?}; late ticks {lates:?}"
+    );
+    assert_eq!(
+        lates.get(&(taken as u64)),
+        Some(&(((taken + BEHIND) * tick_us) as u64)),
+        "the recorder keeps where the late tick counted from"
+    );
+    let (end, state) = (last_tick(&log), last_state(&log));
+    let replay = |fed: BTreeMap<u64, u64>| {
+        let again = Mem::with(Vec::new());
+        let mut cfg = config(planned(&log), fed);
+        cfg.lockstep = true;
+        let r = answers::start(lamp_world().replica, toggles::rules(), again.clone(), cfg).unwrap();
+        let answers: Vec<_> = script(&log)
+            .into_iter()
+            .map(|(t, b)| at(&r, t, b))
+            .collect();
+        let ran = run_to(&r, end);
+        let answers: Vec<_> = answers.iter().map(|a| last(a, "replayed")).collect();
+        r.stop();
+        (
+            recorder::effect_hash(&recover(&bytes(&again)).unwrap().records),
+            ran.state.to_vec(),
+            answers,
+            late(&bytes(&again)),
+        )
+    };
+    let live = recorder::effect_hash(&recover(&log).unwrap().records);
+    let (hash, replayed, answers, counted) = replay(lates.clone());
+    println!("#8614 replayed: {answers:?}");
+    assert_eq!(answers, [strolled, sat], "the same answers");
+    assert_eq!(
+        counted, lates,
+        "the replay counted from the same world time at the same tick, and records it so"
+    );
+    assert_eq!(replayed, state, "the replay ends in the same state");
+    assert_eq!(hash, live, "and writes the same effects");
+}
+
 /// #3764: the world records a reflex's marker with its intent, in the answer row the log keeps and a replay feeds back
 /// (`script`), and an agent's act unmarked: what the idle and wind-down rule (B16) reads with `Intent::agent_act`.
 #[test]

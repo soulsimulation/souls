@@ -1230,6 +1230,9 @@ pub struct Config {
     pub planner_wait: Option<Duration>,
     /// A replay's planner batches (K18b): the recorder's `Planned` inputs, body time µs and batches taken there.
     pub planned: BTreeMap<u64, u64>,
+    /// A replay's late ticks (#8614): the recorder's `Late` inputs, each tick and the world time µs the acts it took
+    /// had their open time counted from.
+    pub late: BTreeMap<u64, u64>,
     /// The most bytes of waiting ticks one batch takes to the disk ([`BATCH_BYTES`]; a test sets fewer).
     pub batch_bytes: u64,
     /// The world's rules and its activity kinds, for the engine's own acts (C2: activities, offers, carrying);
@@ -1520,6 +1523,7 @@ impl Config {
             synced_to: None,
             planner_wait: None,
             planned: BTreeMap::new(),
+            late: BTreeMap::new(),
             batch_bytes: BATCH_BYTES,
             sky: None,
             sky_stand_in: false,
@@ -2025,6 +2029,14 @@ struct Clock {
     inputs: Vec<Input>,
     /// Acts on the checkers' queue, not yet back (lockstep waits for none).
     outstanding: usize,
+    /// #8614: the start of the newest tick due by the clock as this tick began, on a free-running clock: later than
+    /// this tick's own start when the loop runs behind. In lockstep, what the recording says of this tick
+    /// ([`Config::late`]), else `None`.
+    newest_due: Option<Micros>,
+    /// A replay's late ticks ([`Config::late`]), until each is run.
+    late_at: BTreeMap<i64, Micros>,
+    /// Whether this tick's `Late` input is recorded already: one a tick, at the first act counted from past its start.
+    late_said: bool,
     auditor: Auditor,
     /// souls#7956: this pass's faults, counted by name, said once when the pass ends.
     tally: Tally,
@@ -4023,9 +4035,11 @@ impl Clock {
         // A bulk edit (over the agents' frame limit, a landform) is waited for 120 s: it keeps the act's deadline.
         let edit =
             matches!(&taken, Taken::Edit(_) | Taken::Undo(_)) && bytes.len() as u64 <= INTENT_MOST;
-        let due = intent
-            .expiry
-            .min(now.saturating_add(open_for(edit, self.deadline)));
+        let due = intent.expiry.min(
+            self.opened(now)
+                .saturating_add(open_for(edit, self.deadline)),
+        );
+        // (`opened` may record this tick's `Late` input: after the intent's own, in a live run and its replay alike.)
         self.deadlines.open(body, id, due);
         self.in_flight.insert((key.clone(), sequence), id);
         if matches!(&taken, Taken::Engine(a) if matches!(a.verb, engine::Verb::SetDown | engine::Verb::Put))
@@ -5290,7 +5304,9 @@ impl Clock {
         let id = request.id;
         let body = request.basis.moved.id;
         self.next_intent += 1;
-        let due = intent.expiry.min(now.saturating_add(self.deadline));
+        let due = intent
+            .expiry
+            .min(self.opened(now).saturating_add(self.deadline));
         self.deadlines.open(body, id, due);
         self.inputs.push(Input::Intent {
             id,
@@ -9123,6 +9139,26 @@ impl Clock {
         }
     }
 
+    /// Where the open time of an act taken in the tick that starts at `now` is counted from (#8614): the newest tick
+    /// due by the clock, when this one runs late. A clock behind (a slow start, a held clock thread) runs its owed
+    /// ticks back to back, each at its own past start: counted from there, the act's deadline was already behind the
+    /// machine's clock, the catch-up passed it in milliseconds, and an act that waits on a check off the clock (a
+    /// creator's edit) ended `act.timed-out` before its check could come back. On time it is `now`.
+    ///
+    /// The clock's reading is an input from outside, so a tick that counts from past its own start says so to the
+    /// recorder, once ([`Input::Late`]); a replay in lockstep is given it back ([`Config::late`]) and counts from
+    /// the same world time, so the act ends at the same tick.
+    fn opened(&mut self, now: Micros) -> Micros {
+        let from = self.newest_due.map_or(now, |due| due.max(now));
+        if from > now && !self.late_said {
+            self.late_said = true;
+            self.inputs.push(Input::Late {
+                due: u64::try_from(from).unwrap_or(0),
+            });
+        }
+        from
+    }
+
     fn tick(&mut self, n: i64, now: Micros) {
         let on = self.measures.is_some();
         let mark = || on.then(measures::steady_us);
@@ -9134,6 +9170,11 @@ impl Clock {
         self.checkpoint();
         at[1] = mark();
         self.tick = n;
+        // #8614: a replay's tick that ran late live counts its acts' open time from where the live run did.
+        self.late_said = false;
+        if let Some(due) = self.late_at.remove(&n) {
+            self.newest_due = Some(due);
+        }
         // A restart finishes prior acceptance, never replays its action or infers physical success (#5911).
         // This follows checkpoint capture and precedes arrivals; replies use the normal tick sync.
         for context in std::mem::take(&mut self.interrupted_setdowns) {
@@ -10862,6 +10903,15 @@ pub fn start<S: Storage + 'static>(
     }
     let tick = cfg.tick;
     let planner_wait = cfg.planner_wait;
+    let late_at: BTreeMap<i64, Micros> = std::mem::take(&mut cfg.late)
+        .into_iter()
+        .map(|(tick, due)| {
+            (
+                i64::try_from(tick).unwrap_or(i64::MAX),
+                i64::try_from(due).unwrap_or(i64::MAX),
+            )
+        })
+        .collect();
     let planned_at: BTreeMap<Micros, u64> = std::mem::take(&mut cfg.planned)
         .into_iter()
         .map(|(at, n)| (i64::try_from(at).unwrap_or(i64::MAX), n))
@@ -11254,6 +11304,9 @@ pub fn start<S: Storage + 'static>(
         scheduled: BTreeMap::new(),
         inputs: Vec::new(),
         outstanding: 0,
+        newest_due: None,
+        late_at,
+        late_said: false,
         auditor: Auditor::new(),
         tally: Tally::default(),
         audit: cfg.audit,
@@ -11587,6 +11640,8 @@ pub fn start<S: Storage + 'static>(
                     continue;
                 }
                 // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
+                // #8614: how far the clock has got, for the acts this tick takes.
+                c.newest_due = ticker.newest_due(&mut *pace).ok();
                 if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| {
                     c.tick(n, s);
                     thread_ticked.fetch_max(handed_after(s), std::sync::atomic::Ordering::Release);
@@ -13833,6 +13888,42 @@ mod tests {
         assert!(still_open(&rx), "open until its deadline");
         // And by HAND0 + 110 ms: ended at that tick.
         run_until(&world, &clock, HAND0 + DEADLINE + 10_000);
+        assert_eq!(reason(&answer(&rx)), TIMED_OUT);
+        world.stop();
+    }
+
+    /// #8614: an act taken by a clock that is behind keeps its whole open time. The clock is moved 2 s on in one step,
+    /// as a slow start or a held clock thread leaves it, so the owed ticks run back to back, each at its own past
+    /// start, and the first of them takes the act. Counted from that tick's start, its deadline was 1.9 s behind the
+    /// clock: the catch-up ended it `act.timed-out` at once, before a check off the clock could come back (a creator's
+    /// edit sent as a loaded machine's world came up). It is open for its deadline from the newest tick due.
+    #[test]
+    fn an_act_taken_while_the_clock_catches_up_is_open_for_its_deadline_from_the_newest_tick_due() {
+        const DEADLINE: Micros = 100_000;
+        const BEHIND: Micros = 2_000_000;
+        let (clock, pace) = by_hand();
+        let w = toggles::World::build(1, 4, 0);
+        let pairs = w.pairs.clone();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.tick = Duration::from_millis(10);
+        cfg.checkers = 0;
+        cfg.deadline = DEADLINE;
+        cfg.clock = Some(pace);
+        let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
+        run_until(&world, &clock, HAND0);
+        let rx = send(
+            &world,
+            &toggle(pairs[3].0, pairs[3].1, 1, HAND0 + 60_000_000),
+        );
+        // The clock unmoved: the act is in hand before the next tick can run.
+        run_until(&world, &clock, HAND0);
+        // 200 ticks owed at once: the first takes the act, and the rest run past its start by 2 s.
+        run_until(&world, &clock, HAND0 + BEHIND);
+        assert!(still_open(&rx), "open after the catch-up");
+        // The newest tick due as it was taken started at HAND0 + 2 s: open until the tick 100 ms after that one.
+        run_until(&world, &clock, HAND0 + BEHIND + DEADLINE - 10_000);
+        assert!(still_open(&rx), "open until its deadline");
+        run_until(&world, &clock, HAND0 + BEHIND + DEADLINE);
         assert_eq!(reason(&answer(&rx)), TIMED_OUT);
         world.stop();
     }

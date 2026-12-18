@@ -154,6 +154,31 @@ fn a3_after_an_overrun_ticks_run_back_to_back_until_caught_up() {
     assert_eq!(t.world(), clock.at - R0);
 }
 
+/// #8614: the newest tick due is read without running a tick or carrying world time forward: the next tick's start
+/// on time, the start of the tick the clock has reached when the loop is behind, and never before the world time
+/// already reached.
+#[test]
+fn i8614_the_newest_tick_due_is_read_without_carrying_the_loop_forward() {
+    let (line, m) = timeline();
+    // Readings: on time; 325 ms on (six ticks and a half behind); then the clock read 100 ms back.
+    let mut clock = Fake::new(R0, vec![0, 325_000, -100_000]);
+    let mut t = Ticker::new(line, m, None, R0).unwrap();
+    assert_eq!(t.newest_due(&mut clock).unwrap(), 0, "on time: tick 0's");
+    assert_eq!(t.newest_due(&mut clock).unwrap(), 6 * TICK, "behind");
+    assert_eq!((t.next_tick(), t.world()), (0, 0), "nothing ran or moved");
+    // Tick 0 runs at its own start, and its readings carry world time to 325 ms.
+    let beat = Heartbeat::new(R0);
+    clock.at = R0 + 325_000;
+    clock.next = 3;
+    let mut ran = Vec::new();
+    t.run_one_due(&mut clock, &beat, &mut |n, start| ran.push((n, start)))
+        .unwrap();
+    assert_eq!(ran, [(0, 0)]);
+    // A reading behind the world time reached does not take the newest tick due back.
+    clock.next = 2;
+    assert_eq!(t.newest_due(&mut clock).unwrap(), 6 * TICK, "never back");
+}
+
 /// A restart: world time is the later of the mapping's for the real time read at start and the last tick logged, so
 /// a wall clock read early (stepped back) never takes world time back; the next tick is the one after the last.
 #[test]

@@ -72,6 +72,10 @@ pub enum Input {
         away: Vec<Id>,
         whole: bool,
     },
+    /// #8614: a free-running clock ran this tick late, and counted the open time of the acts it took from world time
+    /// `due`, the start of the newest tick due by the clock. Recorded only at a tick that took such an act: at every
+    /// other tick an act's open time is counted from its tick's start, as lockstep counts it.
+    Late { due: u64 },
 }
 
 /// Words held by reference, as T8 writes them: `{21: reference}`.
@@ -126,6 +130,7 @@ impl Input {
                 (2, Value::Uint(*at)),
                 (3, Value::Uint(*taken)),
             ]),
+            Input::Late { due } => map(vec![(1, Value::Uint(7)), (2, Value::Uint(*due))]),
             Input::Presence { here, away, whole } => {
                 let ids = |v: &[Id]| Value::Array(v.iter().map(|i| i.to_value()).collect());
                 map(vec![
@@ -196,6 +201,9 @@ impl Input {
                     whole: uint(take(4)?)? == 1,
                 }
             }
+            7 => Input::Late {
+                due: uint(take(2)?)?,
+            },
             n => return refuse("input-bad", format!("input kind {n}")),
         };
         if !m.is_empty() {
