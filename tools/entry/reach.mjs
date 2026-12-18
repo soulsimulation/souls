@@ -6,10 +6,13 @@
 // - A seat or a bed (a slot that admits a body; SEATDEF, slots/mod.rs `check_place_reach`) is out of reach above the
 //   body's standing reach; one with a line of holds (`holds_mm`, slots/holds.rs) is climbed to, so its lowest hold's
 //   height counts in its place.
+// - A thing whose kind names `grip` points is held by them (#8567): each kind a slot lists is judged on its own, its
+//   place reached at the place or at one of that kind's grips, carried there (turned by the slot's `turn_mdeg`); a
+//   kind no stand point reaches is named. A slot that lists no kinds is judged at its place.
 // sim's slots are no part of what the kit or replica's WASM exposes, so the numbers are read from the Rust sources
 // where the world defines them, never copied here: a checkout without them cannot run this check. Lengths are
 // integers, in µm, as the Rust's are.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -61,6 +64,38 @@ export function fromShoulder(at, place) {
   return over > 0 ? Math.max(d, ARM + over) : d;
 }
 
+/** hand_places.rs `grips_of`: the `grip` points of an entry, µm in its own frame. */
+export function gripsOf(entry) {
+  return Object.values(isObj(entry?.points) ? entry.points : {}).filter((p) => p?.role === 'grip').map((p) => um(p.at_mm)).filter(Boolean);
+}
+
+let kindIndex = null;
+/** The grips of a kind by its name (`namespace:name`), read from content/kinds; none for a kind not there. */
+export function kindGrips(kind) {
+  if (!kindIndex) {
+    kindIndex = new Map();
+    const walk = (dir) => {
+      for (const d of readdirSync(dir, { withFileTypes: true })) {
+        const path = new URL(d.name + (d.isDirectory() ? '/' : ''), dir);
+        if (d.isDirectory()) walk(path);
+        else if (d.name.endsWith('.json')) {
+          try { const e = JSON.parse(readFileSync(path, 'utf8')); if (typeof e?.kind === 'string') kindIndex.set(e.kind, gripsOf(e)); } catch { /* not an entry */ }
+        }
+      }
+    };
+    walk(new URL('../../content/kinds/', import.meta.url));
+  }
+  return kindIndex.get(kind) ?? [];
+}
+
+/** Where kind `kind`'s grips are when a thing of it stands at `place` (µm) in slot `slot`, turned by its `turn_mdeg`. */
+function heldAt(slot, place, kind, gripsFor) {
+  const turn = Number.isInteger(slot?.turn_mdeg) ? (slot.turn_mdeg / 1000) * Math.PI / 180 : 0;
+  const [c, s] = [Math.cos(turn), Math.sin(turn)];
+  return (kind === null ? [] : gripsFor(kind))
+    .map(([x, y, z]) => [place[0] + Math.round(x * c + z * s), place[1] + y, place[2] + Math.round(z * c - x * s)]);
+}
+
 /** A slot's places (`places_mm`, else its point), µm. */
 const placesOf = (slot) => (Array.isArray(slot?.places_mm) ? slot.places_mm.map(um) : [um(slot?.at_mm)]).filter(Boolean);
 
@@ -91,7 +126,7 @@ export function handSlots(entry) {
 }
 
 /** The reach findings of an entry: {path, reason, fix}, none when every hand place is reached. */
-export function reachFindings(entry) {
+export function reachFindings(entry, gripsFor = kindGrips) {
   const hands = handSlots(entry);
   if (!hands.length) return [];
   const work = workPoints(entry);
@@ -102,12 +137,16 @@ export function reachFindings(entry) {
   }
   const out = [];
   for (const slot of new Set(hands.map((h) => h.slot))) {
-    for (const [k, place] of placesOf(entry.slots[slot]).entries()) {
-      const [name, d] = work.map(([n, at]) => [n, fromShoulder(at, place)]).reduce((a, b) => (b[1] < a[1] ? b : a));
-      if (d <= ARM) continue;
-      const mm = place.map((v) => v / 1000);
-      out.push({ path: `slots.${slot}`, reason: `slot ${slot}'s place ${k + 1} at [${mm.join(', ')}] mm is ${(d / 1000).toFixed(0)} mm from the shoulder at its nearest stand point ${name}; a hand reaches ${ARM / 1000} mm`,
-        fix: `add a stand point within reach of [${mm.join(', ')}] mm, or move the place nearer one` });
+    const s = entry.slots[slot], kinds = Array.isArray(s?.kinds) && s.kinds.length ? s.kinds : [null];
+    for (const [k, place] of placesOf(s).entries()) {
+      for (const kind of kinds) {
+        const holds = [place, ...heldAt(s, place, kind, gripsFor)];
+        const [name, d] = work.map(([n, at]) => [n, Math.min(...holds.map((h) => fromShoulder(at, h)))]).reduce((a, b) => (b[1] < a[1] ? b : a));
+        if (d <= ARM) continue;
+        const mm = place.map((v) => v / 1000), of = kind === null ? '' : ` for ${kind}`;
+        out.push({ path: `slots.${slot}`, reason: `slot ${slot}'s place ${k + 1} at [${mm.join(', ')}] mm${of} is ${(d / 1000).toFixed(0)} mm from the shoulder at its nearest stand point ${name}; a hand reaches ${ARM / 1000} mm`,
+          fix: `add a stand point within reach of [${mm.join(', ')}] mm${of}, or move the place nearer one` });
+      }
     }
   }
   return out;

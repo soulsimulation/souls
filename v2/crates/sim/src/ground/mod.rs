@@ -350,7 +350,7 @@ fn grow(ring: &[P], d: i64) -> Vec<P> {
 /// A box (its four corners, µm, in order) grown by `d` mm in its own axes: its faces move out by exactly `d`, its
 /// corners are cut at 45° by the octagon whose edges touch the circle (tan 22.5° per million, rounded up), so they
 /// lie outside the true arc. Eight points, µm; `None` for a box with no width.
-fn grow_box(c: &[[i64; 2]; 4], d: i64) -> Option<[[i64; 2]; 8]> {
+pub(crate) fn grow_box(c: &[[i64; 2]; 4], d: i64) -> Option<[[i64; 2]; 8]> {
     let (e1, e2) = (
         [c[1][0] - c[0][0], c[1][1] - c[0][1]],
         [c[3][0] - c[0][0], c[3][1] - c[0][1]],

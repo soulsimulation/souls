@@ -558,7 +558,8 @@
     "not_enough_water": "Not enough water remains in this reservoir; lower another glass to recover water first.",
     "glass_full": "That glass cannot hold that much; it holds 300 g.",
     "glass_low": "That glass holds less water than that.",
-    "howto_play": "With empty hands, pour water from the reservoir into a glass to tune it, lower it to free water, and strike a glass to sound it."
+    "howto_play": "With empty hands, pour water from the reservoir into a glass to tune it, lower it to free water, and strike a glass to sound it.",
+    "howto_tune": "With empty hands, pour grams of water from the reservoir into a glass, or lower a glass to give grams back; each glass holds 0 to 300 g."
   },
   "card": {
     "text": "card",
@@ -570,10 +571,54 @@
       "text": "howto_play",
       "steps": [
         {
-          "form": "fill_1"
+          "form": "fill_1",
+          "args": {
+            "grams": 100
+          }
         },
         {
           "form": "strike_1"
+        }
+      ]
+    },
+    "tune": {
+      "text": "howto_tune",
+      "steps": [
+        {
+          "form": "fill_2",
+          "args": {
+            "grams": 50
+          }
+        },
+        {
+          "form": "strike_2"
+        },
+        {
+          "form": "fill_3",
+          "args": {
+            "grams": 50
+          }
+        },
+        {
+          "form": "strike_3"
+        },
+        {
+          "form": "lower_1",
+          "args": {
+            "grams": 50
+          }
+        },
+        {
+          "form": "lower_2",
+          "args": {
+            "grams": 50
+          }
+        },
+        {
+          "form": "lower_3",
+          "args": {
+            "grams": 50
+          }
         }
       ]
     }

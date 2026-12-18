@@ -45,6 +45,8 @@
 //! Not here: moves themselves and cancel rules (B2), gateway intents (lane I), drawing (lane V), and the transfer
 //! records of a crossing (N6's `mover::cross`).
 
+mod returning;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::gaits::Ground;
@@ -476,6 +478,10 @@ impl Track {
     /// steps. Consumes reached points, without changing a body or admitting its landing.
     /// Admission may step a cloned track to check the positions the controller will execute.
     pub fn step_position(&mut self, from: Vec3, dt: Micros) -> R<Vec3> {
+        self.step_line(from, dt, false)
+    }
+
+    fn step_line(&mut self, from: Vec3, dt: Micros, stop_at_turn: bool) -> R<Vec3> {
         if dt <= 0 {
             return refuse("tick-not-positive", format!("{dt} µs"));
         }
@@ -487,6 +493,9 @@ impl Track {
                 reach -= d;
                 p = next;
                 self.line.remove(0);
+                if stop_at_turn && p != from {
+                    break;
+                }
                 continue;
             }
             let part = |a: i64, b: i64| a + (i128::from(b - a) * reach / d) as i64;
@@ -502,6 +511,7 @@ impl Track {
         body: &mut Moved,
         surfaces: &BTreeMap<Id, Surface>,
         dt: Micros,
+        returning: bool,
     ) -> R<bool> {
         // Check the actual destination before consuming even the first
         // waypoint. The line and the landing can be in different frames.
@@ -510,7 +520,7 @@ impl Track {
             .or_else(|| self.line.last().copied())
             .unwrap_or(body.pose.position);
         let mut landed = landing(surfaces, self.to, body, end)?;
-        let p = self.step_position(body.pose.position, dt)?;
+        let p = self.step_line(body.pose.position, dt, returning)?;
         let old = body.pose.position;
         let v = |a: i64, b: i64| ((i128::from(b - a) * 1_000_000) / i128::from(dt)) as i64;
         body.linear = Vec3::new(v(old.x, p.x), v(old.y, p.y), v(old.z, p.z));
@@ -536,6 +546,7 @@ struct Slot {
     track: Option<Track>,
     /// A recut in mid-crossing must not strand the body off its support.
     track_started: bool,
+    trip: Option<Box<returning::Trip>>,
     /// The activity that installed the current stance track; ordinary replacements are unowned.
     track_activity: Option<Id>,
     /// Identity of this activity-owned installation, including identical replacements.
@@ -565,6 +576,9 @@ struct Slot {
     /// The points the glide passes through on its way to its end, in order (#7373: a line of holds climbed,
     /// [`Controller::glide_along`]); empty for a straight glide.
     glide_via: Vec<Vec3>,
+    /// Where the world's carry of it out of a place it held lands it ([`Controller::carry_out`], #8584): the node and
+    /// the point. It counts only while its track still lands there.
+    out_to: Option<(Id, Vec3)>,
 }
 
 /// Immutable admission basis. Resource claims, input and crossing state are checked again before a change.
@@ -576,6 +590,22 @@ pub struct BuildBasis {
     input: Input,
     track: Option<Track>,
     gliding: bool,
+    /// Where the world's own move under way lands it on dry ground, as [`Controller::dry_landings`] names it: the node
+    /// and the point. A glide that lands (a step off a seat), or its carry out of a place it held
+    /// ([`Controller::carry_out`]: a step down from a place it stood in, a climb out, #8584). None for a body the world
+    /// is not moving so, or gliding to land nowhere.
+    lands_dry: Option<(Id, Vec3)>,
+}
+
+impl BuildBasis {
+    /// Where the world's own move under way lands this body on dry ground (#8572, #8584): the node and the point. Such a
+    /// body stands on no triangle while it moves (a step off a seat, a step down from a place it stood in and a climb
+    /// out all start inside the clearance round their thing), and is placed on that node's surface, as it is then,
+    /// when it lands. So an edit places it at its landing, never at its point under way
+    /// ([`crate::walk::town::RebindSurfaces::place`]).
+    pub fn lands_dry(&self) -> Option<(Id, Vec3)> {
+        self.lands_dry
+    }
 }
 
 /// A captured admission basis and one opaque off-clock target-triangle certificate.
@@ -615,6 +645,10 @@ pub trait Joint {
         _: Micros,
         _: &dyn Fn(Id) -> Option<Id>,
     ) {
+    }
+    /// A load can occupy space even when none of its crew is stepping.
+    fn has_obstacles(&self) -> bool {
+        false
     }
     /// Probe a non-member after the mover has applied the actual surface and track constraints.
     /// A crew may still have to stand, so an outsider must clear the currently occupied material.
@@ -775,6 +809,9 @@ impl Slot {
         if Self::covers(family, Class::Voice, held) {
             self.voice = Voice::default();
         }
+        if locomotion {
+            self.release_crossing();
+        }
         for r in held {
             self.input.moves.remove(r);
         }
@@ -885,6 +922,7 @@ impl Controller {
                 track_generation: 0,
                 track_len: 0,
                 track_started: false,
+                trip: None,
                 landing: 0,
                 along: None,
                 ends: Vec::new(),
@@ -895,6 +933,7 @@ impl Controller {
                 lands: None,
                 glide: None,
                 glide_via: Vec::new(),
+                out_to: None,
             },
         );
         Ok(())
@@ -991,6 +1030,17 @@ impl Controller {
             input: s.input.clone(),
             track: s.track.clone(),
             gliding: s.glide.is_some(),
+            lands_dry: match (&s.glide, &s.track) {
+                (Some((g, _)), _) => g.land.map(|node| (node, g.to)),
+                (None, Some(t)) if t.link.is_none() => s.out_to.filter(|&o| {
+                    Some(o)
+                        == t.arrive
+                            .or_else(|| t.line.last().copied())
+                            .map(|p| (t.to, p))
+                }),
+                _ => None,
+            }
+            .filter(|_| s.stands_on() == Ground::Dry),
         })
     }
 
@@ -1066,17 +1116,26 @@ impl Controller {
             let Some(current) = self.build_basis(before.moved.id) else {
                 return refuse("edit.body-stale", "prepared body missing");
             };
+            // #8572, #8584: a body the world still moves (a glide, or its own carry along a track) to the landing it was
+            // prepared at stands on no triangle: it is placed on the surface as it is then when it lands, and the commit
+            // checks that landing (`Town::check_landings`). One that has landed since is certified at its landing,
+            // where it was prepared. A carry's line shortens as it goes, so its landing is what is compared.
+            let moving = current.gliding || current.track.is_some();
+            let landing = before.lands_dry.is_some() && current.lands_dry == before.lands_dry;
+            let landed = before.lands_dry.is_some() && !moving;
             if current.build != before.build
                 || current.claims != before.claims
-                || current.track != before.track
-                || current.track.is_some()
-                || current.gliding
+                || (current.track != before.track && !landing && !landed)
+                || (moving && !landing)
                 || current.moved.pose.frame != before.moved.pose.frame
                 || current.moved.pose.support != before.moved.pose.support
                 || !self.bodies.contains_key(&before.moved.id)
                 || !seen.insert(before.moved.id)
             {
                 return refuse("edit.body-stale", "prepared body changed");
+            }
+            if moving {
+                continue;
             }
             match target.triangle.rebind(&current.moved) {
                 Some(after) => out.push((current, after)),
@@ -1311,7 +1370,11 @@ impl Controller {
     /// still. `crossing-under-way` when it is already carried.
     pub fn cross(&mut self, body: Id, driver: Driver, track: Track) -> R<()> {
         self.slot(body)?.steers(driver)?;
-        self.carry(body, track)
+        self.carry(body, track)?;
+        if let Some(trip) = &mut self.slot(body)?.trip {
+            trip.driver = Some(driver);
+        }
+        Ok(())
     }
 
     /// The world turns `body` to `facing` by its own rule, with no driver (#5067: a carrier faces where it holds its
@@ -1336,14 +1399,36 @@ impl Controller {
         s.input.velocity = Vec3::ZERO;
         s.touched = true;
         let across = track.link.is_some();
+        s.trip = track.link.map(|_| returning::Trip::new(&s.moved, &track));
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
         s.track_started = false;
         s.track_activity = None;
+        s.out_to = None;
         if across {
             self.near.remove_body(body);
             self.crossing.insert(body);
         }
+        Ok(())
+    }
+
+    /// The world's own carry of `body` out of a place it held, onto its floor (#8584): a step down from a place it stood
+    /// in, a climb out. As [`Controller::carry`]; while it is carried to where `track` lands, an edit near it judges it
+    /// there ([`BuildBasis::lands_dry`]), as a glide off a seat is (#8572), not at its point under way, which starts
+    /// inside the clearance round the thing it leaves.
+    pub fn carry_out(&mut self, body: Id, track: Track) -> R<()> {
+        let lands = track
+            .link
+            .is_none()
+            .then(|| {
+                track
+                    .arrive
+                    .or_else(|| track.line.last().copied())
+                    .map(|p| (track.to, p))
+            })
+            .flatten();
+        self.carry(body, track)?;
+        self.slot(body)?.out_to = lands;
         Ok(())
     }
 
@@ -1373,6 +1458,7 @@ impl Controller {
             return refuse("crossing-under-way", replica::world_model::show(body));
         }
         s.track = None;
+        s.out_to = None;
         s.glide = None;
         s.glide_via = Vec::new();
         Ok(())
@@ -1456,6 +1542,8 @@ impl Controller {
             s.landing = HOLD_MAX;
             return Ok(false);
         };
+        // The landing ladder owns this reversal. Never reverse it a second time.
+        s.trip = None;
         t.to = node;
         t.line = line;
         t.hold = true;
@@ -1486,6 +1574,7 @@ impl Controller {
         s.track = Some(track);
         s.track_started = false;
         s.track_activity = None;
+        s.out_to = None;
         Ok(())
     }
 
@@ -1624,6 +1713,7 @@ impl Controller {
         s.moved.piece = placed.piece;
         s.moved.tri = placed.tri;
         s.track = None;
+        s.out_to = None;
         s.track_activity = None;
         s.track_len = 0;
         s.landing = 0;
@@ -2052,6 +2142,18 @@ impl Controller {
         threads: usize,
         joint: &mut dyn Joint,
     ) -> Stepped {
+        self.step_in(surfaces, dt, at, threads, joint, None)
+    }
+
+    pub(crate) fn step_in<'a>(
+        &mut self,
+        surfaces: impl Fn(Id, Size, Ground) -> Option<&'a BTreeMap<Id, Surface>> + Sync,
+        dt: Micros,
+        at: Micros,
+        threads: usize,
+        joint: &mut dyn Joint,
+        tree: Option<&replica::tree::Tree>,
+    ) -> Stepped {
         let mut out = Stepped::default();
         for id in std::mem::take(&mut self.woken) {
             if let Some(s) = self.rested.get_mut(&id) {
@@ -2207,6 +2309,9 @@ impl Controller {
         // One body's step of this tick, into what it gives: the same for a crew's copy and for every other body.
         let step_body = |id: Id, s: &mut Slot, o: &mut Gave| {
             match surfaces(id, s.build.size, s.stands_on()) {
+                on if s.returning() && !s.can_land_back(on, dt) => {
+                    s.stand_held(id, at, o);
+                }
                 Some(_) if hold.contains(&id) => {
                     // Held at its track's end: it stands there, still carried, out of "who is near".
                     s.stand_held(id, at, o);
@@ -2228,10 +2333,12 @@ impl Controller {
             }
         };
         // #6300: each crew's bodies stepped on copies, and kept together or not at all. What each gave waits for its
-        // place in body order. No crew, no map: every body steps in its run as on its own.
+        // place in body order. No crew or obstacle, no map: every body steps in its run as on its own.
         let crews = joint.crews(at);
-        let joined = (!crews.is_empty())
-            .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, at)));
+        let joined = (!crews.is_empty()
+            || joint.has_obstacles()
+            || self.crossing.iter().any(|&id| self.guarded_link(id)))
+        .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, at, tree)));
         let mut slots: Vec<(Id, &mut Slot)> =
             self.bodies.iter_mut().map(|(&id, s)| (id, s)).collect();
         let step_run = |run: &mut [(Id, &mut Slot)]| {
@@ -2301,6 +2408,7 @@ impl Controller {
         joint: &mut dyn Joint,
         step_body: &dyn Fn(Id, &mut Slot, &mut Gave),
         at: Micros,
+        tree: Option<&replica::tree::Tree>,
     ) -> BTreeMap<Id, Gave> {
         let mut joined: BTreeMap<Id, Gave> = BTreeMap::new();
         // Probe only moving non-crew bodies on copies. Retain the ordinary output order.
@@ -2334,12 +2442,14 @@ impl Controller {
                 }
             }
         }
+        self.reserve_crossings(tree, &mut paths, &mut blocked);
         // The step was tried on a copy. Stand at the original supported point and
         // retain the order. No rejected sample reaches the index or the log.
         for id in blocked {
             if let Some(slot) = self.bodies.get_mut(&id) {
                 let mut out = Gave::default();
                 slot.stand_held(id, at, &mut out);
+                slot.blocked_link(id, &mut out);
                 joined.insert(id, out);
             }
         }
@@ -2532,23 +2642,33 @@ impl Slot {
             return true;
         }
         if let Some(t) = self.track.as_mut() {
-            let result = t.advance(&mut self.moved, surfaces, dt);
+            let returning = self.trip.as_ref().is_some_and(|r| r.returning);
+            let result = t.advance(&mut self.moved, surfaces, dt, returning);
             if result.is_ok() {
                 self.moved.pose.orientation = self.input.facing;
             }
             match result {
                 Ok(true) => {
+                    self.trip = None;
                     self.track = None;
+                    self.out_to = None;
                     self.track_activity = None;
                     self.ground = self.lands.take().unwrap_or(Ground::Dry);
                     self.input.velocity = Vec3::ZERO;
                     // A changed input: logged at the next step (B2's `touched`).
                     self.touched = true;
                 }
-                Ok(false) => self.track_started = true,
+                Ok(false) => {
+                    self.track_started = true;
+                    if let Some(trip) = self.trip.as_mut() {
+                        trip.wait = 0;
+                    }
+                }
                 Err(r) => {
                     if !self.track_started {
+                        self.trip = None;
                         self.track = None;
+                        self.out_to = None;
                         self.track_activity = None;
                         self.lands = None;
                     }

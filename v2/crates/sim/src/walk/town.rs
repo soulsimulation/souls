@@ -803,16 +803,27 @@ impl RebindSurfaces {
             let Some((surface, offset)) = self.0.get(&key) else {
                 return Err(refusal("edit.body-stale", "prepared body changed"));
             };
+            // #8572, #8584: a body the world moves to land on this node (a step off a seat, a step down from a place it
+            // stood in, a climb out) is placed where it lands, never at its point under way, which starts inside the
+            // clearance round the thing it leaves: there the edit was refused `off-surface` until it landed. It is
+            // placed there afresh when it lands.
+            let pose = match before.lands_dry() {
+                Some((node, to)) if node == key.1 => replica::pose::Pose {
+                    position: to,
+                    ..before.moved.pose
+                },
+                _ => before.moved.pose,
+            };
             let mut moved = surface.place_built(
                 before.moved.id,
-                before.moved.pose.frame,
-                before.moved.pose.position,
-                before.moved.pose.orientation,
+                pose.frame,
+                pose.position,
+                pose.orientation,
                 before.build,
             )?;
             moved.linear = before.moved.linear;
             let triangle = surface.rebind_triangle(moved.piece, moved.tri, *offset)?;
-            if moved.pose != before.moved.pose {
+            if moved.pose != pose {
                 return Err(refusal(
                     "edit.body-support-changed",
                     "prepared support differs",
@@ -4536,6 +4547,19 @@ impl<'a> View<'a> {
         r
     }
 
+    /// Check continuous level support for a possible leg around a stationary obstacle.
+    pub(crate) fn clear_level_from(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
+        let Some(surface) = self.surface_of(body) else {
+            return false;
+        };
+        let y = body.pose.position.y;
+        let start = Vec3::new(from[0], y, from[1]);
+        let end = Vec3::new(to[0], y, to[1]);
+        surface.land(body, start).is_ok_and(|placed| {
+            placed.pose.position == start && surface.check_level_chord(&placed, end).is_ok()
+        })
+    }
+
     fn straight(&self, body: &Body, to: [i64; 2], within: i64) -> Result<bool, Refusal> {
         let node = node_of(body);
         let s = self
@@ -4711,6 +4735,38 @@ impl<'a> View<'a> {
         let p = Vec3::new(to.at[0] * 1000, to.at[1] * 1000, to.at[2] * 1000);
         let passage = in_passage_indexed(self.buildings, self.passages, self.ground, node, p, None);
         (!passage && self.map.may_reach(start.piece, to.piece)).then_some(p)
+    }
+
+    /// Whether `p` (µm, `node`'s frame) lies in the passage of a doorway or stair with an end on `node` and another on
+    /// floor `floor` ([`in_passage_indexed`]'s passages): a place that link joins to `floor` (#8563: a door's point on
+    /// the ground in its doorway, from the building's floor). One test per link on `node`.
+    pub fn in_passage_joined(&self, node: Id, p: Vec3, floor: Id) -> bool {
+        let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
+        links.iter().any(|&(bi, li)| {
+            let b = &self.buildings[bi as usize];
+            let l = &b.links[li as usize];
+            l.ends.iter().flatten().any(|e| e.floor == floor)
+                && link_passage(b, l, self.ground, node, p, None, false, CLEARS) != Lies::Clear
+        })
+    }
+
+    /// [`View::stand_reached`] for a body that acts at thing `door`'s own doorway (#8563): a place in that doorway, or
+    /// at any doorway's mouth, counts, as [`View::walk_end`]'s mouth search lets a walk end there
+    /// ([`in_mouth_indexed`]). One lookup, no route search.
+    pub fn stand_reached_at_door(
+        &self,
+        node: Id,
+        at: Vec3,
+        from: (Id, Vec3),
+        door: Option<Id>,
+    ) -> Option<Vec3> {
+        let to = self.map.spot(node, at)?;
+        let start = self.map.spot_near(from.0, from.1, AT_EDGE)?;
+        let p = Vec3::new(to.at[0] * 1000, to.at[1] * 1000, to.at[2] * 1000);
+        let (b, s, g) = (self.buildings, self.passages, self.ground);
+        let clear =
+            !in_passage_indexed(b, s, g, node, p, door) || in_mouth_indexed(b, s, g, node, p, door);
+        (clear && self.map.may_reach(start.piece, to.piece)).then_some(p)
     }
 
     /// Where `body` would stand at point `p` of the open ground (µm, the ground's frame; its height is not read): of

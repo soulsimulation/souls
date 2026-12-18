@@ -19,11 +19,12 @@ before implementation. No procedure framework, kind or actor IDs in engine code,
 blind playback or universal planner is authorized. Parts and connections retain their identities. A parameterized
 plan maker suffices; agent and God Mode authoring and on-building storage remain V2.
 
-The supported variations are 13-place one bay, 25-place two bays without a stair, 31-place three adjacent bays,
-and a 23-place asymmetric configuration. The 13-place bay is the gate; the others are nightly tests (see
-[delivery](#delivery-and-evidence)). Exact plan revisions, part counts, working heights and site/material
-prerequisites belong in the evidence. Keep old revision bytes and conformance supplements; an omitted required place is incomplete.
-A supported raised deck does not imply access to it or supplying a true upper floor.
+The gate uses one 13-place bay. The contract also calls for nightly coverage of a 25-place
+two-bay plan without a stair, 31 places in three adjacent bays and a 23-place asymmetric layout.
+Count a variation as exercised only with a matching run and test result. Record the exact plan revision,
+part count, working heights and site and material prerequisites. Keep previous revisions and conformance
+supplements. An omitted required place is incomplete. A supported raised deck alone establishes neither
+access to the deck nor delivery to an upper floor.
 
 ## Safety and departure
 
@@ -44,11 +45,11 @@ recovery through supported actions after prerequisites are restored. Distinguish
 proposed approach, a missing supported method, and missing materials, members or site prerequisites. Prepared
 authored staging is legitimate. Arbitrary immediate departure and guaranteed automatic recovery remain V2.
 
-#5851 requires an applicability audit: determine which Turn defects construction can avoid and which remain
-reachable through ordinary commands. The changed construction policy neither automatically retires #5851 nor
-authorizes an obsolete policy repair. #5995's general request/Stop service remains required. #5858's support
-consumer must judge actual executed controller steps, including steps crossing authored vertices; endpoint
-checks alone are insufficient. These safety obligations are not waived by the narrower completion scope.
+Check which turn paths ordinary commands and construction can reach. The turn guards in #7881
+and the joint crew and load step in #7886 cover specific failures from #5851 and #6300. Keep the
+request service during overdue ticks (#6018) and verify support on the actual controller steps
+even when a step crosses an authored vertex (#5858). See `check_track_support` in
+[turning.rs](../../v2/crates/worldd/src/engine/turning.rs). Endpoint checks alone are insufficient.
 
 ## Restart and recovery
 
@@ -57,11 +58,14 @@ exactly-once effects. Exact animation continuation is not required. Admitted ret
 pause with demonstrated recovery is acceptable. No save editing, teleport, wipe or restart loop counts as recovery.
 Distinguish clean restart, interrupted operation and crash replay; none proves every other case.
 
-Retain the current-source tests `pending_landing_kill_reopens_the_actual_durable_world`,
-`pending_landing_exact_request_is_not_readmitted_after_restart` and
-`one_beam_resumes_after_restart_without_another_join`, plus the twenty settled-daemon no-displacement evidence
-where source applicability holds. Focus remaining restart proof on meaningful rack placement/commit boundaries;
-no exhaustive crash programme is required. Fix observed crash causes rather than using restart as a build step.
+Keep the pending landing checks in [pending_map_restart.rs](../../v2/crates/worldd/tests/pending_map_restart.rs)
+and `member_frame_restarts_after_the_lay_without_another_join` in
+[member_part.rs](../../v2/crates/worldd/tests/edit_served/member_part.rs). The latter restarts after a
+frame is set down, before the raise. Preserve the separate beam requirement recorded as
+`one_beam_resumes_after_restart_without_another_join` and the twenty settled-daemon no-displacement
+observations where their source still applies. A frame restart alone cannot establish beam recovery.
+Focus additional checks on meaningful placement and commit boundaries. Fix observed crashes rather
+than using restart as a build step.
 
 ## Visual acceptance
 
@@ -79,16 +83,16 @@ later behavior. The historical #5988 clip is not current-page or full-build proo
 
 The gate is the one the lane tracker #6392 set. It replaces the six-build, two-runs-each acceptance of 4 December.
 
-- **In pull-request CI:** the four one-part tests, the no-load control, the timber shade (five parts, not a rack)
-  and one 13-place build. The 13-place bay is the one whole build in pull-request CI.
-- **Nightly:** the 25-, 23- and 31-place builds. They are tests, not gates.
-- **Done:** on soul.game, in a fresh flat world, a god places the 13-place plan and its parts; four Souls, each
-  driven by a real agent through the released client, join once and later leave. All 13 places are filled with
-  their 24 joints, with no restart and no creator edit after the first join, twice, on two fresh sites. The
-  timber shade is built the same way once. One uncut, real-speed clip of the second pass is taken from the page.
+- **Pull-request CI** covers the four one-part tests, the no-load control and two whole builds,
+  the five-part timber shade and the 13-place bay.
+- **Nightly runs** should cover the 25-, 23- and 31-place builds. These remain outside the pull-request gate.
+- **Live proof** requires a fresh flat world on soul.game. A god places the 13-place plan and its parts.
+  Four Souls, each driven by a real agent through the released client, join once and later leave.
+  All 13 places are filled with their 24 joints, with no restart and no creator edit after the first join,
+  twice on two fresh sites. The timber shade is built the same way once. One uncut, real-speed clip of the second pass is taken from the page.
 
-A whole build is never the debugging loop: a failing build is cut down to a one-part test first. Static checking
-is not execution. Proof is `ci` on the pull request and the named test's line in its log. Carry safety (#6300)
-and turn guards (#5851) are defects in every ordinary carry; they are fixed after the engine work, and do not gate
-this delivery. Changing an inappropriate test requires the revised contract and [V2](group-builds-v2.md)
-preservation, not silent weakening or deletion. This contract grants no merge or release authority.
+Reduce a failing build to one operation first. Record the pull request, CI run and named test result
+for each case. Static validation alone cannot demonstrate execution. The ordinary carry issues #6300
+and #5851 have their own regression coverage. Preserve the physical checks above on every path.
+Any change to an inappropriate test requires the revised contract and [V2](group-builds-v2.md)
+preservation. Keep earlier failures visible. This contract grants no merge or release authority.

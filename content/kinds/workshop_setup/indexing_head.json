@@ -303,7 +303,8 @@
     "workshop": "workshop",
     "unlock_first": "Withdraw the locating pin before indexing the head.",
     "indexer": "indexer",
-    "pin": "pin"
+    "pin": "pin",
+    "howto_index": "Withdraw the pin, turn the head to position 0, 1 or 2, then engage the pin."
   },
   "card": {
     "text": "card",
@@ -312,5 +313,24 @@
       "indexer",
       "pin"
     ]
+  },
+  "howtos": {
+    "index": {
+      "text": "howto_index",
+      "steps": [
+        {
+          "form": "withdraw_pin"
+        },
+        {
+          "form": "set_index",
+          "args": {
+            "position": 1
+          }
+        },
+        {
+          "form": "engage_pin"
+        }
+      ]
+    }
   }
 }

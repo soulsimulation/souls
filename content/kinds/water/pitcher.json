@@ -23,7 +23,7 @@
       "who": "holder",
       "starts": "act",
       "takes": {
-        "into": { "type": "thing", "select": { "of": "things", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } },
+        "into": { "type": "thing", "select": { "of": "things", "has": "water", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } },
         "amount": { "type": "count" }
       },
       "needs": [
@@ -54,6 +54,6 @@
   },
   "card": { "text": "card", "category": "water", "synonyms": ["jug", "decant"] },
   "howtos": {
-    "decant": { "text": "howto_decant", "steps": [{ "form": "take" }, { "form": "pour" }] }
+    "decant": { "text": "howto_decant", "steps": [{ "form": "take" }, { "form": "pour", "args": { "amount": 100 } }] }
   }
 }

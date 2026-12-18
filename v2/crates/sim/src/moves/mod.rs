@@ -9,7 +9,8 @@
 //!   geometry ([`Reach`]): one distance, no limbs solved, from the hand or from the named tip of a tool held in it
 //!   ([`Reach::tip`], B4). Beyond the move's reach it is refused `out-of-reach` with the
 //!   distance and the reach, and where to stand to reach it when the geometry knows a place ([`Reach::stand_within`],
-//!   `; next: stand at (x, z) mm`, #8187), and nothing changes. At contact the distance is asked again; beyond reach then, the move
+//!   `; next: stand at (x, z) mm`, #8187), or why none ([`Reach::no_stand`], #8530: no place within reach, refused
+//!   [`NO_PLACE_TO_STAND`]; in a slot, rise first), and nothing changes. At contact the distance is asked again; beyond reach then, the move
 //!   is cancelled `out-of-reach`.
 //! - **Seen from afar** (#5063). A move that aims ([`Effector::Aim`]: a look, a point) at a thing the body sees
 //!   ([`Reach::seen`]) beyond its reach but within [`SIGHT`] is made from afar: it starts as any other, its words say
@@ -146,7 +147,31 @@ pub trait Reach {
     fn stand_within(&self, _body: Id, _target: Id, _point: &Name, _reach: i64) -> Option<[i64; 2]> {
         None
     }
+
+    /// Why no place to stand is named ([`Reach::stand_within`] gave none) for a move of reach `reach` at the point
+    /// `point` of `target` (#8530), asked only then: the body is in a slot, no place a body may stand lies within
+    /// reach of the point, or the nearest such place is not joined on foot to where the body stands. None: not
+    /// known, and the words say nothing more. The N lane answers it.
+    fn no_stand(&self, _body: Id, _target: Id, _point: &Name, _reach: i64) -> Option<NoStand> {
+        None
+    }
 }
+
+/// Why a move out of reach names no place to stand (#8530, [`Reach::no_stand`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoStand {
+    /// The body is in a slot (seated, lying, standing in a place): it rises before it walks anywhere.
+    InSlot,
+    /// No place a body may stand lies within reach of the point (over water, high on a wall): refused
+    /// [`NO_PLACE_TO_STAND`].
+    NoPlace,
+    /// The nearest place within reach of the point is not joined on foot to where the body stands.
+    NotJoined,
+}
+
+/// The refusal of a move whose point no place a body may stand reaches (#8530): the name the world's start gives a
+/// form whose walk point no body reaches (worldd's `no_reach`), so a client reads both alike.
+pub const NO_PLACE_TO_STAND: &str = "no-place-to-stand";
 
 /// The effector a move reaches with: the hand's, or the named tip of a tool held in it.
 fn effector(mv: &Move, geo: &impl Reach, body: Id, limb: Option<&Name>) -> Effector {
@@ -197,13 +222,28 @@ fn measure(
     let seen = thing.filter(|&t| aims && d <= SIGHT && geo.seen(body, t));
     // #8187: where to stand to reach it, asked only of a refusal answered, of a move made with a hand or a foot, unless
     // the world does not name the thing (in a closed container).
-    let next = || match thing {
-        Some(_) if place && !aims => geo
-            .stand_within(body, target, &mv.contact, mv.reach)
-            .map_or_else(String::new, |[x, z]| {
-                format!("; next: stand at ({}, {}) mm", x / 1000, z / 1000)
-            }),
+    // #8530: when none is found, why: the refusal says so, and what to do instead where there is something.
+    let mut code = "out-of-reach";
+    let mut next = || {
+        match thing {
+        Some(_) if place && !aims => match geo.stand_within(body, target, &mv.contact, mv.reach) {
+            Some([x, z]) => format!("; next: stand at ({}, {}) mm", x / 1000, z / 1000),
+            None => match geo.no_stand(body, target, &mv.contact, mv.reach) {
+                Some(NoStand::InSlot) => {
+                    "; measured from the place it is in; next: rise, then ask again".to_owned()
+                }
+                Some(NoStand::NoPlace) => {
+                    code = NO_PLACE_TO_STAND;
+                    "; no place a body may stand is within reach of it".to_owned()
+                }
+                Some(NoStand::NotJoined) => {
+                    "; the nearest place within reach of it is not joined on foot to where it stands".to_owned()
+                }
+                None => String::new(),
+            },
+        },
         _ => String::new(),
+    }
     };
     let about = match aimed {
         Some(t) => format!("{mm} mm to {}, reach {reach} mm", show(t)),
@@ -223,9 +263,13 @@ fn measure(
             } else {
                 "not in sight".to_owned()
             };
-            refuse("out-of-reach", format!("{name}: {about}, {why}{}", next()))
+            let words = format!("{name}: {about}, {why}{}", next());
+            refuse(code, words)
         }
-        None => refuse("out-of-reach", format!("{name}: {about}{}", next())),
+        None => {
+            let words = format!("{name}: {about}{}", next());
+            refuse(code, words)
+        }
     }
 }
 

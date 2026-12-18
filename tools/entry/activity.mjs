@@ -15,7 +15,8 @@
 // events. `howto` writes the role's how-to line; `card`, `category` and `synonyms` the card. Everything else in the
 // entry (state, geometry, extra points, extra slots (a place a thing rests in, #8301's bread), extra forms, looks, text) is carried as written. The cases: per role (casesOf),
 // and for each form the file adds, every need met, each need unmet and done (ownFormCases, #7244); a form it cannot
-// write them for is named under `cases_not_written` with why, and one with rule cases in another file is left to them.
+// write them for is named under `cases_not_written` with why, and one whose every-need-met and effect cases another file
+// gives is left to them.
 //
 // --check: an entry written by this tool (first key "from") must equal the expansion byte for byte. A hand-written
 // entry of the same kind (the four the short files were made from) must equal it apart from form names and key order:
@@ -391,16 +392,18 @@ export function casesOf(entry, {written = new Set()} = {}) {
   return {rules: {format: 'souls-form-cases/1', about, cases: rules}, effects: {format: 'souls-effect-cases/1', about, cases: effects}, skipped: own.skipped};
 }
 
-/** The forms of `kind` that rule cases in `dir` already name, but in the file `mine` (this tool's own). */
+/** The forms of `kind` whose cases other files in `dir` (not `mine`, this tool's own) already give as prove asks for
+ *  them: a rule case where every need is met (verdict yes) and an effect case under `dir/effects` that does the form.
+ *  A form another file names only in passing (a refusal in a theme's file, the meal's `finish` in #8183's) is still
+ *  written here (#8533), so this tool and prove agree. */
 function formsWithCases(dir, kind, mine) {
-  const out = new Set();
-  if (!existsSync(dir)) return out;
-  for (const f of readdirSync(dir).filter((n) => n.endsWith('.json') && n !== mine)) {
-    let file;
-    try { file = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { continue; }
-    for (const c of Array.isArray(file?.cases) ? file.cases : []) if (c?.state?.nodes?.[c.act?.this]?.kind === kind) out.add(c.act.form);
-  }
-  return out;
+  const read = (d) => (existsSync(d) ? readdirSync(d).filter((n) => n.endsWith('.json') && n !== mine) : []).flatMap((f) => {
+    try { const file = JSON.parse(readFileSync(join(d, f), 'utf8')); return Array.isArray(file?.cases) ? file.cases : []; } catch { return []; }
+  });
+  const yes = new Set(), done = new Set();
+  for (const c of read(dir)) if (c?.state?.nodes?.[c.act?.this]?.kind === kind && c.expect?.verdict === 'yes') yes.add(c.act.form);
+  for (const c of read(join(dir, 'effects'))) for (const d of Array.isArray(c?.do) ? c.do : []) if (c?.state?.nodes?.[d?.act?.this]?.kind === kind && d.expect?.verdict === 'yes') done.add(d.act.form);
+  return new Set([...yes].filter((f) => done.has(f)));
 }
 
 /** Write a short file's entry under `out` and its cases under `cases`. Refuses to overwrite a hand-written entry. */

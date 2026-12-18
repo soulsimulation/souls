@@ -922,6 +922,34 @@ mod from_entry {
         assert!(loads >= 12, "the library's loads: {loads}");
     }
 
+    #[test]
+    fn taking_a_tall_load_at_its_foot_keeps_the_same_grip_height_as_a_centred_lift() {
+        use super::super::HEIGHT;
+        use replica::pose::Vec3;
+        let entry = replica::rules::json::parse(
+            r#"{
+            "geometry":{"bounds_mm":[2600,1980,900]},
+            "points":{
+                "a":{"role":"grip","at_mm":[-1245,990,0]},
+                "b":{"role":"grip","at_mm":[1245,990,0]}
+            }
+        }"#,
+        )
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        for lifted in [load, load.reversed().unwrap()] {
+            let foot = lifted.held_at(Vec3::ZERO, lifted.turn).unwrap();
+            assert_eq!(lifted.carried, HEIGHT);
+            assert_eq!(foot.above, 990_000);
+            for held in [lifted, foot] {
+                let (_, band) = held.as_held().unwrap();
+                assert_eq!(band, [60_000, 2_040_000]);
+                let contact = held.turn.rotate(held.grip_mid).unwrap().y;
+                assert_eq!(held.carried + held.above + contact, HEIGHT);
+            }
+        }
+    }
+
     /// E210 (#5462, E103 D4): a load is carried with its two end grips 1.05 m above its carriers' feet, its node
     /// [`HEIGHT`] less how far they are above its middle as it is held. The issue's values within 1 mm: the generator
     /// rises to 1.54 m; the beam, the 2x4, the sheet and the lying frames stay; the stair flight, whose top would be
@@ -1584,6 +1612,77 @@ mod each_step {
                 "{name}: a walking body passes under it"
             );
             assert!(fixed.within([4 * M, -M, 6 * M, M]).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_low_strip_does_not_change_the_height_of_a_lintel() {
+        use super::super::floor_band;
+        for levels in [[0, 2 * M], [2 * M, 0]] {
+            assert_eq!(
+                floor_band(2 * M, 2 * M + 100_000, levels.into_iter()),
+                Some([2 * M, 2 * M + 100_000])
+            );
+            assert_eq!(
+                floor_band(0, 100_000, levels.into_iter()),
+                Some([0, 100_000])
+            );
+        }
+        assert_eq!(
+            floor_band(2 * M, 2 * M + 100_000, [2 * M].into_iter()),
+            Some([0, 100_000])
+        );
+        assert_eq!(floor_band(0, 100_000, [2 * M].into_iter()), None);
+    }
+
+    #[test]
+    fn a_low_load_meets_an_obstacle_below_a_walking_step() {
+        use replica::rules::json::{self, Value as J};
+        let mut facts = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let J::Obj(top) = &mut facts else {
+            panic!("world")
+        };
+        let Some((_, J::Arr(things))) = top.iter_mut().find(|(k, _)| k == "things") else {
+            panic!("things")
+        };
+        for (id, height) in [("ring", 100), ("building", 97)] {
+            let thing = things
+                .iter_mut()
+                .find(|a| a.get("id").and_then(J::str) == Some(id))
+                .unwrap();
+            let J::Obj(fields) = thing else {
+                panic!("thing")
+            };
+            let Some((_, J::Arr(solids))) = fields.iter_mut().find(|(k, _)| k == "solids") else {
+                panic!("solids")
+            };
+            solids.push(json::parse(&format!("[0,0,25,100,0,0,{height},1,0]")).unwrap());
+        }
+        let im = import_eden::load(&facts.to_json()).unwrap();
+        let all = Fixed::of(&im.tree, im.nodes["ground"]).unwrap();
+        for height in [100_000, 97_000] {
+            let k = all
+                .heights
+                .iter()
+                .position(|h| *h == [0, height])
+                .unwrap_or_else(|| panic!("missing strip {height}"));
+            let q = all.quads[k];
+            let f = Fixed::with_heights(vec![q], vec![all.heights[k]]);
+            assert!(f.hit_but(&q, [60_000, 2_040_000], &[]).is_some());
+            assert!(f.hit_but(&q, [height, 2_040_000], &[]).is_none());
+            assert!(f.within(super::super::bounds(&q)).is_empty());
+            let load = frame();
+            let [b, fwd] = load.places();
+            let x = q.iter().map(|p| p[0]).sum::<i64>() / 4;
+            let z = q.iter().map(|p| p[1]).sum::<i64>() / 4;
+            let at = |dx| ([x + dx + fwd, z], [x + dx + b, z]);
+            let mut low = load;
+            low.carried += 60_000 - load.as_held().unwrap().1[0];
+            for d in [-4 * M, 4 * M] {
+                assert!(way(&f, &load, at(d), at(-d), &[]).is_ok());
+                let blocked = way(&f, &low, at(d), at(-d), &[]).unwrap_err();
+                assert_eq!(blocked.name, "carry-load-blocked");
+            }
         }
     }
 

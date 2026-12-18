@@ -11826,10 +11826,17 @@ async fn a4_two_teams_build_three_bays_and_take_them_down() {
     );
 }
 
+// Keep each returning carrier beyond the tip from the first take.
+// At 1.74 m the body clears the end and both hands can reach the grip.
+fn return_ends(at: Vec3) -> (Vec3, Vec3) {
+    let (a, b) = beam_ends(at);
+    (v3(a.x, 0, at.z + 1_740_000), v3(b.x, 0, at.z - 1_740_000))
+}
+
 /// A crew of `a`, `b` lays the part it carries on the ground at `home` (its middle), walking there first (at
-/// [`beam_ends`] of it); they go.
+/// [`return_ends`] of it); they go.
 async fn lay_home(s: &Site<'_>, a: &mut GwSoul, b: &mut GwSoul, c: Id, home: Vec3, what: &str) {
-    walk_two(s, a, b, beam_ends(home), what).await;
+    walk_two(s, a, b, return_ends(home), what).await;
     let on_ground = BTreeMap::from([
         (1, s.g.to_value()),
         (3, Value::Array(vec![int(home.x), int(home.y), int(home.z)])),
@@ -11896,16 +11903,16 @@ async fn a4_a_carrier_leaves_mid_carry_and_nobody_is_stuck() {
     };
 
     let (c1, c5) = tokio::join!(
-        take_along(&s, s1, s2, b1, beam_ends, &[], "team 1 takes beam 1"),
-        take_along(&s, s4, s5, b5, beam_ends, &[], "team 2 takes beam 5"),
+        take_along(&s, s1, s2, b1, return_ends, &[], "team 1 takes beam 1"),
+        take_along(&s, s4, s5, b5, return_ends, &[], "team 2 takes beam 5"),
     );
     // Both carry towards the bays; 1.5 s into it, Soul 2 leaves team 1's crew.
     // Submit both walks before advancing the shared test clock. Waiting on either team's
     // answer first would run that walk to completion before the mid-carry leave.
-    let (p, q) = beam_ends(to_e);
+    let (p, q) = return_ends(to_e);
     s4.send("eden:walk", g, to_point(p)).await;
     s5.send("eden:walk", g, to_point(q)).await;
-    let (p, q) = beam_ends(to_m);
+    let (p, q) = return_ends(to_m);
     s1.send("eden:walk", g, to_point(p)).await;
     s2.send("eden:walk", g, to_point(q)).await;
     pass_async(&w, Duration::from_millis(1500)).await;
@@ -11934,7 +11941,7 @@ async fn a4_a_carrier_leaves_mid_carry_and_nobody_is_stuck() {
     );
     // Nobody is stuck: Soul 1 may leave the crew, and Souls 1 and 2 walk on, each by its own intent.
     leave_crew(s1, c1, "Soul 1 leaves the crew whose carry broke off").await;
-    let (p, q) = beam_ends(down.2);
+    let (p, q) = return_ends(down.2);
     walk_two(
         &s,
         s1,
@@ -11952,7 +11959,7 @@ async fn a4_a_carrier_leaves_mid_carry_and_nobody_is_stuck() {
     tokio::join!(
         async {
             let what = "Souls 1 and 3 take beam 1 again and lay it home";
-            let c = take_along(&s, s1, s3, b1, beam_ends, &[], what).await;
+            let c = take_along(&s, s1, s3, b1, return_ends, &[], what).await;
             lay_home(&s, s1, s3, c, start[0].2, what).await;
         },
         lay_home(&s, s4, s5, c5, start[1].2, "team 2 lays beam 5 home"),

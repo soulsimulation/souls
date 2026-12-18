@@ -1597,3 +1597,86 @@ fn simultaneous_loaded_crews_preserve_material_clearance_in_either_order() {
         "accepted a joint material conflict: {conflicts:?}"
     );
 }
+
+#[test]
+fn a_passing_body_cannot_cross_a_held_load_or_either_stationary_carrier_in_one_step() {
+    use sim::controller::Track;
+    let ground = id(1);
+    let surfaces = BTreeMap::from([(ground, plain_surface())]);
+    let passer = id(88);
+    for (x, clear) in [
+        (0, false),
+        (1_350_000, false),
+        (-1_350_000, false),
+        (2_100_000, true),
+    ] {
+        let mut w = Commands::new(false);
+        w.run(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+        )
+        .unwrap();
+        w.tick(10_000_000);
+        let before = Vec3::new(x, 0, -1_100_000);
+        let goal = Vec3::new(x, 0, 1_100_000);
+        let other = surfaces[&ground]
+            .place(
+                passer,
+                Frame {
+                    node: ground,
+                    slot: None,
+                },
+                before,
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        w.controller
+            .add(
+                Family {
+                    name: full("test:walker"),
+                    resources: vec![],
+                },
+                other,
+            )
+            .unwrap();
+        w.controller
+            .carry(
+                passer,
+                Track {
+                    link: None,
+                    line: vec![before, goal],
+                    speed: 2_200_000,
+                    to: ground,
+                    arrive: None,
+                    hold: false,
+                },
+            )
+            .unwrap();
+        let pair = [id(4), id(5)];
+        let stood = pair.map(|id| w.controller.body(id).unwrap().pose.position);
+        let mut joint = w.engine.joint(&w.tree, &w.town.versions);
+        let result = w.controller.step_jointly(
+            |_, _, _| Some(&surfaces),
+            1_000_000,
+            11_000_000,
+            1,
+            &mut joint,
+        );
+        assert!(result.refused.is_empty());
+        assert_eq!(
+            w.controller.body(passer).unwrap().pose.position,
+            if clear { goal } else { before }
+        );
+        assert_eq!(
+            pair.map(|id| w.controller.body(id).unwrap().pose.position),
+            stood
+        );
+        w.tick(11_000_000);
+        assert_eq!(
+            w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent(),
+            Some(w.crew)
+        );
+    }
+}

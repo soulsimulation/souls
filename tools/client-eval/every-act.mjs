@@ -75,7 +75,7 @@ const IN_HAND = /^(take|pick_up|get|find)$/;
 /** #8123: a refusal is by a stated rule only when it says what is wrong AND names a way an agent can take: a `fix`, a
  *  `try` that addresses what it refused (a thing to take for a hand rule, a wait for a ride away), or the next step in
  *  its words. → null, or the defect's why */
-export function wayOut(code, said, { fix = null, tried = null } = {}) {
+export function wayOut(code, said, { fix = null, tried = null, final = false } = {}) {
   const words = typeof said === 'string' ? said : '', form = formOf(tried);
   // words no agent reads (`need 0 (unlinked) {...}`, a body's short id `a2:0`) count only when a way is named anyway
   const raw = /^need \d+ \(/.test(words) || /(^|[\s,])[0-9a-f]{2}:\d+\b/.test(words);
@@ -91,8 +91,9 @@ export function wayOut(code, said, { fix = null, tried = null } = {}) {
   if (code === 'not_held' || code === 'not_holding_kind' || code === 'thing.none-selected' || (code === 'not-permitted' && /whoever holds it/.test(words))) return IN_HAND.test(form ?? '') ? null : 'hand-try-elsewhere';
   if (code === 'out-of-reach') return /stand at/.test(words) ? null : 'reach-no-way';
   // a state the act needs: a form that sets it (`fix`, or a `try` other than a take, which sets no state), or the word
-  // that what the act does already holds, so no act is needed (`already`, #8183)
-  if (code === 'field_differs') return fix || (form && !IN_HAND.test(form)) || said?.already === true ? null : raw ? 'raw-words' : 'state-no-way';
+  // that what the act does already holds, so no act is needed (`already`, #8183), or that no act of any kind makes it so,
+  // so this one cannot be done on this thing (`final`, #8532: a carved blank is not blank again)
+  if (code === 'field_differs') return fix || (form && !IN_HAND.test(form)) || said?.already === true || final ? null : raw ? 'raw-words' : 'state-no-way';
   return (fix || form) && !raw ? null : raw ? 'raw-words' : 'no-way-named';
 }
 
@@ -124,7 +125,7 @@ export function judge(a, rules = RULES, { actor = null } = {}) {
   // offered, but no Soul may ever do it (`who: nobody`, it happens on its own): an offer an agent cannot take
   if (/^who may: nobody/.test(detail)) return { result: 'defect', why: 'offered-to-nobody', code, reason };
   if (!Object.hasOwn(rules, code)) return { result: 'defect', why: 'unruled-refusal', code, reason };
-  const no = wayOut(code, said, { fix: local?.fix?.form ?? null, tried });
+  const no = wayOut(code, said, { fix: local?.fix?.form ?? null, tried, final: local?.final === true });
   return no ? { result: 'defect', why: no, code, reason } : { result: 'refused', code, reason };
 }
 

@@ -522,6 +522,7 @@ impl Engine {
                 carry,
                 [*first, *second],
                 Some(&[from, to]),
+                (&self.loads, &self.grips),
             ) {
                 return Err(refusal(
                     "carry-turn-way-occupied",
@@ -703,6 +704,15 @@ pub(crate) mod support_tests {
         reach: i64,
         hover_mm: i64,
     ) -> (Engine, Tree, Controller, Act) {
+        shifted_fixture(stranger, reach, hover_mm, 0)
+    }
+
+    fn shifted_fixture(
+        stranger: Option<Vec3>,
+        reach: i64,
+        hover_mm: i64,
+        z: i64,
+    ) -> (Engine, Tree, Controller, Act) {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (mut tree, mut rules, ground, root) =
             (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
@@ -739,8 +749,8 @@ pub(crate) mod support_tests {
         rules.souls.extend(souls.iter().copied());
         let header = header(root);
         let feet = [
-            Vec3::new(1_500_000, 0, 0),
-            Vec3::new(-1_500_000, 0, 0),
+            Vec3::new(1_500_000, 0, z),
+            Vec3::new(-1_500_000, 0, z),
             stranger.unwrap_or(Vec3::new(8_000_000, 0, 0)),
         ];
         let pose = |at| Pose {
@@ -759,7 +769,7 @@ pub(crate) mod support_tests {
             .iter()
             .zip(feet)
             .map(|(b, at)| (*b, WALKER, at))
-            .chain([(board, BOARD, Vec3::ZERO)])
+            .chain([(board, BOARD, Vec3::new(0, 0, z))])
             .map(|(node, kind, at)| ChangeRec {
                 change: Change::Create {
                     node,
@@ -788,8 +798,8 @@ pub(crate) mod support_tests {
         let corners = vec![
             [-20_000, 0, -20_000],
             [20_000, 0, -20_000],
-            [20_000, 0, 20_000],
-            [-20_000, 0, 20_000],
+            [20_000, 0, 20_000 + i32::try_from(z / 1000).unwrap()],
+            [-20_000, 0, 20_000 + i32::try_from(z / 1000).unwrap()],
         ];
         let floor = Surface::new(
             ground,
@@ -860,7 +870,7 @@ pub(crate) mod support_tests {
                 0,
                 feet[0],
                 feet[1],
-                (Vec3::ZERO, Quat::IDENTITY),
+                (Vec3::new(0, 0, z), Quat::IDENTITY),
                 mint.mint().unwrap(),
             )
             .unwrap();
@@ -940,6 +950,560 @@ pub(crate) mod support_tests {
         assert_eq!(c.bodies().copied().collect::<Vec<_>>(), bodies);
         assert!(c.ids().all(|b| !c.carried(b)));
         assert!(e.out.is_empty());
+    }
+
+    /// #8442. N2's front hall door, crossing from one real node to another.
+    /// The two holders take the same supported step together through CarryJoint.
+    /// The outsider uses an ordinary walk and the world's normal planner and ladder.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Response8442 {
+        Denied,
+        Wait,
+        Stop,
+        Replace,
+        Clear,
+    }
+
+    fn hall8442(entrance: bool, staged: bool, action: Response8442) {
+        use crate::bodies::{Ask as MoveAsk, Asked, Bodies, Cut, WALK};
+        use Response8442::*;
+        const DT: i64 = 50_000;
+        let crew_z = if entrance { 41_325_000 } else { 40_950_000 };
+        let (mut e, mut tree, mut c, act) = shifted_fixture(None, 400_000, 0, crew_z);
+        let key = act.target.unwrap();
+        let ground = e.carries[&key].ground;
+        let doors = sim::links::Doors::new(e.header.clone(), e.rules.clone(), tree.next());
+        let t = Town::new(tree.frozen(), ground, doors).unwrap();
+        let door = t
+            .buildings
+            .iter()
+            .flat_map(|b| &b.links)
+            .find(|l| l.ends[0].is_some_and(|x| x.floor == ground && x.middle().z == 41_459_000))
+            .unwrap();
+        let (link, hall) = (door.id, door.ends[1].unwrap().floor);
+        let (from, at, to, end, alt) = if entrance {
+            (ground, 40_865_000, hall, -17_000_000, 38_000_000)
+        } else {
+            (hall, -19_300_000, ground, 40_250_000, -17_000_000)
+        };
+        // Before the first tick use the actual town's admission and its triangles.
+        let who = c
+            .ids()
+            .find(|&id| c.body(id).unwrap().pose.position.x == 8_000_000)
+            .unwrap();
+        c.remove(who);
+        let holders = c.ids().collect::<Vec<_>>();
+        assert_eq!(holders.len(), 2);
+        for &id in &holders {
+            let body = *c.body(id).unwrap();
+            let placed = t.surfaces[&ground]
+                .place(id, body.pose.frame, body.pose.position, Quat::IDENTITY)
+                .unwrap();
+            c.regrounded(id, Some(placed)).unwrap();
+        }
+        let mut b = Bodies::new(t, DT).unwrap();
+        b.runner.controller = c;
+        let start = Vec3::new(0, 0, at);
+        let frame = Frame {
+            node: from,
+            slot: None,
+        };
+        let walker = b.town.surfaces[&from]
+            .place(who, frame, start, Quat::IDENTITY)
+            .unwrap();
+        b.add_body(humanoid(), walker).unwrap();
+        b.begin(6_000_000);
+        let walk = |b: &mut Bodies, order, node, z| {
+            let ask = Asked {
+                body: who,
+                actor: Actor::Soul(Id::new(who.scope(), 6).unwrap()),
+                ask: MoveAsk::Walk {
+                    node,
+                    point: Some(Vec3::new(0, 0, z)),
+                    gait: None,
+                },
+                fallbacks: vec![],
+            };
+            let result = b.start_committed(vec![(order, ask)]);
+            assert_eq!(result.len(), 1);
+            result[0].1.as_ref().unwrap();
+        };
+        let drive = |b: &mut Bodies, z| {
+            for &id in &holders {
+                let m = b.runner.controller.body(id).unwrap();
+                let p = m.pose.position;
+                let target = Vec3::new(p.x, p.y, z);
+                b.town.surfaces[&ground]
+                    .check_level_chord(m, target)
+                    .unwrap();
+                let leg = Track {
+                    link: None,
+                    line: vec![target],
+                    speed: 900_000,
+                    to: ground,
+                    arrive: None,
+                    hold: false,
+                };
+                b.runner.controller.carry(id, leg).unwrap();
+            }
+        };
+        let (order, other, back) = (mint_id(80), mint_id(81), mint_id(82));
+        walk(&mut b, order, to, end);
+        if staged {
+            // Explicit host-level first-step case. The ordinary reverse order
+            // in the other entrance test stops before it asks for a crossing.
+            let driver = b.runner.runs.iter().find(|r| r.body == who).unwrap().driver;
+            let mut commands = sim::host::Staged::default();
+            let speed = if action == Denied { 400_000 } else { WALK };
+            commands.crossings.push((who, driver, link, speed));
+            for i in 0..2 {
+                let refused = sim::host::carry(
+                    &commands,
+                    &mut b.runner.controller,
+                    &mut b.town,
+                    6_000_000 + i * DT,
+                );
+                assert!(refused.is_empty(), "{refused:?}");
+                if b.runner.controller.carrying(who) == Some(link) {
+                    break;
+                }
+            }
+            assert_eq!(b.runner.controller.carrying(who), Some(link));
+        }
+        let radius = b.runner.controller.build(who).unwrap().size.radius_mm() * 1000;
+        let half = e.carries[&key].load.half.z;
+        assert_eq!((radius, half), (280_000, 150_000));
+        let mut before = crate::swing::into_frame(&tree, from, start, ground).unwrap();
+        let (occupant, fresh) = (Id::new(who.scope(), 98000).unwrap(), mint_id(83));
+        let mut home = start;
+        if entrance {
+            home.z -= if action == Denied { 550_000 } else { 400_000 };
+        }
+        let retry = if entrance { home.z } else { alt };
+        let (mut entered, mut exited) = (0, 0);
+        let (mut blocked, mut on_link) = (0, false);
+        let mut replies = Vec::new();
+        b.moved();
+        for tick in 1..=450 {
+            let now = 6_000_000 + tick * DT;
+            b.runner
+                .carrying(e.carried_loads(&tree, &b.runner.controller));
+            b.runner.crews(e.crew_bodies(&tree));
+            let mut joint = e.joint(&tree, &b.town.versions);
+            let results = b.step_jointly(now, &mut joint);
+            replies.extend(results);
+            let load = e.carries.get_mut(&key).unwrap();
+            load.write_staged(&mut tree, now).unwrap();
+            let (_, centre, turn) = *load.track.last().unwrap();
+            assert_eq!(turn, Quat::IDENTITY);
+            let c = &b.runner.controller;
+            let m = *c.body(who).unwrap();
+            let p = crate::swing::into_frame(&tree, m.pose.frame.node, m.pose.position, ground)
+                .unwrap();
+            let progress = c.crossing(who);
+            let sign = if entrance { -1 } else { 1 };
+            // Fixed separating axis at every pair of adjacent samples,
+            // including the crew's approach and withdrawal.
+            let room = (p.z - centre.z) * sign - half;
+            assert!(room >= radius, "tick={tick} room={room}");
+            for &id in &holders {
+                let h = c.body(id).unwrap().pose.position;
+                assert_eq!(h.z, centre.z);
+                assert!(h.x.abs() - p.x.abs() >= 2 * radius);
+                assert_eq!(h.y, 0);
+            }
+            assert_eq!(p.y, 0);
+            let d = p.minus(before).unwrap();
+            assert!(
+                d.z * d.z + d.x * d.x <= 70_002_i64.pow(2),
+                "tick={tick} {before:?} -> {p:?}"
+            );
+            if let Some((id, _)) = progress {
+                assert_eq!(id, link);
+                assert_eq!(p.x, 0);
+                assert!((40_865_000..=42_351_000).contains(&p.z));
+                assert!(c.crossers().any(|o| o.id == who));
+                if p == before {
+                    blocked += 1;
+                }
+            } else {
+                assert!(
+                    matches!(m.pose.support,Support::Surface{surface,..} if surface == m.pose.frame.node)
+                );
+                let floor = &b.town.surfaces[&m.pose.frame.node];
+                let at = floor
+                    .place(who, m.pose.frame, m.pose.position, m.pose.orientation)
+                    .unwrap();
+                assert_eq!(at.pose.position, m.pose.position);
+            }
+            let rows = b.moved();
+            if on_link && progress.is_none() {
+                // Leaving the crossing needs a grounded row even on an
+                // exact return to the last position recorded off the link.
+                assert!(
+                    rows.iter().any(|(id, pose, _, link, _)| *id == who
+                        && *pose == m.pose
+                        && link.is_none()),
+                    "missing landing at tick {tick}"
+                );
+                exited += 1;
+            }
+            if !on_link && progress.is_some() {
+                entered += 1;
+                if !entrance && entered == 1 {
+                    home = crate::swing::into_frame(&tree, ground, before, from).unwrap();
+                    // Initially the landing was clear. Only now does the crew move.
+                    assert!(p.z < 42_341_000 && p.z > 41_459_000);
+                    assert!(centre.z + half + radius < 41_459_000);
+                    drive(&mut b, 41_265_000);
+                }
+            }
+            before = p;
+            on_link = progress.is_some();
+            if tick == 20 {
+                if action == Denied || (staged && action == Stop) {
+                    let gap = if action == Denied { 570_000 } else { 400_000 };
+                    if entrance {
+                        assert_eq!(p.z - home.z, gap);
+                    }
+                    let resident = b.town.surfaces[&from]
+                        .place(occupant, frame, home, Quat::IDENTITY)
+                        .unwrap();
+                    b.add_body(humanoid(), resident).unwrap();
+                }
+                match action {
+                    Stop => {
+                        assert!(matches!(b.cancel(order), Some(Cut::Stopped)));
+                    }
+                    Denied => {
+                        walk(&mut b, other, from, retry);
+                        if !entrance {
+                            drive(&mut b, 39_265_000);
+                        }
+                    }
+                    Replace => walk(&mut b, other, from, alt),
+                    Clear => {
+                        assert!(blocked > 0);
+                        drive(&mut b, 39_265_000);
+                    }
+                    Wait => {}
+                }
+            }
+            if action == Stop && staged && tick == 21 {
+                assert_eq!((p, on_link), (start, false));
+            }
+            if action == Denied {
+                if (21..=190).contains(&tick) {
+                    assert!(progress.is_some());
+                    assert!((home.z - m.pose.position.z).abs() >= 2 * radius);
+                }
+                if tick == 100 {
+                    walk(&mut b, back, from, retry);
+                }
+                if tick == 190 {
+                    assert!(b.runner.controller.remove(occupant));
+                }
+                if tick == 220 {
+                    assert!(!on_link);
+                    walk(&mut b, fresh, from, alt);
+                }
+            }
+            if tick == 120 && action == Clear {
+                assert!(replies.contains(&(order, Ok(()))));
+                walk(&mut b, back, from, alt);
+            }
+        }
+        if !entrance {
+            assert!(entered > 0);
+        }
+        assert!(!on_link, "blocked link still owns this body after 22.5 s");
+        assert_eq!(entered, exited);
+        assert!(b.moving(who).is_none());
+        assert_eq!(b.runner.controller.body(who).unwrap().pose.frame.node, from);
+        match action {
+            Clear => {
+                assert_eq!(replies, [(order, Ok(())), (back, Ok(()))]);
+                assert_eq!(entered, 2);
+            }
+            Replace => {
+                assert_eq!(
+                    replies,
+                    [(order, Err("claim-taken".into())), (other, Ok(()))]
+                );
+                let p = b.runner.controller.body(who).unwrap().pose.position;
+                assert!((p.z - alt).abs() < 100_000);
+            }
+            Denied => assert_eq!(
+                replies,
+                [
+                    (order, Err("claim-taken".into())),
+                    (other, Err("goal-unreachable".into())),
+                    (back, Err("goal-unreachable".into())),
+                    (fresh, Ok(()))
+                ]
+            ),
+            Stop => assert!(replies.is_empty()),
+            Wait => assert_eq!(replies, [(order, Err("goal-unreachable".into()))]),
+        }
+    }
+    #[test]
+    fn link8442_occupied_target() {
+        hall8442(true, true, Response8442::Denied);
+    }
+    #[test]
+    fn link8442_occupied_source() {
+        hall8442(false, false, Response8442::Denied);
+    }
+    #[test]
+    fn link8442_approach() {
+        hall8442(true, false, Response8442::Wait);
+    }
+    #[test]
+    fn link8442_approach_retreat() {
+        hall8442(true, false, Response8442::Replace);
+    }
+    #[test]
+    fn link8442_first_step_stop() {
+        hall8442(true, true, Response8442::Stop);
+    }
+    #[test]
+    fn link8442_after_entry_wait() {
+        hall8442(false, false, Response8442::Wait);
+    }
+    #[test]
+    fn link8442_after_entry_stop() {
+        hall8442(false, false, Response8442::Stop);
+    }
+    #[test]
+    fn link8442_after_entry_replace() {
+        hall8442(false, false, Response8442::Replace);
+    }
+    #[test]
+    fn link8442_after_entry_clear_and_reverse() {
+        hall8442(false, false, Response8442::Clear);
+    }
+
+    fn walk_driver(c: &mut Controller, start: Vec3) -> (Id, sim::controller::Driver) {
+        use replica::bodies::{SkillShape, Want};
+        let who = c
+            .ids()
+            .find(|&id| c.body(id).unwrap().pose.position == start)
+            .unwrap();
+        let driver = c
+            .claim(
+                who,
+                &SkillShape {
+                    name: n("souls:walk"),
+                    claims: vec![Want::All(Class::Locomotion)],
+                    blocks: vec![],
+                    cancelled_by: vec![],
+                },
+            )
+            .unwrap();
+        (who, driver)
+    }
+
+    #[test]
+    fn a_set_down_reserves_the_remaining_descent_after_the_first_sample() {
+        descent(0);
+    }
+    #[test]
+    fn a_release_aside_reserves_the_remaining_descent_before_the_turn_down() {
+        descent(1_200_000);
+    }
+
+    fn descent(aside: i64) {
+        use replica::pose::Mode;
+        use sim::controller::Part as Control;
+        let side = if aside == 0 { -1 } else { 1 };
+        let start = Vec3::new(0, 0, aside + side * 435_000);
+        let (mut e, mut tree, mut c, act) = fixture(Some(start), 400_000);
+        let key = act.target.unwrap();
+        let town = town(&e, &tree, &act);
+        let (who, driver) = walk_driver(&mut c, start);
+        use replica::kinds::sizes::Build;
+        let short = Build {
+            height_mm: 700,
+            ..c.build(who).unwrap()
+        };
+        c.admit_height(who, short).unwrap();
+        let held = e.carries.get_mut(&key).unwrap();
+        // The held part's underside starts at 750 mm. A 700 mm body can
+        // stand beneath it before lowering begins.
+        held.load.half.y = 300_000;
+        held.load.rest = 300_000;
+        let t0 = 6_020_000;
+        let ground = held.ground;
+        if aside == 0 {
+            let front = Vec3::new(1_500_000, 0, 0);
+            let back = Vec3::new(-1_500_000, 0, 0);
+            held.set_down(&tree, t0, ground, front, back, None, mint_id(300))
+                .unwrap();
+        } else {
+            held.aside = Some([0, aside]);
+            held.release(&tree, t0, ground, None, "souls:carry-blocked")
+                .unwrap()
+                .unwrap();
+        }
+        let t = t0 + 30_000;
+        assert!(!held.lower(&mut tree, t, || unreachable!()).unwrap());
+        let h = held.hoist.unwrap();
+        let low = held.low(h.at).unwrap();
+        assert!(low > short.height_mm * 1000);
+        assert_eq!(h.to.0.z, aside);
+        let edge = held.load.half.z + short.size.radius_mm() * 1000;
+        assert!(side * (start.z - aside) > edge);
+        let (_, band) = e.carried_loads(&tree, &c)[0].outline.unwrap();
+        if aside == 0 {
+            assert_eq!(low, 720_000);
+            assert_eq!(band[0], h.floor);
+        } else {
+            use sim::controller::Joint;
+            // Midway across, outside both endpoint footprints, the part
+            // is still high. Only the shorter walker can go underneath it.
+            assert!(band[0] > short.height_mm * 1000);
+            let mut joint = e.joint(&tree, &town.versions);
+            assert!(joint.crews(t + 50_000).is_empty());
+            for (build, passes) in [(Build::STANDARD, false), (short, true)] {
+                c.admit_height(who, build).unwrap();
+                let step = [1_285_000, 1_255_000].map(|x| {
+                    let mut m = *c.body(who).unwrap();
+                    m.pose.position = Vec3::new(x, 0, aside / 2);
+                    m
+                });
+                assert_eq!(joint.passes(&c, step), passes);
+            }
+        }
+        let walk = |c: &mut Controller, e: &mut Engine, tree: &Tree, at, direction| {
+            let v = Vec3::new(0, 0, direction * 600_000_i64);
+            c.set(who, driver, Control::Velocity(v, Mode::Surface))
+                .unwrap();
+            let mut joint = e.joint(tree, &town.versions);
+            let out = c.step_jointly(|_, _, _| Some(&town.surfaces), 50_000, at, 1, &mut joint);
+            assert!(out.refused.is_empty());
+            c.body(who).unwrap().pose.position
+        };
+        let at = t + 50_000;
+        let entered = walk(&mut c, &mut e, &tree, at, -side);
+        let held = e.carries.get_mut(&key).unwrap();
+        assert!(!held.lower(&mut tree, at, || unreachable!()).unwrap());
+        let next = held.low(held.hoist.unwrap().at).unwrap();
+        if aside == 0 {
+            assert!(next < short.height_mm * 1000);
+        }
+        assert_eq!(entered, start);
+        let clear = walk(&mut c, &mut e, &tree, t + 100_000, side);
+        assert!(side * (clear.z - start.z) > 0, "walker can go back out");
+    }
+
+    #[test]
+    fn a_departed_side_cannot_cross_the_load_or_freeze_unrelated_walkers() {
+        use replica::pose::Mode;
+        use sim::controller::Part as Control;
+        let mut results = Vec::new();
+        for lowering in [false, true] {
+            for near in [false, true] {
+                let start = Vec3::new(if near { 0 } else { 3_000_000 }, 0, -435_000);
+                let (mut e, tree, mut c, act) = fixture(Some(start), 400_000);
+                let key = act.target.unwrap();
+                let town = town(&e, &tree, &act);
+                let (who, driver) = walk_driver(&mut c, start);
+                let held = e.carries.get_mut(&key).unwrap();
+                // A required side stays on the load's record across departure.
+                // One is retired. The other may still walk after leaving.
+                held.load.crew = 4;
+                held.sides = vec![
+                    (mint_id(301), [0, 600_000]),
+                    (if near { who } else { mint_id(302) }, [0, -600_000]),
+                ];
+                let t = 6_000_000;
+                if lowering {
+                    held.release(&tree, t, held.ground, None, "souls:partner-left")
+                        .unwrap()
+                        .unwrap();
+                } else {
+                    e.kept.insert(key, ("souls:partner-left", None));
+                }
+                let v = Vec3::new(0, 0, 600_000);
+                c.set(who, driver, Control::Velocity(v, Mode::Surface))
+                    .unwrap();
+                let mut joint = e.joint(&tree, &town.versions);
+                let at = t + 50_000;
+                let out = c.step_jointly(|_, _, _| Some(&town.surfaces), 50_000, at, 1, &mut joint);
+                assert!(out.refused.is_empty());
+                let after = c.body(who).unwrap().pose.position;
+                results.push((
+                    after.z - start.z,
+                    e.carried_loads(&tree, &c)[0].carriers.len(),
+                ));
+            }
+        }
+        assert_eq!(results, [(30_000, 2), (0, 2), (30_000, 2), (0, 2)]);
+    }
+
+    #[test]
+    fn a_walker_cannot_cross_a_waiting_load_when_no_crew_is_stepping() {
+        for landing in [false, true] {
+            for (x, clear) in [(0, false), (3_000_000, true)] {
+                let at = Vec3::new(x, 0, -1_100_000);
+                let goal = Vec3::new(x, 0, 1_100_000);
+                let (mut e, mut tree, mut c, act) = fixture(Some(at), 400_000);
+                let key = act.target.unwrap();
+                let town = town(&e, &tree, &act);
+                let who = c
+                    .ids()
+                    .find(|&id| c.body(id).unwrap().pose.position == at)
+                    .unwrap();
+                let ground = e.carries[&key].ground;
+                if landing {
+                    let mut held = e.carries.remove(&key).unwrap();
+                    let (_, end) = held
+                        .release(&tree, 6_000_000, ground, None, "souls:carry-blocked")
+                        .unwrap()
+                        .unwrap();
+                    assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+                    e.activities.next = tree.next();
+                    e.prepare_landing(&tree, key, held, end).unwrap();
+                } else {
+                    let held = e.carries.get_mut(&key).unwrap();
+                    let (t, p, q) = *held.track.last().unwrap();
+                    let mut earlier = p;
+                    earlier.x -= 10_000;
+                    held.track = vec![(t - 50_000, earlier, q), (t, p, q)];
+                    let before = e.carried_loads(&tree, &c);
+                    assert_eq!(before.len(), 1);
+                    assert!(before[0].outline.is_some());
+                    assert_ne!(before[0].velocity, Vec3::ZERO);
+                    e.kept
+                        .insert(key, ("souls:world-restarted", Some(((p, q), Some(0)))));
+                    assert_eq!(e.carried_loads(&tree, &c)[0].velocity, Vec3::ZERO);
+                    let held = e.carries.get_mut(&key).unwrap();
+                    held.track.clear();
+                    held.span = 0;
+                    let after = e.carried_loads(&tree, &c);
+                    assert_eq!(after.len(), 1);
+                    assert_eq!(after[0].outline, before[0].outline);
+                    assert_eq!(after[0].points, before[0].points);
+                    assert_eq!(after[0].velocity, Vec3::ZERO);
+                }
+                c.carry(who, track(vec![at, goal], ground, 2_200_000))
+                    .unwrap();
+                let mut joint = e.joint(&tree, &town.versions);
+                let out = c.step_jointly(
+                    |_, _, _| Some(&town.surfaces),
+                    1_000_000,
+                    12_000_000,
+                    1,
+                    &mut joint,
+                );
+                assert!(out.refused.is_empty());
+                assert_eq!(
+                    c.body(who).unwrap().pose.position,
+                    if clear { goal } else { at },
+                    "landing={landing}, x={x}"
+                );
+            }
+        }
     }
 
     #[test]

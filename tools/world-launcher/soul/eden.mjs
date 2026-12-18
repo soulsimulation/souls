@@ -3237,8 +3237,8 @@ const PUSHED                                   = Object.freeze({ pushed_by_one: 
   
 /** An argument's type. A `field` or `value` argument is a choice from the form's own closed list, `of`. */
                                                                                      
-/** A selector (E2's closed list): the candidate set, an anchor, an order and a rank. */
-                                                                                                                                     
+/** A selector (E2's closed list): the candidate set, an anchor, an order and a rank; `has` keeps only things with that field (#8585). */
+                                                                                                                                                   
                     
                 
                   
@@ -4305,6 +4305,10 @@ function heldAsAsked(form                  , def                                
   return held === (step === 'lie' || def.posture === 'lie' ? 'lie' : 'sit');
 }
 
+/** A selector's `has` (#8585): whether node `n` has state field `field`, by its kind's entry or a value it states. */
+const hasField = (n      , field        , kinds                )          =>
+  has(n.fields, field) || (typeof n.kind === 'string' && has(kinds, n.kind) && has(kinds[n.kind].state, field));
+
 // who:begin. Who may do a form (SA-F7a, #2848): one closed list, shared with Engine v2 F6 (#2771). A form's `who` is a
 // test on links, never on a field: `anyone` (the default: owning does not lock); `holder`, the thing is in one of the
 // actor's hands (holding is a parent), or the actor sits in the slot its `vehicle.drive` names while it is in nobody's
@@ -4377,7 +4381,7 @@ function chosenSlots(kinds                       , act              , state     
     // What a closed container the asker may not see into holds is not in its copy: the choice is the world's.
     const closed = t.select.in === 'this' ? entry.closed : undefined;
     if (closed && !seesAudience(sees, closed.audience)) return { unknown: act.this };
-    const picked = selectThing(t.select, act.this, state);
+    const picked = selectThing(t.select, act.this, state, kinds);
     if (picked === undefined) continue;
     if (picked === null) return { none: key, thing: true };
     args[key] = picked;
@@ -4415,12 +4419,13 @@ const held = (n                  )           => n ? [...(n.children ?? []), ...(
 /**
  * A thing selector bound as worldd binds it (`select_thing`, #3914): `in` `this` the act's node's things, `here` those
  * of the node holding the actor, `parent` those of the node holding the act's node, `held` what the actor holds
- * (#7638); never the act's node, the actor or a body (a node with hands); `kind` only that kind, or one of a list. Ordered by squared distance between `at_mm` (x, y, z) from the
+ * (#7638); never the act's node, the actor or a body (a node with hands); `kind` only that kind, or one of a list; `has`
+ * only a thing that has that state field (`hasField`, #8585). Ordered by squared distance between `at_mm` (x, y, z) from the
  * anchor (`me` the actor, `this` the act's node), `nearest` or `furthest` first, ties by id, one without a place after
  * every placed one; then the rank (1, 2, ... or `last`). The id, null when none qualifies, undefined for a selector
  * this does not read or a set the input does not state.
  */
-function selectThing(select        , self        , state                )                            {
+function selectThing(select        , self        , state                , kinds                 = {})                            {
   const nodes = state?.nodes ?? {};
   if (select.of !== 'things') return undefined;
   const holder = (id        ) => Object.keys(nodes).sort().find((k) => held(nodes[k]).includes(id));
@@ -4436,10 +4441,13 @@ function selectThing(select        , self        , state                )       
   // `here` is also what the actor holds, and only within today's reach of a thing used nearby (20 m).
   const inHand = here || select.in === 'held' ? Object.values(nodes[state.actor]?.hands ?? {}).filter((h)              => typeof h === 'string') : [];
   const body = (id        ) => !!nodes[id].hands || has(nodes[id].links, 'souls:body-of');
-  const kinds = select.kind === undefined ? undefined : ([]            ).concat(select.kind);
+  const wanted = select.kind === undefined ? undefined : ([]            ).concat(select.kind);
+  if (select.has !== undefined && typeof select.has !== 'string') return undefined;
+  const field = select.has;
   const ranked = [...new Set([...(select.in === 'held' ? [] : held(nodes[set])), ...inHand])]
     .filter((id) => id !== self && id !== state.actor && has(nodes, id) && !body(id))
-    .filter((id) => kinds === undefined || kinds.includes(nodes[id].kind          ))
+    .filter((id) => wanted === undefined || wanted.includes(nodes[id].kind          ))
+    .filter((id) => field === undefined || hasField(nodes[id], field, kinds))
     .map((id) => ({ id, d: Array.isArray(from) && Array.isArray(nodes[id].at_mm) ? sq(from, nodes[id].at_mm ) : null }))
     .filter((r) => !here || r.d === null || r.d <= HERE_REACH_MM * HERE_REACH_MM)
     .sort((a, b) => {
@@ -4637,7 +4645,7 @@ function measure(kinds                       , nodes                      , self
   if (!whole(want) || want < 0) return { bad: 'not_whole_number', detail: { amount: e.amount ?? null } };
   return { field, intoField, from, into, fromDef, intoDef, there, has: held, room, moved: Math.min(want, Math.max(0, there - floor)), asked: want, scale, rate };
 }
-return { NEEDS, REASONS, MAX_HANDS, MAX_SIBLINGS, CARRIED, PUSHED, seesAudience, decide, valueAt, crossing, heldAsAsked, WHO, chosenSlots, HERE_REACH_MM, selectThing, whoMay, FINER, scaleOf, measure };
+return { NEEDS, REASONS, MAX_HANDS, MAX_SIBLINGS, CARRIED, PUSHED, seesAudience, decide, valueAt, crossing, heldAsAsked, hasField, WHO, chosenSlots, HERE_REACH_MM, selectThing, whoMay, FINER, scaleOf, measure };
 })();
 // </inline rules.ts>
 // <inline can-i.mjs> generated by inline.mjs: edit can-i.mjs, not this block
@@ -5544,7 +5552,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.18";
+const VERSION = "2.36.21";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";

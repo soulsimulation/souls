@@ -696,7 +696,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
 - **takes**: named arguments, typed `slot`, `part`, `thing`, `text`, `duration`, `count` or `placement` (one of the
   placement words below, chosen when the form is done; a `put` step's `place.at` may be such an argument). A `slot` or `thing` may
   be described with `select`: a candidate set (`of`: `things` or `free_slots`, optional `kind`, one kind or a list of
-  them, `in`: `this`, `here`, `parent` or `held`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
+  them, optional `has`, a state field name: only things whose entry declares that field, such as a pitcher's pour
+  `into` with `"has": "water"` (#8585), `in`: `this`, `here`, `parent` or `held`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
   `last`), the same closed list as Engine v2 E2 ([#2709](https://github.com/soulsimulation/soulsimulation/issues/2709)).
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
@@ -1189,7 +1190,7 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | Rule | Broken by | Format already refuses |
 |---|---|---|
 | `exact` | a float or a count in ticks | yes |
-| `targets` | an argument whose selector picks the wrong list, or that nothing uses | partly (closed selector lists) |
+| `targets` | an argument whose selector picks the wrong list, or that nothing uses; an act's count no how-to step gives a value and no `of` lists, or its thing or slot with no `select` and no `of` (#8533: an agent has nothing published to send; a body's own moves and a duration are the agent's) | partly (closed selector lists) |
 | `makes` | a `create` that pays for nothing in its own form (a stock's take is paid by its count, lowered by the engine) | where it appears (`into`) |
 | `engine-names` | a name using a word of today's engine | closed lists of steps, needs, changes |
 | `no-waiting` | a timer form that arms itself, a time of day in a name | `wait` is stated microseconds |

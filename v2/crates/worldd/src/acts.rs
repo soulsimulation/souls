@@ -993,6 +993,10 @@ fn areas_span(entry: &Json) -> Option<[[i64; 2]; 3]> {
     span
 }
 
+/// #8563: how far past its building's floors on the plan a point may lie and still be measured from them, µm: a door
+/// in an outer wall and its handles stand at, or a hand past, the floors' edge.
+const OVER_FLOOR: i64 = 1_500_000;
+
 /// The span on each axis of a thing's floors' surfaces and stairs (the floors `floors`, `F_SURFACES` and `F_STAIRS`),
 /// µm in the thing's frame (its floors stand at its origin).
 fn extent(tree: &replica::tree::Tree, floors: &[Id]) -> Option<[[i64; 2]; 3]> {
@@ -1575,7 +1579,13 @@ impl Geometry for Sight<'_> {
         } else {
             (node, at, None)
         };
-        let aim = aim.map(|a| self.clear_of_swing(body, a, node, at));
+        let (node, at, aim) = match aim {
+            Some(a) => {
+                let (node, at, aim) = self.clear_of_swing(body, a, node, at, door);
+                (node, at, Some(aim))
+            }
+            None => (node, at, None),
+        };
         let mut planning = self.planning.borrow_mut();
         let query = FormQuery::Walk {
             node,
@@ -1729,6 +1739,13 @@ impl Sight<'_> {
             }
             self.carry(view, target, p, &|f| self.same_frame(f, floor))
                 .map(|(_, p)| p)
+                .or_else(|| {
+                    // #8563: through the tree's root only to a point in a doorway or stair joined to the body's
+                    // floor (a door in the building's wall), never through a shut wall to a thing past it.
+                    let q = self.through_root(target, p, floor)?;
+                    let (on, at, _) = view.on_floor(target, p)?;
+                    view.in_passage_joined(on, at, floor).then_some(q)
+                })
         };
         if !drawn_in_parent(n) {
             return sim::reach::to_thing(entry, build, from, point.as_str(), on);
@@ -1819,6 +1836,39 @@ impl Sight<'_> {
 }
 
 impl Sight<'_> {
+    /// #8563: [`Sight::through_root`] wherever the point lies on the plan: point `p` of node `target`'s frame on
+    /// building floor `floor`, when the building's floor nearest its height is `floor`.
+    fn root_onto(&self, target: Id, p: Vec3, floor: Id) -> Option<Vec3> {
+        let building = self.tree.node(self.tree.handle(floor)?)?.parent()?;
+        let p = crate::swing::into_frame(self.tree, target, p, building)?;
+        self.floor_of(building, p)
+            .filter(|(f, _)| *f == floor)
+            .map(|(_, q)| q)
+    }
+
+    /// #8563: point `p` of node `target`'s frame on building floor `floor`, in that floor's frame, carried through the
+    /// tree's root into the floor's building ([`crate::swing::into_frame`]): when the building's floor nearest the
+    /// point's height ([`Sight::floor_of`]) is `floor` and the point is within [`OVER_FLOOR`] of the building's floors
+    /// on the plan. A point held anywhere in the tree (a door placed at the world's top, in a building's outer wall) is
+    /// found by where it is, not by which node holds it, so a reach and a swing are measured from a body inside as
+    /// from one outside. `None` for a floor of no building, another storey, or a point off the building.
+    fn through_root(&self, target: Id, p: Vec3, floor: Id) -> Option<Vec3> {
+        let building = self.tree.node(self.tree.handle(floor)?)?.parent()?;
+        let q = self.root_onto(target, p, floor)?;
+        let p = crate::swing::into_frame(self.tree, target, p, building)?;
+        let floors: Vec<Id> = self
+            .tree
+            .children(self.tree.handle(building)?)?
+            .iter()
+            .filter_map(|&c| self.tree.node(c))
+            .filter(|f| plain(f.kind()) == import_eden::FLOOR)
+            .map(|f| f.id())
+            .collect();
+        let [x, _, z] = extent(self.tree, &floors)?;
+        let near = |v: i64, [lo, hi]: [i64; 2]| lo - OVER_FLOOR <= v && v <= hi + OVER_FLOOR;
+        (near(p.x, x) && near(p.z, z)).then_some(q)
+    }
+
     /// How far a body in slot `slot` of `thing` (numbered from 1 in its entry's order, as the places register them) is
     /// from the thing's point `point`, µm: from the body's edge at the seat to the point across x and z, and in height
     /// how far the point lies outside the body's reach above and below its feet, at the seat's stand point's height
@@ -1894,7 +1944,10 @@ impl Sight<'_> {
             .is_some_and(|f| {
                 f.parent() == Some(target) && f.place().is_none_or(|p| p.position == Vec3::ZERO)
             });
-        let on = |p: Vec3| {
+        // #8563: a thing held at the world's top is carried into a building through the tree's root, when its part's
+        // pivot lies by the building's floors ([`Sight::through_root`]); the leaf's edge, a part's length past the
+        // pivot, goes with it wherever it lies.
+        let on = |p: Vec3, by_floors: bool| {
             if own_floor {
                 return Some(p);
             }
@@ -1903,14 +1956,18 @@ impl Sight<'_> {
             })
             .flatten()
             .map(|(_, q)| q)
+            .or_else(|| match by_floors {
+                true => self.through_root(target, p, floor),
+                false => self.root_onto(target, p, floor),
+            })
         };
         found
             .iter()
             .filter_map(|(part, s)| {
                 let foot = part.pivot.y;
-                let pivot = on(Vec3::new(s.pivot[0], foot, s.pivot[1]))?;
+                let pivot = on(Vec3::new(s.pivot[0], foot, s.pivot[1]), true)?;
                 let end = |d: [i64; 2]| {
-                    on(Vec3::new(s.pivot[0] + d[0], foot, s.pivot[1] + d[1]))
+                    on(Vec3::new(s.pivot[0] + d[0], foot, s.pivot[1] + d[1]), false)
                         .map(|q| [q.x - pivot.x, q.z - pivot.z])
                 };
                 let carried = replica::kinds::parts::Sweep {
@@ -1928,13 +1985,24 @@ impl Sight<'_> {
     /// run's thing would sweep, by the body's radius and how near a walk comes to its end ([`skills::route::AT_GOAL`]),
     /// so the body stands outside the swing when the move starts: of the places round the point within a hand's reach
     /// ([`SWING_RINGS_MM`], every [`SWING_STEP_MDEG`]) that are so clear and that the body can stand on and walk to
-    /// (#8354), the one nearest the body; with none, the place nearest the aim that is.
-    fn clear_of_swing(&self, body: Id, aim: Vec3, floor: Id, at: Vec3) -> Vec3 {
+    /// (#8354), the one nearest the body; with none, the place nearest the aim that is. The walk's floor, its point and
+    /// its aim: each place is judged on the floor it lies on ([`sim::walk::View::level_under`]), and a doorway's mouth,
+    /// or the door's own doorway, counts as `walk_end`'s mouth search counts it (#8563: by an outer door whose point
+    /// lies on the ground in its doorway, every clear place on the ground side is in the swing, and the clear ones lie
+    /// on the building's floor, so the walk goes to that floor and the point is carried onto it).
+    fn clear_of_swing(
+        &self,
+        body: Id,
+        aim: Vec3,
+        floor: Id,
+        at: Vec3,
+        door: Option<Id>,
+    ) -> (Id, Vec3, Vec3) {
         let Some((thing, sets)) = self.swing_sets.get(&body) else {
-            return aim;
+            return (floor, at, aim);
         };
         let Some(found) = self.sweeps_of(*thing, sets) else {
-            return aim;
+            return (floor, at, aim);
         };
         let sweeps: Vec<_> = self
             .sweeps_onto(body, *thing, floor, (&found.0, found.1))
@@ -1944,24 +2012,41 @@ impl Sight<'_> {
         let clear = self.radius_of(body) + skills::route::AT_GOAL;
         let held = |q: [i64; 2]| sweeps.iter().any(|s| s.holds(q, clear));
         if !held([aim.x, aim.z]) {
-            return aim;
+            return (floor, at, aim);
         }
         let me = self.bodies.get(&body);
         let from = me.map_or(aim, |b| b.pose.position);
+        let mine = me.map(sim::walk::node_of);
         // #8354: a place the body can stand on and walk to from where it stands (one map lookup each, no route
-        // search): by a door in a wall, half the ring is past the wall, and some of it in the wall.
-        let stands = |q: [i64; 2]| {
-            me.is_none_or(|me| {
-                self.with_view(body, |view| {
-                    view.stand_reached(
-                        floor,
-                        Vec3::new(q[0], aim.y, q[1]),
-                        (sim::walk::node_of(me), me.pose.position),
-                    )
-                    .is_some()
-                })
-                .unwrap_or(true)
+        // search): by a door in a wall, half the ring is past the wall, and some of it in the wall. #8563: on the floor
+        // the place lies on, which past an outer door's wall is the building's, not the ground's.
+        let stands = |q: [i64; 2]| -> Option<(Id, Vec3)> {
+            let Some(me) = me else {
+                return Some((floor, Vec3::new(q[0], aim.y, q[1])));
+            };
+            self.with_view(body, |view| {
+                let ground = view.ground();
+                let p = crate::swing::into_frame(
+                    self.tree,
+                    floor,
+                    Vec3::new(q[0], aim.y, q[1]),
+                    ground,
+                )?;
+                let (node, p) = view.level_under(me, p)?;
+                let p = view.stand_reached_at_door(
+                    node,
+                    p,
+                    (sim::walk::node_of(me), me.pose.position),
+                    door,
+                )?;
+                // The map snaps a place to its own grid: the place it gives is judged clear of the swing again.
+                let on = match node == floor {
+                    true => p,
+                    false => crate::swing::into_frame(self.tree, node, p, floor)?,
+                };
+                (!held([on.x, on.z])).then_some((node, p))
             })
+            .flatten()
         };
         let gap =
             |q: [i64; 2]| (i128::from(q[0] - from.x)).pow(2) + (i128::from(q[1] - from.z)).pow(2);
@@ -1974,15 +2059,25 @@ impl Sight<'_> {
                 Some([at.x + v.x, at.z + v.z])
             })
         });
-        let q = round
-            .filter(|q| !held(*q) && stands(*q))
-            .min_by_key(|q| gap(*q))
-            .unwrap_or_else(|| {
-                sweeps
-                    .iter()
-                    .fold([aim.x, aim.z], |q, s| s.clear_of(q, clear))
-            });
-        Vec3::new(q[0], aim.y, q[1])
+        let found = round
+            .filter(|q| !held(*q))
+            .filter_map(|q| Some((q, stands(q)?)))
+            .min_by_key(|(q, (node, _))| (Some(*node) != mine, gap(*q)));
+        // With no such place, the aim pushed out of every sweep.
+        let swept = || {
+            let q = sweeps
+                .iter()
+                .fold([aim.x, aim.z], |q, s| s.clear_of(q, clear));
+            (floor, at, Vec3::new(q[0], aim.y, q[1]))
+        };
+        match found {
+            Some((_, (node, p))) if node == floor => (floor, at, p),
+            // The walk goes to the place's own floor, the point carried there through the tree's root (a door at the
+            // world's top is in no building's subtree).
+            Some((_, (node, p))) => crate::swing::into_frame(self.tree, floor, at, node)
+                .map_or_else(swept, |at| (node, at, p)),
+            None => swept(),
+        }
     }
 
     /// How far a body keeps clear of a part's sweep, µm: its class's radius.
@@ -2286,6 +2381,65 @@ impl Reach for Sight<'_> {
             (within(feet, reach - skills::route::AT_GOAL)
                 && ends_round(view, on, body, feet).all(|end| within(end, reach)))
             .then_some([plan.x, plan.z])
+        })
+        .flatten()
+    }
+
+    /// #8530: why [`Sight::stand_within`] named no place, asked only when it named none: the body is in a slot
+    /// ([`NoStand::InSlot`]); no place a body may stand lies within the move's reach of the point, carried onto the
+    /// body's floor ([`View::stand_near`] finds none: [`NoStand::NoPlace`]); or
+    /// one does, and the nearest is not joined on foot to where the body stands ([`View::stand_reached`]:
+    /// [`NoStand::NotJoined`]). None for a reach whose search would be empty or past [`STAND_WITHIN_MOST`]. None otherwise (a body, a point the entry does not declare or on another floor, a place that the
+    /// stricter checks of `stand_within` turned down): the words say nothing more. Lookups only, as `stand_within`.
+    fn no_stand(
+        &self,
+        body: Id,
+        target: Id,
+        point: &Name,
+        reach: i64,
+    ) -> Option<sim::moves::NoStand> {
+        use sim::moves::NoStand;
+        let me = self.bodies.get(&body)?;
+        let target = match point.as_str() {
+            AT_SELF => return None,
+            AT_ARG => *self.toward.get(&body)?,
+            _ => target,
+        };
+        if self.bodies.contains_key(&target) {
+            return None;
+        }
+        if me.pose.support == replica::pose::Support::Slot {
+            return Some(NoStand::InSlot);
+        }
+        let (floor, _) = self.body_on_floor(body, me);
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let declared = um(entry
+            .get("points")
+            .and_then(|ps| ps.get(point.as_str()))
+            .and_then(|p| p.get("at_mm")));
+        let at = match declared {
+            Some(at) => at,
+            None if point.as_str() == AT_ARG => Vec3::ZERO,
+            None => return None,
+        };
+        let at = laid_on_drawn_shape(&n, &entry, at).unwrap_or(at);
+        let edge = self.builds.get(&body)?.size.radius_mm() * 1000;
+        // A reach too short for any walk's end, or beyond the search's bound: nothing is known of places, so nothing
+        // is said (#8530 review).
+        let within = reach + edge - skills::route::AT_GOAL;
+        if within <= 0 || within > STAND_WITHIN_MOST {
+            return None;
+        }
+        self.with_view(body, |view| {
+            // A point on another floor (a storey up) has its places there: not this body's to judge.
+            let (on, p) = self.carry(view, target, at, &|f| self.same_frame(f, floor))?;
+            let Some(near) = view.stand_near(on, p, within, None) else {
+                return Some(NoStand::NoPlace);
+            };
+            view.stand_reached(on, near, (sim::walk::node_of(me), me.pose.position))
+                .is_none()
+                .then_some(NoStand::NotJoined)
         })
         .flatten()
     }
@@ -3070,7 +3224,8 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 /// hand or within 20 m; next: take one, or stand within 20 m of one`. A `here` set over kinds whose entries in
 /// `kinds` offer no take (a sink) is said without the hand and the take. One measured from the thing itself
 /// (`anchor: this`, a cord's board) says which of the two to bring to the other. `far`: the words of an act refused
-/// `out-of-reach` before the selector is told (a far act never shows what a hiding place holds).
+/// `out-of-reach` before the selector is told (a far act never shows what a hiding place holds). A `has` field is said
+/// as `that holds <field>`.
 fn sought(key: &str, select: &Json, kinds: &Json, far: bool) -> String {
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
@@ -3125,15 +3280,20 @@ fn sought(key: &str, select: &Json, kinds: &Json, far: bool) -> String {
         Some("parent") => ("beside it".to_owned(), format!("put {one} beside it first")),
         _ => ("near".to_owned(), format!("bring {one} near")),
     };
+    // `has` (#8585): the field the thing must have, as `into: nothing that holds water in hand or within 20 m`.
+    let holds = select
+        .get("has")
+        .and_then(Json::str)
+        .map_or_else(String::new, |f| format!(" that holds {f}"));
     let what = ids.join(" or ");
     match (far, any) {
-        (false, true) => format!("{key}: nothing {place}; next: {next}"),
-        (false, false) => format!("{key}: no {what} {place}; next: {next}"),
+        (false, true) => format!("{key}: nothing{holds} {place}; next: {next}"),
+        (false, false) => format!("{key}: no {what}{holds} {place}; next: {next}"),
         (true, true) => format!(
-            "{key}: any thing {place} is told only within reach; next: walk to it, then ask again"
+            "{key}: any thing{holds} {place} is told only within reach; next: walk to it, then ask again"
         ),
         (true, false) => format!(
-            "{key}: {what} {place} is told only within reach; next: walk to it, then ask again"
+            "{key}: {what}{holds} {place} is told only within reach; next: walk to it, then ask again"
         ),
     }
 }
@@ -3294,7 +3454,7 @@ fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
 ///   closed container, nor what the body or the act's node stands in, nor a named place or room (#7395); `parent`
 ///   those of the act's node's parent; `held` what the body holds (#7638). Never the act's node, the actor's body, a
 ///   body (a node linked `souls:body-of`) or a node of a private audience; with `kind`, only things of that kind or
-///   entry, or of one of a list of them.
+///   entry, or of one of a list of them; with `has`, only things whose entry declares a state field of that name (#8585).
 /// - **The order**: by squared distance in the zone's frame (x, y and z) from the `anchor` (`me` the body, `this`
 ///   the act's node), `nearest` first or `furthest` first, ties by id; a thing with no place goes after every placed
 ///   one, by id.
@@ -3322,7 +3482,7 @@ pub(crate) fn select_thing(
 type Ranked = Vec<(Option<i128>, Id)>;
 
 /// [`select_thing`]'s set in its order, each with its squared distance from the anchor (none for a thing with no
-/// place), and the selector's rank (`None` for `last`). Reads `in`, `anchor`, `order`, `rank` and `kind`, whatever
+/// place), and the selector's rank (`None` for `last`). Reads `in`, `anchor`, `order`, `rank`, `kind` and `has`, whatever
 /// `of` says: a seat of another thing (E14b) is chosen from the same set in the same order. A `here` set is read from
 /// `near` ([`Here`]), built from `tree` at its first use.
 fn ranked_things(
@@ -3365,6 +3525,13 @@ fn ranked_things(
         None => None,
         Some(Json::Arr(l)) => Some(l.iter().filter_map(Json::str).collect()),
         Some(k) => Some(k.str().into_iter().collect()),
+    };
+    // `has`: only a thing whose entry declares a state field of that name (#8585: a pour into a thing that holds water).
+    // The declaration alone is enough here: a node's fields are numbered by its entry's declaration, so it can hold no
+    // named field its entry does not declare (the rules, given plain named fields, also accept a stated value).
+    let field: Option<&str> = match select.get("has") {
+        None => None,
+        Some(f) => Some(f.str().ok_or(())?),
     };
     let is_body = |id: Id| {
         tree.links_at(id)
@@ -3450,6 +3617,12 @@ fn ranked_things(
                 .any(|k| plain(n.kind()) == *k || entry_of(n).split('@').next() == Some(*k))
         })
     };
+    let has_field = |n: &replica::tree::NodeRef<'_>| {
+        field.is_none_or(|f| {
+            entry_in(kinds, tree, n)
+                .is_some_and(|e| e.get("state").and_then(|s| s.get(f)).is_some())
+        })
+    };
     // Every test is pure, so their order changes only the work. The reach is asked before the frame and container
     // walks (an even load at 1,000 Souls held the clock for seconds walking every node's frame, many form starts a
     // tick, #5202).
@@ -3466,6 +3639,8 @@ fn ranked_things(
             }
             Some((n, p))
         })
+        // After the reach: an entry lookup per candidate costs only for those near the anchor (#5202).
+        .filter(|(n, _)| has_field(n))
         .filter(|(n, _)| !is_body(n.id()))
         .filter(|(n, _)| !here || (same_place(n.id()) && !closed_above(n.id())))
         .map(|(n, p)| (anchor.zip(p).map(|(a, p)| d2(a, p)), n.id()))
@@ -3624,6 +3799,41 @@ fn walk_driver(b: &Bodies, body: Id) -> Option<Driver> {
 /// The name of a node's Soul Actions entry ([`import_eden::entry_name`]): the entry it names, else its kind's.
 fn entry_of<'a>(n: &'a replica::tree::NodeRef<'_>) -> &'a str {
     import_eden::entry_name(n.kind().as_str(), n.fields())
+}
+
+/// #8567: the `grip` points of each thing a form's bound `effects` put or take, read from its kind's entry
+/// ([`entry_in`]), µm in its own frame, scaled as the thing is (`import_eden::F_SCALE`, parts per million): a hand
+/// holds what it puts or takes by them (`sim::slots::hand_places::Grips`).
+fn held_grips(
+    kinds: &Json,
+    tree: &Tree,
+    effects: &[skills::form_runner::Effect],
+) -> BTreeMap<Id, Vec<Vec3>> {
+    use skills::form_runner::{Effect as Fx, Of};
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Fx::Put {
+                what: Of::Node(t), ..
+            }
+            | Fx::Take { what: Of::Node(t) } => Some(*t),
+            _ => None,
+        })
+        .filter_map(|t| {
+            let n = tree.node(tree.handle(t)?)?;
+            let entry = entry_in(kinds, tree, &n)?;
+            let ppm = match n.fields().get(&import_eden::F_SCALE) {
+                Some(replica::encode::Value::Uint(u)) => i64::try_from(*u).unwrap_or(1_000_000),
+                _ => 1_000_000,
+            };
+            let scaled = |v: i64| i64::try_from(i128::from(v) * i128::from(ppm) / 1_000_000).ok();
+            let grips = sim::slots::hand_places::grips_of(&entry)
+                .into_iter()
+                .filter_map(|g| Some(Vec3::new(scaled(g.x)?, scaled(g.y)?, scaled(g.z)?)))
+                .collect();
+            Some((t, grips))
+        })
+        .collect()
 }
 
 /// A node's entry: the world's entry for its kind (or the entry it names), else the record of a creator's kind the
@@ -5109,9 +5319,17 @@ impl Acts {
                             .and_then(|b| b.runner.controller.build(body))
                             .unwrap_or(sim::slots::STANDARD_BUILD);
                         match skills::form_runner::bind_effects_args(&entry, form, &all) {
-                            Ok(effects) => sim::slots::hand_places::check_hand_places(
-                                tree, *node, &entry, &effects, build,
-                            ),
+                            Ok(effects) => {
+                                let held = held_grips(&self.kinds, tree, &effects);
+                                sim::slots::hand_places::check_hand_places(
+                                    tree,
+                                    *node,
+                                    &entry,
+                                    &effects,
+                                    &|t| held.get(&t).cloned().unwrap_or_default(),
+                                    build,
+                                )
+                            }
                             Err(_) => Ok(()),
                         }
                     })
@@ -5163,6 +5381,10 @@ impl Acts {
                 self.forms.shared(*node);
             }
             let audiences = BTreeMap::<Id, BTreeSet<Id>>::new();
+            // #8567: the grips of what the form puts or takes, read here, where the kinds are.
+            let held = skills::form_runner::bind_effects_args(&entry, form, &all)
+                .map(|effects| held_grips(&self.kinds, tree, &effects))
+                .unwrap_or_default();
             let r = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
                 if !picked
                     && hatched.is_none()
@@ -5193,7 +5415,8 @@ impl Acts {
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
                 // #8375: a put or take walks to the stand point that reaches its place, the one the check above found.
                 let build = w.controller.build(body).unwrap_or(sim::slots::STANDARD_BUILD);
-                sim::slots::hand_places::aim_walk(w.tree, *node, &entry, &effects, build, &mut steps)?;
+                let grips = |t: Id| held.get(&t).cloned().unwrap_or_default();
+                sim::slots::hand_places::aim_walk(w.tree, *node, &entry, &effects, &grips, build, &mut steps)?;
                 if let Some(sets) = hatched {
                     effects.retain(|e| {
                         !matches!(e, skills::form_runner::Effect::Set { field, .. }

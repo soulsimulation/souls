@@ -15,9 +15,8 @@
 //!   ground's plan, from the follower's start), the follower [`SPAN`] behind the leader on the trail, and at every
 //!   [`SWEEP_STEP`] the board's outline is checked against fixed geometry ([`Fixed`]). A clip refuses the carry
 //!   before the lift as `carry-board-clips`, naming where; nothing is written.
-//! - **Fixed geometry** ([`Fixed`]): every box N3 cuts for a walking body (a height span within [`BODY_LOW`] to
-//!   [`BODY_HIGH`] of its floor), on the open ground and on the lowest floor of each building, on the open ground's
-//!   plan. The board's outline is its 2 m by [`HALF_WIDTH`] times two; touching is not overlapping.
+//! - **Fixed geometry** ([`Fixed`]): the boxes above open ground and on the lowest floor of each building,
+//!   on the open ground's plan. Walkers and loads each check the height span they occupy.
 //! - **Lift and set down are short tracks** (#5067, [`Hoist`]): one change of parent each (T1's leave and arrive under
 //!   one transfer id) where the load already is, and a track of the node, one motion sample a tick, with the load in
 //!   its slot all the while. A lift ([`Carry::lift`]) puts the load in the slot with the node's first sample where the
@@ -575,25 +574,31 @@ impl Load {
         Ok(l)
     }
 
-    /// How high above its carriers' feet its carry's node is, held turned [`Load::turn`] (E210, #5462, E103 D4): its
-    /// chosen height [`Load::grip`] minus how far its two end grips are above its middle as it
-    /// is held (their mean). Never so low its lowest side is under [`LOW_CLEAR`]; a load whose top would then be above
-    /// [`TOP_CLEAR`] is carried with its node at [`HEIGHT`] (a stair flight, gripped at its foot, 2 m tall). The node is
-    /// the middle only of a load held by its middle: a part taken where its origin is ([`Load::held_at`], a beam whose
-    /// origin is its underside) has its middle, and so its grips, [`Load::above`] higher, as before (E103 D4 measures
-    /// from the node).
+    /// Height of the carry node above the carriers' feet (#5462). Subtract the turned grips' mean
+    /// height above the middle from the chosen [`Load::grip`], allowing [`LOW_CLEAR`] under the load.
+    /// A slot at the underside also raises the grips by [`Load::above`] (51 mm on a beam). If that
+    /// would put the top above [`TOP_CLEAR`], try the same grip height measured from the middle,
+    /// correcting for the slot offset. Keep the [`HEIGHT`] fallback for grips too low to fit.
     pub fn carried_at(&self) -> R<i64> {
         let g = self.turn.rotate(self.grip_mid).map_err(pose_refusal)?.y;
         let e = self.held_half()?.y;
         let node = (i128::from(self.grip) - i128::from(g))
             .max(i128::from(LOW_CLEAR) + i128::from(e) - i128::from(self.above));
-        Ok(
-            if node + i128::from(self.above) + i128::from(e) > i128::from(TOP_CLEAR) {
-                HEIGHT
-            } else {
-                node as i64
-            },
-        )
+        if node + i128::from(self.above) + i128::from(e) <= i128::from(TOP_CLEAR) {
+            return Ok(node as i64);
+        }
+        // An off-centre slot may raise a load twice. If the same grip height
+        // fits with its middle over the node, place the material there and
+        // express that height back in this slot's frame.
+        let centre =
+            (i128::from(self.grip) - i128::from(g)).max(i128::from(LOW_CLEAR) + i128::from(e));
+        if centre + i128::from(e) <= i128::from(TOP_CLEAR) {
+            return i64::try_from(centre - i128::from(self.above)).map_err(|_| Refusal {
+                name: "carry-grip-out-of-reach",
+                detail: "the height of the held part is outside its frame".into(),
+            });
+        }
+        Ok(HEIGHT)
     }
 
     /// Where the load rests when set down (0.135 C4): its middle over `c` (on the floor, in the floor's frame, µm)
@@ -1007,6 +1012,28 @@ impl Load {
         Ok(())
     }
 
+    /// A pair of authored holds on opposite sides, measured in the level load frame.
+    fn lateral_pair(&self, names: &[grips::Grip]) -> R<Option<[Xz; 2]>> {
+        let [a, b] = names else { return Ok(None) };
+        if a.hand_offsets.is_none() || b.hand_offsets.is_none() {
+            return Ok(None);
+        }
+        let plan = |g: &grips::Grip| -> R<Xz> {
+            let p = self
+                .turn
+                .rotate(g.at.minus(self.middle).map_err(pose_refusal)?)
+                .map_err(pose_refusal)?;
+            Ok([p.x, p.z])
+        };
+        let (a, b) = (plan(a)?, plan(b)?);
+        Ok((a[1].signum() * b[1].signum() < 0).then_some([a, b]))
+    }
+
+    /// Whether two explicit grip pairs approach the load from opposite sides.
+    pub fn has_side_pair(&self, names: &[grips::Grip]) -> R<bool> {
+        self.lateral_pair(names).map(|v| v.is_some())
+    }
+
     /// The way for its front from `front` to `to`, its back at `back` (the open ground's plan, µm), past `fixed`:
     /// none when the straight way is clear, else one that turns it (0.135 R2, [`turn::turn_way`]: where its carriers
     /// stand at each pose), or `carry-load-blocked` or `carry-unproven`. A sweep and a search, so worldd runs it off
@@ -1182,12 +1209,26 @@ fn bounds(q: &Quad) -> [i64; 4] {
 /// Cells of the index, µm.
 const CELL: i64 = 4_000_000;
 
-fn spans(y0: i64, y1: i64, floor: i64) -> bool {
-    y1 > floor + BODY_LOW * 1000 && y0 < floor + BODY_HIGH * 1000
+/// Preserve the surface used for body-height and overhead boxes. Only a box that
+/// was below every such span needs a new reference height. A nearby higher floor
+/// must never turn an existing lintel into a low support.
+fn floor_band(y0: i64, y1: i64, levels: impl Iterator<Item = i64> + Clone) -> Option<[i64; 2]> {
+    let above = |clearance| {
+        levels
+            .clone()
+            .filter(|&y| y1 > y + clearance && y <= y0 + BODY_LOW * 1000)
+            .max()
+    };
+    let floor = levels
+        .clone()
+        .find(|&y| y1 > y + BODY_LOW * 1000 && y0 < y + BODY_HIGH * 1000)
+        .or_else(|| above(BODY_LOW * 1000))
+        .or_else(|| above(0))?;
+    Some([y0 - floor, y1 - floor])
 }
 
-/// The fixed geometry a carried board must not overlap, on the open ground's plan (µm): every box a walking body is
-/// cut against, on the open ground and on the lowest floor of each building on it, indexed by 4 m cells.
+/// The fixed geometry a carried board must not overlap, on the open ground's plan (µm): boxes above the open
+/// ground and on the lowest floor of each building on it, indexed by 4 m cells.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fixed {
     pub quads: Vec<Quad>,
@@ -1218,8 +1259,8 @@ impl Fixed {
                 .iter()
                 .fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4]);
             let g = Terrain::ground(t, c[0], c[1], s.y0);
-            // 0.135 C7: every box above a step, however high: a load held high meets a lintel or a beam seated high.
-            if s.y1 > g + BODY_LOW * 1000 {
+            // A load can hang below a walking step or extend above the workers.
+            if s.y1 > g {
                 quads.push(s.ring);
                 heights.push([s.y0 - g, s.y1 - g]);
             }
@@ -1255,23 +1296,10 @@ impl Fixed {
                 continue;
             };
             for b in &s.solids {
-                // Read against a surface a walking body meets it from, else the highest it stands above a step over
-                // (a lintel over the floor; 0.135 C7).
-                let over = || {
-                    s.surfaces
-                        .iter()
-                        .filter(|f| b.y1 > f.y + BODY_LOW * 1000 && f.y <= b.y0 + BODY_LOW * 1000)
-                        .max_by_key(|f| f.y)
-                };
-                let Some(f) = s
-                    .surfaces
-                    .iter()
-                    .find(|f| spans(b.y0, b.y1, f.y))
-                    .or_else(over)
-                else {
+                let Some(band) = floor_band(b.y0, b.y1, s.surfaces.iter().map(|f| f.y)) else {
                     continue;
                 };
-                heights.push([b.y0 - f.y, b.y1 - f.y]);
+                heights.push(band);
                 let mut q = [[0; 2]; 4];
                 for (k, v) in b.ring.iter().enumerate() {
                     let p = x.point(Vec3::new(v[0], 0, v[1]))?;

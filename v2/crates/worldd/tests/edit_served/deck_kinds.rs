@@ -1278,3 +1278,140 @@ mod member_beam;
 
 #[path = "member_part.rs"]
 mod member_part;
+
+#[test]
+fn loose_beam_ground_put_refuses_own_holder_then_retries() {
+    use replica::effects::{Body as EffectBody, TransferRec};
+    use sim::activity::carry::grips;
+    use worldd::engine::holds_on;
+
+    const BEAM: &str = "deck-beam-high-l";
+    const BEAM_X: i64 = -1_572;
+    let mut y = Yard::serve_edited("plain-ground-put-room", 2, |_, facts| {
+        let mut facts = json::parse(&facts).unwrap();
+        let json::Value::Obj(top) = &mut facts else {
+            panic!("facts");
+        };
+        let Some((_, json::Value::Arr(things))) = top.iter_mut().find(|(k, _)| k == "things")
+        else {
+            panic!("things");
+        };
+        // The neighboring beam overlaps an approach station in the full bay yard.
+        things.retain(|thing| {
+            let id = thing.get("id").and_then(json::Value::str).unwrap_or("");
+            id == BEAM
+                || id == "deck-bay"
+                || !["deck-", "two-by-four", "plywood-sheet"]
+                    .iter()
+                    .any(|&prefix| id.starts_with(prefix))
+        });
+        let frame = things
+            .iter_mut()
+            .find(|t| t.get("id").and_then(json::Value::str) == Some("deck-bay"))
+            .unwrap();
+        let json::Value::Obj(fields) = frame else {
+            panic!("frame")
+        };
+        for (key, value) in fields {
+            if matches!(key.as_str(), "def" | "ref") {
+                *value = json::Value::s("testworld-box@1");
+            }
+            if key == "id" {
+                *value = json::Value::s("local-frame");
+            }
+        }
+        facts.to_json()
+    });
+    let stock = y.id(BEAM);
+    let ground = y.w.ground;
+    assert_eq!(where_is(&y.w, stock), (Some(ground), None, y.at(BEAM_X, 0)));
+    let stations = [(0, (BEAM_X - 450, 850)), (1, (BEAM_X + 450, -850))];
+    y.walk(&stations, "walk to the opposite lateral grips");
+    let bodies = [0, 1].map(|k| body_of(&y.w, y.w.souls[k]));
+    let crew = y.crew(0, &[1]);
+    y.ok(
+        1,
+        "part:take",
+        crew,
+        Yard::part(stock),
+        "take the loose beam",
+    );
+    track_said(&y.w, crew, "souls:lifted");
+
+    let feet = bodies.map(|body| body_at(&y.w, body));
+    assert_eq!(feet, stations.map(|(_, (x, z))| y.at(x, z)));
+    let (before, _) = served_copy(&y.w);
+    let held = holds_on(before.tree(), crew).unwrap();
+    assert_eq!((held.load, held.phase.as_str()), (stock, grips::CARRY));
+    assert_eq!(held.holds.len(), bodies.len());
+    assert!(bodies.iter().all(|&id| held.of(id).is_some()));
+    let retained = |t: &replica::tree::Tree| {
+        [stock, crew].map(|id| {
+            let node = t.node(t.handle(id).unwrap()).unwrap();
+            (node.parent(), node.slot(), node.place())
+        })
+    };
+    let state = retained(before.tree());
+    assert_eq!(state[0].0, Some(crew));
+
+    let mark = logged_all(&y.w).len();
+    // The same point can be expressed relative to a translated child.
+    let local = BTreeMap::from([
+        (1, y.id("local-frame").to_value()),
+        (
+            3,
+            Value::Array(vec![int((BEAM_X - 388) * 1000), int(0), int(0)]),
+        ),
+    ]);
+    for params in [y.ground_at(BEAM_X - 388, 0), local] {
+        let bad = y.act(1, "part:put", crew, params, "388 mm toward the west holder");
+        assert_eq!(
+            (bad.kind, bad.reason.as_str()),
+            (2, "part.way-blocked"),
+            "{bad:?}"
+        );
+        assert!(
+            bad.detail.contains(&replica::world_model::show(bodies[0])),
+            "{bad:?}"
+        );
+    }
+    pass(&y.w, Duration::from_secs(4));
+
+    let puts = |parts: &[replica::effects::Part]| {
+        parts
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter_map(|e| match &e.body {
+                EffectBody::Transfer(TransferRec::Leave { node, pose, .. }) if *node == stock => {
+                    Some((pose.frame.node, pose.frame.slot, pose.position))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let refused = logged_all(&y.w);
+    assert!(
+        puts(&refused[mark..]).is_empty(),
+        "refusal transfers the beam"
+    );
+    let (after, _) = served_copy(&y.w);
+    assert_eq!(retained(after.tree()), state);
+    assert_eq!(holds_on(after.tree(), crew), Some(held));
+    assert_eq!(bodies.map(|body| body_at(&y.w, body)), feet);
+
+    let clear_x = BEAM_X - 82;
+    y.ok(
+        1,
+        "part:put",
+        crew,
+        y.ground_at(clear_x, 0),
+        "retry clear of the holder",
+    );
+    let landed = y.at(clear_x, 0);
+    assert_eq!(
+        puts(&logged_all(&y.w)[refused.len()..]),
+        [(ground, None, landed)]
+    );
+    assert_eq!(where_is(&y.w, stock), (Some(ground), None, landed));
+    assert_eq!(yaw_in_slot(&y.w, stock).1, Quat::IDENTITY);
+}

@@ -900,7 +900,8 @@ fn bar_places(ground: Id) -> Vec<sim::slots::PlaceAt> {
 }
 
 /// #7192: a sofa of two seats 5 m west of the first walker, facing +z, each seat 450 mm up with its front 640 mm ahead;
-/// `sit` and `flop` take the nearest free seat, `sit_first` its first seat (#7265).
+/// `sit` and `flop` take the nearest free seat, `sit_first` its first seat (#7265). `switch` (#8530) walks to `by_lamp`
+/// and presses its `lamp`, 3 m east of the first seat, beyond a press's reach from it.
 fn sofa() -> Id {
     id(70)
 }
@@ -922,11 +923,15 @@ fn sofa_entry() -> Json {
     parse(&format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:sofa", "owner": "thing",
       "points": {{ "front_1": {{ "role": "stand", "at_mm": [-500, 0, 740] }},
-        "front_2": {{ "role": "stand", "at_mm": [500, 0, 740] }} }},
+        "front_2": {{ "role": "stand", "at_mm": [500, 0, 740] }},
+        "by_lamp": {{ "role": "stand", "at_mm": [2600, 0, 700] }},
+        "lamp": {{ "role": "contact", "at_mm": [2600, 900, 100] }} }},
       "slots": {{ "seat_1": {{ "admits": "body", "posture": "sit", "most": 1, "at_mm": [-500, 450, 100], "stand": "front_1" }},
         "seat_2": {{ "admits": "body", "posture": "sit", "most": 1, "at_mm": [500, 450, 100], "stand": "front_2" }} }},
       "geometry": {{ "bounds_mm": [1800, 900, 880] }},
-      "forms": {{ "sit": {}, "flop": {}, "stretch_out": {}, "sit_first": {} }} }}"#,
+      "forms": {{ "sit": {}, "flop": {}, "stretch_out": {}, "sit_first": {},
+        "switch": {{ "who": "anyone", "starts": "act",
+          "steps": [{{ "step": "walk_to", "point": "by_lamp" }}, {{ "step": "move", "move": "press", "at": "lamp" }}] }} }} }}"#,
         take("sat_down", "sit"),
         take("flopped_down", "sit"),
         take("stretched_out", "lie"),
@@ -2012,6 +2017,8 @@ mod no_reach;
 mod reopened;
 #[path = "acts/seat_held.rs"]
 mod seat_held;
+#[path = "acts/seat_out_of_reach.rs"]
+mod seat_out_of_reach;
 #[path = "acts/shipped_hatch.rs"]
 mod shipped_hatch;
 #[path = "acts/sloped_ground.rs"]

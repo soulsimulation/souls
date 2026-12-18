@@ -179,6 +179,8 @@ test('#8123: a refusal is by a stated rule only when it names a way; today\'s `t
   assert.equal(refused('field_differs', 'its stage is seed; it must be fruiting').why, 'state-no-way');
   // a state with no form that sets it; with one (fix), a rule
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'music', found: 'happy', wanted: { is: 'silent' } }, fix: null }] }).why, 'state-no-way');
+  // #8532: a state no act of any kind makes so again (a carved blank), said by the client as `final`, is a stated rule
+  assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: 'its carving is bird; it must be blank; nothing any act does makes it so: it cannot be done on this one; next: use another one', facts: { field: 'carving', found: 'bird', wanted: { is: 'blank' } }, fix: null, final: true }] }).result, 'refused');
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'on', found: 0, wanted: { is: true } }, fix: { form: 'switch_on' } }] }).result, 'refused');
   assert.equal(judge({ ok: false, code: 'stopped-locally', dropped: [{ reason: 'field_differs', detail: { field: 'locked', found: false, wanted: { is: true }, already: true }, fix: null }] }).result, 'refused');
   // out of reach with no place to stand; a body's short id or a raw need with no way

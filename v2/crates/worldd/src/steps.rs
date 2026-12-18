@@ -366,14 +366,39 @@ impl Engine {
                         if !p.is_empty() {
                             return Ok((None, p));
                         }
+                        // The first clear sample during a walk does not end the
+                        // worker's order. Keep its existing grant through arrival
+                        // or refusal before a new placement can start.
+                        if self
+                            .joined_clearances
+                            .get(&activity)
+                            .is_some_and(|r| r.child == a && r.walk.is_some())
+                            && let Some(place) = self.joined_approach_clearance(
+                                &tree,
+                                b,
+                                (activity, a),
+                                ClearancePath::Continue,
+                                &mut free,
+                                walking,
+                                now,
+                            )?
+                        {
+                            return Ok((None, vec![place]));
+                        }
                         let next = self.member_part(&tree, b, a, now, &busy, walking);
                         tree = self.member_tree(live)?;
-                        if let Some((m, ground, at, face)) = next? {
+                        if let Some(next) = next? {
+                            let path = match &next {
+                                ApproachWalk::Lead(m, ground, at, _) => {
+                                    ClearancePath::Travel(m.body, *ground, *at)
+                                }
+                                ApproachWalk::Passage(w, _) => ClearancePath::Passage(*w),
+                            };
                             let request = self.joined_approach_clearance(
                                 &tree,
                                 b,
                                 (activity, a),
-                                (m.body, ground, at),
+                                path,
                                 &mut free,
                                 walking,
                                 now,
@@ -381,6 +406,10 @@ impl Engine {
                             if let Some(place) = request {
                                 return Ok((None, vec![place]));
                             }
+                            let (m, ground, at, face) = match next {
+                                ApproachWalk::Lead(m, g, p, q) => (m, g, p, q),
+                                ApproachWalk::Passage(_, r) => return Err(r),
+                            };
                             todo.push((a, m.body, m.soul, ground, at, face));
                             joins.insert((a, m.body), m.intent);
                         }
@@ -543,7 +572,7 @@ impl Engine {
         tree: &Tree,
         b: &crate::bodies::Bodies,
         (parent, child): (Id, Id),
-        (leader, ground, goal): (Id, Id, Vec3),
+        path: ClearancePath,
         free: &mut [&Member],
         walks: &BTreeSet<(Id, Id)>,
         now: Micros,
@@ -557,16 +586,8 @@ impl Engine {
                 walk: None,
                 rejected: BTreeMap::new(),
             });
-        let next = self.joined_clearance_place(
-            tree,
-            b,
-            parent,
-            (leader, ground, goal),
-            free,
-            walks,
-            now,
-            &mut clearance,
-        );
+        let next =
+            self.joined_clearance_place(tree, b, parent, path, free, walks, now, &mut clearance);
         if clearance.walk.is_some() || !clearance.rejected.is_empty() {
             self.joined_clearances.insert(parent, clearance);
         }
@@ -579,7 +600,7 @@ impl Engine {
         tree: &Tree,
         b: &crate::bodies::Bodies,
         parent: Id,
-        (leader, ground, goal): (Id, Id, Vec3),
+        path: ClearancePath,
         free: &mut [&Member],
         walks: &BTreeSet<(Id, Id)>,
         now: Micros,
@@ -590,6 +611,11 @@ impl Engine {
         else {
             clearance.walk = None;
             return Ok(None);
+        };
+        let (ground, passage) = match path {
+            ClearancePath::Continue => (carry.ground, None),
+            ClearancePath::Travel(_, g, _) => (g, None),
+            ClearancePath::Passage(w) => (carry.ground, Some(w)),
         };
         let eligible = |m: &Member| {
             !private(tree, plan, carry.board, m.soul)
@@ -654,7 +680,7 @@ impl Engine {
         if !carry.way.is_empty()
             || carry.ground != ground
             || hands.len() < 2
-            || hands[0].body != leader
+            || matches!(path,ClearancePath::Travel(leader,_,_) if hands[0].body != leader)
         {
             return Ok(None);
         }
@@ -671,8 +697,14 @@ impl Engine {
         };
         let front = crew[0].1;
         let back = crew[1].1;
-        let delta = goal.minus(front).map_err(|_| invalid_station())?;
-        if delta.y != 0 || delta == Vec3::ZERO {
+        let delta = match path {
+            ClearancePath::Travel(_, _, goal) => {
+                goal.minus(front).map_err(|_| invalid_station())?
+            }
+            ClearancePath::Passage(w) if crew.contains(&(w.body, w.from)) => Vec3::ZERO,
+            ClearancePath::Passage(_) | ClearancePath::Continue => return Ok(None),
+        };
+        if delta.y != 0 || (passage.is_none() && delta == Vec3::ZERO) {
             return Ok(None);
         }
         let (centre, face) = carry.node_at(front, back)?;
@@ -724,7 +756,20 @@ impl Engine {
                 .any(|(join, node, _)| (*join, *node) == (m.intent, ground));
             // After a displaced grant, clearing the translation alone may still
             // leave the worker in the way of the final fit.
-            if translated(m.body, [at; 2]) != Some(false) && (!rejected || room_to_fit(at)) {
+            let clears_passage = |point| {
+                passage.is_none_or(|w| {
+                    let apart = crate::assembly::passing_room(
+                        class_radius(c, w.body),
+                        class_radius(c, m.body),
+                    );
+                    crate::assembly::pass_clear(w.from, w.to, point, apart)
+                })
+            };
+            if passage.is_some() {
+                if clears_passage(at) {
+                    continue;
+                }
+            } else if translated(m.body, [at; 2]) != Some(false) && (!rejected || room_to_fit(at)) {
                 continue;
             }
             // The very first search can already be boxed in.
@@ -753,7 +798,8 @@ impl Engine {
                 {
                     continue;
                 }
-                if !room_to_fit(point)
+                if !clears_passage(point)
+                    || !room_to_fit(point)
                     || translated(m.body, [point; 2]) != Some(true)
                     || current(m.body, [at, point]) != Some(true)
                     || surface.check_level_chord(body, point).is_err()
@@ -2241,6 +2287,7 @@ impl Engine {
             // A feed hint guides only the walk. Settling Follow on this supported goal
             // never admits the subsequent load sweep or placement.
             && match admit.approach {
+                crate::assembly::Approach::Passage(_)=>false,
                 crate::assembly::Approach::Straight(p) => arrived_at(c,town,k.front,carry.ground,p,k.led.goal),
                 crate::assembly::Approach::Feed(p,q) => guide(carry,p,q).is_ok_and(|(at,_)|arrived_at(c,town,k.front,carry.ground,at,k.led.goal)),
             }
@@ -2755,7 +2802,16 @@ mod kept_leave_tests {
 
 use sim::activity::carry::raise::{Raise, Spec};
 
-type ApproachWalk = (Member, Id, Vec3, Quat);
+enum ApproachWalk {
+    Lead(Member, Id, Vec3, Quat),
+    Passage(crate::assembly::Walk, Refusal),
+}
+
+enum ClearancePath {
+    Continue,
+    Travel(Id, Id, Vec3),
+    Passage(crate::assembly::Walk),
+}
 
 fn up(spec: Spec, (at, q): (Vec3, Quat), feet: Vec3) -> R<Raise> {
     check_delta(feet, at)?;
@@ -3049,7 +3105,7 @@ impl Engine {
             for h in hands.iter().skip(1) {
                 b.release_pickup(parent, h.body, h.intent);
             }
-            return Ok(Some((m, ground, goal, face)));
+            return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
         if hands.iter().any(|h| {
             busy(crew, h.body)
@@ -3143,6 +3199,9 @@ impl Engine {
                 return Err(r);
             };
             let (at, face) = match hint.approach {
+                crate::assembly::Approach::Passage(w) => {
+                    return Ok(Some(ApproachWalk::Passage(w, r)));
+                }
                 crate::assembly::Approach::Straight(at) => {
                     let d = front.minus(back).map_err(|_| invalid_station())?;
                     (at, sim::activity::carry::yaw_toward([d.x, d.z])?)
@@ -3172,6 +3231,6 @@ impl Engine {
         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
             return Err(r);
         }
-        Ok(Some((m, ground, point, face)))
+        Ok(Some(ApproachWalk::Lead(m, ground, point, face)))
     }
 }

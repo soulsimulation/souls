@@ -161,3 +161,28 @@ test('#8186: a form for its holder on a kind that offers no way to hold it is re
   }));
   assert.deepEqual(C.checkText(JSON.stringify(boat)).findings.filter(f => f.rule === 'way-out'), [], 'a drive seat a body can take');
 });
+
+test('#8533: an act\'s count, thing or slot argument needs a published value: a how-to step\'s value, a choice list or a selector', () => {
+  const targets = e => C.checkText(JSON.stringify(e)).findings.filter(f => f.rule === 'targets').map(f => f.path);
+  // a count no how-to step gives
+  const pour = JSON.parse(mk(0, 'count', x => { x.forms.pour.takes = {...x.forms.pour.takes, grams: {type: 'count'}}; x.forms.pour.effects.push({change: 'set', field: 'water', to: {arg: 'grams'}, event: 'measured'}); }));
+  assert.deepEqual(targets(pour), ['forms.pour.takes.grams']);
+  pour.howtos = {...pour.howtos, measure: {text: 'card', steps: [{form: 'pour', args: {grams: 1}}]}};
+  assert.deepEqual(targets(pour), [], 'a how-to step that gives the count passes');
+  // a thing or slot with no selector
+  const bench = ex(1); delete bench.forms.sit.takes.seat.select;
+  assert.deepEqual(targets(bench), ['forms.sit.takes.seat']);
+  bench.forms.sit.takes.seat.of = Object.keys(bench.slots).filter(s => bench.slots[s].admits === 'body').slice(0, 1);
+  assert.deepEqual(targets(bench), [], 'a slot with its choices listed passes');
+});
+
+test('#8585: a selector may ask for a thing that has a state field, by its name', () => {
+  const findings = e => C.checkText(JSON.stringify(e)).findings.map(f => `${f.rule} ${f.path}`);
+  const pitcher = JSON.parse(readFileSync(`${root}content/kinds/water/pitcher.json`, 'utf8'));
+  assert.equal(pitcher.forms.pour.takes.into.select.has, 'water');
+  assert.deepEqual(findings(pitcher), [], 'the pitcher pours into a thing that has water');
+  for (const bad of [7, 'Water', '', ['water']]) {
+    const e = structuredClone(pitcher); e.forms.pour.takes.into.select.has = bad;
+    assert.ok(findings(e).some(f => f.endsWith('forms.pour.takes.into.select.has')), `has ${JSON.stringify(bad)} is refused`);
+  }
+});

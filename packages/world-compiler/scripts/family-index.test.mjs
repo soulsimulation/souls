@@ -14,7 +14,8 @@ test('checked static index rebuilds without writes and preserves the historical 
   assert.equal(checkFamilyIndex(), true);
   assert.deepEqual(readFileSync(join(CORE, 'index.ts')), before);
   assert.deepEqual(FAMILY_KITS.slice(0, historical.length), historical);
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '5e0c95e6cbdc63bb889df639378785204ad1539fb2eaaefc9c286a691a9753b8');
+  // #8444 (#8457) gave core-see-saw its moving plank (role `boom`) and its kind entry's looks table: an intended change.
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '9fa2248ef7a0ee782c58bbbafef117d335f6f055a49c1626b4216bd0fce4a981');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {

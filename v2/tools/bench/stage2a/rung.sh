@@ -87,8 +87,12 @@ sleep 2
 pin "$B/gatewayd" --listen 127.0.0.1:0 --world "$W.sock" --tokens "$W/tokens" --build 1220 \
   --entries "$W/entries" > "$D/gw.log" 2>&1 &
 GP=$!
-for _ in $(seq 1 60); do grep -q '^listening' "$D/gw.log" && break; sleep 1; done
-ADDR=$(sed -n 's/^listening //p' "$D/gw.log" | head -1)
+# Its address is waited for and read by one match, at the end of its line: gatewayd's diagnostics share the log
+# and can begin the line its announcement ends (#8586).
+for _ in $(seq 1 60); do
+  ADDR=$(sed -nE 's/.*listening (127\.0\.0\.1:[1-9][0-9]{0,4})$/\1/p' "$D/gw.log" | head -1)
+  [ -n "$ADDR" ] && break; sleep 1
+done
 # The viewers' origin over the world's folder; the stream's path is the one world.json names.
 pin env ORIGIN_PROCESSES=1 node "$V2/tools/origin/origin.mjs" "$W" 0 127.0.0.1 > "$D/origin.log" 2>&1 &
 OP=$!

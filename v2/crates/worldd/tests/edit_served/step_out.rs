@@ -902,10 +902,10 @@ const PANEL_CAP: &str = r#"{"format": "souls-entry/1", "kind": "yard:panel_cap",
   "geometry": {"bounds_mm": [1800, 40, 40]},
   "motion": {"how": "two_hands"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
-/// How far from the panel's middle each small carrier takes it, µm: 1.075 m, 86 mm inside a small body's cut of it
+/// How far from the panel's middle each small carrier takes it, µm: 1.135 m, 26 mm inside a small body's cut of it
 /// standing (half its width, the class's radius and the margin, and 1: 1.161 m). Its first clear point out along its
-/// line, 90 mm out, is within the step's cap.
-const PANEL_TAKE: i64 = 1_075_000;
+/// line, 30 mm out, is within the step's cap.
+const PANEL_TAKE: i64 = 1_135_000;
 
 /// A quarter turn about +x the other way: a panel so turned lies on its back, its top along −z, its front face up.
 fn lying() -> Quat {
@@ -988,9 +988,31 @@ fn panel_crew_in(
     (c, span)
 }
 
+/// In the original short stance the carrier is inside the material, even
+/// though a step at the destination would clear the walking margin.
+#[test]
+fn step_out_a_panel_cannot_turn_through_its_own_carrier() {
+    let (mut c, span) = panel_crew_from("p8561", SHORT_TAKE, &|_| {}, &mut |_, _| {});
+    let goes = Goes::point(c.g);
+    let (feet, _) = carried_to(&mut c, span, &goes, [Size::Small; 2]);
+    let held = grips(&c);
+    let crew = c.crew;
+    open_window(&c.w);
+    let got = c.hands[0].act("part:put", crew, goes.params());
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "part.way-blocked"),
+        "{got:?}"
+    );
+    assert_eq!(rest(&c.w, &[c.fb, c.bb]), feet);
+    assert_eq!(grips(&c), held);
+    close_window(&c, "a refused put");
+    no_window_left_open();
+}
+
 /// #7566: a non-rack part whose crew needs a step. A small crew takes a panel lying on its back, where the walkers'
-/// ground is not cut, from 1.075 m either side of its middle, and puts it standing at a point: each carrier's place is
-/// 86 mm inside its own class's cut of it there. The put goes in, each carrier stepped just clear of that cut, within
+/// ground is not cut, from 1.135 m either side of its middle, and puts it standing at a point: each carrier's place is
+/// 26 mm inside its own class's cut of it there. The put goes in, each carrier stepped just clear of that cut, within
 /// the cap, and the panel stands.
 #[test]
 fn step_out_a_panel_taken_lying_is_put_standing_and_its_crew_steps_clear() {
@@ -1022,38 +1044,60 @@ fn put_standing(mut c: StandCrew, span: i64) {
     both_walk_off(&mut c, goes.at);
 }
 
-/// A record, not proof of a way out: the front's way out is blocked. The put is refused `site.occupied` naming a carrier
-/// of the crew, three times, and moves nobody. Then what `carry set-down` does is written down. It is not proven safe
-/// (#5612, condition 2), so nothing here says it is. The crew is small, so the block stands where a small body's cut of
-/// it starts 5 mm beyond the front's place.
+// Keep the original short stance and the two exact obstacle distances
+// for the blocked cases. A small body is 86 mm inside the final cut.
+// With a standard cut at 5 mm, the small cut starts 85 mm away.
+const SHORT_TAKE: i64 = 1_075_000;
+
 #[test]
 fn step_out_a_panel_blocked_a_small_cut_away_is_refused_and_moves_nobody() {
-    blocked_is_refused_and_moves_nobody("p7566w", SMALL_CUT);
+    blocked_panel("p7566w", SHORT_TAKE, SHORT_TAKE + 5_000 + SMALL_CUT);
+    no_window_left_open();
 }
 
-/// #7230: the same small crew, the block where a standard body's cut of it starts 5 mm beyond the front's place, so a
-/// small body's cut of it starts 85 mm beyond: every point out along the front's line within the cap is inside the
-/// panel's small cut or the block's. The step rule judges the small carrier by its own class, as the walkers' map
-/// does: refused `site.occupied` by the rule, never `edit.would-bury` by the map at the commit.
 #[test]
 fn step_out_a_panel_blocked_a_standard_cut_away_is_refused_and_moves_nobody() {
-    blocked_is_refused_and_moves_nobody("p7566x", STANDARD_CUT);
+    blocked_panel("p7566x", SHORT_TAKE, SHORT_TAKE + 5_000 + STANDARD_CUT);
+    no_window_left_open();
 }
 
-/// A small panel crew ([`panel_crew`]) whose front's way out is blocked, the block's near face `cut` and 5 mm beyond the
-/// front's place.
-fn blocked_is_refused_and_moves_nobody(tag: &str, cut: i64) {
-    let face = GOAL.0 + PANEL_TAKE + 5_000 + cut;
-    let (mut c, span) = panel_crew(
+fn blocked_panel(tag: &str, half: i64, edge: i64) -> (StandCrew, i64, Goes) {
+    let face = GOAL.0 + edge;
+    let (mut c, span) = panel_crew_from(
         tag,
+        half,
         &|d| std::fs::write(d.join("yard_block.json"), BLOCK).unwrap(),
         &mut |edit, y| {
             let at = (face + 100_000, GOAL.1);
             edit(vec![on_ground(y.w, y.rules, "yard:block", at)]);
         },
     );
+    // Measure both roots against the actual lifted node. The take can
+    // keep a horizontal offset even with equal distances between the feet.
+    let start = rest(&c.w, &[c.fb, c.bb]);
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    let node = xform_to(t, t.handle(c.crew).unwrap(), t.handle(c.g).unwrap()).unwrap();
+    let slot = t.node(t.handle(c.fa).unwrap()).unwrap().place().unwrap();
+    let inverse = |q: Quat| {
+        let [w, x, y, z] = q.parts();
+        Quat::new(w, -x, -y, -z).unwrap()
+    };
+    let to = inverse(slot.orientation);
+    let offset = to.rotate(slot.position).unwrap();
+
     let goes = Goes::point(c.g);
-    let (feet, places) = carried_to(&mut c, span, &goes, [Size::Small; 2]);
+    let (feet, _) = carried_to(&mut c, span, &goes, [Size::Small; 2]);
+    let measured = [start[0], start[1]].map(|p| {
+        let mut local = inverse(node.rot)
+            .rotate(p.minus(node.pos).unwrap())
+            .unwrap();
+        local.y = 0;
+        let v = to.rotate(local).unwrap();
+        v3(goes.at.x - offset.x + v.x, 0, goes.at.z - offset.z + v.z)
+    });
+
+    let places = measured;
     let crew = c.crew;
     for round in 0..3 {
         open_window(&c.w);
@@ -1090,6 +1134,24 @@ fn blocked_is_refused_and_moves_nobody(tag: &str, cut: i64) {
         "{got:?}"
     );
     close_window(&c, "a refused put");
+    (c, span, goes)
+}
+
+// Repeat the blocked puts from outside the held material. Keep both
+// the tight 5 mm gap and the obstacle 1 mm short of a usable corridor.
+// In each case the same crew carries the original part 1 m west and puts it.
+#[test]
+fn step_out_a_panel_blocked_near_its_carrier_can_move_and_retry() {
+    retry_blocked("p8561w", PANEL_TAKE + 5_000 + SMALL_CUT);
+}
+
+#[test]
+fn step_out_a_panel_blocked_by_one_mm_can_move_and_retry() {
+    retry_blocked("p8561x", 900_000 + 2 * SMALL_CUT - 1_000);
+}
+
+fn retry_blocked(tag: &str, edge: i64) {
+    let (mut c, span, goes) = blocked_panel(tag, PANEL_TAKE, edge);
     let west = Goes {
         at: v3(GOAL.0 - 1_000_000, 0, GOAL.1),
         ..goes

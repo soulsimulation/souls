@@ -506,3 +506,212 @@ fn i7664_two_reaching_a_doorways_two_ends_together_keep_two_rooms_apart() {
         "two reaching a doorway's two ends together came within two rooms: {nearest:?}"
     );
 }
+
+use replica::pose::Quat;
+use replica::time::Micros;
+use sim::controller::{Controller, Joint, LANDING_WAIT, Track};
+use sim::ground::Piece;
+use sim::mover::{Body as Moved, Surface};
+use std::collections::BTreeMap;
+
+fn crossing_floor() -> (Controller, BTreeMap<Id, Surface>, Id) {
+    let floor = id(10);
+    let pc = Piece {
+        outline: vec![vec![
+            [-10000, 0, -10000],
+            [10000, 0, -10000],
+            [10000, 0, 10000],
+            [-10000, 0, 10000],
+        ]],
+        vertices: vec![
+            [-10000, 0, -10000],
+            [10000, 0, -10000],
+            [10000, 0, 10000],
+            [-10000, 0, 10000],
+        ],
+        triangles: vec![[0, 1, 2], [0, 2, 3]],
+        ground: sim::gaits::Ground::Dry,
+    };
+
+    (
+        Controller::new(),
+        BTreeMap::from([(floor, Surface::new(floor, vec![pc]))]),
+        floor,
+    )
+}
+struct Wall(Option<Id>);
+impl Joint for Wall {
+    fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
+        Vec::new()
+    }
+    fn has_obstacles(&self) -> bool {
+        self.0.is_some()
+    }
+    fn passes(&self, _: &Controller, step: [Moved; 2]) -> bool {
+        self.0 != Some(step[0].id)
+    }
+    fn admit(
+        &mut self,
+        _: Id,
+        _: Micros,
+        _: &Controller,
+        _: &dyn Fn(Id) -> Option<[Moved; 2]>,
+    ) -> bool {
+        unreachable!()
+    }
+}
+#[test]
+fn link8442_return_checks_each_bend_new_obstacles_and_the_departure() {
+    let (mut c, floors, floor) = crossing_floor();
+    let id = id(1);
+    let body = floors[&floor]
+        .place(
+            id,
+            Frame {
+                node: floor,
+                slot: None,
+            },
+            Vec3::ZERO,
+            Quat::IDENTITY,
+        )
+        .unwrap();
+    c.add(humanoid(), body).unwrap();
+    let home = c.body(id).unwrap().pose;
+    let walk = SkillShape {
+        name: Name::new("souls:walk").unwrap(),
+        claims: vec![Want::All(Class::Locomotion)],
+        blocks: Vec::new(),
+        cancelled_by: Vec::new(),
+    };
+    let driver = c.claim(id, &walk).unwrap();
+    let bend = Vec3::new(1_040_000, 0, 0);
+    let end = Vec3::new(bend.x, 0, 4_000_000);
+    let track = Track {
+        link: Some(Id::new(id.scope(), 3).unwrap()),
+        line: vec![bend, end],
+        speed: 2_000_000,
+        to: floor,
+        arrive: None,
+        hold: true,
+    };
+    c.cross(id, driver, track.clone()).unwrap();
+    let mut tick = 0;
+    let mut step = |c: &mut Controller, floors: &BTreeMap<Id, Surface>, wall: bool| {
+        tick += 50_000;
+        let out = c.step_jointly(
+            |_, _, _| Some(floors),
+            50_000,
+            tick,
+            1,
+            &mut Wall(wall.then_some(id)),
+        );
+        assert!(out.refused.is_empty(), "{:?}", out.refused);
+        c.body(id).unwrap().pose.position
+    };
+    for _ in 0..23 {
+        step(&mut c, &floors, false);
+    }
+    let stopped = step(&mut c, &floors, true);
+    assert_eq!(stopped, Vec3::new(bend.x, 0, 1_260_000));
+    c.release(id, driver).unwrap();
+    assert!(c.lands_at(id) == Some((floor, home.position)));
+    let obstacle = Id::new(id.scope(), 2).unwrap();
+    let other = floors[&floor]
+        .place(obstacle, home.frame, home.position, Quat::IDENTITY)
+        .unwrap();
+    c.add(c.claims(id).unwrap().family().clone(), other)
+        .unwrap();
+    let first = step(&mut c, &floors, false);
+    assert_eq!(first.z, stopped.z - 100_000);
+    for _ in 0..5 {
+        assert_eq!(step(&mut c, &floors, true), first);
+    }
+    let lost = BTreeMap::from([(floor, Surface::new(floor, Vec::new()))]);
+    assert_eq!(step(&mut c, &lost, false), first);
+    let mut p = first;
+    for _ in 0..100 {
+        let q = step(&mut c, &floors, false);
+        if p.z > 0 {
+            assert_eq!(q.x, bend.x);
+            assert!(q.z >= 0 && q.z < p.z && p.z - q.z <= 100_000);
+        } else {
+            assert_eq!(q.z, 0);
+            assert!(q.x <= p.x && p.x - q.x <= 100_000 && q.x >= 560_000);
+        }
+        p = q;
+    }
+    assert!(p.x < bend.x && c.lands_at(id) == Some((floor, home.position)));
+    // A follower starting into the same link must also see the returning walker.
+    c.carry(obstacle, track).unwrap();
+    for _ in 0..LANDING_WAIT + 2 {
+        assert_eq!(step(&mut c, &floors, false), p);
+        assert_eq!(c.body(obstacle).unwrap().pose, home);
+    }
+    assert!(c.crossing(obstacle).is_none());
+    assert!(c.remove(obstacle));
+    for _ in 0..10 {
+        step(&mut c, &floors, false);
+    }
+    assert_eq!(c.body(id).unwrap().pose, home);
+    assert!(c.crossing(id).is_none());
+}
+
+#[test]
+fn link8442_a_faster_follower_keeps_clear_after_the_blockage_lifts() {
+    let (mut c, floors, floor) = crossing_floor();
+    let (lead, tail) = (id(1), id(2));
+    for (body, x, speed, end) in [
+        (lead, 600_000, SPEED, 6_000_000),
+        (tail, 0, 4_000_000, 4_000_000),
+    ] {
+        let mover = floors[&floor]
+            .place(
+                body,
+                Frame {
+                    node: floor,
+                    slot: None,
+                },
+                Vec3::new(x, 0, 0),
+                Quat::IDENTITY,
+            )
+            .unwrap();
+        c.add(humanoid(), mover).unwrap();
+        c.carry(
+            body,
+            Track {
+                link: Some(id(3)),
+                line: vec![Vec3::new(end, 0, 0)],
+                speed,
+                to: floor,
+                arrive: None,
+                hold: true,
+            },
+        )
+        .unwrap();
+    }
+    for tick in 1..=90 {
+        let out = if tick == 1 {
+            c.step_jointly(
+                |_, _, _| Some(&floors),
+                TICK,
+                TICK,
+                1,
+                &mut Wall(Some(lead)),
+            )
+        } else {
+            c.step(&floors, TICK, TICK * tick)
+        };
+        assert!(out.refused.is_empty());
+        let x = |who| c.body(who).unwrap().pose.position.x;
+        if tick == 1 {
+            assert_eq!((x(lead), x(tail)), (600_000, 0));
+        }
+        assert!(
+            x(lead) - x(tail) >= 560_000,
+            "tick {tick} gap {}",
+            x(lead) - x(tail)
+        );
+    }
+    assert!(c.crossing(lead).is_none() && c.crossing(tail).is_none());
+    assert_eq!(c.body(tail).unwrap().pose.position.x, 4_000_000);
+}
