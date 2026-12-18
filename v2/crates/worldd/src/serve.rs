@@ -238,7 +238,8 @@ fn give_back_start_up_memory() {
 }
 
 /// O10 (#2806): the room a start needs on its world's disk beyond a checkpoint (the largest one's size): the files it
-/// writes before it listens and the log's first ticks. `$WORLDD_START_ROOM_BYTES` sets it (a test's forced low room).
+/// writes before it listens and the log's first ticks. `$WORLDD_START_ROOM_BYTES` can only raise it (a test's forced
+/// low room); a smaller value is read as this.
 const START_ROOM: u64 = 4 << 20;
 
 /// A waiting start says its shortfall again each this many half-second waits (10 s).
@@ -264,7 +265,7 @@ fn room_to_start(dir: &Path) {
     let start_room = std::env::var("WORLDD_START_ROOM_BYTES")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(START_ROOM);
+        .map_or(START_ROOM, |v| v.max(START_ROOM));
     let need = start_room.saturating_add(checkpoint);
     // Each wait is half a second (five progress notices 100 ms apart): the waited time is counted, never read off
     // a clock.
