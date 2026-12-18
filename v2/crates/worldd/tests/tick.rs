@@ -980,9 +980,11 @@ fn i8614_an_act_taken_by_a_clock_behind_replays_in_lockstep_with_the_same_end() 
     // The clock set to `tick`'s start, and every tick due by it run.
     let reach = |tick: i64| {
         *hand.lock().unwrap() = tick * tick_us;
-        let end = std::time::Instant::now() + Duration::from_secs(60);
+        // A failure bound only: each wait is 1 ms of the machine's time, and nothing rests on how many there are.
+        let mut waits = 0;
         while run_to(&w, 0).tick < tick {
-            assert!(std::time::Instant::now() < end, "tick {tick} is reached");
+            waits += 1;
+            assert!(waits < 60_000, "tick {tick} is reached");
             std::thread::sleep(Duration::from_millis(1));
         }
     };
