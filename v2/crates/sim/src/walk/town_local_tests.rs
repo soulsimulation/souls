@@ -209,6 +209,11 @@ fn clear_row(t: &Town) -> (i64, i64) {
 /// The creator's building batch of K18d (`worldd/tests/edit_served/k18d.rs`): a building with three walls and a
 /// partition, its floor and two rooms, at (x + 8, z + 4) m.
 fn building(t: &Town, (x, z): (i64, i64)) -> Part {
+    building_turned(t, Vec3::new((x + 8) * M, 0, (z + 4) * M), 0)
+}
+
+/// [`building`]'s building at `at` on the open ground (µm), turned `yaw` millidegrees about it.
+fn building_turned(t: &Town, at: Vec3, yaw: i64) -> Part {
     let (bk, fk, rk) = building_kinds(t);
     let (b, f, r1, r2) = (new_id(t, 1), new_id(t, 2), new_id(t, 3), new_id(t, 4));
     let solids = vec![
@@ -237,7 +242,10 @@ fn building(t: &Town, (x, z): (i64, i64)) -> Part {
             Change::Create {
                 node: b,
                 kind: bk,
-                pose: on_ground(t, Vec3::new((x + 8) * M, 0, (z + 4) * M)),
+                pose: Pose {
+                    orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
+                    ..on_ground(t, at)
+                },
                 audience: Audience::Everyone,
                 fields: BTreeMap::from([(F_SOLIDS, Value::Array(solids))]),
             },
@@ -569,6 +577,10 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
     }
     if format!("{:?}", a.open.meets) != format!("{:?}", b.open.meets) {
         out.push("the open ground's meets".into());
+    }
+    // #8713: the limits a higher head is checked against on each square, which the squares' cut reads too.
+    if format!("{:?}", a.open.headroom) != format!("{:?}", b.open.headroom) {
+        out.push("the open ground's headroom".into());
     }
     if a.known != b.known {
         out.push("known".into());
@@ -2760,6 +2772,11 @@ fn land_spots() -> Vec<(i64, i64)> {
     vec![(300, 60), (-150, 180), (120, -300), (-300, -60), (200, 200)]
 }
 
+/// Spots on Eden's open ground with buildings near, where #8366 measured its slowest land edits, in metres.
+fn land_spots_by_buildings() -> Vec<(i64, i64)> {
+    vec![(322, 38), (198, 202), (-283, -47), (-243, -67), (100, -280)]
+}
+
 #[test]
 #[ignore = "a measure: needs the exported Eden facts file; release build"]
 fn eden_land_hill_and_pond_rebuild_times() {
@@ -2772,7 +2789,12 @@ fn eden_land_hill_and_pond_rebuild_times() {
     let mut eden = town_of(&text);
     eden.prepare_classes(CLASSES).unwrap();
     let (mut hill, mut pond, mut undo) = (Vec::new(), Vec::new(), Vec::new());
-    for (k, at) in land_spots().into_iter().enumerate() {
+    // #8713: the town equals a whole build at every spot, the ones with buildings near too, after the edit and
+    // after its undo. Every spot is tried before any is judged, so one run names each that differs.
+    let mut wrong = Vec::new();
+    let clear = land_spots().len();
+    let spots = land_spots().into_iter().chain(land_spots_by_buildings());
+    for (k, at) in spots.enumerate() {
         for (what, water, out) in [("hill", None, &mut hill), ("pond", Some(-200), &mut pond)] {
             let mut t = eden.copy().unwrap();
             let (_, rows) = tile_rows(&t);
@@ -2785,30 +2807,38 @@ fn eden_land_hill_and_pond_rebuild_times() {
                 h,
                 water,
             );
-            let (whole, why, ms) = apply(&mut t, &p);
+            let (r, ms) = rebuilt(&t, &p);
+            let whole = r.whole() || !r.whole_classes().is_empty();
+            let why = r
+                .why
+                .or_else(|| r.whole_classes().iter().find_map(|(_, w)| *w));
             println!(
                 "{what} at {at:?}: {tiles} tiles, whole {whole} ({why:?}), rebuilt in {ms:.1} ms"
             );
-            out.push(ms);
-            if k == 0 {
-                let mut wt = whole_of(&t);
-                let d = differences(&mut t, &mut wt, 300);
-                assert!(
-                    d.is_empty(),
-                    "{what} at {at:?}: the town equals the whole: {d:?}"
-                );
+            if let Err(e) = t.install(r, &p) {
+                println!("  not installed: {}: {}", e.name, e.detail);
+                continue;
+            }
+            if k < clear {
+                out.push(ms);
+            }
+            let mut wt = whole_of(&t);
+            let d = differences(&mut t, &mut wt, 300);
+            if !d.is_empty() {
+                println!("  differs from the whole: {d:?}");
+                wrong.push(format!("{what} at {at:?}: {d:?}"));
             }
             let u = unlandform(&t, new_id(&t, 10 + k as u64), rows);
             let (whole, why, ms) = apply(&mut t, &u);
             println!("  undone: whole {whole} ({why:?}), rebuilt in {ms:.1} ms");
-            undo.push(ms);
-            if k == 0 {
-                let mut wt = whole_of(&t);
-                let d = differences(&mut t, &mut wt, 300);
-                assert!(
-                    d.is_empty(),
-                    "{what} at {at:?} undone: the town equals the whole: {d:?}"
-                );
+            if k < clear {
+                undo.push(ms);
+            }
+            let mut wt = whole_of(&t);
+            let d = differences(&mut t, &mut wt, 300);
+            if !d.is_empty() {
+                println!("  undone, differs from the whole: {d:?}");
+                wrong.push(format!("{what} at {at:?} undone: {d:?}"));
             }
         }
     }
@@ -2824,6 +2854,10 @@ fn eden_land_hill_and_pond_rebuild_times() {
             ms[ms.len() - 1]
         );
     }
+    assert!(
+        wrong.is_empty(),
+        "the town equals the whole after every land edit and undo: {wrong:#?}"
+    );
 }
 
 /// `text` (a facts file) with a terrain under its open ground (#8366): tiles of 16 m, 1 m samples, over x and z from
@@ -2950,6 +2984,65 @@ fn a_land_edit_and_its_undo_cut_only_the_tiles_they_change_and_equal_the_whole()
             "{what} undone: the town equals the whole: {d:?}"
         );
     }
+}
+
+/// #8713: a pond dug in a terrain tile a building stands in, squares away from the building, leaves the town a whole
+/// build leaves, and so does its undo. The cut about the pond never cuts the building's other squares again, so a
+/// whole build may cut them only from the ground under them. It did not: whether a wall was cut against the terrain
+/// was read from the lowest sample of the tiles it stands in (#8397), which the pond lowers.
+#[test]
+fn a_pond_dug_in_a_tile_a_building_stands_in_squares_away_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let text = with_terrain(&w.text, &|x, z| 40 * ((x + 2 * z).rem_euclid(9) - 4));
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    // A seam between two tiles (16 m a side, as the squares are) in the clear row, which the building's side walls
+    // cross: turned 20° so that no wall lies along the grid.
+    let seam = (x + 8).div_euclid(16) * 16 + 16;
+    let west = (seam / 16 - 1) as i32;
+    let before = t.basis.open.squares.clone();
+    let b = building_turned(&t, Vec3::new((seam - 2) * M, 0, (z + 4) * M), 20_000);
+    apply(&mut t, &b);
+    assert!(
+        before
+            .iter()
+            .any(|(sq, p)| sq.0 == west && t.basis.open.squares.get(sq) != Some(p)),
+        "the building's walls stand on a square west of the seam"
+    );
+    // The pond is judged against a town built whole with the building in it.
+    let mut t = whole_of(&t);
+    let (_, rows) = tile_rows(&t);
+    // 2.5 m deep at its middle, 12 m east of the seam: more than a body's height below the walls' feet.
+    let (p, tiles) = landform(&t, 60, (seam + 12, z + 4), 3, -2_500, Some(-200));
+    assert!(tiles > 0, "the pond changes the tiles");
+    let (r, _) = rebuilt(&t, &p);
+    assert!(
+        !r.whole() && r.whole_classes().is_empty(),
+        "the pond is cut where the tiles differ, not whole"
+    );
+    let cut = r.cut_squares();
+    assert!(
+        !cut.is_empty() && cut.iter().all(|sq| sq.0 > west),
+        "the pond cuts its own squares, none west of the seam: {cut:?}"
+    );
+    t.install(r, &p)
+        .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+    let mut wt = whole_of(&t);
+    let d = differences(&mut t, &mut wt, 300);
+    assert!(d.is_empty(), "the pond: the town equals the whole: {d:?}");
+    let u = unlandform(&t, new_id(&t, 60), rows);
+    let (whole, why, _) = apply(&mut t, &u);
+    assert!(
+        !whole,
+        "the pond undone is cut where the tiles differ, not whole ({why:?})"
+    );
+    let mut wt = whole_of(&t);
+    let d = differences(&mut t, &mut wt, 300);
+    assert!(
+        d.is_empty(),
+        "the pond undone: the town equals the whole: {d:?}"
+    );
 }
 
 #[test]
