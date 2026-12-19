@@ -6551,6 +6551,135 @@ fn a_slow_disk_holds_the_part_writer_not_the_stream_thread() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// A spooled public writer on a wall clock the test moves ([`super::io::TEST_WALL`]), its world begun at `real`, and
+/// its own count of how late its parts were named (#8091).
+fn named_writer<'a>(
+    d: &Path,
+    store: &'a directoryd::directory::store::Memory,
+    h: &Header,
+    real: i64,
+) -> (
+    PublicWriter<&'a directoryd::directory::store::Memory>,
+    Arc<std::sync::atomic::AtomicI64>,
+) {
+    let wall = Arc::new(std::sync::atomic::AtomicI64::new(real));
+    super::io::TEST_WALL.set(Some(Arc::clone(&wall)));
+    let mut w = PublicWriter::open_spooled(
+        PublicStart {
+            root: &d.join("views"),
+            header: h,
+            key: key(h),
+            initial: Replica::start(h.stored()).unwrap(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: Some(Mapping::new(0, real, 1, 1).unwrap()),
+            history: None,
+        },
+        store,
+        Closed::default(),
+        Some((d.join("spool"), "store".to_owned())),
+    )
+    .unwrap();
+    w.named = Arc::default();
+    (w, wall)
+}
+
+/// Record `r` cut as a part, `after` µs after its half second ended by the test's clock.
+fn named_part<S: ObjectStore>(
+    w: &mut PublicWriter<S>,
+    wall: &std::sync::atomic::AtomicI64,
+    h: &Header,
+    real: i64,
+    r: u64,
+    after: i64,
+) {
+    w.push(r, &beside_record(h, r)).unwrap();
+    let end = (w.window.expect("an open half second") + 1) * stream::PERIOD_US;
+    wall.store(real + end + after, std::sync::atomic::Ordering::Relaxed);
+    w.flush().unwrap();
+}
+
+/// What `stream_named` says of a writer's parts: its count, max (µs), and how many over 250 ms and 500 ms.
+fn named_says<S>(w: &PublicWriter<S>) -> [i64; 4] {
+    let mut o = String::new();
+    w.named.json(&mut o);
+    let v = replica::rules::json::parse(&o).expect("json");
+    ["count", "max_us", "over_250_ms", "over_500_ms"].map(|k| match v.get(k) {
+        Some(replica::rules::json::Value::Int(n)) => *n,
+        other => panic!("{k}: {other:?} in {o}"),
+    })
+}
+
+/// #8091 A1: each part is counted when its pointer is in place, by how long after its half second ended. Three on time
+/// (one closed before its end is 0, not a wrap), then one cut on time whose files the disk holds 300 ms on the part
+/// writer's thread: late by what a viewer waited, not by when it was cut.
+#[test]
+fn a_part_is_counted_by_how_late_its_pointer_was_put_in_place() {
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("named-late");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, wall) = named_writer(&d, &store, &h, real);
+    assert_eq!(named_says(&out), [0, 0, 0, 0], "no part yet");
+    for (r, after) in [(0, 40_000), (1, -100_000), (2, 250_000)] {
+        named_part(&mut out, &wall, &h, real, r, after);
+    }
+    assert_eq!(named_says(&out), [3, 250_000, 0, 0], "three on time");
+    super::io::SLOW_SYNC_MS.set(300);
+    out.write_beside().unwrap();
+    named_part(&mut out, &wall, &h, real, 3, 40_000);
+    out.wait_written().unwrap();
+    assert_eq!(named_says(&out), [4, 340_000, 1, 0], "one named late");
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// #8091: only parts are counted. A still world's quiet pointers, however late, and the pointer an open writes again
+/// over old parts are not; a part whose pointer waits for a new generation's baseline is, once.
+#[test]
+fn a_quiet_pointer_is_not_a_part_named_and_a_rollovers_part_is_one() {
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("named-quiet");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, wall) = named_writer(&d, &store, &h, real);
+    out.generation_parts = 2;
+    for r in 0..5 {
+        named_part(&mut out, &wall, &h, real, r, 600_000);
+    }
+    assert_eq!(
+        named_says(&out),
+        [5, 600_000, 5, 5],
+        "two rollovers in five parts"
+    );
+    let quiet = |out: &PublicWriter<_>| {
+        Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap())
+            .unwrap()
+            .quiet_until
+    };
+    assert_eq!(quiet(&out), None);
+    for s in 10..20 {
+        wall.store(real + s * 1_000_000, std::sync::atomic::Ordering::Relaxed);
+        out.idle(real + s * 1_000_000).unwrap();
+    }
+    assert!(
+        quiet(&out).is_some(),
+        "the world is still, and its pointer says so"
+    );
+    assert_eq!(named_says(&out), [5, 600_000, 5, 5], "no part, no count");
+    drop(out);
+    let (again, _) = named_writer(&d, &store, &h, real);
+    assert_eq!(
+        named_says(&again),
+        [0, 0, 0, 0],
+        "the same parts, not named anew"
+    );
+    drop(again);
+    fs::remove_dir_all(&d).unwrap();
+}
+
 /// A kill anywhere in the part writer's work (before any of its files is named, between a part's recovery objects,
 /// its head, its files and its pointer, inside a rollover) loses nothing it acknowledged: the records it said were in
 /// published parts ([`PublicWriter::durable_cursor`]) are in what a restart recovers from the disk, and once the
