@@ -2,7 +2,7 @@
 //! turned every way, registered as a start registers it: what moves each stand point, and what a walk to it answers.
 use replica::ids::{Id, Scope};
 use replica::pose::{Frame, Quat, Vec3};
-use replica::rules::json::{self, Json};
+use replica::rules::json::{self, Value as Json};
 use sim::walk::town::in_passage;
 
 fn m(v: Vec3) -> String {
