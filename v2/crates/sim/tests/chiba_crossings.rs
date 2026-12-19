@@ -534,15 +534,13 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
 /// while `links::WHOLE_BODY` is off, and each waits for its place to be fixed. The list only shrinks: the sweeps
 /// below hold the check's answer equal to it, so a crossing newly refused fails them, and one whose place is fixed
 /// fails them until it is taken off here. When the list is empty, `links::WHOLE_BODY` can go on.
-const REFUSED: &[(&str, &str, usize, &str)] = &[
-    (
-        "the Mars campus",
-        "eden:mars_fidelity_chiba mars-fidelity-chiba@1",
-        5,
-        "every approach from the lower level to the first upper level: the south and north partitions, the \
+const REFUSED: &[(&str, &str, usize, &str)] = &[(
+    "the Mars campus",
+    "eden:mars_fidelity_chiba mars-fidelity-chiba@1",
+    5,
+    "every approach from the lower level to the first upper level: the south and north partitions, the \
          projector table and the box beside it stand on the lines (#8413)",
-    ),
-];
+)];
 
 /// [`REFUSED`]'s crossings of `world`, as [`sweep`] counts them.
 fn listed(world: &str) -> BTreeMap<String, usize> {

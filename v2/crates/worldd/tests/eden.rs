@@ -1096,10 +1096,11 @@ fn a_600_m_walk_across_eden_ends_done() {
     assert!(secs > 180.0, "longer than the old cap: {secs:.0} s");
 }
 
-/// Where body `who` stood at each tick record that moved it, from the world's log: the node it stood on and its feet.
-fn poses(dir: &Path, who: Id) -> Vec<(Id, Vec3)> {
+/// Where the world's only body stood at each tick record that moved it, from the world's log: the node it stood on and
+/// its feet.
+fn poses(dir: &Path) -> Vec<(Id, Vec3)> {
     let bytes = std::fs::read(dir.join("log")).unwrap();
-    let mut out = Vec::new();
+    let (mut out, mut who) = (Vec::new(), None);
     for r in sim::log::recover(&bytes).unwrap().records {
         if sim::recorder::is_input(&r) {
             continue;
@@ -1109,9 +1110,8 @@ fn poses(dir: &Path, who: Id) -> Vec<(Id, Vec3)> {
         };
         if let Some(Value::Array(rows)) = m.get(&answers::BODIES) {
             for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                if id == who {
-                    out.push((pose.frame.node, pose.position));
-                }
+                assert_eq!(*who.get_or_insert(id), id, "one body in this world");
+                out.push((pose.frame.node, pose.position));
             }
         }
     }
@@ -1204,7 +1204,7 @@ fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
                 900_000_000,
             );
             assert!(walked.is_ok(), "{what} {dir_name}: {walked:?}");
-            let track = poses(&dir, soul.1);
+            let track = poses(&dir);
             let mut line: Vec<Vec3> = Vec::new();
             for (frame, p) in &track[seen..] {
                 if floors.values().any(|f| f == frame) {
@@ -1213,7 +1213,11 @@ fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
                 }
             }
             seen = track.len();
-            assert_eq!(track.last().unwrap().0, node, "{what} {dir_name}: it stands there");
+            assert_eq!(
+                track.last().unwrap().0,
+                node,
+                "{what} {dir_name}: it stands there"
+            );
             // Each flight: from the last point at one floor's height to the first at the next's.
             let levels: Vec<i64> = floors.values().map(|f| height(*f)).collect();
             let at = |p: &Vec3| levels.iter().position(|y| (p.y - y).abs() < 2_000);
