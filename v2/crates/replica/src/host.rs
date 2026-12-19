@@ -203,8 +203,9 @@ pub trait Host {
         None
     }
     /// How far `node` is from where the body stands now and how far a hand reaches to it, µm, the measure
-    /// [`Host::within_reach`] judges by (#8799): for a refusal's words. `None` when the world does not say.
-    fn reach_gap(&self, _node: Id) -> Option<(i64, i64)> {
+    /// [`Host::within_reach`] judges by (#8799): for a refusal's words. `None` when the world does not say, or when the
+    /// body's Soul may not know where it is (a thing in a closed container that keeps it from that Soul).
+    fn reach_told(&self, _node: Id) -> Option<(i64, i64)> {
         None
     }
     /// A timer on the body, due `after` microseconds of world time from now, named for what it is for (T6 rule 15).

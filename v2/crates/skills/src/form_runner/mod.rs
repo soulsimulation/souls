@@ -2228,23 +2228,24 @@ impl Default for Limits {
     }
 }
 
-/// Why a hand does not get to `thing` from where the body stands (#8799): how far it is and the reach, µm, when the world
-/// measures them, and the step that works from where the body is: as much nearer as it is too far, and the
-/// [`crate::route::AT_SPOT`] by which the next walk may end elsewhere.
-pub fn out_of_hand(thing: Id, measured: Option<(i64, i64)>) -> String {
-    let thing = replica::world_model::show(thing);
-    match measured {
-        Some((gap, reach)) => format!(
-            "{} mm to {thing} from where the body stands, reach {} mm; next: bring it at least {} mm nearer to the body, \
-             then ask again",
-            (gap + 999) / 1_000,
-            reach / 1_000,
+/// Why a hand does not get to `thing` from where the body stands (#8799): how far it is and the reach, µm. For a `put`
+/// also the step that works from where the body is: as much nearer as it is too far, and the
+/// [`crate::route::AT_SPOT`] by which the next walk may end elsewhere. For a take there is none to name: bringing the
+/// thing nearer is the act refused, and the body had walked as near as it could.
+pub fn out_of_hand(thing: Id, (gap, reach): (i64, i64), put: bool) -> String {
+    let next = put.then(|| {
+        format!(
+            "; next: bring it at least {} mm nearer to the body, then ask again",
             (gap - reach + crate::route::AT_SPOT + 999) / 1_000
-        ),
-        None => format!(
-            "{thing} is not within reach of where the body stands; next: bring it nearer to the body, then ask again"
-        ),
-    }
+        )
+    });
+    format!(
+        "{} mm to {} from where the body stands, reach {} mm{}",
+        (gap + 999) / 1_000,
+        replica::world_model::show(thing),
+        reach / 1_000,
+        next.unwrap_or_default()
+    )
 }
 
 /// Why the world wakes a runner.
@@ -2342,6 +2343,8 @@ pub struct Runner {
     places: Option<Vec<replica::host::Made>>,
     /// The world's refusal the run ended by and its words, when its plan said why (#7192, [`Runner::words`]).
     words: Option<(Name, String)>,
+    /// Its hand step puts something and takes nothing ([`Runner::puts`]).
+    puts: bool,
 }
 
 impl Runner {
@@ -2405,7 +2408,15 @@ impl Runner {
             rising_out: false,
             makes: Vec::new(),
             places: None,
+            puts: false,
         }
+    }
+
+    /// Reads from the form's effects whether its hand step is a put alone, for the words of one out of reach (#8799).
+    pub fn puts(&mut self, effects: &[Effect]) {
+        let any = |f: fn(&Effect) -> bool| effects.iter().any(f);
+        self.puts =
+            any(|e| matches!(e, Effect::Put { .. })) && !any(|e| matches!(e, Effect::Take { .. }));
     }
 
     /// The kinds the form makes `here`, in its effects' order (#6520). With any, the effect's instant is when the
@@ -2686,8 +2697,14 @@ impl Runner {
             // that found no way, a walk that stopped short, a thing moved meanwhile. Nothing is taken from afar.
             Step::Hand => {
                 if host.within_reach(self.node) == Some(false) {
-                    let words = out_of_hand(self.node, host.reach_gap(self.node));
-                    return self.end_saying(host, name("out-of-reach"), words);
+                    let how = name("out-of-reach");
+                    return match host.reach_told(self.node) {
+                        Some(gap) => {
+                            let words = out_of_hand(self.node, gap, self.puts);
+                            self.end_saying(host, how, words)
+                        }
+                        None => self.end(host, how),
+                    };
                 }
                 if self.hand == Some(self.at) {
                     self.effect_now();

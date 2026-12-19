@@ -490,9 +490,9 @@ pub(crate) struct Cx<'a> {
     pub stocks: &'a super::Stocks,
     /// Every kind's timed fields' defaults (#6371): a made thing has each set at the make.
     pub timed: &'a crate::timed::Defaults,
-    /// How far a thing is from where the body stands now and a form's reach to it, µm (the world's geometry,
-    /// [`crate::host::Geometry::reach_gap`]); `None` where it is not measured.
-    pub within_reach: &'a dyn Fn(Id) -> Option<(i64, i64)>,
+    /// Whether a thing is within a form's reach of where the body stands now (the world's geometry,
+    /// [`crate::host::Geometry::reach_gap`]), or the words of why not; `None` where it is not measured.
+    pub within_reach: &'a dyn Fn(Id) -> Option<Result<(), String>>,
     /// Whether the world holds slot `slot` of a thing as a seat (#7898: a body's place, [`crate::slots::Slots`]): no
     /// thing is put or made into one.
     pub body_place: &'a dyn Fn(Id, u64) -> bool,
@@ -1126,13 +1126,8 @@ impl Cx<'_> {
                 match self.view.at(thing) {
                     Some(f) if f.node == self.body => {}
                     Some(f) if loose(f) => {
-                        if let Some((gap, reach)) = (self.within_reach)(thing)
-                            && gap > reach
-                        {
-                            return refuse(
-                                "out-of-reach",
-                                skills::form_runner::out_of_hand(thing, Some((gap, reach))),
-                            );
+                        if let Some(Err(words)) = (self.within_reach)(thing) {
+                            return refuse("out-of-reach", words);
                         }
                     }
                     _ => {
