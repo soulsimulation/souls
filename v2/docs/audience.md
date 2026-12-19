@@ -63,6 +63,11 @@ removal end to end (W7) and who may act (F6) are not here.
    activity, or holds one of its kind's role links on its thing, as a lecture's speaker and listeners do); one in
    no activity hails, heard within the say's 5 m. A turn into an activity reaches its members within the same 30 m
    on the speaker's floor. Shouts and whispers keep their reach. The speaker's own copy counts the others who heard it.
+   A line said aloud to a named Soul records that Soul's body (field 5 of the event) and reaches it too when it is
+   within the say's 5 m, member or not, and no other outsider (#8719); a shout to a named Soul keeps the shout's own
+   reach, 12 m. The speaker's own copy says whether that Soul heard: the line reached it, in reach; not that its agent
+   has read it. Of a Soul hidden in a closed container, which still hears, that copy says nothing. A line said to what is
+   no body there is refused `say.to-not-a-body`, whatever it is.
 5. **Account ids stay out of the log.** An actor is a Soul, a creator's principal id or the world (T6 rule 6).
    Re-checking links at a node when its audience changes (T2 rule 11) is the commit's (K3); it never rewrites a
    record.

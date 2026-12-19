@@ -584,6 +584,92 @@ fn c26_a_shout_is_public_at_a_raised_voice() {
     }
 }
 
+/// #8719: a `say` or a `shout` whose parameter 2 is a body's id was said to that Soul: its entry names that body as
+/// the addressee (`replica::speech::TO`), a fact in the log a replay reads back. A say naming no one writes the record
+/// as before, with no addressee, and one whose parameter 2 is no id is refused by name and writes nothing.
+#[test]
+fn i8719_a_say_to_a_named_soul_records_its_addressee() {
+    let r = run("i8719");
+    let (b0, b1) = (r.pairs[0].0, r.pairs[1].0);
+    let to = |b: Id| (words::TO, b.to_value());
+    let asks = [
+        intent(
+            b0,
+            "eden:say",
+            None,
+            1,
+            &[(1, words("a moment, please")), to(b1)],
+        ),
+        intent(
+            b0,
+            "eden:shout",
+            None,
+            2,
+            &[(1, words("over here")), to(b1)],
+        ),
+        intent(b0, "eden:say", None, 3, &[(1, words("to no one"))]),
+    ];
+    for i in &asks {
+        let (k, a) = kind(&send(&r.world, i));
+        assert_eq!(k, 1, "{}: a receipt, not {a}", i.verb.as_str());
+    }
+    // What is no body is refused by one answer: a number, an id of nothing, a thing, another thing.
+    let nobody = Id::new(LINEAGE, 9_999_999).unwrap();
+    let bad = [
+        Value::Uint(7),
+        nobody.to_value(),
+        r.pairs[0].1.to_value(),
+        r.pairs[2].1.to_value(),
+    ];
+    let mut refusals = std::collections::BTreeSet::new();
+    let mut sequence = 4;
+    for verb in ["eden:say", "eden:shout"] {
+        for to in &bad {
+            let p = [(1, words("to no body at all")), (words::TO, to.clone())];
+            let (k, a) = kind(&send(&r.world, &intent(b0, verb, None, sequence, &p)));
+            assert_eq!(k, 2, "{verb} to {to:?} is refused, not {a}");
+            assert!(a.contains(words::TO_NOT_A_BODY), "{a}");
+            refusals.insert(a.replacen(&format!("2: Uint({sequence})"), "2: _", 1));
+            sequence += 1;
+        }
+    }
+    assert_eq!(refusals.len(), 1, "nothing tells them apart: {refusals:?}");
+    // A word, too, by the same name.
+    let p = [
+        (1, words("to a word")),
+        (words::TO, Value::Text(n("eden:nobody"))),
+    ];
+    let (k, a) = kind(&send(&r.world, &intent(b0, "eden:say", None, sequence, &p)));
+    assert_eq!(k, 2, "a parameter 2 that is no id is refused, not {a}");
+    assert!(a.contains(words::TO_NOT_A_BODY), "{a}");
+    let (log, _) = r.end(|store, said| {
+        assert_eq!(said.len(), 3, "a refused say wrote nothing");
+        let kept = store.written_by(&[b0].into());
+        assert_eq!(kept.len(), 3, "and left no words behind");
+    });
+    let mut named = Vec::new();
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            for ev in e
+                .events
+                .iter()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == SAID)
+            {
+                named.push(replica::speech::addressee(ev));
+            }
+        }
+    }
+    assert_eq!(
+        named,
+        [Some(b1), Some(b1), None],
+        "say, shout, say to no one"
+    );
+}
+
 /// Every file of a stream's folder but its text files, by name: what a removal never changes.
 fn not_text(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     std::fs::read_dir(dir)

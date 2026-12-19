@@ -104,3 +104,51 @@ fn a4_a5_a_removed_sentence_leaves_its_event_in_the_views_and_its_words_in_none(
         back.audience
     );
 }
+
+/// #8719: the last field of a client's `wireHeard` line, read from the item as the view tier frames it: none when the
+/// item does not say whether the named Soul heard (a world from before, or one hidden from the speaker), then 0 and 1.
+#[test]
+fn i8719_the_line_a_client_reads_ends_with_whether_the_named_soul_heard() {
+    use replica::encode::{Value, encode};
+    use replica::speech::{HEARD_TO, address, heard};
+    let part = Part::read(&fixture_bytes(LOG).expect("bytes")).expect("a part");
+    let mut e = part
+        .effects
+        .iter()
+        .find(|e| e.envelope.sequence == 7)
+        .expect("seq 7")
+        .clone();
+    let mut ev = Said {
+        words: id(0xcc, 2),
+        reach_mm: 5_000,
+        audience: Audience::Everyone,
+        hearers: BTreeSet::new(),
+        length: length_of(ALOUD),
+    }
+    .event();
+    address(&mut ev, id(0xdd, 101));
+    e.events = Some(vec![ev]);
+    let read = |told: Option<u64>| {
+        let mut item = std::collections::BTreeMap::from([
+            (1, Value::Uint(9)),
+            (2, Value::Bytes(encode(&e.to_value()).expect("encodes"))),
+            (3, Value::Bytes(b"hi".to_vec())),
+            (4, Value::Uint(2)),
+        ]);
+        item.extend(told.map(|n| (HEARD_TO, Value::Uint(n))));
+        let item = encode(&Value::Map(item)).expect("encodes");
+        let h = heard(&item).expect("reads").expect("an utterance");
+        (h.heard_to, h.line())
+    };
+    let speaker = show(e.envelope.node);
+    let (none, line) = read(None);
+    assert_eq!(none, None);
+    let parts: Vec<&str> = line.split(' ').collect();
+    assert_eq!(parts.len(), 6, "{line} (said by {speaker})");
+    assert_eq!(
+        (parts[0], parts[1], parts[4], parts[5]),
+        ("heard", "7", "-", "6869")
+    );
+    assert_eq!(read(Some(0)), (Some(false), format!("{line} 0")));
+    assert_eq!(read(Some(1)), (Some(true), format!("{line} 1")));
+}

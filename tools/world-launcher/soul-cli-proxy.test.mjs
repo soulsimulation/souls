@@ -87,6 +87,8 @@ const runIn = (cwd, extra) => (...args) => new Promise((resolve) => {
   let out = '', err = ''; child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { err += c; });
   child.on('exit', (code) => { let d = null; try { d = JSON.parse(out); } catch { /* words */ } resolve({ code, d, out, err, ms: performance.now() - t0 }); });
 });
+/** Loaded into the client: it is held right after each TLS hello, so the world's answer is waiting when the request gets its socket. */
+const HELD = `data:text/javascript,${encodeURIComponent('import tls from "node:tls"; import { syncBuiltinESMExports } from "node:module"; const connect = tls.connect; tls.connect = (...a) => { const s = connect(...a); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); return s; }; syncBuiltinESMExports();')}`;
 const BASIC = `Basic ${Buffer.from('agent:s3cret pass').toString('base64')}`;
 /** A local proxy's URL with synthetic credentials in its userinfo. */
 const withAuth = (port, password) => Object.assign(new URL(`http://127.0.0.1:${port}`), { username: 'agent', password }).href;
@@ -119,6 +121,17 @@ for (const [mode, tunnel] of MODES) {
     assert.ok(px.tunnels.length > 0); assert.deepEqual([...new Set(px.tunnels.map((x) => x.target))], ['world.test:443']);
     assert.ok(px.tunnels.every((x) => x.auth === BASIC), 'proxy basic auth from the URL');
     for (const out of [reg.out, reg.err, look.out, look.err]) assert.doesNotMatch(out, /s3cret|agent:|127\.0\.0\.1/);
+  });
+
+  // Node 22.24 and 24.24 fail a request whose new socket already holds bytes (nodejs/node#68144): by chance on a busy
+  // machine (#8738), and every time here
+  test(`${mode}: a world that answers the TLS hello before the request has its socket is still read`, { timeout: 60_000 }, async (t) => {
+    const w = await world(t), px = await proxy(t, w.port), soul = tmp(t, 'held');
+    writeFileSync(join(soul, '.eden-agent.json'), JSON.stringify({ world: 'https://world.test/w/proxied', soul: 's_ada', token: 'sim_s_synthetic' }), { mode: 0o600 });
+    const look = await runIn(soul, { HTTPS_PROXY: `http://127.0.0.1:${px.port}`, EDEN_PROXY_TUNNEL: tunnel, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${HELD}`.trim() })('look');
+    assert.equal(look.code, 0, look.err);
+    assert.deepEqual(w.seen, ['/v1/edge/live', '/v1/edge/catalog'], look.out);
+    assert.equal(look.d.me.name, 'Ada', look.out);
   });
 
   test(`${mode}: the event stream comes through the proxy as it arrives, and keep-alive reuses one tunnel`, { timeout: 30_000 }, async (t) => {

@@ -64,7 +64,8 @@ fn i5275_a_take_of_a_thing_in_another_souls_hand_is_refused_by_name_until_it_is_
         ended,
         "a take refused at its start writes no run's end: it never ran"
     );
-    // #8188: an act of b's that needs the vessel in its hand names who holds it, and no pick up, refused in turn.
+    // #8188: an act of b's that needs the vessel in its hand names who holds it, and no pick up, refused in turn; #8721:
+    // and the way out a take of it is refused with, the holder's give.
     let item = p(&[(
         1,
         Value::Array(vec![Value::Array(vec![
@@ -78,8 +79,9 @@ fn i5275_a_take_of_a_thing_in_another_souls_hand_is_refused_by_name_until_it_is_
     assert_eq!(
         b.detail(),
         Some(format!(
-            "{} is not in your hand: {} holds it",
+            "{} is not in your hand: {} holds it; next: ask {} to give it, or wait until it is free",
             show(vessel()),
+            show(w1()),
             show(w1())
         ))
     );
