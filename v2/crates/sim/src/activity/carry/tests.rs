@@ -934,11 +934,11 @@ mod from_entry {
                     [sign * hold[0], sign * across],
                     [-sign * hold[0], -sign * across],
                 );
-                let axis = Some([sign * 1_300_000, 0]);
-                let check = |f: [i64; 2]| l.check_lift(2, f, b, [0, 0], axis, &names);
+                let axis = [sign * 1_300_000, 0];
+                let check = |f: [i64; 2]| l.check_lift(2, f, b, [0, 0], Some(axis), &names);
                 check(f).expect("beside its hold, within reach of it");
                 assert_eq!(
-                    l.side_stations(&names, [0, 0], axis.unwrap()).unwrap(),
+                    l.side_stations(&names, [0, 0], axis).unwrap(),
                     Some([
                         [-sign * stand[0] * 1000, -sign * stand[1] * 1000],
                         [sign * stand[0] * 1000, sign * stand[1] * 1000]
@@ -963,7 +963,9 @@ mod from_entry {
                 let wrong = check([f[0], -f[1]]).unwrap_err();
                 assert_eq!(wrong.name, "carry-grip-out-of-reach");
                 // A crew of three is not a side lift: measured to the long axis, as before.
-                let three = l.check_lift(3, f, b, [0, 0], axis, &names).unwrap_err();
+                let three = l
+                    .check_lift(3, f, b, [0, 0], Some(axis), &names)
+                    .unwrap_err();
                 assert_eq!(three.name, "carry-grip-out-of-reach");
                 assert!(!three.detail.contains(&format!("{}) mm", sign * stand[1])));
             }

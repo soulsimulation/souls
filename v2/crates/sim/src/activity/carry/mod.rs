@@ -2620,25 +2620,8 @@ impl Carry {
         self.lift_as(tree, at, front, back, lay, transfer, false)
     }
 
-    /// [`Carry::lift`] for a load lifted by two opposed side holds (#8446, [`Load::side_holds`]): its carriers stand
-    /// beside it, across it from each other, so the node is not brought to their middle nor turned to their line. It
-    /// keeps the load's own place on the plan and its own turn, goes straight up to carrying height
-    /// ([`Carry::straight_up`]) and is held there off its carriers from then on ([`Carry::held`], as a take's is):
-    /// every step, the set-down and a break-off read the load's own outline at the node's turn.
-    pub fn lift_held(
-        &mut self,
-        tree: &mut Tree,
-        at: Micros,
-        front: Vec3,
-        back: Vec3,
-        lay: (Vec3, Quat),
-        transfer: Id,
-    ) -> R<(Micros, Micros)> {
-        self.lift_as(tree, at, front, back, lay, transfer, true)
-    }
-
     /// Whether its node is held turned off its carriers' line ([`Carry::held`]): a load lifted by its side holds
-    /// ([`Carry::lift_held`]), which lies across the line between its carriers. A take's node, held off its carriers'
+    /// ([`Carry::lift_as`]), which lies across the line between its carriers. A take's node, held off its carriers'
     /// middle, is turned as their line is.
     pub fn held_across(&self) -> bool {
         self.held.is_some_and(|(_, t)| {
@@ -2647,8 +2630,14 @@ impl Carry {
         })
     }
 
+    /// [`Carry::lift`] with the choice of where the node goes stated (#8446): `kept` false brings it to its carriers'
+    /// middle, turned to their line, as [`Carry::lift`] does. `kept` true is for a load whose carriers stand beside
+    /// it, across it from each other (two opposed side holds, [`Load::side_holds`]): the node keeps the load's own
+    /// place on the plan and its own turn, goes straight up to carrying height ([`Carry::straight_up`]) and is held
+    /// there off its carriers from then on ([`Carry::held`], as a take's is), so every step, the set-down and a
+    /// break-off read the load's own outline at the node's turn. The caller decides which, in one place.
     #[allow(clippy::too_many_arguments)]
-    fn lift_as(
+    pub fn lift_as(
         &mut self,
         tree: &mut Tree,
         at: Micros,
@@ -2656,7 +2645,7 @@ impl Carry {
         back: Vec3,
         lay: (Vec3, Quat),
         transfer: Id,
-        held: bool,
+        kept: bool,
     ) -> R<(Micros, Micros)> {
         // #6152: a lift still takes its load into its carriers' middle (a take goes straight up, `Carry::take_up`): a
         // loose load held off a crew's middle left a passer-by's walk round it stuck in `carry_served`'s passer test.
@@ -2664,7 +2653,7 @@ impl Carry {
         let (position, orientation) = self.load.held()?;
         let from = self.load.lying(lay)?;
         // #8446: by its side holds it goes straight up from where it lies, held there off its carriers.
-        let (c, q) = match held {
+        let (c, q) = match kept {
             true => Carry::straight_up(from, hands),
             false => hands,
         };
@@ -2715,7 +2704,7 @@ impl Carry {
         ]);
         self.write(tree, at, entries)?;
         // Held only once the lift is written, so a refused one leaves no offset behind.
-        if held {
+        if kept {
             self.hold_at(hands, (c, q))?;
         }
         self.track.push((at, c, q));

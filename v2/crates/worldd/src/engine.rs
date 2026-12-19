@@ -4024,10 +4024,8 @@ impl Engine {
                     // #7128: it is written with the walkers' maps at the next tick, so it starts then; one written
                     // later starts when it is ([`Engine::lift_written`]).
                     let start = now + sim::activity::carry::HOIST_TICK;
-                    let times = match by_sides {
-                        true => carry.lift_held(&mut tree, start, f, k, lay, transfer)?,
-                        false => carry.lift(&mut tree, start, f, k, lay, transfer)?,
-                    };
+                    // #8446: kept where it lies or brought to its carriers' middle, decided once above.
+                    let times = carry.lift_as(&mut tree, start, f, k, lay, transfer, by_sides)?;
                     carry.sides = sides
                         .iter()
                         .map(|(b, at)| (*b, Carry::place_of(f, k, *at)))
@@ -6944,7 +6942,7 @@ impl Engine {
 
     /// Whether a crew of `crew` lifts `board`, lying turned `lay` and read as `load`, by two opposed side holds
     /// (#8446, [`Load::side_holds`]): straight up from where it lies and held there off its carriers
-    /// ([`Carry::lift_held`]), never brought to their middle.
+    /// ([`Carry::lift_as`]), never brought to their middle.
     fn by_side_holds(
         &self,
         tree: &Tree,
