@@ -290,6 +290,7 @@ impl Served {
         while let Some(left) = end.checked_duration_since(Instant::now()) {
             match self.lines.recv_timeout(left) {
                 Ok(l) if l.starts_with(prefix) => return l,
+                Ok(l) if l.contains("stall") => println!("D8792 before {prefix:?}: {l}"),
                 Ok(_) => {}
                 Err(_) => break,
             }
