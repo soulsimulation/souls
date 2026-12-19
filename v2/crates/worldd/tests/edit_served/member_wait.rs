@@ -317,9 +317,23 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     let f = &event.fields;
                     if lifted_at.is_some() {
                         let on = e.envelope.node == parent;
-                        *seen
+                        let n = seen
                             .entry((event.name.as_str().to_owned(), on))
-                            .or_default() += 1;
+                            .or_default();
+                        *n += 1;
+                        if blocker == Some(Blocker::Approach)
+                            && *n <= 4
+                            && event.name.as_str() != "souls:order-input"
+                        {
+                            eprintln!(
+                                "{tag}: DIAG {} at {} node {:?} cause {:?}: {f:?} feet {:?}",
+                                event.name.as_str(),
+                                e.envelope.at,
+                                e.envelope.node,
+                                e.envelope.cause,
+                                feet
+                            );
+                        }
                     }
                     match event.name.as_str() {
                         "souls:member-waiting" if e.envelope.node != parent => {
