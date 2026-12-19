@@ -3440,7 +3440,7 @@ fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
 /// that lists its choices is given one of them, and a body's place is never a thing's.
 #[test]
 fn i8745_a_left_out_place_is_another_things_only_by_its_select() {
-    let take = |text: &str| parse(text).unwrap();
+    let take = |text: &str| replica::rules::json::parse(text).unwrap();
     let from = |set: &str| {
         take(&format!(
             r#"{{ "type": "slot", "select": {{ "of": "free_slots", "in": "{set}", "anchor": "me", "order": "nearest",
