@@ -519,8 +519,11 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
     b.form("sit", chair);
     b.form("stand", other);
     assert_eq!(now(chair), (parent, chair_at), "left where it is");
-    // Out of the first Soul's way.
-    b.walk(bench);
+    // Out of the first Soul's way: onto the square, west of everything the first Soul goes to.
+    let int =
+        |v: i64| u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint);
+    let aside = Value::Array(vec![int(-14_000_000), int(0), int(24_000_000)]);
+    b.done("eden:walk", ground, BTreeMap::from([(1, aside)]));
 
     // Pushed: the card table, into the other half of the foyer.
     a.walk(table);
