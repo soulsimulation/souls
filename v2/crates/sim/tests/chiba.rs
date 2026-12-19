@@ -1,4 +1,4 @@
-//! Chiba on the Mars campus (`mars-fidelity-chiba@1`, 0.133). Its ground storey stands 374 mm up, more than a step,
+//! Chiba on the Mars campus (`mars-fidelity-chiba`, 0.133). Its ground storey stands 374 mm up, more than a step,
 //! and today's page stepped onto it from the terrain anywhere along its edge; the importer gives it an entrance tread
 //! of two risers along each open edge. Its four ground areas lie between partitions over a 300 mm seam the mesh floors
 //! left, which the importer closes, so the partitions' doorways join them. Its upper storey is a deck of floor pieces

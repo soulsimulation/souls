@@ -537,10 +537,10 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
 const REFUSED: &[(&str, &str, usize, &str)] = &[
     (
         "the Mars campus",
-        "eden:mars_fidelity_chiba mars-fidelity-chiba@1",
-        5,
-        "every approach from the lower level to the first upper level: the south and north partitions, the \
-         projector table and the box beside it stand on the lines (#8413)",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@2",
+        4,
+        "four of the approaches from the lower level to the first upper level: the south and north partitions \
+         stand on one line each, the presenter's box on two",
     ),
     (
         "Eden",
