@@ -178,6 +178,18 @@ export function toldSince(before, after) {
   return (after ?? []).filter((e) => !had.has(JSON.stringify(e)));
 }
 
+/** Who holds a hand of cards, from the public stream's nodes: {name: cards in it}. A hand is given on sitting down. */
+export function handsOf(nodes, seats) {
+  const out = {};
+  for (const n of nodes.values()) {
+    if (!String(n.kind).startsWith('eden:table_hand')) continue;
+    let up = n.parent;
+    for (let hops = 0; up && hops < 8 && !seats.some((s) => pageKey(s.body) === up); hops++) up = nodes.get(up)?.parent;
+    out[seats.find((s) => pageKey(s.body) === up)?.name ?? 'nobody'] = Number(n.fields?.[28] ?? 0);
+  }
+  return out;
+}
+
 // ---- the rehearsal --------------------------------------------------------------------------------------------------
 
 /** Runs the script over five paired seats and a public-stream viewer. → {rows, room, observed} */
@@ -298,7 +310,7 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   await step('C deal', hana, ['act', `deal:${ids.table}`, '--wait'], { moved: false, check: async () => { await settle(); const t = table(); return [{ name: 'round on', pass: t.phase === 'playing', detail: `phase ${t.phase}, turn ${t.links.find((l) => l.link === 'turn')?.who ?? 'nobody'}` }]; } });
 
   const dealt = table();
-  observed.dealt = { phase: dealt.phase, cards: dealt.cards, players: dealt.links.filter((l) => l.link === 'player').map((l) => l.who), turn: dealt.links.find((l) => l.link === 'turn')?.who ?? null };
+  observed.dealt = { phase: dealt.phase, cards: dealt.cards, players: dealt.links.filter((l) => l.link === 'player').map((l) => l.who), turn: dealt.links.find((l) => l.link === 'turn')?.who ?? null, hands: handsOf(viewer.nodes, seats) };
 
   let interrupted = null;
   async function play(n) {
@@ -339,7 +351,7 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   const top = holder('top');
   if (top) await step('C round ends', top, ['act', `take_the_pile:${ids.table}`, '--wait'], { moved: false, check: async () => { await settle(); const t = table(); return [{ name: 'won', pass: t.phase === 'over' && t.links.some((l) => l.link === 'winner' && l.who === top.name), detail: `phase ${t.phase}, winner ${t.links.find((l) => l.link === 'winner')?.who ?? 'nobody'}` }]; } });
   observed.said = viewer.said().length;
-  observed.afterRound = table();
+  observed.afterRound = { ...table(), hands: handsOf(viewer.nodes, seats) };
 
   // ---- D. a useful ending: thanks, everyone leaves, the borrowed chair goes home, the hall is left ready -------------
   const players = seats.filter((s) => viewer.node(s.body)?.parent === pageKey(ids.table));

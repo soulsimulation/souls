@@ -1,7 +1,7 @@
 // The gathering rehearsal's record keeping, on fixtures: no world, no client, no model.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CAST, INTENTION, STAGE, classify, factsOf, failed, jumps, outcomeOf, presence, stepsMarkdown, summarise, toldSince, worldXZ } from './rehearse.mjs';
+import { CAST, INTENTION, STAGE, classify, factsOf, failed, handsOf, jumps, outcomeOf, presence, stepsMarkdown, summarise, toldSince, worldXZ } from './rehearse.mjs';
 
 test('an answer is one word: done, refused with the world\'s reason, not sent, or sent', () => {
   assert.equal(outcomeOf({ ok: true, phase: 'done' }), 'done');
@@ -44,6 +44,12 @@ test('entry and exit are read from where the public stream had a body', () => {
   const samples = [at(0, 75, 8), at(5, 74, -2), at(6, 74, -3.5), at(30, 72.6, -4), at(31, 76, 2), at(60, 76.7, 2.1), at(61, 72.6, -4)];
   assert.deepEqual(presence(samples, 0), [[6, 31], [61, null]]);
   assert.deepEqual(presence([], 0), []);
+});
+
+test('who was dealt in is who holds a hand of cards', () => {
+  const nodes = new Map([['b.1', { kind: 'souls:body', parent: 'w.1' }], ['h.1', { kind: 'eden:table_hand', parent: 'b.1', fields: { 28: 5 } }],
+    ['h.2', { kind: 'eden:table_hand', parent: 'w.9', fields: { 28: 5 } }], ['c.1', { kind: 'eden:chair', parent: 'w.1' }]]);
+  assert.deepEqual(handsOf(nodes, [{ name: 'Hana', body: 'b-1' }, { name: 'Idris', body: 'b-2' }]), { Hana: 5, nobody: 5 });
 });
 
 test('what a Soul was told meanwhile is its events that were not there before', () => {
