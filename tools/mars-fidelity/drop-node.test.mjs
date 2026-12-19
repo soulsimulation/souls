@@ -1,5 +1,6 @@
-// #8819: one node leaves a model and nothing else changes. The last test reads Chiba's two shipped models.
+// #8819: one node leaves a model and nothing else changes. The last tests read Chiba's shipped models and what the page loads for them.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { dropNode, readGlb } from './drop-node.mjs';
@@ -32,10 +33,14 @@ test('a missing node, a parent and a shared mesh are refused', () => {
   assert.throws(() => dropNode(glb(shared), 'cloth'), /used by another node/);
 });
 
-test('Chiba 2 is Chiba without the cloth of the projector table, and nothing else', { skip: !existsSync(file('chiba.glb')) && 'the media is not pulled (pnpm assets:pull)' }, () => {
-  const a = readFileSync(file('chiba.glb')), b = readFileSync(file('chiba-2.glb')), was = readGlb(a), now = readGlb(b);
-  assert.ok(dropNode(a, DRAPE).equals(b), 'the shipped file is what the tool makes');
-  assert.deepEqual(drawn(now.json), drawn(was.json).filter((n) => n.name !== DRAPE));
-  assert.equal(drawn(was.json).length - drawn(now.json).length, 1);
-  assert.ok(was.rest.equals(now.rest), 'the same binary chunk');
-});
+const { renditions } = JSON.parse(readFileSync(new URL('../../worlds/core-assets/renditions.json', import.meta.url))), sha = (b) => createHash('sha256').update(b).digest('hex');
+for (const [what, of] of [['', (f) => file(f)], [' as the page loads it', (f) => new URL(`../../${Object.values(renditions).find((r) => r.source.endsWith(`/mars-fidelity/${f}`)).path}`, import.meta.url)]]) {
+  test(`Chiba 2${what} is Chiba${what} without the cloth of the projector table, and nothing else`, { skip: !existsSync(of('chiba.glb')) && 'the media is not pulled (pnpm assets:pull)' }, () => {
+    const a = readFileSync(of('chiba.glb')), b = readFileSync(of('chiba-2.glb')), was = readGlb(a), now = readGlb(b);
+    if (what) assert.deepEqual(renditions[sha(readFileSync(file('chiba-2.glb')))].sha, sha(b), 'the rendition of the shipped model');
+    assert.ok(dropNode(a, DRAPE).equals(b), 'the shipped file is what the tool makes');
+    assert.deepEqual(drawn(now.json), drawn(was.json).filter((n) => n.name !== DRAPE));
+    assert.equal(drawn(was.json).length - drawn(now.json).length, 1);
+    assert.ok(was.rest.equals(now.rest), 'the same binary chunk');
+  });
+}

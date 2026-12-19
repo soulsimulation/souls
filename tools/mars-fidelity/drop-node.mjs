@@ -3,7 +3,9 @@
 // material only that mesh used go from the JSON; the binary chunk is copied byte for byte, so every other mesh is the
 // one that shipped. A changed model is a new file with a new hash: the input is never written.
 //   node tools/mars-fidelity/drop-node.mjs <in.glb> <out.glb> <node name>
-// worlds/core-assets/mars-fidelity/chiba-2.glb is chiba.glb without 'auditorium cream cloth audience drape'.
+// worlds/core-assets/mars-fidelity/chiba-2.glb is chiba.glb without 'auditorium cream cloth audience drape'. Its rendition
+// (worlds/core-assets/renditions.json) is chiba.glb's shipped rendition without the same node, so the page loads what it
+// loaded before but for the cloth; encoding the model afresh (tools/blobs/def-renditions.mjs) would change other bytes.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
