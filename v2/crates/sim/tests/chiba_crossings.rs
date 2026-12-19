@@ -356,6 +356,7 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
     use sim::links::Building;
     let mut by: BTreeMap<String, [usize; 5]> = BTreeMap::new();
     let mut things: BTreeMap<String, [usize; 2]> = BTreeMap::new();
+    let mut under: BTreeMap<String, usize> = BTreeMap::new();
     for b in &t.buildings {
         let Some(h) = t.tree.handle(b.thing) else {
             continue;
@@ -390,6 +391,23 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
             of[0] += 1;
             if now.blocked.is_none() {
                 assert_eq!(now.line, l.line, "offered with room, on the same line");
+                // The rule's stated limit, counted: a solid that carries the line and that the line also passes
+                // under (the centre over its outline while the feet stand below its underside), a slab risen
+                // through. Samples every 10 mm.
+                let slabs = risen_through(&l.line, &all);
+                if !slabs.is_empty() {
+                    *under.entry(format!("{:?}", l.kind)).or_default() += 1;
+                    println!(
+                        "  {what}: a {:?} of {} offered with room rises through {} solid(s) that carry it: {:?}",
+                        l.kind,
+                        label(&t.tree, h),
+                        slabs.len(),
+                        slabs
+                            .iter()
+                            .map(|&(k, below)| (k, all[k].y0 / 1000, all[k].y1 / 1000, below / 1000))
+                            .collect::<Vec<_>>()
+                    );
+                }
                 continue;
             }
             assert_eq!(now.blocked, Some("link-no-room"));
@@ -417,6 +435,14 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
         );
         refused += way;
     }
+    for (kind, lines) in &under {
+        println!(
+            "{what}: {kind}: {lines} lines offered with room rise through a solid that carries them (the rule's limit)"
+        );
+    }
+    if under.is_empty() {
+        println!("{what}: no line offered with room rises through a solid that carries it");
+    }
     for (thing, [lines, way]) in things {
         if way > 0 {
             println!("{what}: {thing}: {way} of {lines} crossings refused for room");
@@ -437,6 +463,36 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
         if sim::links::WHOLE_BODY { "on" } else { "off" }
     );
     refused
+}
+
+/// The solids `line` meets within a body's clearance that it also passes under: for each, its index and how far
+/// below its underside the feet stand at the lowest sample with the centre over its outline, µm. Samples every 10 mm.
+fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
+    use common::trace::CENTRE;
+    use sim::links::swept::clear;
+    let mut out: BTreeMap<usize, i64> = BTreeMap::new();
+    let hit: Vec<usize> = met(line, solids, ROOM).iter().map(|m| m.solid).collect();
+    for w in line.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let steps = (common::dist(a, b) / 10_000).max(1);
+        for n in 0..=steps {
+            let p = Vec3::new(
+                a.x + (b.x - a.x) * n / steps,
+                a.y + (b.y - a.y) * n / steps,
+                a.z + (b.z - a.z) * n / steps,
+            );
+            for &k in &hit {
+                let s = &solids[k];
+                // Over the outline, at whatever height: asked with the feet just under a step below its top.
+                let over = !clear(&[Vec3::new(p.x, s.y1 - 221_000, p.z)], &solids[k..=k], CENTRE);
+                if over && p.y < s.y0 {
+                    let below = out.entry(k).or_default();
+                    *below = (*below).max(s.y0 - p.y);
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
 }
 
 #[test]
