@@ -3778,8 +3778,8 @@ mod on_its_own_floor {
     /// A crew climbs from the lower storey to the upper with its load, its ground the lower storey's all the way and
     /// its two carriers on different heights as it climbs (the front 0.3 m above the back): no step up the clear way
     /// is refused, and upstairs the wall there stops it, the place over the wall downstairs does not, and its
-    /// set-down rests it on the box upstairs. Half-way up, the top of the wall downstairs (2.4 m) is still at the
-    /// height of a load carried from feet 1.5 m up: there it really meets it, and is refused.
+    /// set-down rests it on the box upstairs. Part of the way up, its feet 1.2 m up, the load (carried 1.05 m above
+    /// them) is still below the top of the wall downstairs (2.4 m): there it really meets that wall, and is refused.
     #[test]
     fn a_crew_that_climbs_to_the_next_storey_reads_the_boxes_where_it_is() {
         let im = import_eden::load(TWO_FLOORS).unwrap();
@@ -3832,10 +3832,10 @@ mod on_its_own_floor {
                 "on {node}"
             );
         }
-        // Half-way up (feet 1.5 m), into the plan of the wall downstairs: its top is at the load's height.
+        // Part of the way up (feet 1.2 m), into the plan of the wall downstairs: its top is above the load.
         let mut half = held(&im, LOW, true, [-5 * M, 0, 0]);
-        let (x, y) = climb(&mut half, UP / 2);
-        assert_eq!(y, UP / 2);
+        let (x, y) = climb(&mut half, 1_200_000);
+        assert_eq!(y, 1_200_000);
         assert_eq!(step(&mut half, &fixed, true, [x, y, 0]), None);
         assert_eq!(step(&mut half, &fixed, true, [-1_600_000, y, -M]), None);
         assert_eq!(step(&mut half, &fixed, true, [-1_600_000, y, -3 * M]), None);
@@ -3865,7 +3865,7 @@ mod on_its_own_floor {
                             assert_eq!(band[0], UP, "it would rest on the floor its carriers stand on");
                             true
                         },
-                        64,
+                        1_000,
                     )
                     .unwrap();
                 let over: Vec<_> = found.iter().filter(|d| d[0] >= 600_000).collect();
