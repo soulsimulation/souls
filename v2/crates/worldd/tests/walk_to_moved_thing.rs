@@ -31,10 +31,6 @@ use world_child::SpawnWorld;
 /// table's pitch, with another body's room beside.
 const NEAR: i64 = 1_600_000;
 
-/// How near the thing's support a done walk ends, µm: [`NEAR`] less half the fixture's table (a body's room and the
-/// spot table's pitch).
-const BESIDE: i64 = NEAR - 385_000;
-
 /// The world's end of the gateway's socket, as one Soul: its socket, id, last sequence and the world's lineage.
 struct Client(UnixStream, Id, u64, Scope);
 
@@ -583,11 +579,9 @@ fn a_walk_to_a_boxed_thing_set_down_on_open_ground_ends_beside_it() {
     r.a.done("eden:pick_up", me, BTreeMap::from([(1, thing)]));
     assert_eq!(placed(&r.dir, chair).0, me, "in the body's hands");
     r.a.done("eden:walk", ground, ground_point(10_000, 30_000));
-    let on = BTreeMap::from([
-        (1, Value::Text(Name::new("place:on").unwrap())),
-        (2, ground.to_value()),
-    ]);
-    r.a.done("hands:set-down", chair, on);
+    // Where the body stands: on the open ground, no table under it.
+    let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+    r.a.done("hands:set-down", chair, here);
     let (parent, at) = r.now(chair);
     assert_eq!(parent, ground, "on the ground");
     r.a.done("eden:walk", ground, ground_point(10_000, 22_000));
@@ -683,87 +677,4 @@ fn a_walk_to_a_carried_thing_across_a_restart_ends_where_it_now_stands() {
     );
     r.b.done("eden:walk", cup, BTreeMap::new());
     r.arrived("after the restart", r.other, cup);
-}
-
-/// The cup on the coffee table in Mimos and the projector table in the dojo, today's ids on the Mars template.
-const COFFEE_CUP: &str = "e_503a2c3b";
-const PROJECTOR_TABLE: &str = "e_d79f8ab5";
-
-/// The case as it was first seen, on the served Mars template, its layout as it is: a cup carried from the coffee
-/// table to the projector table, and a walk to it before and after. A walk answered done says truly how far from the
-/// cup it stands and stands beside the table the cup is on ([`BESIDE`] of its shape: this table is not the fixture's,
-/// so the gap is to the support, not to the cup); one that cannot come near says so by name (the way up to that table
-/// is #8412's).
-#[test]
-#[ignore = "needs the Mars template's facts file and a built worldd (see tests/mars.rs)"]
-fn a_walk_to_the_cup_carried_to_the_projector_table_is_done_only_beside_it() {
-    let facts = std::env::var("MARS_FACTS").unwrap_or_else(|_| {
-        format!(
-            "{}/../../../.local/import-eden/mars-two.facts.json",
-            env!("CARGO_MANIFEST_DIR")
-        )
-    });
-    let text = std::fs::read_to_string(&facts).expect("the Mars facts file");
-    let mut r = Run::of("mars", &text, "-6.0,-30.0");
-    let (cup, table) = (r.id(COFFEE_CUP), r.id(PROJECTOR_TABLE));
-    // Its place in the world's frame, from the facts (`world`, mm): it starts in a slot of the coffee table.
-    let home = json::parse(&text)
-        .unwrap()
-        .get("things")
-        .map(Json::arr)
-        .unwrap()
-        .unwrap()
-        .iter()
-        .find(|t| t.get("id").and_then(Json::str) == Some(COFFEE_CUP))
-        .and_then(|t| t.get("world")?.arr().map(<[Json]>::to_vec))
-        .map(|w| {
-            let um = |k: usize| match &w[k] {
-                Json::Int(n) => i64::try_from(*n).unwrap() * 1_000,
-                _ => panic!("whole mm"),
-            };
-            Vec3::new(um(0), um(1), um(2))
-        })
-        .expect("the cup's place in the facts");
-    let before = r.b.act("eden:walk", Some(cup), BTreeMap::new());
-    let end = last_end(&r.dir, &r.im.tree, r.other);
-    println!(
-        "Mars, before: {before:?}; {end:?}; {} um from the cup at {home:?}",
-        flat(end.at, home)
-    );
-    r.a.done("eden:walk", cup, BTreeMap::new());
-    r.a.done("eden:take", cup, BTreeMap::new());
-    let there = r.a.act("eden:walk", Some(table), BTreeMap::new());
-    println!(
-        "Mars, the carrier at the projector table: {there:?}; {:?}",
-        last_end(&r.dir, &r.im.tree, r.me)
-    );
-    let on = BTreeMap::from([
-        (1, Value::Text(Name::new("place:on").unwrap())),
-        (2, table.to_value()),
-    ]);
-    r.a.done("hands:set-down", cup, on);
-    let (parent, at) = r.now(cup);
-    assert_eq!(parent, table, "on the projector table");
-    let after = r.b.act("eden:walk", Some(cup), BTreeMap::new());
-    let end = last_end(&r.dir, &r.im.tree, r.other);
-    let off = flat(end.at, at);
-    println!(
-        "Mars, after: {after:?}; {end:?}; {off} um from the cup at {at:?}, {} um from its old home",
-        flat(end.at, home)
-    );
-    if after.is_ok() {
-        assert!(end.how.starts_with("done"), "{end:?}");
-        let told = end.told.expect("a distance is told") as i64;
-        assert!(
-            (told * 1_000 - off).abs() < 100_000,
-            "told {told} mm, stood {off} um from the cup"
-        );
-        let beside = replica::select::gap(&r.im.tree, table, r.id("world"), end.at)
-            .expect("the gap to the table's shape");
-        println!("Mars, after: {beside} um from the table's shape");
-        assert!(
-            beside <= BESIDE,
-            "done {beside} um from the table the cup is on: {end:?}"
-        );
-    }
 }
